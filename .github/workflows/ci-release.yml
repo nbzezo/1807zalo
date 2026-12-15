@@ -1,9 +1,11 @@
 name: Release (.deb / .rpm / .AppImage / .tar.gz / .exe / .dmg)
 
-# Builds every installer only when a release is due. Ordinary commits are covered by ci.yml.
+# Builds installers only when a release is due. Ordinary commits are covered by ci.yml.
 #   - push to main that touches Cargo.toml: releases when that version has no tag yet
 #   - push of a v* tag: releases that tag (path filters do not apply to tag pushes)
 #   - workflow_dispatch: builds installers; publishes only when `publish` is ticked
+# Automatic releases ship Windows only. Linux and macOS packages are built on request,
+# through the `linux` / `macos` inputs of a manual run.
 # The publish step waits for approval in the `release` environment.
 on:
   push:
@@ -18,6 +20,16 @@ on:
         type: string
       publish:
         description: "Publish GitHub Release from this manual run"
+        required: false
+        default: false
+        type: boolean
+      linux:
+        description: "Also build Linux packages (.deb / .rpm / .AppImage / .tar.gz)"
+        required: false
+        default: false
+        type: boolean
+      macos:
+        description: "Also build macOS .dmg (macOS runners can queue for a long time)"
         required: false
         default: false
         type: boolean
@@ -47,6 +59,8 @@ jobs:
       is_prerelease: ${{ steps.version.outputs.is_prerelease }}
       auto_release: ${{ steps.version.outputs.auto_release }}
       build: ${{ steps.version.outputs.build }}
+      build_linux: ${{ steps.version.outputs.build_linux }}
+      build_macos: ${{ steps.version.outputs.build_macos }}
       publish: ${{ steps.version.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
@@ -58,6 +72,8 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_PUBLISH: ${{ inputs.publish }}
+          INPUT_LINUX: ${{ inputs.linux }}
+          INPUT_MACOS: ${{ inputs.macos }}
         run: |
           set -euo pipefail
           version=$(cargo metadata --locked --no-deps --format-version 1 \
@@ -124,9 +140,18 @@ jobs:
           if [[ "$publish" == "true" ]]; then
             python3 scripts/release.py --check
           fi
+          # Windows is always built when building; Linux and macOS only when a manual run asks.
+          build_linux="false"
+          build_macos="false"
+          if [[ "$build" == "true" && "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            [[ "${INPUT_LINUX:-false}" == "true" ]] && build_linux="true"
+            [[ "${INPUT_MACOS:-false}" == "true" ]] && build_macos="true"
+          fi
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           echo "build=$build" >> "$GITHUB_OUTPUT"
-          echo "build=$build publish=$publish"
+          echo "build_linux=$build_linux" >> "$GITHUB_OUTPUT"
+          echo "build_macos=$build_macos" >> "$GITHUB_OUTPUT"
+          echo "build=$build publish=$publish windows=$build linux=$build_linux macos=$build_macos"
 
   # Release gate: the same suite as ci.yml, run on the exact commit being packaged.
   test:
@@ -155,7 +180,7 @@ jobs:
   linux-packages:
     name: Linux Multi-Format (.deb / .rpm / .AppImage / .tar.gz)
     needs: [prepare, test]
-    if: needs.prepare.outputs.build == 'true'
+    if: needs.prepare.outputs.build_linux == 'true'
     runs-on: ubuntu-22.04
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -272,7 +297,7 @@ jobs:
   linux-legacy-glibc231:
     name: Linux Legacy glibc 2.31 (Debian 11 / Ubuntu 20.04+)
     needs: [prepare, test]
-    if: needs.prepare.outputs.build == 'true'
+    if: needs.prepare.outputs.build_linux == 'true'
     runs-on: ubuntu-22.04
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -366,7 +391,7 @@ jobs:
   macos-dmg:
     name: macOS (Apple Silicon arm64 + Intel x86_64 + Universal .dmg)
     needs: [prepare, test]
-    if: needs.prepare.outputs.build == 'true'
+    if: needs.prepare.outputs.build_macos == 'true'
     runs-on: macos-latest
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -485,7 +510,12 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: [prepare, test, linux-packages, linux-legacy-glibc231, windows-exe, macos-dmg]
-    if: always() && needs.prepare.outputs.publish == 'true' && needs.prepare.result == 'success' && needs.test.result == 'success' && needs.linux-packages.result == 'success' && needs.linux-legacy-glibc231.result == 'success' && needs.windows-exe.result == 'success' && needs.macos-dmg.result == 'success'
+    # Windows must succeed; Linux and macOS must succeed when they were requested (skipped otherwise).
+    if: >-
+      always() && needs.prepare.outputs.publish == 'true' && needs.prepare.result == 'success' &&
+      needs.test.result == 'success' && needs.windows-exe.result == 'success' &&
+      (needs.prepare.outputs.build_linux != 'true' || (needs.linux-packages.result == 'success' && needs.linux-legacy-glibc231.result == 'success')) &&
+      (needs.prepare.outputs.build_macos != 'true' || needs.macos-dmg.result == 'success')
     runs-on: ubuntu-latest
     # Add yourself as a required reviewer of this environment (Settings -> Environments ->
     # release) so every release waits for an explicit Approve before the tag is created.

@@ -34,12 +34,18 @@ Thay cho quy tắc cũ (người phát hành phải tự push tag `vX.Y.Z` trùn
 
 1. Chạy `python3 scripts/release.py patch` (hoặc `minor`, `major`, `X.Y.Z`, `X.Y.Z-beta.N`). Script nâng phiên bản trong `Cargo.toml` và `Cargo.lock`, đổi `[Unreleased]` thành `## [X.Y.Z] - <hôm nay>`, rồi chạy `check_invariants.py` và `cargo test`. Script từ chối khi `[Unreleased]` trống hoặc phiên bản mới không lớn hơn phiên bản hiện tại.
 2. Commit `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md` và đưa lên `main`.
-3. Workflow `ci-release.yml` chạy vì `Cargo.toml` thay đổi. Thấy chưa có tag `vX.Y.Z`, nó chạy lại test và build đủ gói Linux, Windows, macOS.
+3. Workflow `ci-release.yml` chạy vì `Cargo.toml` thay đổi. Thấy chưa có tag `vX.Y.Z`, nó chạy lại test và build gói **Windows** (`.exe`, `.zip`). Bản phát hành tự động chỉ có Windows.
 4. Bước phát hành chờ người duyệt bấm **Approve** trong môi trường `release` (GitHub → Settings → Environments → `release` → Required reviewers). Sau khi duyệt, workflow tạo tag `vX.Y.Z` trên đúng commit đó và GitHub Release kèm `SHA256SUMS.txt` và `latest.json`.
 5. Các pipeline phát hành chạy lần lượt, không bao giờ bị huỷ giữa chừng.
+
+### Gói Linux và macOS (theo yêu cầu)
+
+- Linux (`.deb`, `.rpm`, `.AppImage`, `.tar.gz`) và macOS (`.dmg`) không build tự động. Máy macOS của GitHub có thể phải chờ rất lâu, và việc phát hành không nên phụ thuộc vào nó.
+- Khi cần, vào **Actions → Release → Run workflow** trên `main`, tick `linux` và/hoặc `macos`. Tick thêm `publish` nếu muốn phát hành luôn (chỉ khi phiên bản đó chưa có release); không tick `publish` thì chỉ build gói để tải về từ trang Artifacts của lượt chạy.
+- Bản phát hành không có gói Linux/macOS: ứng dụng trên Linux/macOS vẫn báo có phiên bản mới nhưng không hiện nút cập nhật, vì không có gói phù hợp.
 
 ### Trường hợp đặc biệt
 
 - Tag đã tồn tại: không phát hành lại. Thiếu mục CHANGELOG cho phiên bản hiện tại: `ci.yml` báo lỗi và không phát hành.
-- Một job build lỗi hoặc bị huỷ (ví dụ không có máy macOS): chạy lại các job lỗi của lượt đó (Re-run failed jobs) hoặc chạy tay `ci-release.yml` với `publish`.
+- Một job build lỗi hoặc bị huỷ: chạy lại các job lỗi của lượt đó (Re-run failed jobs) hoặc chạy tay `ci-release.yml` với `publish`.
 - Chạy tay `ci-release.yml` không bật `publish`: chỉ build gói để thử, không phát hành. Push tag `vX.Y.Z` bằng tay vẫn phát hành như trước.
