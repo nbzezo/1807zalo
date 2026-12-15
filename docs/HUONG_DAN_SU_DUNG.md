@@ -25,6 +25,25 @@ Tài liệu tóm tắt các tùy chọn dòng lệnh, thao tác trên giao diệ
 | `--dump` | Lưu các gói phản hồi JSON ra thư mục `dump/` để phục vụ phân tích. | `ctdozlite --dump` |
 | `--version` / `-V` | In phiên bản rồi thoát mà không khởi tạo thư mục dữ liệu. | `ctdozlite --version` |
 
+### Công cụ MCP / REST cho tin chưa đọc, đánh dấu đã đọc và gửi tệp
+
+| Công cụ MCP | REST tương ứng | Chức năng |
+| :--- | :--- | :--- |
+| `zalo_list_unread` | `GET /api/v1/unread?limit=50` | Liệt kê hội thoại có tin chưa đọc (dựa trên mốc đã đọc lưu cục bộ), kèm số tin và tin mới nhất |
+| `zalo_mark_read` | `POST /api/v1/threads/<id>/read` (body tùy chọn `{"msg_id": "...", "is_group": true}`) | Gửi xác nhận "đã xem" lên Zalo và lưu mốc đã đọc. Nếu bật **Ẩn trạng thái đã xem** thì chỉ lưu cục bộ |
+| `zalo_send_file` | `POST /api/v1/messages/send-file` (body `{"to_id", "file_path", "caption", "is_group"}`) | Gửi ảnh/video/tệp từ máy (tối đa 100 MB) |
+| `zalo_list_scheduled` / `zalo_cancel_scheduled` | `GET /api/v1/scheduled` / `DELETE /api/v1/scheduled/<id>` | Xem và hủy tin hẹn giờ |
+
+`zalo_send_file` **mặc định tắt**. Để bật, khai báo các thư mục được phép gửi trong biến `CTDOZLITE_MCP_FILE_ROOTS` (trên Windows phân tách bằng `;`). Agent chỉ gửi được tệp nằm trong các thư mục này. Tệp nhạy cảm (`session.json`, `*.db`, cookie, khóa, `*.log`) và tệp trong thư mục dữ liệu của ứng dụng luôn bị chặn. Ví dụ PowerShell trên Windows:
+
+```powershell
+$env:CTDOZLITE_API_TOKEN = "chuoi-bi-mat-dai"
+$env:CTDOZLITE_MCP_FILE_ROOTS = "C:\Users\ban\Documents\GuiZalo;D:\BaoCao"
+.\ctdozlite.exe --gui --api-port 8765
+```
+
+Khi chạy `--mcp --thread <id>`, mọi công cụ trên chỉ thao tác được với đúng hội thoại đã khóa.
+
 ---
 
 Thư mục dữ liệu mặc định (phiên đăng nhập, lịch sử tin nhắn, cache, cài đặt) tùy theo hệ điều hành:
