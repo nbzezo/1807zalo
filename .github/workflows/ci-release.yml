@@ -1,11 +1,15 @@
-name: CI & Cross-Platform Release (.deb / .rpm / .AppImage / .tar.gz / .exe / .dmg)
+name: Release (.deb / .rpm / .AppImage / .tar.gz / .exe / .dmg)
 
+# Builds every installer only when a release is due. Ordinary commits are covered by ci.yml.
+#   - push to main that touches Cargo.toml: releases when that version has no tag yet
+#   - push of a v* tag: releases that tag (path filters do not apply to tag pushes)
+#   - workflow_dispatch: builds installers; publishes only when `publish` is ticked
+# The publish step waits for approval in the `release` environment.
 on:
   push:
     branches: [main]
+    paths: ["Cargo.toml"]
     tags: ["v*"]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
     inputs:
       version:
@@ -21,9 +25,10 @@ on:
 permissions:
   contents: read
 
+# One release pipeline at a time, never cancelled half-way through publishing.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+  group: release
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -41,6 +46,8 @@ jobs:
       pkg_version: ${{ steps.version.outputs.pkg_version }}
       is_prerelease: ${{ steps.version.outputs.is_prerelease }}
       auto_release: ${{ steps.version.outputs.auto_release }}
+      build: ${{ steps.version.outputs.build }}
+      publish: ${{ steps.version.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,6 +57,7 @@ jobs:
         id: version
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
         run: |
           set -euo pipefail
           version=$(cargo metadata --locked --no-deps --format-version 1 \
@@ -103,10 +111,28 @@ jobs:
           fi
           echo "auto_release=$auto_release" >> "$GITHUB_OUTPUT"
 
-  # Fast PR and push test suite without building all 9 OS release installers
+          publish="false"
+          if [[ "$GITHUB_REF" == refs/tags/v* || "$auto_release" == "true" ]]; then
+            publish="true"
+          elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "${INPUT_PUBLISH:-false}" == "true" ]]; then
+            publish="true"
+          fi
+          build="$publish"
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            build="true"
+          fi
+          if [[ "$publish" == "true" ]]; then
+            python3 scripts/release.py --check
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "build=$build publish=$publish"
+
+  # Release gate: the same suite as ci.yml, run on the exact commit being packaged.
   test:
     name: Cargo Test Suite (Linux x86_64)
     needs: prepare
+    if: needs.prepare.outputs.build == 'true'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -129,7 +155,7 @@ jobs:
   linux-packages:
     name: Linux Multi-Format (.deb / .rpm / .AppImage / .tar.gz)
     needs: [prepare, test]
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full-package')
+    if: needs.prepare.outputs.build == 'true'
     runs-on: ubuntu-22.04
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -246,7 +272,7 @@ jobs:
   linux-legacy-glibc231:
     name: Linux Legacy glibc 2.31 (Debian 11 / Ubuntu 20.04+)
     needs: [prepare, test]
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full-package')
+    if: needs.prepare.outputs.build == 'true'
     runs-on: ubuntu-22.04
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -308,7 +334,7 @@ jobs:
   windows-exe:
     name: Windows (MSVC x86_64 + .exe)
     needs: [prepare, test]
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full-package')
+    if: needs.prepare.outputs.build == 'true'
     runs-on: windows-latest
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -340,7 +366,7 @@ jobs:
   macos-dmg:
     name: macOS (Apple Silicon arm64 + Intel x86_64 + Universal .dmg)
     needs: [prepare, test]
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full-package')
+    if: needs.prepare.outputs.build == 'true'
     runs-on: macos-latest
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -459,8 +485,13 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: [prepare, test, linux-packages, linux-legacy-glibc231, windows-exe, macos-dmg]
-    if: always() && (startsWith(github.ref, 'refs/tags/v') || needs.prepare.outputs.auto_release == 'true' || (github.event_name == 'workflow_dispatch' && inputs.publish == true)) && needs.prepare.result == 'success' && needs.test.result == 'success' && needs.linux-packages.result == 'success' && needs.linux-legacy-glibc231.result == 'success' && needs.windows-exe.result == 'success' && needs.macos-dmg.result == 'success'
+    if: always() && needs.prepare.outputs.publish == 'true' && needs.prepare.result == 'success' && needs.test.result == 'success' && needs.linux-packages.result == 'success' && needs.linux-legacy-glibc231.result == 'success' && needs.windows-exe.result == 'success' && needs.macos-dmg.result == 'success'
     runs-on: ubuntu-latest
+    # Add yourself as a required reviewer of this environment (Settings -> Environments ->
+    # release) so every release waits for an explicit Approve before the tag is created.
+    environment:
+      name: release
+      url: https://github.com/${{ github.repository }}/releases/tag/${{ needs.prepare.outputs.tag_name }}
     permissions:
       contents: write
     env:
