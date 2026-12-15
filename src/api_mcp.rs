@@ -425,10 +425,68 @@ pub async fn handle_mcp_request_bound(
                                 "to_id": { "type": "string", "description": "ID người nhận hoặc nhóm" },
                                 "thread_name": { "type": "string", "description": "Tên hiển thị của hội thoại" },
                                 "text": { "type": "string", "description": "Nội dung tin nhắn" },
-                                "when": { "type": "string", "description": "Thời점 phát tin: +15m, +2h, HH:MM, hoặc YYYY-MM-DD HH:MM" },
+                                "when": { "type": "string", "description": "Thời điểm phát tin: +15m, +2h, HH:MM, hoặc YYYY-MM-DD HH:MM" },
                                 "is_group": { "type": "boolean", "description": "true nếu gửi vào nhóm" }
                             },
                             "required": ["to_id", "text", "when"]
+                        }
+                    },
+                    {
+                        "name": "zalo_list_scheduled",
+                        "description": "Liệt kê các tin nhắn hẹn giờ chưa gửi (lọc theo hội thoại nếu có)",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "thread_id": { "type": "string", "description": "ID hội thoại cần lọc (tùy chọn)" }
+                            }
+                        }
+                    },
+                    {
+                        "name": "zalo_cancel_scheduled",
+                        "description": "Hủy một tin nhắn hẹn giờ chưa gửi theo ID",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "id": { "type": "integer", "description": "ID tin nhắn hẹn giờ (lấy từ zalo_list_scheduled)" }
+                            },
+                            "required": ["id"]
+                        }
+                    },
+                    {
+                        "name": "zalo_list_unread",
+                        "description": "Liệt kê hội thoại có tin nhắn chưa đọc (theo mốc đã đọc lưu cục bộ)",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "limit": { "type": "integer", "description": "Số hội thoại tối đa (mặc định 50)" }
+                            }
+                        }
+                    },
+                    {
+                        "name": "zalo_mark_read",
+                        "description": "Đánh dấu đã đọc một hội thoại (gửi xác nhận đã xem lên Zalo và lưu mốc đã đọc)",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "thread_id": { "type": "string", "description": "ID hội thoại hoặc nhóm" },
+                                "msg_id": { "type": "string", "description": "ID tin cuối đã đọc (mặc định: tin mới nhất đã lưu)" },
+                                "is_group": { "type": "boolean", "description": "true nếu là nhóm (mặc định: tra trong lịch sử)" }
+                            },
+                            "required": ["thread_id"]
+                        }
+                    },
+                    {
+                        "name": "zalo_send_file",
+                        "description": "Gửi ảnh/video/tệp từ máy tới người dùng hoặc nhóm. Chỉ cho phép tệp nằm trong thư mục khai báo ở CTDOZLITE_MCP_FILE_ROOTS",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "to_id": { "type": "string", "description": "ID người nhận hoặc nhóm" },
+                                "file_path": { "type": "string", "description": "Đường dẫn tuyệt đối tới tệp, ví dụ C:\\Users\\ban\\Documents\\baocao.pdf" },
+                                "caption": { "type": "string", "description": "Chú thích kèm theo (tùy chọn)" },
+                                "is_group": { "type": "boolean", "description": "true nếu gửi vào nhóm" }
+                            },
+                            "required": ["to_id", "file_path"]
                         }
                     },
                     {
@@ -491,6 +549,110 @@ pub async fn handle_mcp_request_bound(
             }
         })),
     }
+}
+
+/// Environment variable listing the folders `zalo_send_file` may read from, separated like
+/// `PATH` (`;` on Windows, `:` elsewhere). Unset or empty disables the tool.
+pub const MCP_FILE_ROOTS_ENV: &str = "CTDOZLITE_MCP_FILE_ROOTS";
+
+/// Largest file `zalo_send_file` accepts (100 MiB); the upload path buffers the whole file.
+pub const MAX_MCP_SEND_FILE_BYTES: u64 = 100 * 1024 * 1024;
+
+/// Folders configured in [`MCP_FILE_ROOTS_ENV`].
+pub fn mcp_file_roots_from_env() -> Vec<std::path::PathBuf> {
+    std::env::var_os(MCP_FILE_ROOTS_ENV)
+        .map(|raw| {
+            std::env::split_paths(&raw)
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// File names an agent must never upload even inside an allowed root (session keys, history
+/// databases, cookies, private keys, app settings and logs).
+fn is_sensitive_file_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("session.json")
+        || lower.starts_with("app_settings")
+        || lower.contains("cookie")
+        || lower.contains("session_vault")
+        || [".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite", ".sqlite3", ".pem", ".key", ".pfx", ".p12", ".log"]
+            .iter()
+            .any(|ext| lower.ends_with(ext))
+}
+
+/// Validate a `zalo_send_file` path against the allowed roots and return its canonical form.
+///
+/// The path must be absolute, name an existing regular file (no Windows alternate data stream,
+/// i.e. no `:` in the file name), resolve (after following links) inside one of `roots`, not be a
+/// sensitive file, not exceed [`MAX_MCP_SEND_FILE_BYTES`], and not sit inside the app data
+/// directory unless the matching root is itself a sub-folder of it.
+///
+/// # Errors
+/// Returns a Vietnamese, user-facing reason when the file is rejected.
+pub fn resolve_mcp_send_file(
+    raw: &str,
+    roots: &[std::path::PathBuf],
+    data_dir: Option<&std::path::Path>,
+) -> std::result::Result<std::path::PathBuf, String> {
+    if roots.is_empty() {
+        return Err(format!(
+            "Chức năng gửi tệp qua MCP đang tắt: đặt biến môi trường {MCP_FILE_ROOTS_ENV} là thư mục được phép gửi"
+        ));
+    }
+    let trimmed = raw.trim().trim_matches('"');
+    let requested = std::path::Path::new(trimmed);
+    if trimmed.is_empty() || !requested.is_absolute() {
+        return Err("Đường dẫn tệp phải là đường dẫn tuyệt đối".into());
+    }
+    let name = requested
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if name.is_empty() || name.contains(':') {
+        return Err("Tên tệp không hợp lệ".into());
+    }
+    let canonical = std::fs::canonicalize(requested)
+        .map_err(|_| "Không tìm thấy tệp cần gửi".to_string())?;
+    let meta = std::fs::metadata(&canonical).map_err(|_| "Không đọc được tệp cần gửi".to_string())?;
+    if !meta.is_file() {
+        return Err("Đường dẫn không phải là tệp".into());
+    }
+    let canonical_name = canonical
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if is_sensitive_file_name(&name) || is_sensitive_file_name(&canonical_name) {
+        return Err("Không được phép gửi tệp nhạy cảm (phiên đăng nhập, cơ sở dữ liệu, cookie, khóa, nhật ký)".into());
+    }
+    if meta.len() == 0 {
+        return Err("Tệp rỗng (0 byte)".into());
+    }
+    if meta.len() > MAX_MCP_SEND_FILE_BYTES {
+        return Err("Tệp vượt giới hạn 100 MB cho gửi qua MCP".into());
+    }
+    let data_dir = data_dir.and_then(|d| std::fs::canonicalize(d).ok());
+    let allowed = roots
+        .iter()
+        .filter_map(|root| std::fs::canonicalize(root).ok())
+        .any(|root| {
+            if !canonical.starts_with(&root) {
+                return false;
+            }
+            match data_dir.as_deref() {
+                Some(data) if canonical.starts_with(data) => {
+                    root.starts_with(data) && root.as_path() != data
+                }
+                _ => true,
+            }
+        });
+    if !allowed {
+        return Err(format!(
+            "Tệp nằm ngoài thư mục được phép gửi ({MCP_FILE_ROOTS_ENV})"
+        ));
+    }
+    Ok(canonical)
 }
 
 /// Bound thread scope for a per-thread agent session (`--mcp --thread <id>`).
@@ -741,6 +903,209 @@ async fn execute_tool_call(
                 Ok(Some(item)) => (200, json!({ "ok": true, "scheduled": item })),
                 Ok(None) => (400, json!({ "error": "Chưa đăng nhập phiên Zalo" })),
                 Err(error) => history_api_error(error, 400),
+            }
+        }
+        "zalo_list_unread" => {
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(50)
+                .clamp(1, 500) as usize;
+            let scope = bound.clone();
+            match with_history(
+                session_account(session).await,
+                db_path,
+                HistoryAccess::ReadMessages,
+                move |store, _| {
+                    let mut items = store.list_unread_threads(if scope.is_some() { 500 } else { limit })?;
+                    if let Some(tid) = scope.as_deref() {
+                        items.retain(|item| item.thread_id == tid);
+                    }
+                    items.truncate(limit);
+                    Ok(items)
+                },
+            )
+            .await
+            {
+                Ok(items) => {
+                    let items = items.unwrap_or_default();
+                    let total: usize = items.iter().map(|item| item.unread_count).sum();
+                    (
+                        200,
+                        json!({ "ok": true, "total_unread": total, "threads": items }),
+                    )
+                }
+                Err(error) => history_api_error(error, 500),
+            }
+        }
+        "zalo_mark_read" => {
+            let Some(tid) = args.get("thread_id").and_then(Value::as_str).map(str::trim) else {
+                return (400, json!({ "error": "Missing required argument: thread_id" }));
+            };
+            if tid.is_empty() {
+                return (400, json!({ "error": "Missing required argument: thread_id" }));
+            }
+            if let Some(reject) = check_thread_bound(bound, "zalo_mark_read", Some(tid)) {
+                return reject;
+            }
+            let s = session.lock().await.clone();
+            if s.login.is_none() {
+                return (400, json!({ "error": "Chưa đăng nhập phiên Zalo" }));
+            }
+            let explicit_msg = args
+                .get("msg_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned);
+            if explicit_msg
+                .as_deref()
+                .is_some_and(|id| !id.bytes().all(|b| b.is_ascii_digit()))
+            {
+                return (400, json!({ "error": "msg_id phải là mã tin nhắn dạng số của Zalo" }));
+            }
+            let lookup_tid = tid.to_owned();
+            let latest = match with_history(
+                session_account(session).await,
+                db_path,
+                HistoryAccess::ReadMessages,
+                move |store, _| store.latest_server_message(&lookup_tid),
+            )
+            .await
+            {
+                Ok(found) => found.flatten(),
+                Err(error) => return history_api_error(error, 500),
+            };
+            let Some(msg_id) = explicit_msg.or_else(|| latest.as_ref().map(|(id, _)| id.clone()))
+            else {
+                return (
+                    404,
+                    json!({ "error": "Không tìm thấy tin nhắn nào của hội thoại trong lịch sử cục bộ" }),
+                );
+            };
+            let is_group = args
+                .get("is_group")
+                .and_then(Value::as_bool)
+                .or_else(|| latest.as_ref().map(|(_, group)| *group))
+                .unwrap_or(false);
+            let seen_blocked = crate::session::privacy_blocker_state().2;
+            if let Err(error) = chat::send_seen_v2(&s, tid, is_group, &msg_id).await {
+                return (502, json!({ "error": format!("Gửi xác nhận đã xem thất bại: {error}") }));
+            }
+            let (store_tid, store_msg) = (tid.to_owned(), msg_id.clone());
+            let saved = with_history(
+                session_account(session).await,
+                db_path,
+                HistoryAccess::WriteMessages,
+                move |store, _| store.set_thread_read(&store_tid, &store_msg),
+            )
+            .await;
+            if let Err(error) = saved {
+                return history_api_error(error, 500);
+            }
+            (
+                200,
+                json!({
+                    "ok": true,
+                    "thread_id": tid,
+                    "msg_id": msg_id,
+                    "is_group": is_group,
+                    "seen_receipt_sent": !seen_blocked,
+                }),
+            )
+        }
+        "zalo_send_file" => {
+            if let Some(reject) = check_thread_bound(bound, "zalo_send_file", args.get("to_id").and_then(Value::as_str)) {
+                return reject;
+            }
+            let Some(to_id) = args.get("to_id").and_then(Value::as_str).map(str::trim) else {
+                return (400, json!({ "error": "Missing required argument: to_id" }));
+            };
+            let Some(raw_path) = args.get("file_path").and_then(Value::as_str) else {
+                return (400, json!({ "error": "Missing required argument: file_path" }));
+            };
+            let caption = args.get("caption").and_then(Value::as_str).unwrap_or("");
+            let is_group = args.get("is_group").and_then(Value::as_bool).unwrap_or(false);
+            let roots = mcp_file_roots_from_env();
+            let data_dir = std::env::current_dir().ok();
+            let path = match resolve_mcp_send_file(raw_path, &roots, data_dir.as_deref()) {
+                Ok(path) => path,
+                Err(error) => return (400, json!({ "error": error })),
+            };
+            let s = session.lock().await.clone();
+            if s.login.is_none() {
+                return (400, json!({ "error": "Chưa đăng nhập phiên Zalo" }));
+            }
+            match chat::send_attachment(&s, to_id, is_group, &path, caption).await {
+                Ok((resp, _)) => (
+                    200,
+                    json!({
+                        "ok": true,
+                        "to_id": to_id,
+                        "file_name": path.file_name().map(|n| n.to_string_lossy().into_owned()),
+                        "response": resp,
+                    }),
+                ),
+                Err(e) => (400, json!({ "error": e.to_string() })),
+            }
+        }
+        "zalo_list_scheduled" => {
+            let requested = args.get("thread_id").and_then(Value::as_str);
+            if requested.is_some() {
+                if let Some(reject) = check_thread_bound(bound, "zalo_list_scheduled", requested) {
+                    return reject;
+                }
+            }
+            let filter = bound.clone().or_else(|| requested.map(str::to_owned));
+            match with_history(
+                session_account(session).await,
+                db_path,
+                HistoryAccess::ReadScheduled,
+                move |store, _| scheduler::list_pending_scheduled_on(&store.conn, filter.as_deref()),
+            )
+            .await
+            {
+                Ok(list) => (
+                    200,
+                    json!({ "ok": true, "scheduled": list.unwrap_or_default() }),
+                ),
+                Err(error) => history_api_error(error, 500),
+            }
+        }
+        "zalo_cancel_scheduled" => {
+            let Some(id) = args.get("id").and_then(|v| {
+                v.as_i64()
+                    .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+            }) else {
+                return (400, json!({ "error": "Missing or invalid argument: id" }));
+            };
+            let scope = bound.clone();
+            match with_history(
+                session_account(session).await,
+                db_path,
+                HistoryAccess::WriteScheduled,
+                move |store, _| {
+                    // A thread-bound agent may only cancel messages queued for its own thread.
+                    if let Some(tid) = scope.as_deref() {
+                        let owned = scheduler::list_pending_scheduled_on(&store.conn, Some(tid))?
+                            .iter()
+                            .any(|item| item.id == id);
+                        if !owned {
+                            return Ok(false);
+                        }
+                    }
+                    scheduler::cancel_scheduled_message_on(&store.conn, id)
+                },
+            )
+            .await
+            {
+                Ok(Some(true)) => (200, json!({ "ok": true, "cancelled": true, "id": id })),
+                Ok(Some(false)) => (
+                    404,
+                    json!({ "ok": false, "cancelled": false, "error": "Không tìm thấy tin nhắn hẹn giờ có thể hủy" }),
+                ),
+                Ok(None) => (400, json!({ "error": "Chưa đăng nhập phiên Zalo" })),
+                Err(error) => history_api_error(error, 500),
             }
         }
         "zalo_privacy" => {
@@ -1038,6 +1403,30 @@ pub async fn handle_rest_request(
                 Err(error) => (500, json!({ "ok": false, "error": error.to_string() })),
             }
         }
+        ("GET", "/api/v1/unread") => {
+            let limit = query_params
+                .get("limit")
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(50);
+            execute_tool_call(session, "zalo_list_unread", &json!({ "limit": limit }), db_path, &None)
+                .await
+        }
+        ("POST", p) if p.starts_with("/api/v1/threads/") && p.ends_with("/read") => {
+            let tid = p
+                .trim_start_matches("/api/v1/threads/")
+                .trim_end_matches("/read")
+                .trim_matches('/');
+            let mut payload: Value = serde_json::from_str(body).unwrap_or_else(|_| json!({}));
+            if !payload.is_object() {
+                payload = json!({});
+            }
+            payload["thread_id"] = json!(url_decode(tid));
+            execute_tool_call(session, "zalo_mark_read", &payload, db_path, &None).await
+        }
+        ("POST", "/api/v1/messages/send-file") => {
+            let payload: Value = serde_json::from_str(body).unwrap_or_else(|_| json!({}));
+            execute_tool_call(session, "zalo_send_file", &payload, db_path, &None).await
+        }
         ("GET", "/api/v1/autoreply") => (200, json!({ "ok": true, "rules": load_autoreply_rules() })),
         ("POST", "/api/v1/autoreply") => {
             let payload: Value = serde_json::from_str(body).unwrap_or_else(|_| json!({}));
@@ -1203,6 +1592,36 @@ pub async fn read_http_request<R: AsyncReadExt + Unpin>(
     }
 }
 
+/// Check whether an HTTP request head carries `Authorization: Bearer <expected>`.
+///
+/// The auth scheme is matched case-insensitively (RFC 7235) and the token is compared in
+/// constant time so response timing does not leak how many leading bytes matched.
+/// An empty `expected` token never authorizes.
+pub fn is_authorized_bearer(head: &str, expected: &str) -> bool {
+    use subtle::ConstantTimeEq;
+    if expected.is_empty() {
+        return false;
+    }
+    let mut authorized = subtle::Choice::from(0u8);
+    for line in head.lines().skip(1) {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if !name.trim().eq_ignore_ascii_case("authorization") {
+            continue;
+        }
+        let value = value.trim();
+        let Some((scheme, token)) = value.split_once(' ') else {
+            continue;
+        };
+        if !scheme.eq_ignore_ascii_case("bearer") {
+            continue;
+        }
+        authorized |= token.trim().as_bytes().ct_eq(expected.as_bytes());
+    }
+    bool::from(authorized)
+}
+
 /// Spawn the local HTTP REST & MCP server on `127.0.0.1:<port>`.
 pub async fn run_local_http_server(
     session: Arc<Mutex<Session>>,
@@ -1246,16 +1665,10 @@ pub async fn run_local_http_server(
             let method = parts.next().unwrap_or("GET");
             let path = parts.next().unwrap_or("/");
 
-            let authorized = head.lines().any(|line| {
-                line.split_once(':').is_some_and(|(name, value)| {
-                    name.eq_ignore_ascii_case("authorization")
-                        && value.trim().strip_prefix("Bearer ") == Some(tok.as_str())
-                })
-            });
-            if !authorized {
+            if !is_authorized_bearer(&head, &tok) {
                 let body_str = json!({ "ok": false, "error": "Unauthorized: invalid or missing Bearer token" }).to_string();
                 let resp = format!(
-                    "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\n\r\n{}",
+                    "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json; charset=utf-8\r\nWWW-Authenticate: Bearer\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                     body_str.len(),
                     body_str
                 );
@@ -1269,9 +1682,11 @@ pub async fn run_local_http_server(
                 200 => "200 OK",
                 202 => "202 Accepted",
                 400 => "400 Bad Request",
+                401 => "401 Unauthorized",
                 403 => "403 Forbidden",
                 404 => "404 Not Found",
                 413 => "413 Payload Too Large",
+                502 => "502 Bad Gateway",
                 _ => "500 Internal Server Error",
             };
             let body_str = serde_json::to_string(&json_val).unwrap_or_else(|_| "{}".into());

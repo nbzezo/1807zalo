@@ -9,6 +9,17 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 - **Giao diện phong cách macOS** (`src/gui/theme.rs`, `src/gui/workspace.rs`, `src/gui/messages.rs`, `src/gui.rs`): Bảng màu sáng/tối mới (sidebar xám nhạt, vùng đọc trắng / than chì trung tính, đạt WCAG AA), sidebar nguồn 212px có nhãn ("Tin nhắn", "Khám phá", Đồng bộ, Cài đặt) ở cửa sổ ≥ 880px, hàng hội thoại đang chọn tô màu nhấn đặc, bong bóng bo 18px theo cụm không viền với tin gửi màu nhấn đặc chữ trắng, ô soạn tin dạng viên thuốc với nút gửi tròn, và ba nút đèn giao thông bên trái thanh tiêu đề trên macOS (`CTDOZLITE_WINDOW_CONTROLS=mac|win` để ghi đè). Kèm bộ test hồi quy `tests/macos_ui_regressions.rs`.
 
+### Tính năng mới
+
+- **Tìm kiếm tin nhắn nhanh bằng SQLite FTS5** (`src/store.rs`): Thêm chỉ mục `messages_fts` (tokenizer `unicode61 remove_diacritics 2`, chuẩn hóa `đ → d`) cho nội dung và tên người gửi, đồng bộ bằng trigger SQL và tự dựng lại cho dữ liệu cũ ở lần mở đầu tiên. `search_messages` và `search_messages_advanced` (ô tìm kiếm GUI, `zalo_search_messages`) tìm không dấu theo đầu từ trên chỉ mục, rồi quay về tìm chuỗi con `LIKE` khi không có kết quả. Không đổi `user_version`, nên bản cũ vẫn mở được cơ sở dữ liệu.
+- **MCP/REST: tin chưa đọc, đánh dấu đã đọc, gửi tệp** (`src/api_mcp.rs`, `src/store.rs`): Công cụ `zalo_list_unread` (`GET /api/v1/unread`), `zalo_mark_read` (`POST /api/v1/threads/<id>/read`, gửi `seenv2` và lưu mốc đã đọc) và `zalo_send_file` (`POST /api/v1/messages/send-file`). Gửi tệp mặc định tắt; chỉ cho phép tệp trong `CTDOZLITE_MCP_FILE_ROOTS` (phân tách `;` trên Windows), chặn tệp nhạy cảm, luồng dữ liệu NTFS (`file:stream`), tệp trong thư mục dữ liệu ứng dụng và tệp trên 100 MB.
+- **Quản lý tin nhắn hẹn giờ qua MCP** (`src/api_mcp.rs`): Bổ sung công cụ `zalo_list_scheduled` và `zalo_cancel_scheduled` (ngang hàng với REST `GET/DELETE /api/v1/scheduled`); khi chạy `--mcp --thread <id>`, agent chỉ xem/hủy được tin hẹn giờ của đúng hội thoại đã khóa.
+
+### Bảo mật & Sửa lỗi
+
+- **So sánh token Bearer constant-time** (`src/api_mcp.rs`): REST/MCP HTTP server so khớp `CTDOZLITE_API_TOKEN` bằng `subtle::ConstantTimeEq`, chấp nhận scheme `Bearer` không phân biệt hoa thường (RFC 7235), không đọc header từ dòng request, và phản hồi `401` kèm `WWW-Authenticate` + `Connection: close`.
+- Sửa ký tự lạ trong mô tả tham số `when` của công cụ `zalo_schedule_message` và cập nhật trạng thái **Tin nhắn thoại** trong `docs/TINH_NANG.md` (đã có ghi âm & gửi trong GUI).
+
 ## [0.1.9-beta] - 2026-12-15
 
 > **Bản thử nghiệm (Pre-release / Beta):** Phát hành cho người dùng bật kênh cập nhật Beta để trải nghiệm sớm giao diện Cài đặt mới, bộ chọn Nhãn dán/Emoji nổi và sửa bố cục khung chat. Bản này **không tự động nhắc cập nhật** cho người dùng bản ổn định (`0.1.8`).

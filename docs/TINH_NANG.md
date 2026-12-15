@@ -53,7 +53,7 @@ Cột **Issue** trỏ tới nơi đang theo dõi. Nếu issue đã đóng, tính
 | Dán ảnh trực tiếp (`Ctrl+V` / `Cmd+V`) | ✅ | Đã hỗ trợ đầy đủ trên Windows, Linux và macOS (Clipboard DIB / `NSImage` + phím tắt `Cmd+V`) | [#165](https://github.com/ctdoteam1110/ctdozlite/pull/165), [#273](https://github.com/ctdoteam1110/ctdozlite/pull/273) |
 | Thẻ OA (`ZInstant`), Business Box & Bản đồ vị trí | ✅ | Hiển thị hero banner, badge, nút CTA/mở OA từ Business Box và xem bản đồ vị trí gửi trong chat | [#253](https://github.com/ctdoteam1110/ctdozlite/pull/253) |
 | Xem trước liên kết (OpenGraph) | ✅ | | |
-| Tin nhắn thoại | ⛔ | Chưa ghi âm và gửi được tin nhắn thoại | |
+| Tin nhắn thoại | 🟡 | Ghi âm bằng nút micro trong khung chat GUI và gửi 1-1/nhóm; mã hóa AAC qua `ffmpeg` (chuẩn Zalo), không có `ffmpeg` thì dùng MP3 dự phòng — bên nhận có thể chỉ thấy chữ "[Tin nhắn thoại]" | |
 | Chỉnh sửa tin nhắn đã gửi | ⛔ | | |
 
 ---
@@ -66,7 +66,7 @@ Cột **Issue** trỏ tới nơi đang theo dõi. Nếu issue đã đóng, tính
 | Tên nhóm và ảnh đại diện nhóm | ✅ | Đồng bộ đầy đủ qua `getAllGroups` + `getGroupInfo` | [#8](https://github.com/ctdoteam1110/ctdozlite/issues/8) |
 | Quản lý hội thoại (Ghim / Tắt thông báo / Hộp thư Ưu tiên-Khác / Xoá lịch sử) | ✅ | Đồng bộ tắt thông báo 2 chiều theo Zalo PC (`#269`), đồng bộ hộp thư Ưu tiên / Khác (`#260`) & menu chuột phải | [#5](https://github.com/ctdoteam1110/ctdozlite/issues/5), [#260](https://github.com/ctdoteam1110/ctdozlite/pull/260), [#269](https://github.com/ctdoteam1110/ctdozlite/pull/269) |
 | Nhận tin nhắn mới theo thời gian thực | ✅ | Polling trong worker + WebSocket | [#28](https://github.com/ctdoteam1110/ctdozlite/issues/28) |
-| Tìm kiếm hội thoại & nội dung tin nhắn | ✅ | Tìm không dấu theo tên hội thoại và nội dung tin nhắn trong `accounts/<uin>_history.db` | [#5](https://github.com/ctdoteam1110/ctdozlite/issues/5) |
+| Tìm kiếm hội thoại & nội dung tin nhắn | ✅ | Tìm không dấu theo tên hội thoại và nội dung tin nhắn trong `accounts/<uin>_history.db`; chỉ mục toàn văn SQLite FTS5 (`messages_fts`) tìm theo đầu từ, tự quay về tìm chuỗi con khi không có kết quả | [#5](https://github.com/ctdoteam1110/ctdozlite/issues/5) |
 | Lưu lịch sử cục bộ (SQLite WAL v8) & Quản lý bộ nhớ 3 tầng | ✅ | `accounts/<uin>_history.db` (`storage_meta` + khử trùng `cli_msg_id`), JSON summary-only `accounts/<uin>_threads.json` & dọn/di chuyển root dữ liệu an toàn (`storage_manager.rs`) | |
 | Đồng bộ lịch sử cũ (Pure-Rust Dual Sync V2/V1) | ✅ | Giải mã & đồng bộ Pure-Rust iOS Sync V2 (`#274` qua `sync_v2_crypto.rs`/`sync_proto.rs`/`sync_state.rs`; Wasmtime tùy chọn qua `--features wasm-zproto`), tự fallback Android Sync V1 (`cmd 12000`) & hỗ trợ nhập bản sao lưu Zalo Desktop V2 ([hướng dẫn](HUONG_DAN_SAO_LUU_ZALO.md)) | [#155](https://github.com/ctdoteam1110/ctdozlite/issues/155), [#274](https://github.com/ctdoteam1110/ctdozlite/pull/274) |
 | Nút "Làm mới hội thoại" | ✅ | Làm mới danh sách bạn bè, nhóm, tin nhắn mới và hiển thị rõ trạng thái / lỗi nếu có | [#23](https://github.com/ctdoteam1110/ctdozlite/issues/23) |
@@ -81,6 +81,8 @@ Cột **Issue** trỏ tới nơi đang theo dõi. Nếu issue đã đóng, tính
 | Авто-Reply (Tự động trả lời theo từ khóa) | ✅ | Cấu hình trong **Cài đặt → Tiện ích (`autoreply_rules.json`)** | [#35](https://github.com/ctdoteam1110/ctdozlite/issues/35) |
 | Local HTTP REST API (`127.0.0.1`) | ✅ | Chạy với `--api-port <PORT>` hoặc `CTDOZLITE_API_PORT`. Từ v0.1.5, cần đặt `CTDOZLITE_API_TOKEN` và gửi token Bearer. | [#35](https://github.com/ctdoteam1110/ctdozlite/issues/35) |
 | Model Context Protocol (MCP Server) | ✅ | Chạy `--mcp` (stdio JSON-RPC 2.0) hoặc gọi `POST /api/v1/mcp` để tích hợp Claude Desktop / Cursor / AI Agent | [#35](https://github.com/ctdoteam1110/ctdozlite/issues/35) |
+| Quản lý tin hẹn giờ qua MCP | ✅ | Công cụ `zalo_list_scheduled` / `zalo_cancel_scheduled`; ở chế độ `--mcp --thread <id>` chỉ xem/hủy được tin của hội thoại đã khóa | |
+| MCP/REST: tin chưa đọc, đánh dấu đã đọc, gửi tệp | ✅ | `zalo_list_unread`, `zalo_mark_read`, `zalo_send_file`; gửi tệp chỉ bật khi đặt `CTDOZLITE_MCP_FILE_ROOTS` ([hướng dẫn](HUONG_DAN_SU_DUNG.md)) | |
 | Kịch bản tự động Rhai (`ThreadScript`) & LLM Agent | ✅ | Chạy script Rhai theo từng hội thoại (`src/thread_script.rs`) & TUI LLM Agent loop (`src/agent.rs`, `src/llm.rs`) | [#137](https://github.com/ctdoteam1110/ctdozlite/pull/137), [#144](https://github.com/ctdoteam1110/ctdozlite/pull/144) |
 | Cầu nối 2 chiều Telegram ↔ Zalo | ✅ | Đồng bộ tin nhắn hai chiều giữa Telegram bot và Zalo kèm LRU echo-guard (`src/tg_bridge.rs`) | [#143](https://github.com/ctdoteam1110/ctdozlite/pull/143) |
 
