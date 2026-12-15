@@ -37,7 +37,9 @@ mod windows_tray;
 pub(crate) mod worker;
 pub(crate) mod workspace;
 
-pub use workspace::sanitize_sidebar_preview_text;
+pub use workspace::{left_nav_width, sanitize_sidebar_preview_text};
+pub use messages::bubble_cluster_rounding;
+pub use theme::palette_text_contrasts;
 pub use messages::{
     classify_oa_banner_state, compute_oa_banner_size, compute_oa_card_width,
     compute_video_thumb_size, cover_uv_for, extract_oa_card_view, image_file_preview_size,
@@ -2593,6 +2595,68 @@ fn reaction_os_notify_payloads(
 }
 
 /// Right-side top-edge width reserved for title-bar control buttons in frameless resize hit-testing.
+/// Window buttons sit on the left as macOS traffic lights on macOS (or when
+/// `CTDOZLITE_WINDOW_CONTROLS=mac`), and on the right Windows-style elsewhere
+/// (`CTDOZLITE_WINDOW_CONTROLS=win` forces that on macOS).
+pub(crate) fn window_controls_on_left() -> bool {
+    window_controls_on_left_for(
+        cfg!(target_os = "macos"),
+        std::env::var("CTDOZLITE_WINDOW_CONTROLS").ok().as_deref(),
+    )
+}
+
+pub fn window_controls_on_left_for(is_macos: bool, override_val: Option<&str>) -> bool {
+    match override_val.map(|v| v.trim().to_ascii_lowercase()) {
+        Some(v) if v == "mac" => true,
+        Some(v) if v == "win" => false,
+        _ => is_macos,
+    }
+}
+
+/// Close / minimize / zoom circles (12px, 20px apart); glyphs appear while the pointer is
+/// over the group, as on macOS. Returns the group rect and which button was clicked.
+fn paint_traffic_lights(ui: &mut egui::Ui, close_hides: bool) -> (Rect, [bool; 3]) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(56.0, 32.0), Sense::hover());
+    let group_hover = ui.rect_contains_pointer(rect);
+    let specs: [(Color32, &str); 3] = [
+        (
+            Color32::from_rgb(255, 95, 87),
+            if close_hides { "Ẩn cửa sổ" } else { "Đóng ứng dụng" },
+        ),
+        (Color32::from_rgb(254, 188, 46), "Thu nhỏ"),
+        (Color32::from_rgb(40, 200, 64), "Phóng to / Khôi phục"),
+    ];
+    let glyph = Color32::from_black_alpha(150);
+    let mut clicked = [false; 3];
+    for (i, (fill, tip)) in specs.iter().enumerate() {
+        let c = Pos2::new(rect.left() + 8.0 + i as f32 * 20.0, rect.center().y);
+        let hit = Rect::from_center_size(c, Vec2::splat(18.0));
+        let resp = ui.interact(hit, Id::new(("title_traffic_light", i)), Sense::click());
+        ui.painter().circle_filled(c, 6.0, *fill);
+        ui.painter()
+            .circle_stroke(c, 6.0, Stroke::new(0.6_f32, Color32::from_black_alpha(40)));
+        if group_hover {
+            let st = Stroke::new(1.2_f32, glyph);
+            let d = 2.6_f32;
+            match i {
+                0 => {
+                    ui.painter().line_segment([c + Vec2::new(-d, -d), c + Vec2::new(d, d)], st);
+                    ui.painter().line_segment([c + Vec2::new(d, -d), c + Vec2::new(-d, d)], st);
+                }
+                1 => {
+                    ui.painter().line_segment([c + Vec2::new(-d - 0.6, 0.0), c + Vec2::new(d + 0.6, 0.0)], st);
+                }
+                _ => {
+                    ui.painter().line_segment([c + Vec2::new(-d - 0.6, 0.0), c + Vec2::new(d + 0.6, 0.0)], st);
+                    ui.painter().line_segment([c + Vec2::new(0.0, -d - 0.6), c + Vec2::new(0.0, d + 0.6)], st);
+                }
+            }
+        }
+        clicked[i] = resp.on_hover_text(*tip).clicked();
+    }
+    (rect, clicked)
+}
+
 fn title_bar_controls_reserve_width(shows_lock_btn: bool) -> f32 {
     if shows_lock_btn {
         216.0
@@ -9136,6 +9200,30 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Close button of the custom title bar: hide to tray / minimize when configured,
+    /// otherwise quit (ending any active call first).
+    fn handle_title_bar_close(&mut self, ctx: &egui::Context) {
+        #[cfg(windows)]
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            ctx.request_repaint();
+        }
+        #[cfg(not(windows))]
+        if self.hides_to_tray() {
+            self.try_trigger_lock(ctx);
+            #[cfg(target_os = "macos")]
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            #[cfg(not(target_os = "macos"))]
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        } else {
+            self.allow_quit = true;
+            if let Some(tx) = WORKER_TX.get() {
+                let _ = tx.send(WorkerCmd::EndCall);
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
     fn render_custom_title_bar(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         let is_maximized = self.is_window_maximized(ctx);
         let mut toggle_max_requested = false;
@@ -9168,8 +9256,25 @@ impl ZaloGuiApp {
             .show(ctx, |ui| {
                 let bar_rect = ui.max_rect();
                 let mut buttons_left_x = bar_rect.right();
+                let mac_controls = window_controls_on_left();
+                let mut drag_left_x = bar_rect.left();
 
                 ui.horizontal_centered(|ui| {
+                    if mac_controls {
+                        let (lights_rect, [close_hit, min_hit, zoom_hit]) =
+                            paint_traffic_lights(ui, self.hides_to_tray());
+                        drag_left_x = lights_rect.right();
+                        if close_hit {
+                            self.handle_title_bar_close(ctx);
+                        }
+                        if min_hit {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                        }
+                        if zoom_hit {
+                            toggle_max_requested = true;
+                        }
+                        ui.add_space(10.0);
+                    }
                     let (logo_rect, _) =
                         ui.allocate_exact_size(Vec2::new(20.0, 20.0), Sense::hover());
                     if let Some(tex) = &self.app_logo_texture {
@@ -9219,137 +9324,121 @@ impl ZaloGuiApp {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
 
-                        let (close_rect, close_resp) =
-                            ui.allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
-                        if close_resp.hovered() {
-                            ui.painter().rect_filled(
-                                close_rect,
-                                Rounding::ZERO,
-                                Color32::from_rgb(232, 17, 35),
-                            );
-                        }
-                        let close_fg = if close_resp.hovered() {
-                            Color32::WHITE
-                        } else {
-                            pal.text_secondary
-                        };
-                        let cc = close_rect.center();
-                        let d = 4.6_f32;
-                        ui.painter().line_segment(
-                            [Pos2::new(cc.x - d, cc.y - d), Pos2::new(cc.x + d, cc.y + d)],
-                            Stroke::new(1.4_f32, close_fg),
-                        );
-                        ui.painter().line_segment(
-                            [Pos2::new(cc.x + d, cc.y - d), Pos2::new(cc.x - d, cc.y + d)],
-                            Stroke::new(1.4_f32, close_fg),
-                        );
-                        let to_tray = self.hides_to_tray();
-                        let close_resp = close_resp.on_hover_text(if to_tray {
-                            "Ẩn xuống khay hệ thống (thoát: menu icon khay hoặc Ctrl+Q)"
-                        } else {
-                            "Đóng ứng dụng (Ctrl+Q)"
-                        });
-                        if close_resp.clicked() {
-                            #[cfg(windows)]
-                            {
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                                ctx.request_repaint();
+                        if !mac_controls {
+                            let (close_rect, close_resp) =
+                                ui.allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
+                            if close_resp.hovered() {
+                                ui.painter().rect_filled(
+                                    close_rect,
+                                    Rounding::ZERO,
+                                    Color32::from_rgb(232, 17, 35),
+                                );
                             }
-                            #[cfg(not(windows))]
-                            if to_tray {
-                                self.try_trigger_lock(ctx);
-                                #[cfg(target_os = "macos")]
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                                #[cfg(not(target_os = "macos"))]
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                            let close_fg = if close_resp.hovered() {
+                                Color32::WHITE
                             } else {
-                                self.allow_quit = true;
-                                if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::EndCall);
-                                }
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                pal.text_secondary
+                            };
+                            let cc = close_rect.center();
+                            let d = 4.6_f32;
+                            ui.painter().line_segment(
+                                [Pos2::new(cc.x - d, cc.y - d), Pos2::new(cc.x + d, cc.y + d)],
+                                Stroke::new(1.4_f32, close_fg),
+                            );
+                            ui.painter().line_segment(
+                                [Pos2::new(cc.x + d, cc.y - d), Pos2::new(cc.x - d, cc.y + d)],
+                                Stroke::new(1.4_f32, close_fg),
+                            );
+                            let to_tray = self.hides_to_tray();
+                            let close_resp = close_resp.on_hover_text(if to_tray {
+                                "Ẩn xuống khay hệ thống (thoát: menu icon khay hoặc Ctrl+Q)"
+                            } else {
+                                "Đóng ứng dụng (Ctrl+Q)"
+                            });
+                            if close_resp.clicked() {
+                                self.handle_title_bar_close(ctx);
                             }
-                        }
 
-                        let (max_rect, max_resp) =
-                            ui.allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
-                        if max_resp.hovered() {
-                            ui.painter()
-                                .rect_filled(max_rect, Rounding::ZERO, pal.bg_hover);
-                        }
-                        let max_fg = if max_resp.hovered() {
-                            pal.text_primary
-                        } else {
-                            pal.text_secondary
-                        };
-                        let mc = max_rect.center();
-                        if is_maximized {
-                            let back = Rect::from_center_size(
-                                Pos2::new(mc.x + 1.2, mc.y - 1.2),
-                                Vec2::splat(7.8),
-                            );
-                            let front = Rect::from_center_size(
-                                Pos2::new(mc.x - 1.2, mc.y + 1.2),
-                                Vec2::splat(7.8),
-                            );
-                            ui.painter()
-                                .rect_stroke(back, Rounding::same(1.0), Stroke::new(1.25_f32, max_fg));
-                            ui.painter().rect_filled(
-                                front,
-                                Rounding::same(1.0),
-                                if max_resp.hovered() {
-                                    pal.bg_hover
+                            let (max_rect, max_resp) =
+                                ui.allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
+                            if max_resp.hovered() {
+                                ui.painter()
+                                    .rect_filled(max_rect, Rounding::ZERO, pal.bg_hover);
+                            }
+                            let max_fg = if max_resp.hovered() {
+                                pal.text_primary
+                            } else {
+                                pal.text_secondary
+                            };
+                            let mc = max_rect.center();
+                            if is_maximized {
+                                let back = Rect::from_center_size(
+                                    Pos2::new(mc.x + 1.2, mc.y - 1.2),
+                                    Vec2::splat(7.8),
+                                );
+                                let front = Rect::from_center_size(
+                                    Pos2::new(mc.x - 1.2, mc.y + 1.2),
+                                    Vec2::splat(7.8),
+                                );
+                                ui.painter()
+                                    .rect_stroke(back, Rounding::same(1.0), Stroke::new(1.25_f32, max_fg));
+                                ui.painter().rect_filled(
+                                    front,
+                                    Rounding::same(1.0),
+                                    if max_resp.hovered() {
+                                        pal.bg_hover
+                                    } else {
+                                        pal.bg_app
+                                    },
+                                );
+                                ui.painter()
+                                    .rect_stroke(front, Rounding::same(1.0), Stroke::new(1.25_f32, max_fg));
+                            } else {
+                                let sq = Rect::from_center_size(mc, Vec2::splat(9.5));
+                                ui.painter()
+                                    .rect_stroke(sq, Rounding::same(1.2), Stroke::new(1.3_f32, max_fg));
+                            }
+                            if max_resp
+                                .on_hover_text(if is_maximized {
+                                    "Khôi phục kích thước"
                                 } else {
-                                    pal.bg_app
-                                },
-                            );
-                            ui.painter()
-                                .rect_stroke(front, Rounding::same(1.0), Stroke::new(1.25_f32, max_fg));
-                        } else {
-                            let sq = Rect::from_center_size(mc, Vec2::splat(9.5));
-                            ui.painter()
-                                .rect_stroke(sq, Rounding::same(1.2), Stroke::new(1.3_f32, max_fg));
-                        }
-                        if max_resp
-                            .on_hover_text(if is_maximized {
-                                "Khôi phục kích thước"
+                                    "Phóng to toàn màn hình"
+                                })
+                                .clicked()
+                            {
+                                toggle_max_requested = true;
+                            }
+
+                            let (min_rect, min_resp) =
+                                ui.allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
+                            if min_resp.hovered() {
+                                ui.painter()
+                                    .rect_filled(min_rect, Rounding::ZERO, pal.bg_hover);
+                            }
+                            let min_fg = if min_resp.hovered() {
+                                pal.text_primary
                             } else {
-                                "Phóng to toàn màn hình"
-                            })
-                            .clicked()
-                        {
-                            toggle_max_requested = true;
-                        }
+                                pal.text_secondary
+                            };
+                            let mnc = min_rect.center();
+                            ui.painter().line_segment(
+                                [Pos2::new(mnc.x - 5.0, mnc.y), Pos2::new(mnc.x + 5.0, mnc.y)],
+                                Stroke::new(1.4_f32, min_fg),
+                            );
+                            if min_resp.on_hover_text("Thu nhỏ").clicked() {
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                            }
 
-                        let (min_rect, min_resp) =
-                            ui.allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
-                        if min_resp.hovered() {
-                            ui.painter()
-                                .rect_filled(min_rect, Rounding::ZERO, pal.bg_hover);
+                            let (title_div, _) =
+                                ui.allocate_exact_size(Vec2::new(11.0, 32.0), Sense::hover());
+                            ui.painter().line_segment(
+                                [
+                                    Pos2::new(title_div.center().x, title_div.top() + 9.0),
+                                    Pos2::new(title_div.center().x, title_div.bottom() - 9.0),
+                                ],
+                                Stroke::new(1.0_f32, pal.border),
+                            );
                         }
-                        let min_fg = if min_resp.hovered() {
-                            pal.text_primary
-                        } else {
-                            pal.text_secondary
-                        };
-                        let mnc = min_rect.center();
-                        ui.painter().line_segment(
-                            [Pos2::new(mnc.x - 5.0, mnc.y), Pos2::new(mnc.x + 5.0, mnc.y)],
-                            Stroke::new(1.4_f32, min_fg),
-                        );
-                        if min_resp.on_hover_text("Thu nhỏ").clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                        }
-
-                        let (title_div, _) =
-                            ui.allocate_exact_size(Vec2::new(11.0, 32.0), Sense::hover());
-                        ui.painter().line_segment(
-                            [
-                                Pos2::new(title_div.center().x, title_div.top() + 9.0),
-                                Pos2::new(title_div.center().x, title_div.bottom() - 9.0),
-                            ],
-                            Stroke::new(1.0_f32, pal.border),
-                        );
 
                         let (th_rect, th_resp) =
                             ui.allocate_exact_size(Vec2::new(36.0, 32.0), Sense::click());
@@ -9521,8 +9610,8 @@ impl ZaloGuiApp {
 
                 // 3. Interactive drag / double-click region covering everything left of the control buttons
                 let drag_rect = Rect::from_min_max(
-                    bar_rect.min,
-                    Pos2::new((buttons_left_x - 2.0).max(bar_rect.left() + 40.0), bar_rect.max.y),
+                    Pos2::new(drag_left_x, bar_rect.min.y),
+                    Pos2::new((buttons_left_x - 2.0).max(drag_left_x + 40.0), bar_rect.max.y),
                 );
                 let drag_resp = ui.interact(
                     drag_rect,

@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Điểm nhấn giao diện & trải nghiệm (UI / UX)
+
+- **Giao diện phong cách macOS** (`src/gui/theme.rs`, `src/gui/workspace.rs`, `src/gui/messages.rs`, `src/gui.rs`): Bảng màu sáng/tối mới (sidebar xám nhạt, vùng đọc trắng / than chì trung tính, đạt WCAG AA), sidebar nguồn 212px có nhãn ("Tin nhắn", "Khám phá", Đồng bộ, Cài đặt) ở cửa sổ ≥ 880px, hàng hội thoại đang chọn tô màu nhấn đặc, bong bóng bo 18px theo cụm không viền với tin gửi màu nhấn đặc chữ trắng, ô soạn tin dạng viên thuốc với nút gửi tròn, và ba nút đèn giao thông bên trái thanh tiêu đề trên macOS (`CTDOZLITE_WINDOW_CONTROLS=mac|win` để ghi đè). Kèm bộ test hồi quy `tests/macos_ui_regressions.rs`.
+
 ### Tính năng mới
 
 - **Tìm kiếm tin nhắn nhanh bằng SQLite FTS5** (`src/store.rs`): Thêm chỉ mục `messages_fts` (tokenizer `unicode61 remove_diacritics 2`, chuẩn hóa `đ → d`) cho nội dung và tên người gửi, đồng bộ bằng trigger SQL và tự dựng lại cho dữ liệu cũ ở lần mở đầu tiên. `search_messages` và `search_messages_advanced` (ô tìm kiếm GUI, `zalo_search_messages`) tìm không dấu theo đầu từ trên chỉ mục, rồi quay về tìm chuỗi con `LIKE` khi không có kết quả. Không đổi `user_version`, nên bản cũ vẫn mở được cơ sở dữ liệu.
