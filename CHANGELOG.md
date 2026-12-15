@@ -12,6 +12,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 ### Thay đổi nguồn cập nhật
 
 - **Trình cập nhật trỏ về `nbzezo/1807zalo`** (`src/gui/worker.rs`, `.github/workflows/ci-release.yml`): Kiểm tra bản mới qua GitHub Releases API và `latest.json` của repo này; `latest.json` lấy đường dẫn tải từ `GITHUB_REPOSITORY`. Cập nhật kèm URL trong `Cargo.toml`, bộ cài Windows, gói `.rpm`, User-Agent bản đồ, mẫu báo lỗi và liên kết tải trong README/tài liệu.
+- **Tự phát hành khi đổi phiên bản** (`.github/workflows/ci-release.yml`, `docs/adr/0003-changelog-policy.md`): Đưa phiên bản mới trong `Cargo.toml` cùng mục `CHANGELOG.md` tương ứng lên `main` là CI tự tạo tag `vX.Y.Z` và GitHub Release; không cần push tag bằng tay.
 
 ### Điểm nhấn giao diện & trải nghiệm (UI / UX)
 

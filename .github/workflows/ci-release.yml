@@ -40,6 +40,7 @@ jobs:
       numeric_version: ${{ steps.version.outputs.numeric_version }}
       pkg_version: ${{ steps.version.outputs.pkg_version }}
       is_prerelease: ${{ steps.version.outputs.is_prerelease }}
+      auto_release: ${{ steps.version.outputs.auto_release }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -86,6 +87,21 @@ jobs:
               exit 1
             fi
           fi
+
+          # Auto-release: a push to main whose Cargo.toml version has no v<version> tag yet
+          # publishes that version. The release job creates the tag on this commit.
+          auto_release="false"
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+              echo "Tag v$version already exists; no automatic release."
+            elif ! grep -qF "## [$version] - " CHANGELOG.md; then
+              echo "::warning::Cargo.toml version $version has no '## [$version] - <date>' section in CHANGELOG.md; skipping automatic release."
+            else
+              auto_release="true"
+              echo "Version $version has no tag yet; this run publishes v$version."
+            fi
+          fi
+          echo "auto_release=$auto_release" >> "$GITHUB_OUTPUT"
 
   # Fast PR and push test suite without building all 9 OS release installers
   test:
@@ -443,7 +459,7 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: [prepare, test, linux-packages, linux-legacy-glibc231, windows-exe, macos-dmg]
-    if: always() && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)) && needs.prepare.result == 'success' && needs.test.result == 'success' && needs.linux-packages.result == 'success' && needs.linux-legacy-glibc231.result == 'success' && needs.windows-exe.result == 'success' && needs.macos-dmg.result == 'success'
+    if: always() && (startsWith(github.ref, 'refs/tags/v') || needs.prepare.outputs.auto_release == 'true' || (github.event_name == 'workflow_dispatch' && inputs.publish == true)) && needs.prepare.result == 'success' && needs.test.result == 'success' && needs.linux-packages.result == 'success' && needs.linux-legacy-glibc231.result == 'success' && needs.windows-exe.result == 'success' && needs.macos-dmg.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -518,6 +534,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag_name }}
+          target_commitish: ${{ github.sha }}
           name: ctdozlite ${{ needs.prepare.outputs.tag_name }}
           prerelease: ${{ needs.prepare.outputs.is_prerelease == 'true' }}
           make_latest: ${{ needs.prepare.outputs.is_prerelease == 'true' && 'false' || 'true' }}
