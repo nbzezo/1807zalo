@@ -891,7 +891,7 @@ impl ZaloGuiApp {
         let accounts = self.account_menu_accounts.clone();
         let area_resp = egui::Area::new(Id::new("left_rail_profile_popover"))
             .order(egui::Order::Foreground)
-            .fixed_pos(Pos2::new(68.0, 44.0))
+            .fixed_pos(Pos2::new(nav_popover_x(ctx), 44.0))
             .show(ctx, |ui| {
                 egui::Frame::none()
                     .fill(pal.bg_elevated)
@@ -1417,7 +1417,7 @@ impl ZaloGuiApp {
 
         let area_resp = egui::Area::new(Id::new("left_rail_sync_popover"))
             .order(egui::Order::Foreground)
-            .anchor(egui::Align2::LEFT_BOTTOM, Vec2::new(68.0, -14.0))
+            .anchor(egui::Align2::LEFT_BOTTOM, Vec2::new(nav_popover_x(ctx), -14.0))
             .show(ctx, |ui| {
                 egui::Frame::none()
                     .fill(pal.bg_elevated)

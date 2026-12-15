@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Điểm nhấn giao diện & trải nghiệm (UI / UX)
+
+- **Giao diện phong cách macOS** (`src/gui/theme.rs`, `src/gui/workspace.rs`, `src/gui/messages.rs`, `src/gui.rs`): Bảng màu sáng/tối mới (sidebar xám nhạt, vùng đọc trắng / than chì trung tính, đạt WCAG AA), sidebar nguồn 212px có nhãn ("Tin nhắn", "Khám phá", Đồng bộ, Cài đặt) ở cửa sổ ≥ 880px, hàng hội thoại đang chọn tô màu nhấn đặc, bong bóng bo 18px theo cụm không viền với tin gửi màu nhấn đặc chữ trắng, ô soạn tin dạng viên thuốc với nút gửi tròn, và ba nút đèn giao thông bên trái thanh tiêu đề trên macOS (`CTDOZLITE_WINDOW_CONTROLS=mac|win` để ghi đè). Kèm bộ test hồi quy `tests/macos_ui_regressions.rs`.
+
 ## [0.1.9-beta] - 2026-12-15
 
 > **Bản thử nghiệm (Pre-release / Beta):** Phát hành cho người dùng bật kênh cập nhật Beta để trải nghiệm sớm giao diện Cài đặt mới, bộ chọn Nhãn dán/Emoji nổi và sửa bố cục khung chat. Bản này **không tự động nhắc cập nhật** cho người dùng bản ổn định (`0.1.8`).

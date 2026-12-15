@@ -1,55 +1,55 @@
 ---
 name: ctdozlite (ứng dụng desktop egui)
-description: Ứng dụng Zalo native gọn nhẹ, tối ưu cho người dùng làm việc cả ngày; nền One Dark, bong bóng chat kiểu Zalo PC.
+description: Ứng dụng Zalo native gọn nhẹ, tối ưu cho người dùng làm việc cả ngày; bố cục và bề mặt theo phong cách macOS, màu nhấn xanh Zalo.
 colors:
-  dark-bg-app: "#22262B"
-  dark-bg-sidebar: "#22262B"
-  dark-bg-chat-canvas: "#1D2025"
-  dark-bg-elevated: "#282D33"
-  dark-bg-hover: "#2E333A"
-  dark-bg-selected: "#1F344D"
-  dark-bg-input: "#1A1D22"
-  dark-bg-input-track: "#1F2329"
-  dark-border: "#373D45"
-  dark-text-primary: "#E6E9EE"
-  dark-text-secondary: "#AAB2BE"
-  dark-text-muted: "#8E96A4"
+  dark-bg-app: "#26272B"
+  dark-bg-sidebar: "#222327"
+  dark-bg-chat-canvas: "#1E1F22"
+  dark-bg-elevated: "#2A2B30"
+  dark-bg-hover: "#303237"
+  dark-bg-selected: "#1F3A63"
+  dark-bg-input: "#1A1B1E"
+  dark-bg-input-track: "#2C2E33"
+  dark-border: "#34363B"
+  dark-text-primary: "#ECEDEF"
+  dark-text-secondary: "#B8BCC4"
+  dark-text-muted: "#9CA1AA"
   dark-primary: "#2563EB"
   dark-primary-hover: "#60A5FA"
   dark-online: "#4ADE80"
   dark-danger: "#DC2626"
   dark-danger-text: "#F87171"
   dark-warning: "#FBBF24"
-  dark-bubble-out-bg: "#1F344D"
-  dark-bubble-out-text: "#EBF0F6"
-  dark-bubble-out-meta: "#9DB2CC"
-  dark-bubble-in-bg: "#282D33"
-  dark-bubble-in-border: "#373D45"
-  dark-bubble-in-text: "#E6E9EE"
-  dark-bubble-in-meta: "#969FAE"
-  light-bg-app: "#F8FAFC"
-  light-bg-sidebar: "#F8FAFC"
-  light-bg-chat-canvas: "#EBF0F7"
+  dark-bubble-out-bg: "#1A62D6"
+  dark-bubble-out-text: "#FFFFFF"
+  dark-bubble-out-meta: "#E3EEFF"
+  dark-bubble-in-bg: "#2E3035"
+  dark-bubble-in-border: "#2E3035"
+  dark-bubble-in-text: "#ECEDEF"
+  dark-bubble-in-meta: "#A3A8B1"
+  light-bg-app: "#ECEEF2"
+  light-bg-sidebar: "#F7F8FA"
+  light-bg-chat-canvas: "#FFFFFF"
   light-bg-elevated: "#FFFFFF"
-  light-bg-hover: "#EDF2F7"
-  light-bg-selected: "#E5F1FF"
+  light-bg-hover: "#E8EAEE"
+  light-bg-selected: "#DDE9FF"
   light-bg-input: "#FFFFFF"
-  light-bg-input-track: "#E6ECF5"
-  light-border: "#CBD5E1"
-  light-text-primary: "#0F172A"
-  light-text-secondary: "#475569"
-  light-text-muted: "#5C6470"
+  light-bg-input-track: "#E8EAEE"
+  light-border: "#E1E4E9"
+  light-text-primary: "#1D1D1F"
+  light-text-secondary: "#4B5160"
+  light-text-muted: "#646B78"
   light-primary: "#0068FF"
   light-primary-hover: "#0055D4"
   light-online: "#047857"
   light-danger: "#C31818"
   light-warning: "#9A5B00"
-  light-bubble-out-bg: "#E5EFFF"
-  light-bubble-out-text: "#0F172A"
-  light-bubble-out-meta: "#435875"
-  light-bubble-in-bg: "#FFFFFF"
-  light-bubble-in-border: "#D8E0EC"
-  light-bubble-in-text: "#0F172A"
+  light-bubble-out-bg: "#005FE8"
+  light-bubble-out-text: "#FFFFFF"
+  light-bubble-out-meta: "#E3EEFF"
+  light-bubble-in-bg: "#EEF0F3"
+  light-bubble-in-border: "#EEF0F3"
+  light-bubble-in-text: "#1D1D1F"
   light-bubble-in-meta: "#5C6470"
 typography:
   body:
@@ -67,9 +67,12 @@ typography:
 rounded:
   xs: "6px"
   md: "8px"
+  row: "10px"
   pill: "11px"
   panel: "12px"
   hover-bar: "16px"
+  bubble: "18px"
+  composer: "22px"
 spacing:
   item-gap: "8px 6px"
   button-padding: "10px 6px"
@@ -79,11 +82,11 @@ components:
   bubble-in:
     backgroundColor: "{colors.dark-bubble-in-bg}"
     textColor: "{colors.dark-bubble-in-text}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.bubble}"
   bubble-out:
     backgroundColor: "{colors.dark-bubble-out-bg}"
     textColor: "{colors.dark-bubble-out-text}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.bubble}"
   reaction-pill:
     backgroundColor: "{colors.dark-bg-elevated}"
     textColor: "{colors.dark-text-primary}"
@@ -101,7 +104,7 @@ components:
 
 **Creative North Star: "Bàn làm việc ban đêm"** *(tên gọi do người viết đề xuất, chỉnh lại nếu bạn có tên khác)*
 
-ctdozlite là công cụ để mở cả ngày, không phải trang để ngắm. Giao diện tối, trầm, ít màu: mặt phẳng xám xanh kiểu One Dark làm nền, một màu xanh duy nhất để chỉ hành động, và bong bóng chat giữ dáng quen thuộc của Zalo PC để người dùng không phải học lại. Bản sáng dùng đúng màu xanh Zalo `#0068FF` trên nền trắng và canvas xanh xám nhạt như Zalo PC.
+ctdozlite là công cụ để mở cả ngày, không phải trang để ngắm. Từ v0.1.9 giao diện học theo macOS: sidebar nguồn xám nhạt có nhãn, danh sách hội thoại, vùng đọc trắng (bản tối: than chì trung tính), một màu nhấn xanh Zalo `#0068FF` cho hành động và vùng chọn. Bong bóng bo 18px, tin gửi màu nhấn đặc chữ trắng, tin nhận xám nhạt không viền. Mockup tham chiếu: canvas thiết kế "ctdozlite – Mockup UI phong cách macOS".
 
 Mật độ vừa phải, thiên về đọc nhanh: chữ nhỏ (đa số 11.5–13.5px), bo góc nhỏ (6–8px), viền 1px mảnh thay vì bóng đổ nặng. Biểu cảm nằm ở chi tiết chính xác (avatar, pill cảm xúc, thanh hover), không nằm ở trang trí.
 
@@ -110,7 +113,7 @@ Mật độ vừa phải, thiên về đọc nhanh: chữ nhỏ (đa số 11.5�
 - Phân tầng bằng độ sáng nền (app → sidebar → canvas → elevated → hover → selected), không phân tầng bằng bóng đổ.
 - Một màu nhấn (`primary`), dùng thưa.
 - Mọi chuỗi hiển thị cho người dùng bằng tiếng Việt, font phải hiển thị đủ dấu.
-- Cửa sổ không viền hệ điều hành (`with_decorations(false)`), nên app tự chịu trách nhiệm cho thanh tiêu đề và nút điều khiển.
+- Cửa sổ không viền hệ điều hành (`with_decorations(false)`), nên app tự chịu trách nhiệm cho thanh tiêu đề và nút điều khiển. Trên macOS là ba nút đèn giao thông bên trái (đỏ `#FF5F57`, vàng `#FEBC2E`, xanh `#28C840`, màu hệ thống được phép viết cứng); Windows/Linux giữ nút bên phải. Ghi đè bằng biến môi trường `CTDOZLITE_WINDOW_CONTROLS=mac|win`.
 
 ## Colors
 
@@ -170,7 +173,7 @@ Cỡ thực tế đang dùng nhiều nhất (đếm trong `messages.rs`/`workspa
 
 ## Layout
 
-Bố cục desktop ba cột (chế độ rộng >= 880px): **thanh điều hướng trái** (rộng 62px, avatar tài khoản 40px ở trên, hành động ở dưới), **sidebar hội thoại** (rộng 300px, thu gọn còn 68px có chấm chưa đọc ở < 620px), **vùng chat** (phần còn lại: danh sách tin, rồi ô soạn tin), và **Info Drawer** (nổi dạng **Info Overlay** khi < 880px).
+Bố cục desktop ba cột (chế độ rộng >= 880px): **sidebar nguồn** (rộng 212px: tài khoản ở trên, nhóm "Tin nhắn" / "Khám phá" có nhãn, Đồng bộ và Cài đặt ở đáy; dưới 880px thu về **thanh icon** 62px, dưới 620px còn 52px), **sidebar hội thoại** (rộng 300px, thu gọn còn 68px có chấm chưa đọc ở < 620px), **vùng chat** (phần còn lại: danh sách tin, rồi ô soạn tin), và **Info Drawer** (nổi dạng **Info Overlay** khi < 880px).
 
 - **Cửa sổ:** mặc định 1020×700, tối thiểu 480×360. Giao diện phải còn dùng được ở 480×360; Composer & nội dung không được bị đẩy khỏi đáy hoặc cắt ở mép phải.
 - **Chuyển động (Animations):** Tích hợp chuyển động mượt cho trượt tab, hover reaction bar, Info Overlay, Sticker Picker và Toast; có nút **Bật/Tắt** và thanh chỉnh tốc độ **50%–200%** trong **Cài đặt → Giao diện** (`animations_enabled`, `animation_speed`). Khi tắt, mọi chuyển trạng thái diễn ra tức thì (0ms).
@@ -199,17 +202,17 @@ Hệ thống **phẳng, phân tầng bằng tông nền**. Thứ tự từ sâu 
 
 ## Shapes
 
-Hình khối mềm nhưng nhỏ. Bo góc theo bậc, đếm từ code: **8px** (bong bóng, nút, ô nhập, mặc định của widget), **6px** (nút nhỏ, nút ảnh, hàng danh sách), **11px** (pill cảm xúc và chip), **12px** (khung panel/modal), **16px** (thanh hover). Avatar luôn tròn. Viền 1px, đổi sang `primary` khi hover/chọn.
+Hình khối mềm. Bo góc theo bậc, đếm từ code: **6px** (nút nhỏ, nút ảnh, hàng sidebar nguồn, góc nối trong cụm bong bóng), **8px** (nút, mặc định của widget), **10px** (hàng hội thoại), **11px** (pill cảm xúc và chip), **12px** (khung panel/modal), **16px** (thanh hover), **18px** (bong bóng), **22px** (ô soạn tin dạng viên thuốc). Avatar luôn tròn. Viền 1px, đổi sang `primary` khi hover/chọn.
 
 ### Named Rules
-**The Radius-Ladder Rule.** Chỉ dùng các bậc bo góc ở trên. Không phát minh bậc mới (7, 9, 10…) cho một chỗ.
+**The Radius-Ladder Rule.** Chỉ dùng các bậc bo góc ở trên. Không phát minh bậc mới (7, 9, 14…) cho một chỗ.
 
 ## Components
 
 ### Bong bóng tin nhắn
-- **Hình:** bo 8px, đệm 12×8.5px.
-- **Tin gửi đi:** căn phải, nền `bubble-out-bg`. Dòng cuối có giờ và trạng thái (Đang gửi / Đã nhận / Đã xem / Lỗi gửi) bằng chữ 11px.
-- **Tin nhận:** căn trái, nền `bubble-in-bg` kèm viền ở bản sáng, avatar 30px ở đầu cụm.
+- **Hình:** bo 18px, góc phía người gửi ở chân bong bóng thu còn 6px; bong bóng nối tiếp trong cụm thu cả góc đầu (`bubble_cluster_rounding`). Không viền.
+- **Tin gửi đi:** căn phải, nền màu nhấn đặc `bubble-out-bg`, chữ trắng. Mọi thứ vẽ bên trong (link, trạng thái, chip, trích dẫn) dùng palette dẫn xuất `on_outgoing_bubble()` để luôn đọc được. Dòng cuối có giờ và trạng thái (Đang gửi / Đã nhận / Đã xem / Lỗi gửi) bằng chữ 11px.
+- **Tin nhận:** căn trái, nền xám nhạt `bubble-in-bg`, không viền (chỉ vẽ viền nếu `theme.json` đặt `bubble_in_border` khác nền), avatar 30px ở đầu cụm.
 - **Sticker / ảnh không khung:** nền trong suốt, đệm 2px.
 - **Tương tác:** nhấp đúp để trả lời; chuột phải mở menu; rê chuột hiện thanh cảm xúc.
 
@@ -223,11 +226,15 @@ Hình khối mềm nhưng nhỏ. Bo góc theo bậc, đếm từ code: **8px** (
 - Rộng 236px, cao 32px, bo 16px, đệm 8×4px, có bóng (xem Elevation).
 - Sáu cảm xúc của Zalo (👍 ❤️ 😆 😮 😢 😠), icon 20px, theo sau là Trả lời và Chia sẻ. Đặt phía trên bong bóng nếu đủ chỗ, ngược lại ở phía dưới; luôn kẹp trong vùng nhìn thấy.
 
-### Thanh điều hướng trái
-- Rộng 62px, avatar tài khoản 40px (viền `primary-hover` 2px khi hover), chấm online có viền cắt khỏi avatar. Hành động phụ dồn xuống đáy.
+### Sidebar nguồn / thanh điều hướng trái
+- **Rộng (>= 880px):** 212px, nền `bg-app`. Đầu là avatar 32px + tên + "Đang hoạt động" (mở menu tài khoản). Hàng cao 30px, bo 6px: icon 16px màu nhấn, nhãn 13px, số đếm 11.5px `text-muted` bên phải. Chọn = lớp phủ trung tính (`text-primary` 8% / 12% ở bản tối), không dùng nền màu nhấn. Đồng bộ và Cài đặt nằm dưới đường kẻ ở đáy.
+- **Hẹp (< 880px):** thanh icon 62px như cũ, avatar 40px. Popover tài khoản / đồng bộ neo theo bề rộng thật của cột (`nav_popover_x`).
 
 ### Sidebar hội thoại
-- Rộng 300px. Hàng danh sách bo 6px; hover `bg-hover`; đang chọn `bg-selected`. Tên đậm hơn khi có tin chưa đọc.
+- Rộng 300px. Hàng danh sách bo 10px; hover `bg-hover`; đang chọn = nền `primary` đặc, mọi chữ/icon trên hàng chuyển sang `primary-fg` (palette `on_selected_row()`), huy hiệu chưa đọc đảo màu. Tên đậm hơn khi có tin chưa đọc.
+
+### Ô soạn tin
+- Nền vùng soạn = `bg-chat-canvas`. Ô nhập dạng viên thuốc bo 22px, viền `primary` khi focus. Nút gửi tròn 32px bên trong ô, màu nhấn khi có nội dung.
 
 ### Avatar
 - Tròn. Ảnh thật khi có; không có thì chữ cái đầu trên màu băm theo tên. Nhóm không có ảnh riêng dùng bố cục ghép `multi:`. Cỡ thường gặp: 40px (điều hướng), 34px (danh sách), 30px (trong chat).
