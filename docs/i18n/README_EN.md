@@ -4,7 +4,7 @@
 
 A lightweight, pure **Rust** Zalo Desktop client (`eframe`/`egui` + `ratatui`) communicating directly with Zalo Web/PC APIs and WebSockets — **zero Electron, zero Chromium, zero Node.js**.
 
-- **Quick Links:** [Website](https://ctdozlite.ctdo.net/) · [GitHub Releases](https://github.com/ctdoteam1110/ctdozlite/releases) · [Install Guide](../CAI_DAT.md)
+- **Quick Links:** [Website](https://ctdozlite.ctdo.net/) · [GitHub Releases](https://github.com/nbzezo/1807zalo/releases) · [Install Guide](../CAI_DAT.md)
 - **Before Opening an Issue:** [Features & Limits](../TINH_NANG.md) · [Known Issues](../DA_BIET.md) · [Troubleshooting](../KHAC_PHUC_SU_CO.md)
 
 ![Important Legal Disclaimer & IP Notice](../assets/warning-en.svg)
@@ -47,7 +47,7 @@ A lightweight, pure **Rust** Zalo Desktop client (`eframe`/`egui` + `ratatui`) c
 
 ## 📥 Installation & Quick Start
 
-Download prebuilt packages from **[GitHub Releases](https://github.com/ctdoteam1110/ctdozlite/releases)**:
+Download prebuilt packages from **[GitHub Releases](https://github.com/nbzezo/1807zalo/releases)**:
 
 | OS | Package | Quick Start |
 | :--- | :--- | :--- |

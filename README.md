@@ -3,15 +3,15 @@
 **[Tiếng Việt](README.md)** · **[English](docs/i18n/README_EN.md)** · **[한국어](docs/i18n/README_KO.md)** · **[日本語](docs/i18n/README_JA.md)** · **[简体中文](docs/i18n/README_ZH.md)**
 
 [![Website](https://img.shields.io/badge/website-ctdozlite.ctdo.net-0068FF.svg)](https://ctdozlite.ctdo.net/)
-[![Release](https://img.shields.io/github/v/release/ctdoteam1110/ctdozlite?label=release)](https://github.com/ctdoteam1110/ctdozlite/releases)
-[![CI & Release](https://github.com/ctdoteam1110/ctdozlite/actions/workflows/ci-release.yml/badge.svg)](https://github.com/ctdoteam1110/ctdozlite/actions/workflows/ci-release.yml)
+[![Release](https://img.shields.io/github/v/release/nbzezo/1807zalo?label=release)](https://github.com/nbzezo/1807zalo/releases)
+[![CI & Release](https://github.com/nbzezo/1807zalo/actions/workflows/ci-release.yml/badge.svg)](https://github.com/nbzezo/1807zalo/actions/workflows/ci-release.yml)
 [![Rust](https://img.shields.io/badge/rust-stable-orange.svg)](https://www.rust-lang.org/)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-blue.svg)](https://github.com/ctdoteam1110/ctdozlite/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-blue.svg)](https://github.com/nbzezo/1807zalo/releases)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 
 Client Zalo Desktop thuần **Rust** (`eframe`/`egui` + `ratatui`), kết nối trực tiếp API & WebSocket của Zalo Web/PC — **không Electron, không Chromium, không Node.js**.
 
-- **Tải nhanh:** [Website](https://ctdozlite.ctdo.net/) · [GitHub Releases](https://github.com/ctdoteam1110/ctdozlite/releases) · [Hướng dẫn cài đặt](docs/CAI_DAT.md)
+- **Tải nhanh:** [Website](https://ctdozlite.ctdo.net/) · [GitHub Releases](https://github.com/nbzezo/1807zalo/releases) · [Hướng dẫn cài đặt](docs/CAI_DAT.md)
 - **Tra cứu trước khi mở Issue:** [Tính năng & giới hạn](docs/TINH_NANG.md) · [Lỗi đã biết](docs/DA_BIET.md) · [Xử lý sự cố](docs/KHAC_PHUC_SU_CO.md)
 
 ![Cảnh báo miễn trừ trách nhiệm & sở hữu trí tuệ](docs/assets/warning-vi.svg)
@@ -25,8 +25,8 @@ Client Zalo Desktop thuần **Rust** (`eframe`/`egui` + `ratatui`), kết nối 
 
 ## Có gì mới trong v0.1.8 & bản thử nghiệm v0.1.9-beta
 
-- **Thử nghiệm ([`v0.1.9-beta` Pre-release](https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.9-beta)):** Làm mới giao diện **Cài đặt** theo nhóm thẻ đồng nhất Dark/Light Mode, thiết kế lại bộ chọn **Nhãn dán & Emoji** dạng popover nổi theo phong cách Zalo PC (lưới 4/6 cột mở rộng, tìm kiếm tích hợp, thanh dock bộ nhãn dán, tab Emoji Twemoji và gợi ý ngữ cảnh tinh gọn), đồng thời sửa triệt để lỗi cắt mép phải / sát mép dưới khung nhập chat. Xem [Changelog v0.1.9-beta](CHANGELOG.md#019-beta---2026-12-15).
-- **Ổn định ([`v0.1.8`](https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.8) — mới nhất cho mọi người dùng):**
+- **Thử nghiệm ([`v0.1.9-beta` Pre-release](https://github.com/nbzezo/1807zalo/releases/tag/v0.1.9-beta)):** Làm mới giao diện **Cài đặt** theo nhóm thẻ đồng nhất Dark/Light Mode, thiết kế lại bộ chọn **Nhãn dán & Emoji** dạng popover nổi theo phong cách Zalo PC (lưới 4/6 cột mở rộng, tìm kiếm tích hợp, thanh dock bộ nhãn dán, tab Emoji Twemoji và gợi ý ngữ cảnh tinh gọn), đồng thời sửa triệt để lỗi cắt mép phải / sát mép dưới khung nhập chat. Xem [Changelog v0.1.9-beta](CHANGELOG.md#019-beta---2026-12-15).
+- **Ổn định ([`v0.1.8`](https://github.com/nbzezo/1807zalo/releases/tag/v0.1.8) — mới nhất cho mọi người dùng):**
   - **Nâng cấp toàn diện gọi thoại & gọi video (Call / Video Call):** Giải mã video nhận & PIP bằng OpenH264 native (hỗ trợ dọc tới 1080p), tối ưu truyền webcam `640×480 @ 24fps` độ trễ thấp giữ nguyên thứ tự P-frame FIFO, sửa trễ âm thanh và bổ sung đầy đủ RTCP `SR+SDES`, TWCC feedback, Audio/Video NACK retransmission, Opus FEC cùng bảo mật log ở Production Mode.
   - **In ảnh trực tiếp ngay trong ứng dụng (`#277`):** Cửa sổ in ảnh native chuyên dụng với xem trước trực tiếp (WYSIWYG), xoay/lật, 8 khổ giấy, lưới `1`–`9` ảnh, chế độ Tài liệu, lưu PNG và in trực tiếp qua Win32 GDI / CUPS `lp`.
   - **Ổn định đồng bộ & trải nghiệm khung chat sau bản beta:** Hợp nhất chuẩn mã nhóm `group_wire_id` ([#296](https://github.com/ctdoteam1110/ctdozlite/pull/296)), phục hồi WebSocket Sync V2 & chống lặp lỗi `502` ([#295](https://github.com/ctdoteam1110/ctdozlite/pull/295)), khôi phục lịch sử nhóm đã lưu sau khởi động lại ([#264](https://github.com/ctdoteam1110/ctdozlite/pull/264)), giữ yên vị trí cuộn khi gộp tin nhắn ([#270](https://github.com/ctdoteam1110/ctdozlite/pull/270)), giữ ngắt dòng trong bong bóng chat ([#292](https://github.com/ctdoteam1110/ctdozlite/pull/292)), chọn thư mục Cài đặt trên luồng nền ([#283](https://github.com/ctdoteam1110/ctdozlite/pull/283)) và gia cố QR / HTTP REST / kiểm chứng rollback trình cập nhật. Xem chi tiết tại [Changelog v0.1.8](CHANGELOG.md#018---2026-12-15).
@@ -57,7 +57,7 @@ Client Zalo Desktop thuần **Rust** (`eframe`/`egui` + `ratatui`), kết nối 
 
 ## 📥 Cài đặt & Sử dụng nhanh
 
-Tải gói dựng sẵn mới nhất tại **[GitHub Releases](https://github.com/ctdoteam1110/ctdozlite/releases)** (xem kiểm tra SHA-256 chi tiết ở [`docs/CAI_DAT.md`](docs/CAI_DAT.md)):
+Tải gói dựng sẵn mới nhất tại **[GitHub Releases](https://github.com/nbzezo/1807zalo/releases)** (xem kiểm tra SHA-256 chi tiết ở [`docs/CAI_DAT.md`](docs/CAI_DAT.md)):
 
 | Hệ điều hành | Gói phát hành | Cách dùng |
 | :--- | :--- | :--- |

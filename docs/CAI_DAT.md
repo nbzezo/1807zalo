@@ -1,6 +1,6 @@
 # Hướng dẫn cài đặt ctdozlite
 
-Tải bản mới nhất tại **[GitHub Releases](https://github.com/ctdoteam1110/ctdozlite/releases)**. Mỗi bản phát hành đính kèm đầy đủ gói cho Linux, Windows và macOS; tên file chứa số phiên bản (dạng `x.y.z`).
+Tải bản mới nhất tại **[GitHub Releases](https://github.com/nbzezo/1807zalo/releases)**. Mỗi bản phát hành đính kèm đầy đủ gói cho Linux, Windows và macOS; tên file chứa số phiên bản (dạng `x.y.z`).
 
 > Trong các lệnh bên dưới, thay `<version>` bằng số phiên bản trong tên file bạn đã tải.
 

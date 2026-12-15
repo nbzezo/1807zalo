@@ -8884,7 +8884,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
     }
 }
 
-const GITHUB_REPO: &str = "ctdoteam1110/ctdozlite";
+const GITHUB_REPO: &str = "nbzezo/1807zalo";
 
 pub(crate) async fn fetch_github_latest_release(
     include_beta: bool,

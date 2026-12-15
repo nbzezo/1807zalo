@@ -58,7 +58,7 @@ pub const MAP_HTTP_TIMEOUT_SECS: u64 = 10;
 pub const MAP_USER_AGENT: &str = concat!(
     "ctdozlite/",
     env!("CARGO_PKG_VERSION"),
-    " (+https://github.com/ctdoteam1110/ctdozlite)"
+    " (+https://github.com/nbzezo/1807zalo)"
 );
 
 /// Structured geographic location attached to or extracted from a chat message.

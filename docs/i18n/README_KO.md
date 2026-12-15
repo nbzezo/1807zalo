@@ -4,7 +4,7 @@
 
 Electron이나 Chromium 없이 순수 **Rust**(`eframe`/`egui` + `ratatui`)로 구현되어 Zalo Web/PC API 및 WebSocket과 직접 통신하는 초경량 데스크톱 클라이언트입니다.
 
-- **빠른 링크:** [공식 웹사이트](https://ctdozlite.ctdo.net/) · [GitHub Releases](https://github.com/ctdoteam1110/ctdozlite/releases) · [설치 가이드](../CAI_DAT.md)
+- **빠른 링크:** [공식 웹사이트](https://ctdozlite.ctdo.net/) · [GitHub Releases](https://github.com/nbzezo/1807zalo/releases) · [설치 가이드](../CAI_DAT.md)
 - **이슈 등록 전 확인:** [기능 및 제한 사항](../TINH_NANG.md) · [알려진 문제](../DA_BIET.md) · [문제 해결](../KHAC_PHUC_SU_CO.md)
 
 ![중요 법적 면책 조항 및 지식재산권 안내](../assets/warning-ko.svg)
@@ -46,7 +46,7 @@ Electron이나 Chromium 없이 순수 **Rust**(`eframe`/`egui` + `ratatui`)로 �
 
 ## 📥 다운로드 및 빠른 실행
 
-**[GitHub Releases](https://github.com/ctdoteam1110/ctdozlite/releases)**에서 운영체제별 패키지를 다운로드할 수 있습니다:
+**[GitHub Releases](https://github.com/nbzezo/1807zalo/releases)**에서 운영체제별 패키지를 다운로드할 수 있습니다:
 
 | 운영체제 | 패키지 | 실행 방법 |
 | :--- | :--- | :--- |

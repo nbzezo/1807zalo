@@ -9,7 +9,7 @@
 #define MyAppNumericVersion MyAppVersion
 #endif
 #define MyAppPublisher "ctdoteam1110"
-#define MyAppURL "https://github.com/ctdoteam1110/ctdozlite"
+#define MyAppURL "https://github.com/nbzezo/1807zalo"
 #define MyAppExeName "ctdozlite.exe"
 
 [Setup]

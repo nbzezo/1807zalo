@@ -4,7 +4,7 @@
 
 纯 **Rust**（`eframe`/`egui` + `ratatui`）编写的超轻量 Zalo 桌面客户端，直接连接 Zalo Web/PC API 与 WebSocket —— **无 Electron、无 Chromium、无 Node.js**。
 
-- **快捷入口：** [项目官网](https://ctdozlite.ctdo.net/) · [GitHub Releases](https://github.com/ctdoteam1110/ctdozlite/releases) · [安装指南](../CAI_DAT.md)
+- **快捷入口：** [项目官网](https://ctdozlite.ctdo.net/) · [GitHub Releases](https://github.com/nbzezo/1807zalo/releases) · [安装指南](../CAI_DAT.md)
 - **提交 Issue 前请查阅：** [功能与限制](../TINH_NANG.md) · [已知问题](../DA_BIET.md) · [故障排除](../KHAC_PHUC_SU_CO.md)
 
 ![重要声明 —— 免责条款与知识产权说明](../assets/warning-zh.svg)
@@ -46,7 +46,7 @@
 
 ## 📥 下载安装与常用命令
 
-前往 **[GitHub Releases](https://github.com/ctdoteam1110/ctdozlite/releases)** 下载对应系统的预编译包：
+前往 **[GitHub Releases](https://github.com/nbzezo/1807zalo/releases)** 下载对应系统的预编译包：
 
 | 操作系统 | 安装包类型 | 使用方式 |
 | :--- | :--- | :--- |
