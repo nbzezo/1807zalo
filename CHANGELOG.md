@@ -5,6 +5,14 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
+> **Bản phát hành đầu tiên của nhánh phát triển độc lập** tại [`nbzezo/1807zalo`](https://github.com/nbzezo/1807zalo). Từ bản này, ứng dụng kiểm tra và tải bản cập nhật từ GitHub Releases của repo này.
+
+### Thay đổi nguồn cập nhật
+
+- **Trình cập nhật trỏ về `nbzezo/1807zalo`** (`src/gui/worker.rs`, `.github/workflows/ci-release.yml`): Kiểm tra bản mới qua GitHub Releases API và `latest.json` của repo này; `latest.json` lấy đường dẫn tải từ `GITHUB_REPOSITORY`. Cập nhật kèm URL trong `Cargo.toml`, bộ cài Windows, gói `.rpm`, User-Agent bản đồ, mẫu báo lỗi và liên kết tải trong README/tài liệu.
+
 ### Điểm nhấn giao diện & trải nghiệm (UI / UX)
 
 - **Giao diện phong cách macOS** (`src/gui/theme.rs`, `src/gui/workspace.rs`, `src/gui/messages.rs`, `src/gui.rs`): Bảng màu sáng/tối mới (sidebar xám nhạt, vùng đọc trắng / than chì trung tính, đạt WCAG AA), sidebar nguồn 212px có nhãn ("Tin nhắn", "Khám phá", Đồng bộ, Cài đặt) ở cửa sổ ≥ 880px, hàng hội thoại đang chọn tô màu nhấn đặc, bong bóng bo 18px theo cụm không viền với tin gửi màu nhấn đặc chữ trắng, ô soạn tin dạng viên thuốc với nút gửi tròn, và ba nút đèn giao thông bên trái thanh tiêu đề trên macOS (`CTDOZLITE_WINDOW_CONTROLS=mac|win` để ghi đè). Kèm bộ test hồi quy `tests/macos_ui_regressions.rs`.
