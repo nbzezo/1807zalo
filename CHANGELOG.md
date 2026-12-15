@@ -5,6 +5,14 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Quy trình phát hành
+
+- **Tách CI và phát hành** (`.github/workflows/ci.yml`, `.github/workflows/ci-release.yml`): Mỗi lần đẩy lên `main` hoặc mở PR chỉ chạy kiểm tra quy tắc và `cargo test` trên Linux, lượt mới huỷ lượt cũ. Gói cài đặt chỉ được build khi phát hành, trong một hàng chờ riêng không bị huỷ giữa chừng.
+- **Phát hành tự động chỉ gồm Windows**: Gói Linux và macOS chỉ build khi chạy tay workflow Release và tick `linux` / `macos`, để việc phát hành không phải chờ máy macOS của GitHub.
+- **Cổng duyệt trước khi phát hành**: Bước tạo tag và GitHub Release chờ duyệt trong môi trường `release`.
+- **Script nâng phiên bản** (`scripts/release.py`): Một lệnh nâng phiên bản trong `Cargo.toml`, `Cargo.lock`, đổi mục `[Unreleased]` của CHANGELOG thành mục có ngày và chạy kiểm tra; `--check` dùng trong CI để bắt lệch phiên bản.
+- **Quy ước đánh số SemVer** (`docs/adr/0003-changelog-policy.md`): Tăng số giữa khi có tính năng mới, số cuối khi sửa lỗi; bản thử nghiệm dạng `X.Y.Z-beta.N`.
+
 ## [0.2.0] - 2026-12-15
 
 > **Bản phát hành đầu tiên của nhánh phát triển độc lập** tại [`nbzezo/1807zalo`](https://github.com/nbzezo/1807zalo). Từ bản này, ứng dụng kiểm tra và tải bản cập nhật từ GitHub Releases của repo này.

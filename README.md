@@ -4,7 +4,7 @@
 
 [![Website](https://img.shields.io/badge/website-ctdozlite.ctdo.net-0068FF.svg)](https://ctdozlite.ctdo.net/)
 [![Release](https://img.shields.io/github/v/release/nbzezo/1807zalo?label=release)](https://github.com/nbzezo/1807zalo/releases)
-[![CI & Release](https://github.com/nbzezo/1807zalo/actions/workflows/ci-release.yml/badge.svg)](https://github.com/nbzezo/1807zalo/actions/workflows/ci-release.yml)
+[![CI](https://github.com/nbzezo/1807zalo/actions/workflows/ci.yml/badge.svg)](https://github.com/nbzezo/1807zalo/actions/workflows/ci.yml) [![Release](https://github.com/nbzezo/1807zalo/actions/workflows/ci-release.yml/badge.svg)](https://github.com/nbzezo/1807zalo/actions/workflows/ci-release.yml)
 [![Rust](https://img.shields.io/badge/rust-stable-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-blue.svg)](https://github.com/nbzezo/1807zalo/releases)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
