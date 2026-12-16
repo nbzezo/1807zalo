@@ -57,4 +57,52 @@ Kiểm thử hồi quy: `tests/api_auth_and_scheduled_tools_regressions.rs` (4 t
 
 1. **v0.1.9:** làm xanh clippy + thêm job CI, ghim toolchain, cập nhật tài liệu trạng thái.
 2. **v0.2.0:** ký Ed25519 cho updater, giới hạn kết nối REST, tách `chat.rs` / `gui/modals.rs` (ratchet `R13`).
-3. **v0.2.x:** chỉnh sửa tin nhắn, voice không cần ffmpeg, MCP mở rộng (unread/file), webhook, FTS5.
+3. **v0.2.x:** chỉnh sửa tin nhắn, voice không cần ffmpeg, webhook. *(MCP unread/file và FTS5 đã xong ở `edc6a75`.)*
+
+## 5. Việc còn tồn đọng sau phiên rà soát (cập nhật 2026-12-16; tính năng ở `edc6a75`)
+
+### 5.1 Cần kiểm thử thủ công trên Windows (chưa làm)
+
+- [ ] Chưa chạy trên máy Windows thật. Mới chỉ `cargo check --target x86_64-pc-windows-gnu` (lib, bin `ctdozlite`, tests) trên Linux; chưa build MSVC, chưa chạy bộ test trên Windows.
+- [ ] `zalo_mark_read` và `zalo_send_file` **chưa thử với Zalo thật**: test tự động cố ý không gọi mạng. Cần thử bằng tài khoản phụ:
+  - đánh dấu đã đọc 1-1 và nhóm, kiểm tra điện thoại hết hiện chưa đọc;
+  - gửi ảnh, PDF, video;
+  - đường dẫn `C:\...`, ổ mạng và tệp có dấu tiếng Việt trong tên.
+- [ ] Đo thời gian dựng chỉ mục FTS5 lần đầu trên DB lớn thật (hàng trăm nghìn tin), vì việc này chạy đồng bộ khi mở DB.
+- [ ] Thử ô tìm kiếm GUI với FTS5: kết quả không dấu, toán tử `from:` / `has:`, và trường hợp tìm chuỗi giữa từ (đi đường `LIKE` dự phòng).
+
+### 5.2 Hạn chế đã biết của tính năng mới
+
+- Phần tìm kiếm DB của GUI (`src/gui/workspace.rs`, `search_messages_advanced`) vẫn mở DB **trên luồng UI** mỗi lần gõ. Nên chuyển sang `WorkerCmd` và trả kết quả qua `GuiEvent`.
+- Khi FTS5 không có kết quả, hệ thống vẫn quét `LIKE` toàn bảng như trước. Có thể giới hạn: chỉ dự phòng khi truy vấn ≤ 2 ký tự hoặc người dùng bấm "Tìm sâu hơn".
+- `messages_fts` gắn theo `rowid`. Nếu sau này thêm `VACUUM` thì phải gọi `MessageStore::rebuild_fts()` ngay sau đó.
+- `zalo_list_unread` chỉ đếm hội thoại đã có mốc đã đọc (`threads.last_read_msg_id`). Hội thoại chưa có mốc thì không hiện, và trạng thái tắt thông báo không được tính vì cài đặt đó nằm ngoài DB.
+- `zalo_mark_read` khi GUI đang chạy không cập nhật ngay huy hiệu trong RAM của GUI, mà chờ sự kiện "đã xem" từ máy chủ đồng bộ về.
+
+### 5.3 Hạng mục rà soát chưa xử lý (xem mục 2)
+
+- [ ] Sửa 194 lỗi clippy, thêm job clippy vào `ci-release.yml`, ghim toolchain bằng `rust-toolchain.toml`.
+- [ ] Ký Ed25519 cho `latest.json` / `SHA256SUMS` của trình cập nhật.
+- [ ] REST server: thêm `Semaphore` giới hạn kết nối, kiểm tra `Host` header, chặn dò token sai nhiều lần.
+- [ ] Tách `gui/modals.rs`, `chat.rs`, `gui/workspace.rs`, `gui.rs`, `gui/worker.rs` và thêm ratchet `R13`.
+- [ ] Tài liệu cũ:
+  - `TINH_NANG.md` vẫn ghi "kiểm chứng v0.1.7";
+  - `DA_BIET.md` cần chạy lại `scripts/gen-known-issues.sh`;
+  - `FEATURE_CHECKLIST.md` cần đổi `R1..R8` thành `R1..R12`;
+  - `KE_HOACH_PRODUCTION.md` cần cập nhật các chặng đã xong.
+
+### 5.4 Tính năng đề xuất chưa làm
+
+- [ ] Chỉnh sửa tin nhắn đã gửi. Cần ghi lại giao thức vào `docs/re-notes/` trước.
+- [ ] Tin nhắn thoại không cần `ffmpeg`.
+- [ ] Webhook gửi ra ngoài khi có tin mới.
+- [ ] Sao lưu/khôi phục mã hóa toàn bộ dữ liệu.
+- [ ] Ổn định gọi nhóm.
+- Tạm hoãn vì đang tập trung Windows: icon menu bar trên macOS.
+
+### 5.5 Phối hợp 3 phiên
+
+- [x] Bước 1: nhánh `claude/vibrant-wright-6ed2ko` đã vào `main` (`edc6a75`).
+- [x] Bước 2: phiên macOS (`claude/blissful-lamport-indbq3`) đã merge vào `main` (`cb95496`).
+- [x] Bước 3: nhánh đổi slug (`claude/kind-ride-fnwgly`) đã merge cuối (`e5c479a`, 598 test pass).
+- Sau đó `main` tiếp tục nhận các bản phát hành v0.2.0 → v0.4.0 (`082c849`). Ghi chú này được merge cùng lượt đó.

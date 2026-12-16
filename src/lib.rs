@@ -46,6 +46,8 @@ pub mod sync_v2_crypto;
 /// Operating-system UI font discovery for the "follow the computer" font choice.
 pub mod system_font;
 pub mod system_motion;
+/// Display-side Unicode normalization (NFC) for text rendered without a shaper.
+pub mod text_norm;
 pub mod group_llm;
 pub mod group_stats;
 pub mod group_watch;

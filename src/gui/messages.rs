@@ -1429,6 +1429,7 @@ fn mention_names(msg: &ChatMessage, text: &str) -> Option<Vec<String>> {
             let len = num(m.get("len"))?;
             let slice = utf16.get(pos..pos.checked_add(len)?)?;
             let name = String::from_utf16(slice).ok()?;
+            let name = crate::text_norm::nfc(&name).into_owned();
             let name = name.trim().trim_start_matches('@').trim().to_string();
             (!name.is_empty()).then_some(name)
         })
@@ -1940,11 +1941,13 @@ pub(super) fn render_chat_markdown_block_opts(
     zalo_bold: bool,
 ) -> Option<String> {
     if !enabled {
-        ui.add(egui::Label::new(RichText::new(raw).role(TextRole::Body).color(text_col)).wrap());
+        let raw = crate::text_norm::nfc(raw);
+        ui.add(egui::Label::new(RichText::new(raw.as_ref()).role(TextRole::Body).color(text_col)).wrap());
         return None;
     }
     let mut clicked_mention: Option<String> = None;
-    for block in split_md_blocks(raw) {
+    let raw = crate::text_norm::nfc(raw);
+    for block in split_md_blocks(&raw) {
         match block {
             MdBlock::Code { lang, body } => render_code_block(ui, &lang, &body, pal),
             MdBlock::Table { headers, rows } => {
@@ -2472,7 +2475,7 @@ fn render_location_card(
 /// Whitespace between tokens is kept verbatim so multi-line messages keep their line
 /// breaks and blank lines; only the leading and trailing whitespace is trimmed.
 fn sanitize_message_markers(text: &str) -> String {
-    let replaced = text
+    let replaced = crate::text_norm::nfc(text)
         .replace("[Hình ảnh]", "Hình ảnh")
         .replace("[Tập tin]", "Tập tin");
     let mut out = String::with_capacity(replaced.len());

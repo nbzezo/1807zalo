@@ -187,6 +187,8 @@ pub(crate) fn format_sidebar_time(ts_raw: i64, now_unix_secs: i64, fallback: &st
 }
 
 pub(super) fn fit_text_to_width(ui: &egui::Ui, text: &str, font: &FontId, max_w: f32) -> String {
+    let normalized = crate::text_norm::nfc(text);
+    let text: &str = &normalized;
     if max_w < 8.0 || text.is_empty() {
         return String::new();
     }
@@ -223,7 +225,8 @@ pub fn sanitize_sidebar_preview_text(raw: &str) -> String {
 
 /// Sanitize Zalo internal shortcode tokens and raw bracket markers for sidebar previews.
 fn sanitize_sidebar_preview(raw: &str) -> (Option<bool>, String) {
-    let trimmed = raw.trim();
+    let normalized = crate::text_norm::nfc(raw);
+    let trimmed = normalized.trim();
     if trimmed.is_empty() {
         return (None, String::new());
     }
@@ -2497,7 +2500,7 @@ impl ZaloGuiApp {
                                         t.name, narrow_unread
                                     ))
                                 } else {
-                                    row_resp.on_hover_text_named(&t.name)
+                                    row_resp.on_hover_text_named(crate::text_norm::nfc(&t.name))
                                 }
                             } else {
                                 row_resp
@@ -10722,9 +10725,9 @@ impl ZaloGuiApp {
                     toggle_req = Some((s.id, on));
                 }
                 let name_txt = if s.enabled {
-                    RichText::new(&s.name).role(TextRole::Label).color(pal.text_primary).strong()
+                    RichText::new(crate::text_norm::nfc(&s.name)).role(TextRole::Label).color(pal.text_primary).strong()
                 } else {
-                    RichText::new(&s.name).role(TextRole::Caption).color(pal.text_muted)
+                    RichText::new(crate::text_norm::nfc(&s.name)).role(TextRole::Caption).color(pal.text_muted)
                 };
                 ui.label(name_txt);
                 ui.label(

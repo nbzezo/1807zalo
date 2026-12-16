@@ -222,7 +222,7 @@ impl ZaloGuiApp {
                                     );
                                 }
                                 ui.add_space(6.0);
-                                ui.label(RichText::new(&row.name).role(TextRole::Body).color(
+                                ui.label(RichText::new(crate::text_norm::nfc(&row.name)).role(TextRole::Body).color(
                                     if row.unknown {
                                         pal.text_muted
                                     } else {
