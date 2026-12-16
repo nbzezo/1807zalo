@@ -5,6 +5,24 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-16
+
+### Giao diện
+
+- **Thu gọn thanh điều hướng**: Nút mới cạnh tiêu đề "Tin nhắn" thu thanh điều hướng trái thành thanh biểu tượng; nút ở cuối thanh biểu tượng mở lại. Cột trượt mượt khi đổi và lựa chọn được ghi nhớ giữa các lần mở.
+- **Chữ sắc nét hơn**: Viền chữ không còn bị loang mờ (đổi cách tính độ trong suốt của nét chữ sang cách egui dùng từ bản 0.31, qua bản vá `vendor/egui_glow`). Bộ cài Windows khai báo DPI Per-Monitor V2 ngay trong manifest.
+- **Màu có chiều sâu hơn**: Bong bóng tin nhắn có bóng đổ nhẹ, đường viền rõ hơn, các lớp nền ở chế độ tối tách bậc rõ hơn; độ tương phản chữ vẫn đạt WCAG AA.
+
+### Sửa lỗi
+
+- **Biểu tượng bị thay bằng ký tự lạ**: Font hệ thống có ký tự riêng trùng mã với bộ biểu tượng Lucide (ví dụ Inter vẽ ô số 7 thay cho biểu tượng tải lại). Các ký tự đó giờ bị bỏ khỏi font hệ thống trước khi dùng.
+- **Start menu / Desktop vẫn hiện "ctdozlite"**: Máy cài từ thời tên cũ và cập nhật trong app vẫn giữ lối tắt `ctdozlite.lnk` với logo cũ. App tự viết lại các lối tắt đó thành "1807zalo" với logo mới; bộ cài không dùng lại thư mục Start menu "ctdozlite" nữa. Mục đã ghim trong Start menu cần bỏ ghim và ghim lại.
+- **Font theo hệ thống trên Linux/macOS**: Đường dẫn font từ `fc-match` được chấp nhận trên mọi hệ điều hành.
+
+### Hiệu năng
+
+- **Danh sách hội thoại cuộn nhẹ hơn**: Trạng thái từng dòng (ghim, tắt thông báo, ẩn, lưu trữ, nhãn) chỉ được tính cho các dòng đang hiển thị, và không còn duyệt toàn bộ tin nhắn của mọi hội thoại ở mỗi khung hình.
+
 ## [0.3.0] - 2026-12-16
 
 ### Đổi tên & nhận diện

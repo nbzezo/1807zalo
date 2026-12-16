@@ -377,11 +377,16 @@ impl ZaloGuiApp {
             ctx.request_repaint();
         }
         // Wide windows get a macOS-style labeled source list; compact ones keep the icon rail.
-        let wide_nav = !is_compact_w;
-        let left_rail_w = left_nav_width(wide_nav, is_narrow_w);
+        // The user can also collapse the source list into the rail on wide windows.
+        let nav_can_expand = !is_compact_w && self.settings.nav_collapsed;
+        let wide_target = !is_compact_w && !self.settings.nav_collapsed;
+        let nav_t = ctx.animate_bool_with_time(Id::new("left_nav_expand_anim"), wide_target, 0.16);
+        let left_rail_w = animated_left_nav_width(nav_t, is_narrow_w);
+        // Switch content halfway through the slide so labels never render in a 62 px column.
+        let wide_nav = nav_t >= 0.5;
         ctx.data_mut(|d| d.insert_temp(Id::new(LEFT_NAV_WIDTH_KEY), left_rail_w));
 
-        egui::SidePanel::left(if wide_nav { "left_nav_source_list" } else { "left_nav_rail" })
+        egui::SidePanel::left("left_nav")
             .resizable(false)
             .exact_width(left_rail_w)
             .frame(
@@ -659,8 +664,32 @@ impl ZaloGuiApp {
                     }
 
                     // Push bottom actions to the bottom of the Left Rail
-                    let rem_h = (ui.available_height() - 100.0).max(12.0);
+                    let expand_h = if nav_can_expand { 40.0 + 6.0 } else { 0.0 };
+                    let rem_h = (ui.available_height() - 100.0 - expand_h).max(12.0);
                     ui.add_space(rem_h);
+
+                    if nav_can_expand {
+                        let (exp_rect, exp_resp) =
+                            ui.allocate_exact_size(Vec2::new(40.0, 40.0), Sense::click());
+                        if exp_resp.hovered() {
+                            ui.painter()
+                                .rect_filled(exp_rect, Rounding::same(10.0), pal.bg_hover);
+                        }
+                        draw_icon_sidebar_toggle(
+                            ui.painter(),
+                            exp_rect.center(),
+                            17.0,
+                            if exp_resp.hovered() { pal.primary_hover } else { pal.text_secondary },
+                        );
+                        if exp_resp
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text("Mở rộng thanh điều hướng")
+                            .clicked()
+                        {
+                            self.set_nav_collapsed(ctx, false);
+                        }
+                        ui.add_space(6.0);
+                    }
 
                     // Bottom Action 1: Sync Center Popover Trigger
                     let (sync_rect, sync_resp) =
@@ -2010,30 +2039,24 @@ impl ZaloGuiApp {
                             && sidebar_stranger_box.count > 0;
                         let mut stranger_box_drawn = !show_stranger_box_row;
                         for &i in &filtered_indices {
-                            let (is_user_pinned, row_latest_ts) = {
+                            // The latest-timestamp scan walks every message of the thread, so it
+                            // runs only until the stranger box has found its slot.
+                            let place_stranger_box = !stranger_box_drawn && {
                                 let t = &self.threads[i];
-                                let pinned = t.presentation.pinned
-                                    || self.settings.pinned_threads.contains(&t.id)
-                                    || crate::chat::is_pinned_in_list(
-                                        &t.id,
-                                        t.is_group,
-                                        &self.settings.pinned_threads,
-                                    );
-                                let latest = t
-                                    .messages
-                                    .iter()
-                                    .map(|m| normalize_ts_ms(m.ts))
-                                    .max()
-                                    .unwrap_or(0)
-                                    .max(normalize_ts_ms(t.presentation.last_message_ts));
-                                (pinned, latest)
+                                !thread_is_pinned(t, &self.settings.pinned_threads)
+                                    && (sidebar_stranger_box.latest_ts == 0 || {
+                                        let row_latest_ts = t
+                                            .messages
+                                            .iter()
+                                            .map(|m| normalize_ts_ms(m.ts))
+                                            .max()
+                                            .unwrap_or(0)
+                                            .max(normalize_ts_ms(t.presentation.last_message_ts));
+                                        normalize_ts_ms(sidebar_stranger_box.latest_ts)
+                                            >= row_latest_ts
+                                    })
                             };
-                            if !stranger_box_drawn
-                                && !is_user_pinned
-                                && (sidebar_stranger_box.latest_ts == 0
-                                    || normalize_ts_ms(sidebar_stranger_box.latest_ts)
-                                        >= row_latest_ts)
-                            {
+                            if place_stranger_box {
                                 stranger_box_drawn = true;
                                 self.render_stranger_box_row(
                                     ui,
@@ -2046,16 +2069,6 @@ impl ZaloGuiApp {
                             }
                             let t = &self.threads[i];
                             let is_selected = i == self.selected_thread_index;
-                            let is_pinned_cloud = is_user_pinned;
-                            let is_muted = crate::unread::is_thread_muted(
-                                &self.settings.muted_threads,
-                                t,
-                                now_unix,
-                            );
-                            let is_hidden = self.settings.hidden_threads.contains(&t.id)
-                                || t.presentation.hidden;
-                            let is_archived_now = self.is_thread_archived(&t.id, t.is_group);
-                            let cur_label = self.settings.thread_labels.get(&t.id).cloned();
                             let row_height = density.sidebar_row_height(sidebar_is_rail);
                             let (alloc_rect, row_resp) = ui.allocate_exact_size(
                                 Vec2::new(row_target_w, row_height),
@@ -2068,6 +2081,18 @@ impl ZaloGuiApp {
                             if !ui.is_rect_visible(row_rect) {
                                 continue;
                             }
+                            // Per-row state is only needed for the rows actually painted.
+                            let is_user_pinned = thread_is_pinned(t, &self.settings.pinned_threads);
+                            let is_pinned_cloud = is_user_pinned;
+                            let is_muted = crate::unread::is_thread_muted(
+                                &self.settings.muted_threads,
+                                t,
+                                now_unix,
+                            );
+                            let is_hidden = self.settings.hidden_threads.contains(&t.id)
+                                || t.presentation.hidden;
+                            let is_archived_now = self.is_thread_archived(&t.id, t.is_group);
+                            let cur_label = self.settings.thread_labels.get(&t.id).cloned();
 
                             // macOS source-list selection: solid accent row, every token re-based on it.
                             let sel_pal = is_selected.then(|| pal.on_selected_row());
@@ -12308,6 +12333,13 @@ mod composer_layout_tests {
     }
 }
 
+/// Whether a sidebar row shows as pinned (server flag or local pin list).
+fn thread_is_pinned(t: &crate::chat::Thread, pinned_ids: &[String]) -> bool {
+    t.presentation.pinned
+        || pinned_ids.contains(&t.id)
+        || crate::chat::is_pinned_in_list(&t.id, t.is_group, pinned_ids)
+}
+
 /// Width of the left navigation column for the current breakpoint.
 pub fn left_nav_width(wide_nav: bool, is_narrow_w: bool) -> f32 {
     if wide_nav {
@@ -12319,8 +12351,38 @@ pub fn left_nav_width(wide_nav: bool, is_narrow_w: bool) -> f32 {
     }
 }
 
+/// Column width while the nav slides between the icon rail (`t = 0`) and the source list (`t = 1`).
+pub fn animated_left_nav_width(t: f32, is_narrow_w: bool) -> f32 {
+    let t = if t.is_finite() { t.max(0.0).min(1.0) } else { 1.0 };
+    let rail = left_nav_width(false, is_narrow_w);
+    let wide = left_nav_width(true, is_narrow_w);
+    (rail + (wide - rail) * t).round()
+}
+
+/// "Sidebar" glyph: a rounded frame with a filled left pane.
+fn draw_icon_sidebar_toggle(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+    let frame = Rect::from_center_size(center, Vec2::new(size, size * 0.82));
+    painter.rect_stroke(frame, Rounding::same(size * 0.16), Stroke::new(1.5_f32, color));
+    let split_x = frame.left() + frame.width() * 0.36;
+    painter.line_segment(
+        [Pos2::new(split_x, frame.top()), Pos2::new(split_x, frame.bottom())],
+        Stroke::new(1.5_f32, color),
+    );
+    let pane = Rect::from_min_max(
+        Pos2::new(frame.left() + 2.5, frame.top() + 2.5),
+        Pos2::new(split_x - 2.0, frame.bottom() - 2.5),
+    );
+    if pane.width() > 0.5 && pane.height() > 0.5 {
+        painter.rect_filled(pane, Rounding::same(1.0), color.gamma_multiply(0.35));
+    }
+}
+
 /// Section caption of the source list ("Tin nhắn", "Khám phá").
 fn nav_section_header(ui: &mut egui::Ui, pal: &ThemePalette, text: &str) {
+    nav_section_header_rect(ui, pal, text);
+}
+
+fn nav_section_header_rect(ui: &mut egui::Ui, pal: &ThemePalette, text: &str) -> Rect {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::hover());
     ui.painter().text(
         Pos2::new(rect.left() + 8.0, rect.bottom() - 5.0),
@@ -12329,6 +12391,7 @@ fn nav_section_header(ui: &mut egui::Ui, pal: &ThemePalette, text: &str) {
         FontId::proportional(11.0),
         pal.text_muted,
     );
+    rect
 }
 
 /// One labeled source-list row: tinted icon, label, optional trailing count.
@@ -12385,6 +12448,15 @@ fn nav_source_row(
 }
 
 impl ZaloGuiApp {
+    /// Collapse or expand the labeled source list and persist the choice.
+    pub(super) fn set_nav_collapsed(&mut self, ctx: &egui::Context, collapsed: bool) {
+        if self.settings.nav_collapsed != collapsed {
+            self.settings.nav_collapsed = collapsed;
+            self.settings.save();
+        }
+        ctx.request_repaint();
+    }
+
     pub(super) fn nav_toggle_profile_menu(&mut self) {
         self.profile_menu_open = !self.profile_menu_open;
         if self.profile_menu_open {
@@ -12540,7 +12612,32 @@ impl ZaloGuiApp {
             n => n.to_string(),
         };
 
-        nav_section_header(ui, pal, "Tin nhắn");
+        let msg_hdr = nav_section_header_rect(ui, pal, "Tin nhắn");
+        let col_rect = Rect::from_center_size(
+            Pos2::new(msg_hdr.right() - 13.0, msg_hdr.center().y + 2.0),
+            Vec2::new(24.0, 22.0),
+        );
+        let col_resp = ui.interact(col_rect, Id::new("left_nav_collapse_btn"), Sense::click());
+        if col_resp.hovered() {
+            ui.painter().rect_filled(
+                col_rect,
+                Rounding::same(5.0),
+                pal.text_primary.gamma_multiply(0.07),
+            );
+        }
+        draw_icon_sidebar_toggle(
+            ui.painter(),
+            col_rect.center(),
+            14.0,
+            if col_resp.hovered() { pal.primary_hover } else { pal.text_muted },
+        );
+        if col_resp
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text("Thu gọn thanh điều hướng")
+            .clicked()
+        {
+            self.set_nav_collapsed(ctx, true);
+        }
         if nav_source_row(ui, pal, is_msg_nav, "Tất cả tin nhắn", &unread_txt, draw_icon_chat_nav)
             .on_hover_text("Tin nhắn")
             .clicked()

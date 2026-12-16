@@ -364,6 +364,7 @@ fn main() -> Result<()> {
                 let _ = AttachConsole(0xFFFF_FFFF); // ATTACH_PARENT_PROCESS
             }
         }
+        zalo_rust::legacy_shortcuts::spawn_legacy_shortcut_migration();
         let mut viewport = eframe::egui::ViewportBuilder::default()
             .with_app_id("1807zalo")
             .with_decorations(false)

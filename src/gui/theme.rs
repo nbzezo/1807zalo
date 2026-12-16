@@ -87,6 +87,22 @@ pub(crate) fn contrast_ratio(c1: Color32, c2: Color32) -> f32 {
 }
 
 impl ThemePalette {
+    /// Soft elevation under a chat bubble, so bubbles read as layered on the canvas.
+    /// Outgoing bubbles cast an accent-tinted shadow; incoming ones a neutral one.
+    pub(super) fn bubble_shadow(&self, outgoing: bool) -> egui::epaint::Shadow {
+        let color = match (self.is_dark, outgoing) {
+            (true, _) => Color32::from_black_alpha(90),
+            (false, true) => self.bubble_out_bg.gamma_multiply(0.22),
+            (false, false) => Color32::from_black_alpha(20),
+        };
+        egui::epaint::Shadow {
+            offset: Vec2::new(0.0, 1.0),
+            blur: if self.is_dark { 4.0 } else { 6.0 },
+            spread: 0.0,
+            color,
+        }
+    }
+
     pub(super) fn soft_tint(&self, accent: Color32) -> Color32 {
         accent.gamma_multiply(if self.is_dark { 0.14 } else { 0.08 })
     }
@@ -108,14 +124,14 @@ impl ThemePalette {
         Self {
             is_dark: true,
             bg_app: Color32::from_rgb(38, 39, 43),          // #26272B source-list sidebar / title bar
-            bg_sidebar: Color32::from_rgb(34, 35, 39),      // #222327 conversation list
-            bg_chat_canvas: Color32::from_rgb(30, 31, 34),  // #1E1F22 reading area
+            bg_sidebar: Color32::from_rgb(32, 33, 37),      // #202125 conversation list
+            bg_chat_canvas: Color32::from_rgb(27, 28, 31),  // #1B1C1F reading area (one step deeper)
             bg_elevated: Color32::from_rgb(42, 43, 48),     // #2A2B30
             bg_hover: Color32::from_rgb(48, 50, 55),        // #303237
             bg_selected: Color32::from_rgb(31, 58, 99),     // #1F3A63
             bg_input: Color32::from_rgb(26, 27, 30),        // #1A1B1E (darker than bg_elevated)
             bg_input_track: Color32::from_rgb(44, 46, 51),  // #2C2E33 segmented track
-            border: Color32::from_rgb(52, 54, 59),          // #34363B
+            border: Color32::from_rgb(56, 58, 64),          // #383A40
             text_primary: Color32::from_rgb(236, 237, 239), // #ECEDEF
             text_secondary: Color32::from_rgb(184, 188, 196), // #B8BCC4
             text_muted: Color32::from_rgb(156, 161, 170),   // #9CA1AA (5.8:1 on #26272B)
@@ -132,8 +148,8 @@ impl ThemePalette {
             bubble_out_bg: Color32::from_rgb(26, 98, 214),    // #1A62D6 solid accent bubble (5.6:1 with white)
             bubble_out_text: Color32::WHITE,                  // #FFFFFF
             bubble_out_meta: Color32::from_rgb(227, 238, 255), // #E3EEFF (4.77:1)
-            bubble_in_bg: Color32::from_rgb(46, 48, 53),      // #2E3035
-            bubble_in_border: Color32::from_rgb(46, 48, 53),  // #2E3035 (borderless)
+            bubble_in_bg: Color32::from_rgb(50, 52, 58),      // #32343A
+            bubble_in_border: Color32::from_rgb(50, 52, 58),  // #32343A (borderless)
             bubble_in_text: Color32::from_rgb(236, 237, 239), // #ECEDEF
             bubble_in_meta: Color32::from_rgb(163, 168, 177), // #A3A8B1 (5.9:1)
         }
@@ -152,7 +168,7 @@ impl ThemePalette {
             bg_selected: Color32::from_rgb(221, 233, 255),    // #DDE9FF
             bg_input: Color32::WHITE,                         // #FFFFFF
             bg_input_track: Color32::from_rgb(232, 234, 238), // #E8EAEE segmented track
-            border: Color32::from_rgb(225, 228, 233),         // #E1E4E9
+            border: Color32::from_rgb(217, 221, 228),         // #D9DDE4
             text_primary: Color32::from_rgb(29, 29, 31),      // #1D1D1F
             text_secondary: Color32::from_rgb(75, 81, 96),    // #4B5160
             text_muted: Color32::from_rgb(100, 107, 120),     // #646B78 (4.54-5.0:1)
@@ -169,8 +185,8 @@ impl ThemePalette {
             bubble_out_bg: Color32::from_rgb(0, 95, 232),     // #005FE8 solid accent bubble (5.5:1 with white)
             bubble_out_text: Color32::WHITE,                  // #FFFFFF
             bubble_out_meta: Color32::from_rgb(227, 238, 255), // #E3EEFF (4.72:1)
-            bubble_in_bg: Color32::from_rgb(238, 240, 243),   // #EEF0F3
-            bubble_in_border: Color32::from_rgb(238, 240, 243), // #EEF0F3 (borderless)
+            bubble_in_bg: Color32::from_rgb(235, 238, 242),   // #EBEEF2
+            bubble_in_border: Color32::from_rgb(235, 238, 242), // #EBEEF2 (borderless)
             bubble_in_text: Color32::from_rgb(29, 29, 31),    // #1D1D1F
             bubble_in_meta: Color32::from_rgb(92, 100, 112),  // #5C6470 (5.2:1)
         }
@@ -1608,6 +1624,19 @@ pub(super) fn setup_custom_fonts_with_choice(ctx: &egui::Context, font_choice: &
     build_fonts(ctx, font_choice, with_cjk);
 }
 
+/// Load an OS / user font so that its own Private Use Area glyphs cannot shadow the Lucide
+/// icons further down the fallback chain (see `system_font::without_private_use_glyphs`).
+fn icon_safe_font_data(bytes: Vec<u8>, index: u32) -> egui::FontData {
+    match crate::system_font::without_private_use_glyphs(&bytes, index) {
+        Some(stripped) => egui::FontData::from_owned(stripped),
+        None => {
+            let mut data = egui::FontData::from_owned(bytes);
+            data.index = index;
+            data
+        }
+    }
+}
+
 pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool) {
     let mut fonts = egui::FontDefinitions::default();
 
@@ -1639,13 +1668,11 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
         "system" => {
             if let Some(files) = crate::system_font::system_ui_font() {
                 if let Ok(bytes) = std::fs::read(&files.regular) {
-                    let mut data = egui::FontData::from_owned(bytes);
-                    data.index = files.regular_index;
+                    let data = icon_safe_font_data(bytes, files.regular_index);
                     fonts.font_data.insert("selected_font".to_owned(), data);
                     selected_font_loaded = true;
                     if let Some(bold) = files.semibold.as_ref().and_then(|p| std::fs::read(p).ok()) {
-                        let mut data = egui::FontData::from_owned(bold);
-                        data.index = files.semibold_index;
+                        let data = icon_safe_font_data(bold, files.semibold_index);
                         fonts
                             .font_data
                             .insert("selected_font_semibold".to_owned(), data);
@@ -1662,7 +1689,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
                 if let Ok(font_data) = std::fs::read(path) {
                     fonts.font_data.insert(
                         "selected_font".to_owned(),
-                        egui::FontData::from_owned(font_data),
+                        icon_safe_font_data(font_data, 0),
                     );
                     selected_font_loaded = true;
                     break;
@@ -1681,7 +1708,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
                 if let Ok(font_data) = std::fs::read(path) {
                     fonts.font_data.insert(
                         "selected_font".to_owned(),
-                        egui::FontData::from_owned(font_data),
+                        icon_safe_font_data(font_data, 0),
                     );
                     selected_font_loaded = true;
                     break;
@@ -1697,7 +1724,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
                 if let Ok(font_data) = std::fs::read(path) {
                     fonts.font_data.insert(
                         "selected_font".to_owned(),
-                        egui::FontData::from_owned(font_data),
+                        icon_safe_font_data(font_data, 0),
                     );
                     selected_font_loaded = true;
                     break;
@@ -1726,7 +1753,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
             if let Ok(font_data) = std::fs::read(font_choice.trim()) {
                 fonts.font_data.insert(
                     "selected_font".to_owned(),
-                    egui::FontData::from_owned(font_data),
+                    icon_safe_font_data(font_data, 0),
                 );
                 selected_font_loaded = true;
             }
@@ -1755,7 +1782,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
         if let Ok(font_data) = std::fs::read(path) {
             fonts.font_data.insert(
                 "vietnamese_font".to_owned(),
-                egui::FontData::from_owned(font_data),
+                icon_safe_font_data(font_data, 0),
             );
             break;
         }
@@ -1778,7 +1805,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
         if let Ok(font_data) = std::fs::read(path) {
             fonts
                 .font_data
-                .insert("cjk_font".to_owned(), egui::FontData::from_owned(font_data));
+                .insert("cjk_font".to_owned(), icon_safe_font_data(font_data, 0));
             break;
         }
     }

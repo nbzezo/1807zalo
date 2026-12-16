@@ -1552,8 +1552,6 @@ dependencies = [
 [[package]]
 name = "egui_glow"
 version = "0.29.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e39bccc683cd43adab530d8f21a13eb91e80de10bcc38c3f1c16601b6f62b26"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -6922,7 +6920,7 @@ dependencies = [
 
 [[package]]
 name = "zalo1807"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
@@ -6974,6 +6972,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
+ "ttf-parser",
  "wasmtime",
  "windows-sys 0.61.2",
  "zeroize",
