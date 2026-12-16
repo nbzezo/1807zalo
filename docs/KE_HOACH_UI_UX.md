@@ -466,7 +466,7 @@ nội dung vẫn bị che.
 - [x] PR-5c `messages.rs` và thẻ liên quan
 - [x] PR-5d `modals.rs`
 - [x] PR-5e Phần còn lại, R13 thành luật cấm (ngưỡng 0) — cả Đợt 2 chờ kiểm tra bằng mắt trên Windows
-- [ ] PR-6 Vòng focus
+- [x] PR-6 Vòng focus (chờ kiểm tra bằng mắt trên Windows)
 - [ ] PR-7 Phím tắt điều hướng
 - [ ] PR-8 Toast lỗi
 - [ ] PR-9 Giảm chuyển động theo hệ điều hành

@@ -598,6 +598,117 @@ pub(super) fn font_family_semibold() -> egui::FontFamily {
     egui::FontFamily::Name("semibold".into())
 }
 
+/// egui temp-memory key: whether the most recent navigation input came from the keyboard.
+const KEYBOARD_MODALITY_KEY: &str = "focus_last_input_keyboard";
+/// egui temp-memory key: widget that already painted its own ring this frame.
+const FOCUS_RING_PAINTED_KEY: &str = "focus_ring_painted_id";
+
+/// Record this frame's input modality (keyboard navigation vs pointer press).
+pub(super) fn note_input_modality(ctx: &egui::Context) {
+    let (keyboard_nav, pointer_pressed) = ctx.input(|i| {
+        let mut keyboard_nav = false;
+        let mut pointer_pressed = false;
+        for event in &i.events {
+            match event {
+                egui::Event::Key { key, pressed: true, .. } => {
+                    if matches!(
+                        key,
+                        egui::Key::Tab
+                            | egui::Key::ArrowUp
+                            | egui::Key::ArrowDown
+                            | egui::Key::ArrowLeft
+                            | egui::Key::ArrowRight
+                            | egui::Key::Enter
+                            | egui::Key::Space
+                    ) {
+                        keyboard_nav = true;
+                    }
+                }
+                egui::Event::PointerButton { pressed: true, .. } | egui::Event::Touch { .. } => {
+                    pointer_pressed = true;
+                }
+                _ => {}
+            }
+        }
+        (keyboard_nav, pointer_pressed)
+    });
+    let id = Id::new(KEYBOARD_MODALITY_KEY);
+    ctx.data_mut(|d| {
+        let prev = d.get_temp::<bool>(id).unwrap_or(false);
+        d.insert_temp(
+            id,
+            super::focus::next_input_modality(prev, keyboard_nav, pointer_pressed),
+        );
+    });
+}
+
+/// Whether the most recent navigation input came from the keyboard.
+pub(super) fn last_input_was_keyboard(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(Id::new(KEYBOARD_MODALITY_KEY)))
+        .unwrap_or(false)
+}
+
+/// Keyboard focus ring around `rect`: 2px `primary_hover`, offset 2px outside, drawn only while
+/// `response` has focus and the user is navigating by keyboard.
+pub(super) fn paint_focus_ring(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    rect: Rect,
+    rounding: Rounding,
+    pal: &ThemePalette,
+) {
+    if !super::focus::should_show_focus_ring(response.has_focus(), last_input_was_keyboard(ui.ctx())) {
+        return;
+    }
+    paint_focus_ring_shape(&ui.painter().with_clip_rect(ui.ctx().screen_rect()), rect, rounding, pal);
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(Id::new(FOCUS_RING_PAINTED_KEY), Some(response.id)));
+}
+
+fn paint_focus_ring_shape(painter: &egui::Painter, rect: Rect, rounding: Rounding, pal: &ThemePalette) {
+    let offset = super::focus::FOCUS_RING_OFFSET;
+    let grow = |r: f32| r + offset;
+    painter.rect_stroke(
+        rect.expand(offset),
+        Rounding {
+            nw: grow(rounding.nw),
+            ne: grow(rounding.ne),
+            sw: grow(rounding.sw),
+            se: grow(rounding.se),
+        },
+        Stroke::new(super::focus::FOCUS_RING_WIDTH, pal.primary_hover),
+    );
+}
+
+/// One pass per frame that rings whichever widget holds keyboard focus, so every clickable
+/// row, icon button and standard egui widget gets the same ring. Text fields are skipped:
+/// `styled_input_frame` already highlights them.
+pub(super) fn paint_keyboard_focus_ring(ctx: &egui::Context, pal: &ThemePalette) {
+    let self_painted = ctx
+        .data_mut(|d| d.remove_temp::<Option<Id>>(Id::new(FOCUS_RING_PAINTED_KEY)))
+        .flatten();
+    if !last_input_was_keyboard(ctx) {
+        return;
+    }
+    let Some(id) = ctx.memory(|m| m.focused()) else {
+        return;
+    };
+    if self_painted == Some(id) {
+        return;
+    }
+    if egui::TextEdit::load_state(ctx, id).is_some() {
+        return;
+    }
+    let Some(response) = ctx.read_response(id) else {
+        return;
+    };
+    if !response.has_focus() || !response.rect.is_positive() {
+        return;
+    }
+    let painter = ctx.layer_painter(response.layer_id);
+    paint_focus_ring_shape(&painter, response.rect, Rounding::same(6.0), pal);
+}
+
 /// Diameter of the inline loading spinner.
 pub(super) const SPINNER_SIZE: f32 = 13.0;
 

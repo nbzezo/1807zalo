@@ -2088,6 +2088,7 @@ impl ZaloGuiApp {
                             };
 
                             ui.painter().rect_filled(row_rect, Rounding::same(10.0), bg);
+                            paint_focus_ring(ui, &row_resp, row_rect, Rounding::same(10.0), pal);
 
                             // Avatar circle with real user/group image & Cutout Status Dot
                             let av_radius = density.sidebar_avatar_radius(sidebar_is_rail);

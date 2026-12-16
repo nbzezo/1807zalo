@@ -22,6 +22,7 @@ use crate::qr::QrLogin;
 use crate::session::Session;
 
 pub mod appearance;
+pub mod focus;
 pub mod responsive;
 pub mod tokens;
 pub mod type_scale;
@@ -8552,7 +8553,9 @@ impl eframe::App for ZaloGuiApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        note_input_modality(ctx);
         self.update_frame(ctx, frame);
+        paint_keyboard_focus_ring(ctx, &self.cached_palette);
         if !ctx.will_discard() && !self.is_parked_in_windows_tray() {
             self.color_emoji.paint(ctx);
         }
