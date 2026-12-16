@@ -118,7 +118,7 @@ pub fn parse_gsettings_font_family(raw: &str) -> Option<String> {
 pub fn parse_fc_match_file(raw: &str) -> Option<PathBuf> {
     let line = raw.lines().next()?.trim();
     let path = PathBuf::from(line);
-    if path.is_absolute() {
+    if path.is_absolute() || line.starts_with('/') {
         Some(path)
     } else {
         None
