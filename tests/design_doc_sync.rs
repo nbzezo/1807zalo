@@ -13,7 +13,8 @@ const ALIASES: [(&str, &str); 1] = [("online", "accent_online")];
 
 /// `section -> key -> value` for the two-level frontmatter maps (`colors`, `typography.*`).
 fn frontmatter() -> (BTreeMap<String, String>, BTreeMap<String, BTreeMap<String, String>>) {
-    let body = DESIGN_MD
+    let text = DESIGN_MD.replace("\r\n", "\n");
+    let body = text
         .strip_prefix("---\n")
         .and_then(|rest| rest.split_once("\n---"))
         .map(|(front, _)| front)
