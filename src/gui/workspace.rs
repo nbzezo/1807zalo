@@ -1981,7 +1981,8 @@ impl ZaloGuiApp {
                 (filtered_indices, msg_hits)
                 };
 
-                let mut clicked_thread: Option<(usize, String, bool)> = None;
+                let mut clicked_thread: Option<(usize, String, bool)> =
+                    self.take_keyboard_thread_target(&filtered_indices);
                 let mut clicked_msg_hit: Option<(usize, String)> = None;
                 #[derive(Clone)]
                 enum ThreadCtxAction {
@@ -2089,6 +2090,10 @@ impl ZaloGuiApp {
 
                             ui.painter().rect_filled(row_rect, Rounding::same(10.0), bg);
                             paint_focus_ring(ui, &row_resp, row_rect, Rounding::same(10.0), pal);
+                            if is_selected && self.scroll_to_selected_thread {
+                                self.scroll_to_selected_thread = false;
+                                row_resp.scroll_to_me(None);
+                            }
 
                             // Avatar circle with real user/group image & Cutout Status Dot
                             let av_radius = density.sidebar_avatar_radius(sidebar_is_rail);
@@ -12960,4 +12965,277 @@ impl ZaloGuiApp {
             self.nav_toggle_settings(ctx, has_upd_badge);
         }
     }
+}
+
+/// Keyboard conversation navigation (UI/UX plan, wave 3, PR-7).
+impl ZaloGuiApp {
+    /// Read Ctrl+K, Ctrl+/, Alt(+Shift)+↑/↓ and Esc for the chat workspace. Skipped while an
+    /// IME composition is in flight so committing a Vietnamese/CJK word never jumps threads.
+    pub(super) fn handle_navigation_shortcuts(&mut self, ctx: &egui::Context) {
+        if self.quick_switch_open {
+            self.quick_switch_keys = ctx.input_mut(|i| {
+                [
+                    i.consume_key(egui::Modifiers::NONE, Key::ArrowUp),
+                    i.consume_key(egui::Modifiers::NONE, Key::ArrowDown),
+                    i.consume_key(egui::Modifiers::NONE, Key::Enter),
+                    i.consume_key(egui::Modifiers::NONE, Key::Escape),
+                ]
+            });
+        } else {
+            self.quick_switch_keys = [false; 4];
+        }
+        if self.ime_active || self.ime_just_committed {
+            return;
+        }
+        use super::navigation::Direction;
+        let alt_shift = egui::Modifiers { alt: true, shift: true, ..Default::default() };
+        let (quick, sheet, step) = ctx.input_mut(|i| {
+            let quick = i.consume_key(egui::Modifiers::COMMAND, Key::K);
+            let sheet = i.consume_key(egui::Modifiers::COMMAND, Key::Slash);
+            let step = if i.consume_key(alt_shift, Key::ArrowUp) {
+                Some((Direction::Prev, true))
+            } else if i.consume_key(alt_shift, Key::ArrowDown) {
+                Some((Direction::Next, true))
+            } else if i.consume_key(egui::Modifiers::ALT, Key::ArrowUp) {
+                Some((Direction::Prev, false))
+            } else if i.consume_key(egui::Modifiers::ALT, Key::ArrowDown) {
+                Some((Direction::Next, false))
+            } else {
+                None
+            };
+            (quick, sheet, step)
+        });
+        if quick {
+            self.quick_switch_open = !self.quick_switch_open;
+            self.quick_switch_query.clear();
+            self.quick_switch_selected = 0;
+            self.shortcut_sheet_open = false;
+        }
+        if sheet {
+            self.shortcut_sheet_open = !self.shortcut_sheet_open;
+            self.quick_switch_open = false;
+        }
+        if step.is_some() && !self.quick_switch_open {
+            self.pending_thread_step = step;
+        }
+        if !self.quick_switch_open
+            && !self.shortcut_sheet_open
+            && !self.search_query.is_empty()
+            && !(self.info_drawer_open && self.drawer_overlay_last == Some(true))
+            && !esc_owned_by_overlay(ctx)
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
+        {
+            self.search_query.clear();
+        }
+    }
+
+    /// Visible-list position the pending Alt+↑/↓ step lands on, as a `clicked_thread` tuple.
+    fn take_keyboard_thread_target(&mut self, visible: &[usize]) -> Option<(usize, String, bool)> {
+        if let Some(tid) = self.quick_switch_pick.take() {
+            let idx = self.threads.iter().position(|t| t.id == tid)?;
+            self.scroll_to_selected_thread = true;
+            let t = &self.threads[idx];
+            return Some((idx, t.id.clone(), t.is_group));
+        }
+        let (direction, unread_only) = self.pending_thread_step.take()?;
+        let current = visible.iter().position(|&i| i == self.selected_thread_index);
+        let pos = super::navigation::next_conversation(
+            visible.len(),
+            current,
+            direction,
+            unread_only,
+            |p| {
+                visible
+                    .get(p)
+                    .and_then(|&i| self.threads.get(i))
+                    .is_some_and(|t| self.unread_counts.get(&t.id).copied().unwrap_or(0) > 0)
+            },
+        )?;
+        let idx = *visible.get(pos)?;
+        let t = self.threads.get(idx)?;
+        self.scroll_to_selected_thread = true;
+        Some((idx, t.id.clone(), t.is_group))
+    }
+
+    /// Ctrl+K "Chuyển nhanh" switcher: type a name (diacritics optional), ↑/↓, Enter.
+    pub(super) fn render_quick_switch(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        use super::navigation::{
+            quick_switch_matches, QUICK_SWITCH_HINT, QUICK_SWITCH_LIMIT, QUICK_SWITCH_TITLE,
+        };
+        if !self.quick_switch_open {
+            return;
+        }
+        let candidates: Vec<usize> = (0..self.threads.len())
+            .filter(|&i| {
+                let t = &self.threads[i];
+                !self.is_thread_hidden(&t.id, t.presentation.hidden)
+            })
+            .collect();
+        let names: Vec<&str> = candidates.iter().map(|&i| self.threads[i].name.as_str()).collect();
+        let hits: Vec<usize> = quick_switch_matches(&self.quick_switch_query, &names, QUICK_SWITCH_LIMIT)
+            .into_iter()
+            .map(|h| candidates[h])
+            .collect();
+        let [up, down, enter, esc] = std::mem::take(&mut self.quick_switch_keys);
+        let last = hits.len().saturating_sub(1);
+        if down {
+            self.quick_switch_selected = (self.quick_switch_selected + 1).min(last);
+        }
+        if up {
+            self.quick_switch_selected = self.quick_switch_selected.saturating_sub(1);
+        }
+        self.quick_switch_selected = self.quick_switch_selected.min(last);
+        let mut pick: Option<usize> = if enter { hits.get(self.quick_switch_selected).copied() } else { None };
+        let screen = ctx.screen_rect();
+        let width = (screen.width() - 32.0).clamp(200.0, 420.0);
+        let mut open = !esc;
+        egui::Window::new(QUICK_SWITCH_TITLE)
+            .id(Id::new("quick_switch_window"))
+            .collapsible(false)
+            .resizable(false)
+            .title_bar(false)
+            .fixed_size(Vec2::new(width, 0.0))
+            .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 72.0))
+            .frame(
+                egui::Frame::window(&ctx.style())
+                    .fill(pal.bg_elevated)
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .rounding(Rounding::same(12.0))
+                    .inner_margin(Margin::same(12.0)),
+            )
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new(QUICK_SWITCH_TITLE)
+                        .role(TextRole::Title)
+                        .color(pal.text_primary)
+                        .strong(),
+                );
+                ui.add_space(6.0);
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut self.quick_switch_query)
+                        .hint_text(QUICK_SWITCH_HINT)
+                        .desired_width(f32::INFINITY)
+                        .font(role_font(TextRole::Body)),
+                );
+                if !edit.has_focus() {
+                    edit.request_focus();
+                }
+                if edit.changed() {
+                    self.quick_switch_selected = 0;
+                }
+                ui.add_space(6.0);
+                if hits.is_empty() && !self.quick_switch_query.trim().is_empty() {
+                    ui.label(
+                        RichText::new("Không tìm thấy hội thoại phù hợp")
+                            .role(TextRole::Label)
+                            .color(pal.text_muted),
+                    );
+                }
+                for (row, &idx) in hits.iter().enumerate() {
+                    let t = &self.threads[idx];
+                    let selected = row == self.quick_switch_selected;
+                    let (rect, resp) =
+                        ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::click());
+                    let row_pal = if selected { pal.on_hovered_row() } else { *pal };
+                    if selected || resp.hovered() {
+                        ui.painter().rect_filled(rect, Rounding::same(6.0), pal.bg_hover);
+                    }
+                    ui.painter().text(
+                        Pos2::new(rect.left() + 10.0, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        truncate_chars(&t.name, 40),
+                        role_font(TextRole::Body),
+                        row_pal.text_primary,
+                    );
+                    if t.is_group {
+                        ui.painter().text(
+                            Pos2::new(rect.right() - 10.0, rect.center().y),
+                            egui::Align2::RIGHT_CENTER,
+                            "Nhóm",
+                            role_font(TextRole::Caption),
+                            row_pal.text_muted,
+                        );
+                    }
+                    if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        pick = Some(idx);
+                    }
+                }
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("↑/↓ để chọn · Enter để mở · Esc để đóng")
+                        .role(TextRole::Caption)
+                        .color(pal.text_muted),
+                );
+            });
+        if let Some(idx) = pick {
+            if let Some(t) = self.threads.get(idx) {
+                self.quick_switch_pick = Some(t.id.clone());
+            }
+            open = false;
+        }
+        if !open {
+            self.quick_switch_open = false;
+            self.quick_switch_query.clear();
+        }
+    }
+
+    /// Ctrl+/ cheat sheet of every keyboard shortcut.
+    pub(super) fn render_shortcut_sheet(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        use super::navigation::{CHEAT_SHEET, CHEAT_SHEET_TITLE};
+        if !self.shortcut_sheet_open {
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+            self.shortcut_sheet_open = false;
+            return;
+        }
+        let mac = cfg!(target_os = "macos");
+        let mut open = true;
+        egui::Window::new(CHEAT_SHEET_TITLE)
+            .id(Id::new("shortcut_sheet_window"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .frame(
+                egui::Frame::window(&ctx.style())
+                    .fill(pal.bg_elevated)
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .rounding(Rounding::same(12.0))
+                    .inner_margin(Margin::same(14.0)),
+            )
+            .show(ctx, |ui| {
+                egui::Grid::new("shortcut_sheet_grid")
+                    .num_columns(2)
+                    .spacing(Vec2::new(18.0, 8.0))
+                    .show(ui, |ui| {
+                        for s in CHEAT_SHEET {
+                            let keys = if mac { s.keys.replace("Ctrl", "Cmd") } else { s.keys.to_string() };
+                            ui.label(
+                                RichText::new(keys)
+                                    .role(TextRole::Label)
+                                    .color(pal.primary_text)
+                                    .strong(),
+                            );
+                            ui.label(RichText::new(s.action).role(TextRole::Body).color(pal.text_primary));
+                            ui.end_row();
+                        }
+                    });
+            });
+        if !open {
+            self.shortcut_sheet_open = false;
+        }
+    }
+}
+
+/// True while a window, popup or popover (anything above the base panels; toasts live on the
+/// tooltip layer and do not count) is on screen, so Esc belongs to it, not the search box.
+fn esc_owned_by_overlay(ctx: &egui::Context) -> bool {
+    ctx.memory(|m| {
+        m.any_popup_open()
+            || m.areas()
+                .visible_layer_ids()
+                .iter()
+                .any(|layer| matches!(layer.order, egui::Order::Middle | egui::Order::Foreground))
+    })
 }

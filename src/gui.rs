@@ -23,6 +23,7 @@ use crate::session::Session;
 
 pub mod appearance;
 pub mod focus;
+pub mod navigation;
 pub mod responsive;
 pub mod tokens;
 pub mod type_scale;
@@ -2774,6 +2775,20 @@ pub struct ZaloGuiApp {
     pub(crate) video_player: Option<VideoPlayerModal>,
 
     info_drawer_open: bool,
+    /// Ctrl+K quick switcher state (PR-7).
+    quick_switch_open: bool,
+    quick_switch_query: String,
+    quick_switch_selected: usize,
+    /// ↑, ↓, Enter, Esc taken for the quick switcher before the workspace sees them.
+    quick_switch_keys: [bool; 4],
+    /// Thread id picked in the quick switcher, opened by the sidebar on its next pass.
+    quick_switch_pick: Option<String>,
+    /// Ctrl+/ cheat sheet visibility.
+    shortcut_sheet_open: bool,
+    /// Pending Alt(+Shift)+↑/↓ step: direction and whether only unread threads count.
+    pending_thread_step: Option<(navigation::Direction, bool)>,
+    /// Scroll the selected conversation row into view on the next sidebar pass.
+    scroll_to_selected_thread: bool,
     /// Placement mode of the Info Drawer in the previous frame (`Some(true)` = overlay).
     drawer_overlay_last: Option<bool>,
     sidebar_collapsed: bool,
@@ -3303,6 +3318,14 @@ impl ZaloGuiApp {
             video_player: None,
             status_msg: "Trực tuyến · Sẵn sàng".into(),
             info_drawer_open: loaded_settings.info_drawer_open,
+            quick_switch_open: false,
+            quick_switch_query: String::new(),
+            quick_switch_selected: 0,
+            quick_switch_keys: [false; 4],
+            quick_switch_pick: None,
+            shortcut_sheet_open: false,
+            pending_thread_step: None,
+            scroll_to_selected_thread: false,
             drawer_overlay_last: None,
             sidebar_collapsed: false,
             last_sidebar_rail: false,
@@ -8924,7 +8947,11 @@ impl ZaloGuiApp {
         } else {
             self.mark_active_thread_read_if_focused(ctx);
             self.render_app_lock_setup_modal(ctx, &pal);
+            self.handle_navigation_shortcuts(ctx);
             self.render_chat_workspace(ctx, &pal);
+            self.render_quick_switch(ctx, &pal);
+            self.render_shortcut_sheet(ctx, &pal);
+            self.pending_thread_step = None;
         }
 
         // Auto-notification modal for new GitHub Releases (works on both Login & Chat screens)

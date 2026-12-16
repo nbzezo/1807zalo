@@ -127,3 +127,88 @@ fn code_block_copy_button_is_labelled_in_vietnamese() {
     assert_eq!(code_copy_label(Some(-1.0)), CODE_COPY_LABEL);
     assert!((CODE_COPIED_FEEDBACK_SECS - 1.5).abs() < f64::EPSILON);
 }
+
+mod conversation_navigation {
+    use zalo_rust::gui::navigation::{
+        fold_vn_search, next_conversation, quick_switch_matches, Direction, CHEAT_SHEET,
+        EXISTING_SHORTCUTS, NAVIGATION_SHORTCUTS,
+    };
+
+    #[test]
+    fn steps_stop_at_both_ends_of_the_list() {
+        let none_unread = |_: usize| false;
+        assert_eq!(next_conversation(3, Some(0), Direction::Next, false, none_unread), Some(1));
+        assert_eq!(next_conversation(3, Some(2), Direction::Next, false, none_unread), None);
+        assert_eq!(next_conversation(3, Some(0), Direction::Prev, false, none_unread), None);
+        assert_eq!(next_conversation(3, Some(2), Direction::Prev, false, none_unread), Some(1));
+    }
+
+    #[test]
+    fn no_current_row_starts_from_the_matching_end() {
+        let none_unread = |_: usize| false;
+        assert_eq!(next_conversation(4, None, Direction::Next, false, none_unread), Some(0));
+        assert_eq!(next_conversation(4, None, Direction::Prev, false, none_unread), Some(3));
+        assert_eq!(next_conversation(4, Some(9), Direction::Next, false, none_unread), Some(0));
+    }
+
+    #[test]
+    fn empty_list_goes_nowhere() {
+        assert_eq!(next_conversation(0, None, Direction::Next, false, |_| true), None);
+        assert_eq!(next_conversation(0, Some(0), Direction::Prev, true, |_| true), None);
+    }
+
+    #[test]
+    fn unread_steps_skip_read_threads() {
+        let unread = |p: usize| p == 1 || p == 4;
+        assert_eq!(next_conversation(6, Some(0), Direction::Next, true, unread), Some(1));
+        assert_eq!(next_conversation(6, Some(1), Direction::Next, true, unread), Some(4));
+        assert_eq!(next_conversation(6, Some(4), Direction::Next, true, unread), None);
+        assert_eq!(next_conversation(6, Some(5), Direction::Prev, true, unread), Some(4));
+        assert_eq!(next_conversation(6, Some(3), Direction::Prev, true, unread), Some(1));
+    }
+
+    #[test]
+    fn no_unread_threads_means_no_unread_step() {
+        assert_eq!(next_conversation(5, Some(2), Direction::Next, true, |_| false), None);
+        assert_eq!(next_conversation(5, None, Direction::Prev, true, |_| false), None);
+    }
+
+    #[test]
+    fn quick_switch_ignores_diacritics_and_case() {
+        let names = ["Nhóm Du lịch Hạ Long", "Đặng Văn Hà", "Hà Nội 2024", "Lan"];
+        assert_eq!(quick_switch_matches("ha long", &names, 8), vec![0]);
+        assert_eq!(quick_switch_matches("HẠ LONG", &names, 8), vec![0]);
+        assert_eq!(quick_switch_matches("dang", &names, 8), vec![1]);
+        assert_eq!(quick_switch_matches("ha", &names, 8), vec![2, 0, 1]);
+        assert!(quick_switch_matches("   ", &names, 8).is_empty());
+        assert!(quick_switch_matches("xyz", &names, 8).is_empty());
+        assert_eq!(quick_switch_matches("ha", &names, 1).len(), 1);
+        assert_eq!(fold_vn_search("Đường Hạ Long"), "duong ha long");
+    }
+
+    #[test]
+    fn new_shortcuts_do_not_reuse_existing_keys() {
+        for s in NAVIGATION_SHORTCUTS {
+            if s.keys == "Esc" {
+                continue;
+            }
+            for part in s.keys.split(" / ") {
+                assert!(
+                    !EXISTING_SHORTCUTS.contains(&part),
+                    "{part} is already taken"
+                );
+            }
+        }
+        for s in NAVIGATION_SHORTCUTS {
+            assert!(
+                CHEAT_SHEET.iter().any(|c| c.keys == s.keys),
+                "{} missing from the cheat sheet",
+                s.keys
+            );
+        }
+        for c in CHEAT_SHEET {
+            assert!(!c.action.is_empty());
+            assert!(!c.action.contains("Open") && !c.action.contains("Close"));
+        }
+    }
+}
