@@ -751,7 +751,7 @@ impl ChatMessage {
     }
 }
 
-/// Sửa tin đã gửi: Zalo không có endpoint edit-in-place nên ctdozlite
+/// Sửa tin đã gửi: Zalo không có endpoint edit-in-place nên 1807zalo
 /// recall tin cũ + gửi tin mới. Hạn chế PHẢI nói rõ với user: phía bên kia
 /// thấy "tin bị thu hồi" + một tin mới, không phải edit liền mạch như Telegram.
 /// Giới hạn 15 phút kể từ `msg.ts` (ms) — giống Zalo Web thu hồi có giới hạn thời gian.
@@ -794,7 +794,7 @@ pub fn can_edit_message(msg: &ChatMessage, now_ms: i64) -> bool {
 // - Durations theo config server `chat_privacy_ttl_durations` của Zalo PC:
 //   `[36e5, 864e5, 7*864e5, 14*864e5]` = 1 giờ / 1 ngày / 7 ngày / 14 ngày.
 // - Zalo thật: server giữ `ttl`/`expireOn` nên phía bên kia vẫn thấy tin hết hạn
-//   (khi server xoá). ctdozlite KHÔNG tìm thấy endpoint/cmd nào để gửi TTL lên
+//   (khi server xoá). 1807zalo KHÔNG tìm thấy endpoint/cmd nào để gửi TTL lên
 //   server trong bundle PC nên chỉ tự ẩn phía mình, phía bên kia vẫn thấy tin.
 // Thời điểm bắt đầu (`started_at_sec`, epoch giây) là lúc bật chế độ; mọi tin có
 // `ts` (ms, chuẩn hoá về ms) >= `started_at_sec * 1000` đều chịu chế độ tự xoá và
@@ -1703,6 +1703,9 @@ pub(crate) fn merge_sent_message(thread: &mut Thread, mut message: ChatMessage) 
 /// contact aliases (`is_contact_name == true`) and preventing non-contact or placeholder
 /// names from overwriting contact aliases or real names (#125, #126).
 pub fn adopt_thread_name(target: &mut Thread, name: String, is_contact_name: bool) {
+    // Names carry no wire offsets, so composing NFD input here is safe and keeps
+    // rendering, search and placeholder comparisons consistent.
+    let name = crate::text_norm::nfc(&name).into_owned();
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return;
@@ -3650,6 +3653,7 @@ pub async fn send_attachment_in_layout(
         let clean_title = if file_name.starts_with("clipboard_")
             || file_name.starts_with("msedge_")
             || file_name.starts_with("ctdozlite_")
+            || file_name.starts_with("1807zalo_")
         {
             format!(
                 "Hình ảnh ({width}×{height} · {})",

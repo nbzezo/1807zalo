@@ -38,6 +38,36 @@ pub(super) struct ThemePalette {
     pub(super) bubble_in_meta: Color32,
 }
 
+/// egui temp-memory key holding the live width of the left navigation column, so popovers
+/// anchored to it (account menu, sync center) open just right of it at every breakpoint.
+pub(super) const LEFT_NAV_WIDTH_KEY: &str = "left_nav_width";
+
+/// X position for popovers that open beside the left navigation column.
+pub(super) fn nav_popover_x(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp::<f32>(Id::new(LEFT_NAV_WIDTH_KEY)))
+        .unwrap_or(62.0)
+        + 6.0
+}
+
+/// Contrast ratios of the text/surface pairs the macOS-style palette promises to keep at
+/// WCAG 2.1 AA (>= 4.5:1), for the regression suite.
+pub fn palette_text_contrasts(dark: bool) -> Vec<(&'static str, f32)> {
+    let p = if dark { ThemePalette::dark() } else { ThemePalette::light() };
+    let row = p.on_selected_row();
+    vec![
+        ("text_primary/bg_app", contrast_ratio(p.text_primary, p.bg_app)),
+        ("text_muted/bg_app", contrast_ratio(p.text_muted, p.bg_app)),
+        ("text_muted/bg_sidebar", contrast_ratio(p.text_muted, p.bg_sidebar)),
+        ("text_muted/bg_chat_canvas", contrast_ratio(p.text_muted, p.bg_chat_canvas)),
+        ("bubble_out_text/bubble_out_bg", contrast_ratio(p.bubble_out_text, p.bubble_out_bg)),
+        ("bubble_out_meta/bubble_out_bg", contrast_ratio(p.bubble_out_meta, p.bubble_out_bg)),
+        ("bubble_in_text/bubble_in_bg", contrast_ratio(p.bubble_in_text, p.bubble_in_bg)),
+        ("bubble_in_meta/bubble_in_bg", contrast_ratio(p.bubble_in_meta, p.bubble_in_bg)),
+        ("selected_row_text/selected_row_bg", contrast_ratio(row.text_primary, row.bg_selected)),
+        ("primary_fg/primary", contrast_ratio(p.primary_fg, p.primary)),
+    ]
+}
+
 pub(crate) fn relative_luminance(c: Color32) -> f32 {
     let srgb_to_linear = |v: u8| -> f32 {
         let vf = v as f32 / 255.0;
@@ -57,6 +87,22 @@ pub(crate) fn contrast_ratio(c1: Color32, c2: Color32) -> f32 {
 }
 
 impl ThemePalette {
+    /// Soft elevation under a chat bubble, so bubbles read as layered on the canvas.
+    /// Outgoing bubbles cast an accent-tinted shadow; incoming ones a neutral one.
+    pub(super) fn bubble_shadow(&self, outgoing: bool) -> egui::epaint::Shadow {
+        let color = match (self.is_dark, outgoing) {
+            (true, _) => Color32::from_black_alpha(90),
+            (false, true) => self.bubble_out_bg.gamma_multiply(0.22),
+            (false, false) => Color32::from_black_alpha(20),
+        };
+        egui::epaint::Shadow {
+            offset: Vec2::new(0.0, 1.0),
+            blur: if self.is_dark { 4.0 } else { 6.0 },
+            spread: 0.0,
+            color,
+        }
+    }
+
     pub(super) fn soft_tint(&self, accent: Color32) -> Color32 {
         accent.gamma_multiply(if self.is_dark { 0.14 } else { 0.08 })
     }
@@ -74,21 +120,21 @@ impl ThemePalette {
     }
 
     pub(super) fn dark() -> Self {
-        // Atom One Dark + WCAG 2.1 AA compliant contrast tokens (>= 4.5:1)
+        // macOS-style dark surfaces (neutral graphite) + WCAG 2.1 AA contrast tokens (>= 4.5:1)
         Self {
             is_dark: true,
-            bg_app: Color32::from_rgb(34, 38, 43),          // #22262B
-            bg_sidebar: Color32::from_rgb(34, 38, 43),      // #22262B
-            bg_chat_canvas: Color32::from_rgb(29, 32, 37),  // #1D2025
-            bg_elevated: Color32::from_rgb(40, 45, 51),     // #282D33
-            bg_hover: Color32::from_rgb(46, 51, 58),        // #2E333A
-            bg_selected: Color32::from_rgb(31, 52, 77),     // #1F344D
-            bg_input: Color32::from_rgb(26, 29, 34),        // #1A1D22 (darker than bg_elevated)
-            bg_input_track: Color32::from_rgb(31, 35, 41),  // #1F2329 segmented track
-            border: Color32::from_rgb(55, 61, 69),          // #373D45
-            text_primary: Color32::from_rgb(230, 233, 238), // #E6E9EE
-            text_secondary: Color32::from_rgb(170, 178, 190), // #AAB2BE
-            text_muted: Color32::from_rgb(142, 150, 164),   // #8E96A4 (4.66-5.48:1)
+            bg_app: Color32::from_rgb(38, 39, 43),          // #26272B source-list sidebar / title bar
+            bg_sidebar: Color32::from_rgb(32, 33, 37),      // #202125 conversation list
+            bg_chat_canvas: Color32::from_rgb(27, 28, 31),  // #1B1C1F reading area (one step deeper)
+            bg_elevated: Color32::from_rgb(42, 43, 48),     // #2A2B30
+            bg_hover: Color32::from_rgb(48, 50, 55),        // #303237
+            bg_selected: Color32::from_rgb(31, 58, 99),     // #1F3A63
+            bg_input: Color32::from_rgb(26, 27, 30),        // #1A1B1E (darker than bg_elevated)
+            bg_input_track: Color32::from_rgb(44, 46, 51),  // #2C2E33 segmented track
+            border: Color32::from_rgb(56, 58, 64),          // #383A40
+            text_primary: Color32::from_rgb(236, 237, 239), // #ECEDEF
+            text_secondary: Color32::from_rgb(184, 188, 196), // #B8BCC4
+            text_muted: Color32::from_rgb(156, 161, 170),   // #9CA1AA (5.8:1 on #26272B)
             primary: Color32::from_rgb(37, 99, 235),        // #2563EB (5.17:1 with white)
             primary_hover: Color32::from_rgb(96, 165, 250), // #60A5FA (4.99-5.51:1 on dark)
             accent_online: Color32::from_rgb(74, 222, 128), // #4ADE80 (7.96-9.37:1 on dark)
@@ -96,52 +142,98 @@ impl ThemePalette {
             danger_text: Color32::from_rgb(248, 113, 113),  // #F87171 (5.02-5.91:1 on dark)
             warning: Color32::from_rgb(251, 191, 36),       // #FBBF24 (8.31-9.79:1 on dark)
             reaction_star: Color32::from_rgb(251, 191, 36), // #FBBF24
-            code_bg: Color32::from_rgb(22, 25, 29),         // #16191D
+            code_bg: Color32::from_rgb(22, 23, 26),         // #16171A
             link_text: Color32::from_rgb(96, 165, 250),     // #60A5FA
             primary_fg: Color32::WHITE,
-            bubble_out_bg: Color32::from_rgb(31, 52, 77),     // #1F344D
-            bubble_out_text: Color32::from_rgb(235, 240, 246), // #EBF0F6
-            bubble_out_meta: Color32::from_rgb(157, 178, 204), // #9DB2CC (5.84:1)
-            bubble_in_bg: Color32::from_rgb(40, 45, 51),      // #282D33
-            bubble_in_border: Color32::from_rgb(55, 61, 69),  // #373D45
-            bubble_in_text: Color32::from_rgb(230, 233, 238), // #E6E9EE
-            bubble_in_meta: Color32::from_rgb(150, 159, 174), // #969FAE (5.20:1)
+            bubble_out_bg: Color32::from_rgb(26, 98, 214),    // #1A62D6 solid accent bubble (5.6:1 with white)
+            bubble_out_text: Color32::WHITE,                  // #FFFFFF
+            bubble_out_meta: Color32::from_rgb(227, 238, 255), // #E3EEFF (4.77:1)
+            bubble_in_bg: Color32::from_rgb(50, 52, 58),      // #32343A
+            bubble_in_border: Color32::from_rgb(50, 52, 58),  // #32343A (borderless)
+            bubble_in_text: Color32::from_rgb(236, 237, 239), // #ECEDEF
+            bubble_in_meta: Color32::from_rgb(163, 168, 177), // #A3A8B1 (5.9:1)
         }
     }
 
     pub(super) fn light() -> Self {
-        // Zalo PC Light + layered surface depth + WCAG 2.1 AA contrast (>= 4.5:1)
+        // macOS-style light surfaces (vibrancy-like grey sidebar, white canvas) + Zalo blue
+        // accent + WCAG 2.1 AA contrast (>= 4.5:1)
         Self {
             is_dark: false,
-            bg_app: Color32::from_rgb(248, 250, 252),         // #F8FAFC
-            bg_sidebar: Color32::from_rgb(248, 250, 252),     // #F8FAFC
-            bg_chat_canvas: Color32::from_rgb(235, 240, 247), // #EBF0F7
+            bg_app: Color32::from_rgb(236, 238, 242),         // #ECEEF2 source-list sidebar / title bar
+            bg_sidebar: Color32::from_rgb(247, 248, 250),     // #F7F8FA conversation list
+            bg_chat_canvas: Color32::WHITE,                   // #FFFFFF reading area
             bg_elevated: Color32::WHITE,                      // #FFFFFF
-            bg_hover: Color32::from_rgb(237, 242, 247),       // #EDF2F7
-            bg_selected: Color32::from_rgb(229, 241, 255),    // #E5F1FF
+            bg_hover: Color32::from_rgb(232, 234, 238),       // #E8EAEE
+            bg_selected: Color32::from_rgb(221, 233, 255),    // #DDE9FF
             bg_input: Color32::WHITE,                         // #FFFFFF
-            bg_input_track: Color32::from_rgb(230, 236, 245), // #E6ECF5 segmented track
-            border: Color32::from_rgb(203, 213, 225),         // #CBD5E1
-            text_primary: Color32::from_rgb(15, 23, 42),      // #0F172A
-            text_secondary: Color32::from_rgb(71, 85, 105),   // #475569
-            text_muted: Color32::from_rgb(92, 100, 112),      // #5C6470 (5.22-5.98:1)
+            bg_input_track: Color32::from_rgb(232, 234, 238), // #E8EAEE segmented track
+            border: Color32::from_rgb(217, 221, 228),         // #D9DDE4
+            text_primary: Color32::from_rgb(29, 29, 31),      // #1D1D1F
+            text_secondary: Color32::from_rgb(75, 81, 96),    // #4B5160
+            text_muted: Color32::from_rgb(100, 107, 120),     // #646B78 (4.54-5.0:1)
             primary: Color32::from_rgb(0, 104, 255),          // #0068FF (4.75:1 with white)
-            primary_hover: Color32::from_rgb(0, 85, 212),     // #0055D4 (5.65:1 on #E5F1FF)
+            primary_hover: Color32::from_rgb(0, 85, 212),     // #0055D4 (5.65:1 on #DDE9FF)
             accent_online: Color32::from_rgb(4, 120, 87),     // #047857 (4.79-5.48:1)
             danger: Color32::from_rgb(195, 24, 24),           // #C31818 (5.30-6.06:1)
             danger_text: Color32::from_rgb(195, 24, 24),      // #C31818
             warning: Color32::from_rgb(154, 91, 0),           // #9A5B00 (4.74-5.43:1)
             reaction_star: Color32::from_rgb(154, 91, 0),     // #9A5B00
-            code_bg: Color32::from_rgb(241, 245, 249),        // #F1F5F9
+            code_bg: Color32::from_rgb(241, 243, 246),        // #F1F3F6
             link_text: Color32::from_rgb(0, 85, 212),         // #0055D4
             primary_fg: Color32::WHITE,
-            bubble_out_bg: Color32::from_rgb(229, 239, 255),  // #E5EFFF
-            bubble_out_text: Color32::from_rgb(15, 23, 42),   // #0F172A
-            bubble_out_meta: Color32::from_rgb(67, 88, 117),  // #435875 (6.27:1)
-            bubble_in_bg: Color32::WHITE,                     // #FFFFFF
-            bubble_in_border: Color32::from_rgb(216, 224, 236), // #D8E0EC
-            bubble_in_text: Color32::from_rgb(15, 23, 42),    // #0F172A
-            bubble_in_meta: Color32::from_rgb(92, 100, 112),  // #5C6470 (5.98:1)
+            bubble_out_bg: Color32::from_rgb(0, 95, 232),     // #005FE8 solid accent bubble (5.5:1 with white)
+            bubble_out_text: Color32::WHITE,                  // #FFFFFF
+            bubble_out_meta: Color32::from_rgb(227, 238, 255), // #E3EEFF (4.72:1)
+            bubble_in_bg: Color32::from_rgb(235, 238, 242),   // #EBEEF2
+            bubble_in_border: Color32::from_rgb(235, 238, 242), // #EBEEF2 (borderless)
+            bubble_in_text: Color32::from_rgb(29, 29, 31),    // #1D1D1F
+            bubble_in_meta: Color32::from_rgb(92, 100, 112),  // #5C6470 (5.2:1)
+        }
+    }
+
+    /// Palette for a list row drawn as a macOS-style selection (solid accent fill): text and
+    /// accents turn into the accent's foreground so they stay readable on the fill.
+    pub(super) fn on_selected_row(&self) -> Self {
+        let fg = self.primary_fg;
+        Self {
+            bg_selected: self.primary,
+            text_primary: fg,
+            text_secondary: fg,
+            text_muted: fg,
+            primary: fg,
+            primary_hover: fg,
+            primary_fg: self.primary,
+            ..*self
+        }
+    }
+
+    /// Palette for widgets painted *inside* a solid outgoing bubble: every surface and text
+    /// token is re-based on the bubble fill so links, statuses, chips and cards stay legible.
+    pub(super) fn on_outgoing_bubble(&self) -> Self {
+        let fg = self.bubble_out_text;
+        let meta = self.bubble_out_meta;
+        let veil = |a: u8| Color32::from_rgba_unmultiplied(255, 255, 255, a);
+        Self {
+            is_dark: true,
+            bg_elevated: veil(40),
+            bg_hover: veil(60),
+            bg_selected: veil(70),
+            bg_input: veil(30),
+            bg_input_track: veil(30),
+            border: veil(90),
+            text_primary: fg,
+            text_secondary: meta,
+            text_muted: meta,
+            primary: fg,
+            primary_hover: fg,
+            primary_fg: self.bubble_out_bg,
+            link_text: fg,
+            danger_text: Color32::from_rgb(255, 214, 214),
+            warning: Color32::from_rgb(255, 230, 160),
+            reaction_star: Color32::from_rgb(255, 230, 160),
+            code_bg: Color32::from_black_alpha(46),
+            ..*self
         }
     }
 
@@ -331,7 +423,7 @@ impl ThemePalette {
             })
         };
         let doc = serde_json::json!({
-            "_comment": "ctdozlite custom theme file (#7). Edit hex colors (#RRGGBB) under dark/light and reload in Settings.",
+            "_comment": "1807zalo custom theme file (#7). Edit hex colors (#RRGGBB) under dark/light and reload in Settings.",
             "dark": to_map(&d),
             "light": to_map(&l),
         });
@@ -542,16 +634,22 @@ pub(super) fn avatar_color_for(name: &str, is_group: bool) -> Color32 {
     PALETTE[hash % PALETTE.len()]
 }
 
+/// Truncate `s` to at most `max_chars` characters, appending `…` when cut.
+///
+/// The text is composed to NFC first so decomposed (NFD) Vietnamese names render with
+/// attached tone marks and are never cut between a base letter and its combining mark.
 pub(super) fn truncate_chars<'a>(s: &'a str, max_chars: usize) -> std::borrow::Cow<'a, str> {
+    let s = crate::text_norm::nfc(s);
     if let Some((byte_idx, _)) = s.char_indices().nth(max_chars) {
         std::borrow::Cow::Owned(format!("{}…", &s[..byte_idx]))
     } else {
-        std::borrow::Cow::Borrowed(s)
+        s
     }
 }
 
 /// Extract up to 2 uppercase alphanumeric initials from a display name (e.g. `"Nguyễn An"` -> `"NA"`, `"Hoang"` -> `"H"`).
 pub(super) fn avatar_initials(name: &str) -> String {
+    let name = crate::text_norm::nfc(name);
     let clean_words: Vec<&str> = name
         .split_whitespace()
         .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
@@ -1248,6 +1346,8 @@ pub fn emoji_to_tex_key(emoji: &str) -> &'static str {
 }
 
 pub(super) const APP_ICON_PNG: &[u8] = include_bytes!("../assets/app_icon.png");
+/// Wordmark-free glyph of the icon for sizes where "1807" would be unreadable (title bar, tray).
+pub(super) const APP_ICON_SMALL_PNG: &[u8] = include_bytes!("../assets/app_icon_small.png");
 
 /// Decode the embedded 256x256 RGBA application icon for the OS window/taskbar (`ViewportBuilder::with_icon`).
 pub fn load_app_icon() -> Option<egui::IconData> {
@@ -1412,11 +1512,20 @@ pub fn load_app_icon_with_badge(unread_count: usize) -> Option<egui::IconData> {
 }
 
 pub(super) fn load_app_logo_texture(ctx: &egui::Context) -> Option<TextureHandle> {
-    let img = image::load_from_memory(APP_ICON_PNG).ok()?.into_rgba8();
+    load_logo_texture(ctx, APP_ICON_PNG, "zalo_app_logo")
+}
+
+/// Small wordmark-free logo for the 20 px title bar mark.
+pub(super) fn load_app_logo_small_texture(ctx: &egui::Context) -> Option<TextureHandle> {
+    load_logo_texture(ctx, APP_ICON_SMALL_PNG, "zalo_app_logo_small")
+}
+
+fn load_logo_texture(ctx: &egui::Context, png: &[u8], name: &str) -> Option<TextureHandle> {
+    let img = image::load_from_memory(png).ok()?.into_rgba8();
     let (w, h) = img.dimensions();
     let color_img =
         egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
-    Some(ctx.load_texture("zalo_app_logo", color_img, TextureOptions::LINEAR))
+    Some(ctx.load_texture(name, color_img, TextureOptions::LINEAR))
 }
 
 pub(super) fn load_default_emoji_textures(ctx: &egui::Context) -> HashMap<String, TextureHandle> {
@@ -1521,6 +1630,19 @@ pub(super) fn setup_custom_fonts_with_choice(ctx: &egui::Context, font_choice: &
     build_fonts(ctx, font_choice, with_cjk);
 }
 
+/// Load an OS / user font so that its own Private Use Area glyphs cannot shadow the Lucide
+/// icons further down the fallback chain (see `system_font::without_private_use_glyphs`).
+fn icon_safe_font_data(bytes: Vec<u8>, index: u32) -> egui::FontData {
+    match crate::system_font::without_private_use_glyphs(&bytes, index) {
+        Some(stripped) => egui::FontData::from_owned(stripped),
+        None => {
+            let mut data = egui::FontData::from_owned(bytes);
+            data.index = index;
+            data
+        }
+    }
+}
+
 pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool) {
     let mut fonts = egui::FontDefinitions::default();
 
@@ -1549,6 +1671,21 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
     let mut selected_font_loaded = false;
     let choice_norm = font_choice.trim().to_lowercase();
     match choice_norm.as_str() {
+        "system" => {
+            if let Some(files) = crate::system_font::system_ui_font() {
+                if let Ok(bytes) = std::fs::read(&files.regular) {
+                    let data = icon_safe_font_data(bytes, files.regular_index);
+                    fonts.font_data.insert("selected_font".to_owned(), data);
+                    selected_font_loaded = true;
+                    if let Some(bold) = files.semibold.as_ref().and_then(|p| std::fs::read(p).ok()) {
+                        let data = icon_safe_font_data(bold, files.semibold_index);
+                        fonts
+                            .font_data
+                            .insert("selected_font_semibold".to_owned(), data);
+                    }
+                }
+            }
+        }
         "segoe_ui" | "segoe" => {
             let candidates = [
                 "C:\\Windows\\Fonts\\segoeui.ttf",
@@ -1558,7 +1695,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
                 if let Ok(font_data) = std::fs::read(path) {
                     fonts.font_data.insert(
                         "selected_font".to_owned(),
-                        egui::FontData::from_owned(font_data),
+                        icon_safe_font_data(font_data, 0),
                     );
                     selected_font_loaded = true;
                     break;
@@ -1577,7 +1714,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
                 if let Ok(font_data) = std::fs::read(path) {
                     fonts.font_data.insert(
                         "selected_font".to_owned(),
-                        egui::FontData::from_owned(font_data),
+                        icon_safe_font_data(font_data, 0),
                     );
                     selected_font_loaded = true;
                     break;
@@ -1593,7 +1730,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
                 if let Ok(font_data) = std::fs::read(path) {
                     fonts.font_data.insert(
                         "selected_font".to_owned(),
-                        egui::FontData::from_owned(font_data),
+                        icon_safe_font_data(font_data, 0),
                     );
                     selected_font_loaded = true;
                     break;
@@ -1622,7 +1759,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
             if let Ok(font_data) = std::fs::read(font_choice.trim()) {
                 fonts.font_data.insert(
                     "selected_font".to_owned(),
-                    egui::FontData::from_owned(font_data),
+                    icon_safe_font_data(font_data, 0),
                 );
                 selected_font_loaded = true;
             }
@@ -1651,7 +1788,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
         if let Ok(font_data) = std::fs::read(path) {
             fonts.font_data.insert(
                 "vietnamese_font".to_owned(),
-                egui::FontData::from_owned(font_data),
+                icon_safe_font_data(font_data, 0),
             );
             break;
         }
@@ -1674,7 +1811,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
         if let Ok(font_data) = std::fs::read(path) {
             fonts
                 .font_data
-                .insert("cjk_font".to_owned(), egui::FontData::from_owned(font_data));
+                .insert("cjk_font".to_owned(), icon_safe_font_data(font_data, 0));
             break;
         }
     }

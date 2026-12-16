@@ -3087,7 +3087,7 @@ pub async fn import_mobile_backup_container_with_checksum(
                 total_toc_len = next;
             }
 
-            let temp_dir_guard = TempDirGuard::create("ctdozlite_sync")?;
+            let temp_dir_guard = TempDirGuard::create("1807zalo_sync")?;
             let mut curr_offset: usize = 0;
             let mut extracted_files: Vec<(String, std::path::PathBuf, Option<i64>, bool)> =
                 Vec::new();

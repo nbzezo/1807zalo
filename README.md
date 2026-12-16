@@ -1,17 +1,17 @@
-# ctdozlite
+# 1807zalo
 
 **[Tiếng Việt](README.md)** · **[English](docs/i18n/README_EN.md)** · **[한국어](docs/i18n/README_KO.md)** · **[日本語](docs/i18n/README_JA.md)** · **[简体中文](docs/i18n/README_ZH.md)**
 
 [![Website](https://img.shields.io/badge/website-ctdozlite.ctdo.net-0068FF.svg)](https://ctdozlite.ctdo.net/)
-[![Release](https://img.shields.io/github/v/release/ctdoteam1110/ctdozlite?label=release)](https://github.com/ctdoteam1110/ctdozlite/releases)
-[![CI & Release](https://github.com/ctdoteam1110/ctdozlite/actions/workflows/ci-release.yml/badge.svg)](https://github.com/ctdoteam1110/ctdozlite/actions/workflows/ci-release.yml)
+[![Release](https://img.shields.io/github/v/release/nbzezo/1807zalo?label=release)](https://github.com/nbzezo/1807zalo/releases)
+[![CI](https://github.com/nbzezo/1807zalo/actions/workflows/ci.yml/badge.svg)](https://github.com/nbzezo/1807zalo/actions/workflows/ci.yml) [![Release](https://github.com/nbzezo/1807zalo/actions/workflows/ci-release.yml/badge.svg)](https://github.com/nbzezo/1807zalo/actions/workflows/ci-release.yml)
 [![Rust](https://img.shields.io/badge/rust-stable-orange.svg)](https://www.rust-lang.org/)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-blue.svg)](https://github.com/ctdoteam1110/ctdozlite/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-blue.svg)](https://github.com/nbzezo/1807zalo/releases)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 
 Client Zalo Desktop thuần **Rust** (`eframe`/`egui` + `ratatui`), kết nối trực tiếp API & WebSocket của Zalo Web/PC — **không Electron, không Chromium, không Node.js**.
 
-- **Tải nhanh:** [Website](https://ctdozlite.ctdo.net/) · [GitHub Releases](https://github.com/ctdoteam1110/ctdozlite/releases) · [Hướng dẫn cài đặt](docs/CAI_DAT.md)
+- **Tải nhanh:** [Website](https://ctdozlite.ctdo.net/) · [GitHub Releases](https://github.com/nbzezo/1807zalo/releases) · [Hướng dẫn cài đặt](docs/CAI_DAT.md)
 - **Tra cứu trước khi mở Issue:** [Tính năng & giới hạn](docs/TINH_NANG.md) · [Lỗi đã biết](docs/DA_BIET.md) · [Xử lý sự cố](docs/KHAC_PHUC_SU_CO.md)
 
 ![Cảnh báo miễn trừ trách nhiệm & sở hữu trí tuệ](docs/assets/warning-vi.svg)
@@ -19,12 +19,14 @@ Client Zalo Desktop thuần **Rust** (`eframe`/`egui` + `ratatui`), kết nối 
 > [!CAUTION]
 > **Miễn trừ trách nhiệm:** Dự án chỉ phục vụ học tập & nghiên cứu tương thích giao thức (*Educational & Interoperability Research Only*), **hoàn toàn phi thương mại** (không thu phí, không quảng cáo, không thu thập dữ liệu) và **không liên kết với VNG / Zalo**. Chi tiết pháp lý & cam kết gỡ bỏ trong 72h xem tại mục [Pháp lý & Ghi công](#-pháp-lý--ghi-công).
 
-![Giao diện ctdozlite Native trên Windows](docs/assets/demo-windows.png)
+![Giao diện 1807zalo Native trên Windows](docs/assets/demo-windows.png)
 
 ---
 
-## Có gì mới trong v0.1.8 & bản thử nghiệm v0.1.9-beta
+## Có gì mới trong v0.2.0
 
+- **[`v0.2.0`](https://github.com/nbzezo/1807zalo/releases/tag/v0.2.0) — bản đầu tiên của nhánh phát triển độc lập:** Trình cập nhật lấy bản mới từ GitHub Releases của [`nbzezo/1807zalo`](https://github.com/nbzezo/1807zalo); giao diện phong cách macOS; tìm kiếm tin nhắn không dấu bằng SQLite FTS5; công cụ MCP/REST cho tin chưa đọc, đánh dấu đã đọc, gửi tệp và quản lý tin hẹn giờ; so sánh token API constant-time. Xem [Changelog v0.2.0](CHANGELOG.md#020---2026-12-15).
+- *Các bản trước từ repo gốc [`ctdoteam1110/ctdozlite`](https://github.com/ctdoteam1110/ctdozlite):*
 - **Thử nghiệm ([`v0.1.9-beta` Pre-release](https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.9-beta)):** Làm mới giao diện **Cài đặt** theo nhóm thẻ đồng nhất Dark/Light Mode, thiết kế lại bộ chọn **Nhãn dán & Emoji** dạng popover nổi theo phong cách Zalo PC (lưới 4/6 cột mở rộng, tìm kiếm tích hợp, thanh dock bộ nhãn dán, tab Emoji Twemoji và gợi ý ngữ cảnh tinh gọn), đồng thời sửa triệt để lỗi cắt mép phải / sát mép dưới khung nhập chat. Xem [Changelog v0.1.9-beta](CHANGELOG.md#019-beta---2026-12-15).
 - **Ổn định ([`v0.1.8`](https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.8) — mới nhất cho mọi người dùng):**
   - **Nâng cấp toàn diện gọi thoại & gọi video (Call / Video Call):** Giải mã video nhận & PIP bằng OpenH264 native (hỗ trợ dọc tới 1080p), tối ưu truyền webcam `640×480 @ 24fps` độ trễ thấp giữ nguyên thứ tự P-frame FIFO, sửa trễ âm thanh và bổ sung đầy đủ RTCP `SR+SDES`, TWCC feedback, Audio/Video NACK retransmission, Opus FEC cùng bảo mật log ở Production Mode.
@@ -34,7 +36,7 @@ Client Zalo Desktop thuần **Rust** (`eframe`/`egui` + `ratatui`), kết nối 
 
 ## ⚡ Hiệu năng thực tế (`v0.1.4` → `v0.1.8`)
 
-| Chỉ số (Windows 11) | Zalo PC (Electron) | `ctdozlite` (Rust Native) |
+| Chỉ số (Windows 11) | Zalo PC (Electron) | `1807zalo` (Rust Native) |
 | :--- | :--- | :--- |
 | **RAM khi chờ (Working Set)** | 1.800 – 1.975 MB | **~97 MB** *(v0.1.7 / v0.1.8; tiết kiệm >94%)* |
 | **Số tiến trình nền** | 7 tiến trình | **1 tiến trình duy nhất** |
@@ -57,23 +59,23 @@ Client Zalo Desktop thuần **Rust** (`eframe`/`egui` + `ratatui`), kết nối 
 
 ## 📥 Cài đặt & Sử dụng nhanh
 
-Tải gói dựng sẵn mới nhất tại **[GitHub Releases](https://github.com/ctdoteam1110/ctdozlite/releases)** (xem kiểm tra SHA-256 chi tiết ở [`docs/CAI_DAT.md`](docs/CAI_DAT.md)):
+Tải gói dựng sẵn mới nhất tại **[GitHub Releases](https://github.com/nbzezo/1807zalo/releases)** (xem kiểm tra SHA-256 chi tiết ở [`docs/CAI_DAT.md`](docs/CAI_DAT.md)):
 
 | Hệ điều hành | Gói phát hành | Cách dùng |
 | :--- | :--- | :--- |
-| **Windows** | Bộ cài `.exe` / Portable `.exe` | Chạy bộ cài hoặc mở trực tiếp `ctdozlite.exe` |
-| **macOS** | `.dmg` (`arm64`, `x86_64`, Universal) | Mở `.dmg`, kéo `ctdozlite.app` vào `/Applications` |
+| **Windows** | Bộ cài `.exe` / Portable `.exe` | Chạy bộ cài hoặc mở trực tiếp `1807zalo.exe` |
+| **macOS** | `.dmg` (`arm64`, `x86_64`, Universal) | Mở `.dmg`, kéo `1807zalo.app` vào `/Applications` |
 | **Linux** | `.deb` (chuẩn & glibc 2.31), `.rpm`, `.AppImage`, `.tar.gz` | Cài qua `apt`/`dnf` hoặc `chmod +x` rồi chạy `.AppImage` |
 
 ### Lệnh CLI thường dùng
 
 | Lệnh | Chức năng |
 | :--- | :--- |
-| `ctdozlite --gui` | Mở giao diện đồ họa desktop *(mặc định)* |
-| `ctdozlite --tui --qr` | Mở giao diện Terminal (TUI) kèm mã QR đăng nhập |
-| `ctdozlite --data-dir <PATH> --gui` | Chỉ định thư mục riêng lưu session, DB, media & cache |
-| `ctdozlite --gui --dev` | Bật thêm khay chẩn đoán mạng (Dev Inspector) |
-| `ctdozlite --logout` | Đăng xuất và xóa phiên lưu cục bộ |
+| `1807zalo --gui` | Mở giao diện đồ họa desktop *(mặc định)* |
+| `1807zalo --tui --qr` | Mở giao diện Terminal (TUI) kèm mã QR đăng nhập |
+| `1807zalo --data-dir <PATH> --gui` | Chỉ định thư mục riêng lưu session, DB, media & cache |
+| `1807zalo --gui --dev` | Bật thêm khay chẩn đoán mạng (Dev Inspector) |
+| `1807zalo --logout` | Đăng xuất và xóa phiên lưu cục bộ |
 
 <details>
 <summary><b>🛠️ Tự biên dịch từ mã nguồn (Windows / Linux / macOS) — Nhấn để mở</b></summary>
@@ -86,11 +88,11 @@ Yêu cầu: **Rust stable**, **CMake 3.15+**, trình biên dịch C/C++ (để b
 #   libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libgtk-3-dev zenity xclip wl-clipboard ffmpeg
 
 git clone https://github.com/ctdoteam1110/ctdozlite.git
-cd ctdozlite
-CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --locked --bin ctdozlite
+cd 1807zalo
+CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --locked --bin 1807zalo
 ```
 
-Trên Windows PowerShell: `$env:CMAKE_POLICY_VERSION_MINIMUM="3.5"; cargo build --release --locked --bin ctdozlite` → đầu ra `target\release\ctdozlite.exe`.
+Trên Windows PowerShell: `$env:CMAKE_POLICY_VERSION_MINIMUM="3.5"; cargo build --release --locked --bin 1807zalo` → đầu ra `target\release\1807zalo.exe`.
 </details>
 
 ---
@@ -135,7 +137,7 @@ Trên Windows PowerShell: `$env:CMAKE_POLICY_VERSION_MINIMUM="3.5"; cargo build 
 
 ## 🙏 Pháp lý & Ghi công
 
-`ctdozlite` trân trọng cảm ơn **VNG Corporation** và đội ngũ **Zalo** đã xây dựng nền tảng nhắn tin phục vụ hàng chục triệu người dùng Việt Nam.
+`1807zalo` trân trọng cảm ơn **VNG Corporation** và đội ngũ **Zalo** đã xây dựng nền tảng nhắn tin phục vụ hàng chục triệu người dùng Việt Nam.
 
 - **Không sở hữu thương hiệu & Không phân phối lại mã gốc:** Toàn bộ ứng dụng được viết lại độc lập bằng Rust từ nghiên cứu phân tích tĩnh gói cài đặt công khai nhằm mục đích học tập tương thích giao thức. Chúng tôi không sở hữu thương hiệu/logo `Zalo` (chỉ dùng ở mức mô tả tương thích) và không đóng gói mã máy hay tài nguyên gốc của Zalo trong bản phát hành.
 - **Tài nguyên thử nghiệm bên thứ ba:** Bộ ảnh thử nghiệm `src/assets/ami_fat_cat/` (tác phẩm của họa sĩ gốc) không thuộc quyền sở hữu của dự án và sẽ được **gỡ bỏ ngay lập tức** khi chủ sở hữu yêu cầu. Thư mục `web-bundle/` trước đây đã được gỡ bỏ hoàn toàn khỏi kho mã nguồn.

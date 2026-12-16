@@ -1,9 +1,62 @@
 # Changelog
 
-Mọi thay đổi đáng chú ý của `ctdozlite` được ghi nhận tại tệp này theo chuẩn [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/) và [Semantic Versioning](https://semver.org/).
+Mọi thay đổi đáng chú ý của `1807zalo` (trước đây là `ctdozlite`) được ghi nhận tại tệp này theo chuẩn [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/) và [Semantic Versioning](https://semver.org/).
 Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes](docs/adr/0003-changelog-policy.md).
 
 ## [Unreleased]
+
+## [0.4.0] - 2026-12-16
+
+### Giao diện
+
+- **Thu gọn thanh điều hướng**: Nút mới cạnh tiêu đề "Tin nhắn" thu thanh điều hướng trái thành thanh biểu tượng; nút ở cuối thanh biểu tượng mở lại. Cột trượt mượt khi đổi và lựa chọn được ghi nhớ giữa các lần mở.
+- **Chữ sắc nét hơn**: Viền chữ không còn bị loang mờ (đổi cách tính độ trong suốt của nét chữ sang cách egui dùng từ bản 0.31, qua bản vá `vendor/egui_glow`). Bộ cài Windows khai báo DPI Per-Monitor V2 ngay trong manifest.
+- **Màu có chiều sâu hơn**: Bong bóng tin nhắn có bóng đổ nhẹ, đường viền rõ hơn, các lớp nền ở chế độ tối tách bậc rõ hơn; độ tương phản chữ vẫn đạt WCAG AA.
+
+### Sửa lỗi
+
+- **Biểu tượng bị thay bằng ký tự lạ**: Font hệ thống có ký tự riêng trùng mã với bộ biểu tượng Lucide (ví dụ Inter vẽ ô số 7 thay cho biểu tượng tải lại). Các ký tự đó giờ bị bỏ khỏi font hệ thống trước khi dùng.
+- **Start menu / Desktop vẫn hiện "ctdozlite"**: Máy cài từ thời tên cũ và cập nhật trong app vẫn giữ lối tắt `ctdozlite.lnk` với logo cũ. App tự viết lại các lối tắt đó thành "1807zalo" với logo mới; bộ cài không dùng lại thư mục Start menu "ctdozlite" nữa. Mục đã ghim trong Start menu cần bỏ ghim và ghim lại.
+- **Font theo hệ thống trên Linux/macOS**: Đường dẫn font từ `fc-match` được chấp nhận trên mọi hệ điều hành.
+
+### Hiệu năng
+
+- **Danh sách hội thoại cuộn nhẹ hơn**: Trạng thái từng dòng (ghim, tắt thông báo, ẩn, lưu trữ, nhãn) chỉ được tính cho các dòng đang hiển thị, và không còn duyệt toàn bộ tin nhắn của mọi hội thoại ở mỗi khung hình.
+
+## [0.3.0] - 2026-12-16
+
+### Đổi tên & nhận diện
+
+- **Đổi tên ứng dụng thành `1807zalo`**: Tên cửa sổ, khay hệ thống, thông báo, file chạy (`1807zalo` / `1807zalo.exe`), bộ cài, gói `.deb`/`.rpm`/AppImage/DMG và tài liệu. Định danh mã hoá phiên (`session_vault`), khoá keychain và biến môi trường `CTDOZLITE_*` được giữ nguyên nên không ai bị đăng xuất.
+- **Tự chuyển thư mục dữ liệu**: Ở lần chạy đầu tiên, macOS/Linux đổi tên thư mục dữ liệu `ctdozlite` thành `1807zalo`; Windows chuyển `%LOCALAPPDATA%\ctdozlite\storage.json` sang thư mục mới. Bộ cài Windows vẫn dùng AppId cũ nên khi nâng cấp sẽ cài vào thư mục cũ, giữ nguyên dữ liệu và xoá `ctdozlite.exe` cùng các lối tắt cũ.
+- **Logo mới**: Ô vuông bo góc màu xanh Cisco, các thanh dọc nhịp sóng và chữ `1807`. Ở cỡ nhỏ (thanh tiêu đề, khay hệ thống, icon ≤ 32px) chỉ giữ các thanh dọc cho dễ nhìn. Logo được tạo lại bằng `scripts/generate_logo.py`.
+
+### Giao diện
+
+- **Font theo hệ thống (mặc định)**: Lựa chọn mới "Theo hệ thống" đọc font giao diện của máy (Windows: font hệ thống, thường là Segoe UI; macOS: San Francisco; Linux: font GNOME qua `fc-match`). Người đang dùng font mặc định cũ được chuyển sang lựa chọn này một lần; font Be Vietnam Pro vẫn có trong danh sách.
+- **Mật độ hội thoại**: Cài đặt → Giao diện có thêm 3 mức Gọn / Tiêu chuẩn / Thoáng, áp dụng cho cả danh sách hội thoại (chiều cao dòng, cỡ avatar) và khung tin nhắn (khoảng cách, padding bong bóng).
+- **Nhật ký & Danh bạ tự co dãn**: Cột danh sách thu hẹp dần theo cửa sổ. Khi cửa sổ quá hẹp, danh sách ẩn sau một nút và mở toàn khung khi bấm (kiểu danh sách – chi tiết). Thanh tab tự rút chữ thành icon (rê chuột để xem tên) thay vì bị cắt mép phải; cột bài đăng và thanh lọc danh bạ không còn tràn khung.
+
+### Quy trình phát hành
+
+- **Tách CI và phát hành** (`.github/workflows/ci.yml`, `.github/workflows/ci-release.yml`): Mỗi lần đẩy lên `main` hoặc mở PR chỉ chạy kiểm tra quy tắc và `cargo test` trên Linux, lượt mới huỷ lượt cũ. Gói cài đặt chỉ được build khi phát hành, trong một hàng chờ riêng không bị huỷ giữa chừng.
+- **Phát hành tự động chỉ gồm Windows**: Gói Linux và macOS chỉ build khi chạy tay workflow Release và tick `linux` / `macos`, để việc phát hành không phải chờ máy macOS của GitHub.
+- **Cổng duyệt trước khi phát hành**: Bước tạo tag và GitHub Release chờ duyệt trong môi trường `release`.
+- **Script nâng phiên bản** (`scripts/release.py`): Một lệnh nâng phiên bản trong `Cargo.toml`, `Cargo.lock`, đổi mục `[Unreleased]` của CHANGELOG thành mục có ngày và chạy kiểm tra; `--check` dùng trong CI để bắt lệch phiên bản.
+- **Quy ước đánh số SemVer** (`docs/adr/0003-changelog-policy.md`): Tăng số giữa khi có tính năng mới, số cuối khi sửa lỗi; bản thử nghiệm dạng `X.Y.Z-beta.N`.
+
+## [0.2.0] - 2026-12-15
+
+> **Bản phát hành đầu tiên của nhánh phát triển độc lập** tại [`nbzezo/1807zalo`](https://github.com/nbzezo/1807zalo). Từ bản này, ứng dụng kiểm tra và tải bản cập nhật từ GitHub Releases của repo này.
+
+### Thay đổi nguồn cập nhật
+
+- **Trình cập nhật trỏ về `nbzezo/1807zalo`** (`src/gui/worker.rs`, `.github/workflows/ci-release.yml`): Kiểm tra bản mới qua GitHub Releases API và `latest.json` của repo này; `latest.json` lấy đường dẫn tải từ `GITHUB_REPOSITORY`. Cập nhật kèm URL trong `Cargo.toml`, bộ cài Windows, gói `.rpm`, User-Agent bản đồ, mẫu báo lỗi và liên kết tải trong README/tài liệu.
+- **Tự phát hành khi đổi phiên bản** (`.github/workflows/ci-release.yml`, `docs/adr/0003-changelog-policy.md`): Đưa phiên bản mới trong `Cargo.toml` cùng mục `CHANGELOG.md` tương ứng lên `main` là CI tự tạo tag `vX.Y.Z` và GitHub Release; không cần push tag bằng tay.
+
+### Điểm nhấn giao diện & trải nghiệm (UI / UX)
+
+- **Giao diện phong cách macOS** (`src/gui/theme.rs`, `src/gui/workspace.rs`, `src/gui/messages.rs`, `src/gui.rs`): Bảng màu sáng/tối mới (sidebar xám nhạt, vùng đọc trắng / than chì trung tính, đạt WCAG AA), sidebar nguồn 212px có nhãn ("Tin nhắn", "Khám phá", Đồng bộ, Cài đặt) ở cửa sổ ≥ 880px, hàng hội thoại đang chọn tô màu nhấn đặc, bong bóng bo 18px theo cụm không viền với tin gửi màu nhấn đặc chữ trắng, ô soạn tin dạng viên thuốc với nút gửi tròn, và ba nút đèn giao thông bên trái thanh tiêu đề trên macOS (`CTDOZLITE_WINDOW_CONTROLS=mac|win` để ghi đè). Kèm bộ test hồi quy `tests/macos_ui_regressions.rs`.
 
 ### Tính năng mới
 

@@ -1437,6 +1437,7 @@ fn mention_names(msg: &ChatMessage, text: &str) -> Option<Vec<String>> {
             let len = num(m.get("len"))?;
             let slice = utf16.get(pos..pos.checked_add(len)?)?;
             let name = String::from_utf16(slice).ok()?;
+            let name = crate::text_norm::nfc(&name).into_owned();
             let name = name.trim().trim_start_matches('@').trim().to_string();
             (!name.is_empty()).then_some(name)
         })
@@ -1948,11 +1949,13 @@ pub(super) fn render_chat_markdown_block_opts(
     zalo_bold: bool,
 ) -> Option<String> {
     if !enabled {
-        ui.add(egui::Label::new(RichText::new(raw).size(14.0).color(text_col)).wrap());
+        let raw = crate::text_norm::nfc(raw);
+        ui.add(egui::Label::new(RichText::new(raw.as_ref()).size(14.0).color(text_col)).wrap());
         return None;
     }
     let mut clicked_mention: Option<String> = None;
-    for block in split_md_blocks(raw) {
+    let raw = crate::text_norm::nfc(raw);
+    for block in split_md_blocks(&raw) {
         match block {
             MdBlock::Code { lang, body } => render_code_block(ui, &lang, &body, pal),
             MdBlock::Table { headers, rows } => {
@@ -2447,7 +2450,7 @@ fn render_location_card(
 /// Whitespace between tokens is kept verbatim so multi-line messages keep their line
 /// breaks and blank lines; only the leading and trailing whitespace is trimmed.
 fn sanitize_message_markers(text: &str) -> String {
-    let replaced = text
+    let replaced = crate::text_norm::nfc(text)
         .replace("[Hình ảnh]", "Hình ảnh")
         .replace("[Tập tin]", "Tập tin");
     let mut out = String::with_capacity(replaced.len());
@@ -6323,19 +6326,20 @@ pub(super) fn render_chat_bubble(
     .max(quote_w)
     .min(max_text_width);
 
+    let (text_pad_h, text_pad_v) = crate::gui::ConversationDensity::current(ui.ctx()).bubble_padding();
     let h_margin = if is_frameless_photo {
         0.0_f32
     } else if has_sticker {
         2.0_f32
     } else {
-        12.0_f32
+        text_pad_h
     };
     let v_margin = if is_frameless_photo {
         0.0_f32
     } else if has_sticker {
         2.0_f32
     } else {
-        10.0_f32
+        text_pad_v
     };
     let content_width = content_width.min((ui.available_width() - h_margin * 2.0 - 16.0).max(120.0));
     let total_bubble_w = content_width + h_margin * 2.0 + 2.0;
@@ -6361,12 +6365,12 @@ pub(super) fn render_chat_bubble(
                     Stroke::new(1.2_f32, pal.warning)
                 } else if call_card_opt.is_some() {
                     Stroke::new(1.0_f32, pal.border)
-                } else if !pal.is_dark {
-                    Stroke::new(1.0_f32, Color32::from_rgb(199, 224, 255))
                 } else {
                     Stroke::NONE
                 };
-                let rounding = Rounding::same(12.0);
+                let rounding = bubble_cluster_rounding(true, prev_same_sender);
+                // Solid accent bubble: everything painted inside it uses a re-based palette.
+                let on_out_pal = (fill == pal.bubble_out_bg).then(|| pal.on_outgoing_bubble());
 
                 let mut card_action = None;
                 let mut quote_action = None;
@@ -6375,8 +6379,14 @@ pub(super) fn render_chat_bubble(
                     .fill(fill)
                     .stroke(stroke)
                     .rounding(rounding)
+                    .shadow(if fill == Color32::TRANSPARENT {
+                        egui::epaint::Shadow::NONE
+                    } else {
+                        pal.bubble_shadow(true)
+                    })
                     .inner_margin(Margin::symmetric(h_margin, v_margin))
                     .show(ui, |ui| {
+                        let pal = on_out_pal.as_ref().unwrap_or(pal);
                         ui.spacing_mut().item_spacing = ui.ctx().style().spacing.item_spacing;
                         ui.set_min_width(content_width);
                         ui.set_max_width(content_width);
@@ -6576,10 +6586,12 @@ pub(super) fn render_chat_bubble(
                 Stroke::new(1.2_f32, pal.warning)
             } else if call_card_opt.is_some() {
                 Stroke::new(1.0_f32, pal.border)
-            } else {
+            } else if pal.bubble_in_border != pal.bubble_in_bg {
                 Stroke::new(1.0_f32, pal.bubble_in_border)
+            } else {
+                Stroke::NONE
             };
-            let rounding = Rounding::same(12.0);
+            let rounding = bubble_cluster_rounding(false, prev_same_sender);
 
             ui.vertical(|ui| {
                 ui.set_max_width(total_bubble_w);
@@ -6591,6 +6603,11 @@ pub(super) fn render_chat_bubble(
                     .fill(fill)
                     .stroke(stroke)
                     .rounding(rounding)
+                    .shadow(if fill == Color32::TRANSPARENT {
+                        egui::epaint::Shadow::NONE
+                    } else {
+                        pal.bubble_shadow(false)
+                    })
                     .inner_margin(Margin::symmetric(h_margin, v_margin))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing = ui.ctx().style().spacing.item_spacing;
@@ -8677,5 +8694,18 @@ mod preview_tests {
             !texts.iter().any(|t| t.contains("4 MB)")),
             "must not leak truncated size as extension, got {texts:?}"
         );
+    }
+}
+
+/// macOS-style cluster corners: 18px everywhere, with a tight 6px corner on the sender's
+/// side at the bubble foot, and at the head too when the bubble continues a cluster.
+pub fn bubble_cluster_rounding(outgoing: bool, continues_cluster: bool) -> Rounding {
+    const R: f32 = 18.0;
+    const TIGHT: f32 = 6.0;
+    let head = if continues_cluster { TIGHT } else { R };
+    if outgoing {
+        Rounding { nw: R, ne: head, sw: R, se: TIGHT }
+    } else {
+        Rounding { nw: head, ne: R, sw: TIGHT, se: R }
     }
 }

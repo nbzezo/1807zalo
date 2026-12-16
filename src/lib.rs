@@ -43,6 +43,10 @@ pub mod sync_proto;
 pub mod sync_state;
 /// Pure-Rust Sync V2 cryptography matching `libzproto_wasm_bg`.
 pub mod sync_v2_crypto;
+/// Operating-system UI font discovery for the "follow the computer" font choice.
+pub mod system_font;
+/// Display-side Unicode normalization (NFC) for text rendered without a shaper.
+pub mod text_norm;
 pub mod group_llm;
 pub mod group_stats;
 pub mod group_watch;
@@ -78,6 +82,7 @@ pub mod tg_bridge;
 pub mod native_notifications;
 /// Direct cross-platform image layout and OS printing backend (#277).
 pub mod image_print;
+pub mod legacy_shortcuts;
 
 #[cfg(any(windows, test))]
 mod clipboard_dib;

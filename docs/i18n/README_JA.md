@@ -1,10 +1,10 @@
-# ctdozlite
+# 1807zalo
 
 **[Tiếng Việt](../../README.md)** · **[English](README_EN.md)** · **[한국어](README_KO.md)** · **[日本語](README_JA.md)** · **[简体中文](README_ZH.md)**
 
 ElectronやChromiumを一切使わず、純**Rust**（`eframe`/`egui` + `ratatui`）でZalo Web/PC APIおよびWebSocketと直接通信する超軽量デスクトップクライアントです。
 
-- **クイックリンク:** [公式サイト](https://ctdozlite.ctdo.net/) · [GitHub Releases](https://github.com/ctdoteam1110/ctdozlite/releases) · [導入ガイド](../CAI_DAT.md)
+- **クイックリンク:** [公式サイト](https://ctdozlite.ctdo.net/) · [GitHub Releases](https://github.com/nbzezo/1807zalo/releases) · [導入ガイド](../CAI_DAT.md)
 - **Issue作成前の確認:** [機能と制限](../TINH_NANG.md) · [既知の問題](../DA_BIET.md) · [トラブルシューティング](../KHAC_PHUC_SU_CO.md)
 
 ![重要なお知らせ — 免責事項および知的財産権](../assets/warning-ja.svg)
@@ -12,7 +12,7 @@ ElectronやChromiumを一切使わず、純**Rust**（`eframe`/`egui` + `ratatui
 > [!CAUTION]
 > **免責事項:** 本プロジェクトは学習およびプロトコル互換性研究のみを目的とした**完全非営利のオープンソース**であり、**VNG Corporation および Zalo とは一切関係ありません**。72時間以内の削除対応方針は[法的事項と謝辞](#-法的事項と謝辞)をご覧ください。
 
-![Windows上のctdozliteネイティブUI](../assets/demo-windows.png)
+![Windows上の1807zaloネイティブUI](../assets/demo-windows.png)
 
 ---
 
@@ -25,7 +25,7 @@ ElectronやChromiumを一切使わず、純**Rust**（`eframe`/`egui` + `ratatui
 
 ## ⚡ パフォーマンス比較 (`v0.1.8`)
 
-| 指標 (Windows 11, `--release`) | 公式 Electron 版 | `ctdozlite` (Rust Native) |
+| 指標 (Windows 11, `--release`) | 公式 Electron 版 | `1807zalo` (Rust Native) |
 | :--- | :--- | :--- |
 | **待機時 RAM (Working Set)** | 1,800 – 1,975 MB | **約 97 MB** *(94%以上削減)* |
 | **常駐プロセス数** | 7 プロセス | **単一ネイティブプロセス (1個)** |
@@ -46,28 +46,28 @@ ElectronやChromiumを一切使わず、純**Rust**（`eframe`/`egui` + `ratatui
 
 ## 📥 インストールと使い方
 
-**[GitHub Releases](https://github.com/ctdoteam1110/ctdozlite/releases)** から各OS向けのビルド済みパッケージを入手できます:
+**[GitHub Releases](https://github.com/nbzezo/1807zalo/releases)** から各OS向けのビルド済みパッケージを入手できます:
 
 | OS | パッケージ | 導入手順 |
 | :--- | :--- | :--- |
-| **Windows** | `.exe` インストーラー / ポータブル `.exe` | インストーラー実行、または `ctdozlite.exe` を直接起動 |
-| **macOS** | `.dmg` (`arm64`, `x86_64`, Universal) | `.dmg` を開き `ctdozlite.app` を `/Applications` へコピー |
+| **Windows** | `.exe` インストーラー / ポータブル `.exe` | インストーラー実行、または `1807zalo.exe` を直接起動 |
+| **macOS** | `.dmg` (`arm64`, `x86_64`, Universal) | `.dmg` を開き `1807zalo.app` を `/Applications` へコピー |
 | **Linux** | `.deb`, `.rpm`, `.AppImage`, `.tar.gz` | パッケージ導入、または `chmod +x` 後に `.AppImage` を実行 |
 
 | 主な CLI オプション | 説明 |
 | :--- | :--- |
-| `ctdozlite --gui` | デスクトップ GUI で起動 *(デフォルト)* |
-| `ctdozlite --tui --qr` | ターミナル UI で起動しログイン QR を表示 |
-| `ctdozlite --data-dir <PATH> --gui` | セッション・DB・メディア・キャッシュの保存先を指定 |
-| `ctdozlite --logout` | 保存済みセッションを削除して終了 |
+| `1807zalo --gui` | デスクトップ GUI で起動 *(デフォルト)* |
+| `1807zalo --tui --qr` | ターミナル UI で起動しログイン QR を表示 |
+| `1807zalo --data-dir <PATH> --gui` | セッション・DB・メディア・キャッシュの保存先を指定 |
+| `1807zalo --logout` | 保存済みセッションを削除して終了 |
 
 <details>
 <summary><b>🛠️ ソースコードからビルド (Rust 1.75+ & CMake 3.15+)</b></summary>
 
 ```bash
 git clone https://github.com/ctdoteam1110/ctdozlite.git
-cd ctdozlite
-CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --locked --bin ctdozlite
+cd 1807zalo
+CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --locked --bin 1807zalo
 ```
 </details>
 

@@ -21,6 +21,8 @@ use crate::logger::{self, FindingLevel, LogEntry, ScanFinding};
 use crate::qr::QrLogin;
 use crate::session::Session;
 
+pub mod appearance;
+pub mod responsive;
 mod app_lock_ui;
 pub(crate) mod attachments;
 mod color_emoji;
@@ -37,7 +39,10 @@ mod windows_tray;
 pub(crate) mod worker;
 pub(crate) mod workspace;
 
-pub use workspace::sanitize_sidebar_preview_text;
+pub use workspace::{animated_left_nav_width, left_nav_width, sanitize_sidebar_preview_text};
+pub use appearance::{ConversationDensity, DEFAULT_FONT_CHOICE};
+pub use messages::bubble_cluster_rounding;
+pub use theme::palette_text_contrasts;
 pub use messages::{
     classify_oa_banner_state, compute_oa_banner_size, compute_oa_card_width,
     compute_video_thumb_size, cover_uv_for, extract_oa_card_view, image_file_preview_size,
@@ -459,7 +464,7 @@ mod win32_frameless {
         }
 
         // Prefer exact main window title lookup before falling back to active/size heuristics.
-        let by_title = find_thread_window_by_title("ctdozlite");
+        let by_title = find_thread_window_by_title("1807zalo");
         if by_title != 0 {
             return by_title;
         }
@@ -1618,7 +1623,7 @@ pub fn is_newer_semver(remote: &str, current: &str) -> bool {
     crate::updater::is_newer_semver(remote, current)
 }
 
-/// Query GitHub Releases API (`/repos/ctdoteam1110/ctdozlite/releases/latest`) for updates.
+/// Query GitHub Releases API (`/repos/nbzezo/1807zalo/releases/latest`) for updates.
 pub async fn check_github_release_cli() -> Result<UpdateCheckResult, String> {
     worker::fetch_github_latest_release(AppSettings::read_receive_beta_from_disk()).await
 }
@@ -1915,6 +1920,11 @@ pub(crate) struct AppSettings {
     pub(crate) theme_mode: String, // "light" | "dark" | "system"
     pub(crate) use_avatar_as_wallpaper: bool,
     pub(crate) font_family: String,
+    /// One-time move of the old bundled-font default to the system font (see `appearance`).
+    #[serde(default)]
+    pub(crate) font_default_migrated: bool,
+    #[serde(default)]
+    pub(crate) conversation_density: ConversationDensity,
     pub(crate) font_scale: f32,
     #[serde(default = "default_scroll_speed")]
     pub(crate) scroll_speed: f32,
@@ -1998,6 +2008,8 @@ pub(crate) struct AppSettings {
     #[serde(default)]
     pub(crate) print_options: crate::image_print::PrintOptions,
     info_drawer_open: bool,
+    /// User collapsed the labeled source list into the icon rail (wide windows only).
+    nav_collapsed: bool,
 }
 
 impl Default for AppSettings {
@@ -2034,7 +2046,9 @@ impl Default for AppSettings {
             friend_src_card: true,
             theme_mode: "dark".into(),
             use_avatar_as_wallpaper: false,
-            font_family: "default".into(),
+            font_family: DEFAULT_FONT_CHOICE.into(),
+            font_default_migrated: true,
+            conversation_density: ConversationDensity::Standard,
             font_scale: 1.0,
             scroll_speed: default_scroll_speed(),
             animations_enabled: true,
@@ -2090,6 +2104,7 @@ impl Default for AppSettings {
             llm_model: String::new(),
             print_options: crate::image_print::PrintOptions::default(),
             info_drawer_open: false,
+            nav_collapsed: false,
         }
     }
 }
@@ -2139,6 +2154,12 @@ impl AppSettings {
         settings.pinned_threads =
             crate::chat::sanitize_pinned_thread_ids(&settings.pinned_threads);
         settings.normalize_muted_threads_at(crate::login::unix_now() as i64);
+        let (font_family, migrated) = appearance::migrate_font_choice(
+            &settings.font_family,
+            settings.font_default_migrated,
+        );
+        settings.font_family = font_family;
+        settings.font_default_migrated = migrated;
         crate::storage_manager::set_storage_root(&settings.storage_root);
         settings
     }
@@ -2593,6 +2614,68 @@ fn reaction_os_notify_payloads(
 }
 
 /// Right-side top-edge width reserved for title-bar control buttons in frameless resize hit-testing.
+/// Window buttons sit on the left as macOS traffic lights on macOS (or when
+/// `CTDOZLITE_WINDOW_CONTROLS=mac`), and on the right Windows-style elsewhere
+/// (`CTDOZLITE_WINDOW_CONTROLS=win` forces that on macOS).
+pub(crate) fn window_controls_on_left() -> bool {
+    window_controls_on_left_for(
+        cfg!(target_os = "macos"),
+        std::env::var("CTDOZLITE_WINDOW_CONTROLS").ok().as_deref(),
+    )
+}
+
+pub fn window_controls_on_left_for(is_macos: bool, override_val: Option<&str>) -> bool {
+    match override_val.map(|v| v.trim().to_ascii_lowercase()) {
+        Some(v) if v == "mac" => true,
+        Some(v) if v == "win" => false,
+        _ => is_macos,
+    }
+}
+
+/// Close / minimize / zoom circles (12px, 20px apart); glyphs appear while the pointer is
+/// over the group, as on macOS. Returns the group rect and which button was clicked.
+fn paint_traffic_lights(ui: &mut egui::Ui, close_hides: bool) -> (Rect, [bool; 3]) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(56.0, 32.0), Sense::hover());
+    let group_hover = ui.rect_contains_pointer(rect);
+    let specs: [(Color32, &str); 3] = [
+        (
+            Color32::from_rgb(255, 95, 87),
+            if close_hides { "Ẩn cửa sổ" } else { "Đóng ứng dụng" },
+        ),
+        (Color32::from_rgb(254, 188, 46), "Thu nhỏ"),
+        (Color32::from_rgb(40, 200, 64), "Phóng to / Khôi phục"),
+    ];
+    let glyph = Color32::from_black_alpha(150);
+    let mut clicked = [false; 3];
+    for (i, (fill, tip)) in specs.iter().enumerate() {
+        let c = Pos2::new(rect.left() + 8.0 + i as f32 * 20.0, rect.center().y);
+        let hit = Rect::from_center_size(c, Vec2::splat(18.0));
+        let resp = ui.interact(hit, Id::new(("title_traffic_light", i)), Sense::click());
+        ui.painter().circle_filled(c, 6.0, *fill);
+        ui.painter()
+            .circle_stroke(c, 6.0, Stroke::new(0.6_f32, Color32::from_black_alpha(40)));
+        if group_hover {
+            let st = Stroke::new(1.2_f32, glyph);
+            let d = 2.6_f32;
+            match i {
+                0 => {
+                    ui.painter().line_segment([c + Vec2::new(-d, -d), c + Vec2::new(d, d)], st);
+                    ui.painter().line_segment([c + Vec2::new(d, -d), c + Vec2::new(-d, d)], st);
+                }
+                1 => {
+                    ui.painter().line_segment([c + Vec2::new(-d - 0.6, 0.0), c + Vec2::new(d + 0.6, 0.0)], st);
+                }
+                _ => {
+                    ui.painter().line_segment([c + Vec2::new(-d - 0.6, 0.0), c + Vec2::new(d + 0.6, 0.0)], st);
+                    ui.painter().line_segment([c + Vec2::new(0.0, -d - 0.6), c + Vec2::new(0.0, d + 0.6)], st);
+                }
+            }
+        }
+        clicked[i] = resp.on_hover_text(*tip).clicked();
+    }
+    (rect, clicked)
+}
+
 fn title_bar_controls_reserve_width(shows_lock_btn: bool) -> f32 {
     if shows_lock_btn {
         216.0
@@ -2734,6 +2817,7 @@ pub struct ZaloGuiApp {
     pending_texture_uploads: VecDeque<(String, PendingTextureUpload)>,
     emoji_textures: HashMap<String, TextureHandle>,
     app_logo_texture: Option<TextureHandle>,
+    app_logo_small_texture: Option<TextureHandle>,
     sticker_store_packs: Vec<crate::chat::StickerPackInfo>,
     sticker_store_loading: bool,
     sticker_store_attempted: bool,
@@ -2867,6 +2951,10 @@ pub struct ZaloGuiApp {
     selected_log: Option<LogEntry>,
     scanner_findings: Vec<ScanFinding>,
     feed_modal_open: bool,
+    /// Narrow windows: the Nhật ký friend list is open full-width instead of the timeline.
+    feed_sidebar_open: bool,
+    /// Narrow windows: the Danh bạ menu is open full-width instead of the list.
+    contacts_sidebar_open: bool,
     feed_modal_tab: FeedModalTab,
     feed_target_uid: String,
     feed_loading_profile: bool,
@@ -3048,6 +3136,7 @@ impl ZaloGuiApp {
             loaded_settings.block_seen,
         );
         let dark_mode = resolve_dark_mode(&loaded_settings.theme_mode, &cc.egui_ctx);
+        egui_glow::painter::set_light_mode_text(!dark_mode);
         let mut initial_palette = ThemePalette::load_with_custom_override(dark_mode);
         initial_palette.apply_custom_colors(
             loaded_settings.custom_primary_color.as_deref(),
@@ -3245,6 +3334,7 @@ impl ZaloGuiApp {
             pending_texture_uploads: VecDeque::new(),
             emoji_textures: load_default_emoji_textures(&cc.egui_ctx),
             app_logo_texture: load_app_logo_texture(&cc.egui_ctx),
+            app_logo_small_texture: theme::load_app_logo_small_texture(&cc.egui_ctx),
             sticker_store_packs: Vec::new(),
             sticker_store_loading: false,
             sticker_store_attempted: false,
@@ -3355,6 +3445,8 @@ impl ZaloGuiApp {
             selected_log: None,
             scanner_findings: Vec::new(),
             feed_modal_open: false,
+            feed_sidebar_open: false,
+            contacts_sidebar_open: false,
             feed_modal_tab: FeedModalTab::Profile,
             feed_target_uid: String::new(),
             feed_loading_profile: false,
@@ -3982,13 +4074,13 @@ fn push_thread_chat_notification(
             let simple_body = format_simple_tray_notification(unread_count);
             *incoming_popup = Some(IncomingPopupState::new(
                 thread.id.clone(),
-                "ctdozlite".to_string(),
+                "1807zalo".to_string(),
                 simple_body.clone(),
                 None,
                 thread.is_group,
                 unread_count,
             ));
-            chat_banners.push(("ctdozlite".to_string(), simple_body));
+            chat_banners.push(("1807zalo".to_string(), simple_body));
         }
         TrayBubbleMode::Full => {
             let (sender_label, preview_short) = format_incoming_notification_text(
@@ -5130,9 +5222,9 @@ impl ZaloGuiApp {
         }
         let total_unread: usize = self.unread_counts.values().sum();
         let title = if total_unread > 0 {
-            format!("({total_unread}) ctdozlite")
+            format!("({total_unread}) 1807zalo")
         } else {
-            "ctdozlite".to_string()
+            "1807zalo".to_string()
         };
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
     }
@@ -6061,9 +6153,9 @@ impl ZaloGuiApp {
                         if notify || (parked && unread_changed) {
                             let total_unread: usize = self.unread_counts.values().sum();
                             let title = if total_unread > 0 {
-                                format!("({total_unread}) ctdozlite")
+                                format!("({total_unread}) 1807zalo")
                             } else {
-                                "ctdozlite".to_string()
+                                "1807zalo".to_string()
                             };
                             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                         }
@@ -6725,7 +6817,7 @@ impl ZaloGuiApp {
                                 if let Some((tid, _, _, is_grp, _)) = masked_reactions.last() {
                                     self.incoming_popup = Some(IncomingPopupState::new(
                                         tid.clone(),
-                                        "ctdozlite".to_string(),
+                                        "1807zalo".to_string(),
                                         simple_body.clone(),
                                         None,
                                         *is_grp,
@@ -6734,7 +6826,7 @@ impl ZaloGuiApp {
                                     ctx.request_repaint();
                                 }
                                 #[cfg(not(target_os = "windows"))]
-                                crate::os_notify::notify("ctdozlite", &simple_body);
+                                crate::os_notify::notify("1807zalo", &simple_body);
                             }
                             TrayBubbleMode::Full => {
                                 #[cfg(target_os = "windows")]
@@ -8569,6 +8661,9 @@ impl ZaloGuiApp {
             self.theme_dirty = true;
         }
         if self.theme_dirty {
+            if egui_glow::painter::set_light_mode_text(!self.dark_mode) {
+                ctx.request_repaint();
+            }
             self.refresh_cached_palette();
             self.cached_palette.apply_to_ctx_with_anim(
                 ctx,
@@ -9136,6 +9231,30 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Close button of the custom title bar: hide to tray / minimize when configured,
+    /// otherwise quit (ending any active call first).
+    fn handle_title_bar_close(&mut self, ctx: &egui::Context) {
+        #[cfg(windows)]
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            ctx.request_repaint();
+        }
+        #[cfg(not(windows))]
+        if self.hides_to_tray() {
+            self.try_trigger_lock(ctx);
+            #[cfg(target_os = "macos")]
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            #[cfg(not(target_os = "macos"))]
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        } else {
+            self.allow_quit = true;
+            if let Some(tx) = WORKER_TX.get() {
+                let _ = tx.send(WorkerCmd::EndCall);
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
     fn render_custom_title_bar(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         let is_maximized = self.is_window_maximized(ctx);
         let mut toggle_max_requested = false;
@@ -9168,11 +9287,28 @@ impl ZaloGuiApp {
             .show(ctx, |ui| {
                 let bar_rect = ui.max_rect();
                 let mut buttons_left_x = bar_rect.right();
+                let mac_controls = window_controls_on_left();
+                let mut drag_left_x = bar_rect.left();
 
                 ui.horizontal_centered(|ui| {
+                    if mac_controls {
+                        let (lights_rect, [close_hit, min_hit, zoom_hit]) =
+                            paint_traffic_lights(ui, self.hides_to_tray());
+                        drag_left_x = lights_rect.right();
+                        if close_hit {
+                            self.handle_title_bar_close(ctx);
+                        }
+                        if min_hit {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                        }
+                        if zoom_hit {
+                            toggle_max_requested = true;
+                        }
+                        ui.add_space(10.0);
+                    }
                     let (logo_rect, _) =
                         ui.allocate_exact_size(Vec2::new(20.0, 20.0), Sense::hover());
-                    if let Some(tex) = &self.app_logo_texture {
+                    if let Some(tex) = self.app_logo_small_texture.as_ref().or(self.app_logo_texture.as_ref()) {
                         ui.painter().image(
                             tex.id(),
                             logo_rect,
@@ -9186,7 +9322,7 @@ impl ZaloGuiApp {
 
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new("ctdozlite")
+                        RichText::new("1807zalo")
                             .color(pal.text_primary)
                             .size(13.5)
                             .strong(),
@@ -9219,137 +9355,121 @@ impl ZaloGuiApp {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
 
-                        let (close_rect, close_resp) =
-                            ui.allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
-                        if close_resp.hovered() {
-                            ui.painter().rect_filled(
-                                close_rect,
-                                Rounding::ZERO,
-                                Color32::from_rgb(232, 17, 35),
-                            );
-                        }
-                        let close_fg = if close_resp.hovered() {
-                            Color32::WHITE
-                        } else {
-                            pal.text_secondary
-                        };
-                        let cc = close_rect.center();
-                        let d = 4.6_f32;
-                        ui.painter().line_segment(
-                            [Pos2::new(cc.x - d, cc.y - d), Pos2::new(cc.x + d, cc.y + d)],
-                            Stroke::new(1.4_f32, close_fg),
-                        );
-                        ui.painter().line_segment(
-                            [Pos2::new(cc.x + d, cc.y - d), Pos2::new(cc.x - d, cc.y + d)],
-                            Stroke::new(1.4_f32, close_fg),
-                        );
-                        let to_tray = self.hides_to_tray();
-                        let close_resp = close_resp.on_hover_text(if to_tray {
-                            "Ẩn xuống khay hệ thống (thoát: menu icon khay hoặc Ctrl+Q)"
-                        } else {
-                            "Đóng ứng dụng (Ctrl+Q)"
-                        });
-                        if close_resp.clicked() {
-                            #[cfg(windows)]
-                            {
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                                ctx.request_repaint();
+                        if !mac_controls {
+                            let (close_rect, close_resp) =
+                                ui.allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
+                            if close_resp.hovered() {
+                                ui.painter().rect_filled(
+                                    close_rect,
+                                    Rounding::ZERO,
+                                    Color32::from_rgb(232, 17, 35),
+                                );
                             }
-                            #[cfg(not(windows))]
-                            if to_tray {
-                                self.try_trigger_lock(ctx);
-                                #[cfg(target_os = "macos")]
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                                #[cfg(not(target_os = "macos"))]
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                            let close_fg = if close_resp.hovered() {
+                                Color32::WHITE
                             } else {
-                                self.allow_quit = true;
-                                if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::EndCall);
-                                }
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                pal.text_secondary
+                            };
+                            let cc = close_rect.center();
+                            let d = 4.6_f32;
+                            ui.painter().line_segment(
+                                [Pos2::new(cc.x - d, cc.y - d), Pos2::new(cc.x + d, cc.y + d)],
+                                Stroke::new(1.4_f32, close_fg),
+                            );
+                            ui.painter().line_segment(
+                                [Pos2::new(cc.x + d, cc.y - d), Pos2::new(cc.x - d, cc.y + d)],
+                                Stroke::new(1.4_f32, close_fg),
+                            );
+                            let to_tray = self.hides_to_tray();
+                            let close_resp = close_resp.on_hover_text(if to_tray {
+                                "Ẩn xuống khay hệ thống (thoát: menu icon khay hoặc Ctrl+Q)"
+                            } else {
+                                "Đóng ứng dụng (Ctrl+Q)"
+                            });
+                            if close_resp.clicked() {
+                                self.handle_title_bar_close(ctx);
                             }
-                        }
 
-                        let (max_rect, max_resp) =
-                            ui.allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
-                        if max_resp.hovered() {
-                            ui.painter()
-                                .rect_filled(max_rect, Rounding::ZERO, pal.bg_hover);
-                        }
-                        let max_fg = if max_resp.hovered() {
-                            pal.text_primary
-                        } else {
-                            pal.text_secondary
-                        };
-                        let mc = max_rect.center();
-                        if is_maximized {
-                            let back = Rect::from_center_size(
-                                Pos2::new(mc.x + 1.2, mc.y - 1.2),
-                                Vec2::splat(7.8),
-                            );
-                            let front = Rect::from_center_size(
-                                Pos2::new(mc.x - 1.2, mc.y + 1.2),
-                                Vec2::splat(7.8),
-                            );
-                            ui.painter()
-                                .rect_stroke(back, Rounding::same(1.0), Stroke::new(1.25_f32, max_fg));
-                            ui.painter().rect_filled(
-                                front,
-                                Rounding::same(1.0),
-                                if max_resp.hovered() {
-                                    pal.bg_hover
+                            let (max_rect, max_resp) =
+                                ui.allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
+                            if max_resp.hovered() {
+                                ui.painter()
+                                    .rect_filled(max_rect, Rounding::ZERO, pal.bg_hover);
+                            }
+                            let max_fg = if max_resp.hovered() {
+                                pal.text_primary
+                            } else {
+                                pal.text_secondary
+                            };
+                            let mc = max_rect.center();
+                            if is_maximized {
+                                let back = Rect::from_center_size(
+                                    Pos2::new(mc.x + 1.2, mc.y - 1.2),
+                                    Vec2::splat(7.8),
+                                );
+                                let front = Rect::from_center_size(
+                                    Pos2::new(mc.x - 1.2, mc.y + 1.2),
+                                    Vec2::splat(7.8),
+                                );
+                                ui.painter()
+                                    .rect_stroke(back, Rounding::same(1.0), Stroke::new(1.25_f32, max_fg));
+                                ui.painter().rect_filled(
+                                    front,
+                                    Rounding::same(1.0),
+                                    if max_resp.hovered() {
+                                        pal.bg_hover
+                                    } else {
+                                        pal.bg_app
+                                    },
+                                );
+                                ui.painter()
+                                    .rect_stroke(front, Rounding::same(1.0), Stroke::new(1.25_f32, max_fg));
+                            } else {
+                                let sq = Rect::from_center_size(mc, Vec2::splat(9.5));
+                                ui.painter()
+                                    .rect_stroke(sq, Rounding::same(1.2), Stroke::new(1.3_f32, max_fg));
+                            }
+                            if max_resp
+                                .on_hover_text(if is_maximized {
+                                    "Khôi phục kích thước"
                                 } else {
-                                    pal.bg_app
-                                },
-                            );
-                            ui.painter()
-                                .rect_stroke(front, Rounding::same(1.0), Stroke::new(1.25_f32, max_fg));
-                        } else {
-                            let sq = Rect::from_center_size(mc, Vec2::splat(9.5));
-                            ui.painter()
-                                .rect_stroke(sq, Rounding::same(1.2), Stroke::new(1.3_f32, max_fg));
-                        }
-                        if max_resp
-                            .on_hover_text(if is_maximized {
-                                "Khôi phục kích thước"
+                                    "Phóng to toàn màn hình"
+                                })
+                                .clicked()
+                            {
+                                toggle_max_requested = true;
+                            }
+
+                            let (min_rect, min_resp) =
+                                ui.allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
+                            if min_resp.hovered() {
+                                ui.painter()
+                                    .rect_filled(min_rect, Rounding::ZERO, pal.bg_hover);
+                            }
+                            let min_fg = if min_resp.hovered() {
+                                pal.text_primary
                             } else {
-                                "Phóng to toàn màn hình"
-                            })
-                            .clicked()
-                        {
-                            toggle_max_requested = true;
-                        }
+                                pal.text_secondary
+                            };
+                            let mnc = min_rect.center();
+                            ui.painter().line_segment(
+                                [Pos2::new(mnc.x - 5.0, mnc.y), Pos2::new(mnc.x + 5.0, mnc.y)],
+                                Stroke::new(1.4_f32, min_fg),
+                            );
+                            if min_resp.on_hover_text("Thu nhỏ").clicked() {
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                            }
 
-                        let (min_rect, min_resp) =
-                            ui.allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
-                        if min_resp.hovered() {
-                            ui.painter()
-                                .rect_filled(min_rect, Rounding::ZERO, pal.bg_hover);
+                            let (title_div, _) =
+                                ui.allocate_exact_size(Vec2::new(11.0, 32.0), Sense::hover());
+                            ui.painter().line_segment(
+                                [
+                                    Pos2::new(title_div.center().x, title_div.top() + 9.0),
+                                    Pos2::new(title_div.center().x, title_div.bottom() - 9.0),
+                                ],
+                                Stroke::new(1.0_f32, pal.border),
+                            );
                         }
-                        let min_fg = if min_resp.hovered() {
-                            pal.text_primary
-                        } else {
-                            pal.text_secondary
-                        };
-                        let mnc = min_rect.center();
-                        ui.painter().line_segment(
-                            [Pos2::new(mnc.x - 5.0, mnc.y), Pos2::new(mnc.x + 5.0, mnc.y)],
-                            Stroke::new(1.4_f32, min_fg),
-                        );
-                        if min_resp.on_hover_text("Thu nhỏ").clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                        }
-
-                        let (title_div, _) =
-                            ui.allocate_exact_size(Vec2::new(11.0, 32.0), Sense::hover());
-                        ui.painter().line_segment(
-                            [
-                                Pos2::new(title_div.center().x, title_div.top() + 9.0),
-                                Pos2::new(title_div.center().x, title_div.bottom() - 9.0),
-                            ],
-                            Stroke::new(1.0_f32, pal.border),
-                        );
 
                         let (th_rect, th_resp) =
                             ui.allocate_exact_size(Vec2::new(36.0, 32.0), Sense::click());
@@ -9521,8 +9641,8 @@ impl ZaloGuiApp {
 
                 // 3. Interactive drag / double-click region covering everything left of the control buttons
                 let drag_rect = Rect::from_min_max(
-                    bar_rect.min,
-                    Pos2::new((buttons_left_x - 2.0).max(bar_rect.left() + 40.0), bar_rect.max.y),
+                    Pos2::new(drag_left_x, bar_rect.min.y),
+                    Pos2::new((buttons_left_x - 2.0).max(drag_left_x + 40.0), bar_rect.max.y),
                 );
                 let drag_resp = ui.interact(
                     drag_rect,
@@ -9904,7 +10024,7 @@ impl ZaloGuiApp {
                                                 RichText::new(if adding_account {
                                                     "Thêm tài khoản Zalo"
                                                 } else {
-                                                    "ctdozlite"
+                                                    "1807zalo"
                                                 })
                                                 .font(FontId::new(
                                                     17.0,
@@ -9994,7 +10114,7 @@ impl ZaloGuiApp {
                 }
                 ui.vertical(|ui| {
                     ui.label(
-                        RichText::new("ctdozlite")
+                        RichText::new("1807zalo")
                             .font(FontId::new(16.5, crate::gui::theme::font_family_semibold()))
                             .color(pal.text_primary),
                     );
@@ -10806,7 +10926,7 @@ impl ZaloGuiApp {
                     {
                         self.incoming_popup = Some(IncomingPopupState::new(
                             String::new(),
-                            "ctdozlite".to_string(),
+                            "1807zalo".to_string(),
                             simple_body,
                             None,
                             false,
@@ -10814,7 +10934,7 @@ impl ZaloGuiApp {
                         ));
                     }
                     #[cfg(not(target_os = "windows"))]
-                    crate::os_notify::notify("ctdozlite", &simple_body);
+                    crate::os_notify::notify("1807zalo", &simple_body);
                 }
                 TrayBubbleMode::Full => {
                     #[cfg(target_os = "windows")]
@@ -11576,11 +11696,11 @@ mod tray_bubble_tests {
             &mut banners,
         );
         let p = popup.expect("simple mode should populate popup");
-        assert_eq!(p.sender_name, "ctdozlite");
+        assert_eq!(p.sender_name, "1807zalo");
         assert_eq!(p.preview_text, "Có 3 tin nhắn mới");
         assert_eq!(
             banners,
-            vec![("ctdozlite".to_string(), "Có 3 tin nhắn mới".to_string())]
+            vec![("1807zalo".to_string(), "Có 3 tin nhắn mới".to_string())]
         );
 
         // Full mode preserves sender and preview text.

@@ -1,10 +1,10 @@
-# ctdozlite
+# 1807zalo
 
 **[Tiếng Việt](../../README.md)** · **[English](README_EN.md)** · **[한국어](README_KO.md)** · **[日本語](README_JA.md)** · **[简体中文](README_ZH.md)**
 
 A lightweight, pure **Rust** Zalo Desktop client (`eframe`/`egui` + `ratatui`) communicating directly with Zalo Web/PC APIs and WebSockets — **zero Electron, zero Chromium, zero Node.js**.
 
-- **Quick Links:** [Website](https://ctdozlite.ctdo.net/) · [GitHub Releases](https://github.com/ctdoteam1110/ctdozlite/releases) · [Install Guide](../CAI_DAT.md)
+- **Quick Links:** [Website](https://ctdozlite.ctdo.net/) · [GitHub Releases](https://github.com/nbzezo/1807zalo/releases) · [Install Guide](../CAI_DAT.md)
 - **Before Opening an Issue:** [Features & Limits](../TINH_NANG.md) · [Known Issues](../DA_BIET.md) · [Troubleshooting](../KHAC_PHUC_SU_CO.md)
 
 ![Important Legal Disclaimer & IP Notice](../assets/warning-en.svg)
@@ -12,7 +12,7 @@ A lightweight, pure **Rust** Zalo Desktop client (`eframe`/`egui` + `ratatui`) c
 > [!CAUTION]
 > **Disclaimer:** Developed strictly for educational and protocol-interoperability research. **100% non-commercial** (no fees, ads, or telemetry) and **not affiliated with VNG Corporation or Zalo**. Full legal & 72h takedown terms in [Legal & Acknowledgements](#-legal--acknowledgements).
 
-![ctdozlite Native UI on Windows](../assets/demo-windows.png)
+![1807zalo Native UI on Windows](../assets/demo-windows.png)
 
 ---
 
@@ -25,7 +25,7 @@ A lightweight, pure **Rust** Zalo Desktop client (`eframe`/`egui` + `ratatui`) c
 
 ## ⚡ Performance Snapshot (`v0.1.8`)
 
-| Metric (Windows 11, `--release`) | Official Electron Client | `ctdozlite` (Rust Native) |
+| Metric (Windows 11, `--release`) | Official Electron Client | `1807zalo` (Rust Native) |
 | :--- | :--- | :--- |
 | **Idle RAM (Working Set)** | 1,800 – 1,975 MB | **~97 MB** *(Private: ~45 – 65 MB, >94% less RAM)* |
 | **Background Processes** | 7 processes | **1 single native process** |
@@ -47,28 +47,28 @@ A lightweight, pure **Rust** Zalo Desktop client (`eframe`/`egui` + `ratatui`) c
 
 ## 📥 Installation & Quick Start
 
-Download prebuilt packages from **[GitHub Releases](https://github.com/ctdoteam1110/ctdozlite/releases)**:
+Download prebuilt packages from **[GitHub Releases](https://github.com/nbzezo/1807zalo/releases)**:
 
 | OS | Package | Quick Start |
 | :--- | :--- | :--- |
-| **Windows** | `.exe` Setup / Portable `.exe` | Run installer or launch `ctdozlite.exe` directly |
-| **macOS** | `.dmg` (`arm64`, `x86_64`, Universal) | Mount `.dmg` and drag `ctdozlite.app` to `/Applications` |
+| **Windows** | `.exe` Setup / Portable `.exe` | Run installer or launch `1807zalo.exe` directly |
+| **macOS** | `.dmg` (`arm64`, `x86_64`, Universal) | Mount `.dmg` and drag `1807zalo.app` to `/Applications` |
 | **Linux** | `.deb`, `.rpm`, `.AppImage`, `.tar.gz` | Install via `apt`/`dnf` or `chmod +x` and run `.AppImage` |
 
 | CLI Command | Description |
 | :--- | :--- |
-| `ctdozlite --gui` | Launch desktop GUI *(default)* |
-| `ctdozlite --tui --qr` | Launch Terminal UI and request login QR immediately |
-| `ctdozlite --data-dir <PATH> --gui` | Use a custom folder for session, DB, media, and cache |
-| `ctdozlite --logout` | Clear saved local session and exit |
+| `1807zalo --gui` | Launch desktop GUI *(default)* |
+| `1807zalo --tui --qr` | Launch Terminal UI and request login QR immediately |
+| `1807zalo --data-dir <PATH> --gui` | Use a custom folder for session, DB, media, and cache |
+| `1807zalo --logout` | Clear saved local session and exit |
 
 <details>
 <summary><b>🛠️ Build from Source (Rust 1.75+ & CMake 3.15+)</b></summary>
 
 ```bash
 git clone https://github.com/ctdoteam1110/ctdozlite.git
-cd ctdozlite
-CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --locked --bin ctdozlite
+cd 1807zalo
+CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --locked --bin 1807zalo
 ```
 </details>
 
@@ -80,7 +80,7 @@ CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --locked --bin ctdozlite
 
 > [!CAUTION]
 > - **Protect [`SESSION_SECURITY.md`](../../SESSION_SECURITY.md):** `session.json` (encrypted at rest from `v0.1.7` via `session_vault` — Windows DPAPI; machine/user-bound AEAD on macOS/Linux) stores live tokens (`zpw_sek`, `zpw_enk`, IMEI) granting immediate session access. **Never share, attach to Issues, or commit** `session.json`, `*.db`, `app_settings.json`, or `*.log`. If exposed, revoke the session immediately from Zalo Mobile (*Settings → Account & Security → Login History*).
-> - **Local-First Privacy:** By default, `ctdozlite` connects only to official Zalo endpoints. Chat content is sent externally **only** if you explicitly enable the **AI Assistant** or **Telegram Bridge**.
+> - **Local-First Privacy:** By default, `1807zalo` connects only to official Zalo endpoints. Chat content is sent externally **only** if you explicitly enable the **AI Assistant** or **Telegram Bridge**.
 
 ---
 

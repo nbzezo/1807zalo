@@ -1,6 +1,6 @@
 # Xử lý sự cố thường gặp
 
-Bảng tra cứu các mã lỗi trả về từ máy chủ Zalo và các vấn đề môi trường khi biên dịch hoặc vận hành `ctdozlite`.
+Bảng tra cứu các mã lỗi trả về từ máy chủ Zalo và các vấn đề môi trường khi biên dịch hoặc vận hành `1807zalo`.
 
 ---
 
@@ -41,13 +41,13 @@ Bảng tra cứu các mã lỗi trả về từ máy chủ Zalo và các vấn �
 
 - Các lỗi mạng tạm thời (mất Wi-Fi, DNS chập chờn, HTTP 404/500 ở một host ứng viên) không còn tự ý xoá `session.json`, đồng thời `--logout` giữ nguyên cơ sở dữ liệu lịch sử cục bộ `accounts/<uin>_history.db`.
 - Từ `v0.1.7`, `session.json` được mã hoá cục bộ qua `session_vault` (Windows DPAPI theo user; macOS/Linux theo khóa AEAD gắn máy/người dùng). Nếu bạn chép `session.json` từ máy khác hoặc user OS khác sang, ứng dụng sẽ không giải mã được khóa phiên cũ và yêu cầu quét QR đăng nhập lại.
-- Nếu cần kiểm tra lỗi mạng thực tế, chạy `ctdozlite --gui --dev` để xem log trong Dev Inspector.
+- Nếu cần kiểm tra lỗi mạng thực tế, chạy `1807zalo --gui --dev` để xem log trong Dev Inspector.
 
 ### 3.2. TUI trống hoặc lỗi `HTTP 404 Not Found` trên `.zaloapp.com`
 
 **Đã khắc phục từ `v0.1.4+`** ([`#22`](https://github.com/ctdoteam1110/ctdozlite/issues/22), [`#27`](https://github.com/ctdoteam1110/ctdozlite/issues/27)) nhờ danh sách host chuẩn hoá và tự động failover trong `src/endpoints.rs`.
 
-Nếu bạn gặp lỗi do tệp `session.json` quá cũ từ các bản `v0.1.2` trở về trước (hiện từ `v0.1.7` `session.json` cũng đã được mã hoá qua `session_vault`), hãy đăng nhập lại bằng `ctdozlite --logout` rồi quét QR mới để tạo lại bản đồ domain chuẩn `.chat.zalo.me` sạch sẽ.
+Nếu bạn gặp lỗi do tệp `session.json` quá cũ từ các bản `v0.1.2` trở về trước (hiện từ `v0.1.7` `session.json` cũng đã được mã hoá qua `session_vault`), hãy đăng nhập lại bằng `1807zalo --logout` rồi quét QR mới để tạo lại bản đồ domain chuẩn `.chat.zalo.me` sạch sẽ.
 
 ### 3.3. Dùng nhiều tài khoản trên cùng một máy
 
@@ -56,9 +56,9 @@ Từ `v0.1.6`–`v0.1.7`, bạn có thể thêm và chuyển đổi nhiều tài
 Nếu muốn mở **hai cửa sổ chạy song song** hai tài khoản cùng lúc (vì cơ chế `Single-Instance` khóa theo thư mục dữ liệu), hãy dùng `--profile <TÊN>` hoặc `--data-dir <ĐƯỜNG_DẪN>`:
 
 ```bash
-ctdozlite --profile work --gui
+1807zalo --profile work --gui
 # hoặc chỉ định thư mục riêng:
-ctdozlite --data-dir ~/zalo-work --gui
+1807zalo --data-dir ~/zalo-work --gui
 ```
 
 Không chạy từ thư mục không có quyền ghi (ví dụ `C:\Program Files`) — ứng dụng sẽ kích hoạt thư mục dự phòng hoặc báo lỗi ghi phiên.
@@ -67,7 +67,7 @@ Không chạy từ thư mục không có quyền ghi (ví dụ `C:\Program Files
 
 Kiểm tra bốn điểm:
 
-1. Thư mục dữ liệu (xem bằng `ctdozlite --print-data-dir`) có quyền ghi hay không.
+1. Thư mục dữ liệu (xem bằng `1807zalo --print-data-dir`) có quyền ghi hay không.
 2. Có đang chạy kèm `--profile` hoặc `--data-dir` khác so với lần đăng nhập trước không.
 3. Có chép `session.json` từ máy khác / tài khoản OS khác sang không (`session_vault` từ `v0.1.7` không cho phép phát lại phiên chép từ máy khác).
 4. Trên điện thoại Zalo (*Cài đặt → Tài khoản và bảo mật → Lịch sử đăng nhập*), phiên máy tính trước đó còn hiệu lực hay đã bị đăng xuất thủ công.

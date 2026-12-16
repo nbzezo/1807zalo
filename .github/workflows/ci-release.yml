@@ -1,11 +1,17 @@
-name: CI & Cross-Platform Release (.deb / .rpm / .AppImage / .tar.gz / .exe / .dmg)
+name: Release (.deb / .rpm / .AppImage / .tar.gz / .exe / .dmg)
 
+# Builds installers only when a release is due. Ordinary commits are covered by ci.yml.
+#   - push to main that touches Cargo.toml: releases when that version has no tag yet
+#   - push of a v* tag: releases that tag (path filters do not apply to tag pushes)
+#   - workflow_dispatch: builds installers; publishes only when `publish` is ticked
+# Automatic releases ship Windows only. Linux and macOS packages are built on request,
+# through the `linux` / `macos` inputs of a manual run.
+# The publish step waits for approval in the `release` environment.
 on:
   push:
     branches: [main]
+    paths: ["Cargo.toml"]
     tags: ["v*"]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
     inputs:
       version:
@@ -17,13 +23,24 @@ on:
         required: false
         default: false
         type: boolean
+      linux:
+        description: "Also build Linux packages (.deb / .rpm / .AppImage / .tar.gz)"
+        required: false
+        default: false
+        type: boolean
+      macos:
+        description: "Also build macOS .dmg (macOS runners can queue for a long time)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
+# One release pipeline at a time, never cancelled half-way through publishing.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+  group: release
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -40,6 +57,11 @@ jobs:
       numeric_version: ${{ steps.version.outputs.numeric_version }}
       pkg_version: ${{ steps.version.outputs.pkg_version }}
       is_prerelease: ${{ steps.version.outputs.is_prerelease }}
+      auto_release: ${{ steps.version.outputs.auto_release }}
+      build: ${{ steps.version.outputs.build }}
+      build_linux: ${{ steps.version.outputs.build_linux }}
+      build_macos: ${{ steps.version.outputs.build_macos }}
+      publish: ${{ steps.version.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,10 +71,13 @@ jobs:
         id: version
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+          INPUT_LINUX: ${{ inputs.linux }}
+          INPUT_MACOS: ${{ inputs.macos }}
         run: |
           set -euo pipefail
           version=$(cargo metadata --locked --no-deps --format-version 1 \
-            | jq -r '.packages[] | select(.name == "ctdozlite") | .version')
+            | jq -r '.packages[] | select(.name == "zalo1807") | .version')
           test -n "$version"
 
           if [[ -n "${INPUT_VERSION:-}" ]]; then
@@ -87,10 +112,52 @@ jobs:
             fi
           fi
 
-  # Fast PR and push test suite without building all 9 OS release installers
+          # Auto-release: a push to main whose Cargo.toml version has no v<version> tag yet
+          # publishes that version. The release job creates the tag on this commit.
+          auto_release="false"
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+              echo "Tag v$version already exists; no automatic release."
+            elif ! grep -qF "## [$version] - " CHANGELOG.md; then
+              echo "::warning::Cargo.toml version $version has no '## [$version] - <date>' section in CHANGELOG.md; skipping automatic release."
+            else
+              auto_release="true"
+              echo "Version $version has no tag yet; this run publishes v$version."
+            fi
+          fi
+          echo "auto_release=$auto_release" >> "$GITHUB_OUTPUT"
+
+          publish="false"
+          if [[ "$GITHUB_REF" == refs/tags/v* || "$auto_release" == "true" ]]; then
+            publish="true"
+          elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "${INPUT_PUBLISH:-false}" == "true" ]]; then
+            publish="true"
+          fi
+          build="$publish"
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            build="true"
+          fi
+          if [[ "$publish" == "true" ]]; then
+            python3 scripts/release.py --check
+          fi
+          # Windows is always built when building; Linux and macOS only when a manual run asks.
+          build_linux="false"
+          build_macos="false"
+          if [[ "$build" == "true" && "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            [[ "${INPUT_LINUX:-false}" == "true" ]] && build_linux="true"
+            [[ "${INPUT_MACOS:-false}" == "true" ]] && build_macos="true"
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "build_linux=$build_linux" >> "$GITHUB_OUTPUT"
+          echo "build_macos=$build_macos" >> "$GITHUB_OUTPUT"
+          echo "build=$build publish=$publish windows=$build linux=$build_linux macos=$build_macos"
+
+  # Release gate: the same suite as ci.yml, run on the exact commit being packaged.
   test:
     name: Cargo Test Suite (Linux x86_64)
     needs: prepare
+    if: needs.prepare.outputs.build == 'true'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -113,7 +180,7 @@ jobs:
   linux-packages:
     name: Linux Multi-Format (.deb / .rpm / .AppImage / .tar.gz)
     needs: [prepare, test]
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full-package')
+    if: needs.prepare.outputs.build_linux == 'true'
     runs-on: ubuntu-22.04
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -131,17 +198,17 @@ jobs:
             libgtk-3-dev rpm file desktop-file-utils libfuse2
       - name: Build release binary (static libopus & sqlite3)
         run: |
-          cargo build --release --locked --bin ctdozlite
-          strip target/release/ctdozlite
+          cargo build --release --locked --bin 1807zalo
+          strip target/release/1807zalo
           chmod +x packaging/linux/install.sh packaging/linux/uninstall.sh
       - name: Package .deb (Debian / Ubuntu 22.04+ / Linux Mint / Kali / Pop!_OS / Zorin)
         run: |
           mkdir -p dist pkg_deb/DEBIAN pkg_deb/usr/bin pkg_deb/usr/share/applications pkg_deb/usr/share/icons/hicolor/256x256/apps
-          cp target/release/ctdozlite pkg_deb/usr/bin/ctdozlite
-          cp packaging/linux/ctdozlite.desktop pkg_deb/usr/share/applications/ctdozlite.desktop
-          cp src/assets/app_icon.png pkg_deb/usr/share/icons/hicolor/256x256/apps/ctdozlite.png
+          cp target/release/1807zalo pkg_deb/usr/bin/1807zalo
+          cp packaging/linux/1807zalo.desktop pkg_deb/usr/share/applications/1807zalo.desktop
+          cp src/assets/app_icon.png pkg_deb/usr/share/icons/hicolor/256x256/apps/1807zalo.png
           cat > pkg_deb/DEBIAN/control << EOF
-          Package: ctdozlite
+          Package: 1807zalo
           Version: ${PKG_VERSION}
           Section: net
           Priority: optional
@@ -151,17 +218,17 @@ jobs:
           Maintainer: TIPC1110 <tienichpc1110@gmail.com>
           Description: Lightweight native Zalo PC client written in Rust
           EOF
-          dpkg-deb --build --root-owner-group pkg_deb "dist/ctdozlite_${VERSION}_amd64.deb"
+          dpkg-deb --build --root-owner-group pkg_deb "dist/1807zalo_${VERSION}_amd64.deb"
       - name: Package .rpm (Fedora / RHEL / Rocky / AlmaLinux / CentOS / openSUSE)
         run: |
           mkdir -p rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
-          cat > rpmbuild/SPECS/ctdozlite.spec << 'EOF'
-          Name:           ctdozlite
+          cat > rpmbuild/SPECS/1807zalo.spec << 'EOF'
+          Name:           1807zalo
           Version:        @VERSION@
           Release:        1
           Summary:        Native Zalo Desktop Client written in Rust
           License:        MIT OR Apache-2.0
-          URL:            https://github.com/ctdoteam1110/ctdozlite
+          URL:            https://github.com/nbzezo/1807zalo
           BuildArch:      x86_64
           AutoReqProv:    no
           Requires:       alsa-lib, libX11, libxcb, libxkbcommon
@@ -173,64 +240,64 @@ jobs:
           mkdir -p %{buildroot}/usr/bin
           mkdir -p %{buildroot}/usr/share/applications
           mkdir -p %{buildroot}/usr/share/icons/hicolor/256x256/apps
-          install -m 755 %{_topdir}/../target/release/ctdozlite %{buildroot}/usr/bin/ctdozlite
-          install -m 644 %{_topdir}/../packaging/linux/ctdozlite.desktop %{buildroot}/usr/share/applications/ctdozlite.desktop
-          install -m 644 %{_topdir}/../src/assets/app_icon.png %{buildroot}/usr/share/icons/hicolor/256x256/apps/ctdozlite.png
+          install -m 755 %{_topdir}/../target/release/1807zalo %{buildroot}/usr/bin/1807zalo
+          install -m 644 %{_topdir}/../packaging/linux/1807zalo.desktop %{buildroot}/usr/share/applications/1807zalo.desktop
+          install -m 644 %{_topdir}/../src/assets/app_icon.png %{buildroot}/usr/share/icons/hicolor/256x256/apps/1807zalo.png
 
           %files
-          /usr/bin/ctdozlite
-          /usr/share/applications/ctdozlite.desktop
-          /usr/share/icons/hicolor/256x256/apps/ctdozlite.png
+          /usr/bin/1807zalo
+          /usr/share/applications/1807zalo.desktop
+          /usr/share/icons/hicolor/256x256/apps/1807zalo.png
           EOF
-          sed -i "s/@VERSION@/${PKG_VERSION}/" rpmbuild/SPECS/ctdozlite.spec
-          rpmbuild --define "_topdir $(pwd)/rpmbuild" -bb rpmbuild/SPECS/ctdozlite.spec
-          cp rpmbuild/RPMS/x86_64/*.rpm "dist/ctdozlite-${VERSION}-1.x86_64.rpm"
+          sed -i "s/@VERSION@/${PKG_VERSION}/" rpmbuild/SPECS/1807zalo.spec
+          rpmbuild --define "_topdir $(pwd)/rpmbuild" -bb rpmbuild/SPECS/1807zalo.spec
+          cp rpmbuild/RPMS/x86_64/*.rpm "dist/1807zalo-${VERSION}-1.x86_64.rpm"
       - name: Package .AppImage (Universal single-file executable for all Linux distros)
         run: |
           mkdir -p AppDir/usr/bin AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/256x256/apps
-          cp target/release/ctdozlite AppDir/usr/bin/ctdozlite
-          cp packaging/linux/ctdozlite.desktop AppDir/ctdozlite.desktop
-          cp packaging/linux/ctdozlite.desktop AppDir/usr/share/applications/ctdozlite.desktop
-          cp src/assets/app_icon.png AppDir/ctdozlite.png
+          cp target/release/1807zalo AppDir/usr/bin/1807zalo
+          cp packaging/linux/1807zalo.desktop AppDir/1807zalo.desktop
+          cp packaging/linux/1807zalo.desktop AppDir/usr/share/applications/1807zalo.desktop
+          cp src/assets/app_icon.png AppDir/1807zalo.png
           cp src/assets/app_icon.png AppDir/.DirIcon
-          cp src/assets/app_icon.png AppDir/usr/share/icons/hicolor/256x256/apps/ctdozlite.png
+          cp src/assets/app_icon.png AppDir/usr/share/icons/hicolor/256x256/apps/1807zalo.png
           cat > AppDir/AppRun << 'EOF'
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "${0}")")"
           export PATH="${HERE}/usr/bin:${PATH}"
           if [ $# -eq 0 ]; then
-              exec "${HERE}/usr/bin/ctdozlite" --gui
+              exec "${HERE}/usr/bin/1807zalo" --gui
           else
-              exec "${HERE}/usr/bin/ctdozlite" "$@"
+              exec "${HERE}/usr/bin/1807zalo" "$@"
           fi
           EOF
           chmod +x AppDir/AppRun
           curl -fsSL -o appimagetool "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
           chmod +x appimagetool
-          ARCH=x86_64 ./appimagetool --appimage-extract-and-run AppDir "dist/ctdozlite-${VERSION}-x86_64.AppImage"
-          chmod +x "dist/ctdozlite-${VERSION}-x86_64.AppImage"
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run AppDir "dist/1807zalo-${VERSION}-x86_64.AppImage"
+          chmod +x "dist/1807zalo-${VERSION}-x86_64.AppImage"
       - name: Package portable .tar.gz with universal install.sh (Arch / Manjaro / Gentoo / Void / any Linux)
         run: |
-          STAGE="ctdozlite-${VERSION}-linux-x86_64"
+          STAGE="1807zalo-${VERSION}-linux-x86_64"
           mkdir -p "$STAGE"
-          cp target/release/ctdozlite "$STAGE/ctdozlite"
+          cp target/release/1807zalo "$STAGE/1807zalo"
           cp packaging/linux/install.sh "$STAGE/install.sh"
           cp packaging/linux/uninstall.sh "$STAGE/uninstall.sh"
-          cp packaging/linux/ctdozlite.desktop "$STAGE/ctdozlite.desktop"
-          cp src/assets/app_icon.png "$STAGE/ctdozlite.png"
+          cp packaging/linux/1807zalo.desktop "$STAGE/1807zalo.desktop"
+          cp src/assets/app_icon.png "$STAGE/1807zalo.png"
           cp README.md LICENSE-MIT LICENSE-APACHE "$STAGE/"
-          chmod +x "$STAGE/ctdozlite" "$STAGE/install.sh" "$STAGE/uninstall.sh"
+          chmod +x "$STAGE/1807zalo" "$STAGE/install.sh" "$STAGE/uninstall.sh"
           tar -czf "dist/${STAGE}.tar.gz" "$STAGE"
       - uses: actions/upload-artifact@v4
         with:
-          name: ctdozlite-linux-packages
+          name: 1807zalo-linux-packages
           path: dist/*
 
   # 2. Legacy Linux build on Debian 11 Bullseye (glibc 2.31) for older distros (Ubuntu 20.04, Debian 11, Mint 20, RHEL/Rocky 8.x/9.x)
   linux-legacy-glibc231:
     name: Linux Legacy glibc 2.31 (Debian 11 / Ubuntu 20.04+)
     needs: [prepare, test]
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full-package')
+    if: needs.prepare.outputs.build_linux == 'true'
     runs-on: ubuntu-22.04
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -254,15 +321,15 @@ jobs:
           key: bullseye-glibc231
       - name: Build legacy release binary & .deb + .tar.gz
         run: |
-          cargo build --release --locked --bin ctdozlite
-          strip target/release/ctdozlite
+          cargo build --release --locked --bin 1807zalo
+          strip target/release/1807zalo
           chmod +x packaging/linux/install.sh packaging/linux/uninstall.sh
           mkdir -p dist pkg_deb/DEBIAN pkg_deb/usr/bin pkg_deb/usr/share/applications pkg_deb/usr/share/icons/hicolor/256x256/apps
-          cp target/release/ctdozlite pkg_deb/usr/bin/ctdozlite
-          cp packaging/linux/ctdozlite.desktop pkg_deb/usr/share/applications/ctdozlite.desktop
-          cp src/assets/app_icon.png pkg_deb/usr/share/icons/hicolor/256x256/apps/ctdozlite.png
+          cp target/release/1807zalo pkg_deb/usr/bin/1807zalo
+          cp packaging/linux/1807zalo.desktop pkg_deb/usr/share/applications/1807zalo.desktop
+          cp src/assets/app_icon.png pkg_deb/usr/share/icons/hicolor/256x256/apps/1807zalo.png
           cat > pkg_deb/DEBIAN/control << EOF
-          Package: ctdozlite
+          Package: 1807zalo
           Version: ${PKG_VERSION}
           Section: net
           Priority: optional
@@ -272,27 +339,27 @@ jobs:
           Maintainer: TIPC1110 <tienichpc1110@gmail.com>
           Description: Lightweight native Zalo PC client written in Rust (glibc 2.31+ compatible)
           EOF
-          dpkg-deb --build --root-owner-group pkg_deb "dist/ctdozlite_${VERSION}_legacy_glibc2.31_amd64.deb"
+          dpkg-deb --build --root-owner-group pkg_deb "dist/1807zalo_${VERSION}_legacy_glibc2.31_amd64.deb"
 
-          STAGE="ctdozlite-${VERSION}-linux-x86_64-legacy-glibc2.31"
+          STAGE="1807zalo-${VERSION}-linux-x86_64-legacy-glibc2.31"
           mkdir -p "$STAGE"
-          cp target/release/ctdozlite "$STAGE/ctdozlite"
+          cp target/release/1807zalo "$STAGE/1807zalo"
           cp packaging/linux/install.sh "$STAGE/install.sh"
           cp packaging/linux/uninstall.sh "$STAGE/uninstall.sh"
-          cp packaging/linux/ctdozlite.desktop "$STAGE/ctdozlite.desktop"
-          cp src/assets/app_icon.png "$STAGE/ctdozlite.png"
+          cp packaging/linux/1807zalo.desktop "$STAGE/1807zalo.desktop"
+          cp src/assets/app_icon.png "$STAGE/1807zalo.png"
           cp README.md LICENSE-MIT LICENSE-APACHE "$STAGE/"
-          chmod +x "$STAGE/ctdozlite" "$STAGE/install.sh" "$STAGE/uninstall.sh"
+          chmod +x "$STAGE/1807zalo" "$STAGE/install.sh" "$STAGE/uninstall.sh"
           tar -czf "dist/${STAGE}.tar.gz" "$STAGE"
       - uses: actions/upload-artifact@v4
         with:
-          name: ctdozlite-linux-legacy
+          name: 1807zalo-linux-legacy
           path: dist/*
 
   windows-exe:
     name: Windows (MSVC x86_64 + .exe)
     needs: [prepare, test]
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full-package')
+    if: needs.prepare.outputs.build == 'true'
     runs-on: windows-latest
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -308,15 +375,15 @@ jobs:
       - name: Build release binary & installer
         shell: pwsh
         run: |
-          cargo build --release --locked --bin ctdozlite
+          cargo build --release --locked --bin 1807zalo
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item target\release\ctdozlite.exe "dist\ctdozlite-$($env:VERSION)-portable-windows-x86_64.exe"
-          Compress-Archive -Path "dist\ctdozlite-$($env:VERSION)-portable-windows-x86_64.exe","README.md","LICENSE-MIT","LICENSE-APACHE" -DestinationPath "dist\ctdozlite-$($env:VERSION)-portable-windows-x86_64.zip" -Force
+          Copy-Item target\release\1807zalo.exe "dist\1807zalo-$($env:VERSION)-portable-windows-x86_64.exe"
+          Compress-Archive -Path "dist\1807zalo-$($env:VERSION)-portable-windows-x86_64.exe","README.md","LICENSE-MIT","LICENSE-APACHE" -DestinationPath "dist\1807zalo-$($env:VERSION)-portable-windows-x86_64.zip" -Force
           iscc "/DMyAppVersion=$($env:VERSION)" "/DMyAppNumericVersion=$($env:NUMERIC_VERSION)" packaging\windows\installer.iss
-          Move-Item dist\ctdozlite-setup-windows-x86_64.exe "dist\ctdozlite-$($env:VERSION)-setup-windows-x86_64.exe" -Force
+          Move-Item dist\1807zalo-setup-windows-x86_64.exe "dist\1807zalo-$($env:VERSION)-setup-windows-x86_64.exe" -Force
       - uses: actions/upload-artifact@v4
         with:
-          name: ctdozlite-windows-exe
+          name: 1807zalo-windows-exe
           path: |
             dist/*.exe
             dist/*.zip
@@ -324,7 +391,7 @@ jobs:
   macos-dmg:
     name: macOS (Apple Silicon arm64 + Intel x86_64 + Universal .dmg)
     needs: [prepare, test]
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full-package')
+    if: needs.prepare.outputs.build_macos == 'true'
     runs-on: macos-latest
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -355,24 +422,24 @@ jobs:
 
           echo "=== [1/4] Building Apple Silicon (aarch64-apple-darwin) ==="
           CMAKE_TOOLCHAIN_FILE="$PWD/packaging/macos/toolchain-arm64.cmake" \
-            cargo build --release --locked --target aarch64-apple-darwin --bin ctdozlite
+            cargo build --release --locked --target aarch64-apple-darwin --bin 1807zalo
 
           echo "=== [2/4] Building Mac Intel (x86_64-apple-darwin) ==="
           CMAKE_TOOLCHAIN_FILE="$PWD/packaging/macos/toolchain-x86_64.cmake" \
-            cargo build --release --locked --target x86_64-apple-darwin --bin ctdozlite
+            cargo build --release --locked --target x86_64-apple-darwin --bin 1807zalo
 
           echo "=== [3/4] Creating Universal Binary (arm64 + x86_64) via lipo ==="
           mkdir -p target/universal-apple-darwin/release
           lipo -create \
-            target/aarch64-apple-darwin/release/ctdozlite \
-            target/x86_64-apple-darwin/release/ctdozlite \
-            -output target/universal-apple-darwin/release/ctdozlite
-          lipo -info target/universal-apple-darwin/release/ctdozlite
+            target/aarch64-apple-darwin/release/1807zalo \
+            target/x86_64-apple-darwin/release/1807zalo \
+            -output target/universal-apple-darwin/release/1807zalo
+          lipo -info target/universal-apple-darwin/release/1807zalo
 
           echo "=== Verifying zero Homebrew dynamic library dependencies ==="
-          otool -L target/aarch64-apple-darwin/release/ctdozlite
-          otool -L target/x86_64-apple-darwin/release/ctdozlite
-          if otool -L target/universal-apple-darwin/release/ctdozlite | grep -E '/opt/homebrew|/usr/local'; then
+          otool -L target/aarch64-apple-darwin/release/1807zalo
+          otool -L target/x86_64-apple-darwin/release/1807zalo
+          if otool -L target/universal-apple-darwin/release/1807zalo | grep -E '/opt/homebrew|/usr/local'; then
             echo "ERROR: Binary still links against Homebrew dylib!"
             exit 1
           fi
@@ -394,29 +461,29 @@ jobs:
             local vol_name="$3"
             local stage_dir
             stage_dir="$(mktemp -d)"
-            mkdir -p "$stage_dir/ctdozlite.app/Contents/MacOS"
-            mkdir -p "$stage_dir/ctdozlite.app/Contents/Resources"
-            cp "$bin_path" "$stage_dir/ctdozlite.app/Contents/MacOS/ctdozlite"
-            chmod +x "$stage_dir/ctdozlite.app/Contents/MacOS/ctdozlite"
+            mkdir -p "$stage_dir/1807zalo.app/Contents/MacOS"
+            mkdir -p "$stage_dir/1807zalo.app/Contents/Resources"
+            cp "$bin_path" "$stage_dir/1807zalo.app/Contents/MacOS/1807zalo"
+            chmod +x "$stage_dir/1807zalo.app/Contents/MacOS/1807zalo"
             case "$bin_path" in
               target/aarch64-*) swift_targets="arm64-apple-macosx11.0" ;;
               target/x86_64-*) swift_targets="x86_64-apple-macosx11.0" ;;
               *) swift_targets="arm64-apple-macosx11.0,x86_64-apple-macosx11.0" ;;
             esac
             # Public builds deliberately omit externally licensed codec JS/WASM.
-            env -u HISTORY_CODEC_ASSETS SWIFT_TARGETS="$swift_targets" bash native/macos/build-native-helpers.sh "$stage_dir/ctdozlite.app"
+            env -u HISTORY_CODEC_ASSETS SWIFT_TARGETS="$swift_targets" bash native/macos/build-native-helpers.sh "$stage_dir/1807zalo.app"
             helper_arches="$(lipo -archs "$bin_path" | xargs | tr ' ' ',')"
-            python3 packaging/macos/validate-native-bundle.py "$stage_dir/ctdozlite.app" --arches "$helper_arches"
-            cp packaging/macos/Info.plist "$stage_dir/ctdozlite.app/Contents/Info.plist"
-            plutil -replace CFBundleShortVersionString -string "$VER" "$stage_dir/ctdozlite.app/Contents/Info.plist"
-            printf 'APPL????' > "$stage_dir/ctdozlite.app/Contents/PkgInfo"
+            python3 packaging/macos/validate-native-bundle.py "$stage_dir/1807zalo.app" --arches "$helper_arches"
+            cp packaging/macos/Info.plist "$stage_dir/1807zalo.app/Contents/Info.plist"
+            plutil -replace CFBundleShortVersionString -string "$VER" "$stage_dir/1807zalo.app/Contents/Info.plist"
+            printf 'APPL????' > "$stage_dir/1807zalo.app/Contents/PkgInfo"
             if [ -f build_icon/AppIcon.icns ]; then
-              cp build_icon/AppIcon.icns "$stage_dir/ctdozlite.app/Contents/Resources/AppIcon.icns"
+              cp build_icon/AppIcon.icns "$stage_dir/1807zalo.app/Contents/Resources/AppIcon.icns"
             fi
-            xattr -cr "$stage_dir/ctdozlite.app" || true
-            codesign --force --sign - "$stage_dir/ctdozlite.app/Contents/Helpers/DailyNotifier.app"
-            codesign --force --deep --sign - "$stage_dir/ctdozlite.app"
-            codesign --verify --deep --strict "$stage_dir/ctdozlite.app"
+            xattr -cr "$stage_dir/1807zalo.app" || true
+            codesign --force --sign - "$stage_dir/1807zalo.app/Contents/Helpers/DailyNotifier.app"
+            codesign --force --deep --sign - "$stage_dir/1807zalo.app"
+            codesign --verify --deep --strict "$stage_dir/1807zalo.app"
             ln -s /Applications "$stage_dir/Applications"
 
             for attempt in 1 2 3 4 5; do
@@ -431,20 +498,30 @@ jobs:
           }
 
           echo "=== [4/4] Packaging .dmg installers (Apple Silicon, Intel, Universal) ==="
-          package_dmg "target/aarch64-apple-darwin/release/ctdozlite" "dist/ctdozlite-${VER}-macos-arm64.dmg" "ctdozlite (Apple Silicon)"
-          package_dmg "target/x86_64-apple-darwin/release/ctdozlite" "dist/ctdozlite-${VER}-macos-x86_64.dmg" "ctdozlite (Intel)"
-          package_dmg "target/universal-apple-darwin/release/ctdozlite" "dist/ctdozlite-${VER}-macos.dmg" "ctdozlite"
+          package_dmg "target/aarch64-apple-darwin/release/1807zalo" "dist/1807zalo-${VER}-macos-arm64.dmg" "1807zalo (Apple Silicon)"
+          package_dmg "target/x86_64-apple-darwin/release/1807zalo" "dist/1807zalo-${VER}-macos-x86_64.dmg" "1807zalo (Intel)"
+          package_dmg "target/universal-apple-darwin/release/1807zalo" "dist/1807zalo-${VER}-macos.dmg" "1807zalo"
           python3 tests/native_packaging.py
           ls -lh dist/*.dmg
       - uses: actions/upload-artifact@v4
         with:
-          name: ctdozlite-macos-dmg
+          name: 1807zalo-macos-dmg
           path: dist/*.dmg
   release:
     name: Publish GitHub Release
     needs: [prepare, test, linux-packages, linux-legacy-glibc231, windows-exe, macos-dmg]
-    if: always() && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)) && needs.prepare.result == 'success' && needs.test.result == 'success' && needs.linux-packages.result == 'success' && needs.linux-legacy-glibc231.result == 'success' && needs.windows-exe.result == 'success' && needs.macos-dmg.result == 'success'
+    # Windows must succeed; Linux and macOS must succeed when they were requested (skipped otherwise).
+    if: >-
+      always() && needs.prepare.outputs.publish == 'true' && needs.prepare.result == 'success' &&
+      needs.test.result == 'success' && needs.windows-exe.result == 'success' &&
+      (needs.prepare.outputs.build_linux != 'true' || (needs.linux-packages.result == 'success' && needs.linux-legacy-glibc231.result == 'success')) &&
+      (needs.prepare.outputs.build_macos != 'true' || needs.macos-dmg.result == 'success')
     runs-on: ubuntu-latest
+    # Add yourself as a required reviewer of this environment (Settings -> Environments ->
+    # release) so every release waits for an explicit Approve before the tag is created.
+    environment:
+      name: release
+      url: https://github.com/${{ github.repository }}/releases/tag/${{ needs.prepare.outputs.tag_name }}
     permissions:
       contents: write
     env:
@@ -472,7 +549,7 @@ jobs:
 
           ver = os.environ["VERSION"]
           tag = os.environ["TAG_NAME"]
-          repo = "https://github.com/ctdoteam1110/ctdozlite"
+          repo = "https://github.com/" + os.environ.get("GITHUB_REPOSITORY", "nbzezo/1807zalo")
           assets = []
           for line in Path("SHA256SUMS.txt").read_text().splitlines():
               parts = line.strip().split(None, 1)
@@ -506,7 +583,7 @@ jobs:
         run: |
           set -euo pipefail
           {
-            printf '%s\n\n' 'Xem [hướng dẫn cài đặt](https://github.com/ctdoteam1110/ctdozlite/blob/main/docs/CAI_DAT.md) và [tính năng & giới hạn](https://github.com/ctdoteam1110/ctdozlite/blob/main/docs/TINH_NANG.md).'
+            printf '%s\n\n' 'Xem [hướng dẫn cài đặt](https://github.com/nbzezo/1807zalo/blob/main/docs/CAI_DAT.md) và [tính năng & giới hạn](https://github.com/nbzezo/1807zalo/blob/main/docs/TINH_NANG.md).'
             awk -v version="$VERSION" '
               index($0, "## [" version "] - ") == 1 { found = 1; next }
               found && /^## / { exit }
@@ -518,7 +595,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag_name }}
-          name: ctdozlite ${{ needs.prepare.outputs.tag_name }}
+          target_commitish: ${{ github.sha }}
+          name: 1807zalo ${{ needs.prepare.outputs.tag_name }}
           prerelease: ${{ needs.prepare.outputs.is_prerelease == 'true' }}
           make_latest: ${{ needs.prepare.outputs.is_prerelease == 'true' && 'false' || 'true' }}
           files: release_assets/*

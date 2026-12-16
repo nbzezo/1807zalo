@@ -8738,7 +8738,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     std::sync::atomic::AtomicU64::new(1);
                                 let seq = VIDEO_THUMB_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                 let temp_path = std::env::temp_dir().join(format!(
-                                    "ctdozlite_vthumb_{}_{}.bin",
+                                    "1807zalo_vthumb_{}_{}.bin",
                                     std::process::id(),
                                     seq
                                 ));
@@ -8884,14 +8884,14 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
     }
 }
 
-const GITHUB_REPO: &str = "ctdoteam1110/ctdozlite";
+const GITHUB_REPO: &str = "nbzezo/1807zalo";
 
 pub(crate) async fn fetch_github_latest_release(
     include_beta: bool,
 ) -> Result<UpdateCheckResult, String> {
     let current_ver = env!("CARGO_PKG_VERSION").to_string();
     let client = reqwest::Client::builder()
-        .user_agent(format!("ctdozlite/{current_ver}"))
+        .user_agent(format!("1807zalo/{current_ver}"))
         .timeout(Duration::from_secs(12))
         .build()
         .map_err(|e| format!("Khởi tạo HTTP client thất bại: {e}"))?;
@@ -9011,7 +9011,7 @@ async fn apply_github_release_update(
     ctx: &egui::Context,
 ) -> Result<bool, String> {
     let client = reqwest::Client::builder()
-        .user_agent(format!("ctdozlite/{target_version}"))
+        .user_agent(format!("1807zalo/{target_version}"))
         .timeout(Duration::from_secs(240))
         .build()
         .map_err(|e| format!("Khởi tạo HTTP client thất bại: {e}"))?;
@@ -9471,7 +9471,7 @@ pub(crate) fn capture_screen_interactive(gui_tx: crate::gui::GuiTx, ctx: egui::C
     #[cfg(not(target_os = "windows"))]
     {
         let now = crate::login::unix_now();
-        let temp_path = std::env::temp_dir().join(format!("ctdozlite_screenshot_{now}.png"));
+        let temp_path = std::env::temp_dir().join(format!("1807zalo_screenshot_{now}.png"));
 
         #[cfg(target_os = "macos")]
         let status = std::process::Command::new("/usr/sbin/screencapture")
@@ -9543,7 +9543,7 @@ mod streaming_download_tests {
 
     fn unique_temp_dir(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "ctdozlite_stream_test_{}_{}_{}",
+            "1807zalo_stream_test_{}_{}_{}",
             tag,
             std::process::id(),
             crate::login::unix_now()

@@ -1,6 +1,6 @@
-# Kiến trúc hệ thống ctdozlite
+# Kiến trúc hệ thống 1807zalo
 
-Tài liệu mô tả cách phân tách luồng xử lý, 13 module giao diện `src/gui/`, cơ chế lưu trữ 3 tầng và các cổng chất lượng tự động của `ctdozlite` (`v0.1.7`).
+Tài liệu mô tả cách phân tách luồng xử lý, 13 module giao diện `src/gui/`, cơ chế lưu trữ 3 tầng và các cổng chất lượng tự động của `1807zalo` (`v0.1.7`).
 
 ---
 
