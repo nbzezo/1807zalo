@@ -1,4 +1,4 @@
-# ctdozlite
+# 1807zalo
 
 **[Tiếng Việt](../../README.md)** · **[English](README_EN.md)** · **[한국어](README_KO.md)** · **[日本語](README_JA.md)** · **[简体中文](README_ZH.md)**
 
@@ -12,7 +12,7 @@
 > [!CAUTION]
 > **免责声明：** 本项目仅用于技术学习与协议互操作性研究，**100% 非商业开源**（无收费、无广告、无遥测），且**与 VNG Corporation 或 Zalo 无任何关联**。72 小时响应下架承诺详见[法律声明与致谢](#-法律声明与致谢)。
 
-![Windows 上的 ctdozlite 原生界面](../assets/demo-windows.png)
+![Windows 上的 1807zalo 原生界面](../assets/demo-windows.png)
 
 ---
 
@@ -25,7 +25,7 @@
 
 ## ⚡ 实测性能对比 (`v0.1.8`)
 
-| 指标 (Windows 11, `--release`) | 官方 Electron 客户端 | `ctdozlite` (Rust 原生) |
+| 指标 (Windows 11, `--release`) | 官方 Electron 客户端 | `1807zalo` (Rust 原生) |
 | :--- | :--- | :--- |
 | **待机内存 (Working Set)** | 1,800 – 1,975 MB | **~97 MB** *(节省 >94%)* |
 | **后台进程数** | 7 个进程 | **单一原生进程 (1 个)** |
@@ -50,24 +50,24 @@
 
 | 操作系统 | 安装包类型 | 使用方式 |
 | :--- | :--- | :--- |
-| **Windows** | `.exe` 安装版 / 便携版 `.exe` | 运行安装程序或直接打开 `ctdozlite.exe` |
-| **macOS** | `.dmg` (`arm64`, `x86_64`, Universal) | 打开 `.dmg`，将 `ctdozlite.app` 拖入 `/Applications` |
+| **Windows** | `.exe` 安装版 / 便携版 `.exe` | 运行安装程序或直接打开 `1807zalo.exe` |
+| **macOS** | `.dmg` (`arm64`, `x86_64`, Universal) | 打开 `.dmg`，将 `1807zalo.app` 拖入 `/Applications` |
 | **Linux** | `.deb`, `.rpm`, `.AppImage`, `.tar.gz` | 使用包管理器安装，或 `chmod +x` 后直接运行 `.AppImage` |
 
 | 常用 CLI 参数 | 说明 |
 | :--- | :--- |
-| `ctdozlite --gui` | 启动桌面图形界面 *(默认)* |
-| `ctdozlite --tui --qr` | 启动终端界面 (TUI) 并立即生成登录二维码 |
-| `ctdozlite --data-dir <PATH> --gui` | 自定义会话、数据库、媒体与缓存目录 |
-| `ctdozlite --logout` | 清除本地登录会话并退出 |
+| `1807zalo --gui` | 启动桌面图形界面 *(默认)* |
+| `1807zalo --tui --qr` | 启动终端界面 (TUI) 并立即生成登录二维码 |
+| `1807zalo --data-dir <PATH> --gui` | 自定义会话、数据库、媒体与缓存目录 |
+| `1807zalo --logout` | 清除本地登录会话并退出 |
 
 <details>
 <summary><b>🛠️ 从源码编译 (Rust 1.75+ & CMake 3.15+)</b></summary>
 
 ```bash
 git clone https://github.com/ctdoteam1110/ctdozlite.git
-cd ctdozlite
-CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --locked --bin ctdozlite
+cd 1807zalo
+CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --locked --bin 1807zalo
 ```
 </details>
 

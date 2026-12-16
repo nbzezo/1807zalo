@@ -1,9 +1,23 @@
 # Changelog
 
-Mọi thay đổi đáng chú ý của `ctdozlite` được ghi nhận tại tệp này theo chuẩn [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/) và [Semantic Versioning](https://semver.org/).
+Mọi thay đổi đáng chú ý của `1807zalo` (trước đây là `ctdozlite`) được ghi nhận tại tệp này theo chuẩn [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/) và [Semantic Versioning](https://semver.org/).
 Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes](docs/adr/0003-changelog-policy.md).
 
 ## [Unreleased]
+
+## [0.3.0] - 2026-12-16
+
+### Đổi tên & nhận diện
+
+- **Đổi tên ứng dụng thành `1807zalo`**: Tên cửa sổ, khay hệ thống, thông báo, file chạy (`1807zalo` / `1807zalo.exe`), bộ cài, gói `.deb`/`.rpm`/AppImage/DMG và tài liệu. Định danh mã hoá phiên (`session_vault`), khoá keychain và biến môi trường `CTDOZLITE_*` được giữ nguyên nên không ai bị đăng xuất.
+- **Tự chuyển thư mục dữ liệu**: Ở lần chạy đầu tiên, macOS/Linux đổi tên thư mục dữ liệu `ctdozlite` thành `1807zalo`; Windows chuyển `%LOCALAPPDATA%\ctdozlite\storage.json` sang thư mục mới. Bộ cài Windows vẫn dùng AppId cũ nên khi nâng cấp sẽ cài vào thư mục cũ, giữ nguyên dữ liệu và xoá `ctdozlite.exe` cùng các lối tắt cũ.
+- **Logo mới**: Ô vuông bo góc màu xanh Cisco, các thanh dọc nhịp sóng và chữ `1807`. Ở cỡ nhỏ (thanh tiêu đề, khay hệ thống, icon ≤ 32px) chỉ giữ các thanh dọc cho dễ nhìn. Logo được tạo lại bằng `scripts/generate_logo.py`.
+
+### Giao diện
+
+- **Font theo hệ thống (mặc định)**: Lựa chọn mới "Theo hệ thống" đọc font giao diện của máy (Windows: font hệ thống, thường là Segoe UI; macOS: San Francisco; Linux: font GNOME qua `fc-match`). Người đang dùng font mặc định cũ được chuyển sang lựa chọn này một lần; font Be Vietnam Pro vẫn có trong danh sách.
+- **Mật độ hội thoại**: Cài đặt → Giao diện có thêm 3 mức Gọn / Tiêu chuẩn / Thoáng, áp dụng cho cả danh sách hội thoại (chiều cao dòng, cỡ avatar) và khung tin nhắn (khoảng cách, padding bong bóng).
+- **Nhật ký & Danh bạ tự co dãn**: Cột danh sách thu hẹp dần theo cửa sổ. Khi cửa sổ quá hẹp, danh sách ẩn sau một nút và mở toàn khung khi bấm (kiểu danh sách – chi tiết). Thanh tab tự rút chữ thành icon (rê chuột để xem tên) thay vì bị cắt mép phải; cột bài đăng và thanh lọc danh bạ không còn tràn khung.
 
 ### Quy trình phát hành
 

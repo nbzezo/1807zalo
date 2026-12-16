@@ -70,7 +70,7 @@ impl VoiceRecord {
     }
 }
 
-/// Tạo thư mục tạm owner-only `ctdozlite-voice-<pid>-<tag>[-n]/` dưới `temp_dir()`.
+/// Tạo thư mục tạm owner-only `1807zalo-voice-<pid>-<tag>[-n]/` dưới `temp_dir()`.
 ///
 /// `create_dir` là atomic (fail nếu đã tồn tại) nên chống TOCTOU; từ chối
 /// symlink gài sẵn; trên Unix đặt mode `0o700` ngay sau khi tạo để umask
@@ -84,7 +84,7 @@ pub(crate) fn voice_temp_dir(tag: i64) -> Result<std::path::PathBuf> {
             format!("{tag}-{attempt}")
         };
         let dir = base.join(format!(
-            "ctdozlite-voice-{}-{suffix}",
+            "1807zalo-voice-{}-{suffix}",
             std::process::id()
         ));
         // Từ chối symlink có sẵn (kẻ khác gài sẵn link trỏ ra ngoài).
@@ -427,7 +427,7 @@ impl VoiceRecorder {
         let mp3_bytes = encode_mono_mp3_16k(&samples_vec).inspect_err(|_| {
             let _ = std::fs::remove_dir(&dir);
         })?;
-        let path = dir.join(format!("ctdozlite_voice_{tag}.mp3"));
+        let path = dir.join(format!("1807zalo_voice_{tag}.mp3"));
         if let Err(e) = std::fs::write(&path, &mp3_bytes) {
             let _ = std::fs::remove_dir(&dir);
             anyhow::bail!("Không ghi được file thoại tạm ({e})");
@@ -501,7 +501,7 @@ pub fn encode_mono_aac_16k(
         anyhow::bail!("Không có mẫu âm thanh để encode");
     }
     let dir = voice_temp_dir(tag)?;
-    let path = dir.join(format!("ctdozlite_voice_{tag}.aac"));
+    let path = dir.join(format!("1807zalo_voice_{tag}.aac"));
     let spawn_r = std::process::Command::new("ffmpeg")
         .args([
             "-y", "-loglevel", "error",

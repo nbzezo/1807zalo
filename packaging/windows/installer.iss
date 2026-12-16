@@ -1,4 +1,4 @@
-#define MyAppName "ctdozlite"
+#define MyAppName "1807zalo"
 ; Sentinel default: CI injects the real version from Cargo.toml at build time via
 ;   iscc /DMyAppVersion=<version> packaging/windows/installer.iss
 ; A local build without that flag intentionally gets 0.0.0 instead of a stale version.
@@ -10,7 +10,7 @@
 #endif
 #define MyAppPublisher "ctdoteam1110"
 #define MyAppURL "https://github.com/nbzezo/1807zalo"
-#define MyAppExeName "ctdozlite.exe"
+#define MyAppExeName "1807zalo.exe"
 
 [Setup]
 AppId={{8F4E2D1A-9C3B-4E7F-A6D5-1B2C3D4E5F60}
@@ -26,7 +26,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\..\dist
-OutputBaseFilename=ctdozlite-setup-windows-x86_64
+OutputBaseFilename=1807zalo-setup-windows-x86_64
 SetupIconFile=..\..\src\assets\app_icon.ico
 ; Use standard ZIP/DEFLATE non-solid packaging instead of solid LZMA2 streams and
 ; embed complete PE VersionInfo metadata so unsigned Inno Setup installers do not
@@ -36,7 +36,7 @@ SolidCompression=no
 SignedUninstaller=no
 VersionInfoVersion={#MyAppNumericVersion}.0
 VersionInfoCompany={#MyAppPublisher}
-VersionInfoDescription=ctdozlite Native Desktop Client Installer
+VersionInfoDescription=1807zalo Native Desktop Client Installer
 VersionInfoTextVersion={#MyAppVersion}
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppNumericVersion}.0
@@ -54,6 +54,13 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "..\..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+
+[InstallDelete]
+; Upgrades keep the previous install folder (same AppId), so drop the pre-rename executable
+; and shortcuts; data files next to the executable are left untouched.
+Type: files; Name: "{app}\ctdozlite.exe"
+Type: files; Name: "{group}\ctdozlite.lnk"
+Type: files; Name: "{autodesktop}\ctdozlite.lnk"
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--gui"; WorkingDir: "{app}"

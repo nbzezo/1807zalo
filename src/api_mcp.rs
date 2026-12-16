@@ -263,7 +263,7 @@ pub async fn handle_mcp_request_bound(
             "result": {
                 "protocolVersion": "2024-11-05",
                 "serverInfo": {
-                    "name": "ctdozlite-mcp",
+                    "name": "1807zalo-mcp",
                     "version": env!("CARGO_PKG_VERSION")
                 },
                 "capabilities": {
@@ -363,7 +363,7 @@ pub async fn handle_mcp_request_bound(
                 "tools": [
                     {
                         "name": "zalo_status",
-                        "description": "Kiểm tra trạng thái phiên đăng nhập ctdozlite và thống kê dữ liệu cục bộ",
+                        "description": "Kiểm tra trạng thái phiên đăng nhập 1807zalo và thống kê dữ liệu cục bộ",
                         "inputSchema": {
                             "type": "object",
                             "properties": {}
@@ -716,7 +716,7 @@ async fn execute_tool_call(
                 200,
                 json!({
                     "ok": true,
-                    "app": "ctdozlite",
+                    "app": "1807zalo",
                     "version": env!("CARGO_PKG_VERSION"),
                     "logged_in": logged_in,
                     "uin": uin,
@@ -1226,7 +1226,7 @@ async fn execute_tool_call(
     }
 }
 
-/// Run the MCP JSON-RPC 2.0 server over `stdin`/`stdout` (`ctdozlite --mcp`).
+/// Run the MCP JSON-RPC 2.0 server over `stdin`/`stdout` (`1807zalo --mcp`).
 pub async fn run_mcp_stdio_server(session: Arc<Mutex<Session>>, db_path: &str) -> Result<()> {
     run_mcp_stdio_server_bound(session, db_path, None).await
 }

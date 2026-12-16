@@ -1,4 +1,4 @@
-# ctdozlite
+# 1807zalo
 
 **[Tiếng Việt](README.md)** · **[English](docs/i18n/README_EN.md)** · **[한국어](docs/i18n/README_KO.md)** · **[日本語](docs/i18n/README_JA.md)** · **[简体中文](docs/i18n/README_ZH.md)**
 
@@ -19,7 +19,7 @@ Client Zalo Desktop thuần **Rust** (`eframe`/`egui` + `ratatui`), kết nối 
 > [!CAUTION]
 > **Miễn trừ trách nhiệm:** Dự án chỉ phục vụ học tập & nghiên cứu tương thích giao thức (*Educational & Interoperability Research Only*), **hoàn toàn phi thương mại** (không thu phí, không quảng cáo, không thu thập dữ liệu) và **không liên kết với VNG / Zalo**. Chi tiết pháp lý & cam kết gỡ bỏ trong 72h xem tại mục [Pháp lý & Ghi công](#-pháp-lý--ghi-công).
 
-![Giao diện ctdozlite Native trên Windows](docs/assets/demo-windows.png)
+![Giao diện 1807zalo Native trên Windows](docs/assets/demo-windows.png)
 
 ---
 
@@ -36,7 +36,7 @@ Client Zalo Desktop thuần **Rust** (`eframe`/`egui` + `ratatui`), kết nối 
 
 ## ⚡ Hiệu năng thực tế (`v0.1.4` → `v0.1.8`)
 
-| Chỉ số (Windows 11) | Zalo PC (Electron) | `ctdozlite` (Rust Native) |
+| Chỉ số (Windows 11) | Zalo PC (Electron) | `1807zalo` (Rust Native) |
 | :--- | :--- | :--- |
 | **RAM khi chờ (Working Set)** | 1.800 – 1.975 MB | **~97 MB** *(v0.1.7 / v0.1.8; tiết kiệm >94%)* |
 | **Số tiến trình nền** | 7 tiến trình | **1 tiến trình duy nhất** |
@@ -63,19 +63,19 @@ Tải gói dựng sẵn mới nhất tại **[GitHub Releases](https://github.co
 
 | Hệ điều hành | Gói phát hành | Cách dùng |
 | :--- | :--- | :--- |
-| **Windows** | Bộ cài `.exe` / Portable `.exe` | Chạy bộ cài hoặc mở trực tiếp `ctdozlite.exe` |
-| **macOS** | `.dmg` (`arm64`, `x86_64`, Universal) | Mở `.dmg`, kéo `ctdozlite.app` vào `/Applications` |
+| **Windows** | Bộ cài `.exe` / Portable `.exe` | Chạy bộ cài hoặc mở trực tiếp `1807zalo.exe` |
+| **macOS** | `.dmg` (`arm64`, `x86_64`, Universal) | Mở `.dmg`, kéo `1807zalo.app` vào `/Applications` |
 | **Linux** | `.deb` (chuẩn & glibc 2.31), `.rpm`, `.AppImage`, `.tar.gz` | Cài qua `apt`/`dnf` hoặc `chmod +x` rồi chạy `.AppImage` |
 
 ### Lệnh CLI thường dùng
 
 | Lệnh | Chức năng |
 | :--- | :--- |
-| `ctdozlite --gui` | Mở giao diện đồ họa desktop *(mặc định)* |
-| `ctdozlite --tui --qr` | Mở giao diện Terminal (TUI) kèm mã QR đăng nhập |
-| `ctdozlite --data-dir <PATH> --gui` | Chỉ định thư mục riêng lưu session, DB, media & cache |
-| `ctdozlite --gui --dev` | Bật thêm khay chẩn đoán mạng (Dev Inspector) |
-| `ctdozlite --logout` | Đăng xuất và xóa phiên lưu cục bộ |
+| `1807zalo --gui` | Mở giao diện đồ họa desktop *(mặc định)* |
+| `1807zalo --tui --qr` | Mở giao diện Terminal (TUI) kèm mã QR đăng nhập |
+| `1807zalo --data-dir <PATH> --gui` | Chỉ định thư mục riêng lưu session, DB, media & cache |
+| `1807zalo --gui --dev` | Bật thêm khay chẩn đoán mạng (Dev Inspector) |
+| `1807zalo --logout` | Đăng xuất và xóa phiên lưu cục bộ |
 
 <details>
 <summary><b>🛠️ Tự biên dịch từ mã nguồn (Windows / Linux / macOS) — Nhấn để mở</b></summary>
@@ -88,11 +88,11 @@ Yêu cầu: **Rust stable**, **CMake 3.15+**, trình biên dịch C/C++ (để b
 #   libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libgtk-3-dev zenity xclip wl-clipboard ffmpeg
 
 git clone https://github.com/ctdoteam1110/ctdozlite.git
-cd ctdozlite
-CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --locked --bin ctdozlite
+cd 1807zalo
+CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --locked --bin 1807zalo
 ```
 
-Trên Windows PowerShell: `$env:CMAKE_POLICY_VERSION_MINIMUM="3.5"; cargo build --release --locked --bin ctdozlite` → đầu ra `target\release\ctdozlite.exe`.
+Trên Windows PowerShell: `$env:CMAKE_POLICY_VERSION_MINIMUM="3.5"; cargo build --release --locked --bin 1807zalo` → đầu ra `target\release\1807zalo.exe`.
 </details>
 
 ---
@@ -137,7 +137,7 @@ Trên Windows PowerShell: `$env:CMAKE_POLICY_VERSION_MINIMUM="3.5"; cargo build 
 
 ## 🙏 Pháp lý & Ghi công
 
-`ctdozlite` trân trọng cảm ơn **VNG Corporation** và đội ngũ **Zalo** đã xây dựng nền tảng nhắn tin phục vụ hàng chục triệu người dùng Việt Nam.
+`1807zalo` trân trọng cảm ơn **VNG Corporation** và đội ngũ **Zalo** đã xây dựng nền tảng nhắn tin phục vụ hàng chục triệu người dùng Việt Nam.
 
 - **Không sở hữu thương hiệu & Không phân phối lại mã gốc:** Toàn bộ ứng dụng được viết lại độc lập bằng Rust từ nghiên cứu phân tích tĩnh gói cài đặt công khai nhằm mục đích học tập tương thích giao thức. Chúng tôi không sở hữu thương hiệu/logo `Zalo` (chỉ dùng ở mức mô tả tương thích) và không đóng gói mã máy hay tài nguyên gốc của Zalo trong bản phát hành.
 - **Tài nguyên thử nghiệm bên thứ ba:** Bộ ảnh thử nghiệm `src/assets/ami_fat_cat/` (tác phẩm của họa sĩ gốc) không thuộc quyền sở hữu của dự án và sẽ được **gỡ bỏ ngay lập tức** khi chủ sở hữu yêu cầu. Thư mục `web-bundle/` trước đây đã được gỡ bỏ hoàn toàn khỏi kho mã nguồn.

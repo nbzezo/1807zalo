@@ -1,4 +1,4 @@
-//! Multi-account management for ctdozlite.
+//! Multi-account management for 1807zalo.
 //!
 //! Stores isolated account sessions, thread caches, and history databases in `accounts/<uin>.*`.
 

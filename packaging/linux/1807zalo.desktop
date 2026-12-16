@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=ctdozlite
+Name=1807zalo
 GenericName=Instant Messaging Client
 Comment=Lightweight native instant messaging client written in Rust (Zero Node.js, Zero Electron)
-Exec=ctdozlite --gui
-Icon=ctdozlite
+Exec=1807zalo --gui
+Icon=1807zalo
 Terminal=false
 Categories=Network;InstantMessaging;Chat;VideoConference;
-Keywords=zalo;chat;messenger;voip;rust;ctdozlite;
-StartupWMClass=ctdozlite
+Keywords=zalo;chat;messenger;voip;rust;1807zalo;ctdozlite;
+StartupWMClass=1807zalo

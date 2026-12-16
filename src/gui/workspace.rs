@@ -364,6 +364,8 @@ impl ZaloGuiApp {
 
     pub(super) fn render_chat_workspace(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         self.load_selected_local_history();
+        let density = self.settings.conversation_density;
+        density.store(ctx);
         // Responsive breakpoints based on live viewport width
         let screen_rect = ctx.screen_rect();
         let screen_w = screen_rect.width();
@@ -2054,12 +2056,13 @@ impl ZaloGuiApp {
                                 || t.presentation.hidden;
                             let is_archived_now = self.is_thread_archived(&t.id, t.is_group);
                             let cur_label = self.settings.thread_labels.get(&t.id).cloned();
-                            let row_height = if sidebar_is_rail { 50.0 } else { 58.0 };
+                            let row_height = density.sidebar_row_height(sidebar_is_rail);
                             let (alloc_rect, row_resp) = ui.allocate_exact_size(
                                 Vec2::new(row_target_w, row_height),
                                 Sense::click(),
                             );
                             let row_rect = alloc_rect.translate(Vec2::new(4.0, 0.0));
+                            let row_text_top = row_rect.top() + density.sidebar_text_offset();
                             // Space is still allocated so the scrollbar is right, but off-screen rows
                             // skip painting, and with it the avatar download/texture for every thread.
                             if !ui.is_rect_visible(row_rect) {
@@ -2080,7 +2083,7 @@ impl ZaloGuiApp {
                             ui.painter().rect_filled(row_rect, Rounding::same(10.0), bg);
 
                             // Avatar circle with real user/group image & Cutout Status Dot
-                            let av_radius = if sidebar_is_rail { 19.0 } else { 22.0 };
+                            let av_radius = density.sidebar_avatar_radius(sidebar_is_rail);
                             let avatar_center = if sidebar_is_rail {
                                 row_rect.center()
                             } else {
@@ -2175,7 +2178,7 @@ impl ZaloGuiApp {
                                 let name_x = if t.is_group {
                                     draw_icon_contacts(
                                         ui.painter(),
-                                        Pos2::new(text_left + 7.0, row_rect.top() + 19.5),
+                                        Pos2::new(text_left + 7.0, row_text_top + 19.5),
                                         12.5,
                                         rp.primary,
                                     );
@@ -2210,11 +2213,11 @@ impl ZaloGuiApp {
                                 let name_font = FontId::proportional(14.0);
                                 let display_name = fit_text_to_width(ui, &t.name, &name_font, avail_name_w);
                                 let name_clip = Rect::from_min_max(
-                                    Pos2::new(name_x, row_rect.top()),
+                                    Pos2::new(name_x, row_text_top),
                                     Pos2::new((row_rect.right() - reserved_right + 2.0).max(name_x + 1.0), row_rect.bottom()),
                                 );
                                 ui.painter().with_clip_rect(name_clip).text(
-                                    Pos2::new(name_x, row_rect.top() + 12.0),
+                                    Pos2::new(name_x, row_text_top + 12.0),
                                     egui::Align2::LEFT_TOP,
                                     display_name,
                                     name_font,
@@ -2226,7 +2229,7 @@ impl ZaloGuiApp {
                                     let is_thread_unread = self.unread_counts.get(&t.id).copied().unwrap_or(0) > 0;
                                     let time_col = if is_thread_unread { rp.primary } else { rp.text_muted };
                                     ui.painter().text(
-                                        Pos2::new(time_right, row_rect.top() + 13.5),
+                                        Pos2::new(time_right, row_text_top + 13.5),
                                         egui::Align2::RIGHT_TOP,
                                         &row_time,
                                         FontId::proportional(11.5),
@@ -2239,7 +2242,7 @@ impl ZaloGuiApp {
                                     {
                                         draw_lucide_icon(
                                             ui.painter(),
-                                            Pos2::new(icon_right, row_rect.top() + 19.5),
+                                            Pos2::new(icon_right, row_text_top + 19.5),
                                             lucide::LOCK,
                                             11.0,
                                             rp.text_muted,
@@ -2249,7 +2252,7 @@ impl ZaloGuiApp {
                                     if is_pinned_cloud {
                                         draw_icon_pin(
                                             ui.painter(),
-                                            Pos2::new(icon_right, row_rect.top() + 19.5),
+                                            Pos2::new(icon_right, row_text_top + 19.5),
                                             11.0,
                                             rp.text_muted,
                                         );
@@ -2257,7 +2260,7 @@ impl ZaloGuiApp {
                                     }
                                     if is_muted {
                                         ui.painter().text(
-                                            Pos2::new(icon_right + 4.0, row_rect.top() + 13.5),
+                                            Pos2::new(icon_right + 4.0, row_text_top + 13.5),
                                             egui::Align2::RIGHT_TOP,
                                             "🔕",
                                             FontId::proportional(10.5),
@@ -2275,7 +2278,7 @@ impl ZaloGuiApp {
                                         _ => Color32::from_rgb(59, 130, 246),
                                     };
                                     ui.painter().circle_filled(
-                                        Pos2::new(text_left - 8.0, row_rect.top() + 39.5),
+                                        Pos2::new(text_left - 8.0, row_text_top + 39.5),
                                         3.5,
                                         tag_col,
                                     );
@@ -2375,7 +2378,7 @@ impl ZaloGuiApp {
                                     rp.text_secondary
                                 };
                                 if let Some(is_vid_call) = preview_call_icon {
-                                    let ic_center = Pos2::new(text_left + 6.0, row_rect.top() + 40.5);
+                                    let ic_center = Pos2::new(text_left + 6.0, row_text_top + 40.5);
                                     if is_vid_call {
                                         draw_icon_video(ui.painter(), ic_center, 12.5, snip_col);
                                     } else {
@@ -2384,11 +2387,11 @@ impl ZaloGuiApp {
                                 }
                                 let snip_x = text_left + call_icon_w;
                                 let snip_clip = Rect::from_min_max(
-                                    Pos2::new(snip_x, row_rect.top() + 28.0),
+                                    Pos2::new(snip_x, row_text_top + 28.0),
                                     Pos2::new((snip_x + avail_snip_w + 2.0).max(snip_x + 1.0), row_rect.bottom()),
                                 );
                                 ui.painter().with_clip_rect(snip_clip).text(
-                                    Pos2::new(snip_x, row_rect.top() + 33.5),
+                                    Pos2::new(snip_x, row_text_top + 33.5),
                                     egui::Align2::LEFT_TOP,
                                     snippet,
                                     snip_font,
@@ -2403,7 +2406,7 @@ impl ZaloGuiApp {
                                         rp.text_muted,
                                     );
                                     let right_x = row_rect.right() - 8.0 - right_pills_off;
-                                    let top_y = row_rect.top() + 33.5;
+                                    let top_y = row_text_top + 33.5;
                                     let text_pos = Pos2::new(right_x - galley.size().x, top_y);
                                     let pencil_center = Pos2::new(
                                         text_pos.x - 7.0,
@@ -2422,7 +2425,7 @@ impl ZaloGuiApp {
                                     let b_rect = Rect::from_min_size(
                                         Pos2::new(
                                             row_rect.right() - bw - 8.0,
-                                            row_rect.top() + 31.5,
+                                            row_text_top + 31.5,
                                         ),
                                         Vec2::new(bw, 17.0),
                                     );
@@ -2456,7 +2459,7 @@ impl ZaloGuiApp {
                                     let r_rect = Rect::from_min_size(
                                         Pos2::new(
                                             row_rect.right() - rw - 8.0 - x_off,
-                                            row_rect.top() + 31.5,
+                                            row_text_top + 31.5,
                                         ),
                                         Vec2::new(rw, 17.0),
                                     );
@@ -2964,9 +2967,9 @@ impl ZaloGuiApp {
                         if self.unread_counts.remove(&tid).is_some() {
                             let total_unread: usize = self.unread_counts.values().sum();
                             let title = if total_unread > 0 {
-                                format!("({total_unread}) ctdozlite")
+                                format!("({total_unread}) 1807zalo")
                             } else {
-                                "ctdozlite".to_string()
+                                "1807zalo".to_string()
                             };
                             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                         }
@@ -3124,9 +3127,9 @@ impl ZaloGuiApp {
                             }
                             let total_unread: usize = self.unread_counts.values().sum();
                             let title = if total_unread > 0 {
-                                format!("({total_unread}) ctdozlite")
+                                format!("({total_unread}) 1807zalo")
                             } else {
-                                "ctdozlite".to_string()
+                                "1807zalo".to_string()
                             };
                             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                             if let Some(tx) = WORKER_TX.get() {
@@ -7173,7 +7176,7 @@ impl ZaloGuiApp {
                                             }
                                         } else {
                                             format!(
-                                                "🚀 Đã có bản cập nhật mới ctdozlite v{} trên GitHub Releases!",
+                                                "🚀 Đã có bản cập nhật mới 1807zalo v{} trên GitHub Releases!",
                                                 upd.latest_version
                                             )
                                         };
@@ -8050,15 +8053,7 @@ impl ZaloGuiApp {
                                                         || msg.oa_card.is_some()
                                                         || crate::gui::messages::is_zalo_photo_message(msg)
                                                         || crate::gui::messages::is_zalo_file_or_video_message(msg);
-                                                    let space = if next_same_sender {
-                                                        if has_badge || is_card {
-                                                            10.0
-                                                        } else {
-                                                            6.0
-                                                        }
-                                                    } else {
-                                                        16.0
-                                                    };
+                                                    let space = density.message_gap(next_same_sender, has_badge || is_card);
                                                     ui.add_space(space);
                                                 });
                                                 if jump_index == Some(idx) {
@@ -11271,7 +11266,8 @@ impl ZaloGuiApp {
         box_summary: &crate::chat::StrangerBoxSummary,
         now_unix: i64,
     ) {
-        let row_height = if sidebar_is_rail { 50.0 } else { 58.0 };
+        let density = crate::gui::ConversationDensity::current(ui.ctx());
+        let row_height = density.sidebar_row_height(sidebar_is_rail);
         let (alloc_rect, row_resp) =
             ui.allocate_exact_size(Vec2::new(row_target_w, row_height), Sense::click());
         let row_rect = alloc_rect.translate(Vec2::new(4.0, 0.0));
@@ -11284,7 +11280,8 @@ impl ZaloGuiApp {
             Color32::TRANSPARENT
         };
         ui.painter().rect_filled(row_rect, Rounding::same(8.0), bg);
-        let av_radius = if sidebar_is_rail { 19.0 } else { 22.0 };
+        let av_radius = density.sidebar_avatar_radius(sidebar_is_rail);
+        let row_text_top = row_rect.top() + density.sidebar_text_offset();
         let avatar_center = if sidebar_is_rail {
             row_rect.center()
         } else {
@@ -11347,7 +11344,7 @@ impl ZaloGuiApp {
             let title_font = FontId::proportional(14.0);
             let title_txt = fit_text_to_width(ui, "Tin nhắn từ người lạ", &title_font, avail_name_w);
             ui.painter().text(
-                Pos2::new(text_left, row_rect.top() + 12.0),
+                Pos2::new(text_left, row_text_top + 12.0),
                 egui::Align2::LEFT_TOP,
                 title_txt,
                 title_font,
@@ -11360,7 +11357,7 @@ impl ZaloGuiApp {
                     pal.text_muted
                 };
                 ui.painter().text(
-                    Pos2::new(row_rect.right() - 9.0, row_rect.top() + 13.5),
+                    Pos2::new(row_rect.right() - 9.0, row_text_top + 13.5),
                     egui::Align2::RIGHT_TOP,
                     &row_time,
                     FontId::proportional(11.5),
@@ -11386,7 +11383,7 @@ impl ZaloGuiApp {
             let sub_font = FontId::proportional(12.5);
             let sub_fit = fit_text_to_width(ui, &sub_text, &sub_font, avail_sub_w);
             ui.painter().text(
-                Pos2::new(text_left, row_rect.top() + 33.5),
+                Pos2::new(text_left, row_text_top + 33.5),
                 egui::Align2::LEFT_TOP,
                 sub_fit,
                 sub_font,
@@ -11400,7 +11397,7 @@ impl ZaloGuiApp {
                 };
                 let bw = if badge_val >= 10 { 22.0 } else { 18.0 };
                 let b_rect = Rect::from_min_size(
-                    Pos2::new(row_rect.right() - bw - 8.0, row_rect.top() + 31.5),
+                    Pos2::new(row_rect.right() - bw - 8.0, row_text_top + 31.5),
                     Vec2::new(bw, 17.0),
                 );
                 let (b_bg, b_fg) = if box_summary.unread_total > 0 {

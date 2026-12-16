@@ -1,4 +1,4 @@
-# ctdozlite
+# 1807zalo
 
 **[Tiếng Việt](../../README.md)** · **[English](README_EN.md)** · **[한국어](README_KO.md)** · **[日本語](README_JA.md)** · **[简体中文](README_ZH.md)**
 
@@ -12,7 +12,7 @@ Electron이나 Chromium 없이 순수 **Rust**(`eframe`/`egui` + `ratatui`)로 �
 > [!CAUTION]
 > **면책 조항:** 본 프로젝트는 순수 교육 및 프로토콜 상호운용성 연구 목적으로 제작된 **100% 비상업적 오픈소스**이며, **VNG Corporation 및 Zalo와 어떠한 제휴 관계도 없습니다**. 72시간 내 삭제 정책은 [법적 고지 및 감사의 말](#-법적-고지-및-감사의-말)을 참고하십시오.
 
-![Windows에서 실행 중인 ctdozlite 네이티브 UI](../assets/demo-windows.png)
+![Windows에서 실행 중인 1807zalo 네이티브 UI](../assets/demo-windows.png)
 
 ---
 
@@ -25,7 +25,7 @@ Electron이나 Chromium 없이 순수 **Rust**(`eframe`/`egui` + `ratatui`)로 �
 
 ## ⚡ 성능 요약 (`v0.1.8`)
 
-| 항목 (Windows 11, `--release`) | 공식 Electron 앱 | `ctdozlite` (Rust Native) |
+| 항목 (Windows 11, `--release`) | 공식 Electron 앱 | `1807zalo` (Rust Native) |
 | :--- | :--- | :--- |
 | **대기 RAM (Working Set)** | 1,800 – 1,975 MB | **~97 MB** *(94% 이상 절감)* |
 | **백그라운드 프로세스** | 7개 프로세스 | **단일 네이티브 프로세스 (1개)** |
@@ -50,24 +50,24 @@ Electron이나 Chromium 없이 순수 **Rust**(`eframe`/`egui` + `ratatui`)로 �
 
 | 운영체제 | 패키지 | 실행 방법 |
 | :--- | :--- | :--- |
-| **Windows** | `.exe` 설치형 / 포터블 `.exe` | 설치 프로그램 실행 또는 `ctdozlite.exe` 바로 실행 |
-| **macOS** | `.dmg` (`arm64`, `x86_64`, Universal) | `.dmg` 마운트 후 `ctdozlite.app`을 `/Applications`로 이동 |
+| **Windows** | `.exe` 설치형 / 포터블 `.exe` | 설치 프로그램 실행 또는 `1807zalo.exe` 바로 실행 |
+| **macOS** | `.dmg` (`arm64`, `x86_64`, Universal) | `.dmg` 마운트 후 `1807zalo.app`을 `/Applications`로 이동 |
 | **Linux** | `.deb`, `.rpm`, `.AppImage`, `.tar.gz` | 패키지 매니저 설치 또는 `chmod +x` 후 `.AppImage` 실행 |
 
 | 주요 CLI 옵션 | 설명 |
 | :--- | :--- |
-| `ctdozlite --gui` | 데스크톱 GUI 모드 실행 *(기본값)* |
-| `ctdozlite --tui --qr` | 터미널(TUI) 모드 실행 및 즉시 로그인 QR 생성 |
-| `ctdozlite --data-dir <PATH> --gui` | 세션, DB, 미디어, 캐시 저장 경로 직접 지정 |
-| `ctdozlite --logout` | 저장된 로컬 세션 삭제 후 종료 |
+| `1807zalo --gui` | 데스크톱 GUI 모드 실행 *(기본값)* |
+| `1807zalo --tui --qr` | 터미널(TUI) 모드 실행 및 즉시 로그인 QR 생성 |
+| `1807zalo --data-dir <PATH> --gui` | 세션, DB, 미디어, 캐시 저장 경로 직접 지정 |
+| `1807zalo --logout` | 저장된 로컬 세션 삭제 후 종료 |
 
 <details>
 <summary><b>🛠️ 소스 코드에서 빌드하기 (Rust 1.75+ & CMake 3.15+)</b></summary>
 
 ```bash
 git clone https://github.com/ctdoteam1110/ctdozlite.git
-cd ctdozlite
-CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --locked --bin ctdozlite
+cd 1807zalo
+CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --locked --bin 1807zalo
 ```
 </details>
 
