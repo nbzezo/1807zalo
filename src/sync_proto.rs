@@ -2527,7 +2527,7 @@ pub fn backfill_sync2_partition_quotes(
 pub struct V1NormalizedMessage {
     /// Display text in Vietnamese or original message text.
     pub text: String,
-    /// Canonical `ctdozlite` wire message type string.
+    /// Canonical `1807zalo` wire message type string.
     pub msg_type: String,
     /// Structured JSON metadata for `StoredMessage::raw_json` (empty when unused).
     pub raw_json: String,

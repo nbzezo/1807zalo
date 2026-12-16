@@ -1,4 +1,4 @@
-# Hướng dẫn cài đặt ctdozlite
+# Hướng dẫn cài đặt 1807zalo
 
 Tải bản mới nhất tại **[GitHub Releases](https://github.com/nbzezo/1807zalo/releases)**. Mỗi bản phát hành đính kèm đầy đủ gói cho Linux, Windows và macOS; tên file chứa số phiên bản (dạng `x.y.z`).
 
@@ -18,52 +18,52 @@ Binary Linux được liên kết tĩnh `libopus`, `sqlite3` và `rustls`, hỗ 
 
 ### Debian / Ubuntu / Linux Mint / Kali / Pop!_OS / Zorin (glibc 2.35+)
 
-Tải `ctdozlite_<version>_amd64.deb`:
+Tải `1807zalo_<version>_amd64.deb`:
 
 ```bash
-sudo apt install ./ctdozlite_<version>_amd64.deb
+sudo apt install ./1807zalo_<version>_amd64.deb
 ```
 
 ### Debian 11 / Ubuntu 20.04 / Linux Mint 20 (glibc 2.31+)
 
-Tải `ctdozlite_<version>_legacy_glibc2.31_amd64.deb`:
+Tải `1807zalo_<version>_legacy_glibc2.31_amd64.deb`:
 
 ```bash
-sudo apt install ./ctdozlite_<version>_legacy_glibc2.31_amd64.deb
+sudo apt install ./1807zalo_<version>_legacy_glibc2.31_amd64.deb
 ```
 
 ### Fedora / RHEL / Rocky Linux / AlmaLinux / CentOS Stream / openSUSE
 
-Tải `ctdozlite-<version>-1.x86_64.rpm`:
+Tải `1807zalo-<version>-1.x86_64.rpm`:
 
 ```bash
-sudo dnf install ./ctdozlite-<version>-1.x86_64.rpm
+sudo dnf install ./1807zalo-<version>-1.x86_64.rpm
 ```
 
 Trên hệ dùng `yum` hoặc `zypper`, thay `dnf` bằng trình quản lý gói tương ứng.
 
 ### AppImage (chạy ngay, không cần quyền root)
 
-Tải `ctdozlite-<version>-x86_64.AppImage`:
+Tải `1807zalo-<version>-x86_64.AppImage`:
 
 ```bash
-chmod +x ctdozlite-<version>-x86_64.AppImage
-./ctdozlite-<version>-x86_64.AppImage
+chmod +x 1807zalo-<version>-x86_64.AppImage
+./1807zalo-<version>-x86_64.AppImage
 ```
 
 Nếu hệ thống thiếu FUSE 2, chạy trực tiếp không cần mount:
 
 ```bash
-./ctdozlite-<version>-x86_64.AppImage --appimage-extract-and-run
+./1807zalo-<version>-x86_64.AppImage --appimage-extract-and-run
 ```
 
 ### Arch Linux / Manjaro / EndeavourOS / Gentoo / Void / NixOS / distro khác (`.tar.gz`)
 
-Tải `ctdozlite-<version>-linux-x86_64.tar.gz` (hoặc bản `-legacy-glibc2.31` cho máy cũ):
+Tải `1807zalo-<version>-linux-x86_64.tar.gz` (hoặc bản `-legacy-glibc2.31` cho máy cũ):
 
 ```bash
-tar -xzf ctdozlite-<version>-linux-x86_64.tar.gz
-cd ctdozlite-<version>-linux-x86_64
+tar -xzf 1807zalo-<version>-linux-x86_64.tar.gz
+cd 1807zalo-<version>-linux-x86_64
 ./install.sh
 ```
 
@@ -71,48 +71,48 @@ Gói `.tar.gz` kèm sẵn `install.sh` và `uninstall.sh`.
 
 ## Windows (x64)
 
-- **Bộ cài đặt:** `ctdozlite-<version>-setup-windows-x86_64.exe` — chạy và làm theo hướng dẫn.
-- **Bản chạy ngay (Portable):** `ctdozlite-<version>-portable-windows-x86_64.exe` hoặc gói nén `ctdozlite-<version>-portable-windows-x86_64.zip` — không cần cài đặt.
+- **Bộ cài đặt:** `1807zalo-<version>-setup-windows-x86_64.exe` — chạy và làm theo hướng dẫn.
+- **Bản chạy ngay (Portable):** `1807zalo-<version>-portable-windows-x86_64.exe` hoặc gói nén `1807zalo-<version>-portable-windows-x86_64.zip` — không cần cài đặt.
 
 Nếu Windows SmartScreen hoặc Microsoft Defender cảnh báo ứng dụng mã nguồn mở chưa mua chứng chỉ EV Code Signing thương mại:
-1. Đối chiếu mã băm SHA-256 của file tải về với `SHA256SUMS.txt` trên trang GitHub Releases (`Get-FileHash .\ctdozlite-<version>-setup-windows-x86_64.exe -Algorithm SHA256`).
+1. Đối chiếu mã băm SHA-256 của file tải về với `SHA256SUMS.txt` trên trang GitHub Releases (`Get-FileHash .\1807zalo-<version>-setup-windows-x86_64.exe -Algorithm SHA256`).
 2. Chọn **More info → Run anyway** (hoặc dùng bản `portable-windows-x86_64.exe` / `.zip`). Từ bản `v0.1.0`, bộ cài Inno Setup đã chuyển sang chuẩn nén `zip/9` không đóng khối đặc (`SolidCompression=no`), nhúng đầy đủ `VS_VERSIONINFO` + `RT_MANIFEST` (`asInvoker`) và giữ bảng ký hiệu PE để tránh cảnh báo nhầm (false positive) của bộ máy học Microsoft Defender (#58).
 
 ## Tự động thông báo & cập nhật qua GitHub Releases API
 
-`ctdozlite` tích hợp sẵn bộ kiểm tra và cập nhật tự động qua REST API chính thức của GitHub (`https://api.github.com/repos/ctdoteam1110/ctdozlite/releases/latest`, kèm fallback sang `latest.json`):
+`1807zalo` tích hợp sẵn bộ kiểm tra và cập nhật tự động qua REST API chính thức của GitHub (`https://api.github.com/repos/ctdoteam1110/ctdozlite/releases/latest`, kèm fallback sang `latest.json`):
 - **Khi khởi động & định kỳ mỗi 30 phút:** Ứng dụng tự động truy vấn GitHub Releases API ở luồng nền.
 - **Thông báo tức thì:** Khi phát hiện phiên bản mới (`vLatest > vCurrent`), ứng dụng tự động bắn thông báo hệ thống (OS Notification trên macOS / Windows / Linux), hiển thị huy hiệu **🚀 Cập nhật mới** trên thanh tiêu đề, thanh thông báo ở đầu khung chat và mở hộp thoại **Có bản cập nhật mới** kèm tóm tắt Changelog & nút **⬇ Cập nhật ngay**.
 - **Kênh thử nghiệm (Beta / Pre-release, từ `v0.1.7`):** Mặc định ứng dụng chỉ theo dõi bản ổn định (`releases/latest`). Bạn có thể bật tùy chọn **Nhận bản cập nhật thử nghiệm (Beta)** trong **Cài đặt → Thông tin** để nhận trước các bản pre-release.
 - **Xác minh SHA-256 và hoàn tác:** Từ v0.1.5, trình cập nhật từ chối gói có SHA-256 thiếu, sai định dạng hoặc không khớp. Nếu gặp lỗi, tải gói từ GitHub Releases và đối chiếu với `SHA256SUMS.txt` trước khi cài thủ công.
 - **Kiểm tra từ dòng lệnh (CLI):**
   ```bash
-  ctdozlite --check-update
+  1807zalo --check-update
   ```
 
 ## macOS (Apple Silicon M1/M2/M3/M4 & Intel)
 
-- **Mac Apple Silicon (Chip M1 / M2 / M3 / M4 — ARM64):** Tải `ctdozlite-<version>-macos-arm64.dmg`.
-- **Mac Intel (`x86_64`):** Tải `ctdozlite-<version>-macos-x86_64.dmg`.
-- **Bản Universal (chạy chung cho cả chip M & Intel):** Tải `ctdozlite-<version>-macos.dmg`.
+- **Mac Apple Silicon (Chip M1 / M2 / M3 / M4 — ARM64):** Tải `1807zalo-<version>-macos-arm64.dmg`.
+- **Mac Intel (`x86_64`):** Tải `1807zalo-<version>-macos-x86_64.dmg`.
+- **Bản Universal (chạy chung cho cả chip M & Intel):** Tải `1807zalo-<version>-macos.dmg`.
 
-Mở file `.dmg` vừa tải và kéo `ctdozlite.app` vào `/Applications`.
+Mở file `.dmg` vừa tải và kéo `1807zalo.app` vào `/Applications`.
 
 Nếu macOS chặn ứng dụng chưa ký Apple Developer ID trả phí, bấm chuột phải vào app và chọn **Open**, hoặc chạy:
 
 ```bash
-xattr -dr com.apple.quarantine /Applications/ctdozlite.app
+xattr -dr com.apple.quarantine /Applications/1807zalo.app
 ```
 ## Gỡ cài đặt
 
 | Nền tảng | Cách gỡ |
 |---|---|
-| Debian / Ubuntu (`.deb`) | `sudo apt remove ctdozlite` |
-| Fedora / RHEL (`.rpm`) | `sudo dnf remove ctdozlite` |
+| Debian / Ubuntu (`.deb`) | `sudo apt remove 1807zalo` |
+| Fedora / RHEL (`.rpm`) | `sudo dnf remove 1807zalo` |
 | `.tar.gz` | Chạy `./uninstall.sh` trong thư mục đã giải nén |
 | AppImage | Xoá file `.AppImage` |
 | Windows | Gỡ trong **Settings → Apps**, hoặc xoá file portable |
-| macOS | Xoá `ctdozlite.app` khỏi `/Applications` |
+| macOS | Xoá `1807zalo.app` khỏi `/Applications` |
 
 ## Tự biên dịch & đóng gói cục bộ từ mã nguồn
 

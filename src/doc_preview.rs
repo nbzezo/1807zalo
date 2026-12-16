@@ -226,7 +226,7 @@ impl TempPreviewDir {
             use std::fmt::Write as _;
             let _ = write!(&mut suffix, "{b:02x}");
         }
-        let dir = std::env::temp_dir().join(format!("ctdozlite_docprev_{suffix}"));
+        let dir = std::env::temp_dir().join(format!("1807zalo_docprev_{suffix}"));
         std::fs::create_dir_all(&dir).ok()?;
         Some(Self(dir))
     }

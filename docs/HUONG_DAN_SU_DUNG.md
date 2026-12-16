@@ -1,4 +1,4 @@
-# Hướng dẫn sử dụng ctdozlite
+# Hướng dẫn sử dụng 1807zalo
 
 Tài liệu tóm tắt các tùy chọn dòng lệnh, thao tác trên giao diện đồ họa (GUI) và bảng phím tắt của giao diện terminal (TUI).
 
@@ -8,22 +8,22 @@ Tài liệu tóm tắt các tùy chọn dòng lệnh, thao tác trên giao diệ
 
 | Tham số | Ý nghĩa | Ví dụ |
 |---|---|---|
-| `--data-dir <PATH>` | Chọn thư mục lưu phiên, cache, log và cơ sở dữ liệu; đường dẫn tương đối tính từ thư mục khởi chạy. | `ctdozlite --data-dir ./local-data --gui` |
-| `--set-data-dir <PATH>` | Windows: kiểm tra và lưu thư mục dữ liệu cho những lần chạy sau. Không chuyển dữ liệu. | `ctdozlite --set-data-dir "D:\ZaloData"` |
-| `--reset-data-dir` | Windows: bỏ đường dẫn đã lưu để thử lại thư mục mặc định. Giữ lựa chọn sao chép đã ghi nhớ. | `ctdozlite --reset-data-dir` |
-| `--profile <TÊN>` | Chạy hồ sơ dữ liệu riêng trong thư mục con `profiles/<tên>`. | `ctdozlite --profile work --gui` |
-| `--print-data-dir` | Chuẩn bị và in thư mục dữ liệu rồi thoát, không mở giao diện hay kết nối mạng. | `ctdozlite --print-data-dir` |
-| `--gui` | Chạy chế độ giao diện đồ họa (mặc định nếu không truyền tham số). | `ctdozlite --gui` |
-| `--tui` | Chạy chế độ giao diện dòng lệnh trong terminal. | `ctdozlite --tui` |
-| `--qr` | Yêu cầu tạo mã QR đăng nhập ngay khi khởi động TUI. | `ctdozlite --tui --qr` |
-| `--dev` | Bật thanh công cụ Dev Inspector để xem log mạng và payload giải mã. | `ctdozlite --gui --dev` |
-| `--api-port <PORT>` | Mở REST/MCP HTTP trên `127.0.0.1:<PORT>`. Cần đặt `CTDOZLITE_API_TOKEN` và gửi `Authorization: Bearer <token>` trong mỗi yêu cầu. | `ctdozlite --gui --api-port 8765` |
-| `--mcp` | Chạy máy chủ Model Context Protocol (JSON-RPC 2.0 trên stdio). | `ctdozlite --mcp` |
-| `--logout` | Xóa phiên đăng nhập hiện tại (`session.json`) rồi thoát. | `ctdozlite --logout` |
-| `--phone <SỐ>` | Điền sẵn số điện thoại khi thử đăng nhập bằng mật khẩu. | `ctdozlite --tui --phone 0912345678` |
-| `--pass <MK>` | Điền sẵn mật khẩu. | `ctdozlite --tui --phone 0912345678 --pass ...` |
-| `--dump` | Lưu các gói phản hồi JSON ra thư mục `dump/` để phục vụ phân tích. | `ctdozlite --dump` |
-| `--version` / `-V` | In phiên bản rồi thoát mà không khởi tạo thư mục dữ liệu. | `ctdozlite --version` |
+| `--data-dir <PATH>` | Chọn thư mục lưu phiên, cache, log và cơ sở dữ liệu; đường dẫn tương đối tính từ thư mục khởi chạy. | `1807zalo --data-dir ./local-data --gui` |
+| `--set-data-dir <PATH>` | Windows: kiểm tra và lưu thư mục dữ liệu cho những lần chạy sau. Không chuyển dữ liệu. | `1807zalo --set-data-dir "D:\ZaloData"` |
+| `--reset-data-dir` | Windows: bỏ đường dẫn đã lưu để thử lại thư mục mặc định. Giữ lựa chọn sao chép đã ghi nhớ. | `1807zalo --reset-data-dir` |
+| `--profile <TÊN>` | Chạy hồ sơ dữ liệu riêng trong thư mục con `profiles/<tên>`. | `1807zalo --profile work --gui` |
+| `--print-data-dir` | Chuẩn bị và in thư mục dữ liệu rồi thoát, không mở giao diện hay kết nối mạng. | `1807zalo --print-data-dir` |
+| `--gui` | Chạy chế độ giao diện đồ họa (mặc định nếu không truyền tham số). | `1807zalo --gui` |
+| `--tui` | Chạy chế độ giao diện dòng lệnh trong terminal. | `1807zalo --tui` |
+| `--qr` | Yêu cầu tạo mã QR đăng nhập ngay khi khởi động TUI. | `1807zalo --tui --qr` |
+| `--dev` | Bật thanh công cụ Dev Inspector để xem log mạng và payload giải mã. | `1807zalo --gui --dev` |
+| `--api-port <PORT>` | Mở REST/MCP HTTP trên `127.0.0.1:<PORT>`. Cần đặt `CTDOZLITE_API_TOKEN` và gửi `Authorization: Bearer <token>` trong mỗi yêu cầu. | `1807zalo --gui --api-port 8765` |
+| `--mcp` | Chạy máy chủ Model Context Protocol (JSON-RPC 2.0 trên stdio). | `1807zalo --mcp` |
+| `--logout` | Xóa phiên đăng nhập hiện tại (`session.json`) rồi thoát. | `1807zalo --logout` |
+| `--phone <SỐ>` | Điền sẵn số điện thoại khi thử đăng nhập bằng mật khẩu. | `1807zalo --tui --phone 0912345678` |
+| `--pass <MK>` | Điền sẵn mật khẩu. | `1807zalo --tui --phone 0912345678 --pass ...` |
+| `--dump` | Lưu các gói phản hồi JSON ra thư mục `dump/` để phục vụ phân tích. | `1807zalo --dump` |
+| `--version` / `-V` | In phiên bản rồi thoát mà không khởi tạo thư mục dữ liệu. | `1807zalo --version` |
 
 ### Công cụ MCP / REST cho tin chưa đọc, đánh dấu đã đọc và gửi tệp
 
@@ -39,7 +39,7 @@ Tài liệu tóm tắt các tùy chọn dòng lệnh, thao tác trên giao diệ
 ```powershell
 $env:CTDOZLITE_API_TOKEN = "chuoi-bi-mat-dai"
 $env:CTDOZLITE_MCP_FILE_ROOTS = "C:\Users\ban\Documents\GuiZalo;D:\BaoCao"
-.\ctdozlite.exe --gui --api-port 8765
+.\1807zalo.exe --gui --api-port 8765
 ```
 
 Khi chạy `--mcp --thread <id>`, mọi công cụ trên chỉ thao tác được với đúng hội thoại đã khóa.
@@ -50,24 +50,24 @@ Thư mục dữ liệu mặc định (phiên đăng nhập, lịch sử tin nh�
 
 | Hệ điều hành | Thư mục mặc định |
 | :--- | :--- |
-| macOS | `~/Library/Application Support/ctdozlite` |
-| Linux | `$XDG_DATA_HOME/ctdozlite`, nếu không đặt thì `~/.local/share/ctdozlite` |
+| macOS | `~/Library/Application Support/1807zalo` |
+| Linux | `$XDG_DATA_HOME/1807zalo`, nếu không đặt thì `~/.local/share/1807zalo` |
 | Windows | Thư mục làm việc hiện tại (như cũ) |
 
 Trên macOS và Linux, mở app từ menu ứng dụng hay từ terminal ở bất kỳ thư mục nào đều dùng chung một bộ dữ liệu. `--profile <tên>` dùng thư mục con `profiles/<tên>`. `--data-dir` ghi đè mọi lựa chọn trên. Thư mục mặc định trên macOS/Linux và thư mục chỉ định bằng `--data-dir` có quyền `0700` trên Unix. Nếu thư mục không ghi được, chương trình báo lỗi trước khi mở dữ liệu.
 
 **Chuyển dữ liệu cũ trên Linux:** trước đây bản Linux lưu dữ liệu vào thư mục làm việc (thường là `~` khi mở từ menu). Lần đầu chạy bản mới, nếu thư mục mặc định còn trống, chương trình tự **sao chép** dữ liệu cũ từ thư mục làm việc hoặc `~` (chọn nơi dùng gần nhất) sang thư mục mới. Chỉ các tệp dữ liệu của app được sao chép (`session*.json`, `zalo_history.db`, `accounts/`, `app_settings.json`, `stickers_cache/`, …); log và tệp khác không bị đụng tới. Bản gốc được giữ nguyên, có thể tự xóa sau khi kiểm tra. Không sao chép khi đã dùng `--data-dir`.
 
-**Thư mục dự phòng trên Windows:** nếu chưa lưu đường dẫn và không thể chuẩn bị thư mục dữ liệu mặc định, app dùng `%LOCALAPPDATA%\Programs\ctdozlite`. Thư mục mặc định là thư mục làm việc (ví dụ thư mục cài đặt trong `Program Files`) hoặc thư mục con `profiles/<tên>` khi dùng `--profile`. Đường dẫn đã lưu được ưu tiên hơn thư mục mặc định. Khi phát hiện dữ liệu cũ, app hỏi bạn muốn sao chép hay bắt đầu mới. Đóng các phiên ctdozlite đang dùng dữ liệu cũ trước khi sao chép. Tùy chọn **Không hỏi lại** ghi nhớ lựa chọn cho lần dùng thư mục dự phòng tiếp theo. App giữ nguyên dữ liệu gốc và dừng nếu không thể sao chép an toàn.
+**Thư mục dự phòng trên Windows:** nếu chưa lưu đường dẫn và không thể chuẩn bị thư mục dữ liệu mặc định, app dùng `%LOCALAPPDATA%\Programs\1807zalo`. Thư mục mặc định là thư mục làm việc (ví dụ thư mục cài đặt trong `Program Files`) hoặc thư mục con `profiles/<tên>` khi dùng `--profile`. Đường dẫn đã lưu được ưu tiên hơn thư mục mặc định. Khi phát hiện dữ liệu cũ, app hỏi bạn muốn sao chép hay bắt đầu mới. Đóng các phiên 1807zalo đang dùng dữ liệu cũ trước khi sao chép. Tùy chọn **Không hỏi lại** ghi nhớ lựa chọn cho lần dùng thư mục dự phòng tiếp theo. App giữ nguyên dữ liệu gốc và dừng nếu không thể sao chép an toàn.
 
-Đường dẫn dự phòng được lưu trong `%LOCALAPPDATA%\ctdozlite\storage.json`. Dùng `--set-data-dir` để đổi đường dẫn lâu dài, `--reset-data-dir` để xóa đường dẫn đã lưu, hoặc `--data-dir` để ghi đè cho một lần chạy. Nếu cần chọn cách xử lý dữ liệu cũ, hãy mở giao diện hoặc dùng TUI tương tác. `--print-data-dir` không mở hộp thoại.
+Đường dẫn dự phòng được lưu trong `%LOCALAPPDATA%\1807zalo\storage.json`. Dùng `--set-data-dir` để đổi đường dẫn lâu dài, `--reset-data-dir` để xóa đường dẫn đã lưu, hoặc `--data-dir` để ghi đè cho một lần chạy. Nếu cần chọn cách xử lý dữ liệu cũ, hãy mở giao diện hoặc dùng TUI tương tác. `--print-data-dir` không mở hộp thoại.
 
 `--version` không chuẩn bị thư mục dữ liệu. Có thể dùng `--data-dir` để chọn lại thư mục đã có dữ liệu.
 
 ## 2. Giao diện đồ họa (GUI)
 
 ### 2.1. Đăng nhập
-1. Chạy `./target/release/ctdozlite --gui`.
+1. Chạy `./target/release/1807zalo --gui`.
 2. Mở ứng dụng Zalo trên điện thoại, quét mã QR hiển thị trên màn hình và bấm **Đăng nhập**. Khi mã QR hết hạn (180s), ứng dụng tự động làm mờ mã để tránh quét nhầm và cho phép tạo mã mới.
 3. Sau khi xác nhận, phiên làm việc được mã hoá và lưu vào `session.json` (bảo vệ bằng `session_vault` từ `v0.1.7`: Windows DPAPI; khóa theo máy/người dùng trên macOS/Linux). Ở những lần mở tiếp theo, ứng dụng tự nạp lại phiên này mà không cần quét lại mã QR.
 
@@ -102,7 +102,7 @@ Trên macOS và Linux, mở app từ menu ứng dụng hay từ terminal ở b�
 
 Khởi chạy:
 ```bash
-./target/release/ctdozlite --tui --qr
+./target/release/1807zalo --tui --qr
 ```
 
 | Phím tắt | Chức năng |

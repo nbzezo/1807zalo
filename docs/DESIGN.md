@@ -1,5 +1,5 @@
 ---
-name: ctdozlite (ứng dụng desktop egui)
+name: 1807zalo (ứng dụng desktop egui)
 description: Ứng dụng Zalo native gọn nhẹ, tối ưu cho người dùng làm việc cả ngày; bố cục và bề mặt theo phong cách macOS, màu nhấn xanh Zalo.
 colors:
   dark-bg-app: "#26272B"
@@ -94,7 +94,7 @@ components:
     padding: "6px 2.5px"
 ---
 
-# Design System: ctdozlite (ứng dụng desktop egui)
+# Design System: 1807zalo (ứng dụng desktop egui)
 
 > Tài liệu này mô tả **app desktop** (`src/gui/`). Trang landing có file riêng: `ctdozlite_landing/DESIGN.md`.
 > Giá trị màu, bo góc, khoảng cách ở đây được đọc trực tiếp từ code (`src/gui/theme.rs`, `messages.rs`, `workspace.rs`, `main.rs`). Khi code đổi thì cập nhật file này trong cùng commit.
@@ -104,7 +104,7 @@ components:
 
 **Creative North Star: "Bàn làm việc ban đêm"** *(tên gọi do người viết đề xuất, chỉnh lại nếu bạn có tên khác)*
 
-ctdozlite là công cụ để mở cả ngày, không phải trang để ngắm. Từ v0.1.9 giao diện học theo macOS: sidebar nguồn xám nhạt có nhãn, danh sách hội thoại, vùng đọc trắng (bản tối: than chì trung tính), một màu nhấn xanh Zalo `#0068FF` cho hành động và vùng chọn. Bong bóng bo 18px, tin gửi màu nhấn đặc chữ trắng, tin nhận xám nhạt không viền. Mockup tham chiếu: canvas thiết kế "ctdozlite – Mockup UI phong cách macOS".
+1807zalo là công cụ để mở cả ngày, không phải trang để ngắm. Từ v0.1.9 giao diện học theo macOS: sidebar nguồn xám nhạt có nhãn, danh sách hội thoại, vùng đọc trắng (bản tối: than chì trung tính), một màu nhấn xanh Zalo `#0068FF` cho hành động và vùng chọn. Bong bóng bo 18px, tin gửi màu nhấn đặc chữ trắng, tin nhận xám nhạt không viền. Mockup tham chiếu: canvas thiết kế "1807zalo – Mockup UI phong cách macOS".
 
 Mật độ vừa phải, thiên về đọc nhanh: chữ nhỏ (đa số 11.5–13.5px), bo góc nhỏ (6–8px), viền 1px mảnh thay vì bóng đổ nặng. Biểu cảm nằm ở chi tiết chính xác (avatar, pill cảm xúc, thanh hover), không nằm ở trang trí.
 

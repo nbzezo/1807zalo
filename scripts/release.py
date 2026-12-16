@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare a ctdozlite release, or check that the release metadata is consistent.
+"""Prepare a 1807zalo release, or check that the release metadata is consistent.
 
 Prepare (bumps Cargo.toml + Cargo.lock and turns [Unreleased] into a dated section):
     python3 scripts/release.py patch            # 0.2.0 -> 0.2.1
@@ -33,7 +33,7 @@ SEMVER = re.compile(
     r"(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?$"
 )
 PACKAGE_VERSION = re.compile(r'(?ms)^(\[package\]\n(?:(?!^\[).)*?^version = ")([^"]+)(")')
-LOCK_VERSION = re.compile(r'(?m)^(name = "ctdozlite"\nversion = ")([^"]+)(")')
+LOCK_VERSION = re.compile(r'(?m)^(name = "zalo1807"\nversion = ")([^"]+)(")')
 
 
 def fail(message: str):
@@ -60,7 +60,7 @@ def read_versions() -> tuple[str, str]:
     if not toml_match:
         fail("không tìm thấy 'version' trong mục [package] của Cargo.toml")
     if not lock_match:
-        fail("không tìm thấy gói ctdozlite trong Cargo.lock")
+        fail("không tìm thấy gói 1807zalo trong Cargo.lock")
     return toml_match.group(2), lock_match.group(2)
 
 
@@ -143,7 +143,7 @@ def prepare(target: str, date: str, skip_tests: bool) -> None:
     print(
         f"\nXong. Bước tiếp theo:\n"
         f"  git add Cargo.toml Cargo.lock CHANGELOG.md\n"
-        f'  git commit -m "chore(release): prepare ctdozlite v{version}"\n'
+        f'  git commit -m "chore(release): prepare 1807zalo v{version}"\n'
         f"  rồi đưa commit lên main. CI sẽ build đủ gói và chờ bạn duyệt trong môi trường `release`\n"
         f"  trước khi tạo tag v{version} và phát hành {kind}."
     )
@@ -154,7 +154,7 @@ def main() -> None:
         # Windows consoles default to a legacy code page that cannot print Vietnamese.
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description="Chuẩn bị phát hành ctdozlite hoặc kiểm tra thông tin phiên bản.")
+    parser = argparse.ArgumentParser(description="Chuẩn bị phát hành 1807zalo hoặc kiểm tra thông tin phiên bản.")
     parser.add_argument("version", nargs="?", help="patch | minor | major | X.Y.Z | X.Y.Z-beta.N")
     parser.add_argument("--check", action="store_true", help="chỉ kiểm tra Cargo.toml, Cargo.lock và CHANGELOG.md khớp nhau")
     parser.add_argument("--date", default=datetime.date.today().isoformat(), help="ngày phát hành (mặc định: hôm nay)")

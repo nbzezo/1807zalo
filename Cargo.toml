@@ -1,13 +1,13 @@
 [package]
-name = "ctdozlite"
+name = "zalo1807"
 version = "0.2.0"
 edition = "2021"
 authors = ["TIPC1110 <tienichpc1110@gmail.com>", "Đỗ Thành (thanhdo1110) <https://github.com/thanhdo1110>"]
 description = "Lightweight, high-performance native Zalo PC client written in Rust (zero Node.js, zero Electron)"
-homepage = "https://ctdozlite.ctdo.net/"
+homepage = "https://github.com/nbzezo/1807zalo"
 repository = "https://github.com/nbzezo/1807zalo"
 license = "MIT OR Apache-2.0"
-default-run = "ctdozlite"
+default-run = "1807zalo"
 
 [patch.crates-io]
 egui-winit = { path = "vendor/egui-winit" }
@@ -86,6 +86,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Storage_Xps",
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_Controls",
     "Win32_UI_Shell",
@@ -101,7 +102,7 @@ name = "zalo_rust"
 path = "src/lib.rs"
 
 [[bin]]
-name = "ctdozlite"
+name = "1807zalo"
 path = "src/main.rs"
 
 [[bin]]
@@ -129,7 +130,7 @@ name = "view_feed"
 path = "src/bin/view_feed.rs"
 
 [package.metadata.deb]
-name = "ctdozlite"
+name = "1807zalo"
 maintainer = "TIPC1110 <tienichpc1110@gmail.com>"
 copyright = "2026, TIPC1110 <tienichpc1110@gmail.com>"
 license-file = ["LICENSE-MIT", "0"]
@@ -138,11 +139,10 @@ recommends = "ffmpeg, zenity, xclip, wl-clipboard, fonts-noto-core"
 section = "net"
 priority = "optional"
 assets = [
-    ["target/release/ctdozlite", "usr/bin/", "755"],
-    ["packaging/linux/ctdozlite", "usr/bin/", "755"],
-    ["packaging/linux/ctdozlite.desktop", "usr/share/applications/", "644"],
-    ["src/assets/app_icon.png", "usr/share/icons/hicolor/256x256/apps/ctdozlite.png", "644"],
-    ["README.md", "usr/share/doc/ctdozlite/README.md", "644"],
+    ["target/release/1807zalo", "usr/bin/", "755"],
+    ["packaging/linux/1807zalo.desktop", "usr/share/applications/", "644"],
+    ["src/assets/app_icon.png", "usr/share/icons/hicolor/256x256/apps/1807zalo.png", "644"],
+    ["README.md", "usr/share/doc/1807zalo/README.md", "644"],
 ]
 
 [features]

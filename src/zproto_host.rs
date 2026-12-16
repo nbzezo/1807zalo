@@ -70,7 +70,7 @@ pub fn find_wasm_path() -> Option<PathBuf> {
     // Chính app bundle của mình: Contents/Resources/*.wasm (copy lúc cài đặt,
     // không commit vào repo theo chính sách HistoryCodec).
     if let Ok(exe) = std::env::current_exe() {
-        // .../ctdozlite.app/Contents/MacOS/ctdozlite → .../Contents/Resources
+        // .../1807zalo.app/Contents/MacOS/1807zalo → .../Contents/Resources
         if let Some(macos) = exe.parent() {
             if let Some(contents) = macos.parent() {
                 roots.push(contents.join("Resources"));
@@ -99,6 +99,8 @@ pub fn find_wasm_path() -> Option<PathBuf> {
     // no Zalo PC to borrow the module from, and the data folder is no longer the repo
     // checkout, so the relative `scripts/assets` below no longer finds the dev copy.
     roots.push(PathBuf::from(WASM_DATA_SUBDIR));
+    #[cfg(target_os = "linux")]
+    roots.push(PathBuf::from("/usr/share/1807zalo"));
     #[cfg(target_os = "linux")]
     roots.push(PathBuf::from("/usr/share/ctdozlite"));
     roots.push(PathBuf::from("scripts/assets"));

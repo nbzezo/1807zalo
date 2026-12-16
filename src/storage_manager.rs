@@ -135,7 +135,7 @@ pub fn ensure_writable_download_dir(configured: &str) -> Result<PathBuf, String>
     let pid = std::process::id();
     for _ in 0..16 {
         let seq = DOWNLOAD_PROBE_SEQ.fetch_add(1, Ordering::Relaxed);
-        let probe_path = dir.join(format!(".ctdozlite_dl_probe_{pid}_{seq}"));
+        let probe_path = dir.join(format!(".1807zalo_dl_probe_{pid}_{seq}"));
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)

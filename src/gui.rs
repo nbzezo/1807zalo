@@ -21,6 +21,8 @@ use crate::logger::{self, FindingLevel, LogEntry, ScanFinding};
 use crate::qr::QrLogin;
 use crate::session::Session;
 
+pub mod appearance;
+pub mod responsive;
 mod app_lock_ui;
 pub(crate) mod attachments;
 mod color_emoji;
@@ -38,6 +40,7 @@ pub(crate) mod worker;
 pub(crate) mod workspace;
 
 pub use workspace::{left_nav_width, sanitize_sidebar_preview_text};
+pub use appearance::{ConversationDensity, DEFAULT_FONT_CHOICE};
 pub use messages::bubble_cluster_rounding;
 pub use theme::palette_text_contrasts;
 pub use messages::{
@@ -461,7 +464,7 @@ mod win32_frameless {
         }
 
         // Prefer exact main window title lookup before falling back to active/size heuristics.
-        let by_title = find_thread_window_by_title("ctdozlite");
+        let by_title = find_thread_window_by_title("1807zalo");
         if by_title != 0 {
             return by_title;
         }
@@ -1917,6 +1920,11 @@ pub(crate) struct AppSettings {
     pub(crate) theme_mode: String, // "light" | "dark" | "system"
     pub(crate) use_avatar_as_wallpaper: bool,
     pub(crate) font_family: String,
+    /// One-time move of the old bundled-font default to the system font (see `appearance`).
+    #[serde(default)]
+    pub(crate) font_default_migrated: bool,
+    #[serde(default)]
+    pub(crate) conversation_density: ConversationDensity,
     pub(crate) font_scale: f32,
     #[serde(default = "default_scroll_speed")]
     pub(crate) scroll_speed: f32,
@@ -2036,7 +2044,9 @@ impl Default for AppSettings {
             friend_src_card: true,
             theme_mode: "dark".into(),
             use_avatar_as_wallpaper: false,
-            font_family: "default".into(),
+            font_family: DEFAULT_FONT_CHOICE.into(),
+            font_default_migrated: true,
+            conversation_density: ConversationDensity::Standard,
             font_scale: 1.0,
             scroll_speed: default_scroll_speed(),
             animations_enabled: true,
@@ -2141,6 +2151,12 @@ impl AppSettings {
         settings.pinned_threads =
             crate::chat::sanitize_pinned_thread_ids(&settings.pinned_threads);
         settings.normalize_muted_threads_at(crate::login::unix_now() as i64);
+        let (font_family, migrated) = appearance::migrate_font_choice(
+            &settings.font_family,
+            settings.font_default_migrated,
+        );
+        settings.font_family = font_family;
+        settings.font_default_migrated = migrated;
         crate::storage_manager::set_storage_root(&settings.storage_root);
         settings
     }
@@ -2798,6 +2814,7 @@ pub struct ZaloGuiApp {
     pending_texture_uploads: VecDeque<(String, PendingTextureUpload)>,
     emoji_textures: HashMap<String, TextureHandle>,
     app_logo_texture: Option<TextureHandle>,
+    app_logo_small_texture: Option<TextureHandle>,
     sticker_store_packs: Vec<crate::chat::StickerPackInfo>,
     sticker_store_loading: bool,
     sticker_store_attempted: bool,
@@ -2931,6 +2948,10 @@ pub struct ZaloGuiApp {
     selected_log: Option<LogEntry>,
     scanner_findings: Vec<ScanFinding>,
     feed_modal_open: bool,
+    /// Narrow windows: the Nhật ký friend list is open full-width instead of the timeline.
+    feed_sidebar_open: bool,
+    /// Narrow windows: the Danh bạ menu is open full-width instead of the list.
+    contacts_sidebar_open: bool,
     feed_modal_tab: FeedModalTab,
     feed_target_uid: String,
     feed_loading_profile: bool,
@@ -3309,6 +3330,7 @@ impl ZaloGuiApp {
             pending_texture_uploads: VecDeque::new(),
             emoji_textures: load_default_emoji_textures(&cc.egui_ctx),
             app_logo_texture: load_app_logo_texture(&cc.egui_ctx),
+            app_logo_small_texture: theme::load_app_logo_small_texture(&cc.egui_ctx),
             sticker_store_packs: Vec::new(),
             sticker_store_loading: false,
             sticker_store_attempted: false,
@@ -3419,6 +3441,8 @@ impl ZaloGuiApp {
             selected_log: None,
             scanner_findings: Vec::new(),
             feed_modal_open: false,
+            feed_sidebar_open: false,
+            contacts_sidebar_open: false,
             feed_modal_tab: FeedModalTab::Profile,
             feed_target_uid: String::new(),
             feed_loading_profile: false,
@@ -4046,13 +4070,13 @@ fn push_thread_chat_notification(
             let simple_body = format_simple_tray_notification(unread_count);
             *incoming_popup = Some(IncomingPopupState::new(
                 thread.id.clone(),
-                "ctdozlite".to_string(),
+                "1807zalo".to_string(),
                 simple_body.clone(),
                 None,
                 thread.is_group,
                 unread_count,
             ));
-            chat_banners.push(("ctdozlite".to_string(), simple_body));
+            chat_banners.push(("1807zalo".to_string(), simple_body));
         }
         TrayBubbleMode::Full => {
             let (sender_label, preview_short) = format_incoming_notification_text(
@@ -5194,9 +5218,9 @@ impl ZaloGuiApp {
         }
         let total_unread: usize = self.unread_counts.values().sum();
         let title = if total_unread > 0 {
-            format!("({total_unread}) ctdozlite")
+            format!("({total_unread}) 1807zalo")
         } else {
-            "ctdozlite".to_string()
+            "1807zalo".to_string()
         };
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
     }
@@ -6125,9 +6149,9 @@ impl ZaloGuiApp {
                         if notify || (parked && unread_changed) {
                             let total_unread: usize = self.unread_counts.values().sum();
                             let title = if total_unread > 0 {
-                                format!("({total_unread}) ctdozlite")
+                                format!("({total_unread}) 1807zalo")
                             } else {
-                                "ctdozlite".to_string()
+                                "1807zalo".to_string()
                             };
                             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                         }
@@ -6789,7 +6813,7 @@ impl ZaloGuiApp {
                                 if let Some((tid, _, _, is_grp, _)) = masked_reactions.last() {
                                     self.incoming_popup = Some(IncomingPopupState::new(
                                         tid.clone(),
-                                        "ctdozlite".to_string(),
+                                        "1807zalo".to_string(),
                                         simple_body.clone(),
                                         None,
                                         *is_grp,
@@ -6798,7 +6822,7 @@ impl ZaloGuiApp {
                                     ctx.request_repaint();
                                 }
                                 #[cfg(not(target_os = "windows"))]
-                                crate::os_notify::notify("ctdozlite", &simple_body);
+                                crate::os_notify::notify("1807zalo", &simple_body);
                             }
                             TrayBubbleMode::Full => {
                                 #[cfg(target_os = "windows")]
@@ -9277,7 +9301,7 @@ impl ZaloGuiApp {
                     }
                     let (logo_rect, _) =
                         ui.allocate_exact_size(Vec2::new(20.0, 20.0), Sense::hover());
-                    if let Some(tex) = &self.app_logo_texture {
+                    if let Some(tex) = self.app_logo_small_texture.as_ref().or(self.app_logo_texture.as_ref()) {
                         ui.painter().image(
                             tex.id(),
                             logo_rect,
@@ -9291,7 +9315,7 @@ impl ZaloGuiApp {
 
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new("ctdozlite")
+                        RichText::new("1807zalo")
                             .color(pal.text_primary)
                             .size(13.5)
                             .strong(),
@@ -9993,7 +10017,7 @@ impl ZaloGuiApp {
                                                 RichText::new(if adding_account {
                                                     "Thêm tài khoản Zalo"
                                                 } else {
-                                                    "ctdozlite"
+                                                    "1807zalo"
                                                 })
                                                 .font(FontId::new(
                                                     17.0,
@@ -10083,7 +10107,7 @@ impl ZaloGuiApp {
                 }
                 ui.vertical(|ui| {
                     ui.label(
-                        RichText::new("ctdozlite")
+                        RichText::new("1807zalo")
                             .font(FontId::new(16.5, crate::gui::theme::font_family_semibold()))
                             .color(pal.text_primary),
                     );
@@ -10895,7 +10919,7 @@ impl ZaloGuiApp {
                     {
                         self.incoming_popup = Some(IncomingPopupState::new(
                             String::new(),
-                            "ctdozlite".to_string(),
+                            "1807zalo".to_string(),
                             simple_body,
                             None,
                             false,
@@ -10903,7 +10927,7 @@ impl ZaloGuiApp {
                         ));
                     }
                     #[cfg(not(target_os = "windows"))]
-                    crate::os_notify::notify("ctdozlite", &simple_body);
+                    crate::os_notify::notify("1807zalo", &simple_body);
                 }
                 TrayBubbleMode::Full => {
                     #[cfg(target_os = "windows")]
@@ -11665,11 +11689,11 @@ mod tray_bubble_tests {
             &mut banners,
         );
         let p = popup.expect("simple mode should populate popup");
-        assert_eq!(p.sender_name, "ctdozlite");
+        assert_eq!(p.sender_name, "1807zalo");
         assert_eq!(p.preview_text, "Có 3 tin nhắn mới");
         assert_eq!(
             banners,
-            vec![("ctdozlite".to_string(), "Có 3 tin nhắn mới".to_string())]
+            vec![("1807zalo".to_string(), "Có 3 tin nhắn mới".to_string())]
         );
 
         // Full mode preserves sender and preview text.

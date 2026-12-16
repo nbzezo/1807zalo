@@ -13,8 +13,8 @@ spec = importlib.util.spec_from_file_location("release", ROOT / "scripts/release
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 
-CARGO_TOML = '[package]\nname = "ctdozlite"\nversion = "0.2.0"\n\n[dependencies]\nserde = { version = "1" }\n'
-CARGO_LOCK = 'version = 4\n\n[[package]]\nname = "ctdozlite"\nversion = "0.2.0"\n\n[[package]]\nname = "serde"\nversion = "1.0.0"\n'
+CARGO_TOML = '[package]\nname = "zalo1807"\nversion = "0.2.0"\n\n[dependencies]\nserde = { version = "1" }\n'
+CARGO_LOCK = 'version = 4\n\n[[package]]\nname = "zalo1807"\nversion = "0.2.0"\n\n[[package]]\nname = "serde"\nversion = "1.0.0"\n'
 CHANGELOG = "# Changelog\n\n## [Unreleased]\n\n{unreleased}## [0.2.0] - 2026-12-15\n\n- Bản đầu tiên.\n"
 
 
@@ -55,7 +55,7 @@ class ReleaseScriptTests(unittest.TestCase):
         self.assertIn('version = "0.3.0-beta.1"', (repo / "Cargo.toml").read_text(encoding="utf-8"))
         self.assertIn('serde = { version = "1" }', (repo / "Cargo.toml").read_text(encoding="utf-8"))
         lock = (repo / "Cargo.lock").read_text(encoding="utf-8")
-        self.assertIn('name = "ctdozlite"\nversion = "0.3.0-beta.1"', lock)
+        self.assertIn('name = "zalo1807"\nversion = "0.3.0-beta.1"', lock)
         self.assertIn('name = "serde"\nversion = "1.0.0"', lock)
         changelog = (repo / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertIn("## [Unreleased]\n\n## [0.3.0-beta.1] - 2026-12-20\n\n### Sửa lỗi", changelog)

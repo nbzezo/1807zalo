@@ -4894,6 +4894,7 @@ pub fn import_history_from_path(src: &std::path::Path, dst_db_path: &str) -> Res
         for candidate in [
             "zalo_history.db",
             "ctdozlite_history.db",
+            "1807zalo_history.db",
             "threads_cache.json",
             "export.json",
         ] {
@@ -5028,7 +5029,7 @@ pub fn import_history_from_path(src: &std::path::Path, dst_db_path: &str) -> Res
             if let Some(decrypted_bytes) = try_decrypt_zalo_pc_database(&bytes) {
                 let tmp_dir = std::env::temp_dir();
                 let tmp_name = format!(
-                    "ctdozlite_import_{}_{}.db",
+                    "1807zalo_import_{}_{}.db",
                     std::process::id(),
                     report.sources_read.len()
                 );

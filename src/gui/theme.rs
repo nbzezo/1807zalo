@@ -407,7 +407,7 @@ impl ThemePalette {
             })
         };
         let doc = serde_json::json!({
-            "_comment": "ctdozlite custom theme file (#7). Edit hex colors (#RRGGBB) under dark/light and reload in Settings.",
+            "_comment": "1807zalo custom theme file (#7). Edit hex colors (#RRGGBB) under dark/light and reload in Settings.",
             "dark": to_map(&d),
             "light": to_map(&l),
         });
@@ -1324,6 +1324,8 @@ pub fn emoji_to_tex_key(emoji: &str) -> &'static str {
 }
 
 pub(super) const APP_ICON_PNG: &[u8] = include_bytes!("../assets/app_icon.png");
+/// Wordmark-free glyph of the icon for sizes where "1807" would be unreadable (title bar, tray).
+pub(super) const APP_ICON_SMALL_PNG: &[u8] = include_bytes!("../assets/app_icon_small.png");
 
 /// Decode the embedded 256x256 RGBA application icon for the OS window/taskbar (`ViewportBuilder::with_icon`).
 pub fn load_app_icon() -> Option<egui::IconData> {
@@ -1488,11 +1490,20 @@ pub fn load_app_icon_with_badge(unread_count: usize) -> Option<egui::IconData> {
 }
 
 pub(super) fn load_app_logo_texture(ctx: &egui::Context) -> Option<TextureHandle> {
-    let img = image::load_from_memory(APP_ICON_PNG).ok()?.into_rgba8();
+    load_logo_texture(ctx, APP_ICON_PNG, "zalo_app_logo")
+}
+
+/// Small wordmark-free logo for the 20 px title bar mark.
+pub(super) fn load_app_logo_small_texture(ctx: &egui::Context) -> Option<TextureHandle> {
+    load_logo_texture(ctx, APP_ICON_SMALL_PNG, "zalo_app_logo_small")
+}
+
+fn load_logo_texture(ctx: &egui::Context, png: &[u8], name: &str) -> Option<TextureHandle> {
+    let img = image::load_from_memory(png).ok()?.into_rgba8();
     let (w, h) = img.dimensions();
     let color_img =
         egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
-    Some(ctx.load_texture("zalo_app_logo", color_img, TextureOptions::LINEAR))
+    Some(ctx.load_texture(name, color_img, TextureOptions::LINEAR))
 }
 
 pub(super) fn load_default_emoji_textures(ctx: &egui::Context) -> HashMap<String, TextureHandle> {
@@ -1625,6 +1636,23 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
     let mut selected_font_loaded = false;
     let choice_norm = font_choice.trim().to_lowercase();
     match choice_norm.as_str() {
+        "system" => {
+            if let Some(files) = crate::system_font::system_ui_font() {
+                if let Ok(bytes) = std::fs::read(&files.regular) {
+                    let mut data = egui::FontData::from_owned(bytes);
+                    data.index = files.regular_index;
+                    fonts.font_data.insert("selected_font".to_owned(), data);
+                    selected_font_loaded = true;
+                    if let Some(bold) = files.semibold.as_ref().and_then(|p| std::fs::read(p).ok()) {
+                        let mut data = egui::FontData::from_owned(bold);
+                        data.index = files.semibold_index;
+                        fonts
+                            .font_data
+                            .insert("selected_font_semibold".to_owned(), data);
+                    }
+                }
+            }
+        }
         "segoe_ui" | "segoe" => {
             let candidates = [
                 "C:\\Windows\\Fonts\\segoeui.ttf",

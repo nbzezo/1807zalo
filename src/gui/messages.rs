@@ -6323,19 +6323,20 @@ pub(super) fn render_chat_bubble(
     .max(quote_w)
     .min(max_text_width);
 
+    let (text_pad_h, text_pad_v) = crate::gui::ConversationDensity::current(ui.ctx()).bubble_padding();
     let h_margin = if is_frameless_photo {
         0.0_f32
     } else if has_sticker {
         2.0_f32
     } else {
-        12.0_f32
+        text_pad_h
     };
     let v_margin = if is_frameless_photo {
         0.0_f32
     } else if has_sticker {
         2.0_f32
     } else {
-        10.0_f32
+        text_pad_v
     };
     let content_width = content_width.min((ui.available_width() - h_margin * 2.0 - 16.0).max(120.0));
     let total_bubble_w = content_width + h_margin * 2.0 + 2.0;

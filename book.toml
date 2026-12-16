@@ -1,6 +1,6 @@
 [book]
-title = "ctdozlite"
-description = "Tài liệu người dùng ctdozlite — Zalo desktop client viết bằng Rust"
+title = "1807zalo"
+description = "Tài liệu người dùng 1807zalo — Zalo desktop client viết bằng Rust"
 authors = ["CTDOTEAM"]
 language = "vi"
 src = "docs"

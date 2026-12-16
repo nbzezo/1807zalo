@@ -6,6 +6,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
+/// Folder name of the per-user data directory (macOS / Linux) and the Windows config folder.
+pub const APP_DIR_NAME: &str = "1807zalo";
+/// Folder name used before the app was renamed to 1807zalo; migrated on first launch.
+pub const LEGACY_APP_DIR_NAME: &str = "ctdozlite";
+
 #[cfg(windows)]
 mod windows;
 
@@ -34,9 +39,9 @@ pub fn api_port(args: &[String]) -> Option<u16> {
 /// Where the default (non `--data-dir`) storage lives on each platform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform<'a> {
-    /// `~/Library/Application Support/ctdozlite`.
+    /// `~/Library/Application Support/1807zalo`.
     MacOs,
-    /// `$XDG_DATA_HOME/ctdozlite`, else `~/.local/share/ctdozlite`.
+    /// `$XDG_DATA_HOME/1807zalo`, else `~/.local/share/1807zalo`.
     Linux { xdg_data_home: Option<&'a Path> },
     /// The working directory (legacy behaviour, kept for Windows).
     Other,
@@ -126,7 +131,7 @@ pub fn resolve(
     };
     let (base, is_private) = match platform {
         Platform::MacOs => (
-            absolute_home()?.join("Library/Application Support/ctdozlite"),
+            absolute_home()?.join("Library/Application Support").join(APP_DIR_NAME),
             true,
         ),
         Platform::Linux { xdg_data_home } => {
@@ -137,7 +142,7 @@ pub fn resolve(
                 Some(dir) => dir.to_path_buf(),
                 None => absolute_home()?.join(".local/share"),
             };
-            (data_home.join("ctdozlite"), true)
+            (data_home.join(APP_DIR_NAME), true)
         }
         Platform::Other => (cwd.to_path_buf(), false),
     };
@@ -197,6 +202,24 @@ pub fn initialize(args: &[String]) -> Result<PathBuf> {
         Platform::Other
     };
     let (path, private) = resolve(args, &cwd, &executable, home.as_deref(), platform)?;
+    if !matches!(platform, Platform::Other) && !has_explicit_data_dir(args) {
+        if let Ok((base, _)) = resolve(&[], &cwd, &executable, home.as_deref(), platform) {
+            let legacy = base.with_file_name(LEGACY_APP_DIR_NAME);
+            match migrate_renamed_app_dir(&base, &legacy) {
+                Ok(true) => eprintln!(
+                    "📦 Đã chuyển dữ liệu từ {} sang {}",
+                    legacy.display(),
+                    base.display()
+                ),
+                Ok(false) => {}
+                Err(e) => eprintln!(
+                    "⚠️ Không chuyển được dữ liệu từ {} sang {}: {e:#}",
+                    legacy.display(),
+                    base.display()
+                ),
+            }
+        }
+    }
     #[cfg(windows)]
     let path = windows::select(args, &cwd, path, private)?;
     if matches!(platform, Platform::Linux { .. }) && !has_explicit_data_dir(args) {
@@ -325,7 +348,7 @@ pub fn migrate_legacy_data(target: &Path, candidates: &[PathBuf]) -> Result<Opti
     std::fs::create_dir_all(parent)
         .with_context(|| format!("Không tạo được {}", parent.display()))?;
     let staging = parent.join(format!(
-        ".ctdozlite-migrating-{}-{}",
+        ".1807zalo-migrating-{}-{}",
         std::process::id(),
         NEXT_FILE.fetch_add(1, Ordering::Relaxed)
     ));
@@ -352,6 +375,37 @@ pub fn migrate_legacy_data(target: &Path, candidates: &[PathBuf]) -> Result<Opti
         return Err(e).with_context(|| format!("Chuyển dữ liệu từ {} thất bại", source.display()));
     }
     Ok(Some(source.clone()))
+}
+
+/// Move the pre-rename data folder (`.../ctdozlite`) to its new name (`.../1807zalo`).
+///
+/// Runs only when `target` is missing or empty and `legacy` holds app data. A plain rename
+/// keeps every file (accounts, profiles, caches) and its permissions; if the rename is refused
+/// the data is copied with [`migrate_legacy_data`], leaving `legacy` untouched.
+///
+/// Returns `true` when data was moved or copied.
+///
+/// # Errors
+/// Returns an error when neither the rename nor the copy succeeds; `target` is left as it was.
+pub fn migrate_renamed_app_dir(target: &Path, legacy: &Path) -> Result<bool> {
+    if target == legacy || !legacy.is_dir() || !has_app_data(legacy) {
+        return Ok(false);
+    }
+    let target_is_empty = match std::fs::read_dir(target) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => return Err(e).context("Không đọc được thư mục dữ liệu mới"),
+    };
+    if !target_is_empty {
+        return Ok(false);
+    }
+    if target.exists() {
+        std::fs::remove_dir(target).context("Không dọn được thư mục dữ liệu mới đang trống")?;
+    }
+    if std::fs::rename(legacy, target).is_ok() {
+        return Ok(true);
+    }
+    migrate_legacy_data(target, &[legacy.to_path_buf()]).map(|from| from.is_some())
 }
 
 /// Recursive copy that keeps file permissions and skips symlinks (never followed out of the

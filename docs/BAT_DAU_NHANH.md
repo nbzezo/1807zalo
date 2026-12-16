@@ -1,12 +1,12 @@
 # Bắt đầu nhanh (Dành cho người dùng phổ thông)
 
-Chào mừng bạn đến với **ctdozlite** (`v0.1.7`) — ứng dụng nhắn tin Zalo trên máy tính được thiết kế gọn nhẹ tối đa, không cần gõ dòng lệnh hay am hiểu kỹ thuật vẫn cài đặt và sử dụng hằng ngày dễ dàng.
+Chào mừng bạn đến với **1807zalo** (`v0.1.7`) — ứng dụng nhắn tin Zalo trên máy tính được thiết kế gọn nhẹ tối đa, không cần gõ dòng lệnh hay am hiểu kỹ thuật vẫn cài đặt và sử dụng hằng ngày dễ dàng.
 
-> **Lưu ý minh bạch:** `ctdozlite` là dự án mã nguồn mở miễn phí, phát triển độc lập bởi cộng đồng để chạy nhẹ trên Windows, macOS và Linux; **không thuộc VNG Corporation hay Zalo**.
+> **Lưu ý minh bạch:** `1807zalo` là dự án mã nguồn mở miễn phí, phát triển độc lập bởi cộng đồng để chạy nhẹ trên Windows, macOS và Linux; **không thuộc VNG Corporation hay Zalo**.
 
 ---
 
-## 1. ctdozlite có gì khác so với Zalo PC thông thường?
+## 1. 1807zalo có gì khác so với Zalo PC thông thường?
 
 - **Siêu nhẹ (~97 MB RAM):** Tiết kiệm hơn **94% bộ nhớ** so với bản Zalo PC chạy nền trình duyệt (~1.900 MB), mở lên gần như tức thì (`< 0,15 giây`), phù hợp cả máy văn phòng cấu hình thấp hoặc laptop hay mở nhiều tab.
 - **Giữ nguyên tin nhắn trên máy bạn:** Lịch sử trò chuyện và tệp đã tải nằm ngay trên ổ cứng máy tính, tách biệt từng tài khoản.
@@ -16,19 +16,19 @@ Chào mừng bạn đến với **ctdozlite** (`v0.1.7`) — ứng dụng nhắn
 
 ## 2. Bước 1 — Tải về và mở ứng dụng
 
-Bạn tải bộ cài tại **[Trang tải về ctdozlite](https://ctdoteam1110.github.io/ctdozlite/#download)** hoặc trang **[GitHub Releases mới nhất](https://github.com/nbzezo/1807zalo/releases/latest)**:
+Bạn tải bộ cài tại **[Trang tải về 1807zalo](https://ctdoteam1110.github.io/1807zalo/#download)** hoặc trang **[GitHub Releases mới nhất](https://github.com/nbzezo/1807zalo/releases/latest)**:
 
 ### Windows (Windows 10 / 11)
-- **Muốn cài vào máy như app bình thường:** Tải file `ctdozlite-<phiên-bản>-setup-windows-x86_64.exe`, nhấn đúp chuột để cài và mở từ màn hình Desktop / Start Menu.
-- **Muốn tải về bấm chạy ngay không cần cài:** Tải file `ctdozlite-<phiên-bản>-portable-windows-x86_64.exe`, bỏ vào một thư mục riêng rồi nhấn đúp để mở.
+- **Muốn cài vào máy như app bình thường:** Tải file `1807zalo-<phiên-bản>-setup-windows-x86_64.exe`, nhấn đúp chuột để cài và mở từ màn hình Desktop / Start Menu.
+- **Muốn tải về bấm chạy ngay không cần cài:** Tải file `1807zalo-<phiên-bản>-portable-windows-x86_64.exe`, bỏ vào một thư mục riêng rồi nhấn đúp để mở.
 - **Nếu Windows hiện bảng xanh *"Windows protected your PC"*:** Vì đây là phần mềm cộng đồng miễn phí chưa mua chữ ký số thương mại, bạn bấm dòng chữ nhỏ **More info** (Thông tin thêm) → rồi bấm **Run anyway** (Vẫn chạy).
 
 ### macOS (MacBook chip Apple Silicon M1–M4 hoặc Intel)
 1. Tải đúng file `.dmg`:
    - Máy dùng **chip M1 / M2 / M3 / M4**: chọn bản `macos-arm64.dmg`.
    - Máy **Mac Intel đời cũ**: chọn bản `macos-x86_64.dmg` (hoặc dùng bản `macos.dmg` Universal cho cả hai).
-2. Mở file `.dmg`, kéo biểu tượng **ctdozlite** vào thư mục **Applications**.
-3. Lần đầu mở nếu macOS hỏi xác nhận app tải từ Internet, hãy **bấm chuột phải (hoặc giữ Control + click)** vào icon `ctdozlite` trong *Applications* → chọn **Open** → bấm **Open** một lần nữa là xong (những lần sau mở bình thường).
+2. Mở file `.dmg`, kéo biểu tượng **1807zalo** vào thư mục **Applications**.
+3. Lần đầu mở nếu macOS hỏi xác nhận app tải từ Internet, hãy **bấm chuột phải (hoặc giữ Control + click)** vào icon `1807zalo` trong *Applications* → chọn **Open** → bấm **Open** một lần nữa là xong (những lần sau mở bình thường).
 
 ### Linux (Ubuntu, Debian, Fedora…)
 - Cách nhanh nhất không cần cài: tải file `.AppImage`, nhấn chuột phải → **Properties** → bật **Allow executing file as program**, rồi nhấn đúp để mở.
@@ -38,7 +38,7 @@ Bạn tải bộ cài tại **[Trang tải về ctdozlite](https://ctdoteam1110.
 
 ## 3. Bước 2 — Đăng nhập bằng mã QR
 
-1. Mở ứng dụng **ctdozlite** — màn hình chính sẽ hiện **mã QR đăng nhập** (giống hệt lúc mở Zalo Web).
+1. Mở ứng dụng **1807zalo** — màn hình chính sẽ hiện **mã QR đăng nhập** (giống hệt lúc mở Zalo Web).
 2. Mở **Zalo trên điện thoại** → bấm biểu tượng **Quét mã QR** ở góc trên bên phải → đưa camera vào màn hình máy tính → bấm **Đăng nhập**.
 3. **Nếu để lâu quên quét (quá 3 phút):** Mã QR sẽ **tự động làm mờ** để tránh bạn quét nhầm mã đã hết hạn. Chỉ cần bấm nút **Tạo / Làm mới mã QR** để lấy mã mới.
 4. Các lần mở ứng dụng tiếp theo, máy tự nhớ phiên đăng nhập sẵn có, không cần quét lại mã QR nữa.
@@ -80,14 +80,14 @@ Khi mới đăng nhập lần đầu, để kéo lịch sử tin nhắn cũ từ
 
 ## 7. Cập nhật phiên bản mới
 
-- Mặc định **ctdozlite** tự động kiểm tra khi có bản ổn định mới và hiện thông báo **Có bản cập nhật mới** để bạn bấm **Cập nhật ngay** chỉ với 1 click.
+- Mặc định **1807zalo** tự động kiểm tra khi có bản ổn định mới và hiện thông báo **Có bản cập nhật mới** để bạn bấm **Cập nhật ngay** chỉ với 1 click.
 - Trong **Cài đặt → Thông tin**, mục nhận bản thử nghiệm (**Beta**) mặc định nên để **tắt** nếu bạn ưu tiên sự ổn định hằng ngày.
 
 ---
 
 ## 8. Hỏi đáp nhanh
 
-- **Dùng ctdozlite có làm mất tin nhắn trên điện thoại không?**
+- **Dùng 1807zalo có làm mất tin nhắn trên điện thoại không?**
   Không. Tin nhắn trên điện thoại vẫn giữ nguyên như khi bạn dùng Zalo Web hoặc Zalo PC.
 - **Những gì hiện chưa hỗ trợ?**
   Hiện chưa ghi âm gửi **tin nhắn thoại** trực tiếp và chưa hỗ trợ sửa tin nhắn đã gửi. Để gọi video có hình ảnh cần máy có sẵn `ffmpeg` (chi tiết trạng thái từng tính năng xem tại [Tính năng & giới hạn](TINH_NANG.md)).

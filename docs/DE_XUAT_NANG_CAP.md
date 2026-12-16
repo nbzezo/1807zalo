@@ -1,4 +1,4 @@
-# Rà soát & Đề xuất nâng cấp — `ctdozlite` v0.1.9-beta
+# Rà soát & Đề xuất nâng cấp — `1807zalo` v0.1.9-beta
 
 > **Định hướng hiện tại: tập trung phát triển cho Windows.** Các mục chỉ dành cho macOS/Linux (icon menu bar macOS…) tạm hoãn.
 >
