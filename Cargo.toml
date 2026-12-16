@@ -11,6 +11,7 @@ default-run = "1807zalo"
 
 [patch.crates-io]
 egui-winit = { path = "vendor/egui-winit" }
+egui_glow = { path = "vendor/egui_glow" }
 
 [dependencies]
 aes = "0.8"
@@ -58,6 +59,7 @@ rhai = "1"
 tar = "0.4"
 zeroize = "1"
 jxl-oxide = { version = "0.12.6", default-features = false }
+ttf-parser = "0.25"
 hayro = "0.10.0"
 resvg = { version = "0.51.0", default-features = false, features = ["svgz", "raster-images"] }
 ctdozlite-native-video-codec = { path = "crates/native-video-codec" }

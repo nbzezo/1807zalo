@@ -2,7 +2,7 @@
 //! corners, navigation breakpoints and window-control placement. Pure functions only.
 
 use zalo_rust::gui::{
-    bubble_cluster_rounding, left_nav_width, palette_text_contrasts, window_controls_on_left_for,
+    animated_left_nav_width, bubble_cluster_rounding, left_nav_width, palette_text_contrasts, window_controls_on_left_for,
 };
 
 #[test]
@@ -38,6 +38,23 @@ fn labeled_source_list_only_on_wide_windows() {
     assert_eq!(left_nav_width(false, true), 52.0);
     // At the 880px breakpoint the wide nav still leaves room for list + chat.
     assert!(880.0 - left_nav_width(true, false) - 200.0 >= 320.0);
+}
+
+#[test]
+fn collapsible_nav_slides_between_rail_and_source_list() {
+    assert_eq!(animated_left_nav_width(0.0, false), 62.0);
+    assert_eq!(animated_left_nav_width(1.0, false), 212.0);
+    assert_eq!(animated_left_nav_width(0.5, false), 137.0);
+    // Out-of-range or non-finite animation values never produce a broken width.
+    assert_eq!(animated_left_nav_width(-3.0, false), 62.0);
+    assert_eq!(animated_left_nav_width(7.0, false), 212.0);
+    assert_eq!(animated_left_nav_width(f32::NAN, false), 212.0);
+    let mut prev = 0.0;
+    for i in 0..=20 {
+        let w = animated_left_nav_width(i as f32 / 20.0, false);
+        assert!(w >= prev, "width must grow monotonically during the slide");
+        prev = w;
+    }
 }
 
 #[test]

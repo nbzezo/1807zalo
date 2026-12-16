@@ -39,7 +39,7 @@ mod windows_tray;
 pub(crate) mod worker;
 pub(crate) mod workspace;
 
-pub use workspace::{left_nav_width, sanitize_sidebar_preview_text};
+pub use workspace::{animated_left_nav_width, left_nav_width, sanitize_sidebar_preview_text};
 pub use appearance::{ConversationDensity, DEFAULT_FONT_CHOICE};
 pub use messages::bubble_cluster_rounding;
 pub use theme::palette_text_contrasts;
@@ -2008,6 +2008,8 @@ pub(crate) struct AppSettings {
     #[serde(default)]
     pub(crate) print_options: crate::image_print::PrintOptions,
     info_drawer_open: bool,
+    /// User collapsed the labeled source list into the icon rail (wide windows only).
+    nav_collapsed: bool,
 }
 
 impl Default for AppSettings {
@@ -2102,6 +2104,7 @@ impl Default for AppSettings {
             llm_model: String::new(),
             print_options: crate::image_print::PrintOptions::default(),
             info_drawer_open: false,
+            nav_collapsed: false,
         }
     }
 }

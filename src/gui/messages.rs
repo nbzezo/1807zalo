@@ -6376,6 +6376,11 @@ pub(super) fn render_chat_bubble(
                     .fill(fill)
                     .stroke(stroke)
                     .rounding(rounding)
+                    .shadow(if fill == Color32::TRANSPARENT {
+                        egui::epaint::Shadow::NONE
+                    } else {
+                        pal.bubble_shadow(true)
+                    })
                     .inner_margin(Margin::symmetric(h_margin, v_margin))
                     .show(ui, |ui| {
                         let pal = on_out_pal.as_ref().unwrap_or(pal);
@@ -6595,6 +6600,11 @@ pub(super) fn render_chat_bubble(
                     .fill(fill)
                     .stroke(stroke)
                     .rounding(rounding)
+                    .shadow(if fill == Color32::TRANSPARENT {
+                        egui::epaint::Shadow::NONE
+                    } else {
+                        pal.bubble_shadow(false)
+                    })
                     .inner_margin(Margin::symmetric(h_margin, v_margin))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing = ui.ctx().style().spacing.item_spacing;

@@ -125,6 +125,148 @@ pub fn parse_fc_match_file(raw: &str) -> Option<PathBuf> {
     }
 }
 
+/// Unicode Private Use Area (BMP), where the bundled Lucide icon font lives.
+const PRIVATE_USE_AREA: std::ops::RangeInclusive<u32> = 0xE000..=0xF8FF;
+
+/// Rebuild a font face without its Private Use Area mappings.
+///
+/// Fonts are tried in order and the system UI font comes before the icon font, so a face
+/// that ships its own PUA glyphs (Inter's `seven.squared` at U+E145, for example) hides the
+/// Lucide icons behind it. Returns a standalone single-face font whose `cmap` keeps every
+/// other mapping, or `None` when the face has no PUA mappings (use the original bytes) or
+/// cannot be parsed.
+pub fn without_private_use_glyphs(data: &[u8], index: u32) -> Option<Vec<u8>> {
+    let face = ttf_parser::Face::parse(data, index).ok()?;
+    let cmap = face.tables().cmap?;
+    let mut mapping = std::collections::BTreeMap::<u32, u16>::new();
+    let mut has_private_use = false;
+    for subtable in cmap.subtables {
+        if !subtable.is_unicode() {
+            continue;
+        }
+        subtable.codepoints(|cp| {
+            let Some(glyph) = subtable.glyph_index(cp) else {
+                return;
+            };
+            if glyph.0 == 0 {
+                return;
+            }
+            if PRIVATE_USE_AREA.contains(&cp) {
+                has_private_use = true;
+            } else {
+                mapping.entry(cp).or_insert(glyph.0);
+            }
+        });
+    }
+    if !has_private_use || mapping.is_empty() {
+        return None;
+    }
+    rebuild_with_cmap(data, index, &mapping)
+}
+
+/// Copy face `index` of `data` into a standalone font whose `cmap` is exactly `mapping`
+/// (code point to glyph id). Every other table is copied byte for byte.
+pub fn rebuild_with_cmap(
+    data: &[u8],
+    index: u32,
+    mapping: &std::collections::BTreeMap<u32, u16>,
+) -> Option<Vec<u8>> {
+    let raw = ttf_parser::RawFace::parse(data, index).ok()?;
+    let new_cmap = build_cmap_format12(mapping);
+    let cmap_tag = ttf_parser::Tag::from_bytes(b"cmap");
+    let cff_tag = ttf_parser::Tag::from_bytes(b"CFF ");
+    let mut tables: Vec<(ttf_parser::Tag, &[u8])> = Vec::new();
+    let mut is_cff = false;
+    for record in raw.table_records {
+        if record.tag == cff_tag {
+            is_cff = true;
+        }
+        if record.tag == cmap_tag {
+            tables.push((record.tag, new_cmap.as_slice()));
+            continue;
+        }
+        let start = record.offset as usize;
+        let end = start.checked_add(record.length as usize)?;
+        tables.push((record.tag, data.get(start..end)?));
+    }
+    tables.sort_by_key(|(tag, _)| tag.0);
+    Some(write_sfnt(if is_cff { 0x4F54_544F } else { 0x0001_0000 }, &tables))
+}
+
+/// `cmap` with a single (3, 10) format-12 subtable covering `mapping`.
+fn build_cmap_format12(mapping: &std::collections::BTreeMap<u32, u16>) -> Vec<u8> {
+    let mut groups: Vec<(u32, u32, u32)> = Vec::new();
+    for (&cp, &glyph) in mapping {
+        let glyph = u32::from(glyph);
+        match groups.last_mut() {
+            Some((start, end, start_glyph))
+                if *end + 1 == cp && *start_glyph + (cp - *start) == glyph =>
+            {
+                *end = cp;
+            }
+            _ => groups.push((cp, cp, glyph)),
+        }
+    }
+    let sub_len = 16 + 12 * groups.len();
+    let mut out = Vec::with_capacity(12 + sub_len);
+    out.extend_from_slice(&0u16.to_be_bytes()); // version
+    out.extend_from_slice(&1u16.to_be_bytes()); // numTables
+    out.extend_from_slice(&3u16.to_be_bytes()); // platformID: Windows
+    out.extend_from_slice(&10u16.to_be_bytes()); // encodingID: Unicode full repertoire
+    out.extend_from_slice(&12u32.to_be_bytes()); // subtable offset
+    out.extend_from_slice(&12u16.to_be_bytes()); // format
+    out.extend_from_slice(&0u16.to_be_bytes()); // reserved
+    out.extend_from_slice(&(sub_len as u32).to_be_bytes());
+    out.extend_from_slice(&0u32.to_be_bytes()); // language
+    out.extend_from_slice(&(groups.len() as u32).to_be_bytes());
+    for (start, end, start_glyph) in groups {
+        out.extend_from_slice(&start.to_be_bytes());
+        out.extend_from_slice(&end.to_be_bytes());
+        out.extend_from_slice(&start_glyph.to_be_bytes());
+    }
+    out
+}
+
+/// Serialize an sfnt (offset table, sorted table records, 4-byte aligned table data).
+fn write_sfnt(version: u32, tables: &[(ttf_parser::Tag, &[u8])]) -> Vec<u8> {
+    let num_tables = tables.len() as u16;
+    let mut entry_selector = 0u16;
+    while (1u32 << (entry_selector + 1)) <= u32::from(num_tables) {
+        entry_selector += 1;
+    }
+    let search_range = (1u16 << entry_selector) * 16;
+    let range_shift = num_tables * 16 - search_range;
+    let header_len = 12 + 16 * tables.len();
+    let body_len: usize = tables.iter().map(|(_, d)| (d.len() + 3) & !3).sum();
+    let mut out = Vec::with_capacity(header_len + body_len);
+    out.extend_from_slice(&version.to_be_bytes());
+    out.extend_from_slice(&num_tables.to_be_bytes());
+    out.extend_from_slice(&search_range.to_be_bytes());
+    out.extend_from_slice(&entry_selector.to_be_bytes());
+    out.extend_from_slice(&range_shift.to_be_bytes());
+    let mut offset = header_len;
+    for (tag, data) in tables {
+        out.extend_from_slice(&tag.0.to_be_bytes());
+        out.extend_from_slice(&table_checksum(data).to_be_bytes());
+        out.extend_from_slice(&(offset as u32).to_be_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        offset += (data.len() + 3) & !3;
+    }
+    for (_, data) in tables {
+        out.extend_from_slice(data);
+        out.resize((out.len() + 3) & !3, 0);
+    }
+    out
+}
+
+fn table_checksum(data: &[u8]) -> u32 {
+    data.chunks(4).fold(0u32, |sum, chunk| {
+        let mut word = [0u8; 4];
+        word[..chunk.len()].copy_from_slice(chunk);
+        sum.wrapping_add(u32::from_be_bytes(word))
+    })
+}
+
 /// Cached system UI font lookup; the probe runs at most once per process.
 pub fn system_ui_font() -> Option<&'static SystemFontFiles> {
     static CACHE: OnceLock<Option<SystemFontFiles>> = OnceLock::new();

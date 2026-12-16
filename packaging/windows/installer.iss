@@ -23,6 +23,8 @@ AppUpdatesURL={#MyAppURL}
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
+; Upgrades from ctdozlite would otherwise keep shortcuts in the old "ctdozlite" Start menu folder.
+UsePreviousGroup=no
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\..\dist
@@ -61,6 +63,9 @@ Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Type: files; Name: "{app}\ctdozlite.exe"
 Type: files; Name: "{group}\ctdozlite.lnk"
 Type: files; Name: "{autodesktop}\ctdozlite.lnk"
+Type: files; Name: "{autoprograms}\ctdozlite.lnk"
+Type: files; Name: "{autoprograms}\ctdozlite\ctdozlite.lnk"
+Type: dirifempty; Name: "{autoprograms}\ctdozlite"
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--gui"; WorkingDir: "{app}"
