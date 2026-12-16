@@ -5,6 +5,7 @@
 //! toggle and opens full-width in place of the content. Tab bars drop their labels to
 //! icons (with tooltips) before they would ever overflow and get clipped.
 
+use super::theme::ResponseA11yExt;
 use eframe::egui::{
     self, Color32, CursorIcon, FontId, Rounding, Sense, Stroke, Ui, Vec2,
 };
@@ -491,7 +492,7 @@ pub fn responsive_tab_bar(
             let resp = if show_label {
                 resp
             } else {
-                resp.on_hover_text(*label)
+                resp.on_hover_text_named(*label)
             };
             if resp.clicked() {
                 clicked = Some(idx);

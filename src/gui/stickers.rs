@@ -1102,7 +1102,7 @@ impl ZaloGuiApp {
                         );
                         if close_resp
                             .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text("Đóng (Esc)")
+                            .on_hover_text_named("Đóng (Esc)")
                             .clicked()
                         {
                             self.sticker_picker_open = false;
@@ -1130,7 +1130,7 @@ impl ZaloGuiApp {
                         );
                         if exp_resp
                             .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text(if self.sticker_picker_expanded {
+                            .on_hover_text_named(if self.sticker_picker_expanded {
                                 "Thu gọn khung nhãn dán"
                             } else {
                                 "Mở rộng khung nhãn dán"
@@ -1216,7 +1216,7 @@ impl ZaloGuiApp {
                         );
                         if clr_resp
                             .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text("Xóa từ khóa tìm kiếm")
+                            .on_hover_text_named("Xóa từ khóa tìm kiếm")
                             .clicked()
                         {
                             clear_search = true;
@@ -1531,7 +1531,7 @@ impl ZaloGuiApp {
             );
             if ref_resp
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Tải lại kho nhãn dán")
+                .on_hover_text_named("Tải lại kho nhãn dán")
                 .clicked()
             {
                 self.sticker_store_loading = true;
@@ -1705,7 +1705,7 @@ impl ZaloGuiApp {
 
                             if card_resp
                                 .on_hover_cursor(CursorIcon::PointingHand)
-                                .on_hover_text(&pack.name)
+                                .on_hover_text_named(&pack.name)
                                 .clicked()
                             {
                                 open_pack = Some((pack.id, pack.name.clone()));
@@ -1873,7 +1873,7 @@ impl ZaloGuiApp {
                     );
                     if pop_resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Nhãn dán phổ biến")
+                        .on_hover_text_named("Nhãn dán phổ biến")
                         .clicked()
                     {
                         self.sticker_tab = StickerTab::Popular;
@@ -1893,7 +1893,7 @@ impl ZaloGuiApp {
                     );
                     if left_resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Cuộn bộ nhãn sang trái")
+                        .on_hover_text_named("Cuộn bộ nhãn sang trái")
                         .clicked()
                     {
                         self.sticker_dock_scroll_delta = 140.0;
@@ -1942,7 +1942,7 @@ impl ZaloGuiApp {
                                 }
                                 if on_resp
                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text("Củ hành (30)")
+                                    .on_hover_text_named("Củ hành (30)")
                                     .clicked()
                                 {
                                     self.sticker_tab = StickerTab::Onion;
@@ -1976,7 +1976,7 @@ impl ZaloGuiApp {
                                     );
                                     if p_resp
                                         .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text(&pname)
+                                        .on_hover_text_named(&pname)
                                         .clicked()
                                     {
                                         self.sticker_tab = tab;
@@ -2010,7 +2010,7 @@ impl ZaloGuiApp {
                     );
                     if right_resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Cuộn bộ nhãn sang phải")
+                        .on_hover_text_named("Cuộn bộ nhãn sang phải")
                         .clicked()
                     {
                         self.sticker_dock_scroll_delta = -140.0;
@@ -2035,7 +2035,7 @@ impl ZaloGuiApp {
                     );
                     if add_resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Mở Kho Nhãn Dán Zalo")
+                        .on_hover_text_named("Mở Kho Nhãn Dán Zalo")
                         .clicked()
                     {
                         self.sticker_tab = StickerTab::Store;
@@ -2115,7 +2115,7 @@ impl ZaloGuiApp {
 
                             if cell_resp
                                 .on_hover_cursor(CursorIcon::PointingHand)
-                                .on_hover_text(&item.label)
+                                .on_hover_text_named(&item.label)
                                 .clicked()
                             {
                                 send_choice = Some(item.clone());
@@ -2411,7 +2411,7 @@ impl ZaloGuiApp {
 
                                             if cell_resp
                                                 .on_hover_cursor(CursorIcon::PointingHand)
-                                                .on_hover_text(
+                                                .on_hover_text_named(
                                                     "Bấm để gửi nhãn dán (hoặc dùng phím ↑ ← → Enter)",
                                                 )
                                                 .clicked()
@@ -2443,7 +2443,7 @@ impl ZaloGuiApp {
                                 );
                                 if close_resp
                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text("Ẩn thanh gợi ý nhãn dán (Esc)")
+                                    .on_hover_text_named("Ẩn thanh gợi ý nhãn dán (Esc)")
                                     .clicked()
                                 {
                                     dismiss_clicked = true;
@@ -2476,7 +2476,7 @@ impl ZaloGuiApp {
                                 }
                                 if more_resp
                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text("Xem thêm nhãn dán cho từ khóa này")
+                                    .on_hover_text_named("Xem thêm nhãn dán cho từ khóa này")
                                     .clicked()
                                 {
                                     open_search_clicked = true;
@@ -2667,7 +2667,7 @@ fn render_pack_subheader(
                 if ui
                     .add(del_btn)
                     .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text("Gỡ bộ nhãn khỏi thanh nhanh")
+                    .on_hover_text_named("Gỡ bộ nhãn khỏi thanh nhanh")
                     .clicked()
                 {
                     remove_clicked = true;

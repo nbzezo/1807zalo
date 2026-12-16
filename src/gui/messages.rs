@@ -1838,7 +1838,7 @@ fn render_markdown_inline_rich_opts(
             let resp = ui.add(egui::Label::new(job).wrap().sense(Sense::click()));
             if resp
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text(url)
+                .on_hover_text_named(url)
                 .clicked()
             {
                 let _ = open_external_url(url);
@@ -1873,7 +1873,7 @@ fn render_markdown_inline_rich_opts(
                     let resp = ui.add(egui::Label::new(link_job).wrap().sense(Sense::click()));
                     if resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text(url.as_str())
+                        .on_hover_text_named(url.as_str())
                         .clicked()
                     {
                         let _ = open_external_url(url);
@@ -1902,7 +1902,7 @@ fn render_markdown_inline_rich_opts(
                     }
                     if resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text(format!("Xem thông tin {clean}"))
+                        .on_hover_text_named(format!("Xem thông tin {clean}"))
                         .clicked()
                     {
                         clicked_mention = Some(clean);
@@ -2031,7 +2031,7 @@ fn render_code_block(ui: &mut egui::Ui, lang: &str, body: &str, pal: &ThemePalet
                     let icon = if label == CODE_COPIED_LABEL { lucide::CHECK } else { lucide::COPY };
                     if ui
                         .small_button(RichText::new(format!("{icon} {label}")).color(pal.text_secondary))
-                        .on_hover_text(CODE_COPY_TOOLTIP)
+                        .on_hover_text_named(CODE_COPY_TOOLTIP)
                         .clicked()
                     {
                         ui.ctx().copy_text(body.to_string());
@@ -2687,7 +2687,7 @@ pub(super) fn render_message_body(
                             Sense::click(),
                         )
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Bấm để thử mở liên kết ảnh gốc")
+                        .on_hover_text_named("Bấm để thử mở liên kết ảnh gốc")
                         .clicked()
                     {
                         let _ = open_external_url(&open_target);
@@ -2703,7 +2703,7 @@ pub(super) fn render_message_body(
                     let resp = ui
                         .add(img)
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Bấm để xem ảnh phóng to trong ứng dụng");
+                        .on_hover_text_named("Bấm để xem ảnh phóng to trong ứng dụng");
                     ui.painter().rect_stroke(
                         resp.rect,
                         Rounding::same(12.0),
@@ -2840,7 +2840,7 @@ pub(super) fn render_message_body(
                     );
                     if resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Ảnh lỗi hoặc đã hết hạn trên Zalo · Nhấn để thử tải lại")
+                        .on_hover_text_named("Ảnh lỗi hoặc đã hết hạn trên Zalo · Nhấn để thử tải lại")
                         .clicked()
                     {
                         body_action = Some(BubbleAction::RetryMediaFetch {
@@ -2858,7 +2858,7 @@ pub(super) fn render_message_body(
                     );
                     if resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Nhấn để thử tải lại ngay")
+                        .on_hover_text_named("Nhấn để thử tải lại ngay")
                         .clicked()
                     {
                         body_action = Some(BubbleAction::RetryMediaFetch {
@@ -2876,7 +2876,7 @@ pub(super) fn render_message_body(
                     );
                     if resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Đang tải ảnh · Bấm để xem ảnh phóng to")
+                        .on_hover_text_named("Đang tải ảnh · Bấm để xem ảnh phóng to")
                         .clicked()
                     {
                         body_action = Some(BubbleAction::OpenImagePopup {
@@ -3146,7 +3146,7 @@ pub(super) fn render_message_body(
             if ui
                 .add(img)
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text(&url)
+                .on_hover_text_named(&url)
                 .clicked()
             {
                 let _ = open_external_url(&url);
@@ -3195,7 +3195,7 @@ pub(super) fn render_message_body(
                 .sense(Sense::click()),
             )
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(&url);
+            .on_hover_text_named(&url);
         if title_resp.clicked() {
             let _ = open_external_url(&url);
         }
@@ -3227,7 +3227,7 @@ pub(super) fn render_message_body(
                 .sense(Sense::click()),
             )
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(&url);
+            .on_hover_text_named(&url);
         if d_resp.clicked() {
             let _ = open_external_url(&url);
         }
@@ -3247,7 +3247,7 @@ pub(super) fn render_message_body(
             .sense(Sense::click()),
         )
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(&url);
+        .on_hover_text_named(&url);
     if dom_resp.clicked() {
         let _ = open_external_url(&url);
     }
@@ -3623,7 +3623,7 @@ fn render_oa_rich_card(
                     let tip = primary_url.unwrap_or("Nhấn để xem ảnh phóng to");
                     let resp = resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text(tip);
+                        .on_hover_text_named(tip);
                     if resp.clicked() {
                         if let Some(u) = primary_url {
                             let _ = open_external_url(u);
@@ -3745,7 +3745,7 @@ fn render_oa_rich_card(
                 if let Some(u) = primary_url {
                     let resp = resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text(u);
+                        .on_hover_text_named(u);
                     if resp.clicked() {
                         let _ = open_external_url(u);
                     }
@@ -3788,7 +3788,7 @@ fn render_oa_rich_card(
                 );
                 if resp
                     .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text("Nhấn để thử tải lại ảnh bìa ngay")
+                    .on_hover_text_named("Nhấn để thử tải lại ảnh bìa ngay")
                     .clicked()
                 {
                     action = Some(BubbleAction::RetryMediaFetch {
@@ -3871,7 +3871,7 @@ fn render_oa_rich_card(
                 }
                 if resp
                     .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text("Tải lại ảnh bìa")
+                    .on_hover_text_named("Tải lại ảnh bìa")
                     .clicked()
                 {
                     action = Some(BubbleAction::RetryMediaFetch {
@@ -3925,7 +3925,7 @@ fn render_oa_rich_card(
         if let Some(u) = primary_url {
             let resp = resp
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text(u);
+                .on_hover_text_named(u);
             if resp.clicked() {
                 let _ = open_external_url(u);
             }
@@ -3961,7 +3961,7 @@ fn render_oa_rich_card(
         if let Some(u) = primary_url {
             let resp = resp
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text(u);
+                .on_hover_text_named(u);
             if resp.clicked() {
                 let _ = open_external_url(u);
             }
@@ -4029,7 +4029,7 @@ fn render_oa_rich_card(
                     if let Some(u) = item_url {
                         let lbl = lbl
                             .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text(u);
+                            .on_hover_text_named(u);
                         if lbl.clicked() {
                             let _ = open_external_url(u);
                         }
@@ -4054,7 +4054,7 @@ fn render_oa_rich_card(
                     if let Some(u) = item_url {
                         let dlbl = dlbl
                             .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text(u);
+                            .on_hover_text_named(u);
                         if dlbl.clicked() {
                             let _ = open_external_url(u);
                         }
@@ -4098,7 +4098,7 @@ fn render_oa_rich_card(
                                 if let Some(u) = item_url {
                                     let r = r
                                         .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text(u);
+                                        .on_hover_text_named(u);
                                     if r.clicked() {
                                         let _ = open_external_url(u);
                                     }
@@ -4129,7 +4129,7 @@ fn render_oa_rich_card(
                             if let Some(u) = item_url {
                                 let resp = resp
                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text(u);
+                                    .on_hover_text_named(u);
                                 if resp.clicked() {
                                     let _ = open_external_url(u);
                                 }
@@ -4158,7 +4158,7 @@ fn render_oa_rich_card(
                             draw_icon_refresh(ui.painter(), r.center(), 15.0, pal.text_muted);
                             if resp
                                 .on_hover_cursor(CursorIcon::PointingHand)
-                                .on_hover_text("Thử tải lại ảnh")
+                                .on_hover_text_named("Thử tải lại ảnh")
                                 .clicked()
                             {
                                 action = Some(BubbleAction::RetryMediaFetch {
@@ -4286,7 +4286,7 @@ fn render_oa_rich_card(
         }
         let fresp = fresp
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(u);
+            .on_hover_text_named(u);
         if fresp.clicked() {
             let _ = open_external_url(u);
         }
@@ -4334,7 +4334,7 @@ fn render_oa_action_button(
     if let Some(u) = target_url {
         let resp = resp
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(u);
+            .on_hover_text_named(u);
         if resp.clicked() {
             let _ = open_external_url(u);
         }
@@ -4346,7 +4346,7 @@ fn render_oa_action_button(
             .filter(|a| !a.trim().is_empty())
             .map(|a| format!("Thao tác Zalo OA ({a}) — không có liên kết web trực tiếp"))
             .unwrap_or_else(|| "Thao tác Zalo OA — không có liên kết web trực tiếp".to_string());
-        resp.on_hover_text(tip);
+        resp.on_hover_text_named(tip);
     }
 }
 
@@ -4624,7 +4624,7 @@ fn render_image_file_card(
                 })
                 .inner
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Phóng to ảnh");
+                .on_hover_text_named("Phóng to ảnh");
                 ui.painter().rect_stroke(
                     img_resp.rect,
                     Rounding::same(8.0),
@@ -4649,7 +4649,7 @@ fn render_image_file_card(
                     )
                     .truncate(),
                 )
-                .on_hover_text(file_name);
+                .on_hover_text_named(file_name);
                 let ext = file_name
                     .rsplit('.')
                     .next()
@@ -4672,7 +4672,7 @@ fn render_image_file_card(
                 let secondary_btn_fill = pal.bg_elevated;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(4.0, 0.0);
-                    let open_resp = ui.add(egui::Button::new(RichText::new("Mở").role(TextRole::Label).color(pal.primary_hover).strong()).fill(pal.soft_tint(pal.primary)).stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary))).rounding(Rounding::same(8.0)).min_size(Vec2::new(54.0, 28.0))).on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Xem ảnh phóng to trong ứng dụng");
+                    let open_resp = ui.add(egui::Button::new(RichText::new("Mở").role(TextRole::Label).color(pal.primary_hover).strong()).fill(pal.soft_tint(pal.primary)).stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary))).rounding(Rounding::same(8.0)).min_size(Vec2::new(54.0, 28.0))).on_hover_cursor(CursorIcon::PointingHand).on_hover_text_named("Xem ảnh phóng to trong ứng dụng");
                     if open_resp.clicked() {
                         action = Some(BubbleAction::OpenImagePopup {
                             tex_key: key,
@@ -4695,7 +4695,7 @@ fn render_image_file_card(
                             .min_size(Vec2::new(88.0, 28.0)),
                         )
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Tải ảnh về máy");
+                        .on_hover_text_named("Tải ảnh về máy");
                     if save_resp.clicked() {
                         if let Some(dl_url) = attachment_download_target(msg) {
                             action = Some(BubbleAction::SaveMedia {
@@ -4760,7 +4760,7 @@ fn media_save_overlay(ui: &mut egui::Ui, media_rect: Rect, id: Id) -> bool {
     let resp = ui
         .interact(btn, id, Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text("Tải về máy");
+        .on_hover_text_named("Tải về máy");
     let alpha = if resp.hovered() { 240 } else { 190 };
     ui.painter().circle_filled(
         btn.center(),
@@ -4811,7 +4811,7 @@ pub(super) fn render_video_thumb_block(
         }
     }
     .on_hover_cursor(CursorIcon::PointingHand)
-    .on_hover_text("Bấm để xem video");
+    .on_hover_text_named("Bấm để xem video");
     let pill_r = egui::Rect::from_center_size(img_resp.rect.center(), Vec2::new(46.0, 46.0));
     ui.painter()
         .circle_filled(pill_r.center(), 23.0, Color32::from_black_alpha(140));
@@ -5013,7 +5013,7 @@ fn render_voice_card(
                     .fill(pal.primary),
             )
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Bấm để nghe tin nhắn thoại");
+            .on_hover_text_named("Bấm để nghe tin nhắn thoại");
         draw_icon_play(
             ui.painter(),
             play_resp.rect.center() + Vec2::new(1.5, 0.0),
@@ -5121,7 +5121,7 @@ fn render_doc_card(
                 )
                 .wrap(),
             )
-            .on_hover_text(file_name);
+            .on_hover_text_named(file_name);
 
             let ext = crate::chat::attachment_file_extension(file_name).to_ascii_uppercase();
             let meta = if ext.is_empty() || kind_label.to_ascii_uppercase().contains(&ext) {
@@ -5166,7 +5166,7 @@ fn render_doc_card(
                 .min_size(Vec2::new(50.0, 28.0)),
             )
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Mở bằng ứng dụng mặc định / trình duyệt");
+            .on_hover_text_named("Mở bằng ứng dụng mặc định / trình duyệt");
         if open_resp.clicked() {
             if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
                 if !url.to_ascii_lowercase().contains("/renewmedia") {
@@ -5188,7 +5188,7 @@ fn render_doc_card(
                     .min_size(Vec2::new(86.0, 28.0)),
             )
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Tải và lưu tập tin về máy tính");
+            .on_hover_text_named("Tải và lưu tập tin về máy tính");
         if save_resp.clicked() {
             if let Some(url) = attachment_download_target(msg) {
                 action = Some(BubbleAction::DownloadFile {
@@ -5207,7 +5207,7 @@ fn render_doc_card(
                         .min_size(Vec2::new(86.0, 28.0)),
                 )
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Xem trước trang tài liệu ngay trong app");
+                .on_hover_text_named("Xem trước trang tài liệu ngay trong app");
             if prev_resp.clicked() {
                 if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
                     action = Some(BubbleAction::FetchDocPreview {
@@ -5266,7 +5266,7 @@ fn render_doc_card(
         if frame_resp
             .inner
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Bấm để mở trình xem tài liệu đầy đủ")
+            .on_hover_text_named("Bấm để mở trình xem tài liệu đầy đủ")
             .clicked()
         {
             action = Some(BubbleAction::OpenDocViewer {
@@ -5287,7 +5287,7 @@ fn render_doc_card(
                     .min_size(Vec2::new(92.0, 26.0)),
                 )
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Mở trình xem trang đầy đủ trong app");
+                .on_hover_text_named("Mở trình xem trang đầy đủ trong app");
             if full_resp.clicked() {
                 action = Some(BubbleAction::OpenDocViewer {
                     msg_id: msg.id.clone(),
@@ -5340,7 +5340,7 @@ fn render_doc_card(
                     .min_size(Vec2::new(92.0, 26.0)),
                 )
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Mở toàn bộ nội dung trong app");
+                .on_hover_text_named("Mở toàn bộ nội dung trong app");
             if full_resp.clicked() {
                 action = Some(BubbleAction::OpenDocViewer {
                     msg_id: msg.id.clone(),
@@ -5768,7 +5768,7 @@ fn render_photo_album_grid(
                 }
                 let open_clicked = resp
                     .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text(if is_exhausted {
+                    .on_hover_text_named(if is_exhausted {
                         "Ảnh không khả dụng · Nhấn để thử tải lại"
                     } else {
                         "Bấm để xem ảnh phóng to trong ứng dụng"
@@ -5961,6 +5961,21 @@ fn check_bubble_double_click_reply(
     ui.ctx()
         .layer_id_at(pos)
         .is_none_or(|layer| layer == ui.layer_id())
+}
+
+/// Screen-reader label of a bubble: sender, time, text (capped) and delivery status.
+fn bubble_a11y_label(msg: &ChatMessage, is_group: bool, thread_name: &str, is_latest_outgoing: bool) -> String {
+    use crate::message_model::DeliveryState;
+    let status = match msg.delivery {
+        DeliveryState::Pending => Some("Đang gửi"),
+        DeliveryState::Failed => Some("Lỗi gửi"),
+        DeliveryState::Read if msg.is_outgoing && is_latest_outgoing => Some("Đã xem"),
+        _ if msg.is_outgoing && is_latest_outgoing => Some("Đã nhận"),
+        _ => None,
+    };
+    let sender = if is_group || thread_name.is_empty() { msg.sender.as_str() } else { thread_name };
+    let text = truncate_chars(&msg.text, 300);
+    super::a11y::accessible_bubble_label(sender, msg.is_outgoing, &msg.time, &text, status)
 }
 
 pub(super) fn render_chat_bubble(
@@ -6495,7 +6510,7 @@ pub(super) fn render_chat_bubble(
                                 ui.label(
                                     RichText::new(status_str).role(TextRole::Label).color(status_col),
                                 )
-                                .on_hover_text(if msg.edited {
+                                .on_hover_text_named(if msg.edited {
                                     "Tin này đã được sửa (thu hồi + gửi lại). Mở menu chuột phải → Xem lịch sử sửa."
                                 } else {
                                     ""
@@ -6513,6 +6528,9 @@ pub(super) fn render_chat_bubble(
                             }
                         });
                     });
+                fr.response
+                    .clone()
+                    .named(&bubble_a11y_label(msg, is_group, thread_name, is_latest_outgoing));
                 if check_bubble_double_click_reply(
                     ui,
                     fr.response.rect,
@@ -6637,7 +6655,7 @@ pub(super) fn render_chat_bubble(
                                         .sense(Sense::click()),
                                     )
                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text(format!("Xem thông tin {display_sender}"));
+                                    .on_hover_text_named(format!("Xem thông tin {display_sender}"));
                                 if sender_resp.clicked() {
                                     sender_action = Some(BubbleAction::OpenMentionProfile {
                                         name: display_sender.to_string(),
@@ -6720,6 +6738,9 @@ pub(super) fn render_chat_bubble(
                             }
                         });
                     });
+                fr.response
+                    .clone()
+                    .named(&bubble_a11y_label(msg, is_group, thread_name, is_latest_outgoing));
                 if check_bubble_double_click_reply(
                     ui,
                     fr.response.rect,
@@ -7217,7 +7238,7 @@ pub(super) fn bubble_context_menu(
                                 )
                             };
                             let clicked = btn_resp.clicked();
-                            btn_resp.on_hover_text(tooltip);
+                            btn_resp.on_hover_text_named(tooltip);
                             if clicked {
                                 action = Some(BubbleAction::React(code));
                                 close_menu = true;
@@ -7233,7 +7254,7 @@ pub(super) fn bubble_context_menu(
                                 .rounding(Rounding::same(4.0)),
                             );
                             let clear_clicked = clear_resp.clicked();
-                            clear_resp.on_hover_text("Bỏ thả cảm xúc");
+                            clear_resp.on_hover_text_named("Bỏ thả cảm xúc");
                             if clear_clicked {
                                 action = Some(BubbleAction::React(
                                     crate::chat::CLEAR_REACTION_CODE,
@@ -7991,7 +8012,7 @@ pub(super) fn render_quote_block_with_media(
     );
     let clicked = response
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text("Đi tới tin nhắn gốc đã tải")
+        .on_hover_text_named("Đi tới tin nhắn gốc đã tải")
         .clicked();
     ui.add_space(5.0);
     clicked.then(|| BubbleAction::JumpToQuoted(reference.unwrap_or_default()))
@@ -8176,7 +8197,7 @@ pub(super) fn render_hover_reaction_bar(
                         }
                         if h_resp
                             .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text("Thả tim · chuột phải vào tin để chọn cảm xúc khác")
+                            .on_hover_text_named("Thả tim · chuột phải vào tin để chọn cảm xúc khác")
                             .clicked()
                         {
                             action = Some(BubbleAction::React("❤️"));
@@ -8196,7 +8217,7 @@ pub(super) fn render_hover_reaction_bar(
                         );
                         if r_resp
                             .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text("Trả lời")
+                            .on_hover_text_named("Trả lời")
                             .clicked()
                         {
                             action = Some(BubbleAction::Reply);
@@ -8216,7 +8237,7 @@ pub(super) fn render_hover_reaction_bar(
                         );
                         if f_resp
                             .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text("Chia sẻ")
+                            .on_hover_text_named("Chia sẻ")
                             .clicked()
                         {
                             action = Some(BubbleAction::Forward);
@@ -8241,7 +8262,7 @@ pub(super) fn render_hover_reaction_bar(
                         let menu_anchor = m_rect.left_bottom();
                         if m_resp
                             .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text("Thêm tùy chọn")
+                            .on_hover_text_named("Thêm tùy chọn")
                             .clicked()
                         {
                             let current_time = ui.ctx().input(|i| i.time);
@@ -8318,7 +8339,7 @@ pub(super) fn render_reactions(
                         .selectable(false)
                         .wrap_mode(egui::TextWrapMode::Extend),
                     )
-                    .on_hover_text("Tin nhắn đã đánh dấu");
+                    .on_hover_text_named("Tin nhắn đã đánh dấu");
                 });
         }
 

@@ -412,7 +412,7 @@ impl ZaloGuiApp {
 
                     if av_resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text(format!(
+                        .on_hover_text_named(format!(
                             "{} (Đang trực tuyến — Bấm để mở menu tài khoản)",
                             if self.user_name.is_empty() {
                                 "Tài khoản Zalo"
@@ -505,7 +505,7 @@ impl ZaloGuiApp {
                     }
                     if nav1_resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Tin nhắn")
+                        .on_hover_text_named("Tin nhắn")
                         .clicked()
                     {
                         self.nav_open_messages();
@@ -551,7 +551,7 @@ impl ZaloGuiApp {
                     );
                     if nav2_resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text(format!("Danh bạ ({direct_cnt} bạn bè · {group_cnt} nhóm)"))
+                        .on_hover_text_named(format!("Danh bạ ({direct_cnt} bạn bè · {group_cnt} nhóm)"))
                         .clicked()
                     {
                         self.nav_toggle_contacts();
@@ -592,7 +592,7 @@ impl ZaloGuiApp {
                     );
                     if nav3_resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Cloud của tôi")
+                        .on_hover_text_named("Cloud của tôi")
                         .clicked()
                     {
                         self.nav_open_cloud();
@@ -631,7 +631,7 @@ impl ZaloGuiApp {
                     );
                     if nav4_resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Tường nhà / Nhật ký bạn bè")
+                        .on_hover_text_named("Tường nhà / Nhật ký bạn bè")
                         .clicked()
                     {
                         self.nav_open_feed();
@@ -657,7 +657,7 @@ impl ZaloGuiApp {
                         );
                         if exp_resp
                             .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text("Mở rộng thanh điều hướng")
+                            .on_hover_text_named("Mở rộng thanh điều hướng")
                             .clicked()
                         {
                             self.set_nav_collapsed(ctx, false);
@@ -767,7 +767,7 @@ impl ZaloGuiApp {
                     );
                     if sync_resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text(sync_tip)
+                        .on_hover_text_named(sync_tip)
                         .clicked()
                     {
                         self.nav_toggle_sync_popover(ctx);
@@ -827,7 +827,7 @@ impl ZaloGuiApp {
                     };
                     if set_resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text(set_tip)
+                        .on_hover_text_named(set_tip)
                         .clicked()
                     {
                         self.nav_toggle_settings(ctx, has_upd_badge);
@@ -942,7 +942,7 @@ impl ZaloGuiApp {
                                 };
                                 if exp_resp
                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text(exp_tip)
+                                    .on_hover_text_named(exp_tip)
                                     .clicked()
                                 {
                                     if is_narrow_w {
@@ -972,7 +972,7 @@ impl ZaloGuiApp {
                                 );
                                 if srch_resp
                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text("Tìm kiếm hội thoại & Tra cứu SĐT")
+                                    .on_hover_text_named("Tìm kiếm hội thoại & Tra cứu SĐT")
                                     .clicked()
                                 {
                                     self.phone_modal_open = true;
@@ -1024,7 +1024,7 @@ impl ZaloGuiApp {
                                             .hint_text("Tìm kiếm")
                                             .desired_width(edit_rect.width()),
                                     )
-                                    .on_hover_text(
+                                    .on_hover_text_named(
                                         "Tìm hội thoại, SĐT hoặc tin nhắn (hỗ trợ bộ lọc: from: in: has:link|file|image|voice is:starred|pinned #tag \"cụm từ\")",
                                     );
                                 let search_active = s_resp.has_focus() || has_q;
@@ -1124,7 +1124,7 @@ impl ZaloGuiApp {
                                     );
                                     if clr_resp
                                         .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text("Xóa tìm kiếm")
+                                        .on_hover_text_named("Xóa tìm kiếm")
                                         .clicked()
                                     {
                                         self.search_query.clear();
@@ -1169,7 +1169,7 @@ impl ZaloGuiApp {
                                 );
                                 if add_resp
                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text("Tìm kiếm số điện thoại Zalo & Kết bạn")
+                                    .on_hover_text_named("Tìm kiếm số điện thoại Zalo & Kết bạn")
                                     .clicked()
                                 {
                                     self.phone_modal_open = true;
@@ -1214,7 +1214,7 @@ impl ZaloGuiApp {
                                 );
                                 if col_resp
                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text("Thu gọn danh sách thành thanh biểu tượng")
+                                    .on_hover_text_named("Thu gọn danh sách thành thanh biểu tượng")
                                     .clicked()
                                 {
                                     self.sidebar_collapsed = true;
@@ -1600,7 +1600,7 @@ impl ZaloGuiApp {
                                             // Nút mở quản lý folders.
                                             if ui
                                                 .small_button("⚙")
-                                                .on_hover_text("Quản lý Chat Folders")
+                                                .on_hover_text_named("Quản lý Chat Folders")
                                                 .clicked()
                                             {
                                                 self.folder_modal_open = true;
@@ -1663,7 +1663,7 @@ impl ZaloGuiApp {
                         );
                         if chip_resp
                             .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text("Quay lại tất cả cuộc trò chuyện")
+                            .on_hover_text_named("Quay lại tất cả cuộc trò chuyện")
                             .clicked()
                         {
                             self.thread_filter = ThreadFilter::All;
@@ -2170,6 +2170,8 @@ impl ZaloGuiApp {
                                     Color32::WHITE,
                                 );
                             }
+                            let mut a11y_time = String::new();
+                            let mut a11y_preview = String::new();
                             if !sidebar_is_rail {
                                 let text_left = row_rect.left() + 58.0;
                                 let name_color = if is_selected && rp.is_dark {
@@ -2193,6 +2195,7 @@ impl ZaloGuiApp {
                                     now_unix,
                                     &t.time,
                                 );
+                                a11y_time.clone_from(&row_time);
                                 let tw = if row_time.is_empty() {
                                     0.0
                                 } else {
@@ -2339,6 +2342,7 @@ impl ZaloGuiApp {
                                         };
                                     (call_ic, formatted)
                                 };
+                                a11y_preview.clone_from(&raw_preview);
                                 let unread_n = self.unread_counts.get(&t.id).copied().unwrap_or(0);
                                 let react_n =
                                     self.reaction_unread_counts.get(&t.id).copied().unwrap_or(0);
@@ -2475,17 +2479,25 @@ impl ZaloGuiApp {
                                     );
                                 }
                             }
-                            let row_resp = row_resp.on_hover_cursor(CursorIcon::PointingHand);
+                            let row_resp = row_resp
+                                .named(&super::a11y::accessible_row_label(
+                                    &t.name,
+                                    t.is_group,
+                                    self.unread_counts.get(&t.id).copied().unwrap_or(0),
+                                    &a11y_time,
+                                    &a11y_preview,
+                                ))
+                                .on_hover_cursor(CursorIcon::PointingHand);
                             let row_resp = if sidebar_is_rail {
                                 let narrow_unread =
                                     self.unread_counts.get(&t.id).copied().unwrap_or(0);
                                 if narrow_unread > 0 {
-                                    row_resp.on_hover_text(format!(
+                                    row_resp.on_hover_text_named(format!(
                                         "{}\n{} tin nhắn chưa đọc",
                                         t.name, narrow_unread
                                     ))
                                 } else {
-                                    row_resp.on_hover_text(&t.name)
+                                    row_resp.on_hover_text_named(&t.name)
                                 }
                             } else {
                                 row_resp
@@ -2883,7 +2895,7 @@ impl ZaloGuiApp {
                                 );
                                 if r_resp
                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text(m_text)
+                                    .on_hover_text_named(m_text)
                                     .clicked()
                                 {
                                     clicked_msg_hit = Some((*t_idx, query.clone()));
@@ -3605,7 +3617,7 @@ impl ZaloGuiApp {
                                     );
                                     if x_resp
                                         .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text("Đóng")
+                                        .on_hover_text_named("Đóng")
                                         .clicked()
                                     {
                                         *close_req = true;
@@ -3700,7 +3712,7 @@ impl ZaloGuiApp {
                                         );
                                         if edit_resp
                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text("Đổi tên gợi nhớ")
+                                            .on_hover_text_named("Đổi tên gợi nhớ")
                                             .clicked()
                                         {
                                             is_renaming = !is_renaming;
@@ -4116,7 +4128,7 @@ impl ZaloGuiApp {
                                                 .rounding(Rounding::same(8.0)),
                                             )
                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text("Đồng bộ lại lịch sử hội thoại")
+                                            .on_hover_text_named("Đồng bộ lại lịch sử hội thoại")
                                             .clicked()
                                         {
                                             self.history_reached_start.remove(d_id.as_str());
@@ -4167,7 +4179,7 @@ impl ZaloGuiApp {
                                                 .rounding(Rounding::same(8.0)),
                                             )
                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text("Lọc tin nhắn đã đánh dấu trong hội thoại")
+                                            .on_hover_text_named("Lọc tin nhắn đã đánh dấu trong hội thoại")
                                             .clicked()
                                         {
                                             self.filter_starred_only = !self.filter_starred_only;
@@ -4186,7 +4198,7 @@ impl ZaloGuiApp {
                                                 .rounding(Rounding::same(8.0)),
                                             )
                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text("Xem danh sách tin đã lưu")
+                                            .on_hover_text_named("Xem danh sách tin đã lưu")
                                             .clicked()
                                         {
                                             self.refresh_saved_items();
@@ -4259,7 +4271,7 @@ impl ZaloGuiApp {
                                                     .frame(false),
                                                 )
                                                 .on_hover_cursor(CursorIcon::PointingHand)
-                                                .on_hover_text("Tải lại danh sách thành viên");
+                                                .on_hover_text_named("Tải lại danh sách thành viên");
                                             if refresh_resp.clicked() {
                                                 if let Some(tx) = WORKER_TX.get() {
                                                     let _ = tx.send(
@@ -4422,7 +4434,7 @@ impl ZaloGuiApp {
                                                                     .on_hover_cursor(
                                                                         CursorIcon::PointingHand,
                                                                     )
-                                                                    .on_hover_text(
+                                                                    .on_hover_text_named(
                                                                         "Nhắn tin riêng",
                                                                     );
                                                                 if chat_btn.clicked() {
@@ -4447,7 +4459,7 @@ impl ZaloGuiApp {
                                                                     .on_hover_cursor(
                                                                         CursorIcon::PointingHand,
                                                                     )
-                                                                    .on_hover_text(
+                                                                    .on_hover_text_named(
                                                                         "Xem trang cá nhân",
                                                                     );
                                                                 if prof_btn.clicked() {
@@ -4585,7 +4597,7 @@ impl ZaloGuiApp {
                                                 if ui
                                                     .add(pbtn)
                                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                                    .on_hover_text("Nhảy tới tin nhắn đã ghim")
+                                                    .on_hover_text_named("Nhảy tới tin nhắn đã ghim")
                                                     .clicked()
                                                 {
                                                     self.group_jump_pending =
@@ -4756,7 +4768,7 @@ impl ZaloGuiApp {
                                                 if ui
                                                     .add(rb)
                                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                                    .on_hover_text("Tính lại thống kê")
+                                                    .on_hover_text_named("Tính lại thống kê")
                                                     .clicked()
                                                 {
                                                     self.group_stats_cache.remove(&ws_id);
@@ -4988,7 +5000,7 @@ impl ZaloGuiApp {
                                                             .frame(false),
                                                         )
                                                         .on_hover_cursor(CursorIcon::PointingHand)
-                                                        .on_hover_text("Bỏ theo dõi từ khóa")
+                                                        .on_hover_text_named("Bỏ theo dõi từ khóa")
                                                         .clicked()
                                                     {
                                                         removed_kw = Some(kw.clone());
@@ -5078,7 +5090,7 @@ impl ZaloGuiApp {
                                                 if ui
                                                     .add(btn)
                                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                                    .on_hover_text("Nhảy tới tin nhắn")
+                                                    .on_hover_text_named("Nhảy tới tin nhắn")
                                                     .clicked()
                                                 {
                                                     self.group_jump_pending = Some((ws_id.clone(), mid));
@@ -5307,7 +5319,7 @@ impl ZaloGuiApp {
                                                         );
                                                         if cell_resp
                                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                                            .on_hover_text("Xem ảnh phóng to")
+                                                            .on_hover_text_named("Xem ảnh phóng to")
                                                             .clicked()
                                                         {
                                                             self.image_viewer =
@@ -5500,7 +5512,7 @@ impl ZaloGuiApp {
                                                             },
                                                         );
                                                 })
-                                                .on_hover_text(format!("Tải tập tin: {fname}"));
+                                                .on_hover_text_named(format!("Tải tập tin: {fname}"));
                                                 if row_resp.clicked() && !furl.is_empty() {
                                                     self.show_toast(format!(
                                                         "⏳ Đang tải tập tin \"{fname}\"…"
@@ -5678,7 +5690,7 @@ impl ZaloGuiApp {
                                                             },
                                                         );
                                                 })
-                                                .on_hover_text(lurl);
+                                                .on_hover_text_named(lurl);
                                                 if row_resp.clicked() {
                                                     ui.ctx()
                                                         .open_url(egui::OpenUrl::new_tab(lurl));
@@ -6069,7 +6081,7 @@ impl ZaloGuiApp {
                                         );
                                         if id_resp
                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text(format!("Sao chép ID: {d_id}"))
+                                            .on_hover_text_named(format!("Sao chép ID: {d_id}"))
                                             .clicked()
                                         {
                                             ui.ctx().copy_text(d_id.clone());
@@ -6555,7 +6567,7 @@ impl ZaloGuiApp {
                                         if is_group {
                                             let sub_resp = sub_resp
                                                 .on_hover_cursor(CursorIcon::PointingHand)
-                                                .on_hover_text("Xem thông tin và thành viên nhóm");
+                                                .on_hover_text_named("Xem thông tin và thành viên nhóm");
                                             if sub_resp.clicked() {
                                                 self.info_drawer_open = true;
                                                 self.settings.info_drawer_open = true;
@@ -6598,7 +6610,7 @@ impl ZaloGuiApp {
                                     );
                                     if drw_resp
                                         .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text("Thông tin hội thoại")
+                                        .on_hover_text_named("Thông tin hội thoại")
                                         .clicked()
                                     {
                                         self.info_drawer_open = !self.info_drawer_open;
@@ -6686,7 +6698,7 @@ impl ZaloGuiApp {
                                     }
                                     if vid_resp
                                         .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text(if is_group {
+                                        .on_hover_text_named(if is_group {
                                             "Họp nhóm Zavi (Video)"
                                         } else {
                                             "Gọi Video"
@@ -6730,7 +6742,7 @@ impl ZaloGuiApp {
                                     );
                                     if aud_resp
                                         .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text(if is_group {
+                                        .on_hover_text_named(if is_group {
                                             "Gọi thoại nhóm (Zavi)"
                                         } else {
                                             "Gọi thoại"
@@ -6793,7 +6805,7 @@ impl ZaloGuiApp {
                                         Some(vanish_rect.left_bottom() + Vec2::new(-160.0, 6.0));
                                     if vanish_resp
                                         .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text(if vanish_on {
+                                        .on_hover_text_named(if vanish_on {
                                             "Tin nhắn tự xoá đang BẬT — bấm để tắt/đổi thời gian"
                                         } else {
                                             "Bật tin nhắn tự xoá (chỉ ẩn phía bạn)"
@@ -6836,7 +6848,7 @@ impl ZaloGuiApp {
                                     );
                                     if srch_resp
                                         .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text("Tìm kiếm tin nhắn trong hội thoại này (Ctrl+F)")
+                                        .on_hover_text_named("Tìm kiếm tin nhắn trong hội thoại này (Ctrl+F)")
                                         .clicked()
                                     {
                                         search_toggle = true;
@@ -7269,7 +7281,7 @@ impl ZaloGuiApp {
                                                 .strong(),
                                         );
                                         if !upd.release_notes.trim().is_empty() {
-                                            banner_lbl.on_hover_text(upd.release_notes.trim());
+                                            banner_lbl.on_hover_text_named(upd.release_notes.trim());
                                         }
                                         ui.with_layout(
                                             Layout::right_to_left(Align::Center),
@@ -7277,7 +7289,7 @@ impl ZaloGuiApp {
                                                 if ui
                                                     .small_button(lucide::X)
                                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                                    .on_hover_text("Ẩn thanh thông báo cập nhật")
+                                                    .on_hover_text_named("Ẩn thanh thông báo cập nhật")
                                                     .clicked()
                                                 {
                                                     self.update_banner_dismissed = true;
@@ -7479,7 +7491,7 @@ impl ZaloGuiApp {
                                                     );
                                                     if clr_resp
                                                         .on_hover_cursor(CursorIcon::PointingHand)
-                                                        .on_hover_text("Xóa từ khóa")
+                                                        .on_hover_text_named("Xóa từ khóa")
                                                         .clicked()
                                                     {
                                                         self.in_chat_search_query.clear();
@@ -7527,7 +7539,7 @@ impl ZaloGuiApp {
                                         if ui
                                             .add(close_btn)
                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text("Đóng thanh tìm kiếm (Esc)")
+                                            .on_hover_text_named("Đóng thanh tìm kiếm (Esc)")
                                             .clicked()
                                         {
                                             self.in_chat_search_open = false;
@@ -7839,7 +7851,7 @@ impl ZaloGuiApp {
                                                         if ui
                                                             .add(hist_btn)
                                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                                            .on_hover_text(
+                                                            .on_hover_text_named(
                                                                 "Đồng bộ thêm lịch sử tin nhắn cũ từ máy chủ Zalo",
                                                             )
                                                             .clicked()
@@ -8217,7 +8229,7 @@ impl ZaloGuiApp {
                                         );
                                         if resp
                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text("Cuộn xuống tin nhắn mới nhất")
+                                            .on_hover_text_named("Cuộn xuống tin nhắn mới nhất")
                                             .clicked()
                                         {
                                             self.force_scroll_to_bottom = true;
@@ -8847,7 +8859,7 @@ impl ZaloGuiApp {
                                                 if ui
                                                     .small_button(lucide::X)
                                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                                    .on_hover_text("Hủy trả lời")
+                                                    .on_hover_text_named("Hủy trả lời")
                                                     .clicked()
                                                 {
                                                     cancel = true;
@@ -8907,7 +8919,7 @@ impl ZaloGuiApp {
                                                 if ui
                                                     .small_button(lucide::X)
                                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                                    .on_hover_text("Hủy sửa")
+                                                    .on_hover_text_named("Hủy sửa")
                                                     .clicked()
                                                 {
                                                     cancel_edit = true;
@@ -8977,7 +8989,7 @@ impl ZaloGuiApp {
                                             if ui
                                                 .small_button(lucide::X)
                                                 .on_hover_cursor(CursorIcon::PointingHand)
-                                                .on_hover_text("Hủy ghi âm")
+                                                .on_hover_text_named("Hủy ghi âm")
                                                 .clicked()
                                             {
                                                 voice_cancel = true;
@@ -9058,7 +9070,7 @@ impl ZaloGuiApp {
                                         if ui
                                             .small_button(format!("{} Hủy tất cả", lucide::X))
                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text("Bỏ toàn bộ tệp đang chờ (Esc)")
+                                            .on_hover_text_named("Bỏ toàn bộ tệp đang chờ (Esc)")
                                             .clicked()
                                         {
                                             clear_all = true;
@@ -9144,7 +9156,7 @@ impl ZaloGuiApp {
                                                 };
                                                 if tile_resp
                                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                                    .on_hover_text(hover_text)
+                                                    .on_hover_text_named(hover_text)
                                                     .clicked()
                                                 {
                                                     remove_idx = Some(idx);
@@ -9461,7 +9473,7 @@ impl ZaloGuiApp {
                                         );
                                         if stk_resp
                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text("Nhãn dán & Emoji")
+                                            .on_hover_text_named("Nhãn dán & Emoji")
                                             .clicked()
                                         {
                                             self.sticker_picker_open = !self.sticker_picker_open;
@@ -9491,7 +9503,7 @@ impl ZaloGuiApp {
                                         );
                                         if img_resp
                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text("Gửi hình ảnh (chọn được nhiều ảnh)")
+                                            .on_hover_text_named("Gửi hình ảnh (chọn được nhiều ảnh)")
                                             .clicked()
                                         {
                                             if let Some(tx) = WORKER_TX.get() {
@@ -9552,7 +9564,7 @@ impl ZaloGuiApp {
                                         };
                                         if hd_resp
                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text(hd_tooltip)
+                                            .on_hover_text_named(hd_tooltip)
                                             .clicked()
                                         {
                                             self.send_hd_original = !self.send_hd_original;
@@ -9589,7 +9601,7 @@ impl ZaloGuiApp {
                                         let attach_menu_id = ui.make_persistent_id("composer_attach_menu");
                                         let att_resp = att_resp
                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text("Đính kèm File / Thư mục");
+                                            .on_hover_text_named("Đính kèm File / Thư mục");
                                         if att_resp.clicked() {
                                             ui.memory_mut(|m| m.toggle_popup(attach_menu_id));
                                         }
@@ -9646,7 +9658,7 @@ impl ZaloGuiApp {
                                         );
                                         if cam_resp
                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text("Chụp ảnh màn hình (Alt+A hoặc click)")
+                                            .on_hover_text_named("Chụp ảnh màn hình (Alt+A hoặc click)")
                                             .clicked()
                                         {
                                             if let Some(tx) = WORKER_TX.get() {
@@ -9699,7 +9711,7 @@ impl ZaloGuiApp {
                                         );
                                         if mic_resp
                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text(if mic_active {
+                                            .on_hover_text_named(if mic_active {
                                                 "Đang thu — bấm để dừng và gửi"
                                             } else {
                                                 "Ghi âm tin nhắn thoại"
@@ -9737,7 +9749,7 @@ impl ZaloGuiApp {
                                         );
                                         if sched_resp
                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text("Hẹn giờ gửi tin nhắn & Nhắc hẹn")
+                                            .on_hover_text_named("Hẹn giờ gửi tin nhắn & Nhắc hẹn")
                                             .clicked()
                                         {
                                             self.schedule_modal_open = !self.schedule_modal_open;
@@ -10581,7 +10593,7 @@ impl ZaloGuiApp {
                 if ui
                     .add(edit_btn)
                     .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text("Soạn script mới")
+                    .on_hover_text_named("Soạn script mới")
                     .clicked()
                 {
                     self.script_tab = 1;
@@ -10633,7 +10645,7 @@ impl ZaloGuiApp {
                 if ui
                     .add(b)
                     .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text(format!("Tạo script từ mẫu {tpl_id}"))
+                    .on_hover_text_named(format!("Tạo script từ mẫu {tpl_id}"))
                     .clicked()
                 {
                     if let Some((code, trig)) =
@@ -10727,7 +10739,7 @@ impl ZaloGuiApp {
                             .frame(false),
                         )
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Xóa script")
+                        .on_hover_text_named("Xóa script")
                         .clicked()
                     {
                         del_req = Some(s.id);
@@ -10743,7 +10755,7 @@ impl ZaloGuiApp {
                             .frame(false),
                         )
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Chạy ngay + hiện output")
+                        .on_hover_text_named("Chạy ngay + hiện output")
                         .clicked()
                     {
                         run_req = Some(s.clone());
@@ -11356,7 +11368,7 @@ fn overflow_menu_button(ui: &mut egui::Ui, size: Vec2, rounding: f32, pal: &Them
     for dx in [-5.0_f32, 0.0, 5.0] {
         ui.painter().circle_filled(Pos2::new(rect.center().x + dx, rect.center().y), 1.7, col);
     }
-    resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tooltip)
+    resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text_named(tooltip)
 }
 
 impl ZaloGuiApp {
@@ -11614,7 +11626,7 @@ impl ZaloGuiApp {
         }
         let resp = row_resp
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Xem tin nhắn từ người lạ");
+            .on_hover_text_named("Xem tin nhắn từ người lạ");
         if resp.clicked() {
             self.thread_filter = ThreadFilter::Strangers;
             self.thread_list_cache = None;
@@ -12754,7 +12766,7 @@ impl ZaloGuiApp {
         );
         if hdr_resp
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Bấm để mở menu tài khoản")
+            .on_hover_text_named("Bấm để mở menu tài khoản")
             .clicked()
         {
             self.nav_toggle_profile_menu();
@@ -12801,19 +12813,19 @@ impl ZaloGuiApp {
         );
         if col_resp
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Thu gọn thanh điều hướng")
+            .on_hover_text_named("Thu gọn thanh điều hướng")
             .clicked()
         {
             self.set_nav_collapsed(ctx, true);
         }
         if nav_source_row(ui, pal, is_msg_nav, "Tất cả tin nhắn", &unread_txt, draw_icon_chat_nav)
-            .on_hover_text("Tin nhắn")
+            .on_hover_text_named("Tin nhắn")
             .clicked()
         {
             self.nav_open_messages();
         }
         if nav_source_row(ui, pal, is_cloud_selected, "Cloud của tôi", "", draw_icon_cloud)
-            .on_hover_text("Lưu trữ đám mây cá nhân")
+            .on_hover_text_named("Lưu trữ đám mây cá nhân")
             .clicked()
         {
             self.nav_open_cloud();
@@ -12828,13 +12840,13 @@ impl ZaloGuiApp {
         let group_cnt = self.threads.iter().filter(|t| t.is_group).count();
         let is_contacts_nav = !self.feed_modal_open && self.contacts_view_open;
         if nav_source_row(ui, pal, is_contacts_nav, "Danh bạ", "", draw_icon_contacts)
-            .on_hover_text(format!("Danh bạ ({direct_cnt} bạn bè · {group_cnt} nhóm)"))
+            .on_hover_text_named(format!("Danh bạ ({direct_cnt} bạn bè · {group_cnt} nhóm)"))
             .clicked()
         {
             self.nav_toggle_contacts();
         }
         if nav_source_row(ui, pal, self.feed_modal_open, "Nhật ký", "", draw_icon_feed)
-            .on_hover_text("Tường nhà / Nhật ký bạn bè")
+            .on_hover_text_named("Tường nhà / Nhật ký bạn bè")
             .clicked()
         {
             self.nav_open_feed();
@@ -12904,7 +12916,7 @@ impl ZaloGuiApp {
             live_snap.as_ref(),
             self.phone_sync_last_report.as_ref(),
         );
-        if sync_resp.on_hover_text(sync_tip).clicked() {
+        if sync_resp.on_hover_text_named(sync_tip).clicked() {
             self.nav_toggle_sync_popover(ctx);
         }
 
@@ -12927,7 +12939,7 @@ impl ZaloGuiApp {
             if has_upd_badge { "Mới" } else { "" },
             draw_icon_settings,
         );
-        if set_resp.on_hover_text(set_tip).clicked() {
+        if set_resp.on_hover_text_named(set_tip).clicked() {
             self.nav_toggle_settings(ctx, has_upd_badge);
         }
     }

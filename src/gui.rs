@@ -21,6 +21,7 @@ use crate::logger::{self, FindingLevel, LogEntry, ScanFinding};
 use crate::qr::QrLogin;
 use crate::session::Session;
 
+pub mod a11y;
 pub mod appearance;
 pub mod focus;
 pub mod navigation;
@@ -2678,7 +2679,7 @@ fn paint_traffic_lights(ui: &mut egui::Ui, close_hides: bool) -> (Rect, [bool; 3
                 }
             }
         }
-        clicked[i] = resp.on_hover_text(*tip).clicked();
+        clicked[i] = resp.on_hover_text_named(*tip).clicked();
     }
     (rect, clicked)
 }
@@ -2784,6 +2785,8 @@ pub struct ZaloGuiApp {
     quick_switch_pick: Option<String>,
     /// Ctrl+/ cheat sheet visibility.
     shortcut_sheet_open: bool,
+    /// Screen-reader announcement for the latest incoming message and when it was queued (PR-11).
+    a11y_live_message: Option<(String, std::time::Instant)>,
     /// Pending Alt(+Shift)+↑/↓ step: direction and whether only unread threads count.
     pending_thread_step: Option<(navigation::Direction, bool)>,
     /// Scroll the selected conversation row into view on the next sidebar pass.
@@ -3327,6 +3330,7 @@ impl ZaloGuiApp {
             quick_switch_keys: [false; 4],
             quick_switch_pick: None,
             shortcut_sheet_open: false,
+            a11y_live_message: None,
             pending_thread_step: None,
             scroll_to_selected_thread: false,
             drawer_overlay_last: None,
@@ -8957,6 +8961,7 @@ impl ZaloGuiApp {
             self.mark_active_thread_read_if_focused(ctx);
             self.render_app_lock_setup_modal(ctx, &pal);
             self.handle_navigation_shortcuts(ctx);
+            self.announce_incoming_message(ctx);
             self.render_chat_workspace(ctx, &pal);
             self.render_quick_switch(ctx, &pal);
             self.render_shortcut_sheet(ctx, &pal);
@@ -9425,7 +9430,7 @@ impl ZaloGuiApp {
                                 Stroke::new(1.4_f32, close_fg),
                             );
                             let to_tray = self.hides_to_tray();
-                            let close_resp = close_resp.on_hover_text(if to_tray {
+                            let close_resp = close_resp.on_hover_text_named(if to_tray {
                                 "Ẩn xuống khay hệ thống (thoát: menu icon khay hoặc Ctrl+Q)"
                             } else {
                                 "Đóng ứng dụng (Ctrl+Q)"
@@ -9474,7 +9479,7 @@ impl ZaloGuiApp {
                                     .rect_stroke(sq, Rounding::same(1.2), Stroke::new(1.3_f32, max_fg));
                             }
                             if max_resp
-                                .on_hover_text(if is_maximized {
+                                .on_hover_text_named(if is_maximized {
                                     "Khôi phục kích thước"
                                 } else {
                                     "Phóng to toàn màn hình"
@@ -9500,7 +9505,7 @@ impl ZaloGuiApp {
                                 [Pos2::new(mnc.x - 5.0, mnc.y), Pos2::new(mnc.x + 5.0, mnc.y)],
                                 Stroke::new(1.4_f32, min_fg),
                             );
-                            if min_resp.on_hover_text("Thu nhỏ").clicked() {
+                            if min_resp.on_hover_text_named("Thu nhỏ").clicked() {
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                             }
 
@@ -9539,7 +9544,7 @@ impl ZaloGuiApp {
                         );
                         if th_resp
                             .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text("Chuyển đổi giao diện Sáng / Tối")
+                            .on_hover_text_named("Chuyển đổi giao diện Sáng / Tối")
                             .clicked()
                         {
                             self.dark_mode = !self.dark_mode;
@@ -9597,7 +9602,7 @@ impl ZaloGuiApp {
                             );
                             if lock_resp
                                 .on_hover_cursor(CursorIcon::PointingHand)
-                                .on_hover_text(lock_tip)
+                                .on_hover_text_named(lock_tip)
                                 .clicked()
                             {
                                 if self.app_lock_config.enabled {
@@ -9644,7 +9649,7 @@ impl ZaloGuiApp {
                                     let r = ui
                                         .add(upd_pill)
                                         .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text(format!(
+                                        .on_hover_text_named(format!(
                                             "Đã có phiên bản v{} trên GitHub Releases — Bấm để xem chi tiết & cập nhật tự động",
                                             upd.latest_version
                                         ));
@@ -10334,7 +10339,7 @@ impl ZaloGuiApp {
         if ui
             .add(back)
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Thoát thêm tài khoản và quay lại phiên đang dùng")
+            .on_hover_text_named("Thoát thêm tài khoản và quay lại phiên đang dùng")
             .clicked()
         {
             self.exit_add_account();
@@ -11100,6 +11105,30 @@ impl ZaloGuiApp {
         self.toast_reveal_path = None;
         self.toast_kind = ToastKind::Info;
         self.toast_retry = None;
+    }
+
+    /// Expose the newest incoming message to screen readers as a polite live region for a few
+    /// seconds; the text is masked exactly like the notification popup.
+    fn announce_incoming_message(&mut self, ctx: &egui::Context) {
+        if let Some(popup) = self.incoming_popup.as_ref() {
+            let is_new = self
+                .a11y_live_message
+                .as_ref()
+                .is_none_or(|(_, at)| *at < popup.created_at);
+            if is_new {
+                let text = a11y::new_message_announcement(
+                    &popup.sender_name,
+                    &popup.preview_text,
+                    self.should_mask_notifications(),
+                );
+                self.a11y_live_message = Some((text, popup.created_at));
+            }
+        }
+        if let Some((text, at)) = self.a11y_live_message.as_ref() {
+            if at.elapsed() < std::time::Duration::from_secs(8) {
+                announce_live(ctx, Id::new("a11y_new_message_live"), text, false);
+            }
+        }
     }
 
     /// Drop the current toast and everything attached to it.

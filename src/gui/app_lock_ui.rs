@@ -7,7 +7,7 @@ use eframe::egui::{
 
 use super::theme::{
     draw_lucide_icon, icon_font, lucide, render_toggle_switch,
-    role_font, role_font_weighted, styled_input_frame, RichTextRoleExt, ThemePalette, Weight,
+    role_font, role_font_weighted, styled_input_frame, ResponseA11yExt, RichTextRoleExt, ThemePalette, Weight,
 };
 use super::type_scale::TextRole;
 use super::worker::{set_idle_lock_timeout_secs, WorkerCmd, WORKER_TX};
@@ -545,7 +545,7 @@ fn render_show_toggle_button(
     let resp = ui
         .add(btn)
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(if *show_passcode {
+        .on_hover_text_named(if *show_passcode {
             "Ẩn mã khoá"
         } else {
             "Hiện mã khoá để kiểm tra"
@@ -805,7 +805,7 @@ fn render_pin4_entry(
             }
             let resp = raw_resp
                 .on_hover_cursor(CursorIcon::Text)
-                .on_hover_text("Nhấn để nhập 4 chữ số PIN");
+                .on_hover_text_named("Nhấn để nhập 4 chữ số PIN");
             if resp.clicked() || resp.is_pointer_button_down_on() {
                 any_box_clicked = true;
             }
@@ -1034,7 +1034,7 @@ fn render_submit_button(
     .rounding(Rounding::same(6.0));
     let mut resp = ui.add(btn).on_hover_cursor(CursorIcon::PointingHand);
     if let Some(reason) = readiness_hint {
-        resp = resp.on_hover_text(reason);
+        resp = resp.on_hover_text_named(reason);
     }
     resp.clicked()
 }
@@ -1419,7 +1419,7 @@ impl ZaloGuiApp {
                                         );
                                         if x_resp
                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text("Đóng (Esc)")
+                                            .on_hover_text_named("Đóng (Esc)")
                                             .clicked()
                                         {
                                             close_modal = true;
@@ -1786,7 +1786,7 @@ impl ZaloGuiApp {
                                                                     CursorIcon::PointingHand,
                                                                 );
                                                             if !ready {
-                                                                resp = resp.on_hover_text(
+                                                                resp = resp.on_hover_text_named(
                                                                     "Nhập mật khẩu để mở khoá",
                                                                 );
                                                             }

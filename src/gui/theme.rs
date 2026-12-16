@@ -627,6 +627,50 @@ pub(super) fn font_family_semibold() -> egui::FontFamily {
     egui::FontFamily::Name("semibold".into())
 }
 
+/// Screen-reader naming for responses (PR-11).
+pub(super) trait ResponseA11yExt: Sized {
+    /// Give the widget an accessible name unless egui already set one (text buttons and
+    /// labels name themselves); click-sensing custom widgets also get the Button role.
+    fn named(self, name: &str) -> Self;
+    /// Tooltip that doubles as the accessible name, for icon-only buttons.
+    fn on_hover_text_named(self, text: impl Into<String>) -> Self;
+}
+
+impl ResponseA11yExt for egui::Response {
+    fn named(self, name: &str) -> Self {
+        let missing = self
+            .ctx
+            .accesskit_node_builder(self.id, |builder| builder.name().is_none())
+            .unwrap_or(false);
+        if missing {
+            let typ = if self.sense.click {
+                egui::WidgetType::Button
+            } else {
+                egui::WidgetType::Label
+            };
+            let enabled = self.enabled();
+            self.widget_info(|| egui::WidgetInfo::labeled(typ, enabled, name));
+        }
+        self
+    }
+
+    fn on_hover_text_named(self, text: impl Into<String>) -> Self {
+        let text = text.into();
+        self.named(&text).on_hover_text(text)
+    }
+}
+
+/// Mark `id` as a live region so screen readers announce `text` when it appears or changes;
+/// `urgent` interrupts (errors), otherwise it waits for a pause.
+pub(super) fn announce_live(ctx: &egui::Context, id: Id, text: &str, urgent: bool) {
+    use egui::accesskit::{Live, Role};
+    ctx.accesskit_node_builder(id, |builder| {
+        builder.set_role(if urgent { Role::Alert } else { Role::Status });
+        builder.set_live(if urgent { Live::Assertive } else { Live::Polite });
+        builder.set_name(text.to_string());
+    });
+}
+
 /// Opaque color from a `tokens` RGB triple.
 pub(super) fn rgb(c: super::tokens::Rgb) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
