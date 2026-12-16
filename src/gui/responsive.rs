@@ -522,3 +522,20 @@ pub fn badge_count_label(count: usize, cap: usize) -> String {
         count.to_string()
     }
 }
+
+/// Smallest pointer target (WCAG 2.2 target size, level AA).
+pub const MIN_HIT_TARGET: f32 = 24.0;
+
+/// `rect` grown around its center to at least `MIN_HIT_TARGET` on each axis; the painted size
+/// stays the same, only the clickable area widens. Rects already large enough are unchanged.
+pub fn min_hit_rect(rect: egui::Rect) -> egui::Rect {
+    let size = egui::Vec2::new(
+        rect.width().max(MIN_HIT_TARGET),
+        rect.height().max(MIN_HIT_TARGET),
+    );
+    if size == rect.size() {
+        rect
+    } else {
+        egui::Rect::from_center_size(rect.center(), size)
+    }
+}

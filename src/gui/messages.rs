@@ -2030,7 +2030,7 @@ fn render_code_block(ui: &mut egui::Ui, lang: &str, body: &str, pal: &ThemePalet
                     let label = code_copy_label(copied_at.map(|t| now - t));
                     let icon = if label == CODE_COPIED_LABEL { lucide::CHECK } else { lucide::COPY };
                     if ui
-                        .small_button(RichText::new(format!("{icon} {label}")).color(pal.text_secondary))
+                        .small_button(RichText::new(format!("{icon} {label}")).color(pal.text_secondary)).widen_hit(ui)
                         .on_hover_text_named(CODE_COPY_TOOLTIP)
                         .clicked()
                     {
@@ -2412,7 +2412,7 @@ fn render_location_card(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
         if ui
-            .small_button(format!("{} Mở rộng", lucide::SEARCH))
+            .small_button(format!("{} Mở rộng", lucide::SEARCH)).widen_hit(ui)
             .clicked()
         {
             action = Some(BubbleAction::OpenMapPopup {
@@ -2425,20 +2425,20 @@ fn render_location_card(
             });
         }
         if ui
-            .small_button(format!("{} Google Maps", lucide::EXTERNAL_LINK))
+            .small_button(format!("{} Google Maps", lucide::EXTERNAL_LINK)).widen_hit(ui)
             .clicked()
         {
             let _ = open_external_url(&crate::location::google_maps_url(loc.lat, loc.lon));
         }
         if ui
-            .small_button(format!("{} Sao chép", lucide::COPY))
+            .small_button(format!("{} Sao chép", lucide::COPY)).widen_hit(ui)
             .clicked()
         {
             ui.ctx().copy_text(coords_text.clone());
         }
         if failed_err.is_some()
             && ui
-                .small_button(format!("{} Thử tải lại", lucide::REFRESH))
+                .small_button(format!("{} Thử tải lại", lucide::REFRESH)).widen_hit(ui)
                 .clicked()
         {
             map_cache.failed.remove(&key);
@@ -7252,7 +7252,8 @@ pub(super) fn bubble_context_menu(
                                 .fill(Color32::TRANSPARENT)
                                 .min_size(Vec2::splat(20.0))
                                 .rounding(Rounding::same(4.0)),
-                            );
+                            )
+                            .widen_hit(ui);
                             let clear_clicked = clear_resp.clicked();
                             clear_resp.on_hover_text_named("Bỏ thả cảm xúc");
                             if clear_clicked {

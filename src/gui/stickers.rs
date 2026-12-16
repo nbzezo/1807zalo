@@ -1200,6 +1200,7 @@ impl ZaloGuiApp {
                     if has_q {
                         let (clr_r, clr_resp) =
                             ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+                        let clr_resp = clr_resp.widen_hit(ui);
                         if clr_resp.hovered() {
                             ui.painter().circle_filled(clr_r.center(), 8.0, pal.bg_hover);
                         }
@@ -1491,6 +1492,7 @@ impl ZaloGuiApp {
                         if has_q {
                             let (clr_r, clr_resp) =
                                 ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+                            let clr_resp = clr_resp.widen_hit(ui);
                             if clr_resp.hovered() {
                                 ui.painter().circle_filled(clr_r.center(), 8.0, pal.bg_hover);
                             }
@@ -1881,6 +1883,7 @@ impl ZaloGuiApp {
 
                     let (left_r, left_resp) =
                         ui.allocate_exact_size(Vec2::new(20.0, 34.0), Sense::click());
+                    let left_resp = left_resp.widen_hit(ui);
                     if left_resp.hovered() {
                         ui.painter().rect_filled(left_r, Rounding::same(6.0), pal.bg_hover);
                     }
@@ -1998,6 +2001,7 @@ impl ZaloGuiApp {
 
                     let (right_r, right_resp) =
                         ui.allocate_exact_size(Vec2::new(20.0, 34.0), Sense::click());
+                    let right_resp = right_resp.widen_hit(ui);
                     if right_resp.hovered() {
                         ui.painter().rect_filled(right_r, Rounding::same(6.0), pal.bg_hover);
                     }

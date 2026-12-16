@@ -1599,7 +1599,7 @@ impl ZaloGuiApp {
                                             }
                                             // Nút mở quản lý folders.
                                             if ui
-                                                .small_button("⚙")
+                                                .small_button("⚙").widen_hit(ui)
                                                 .on_hover_text_named("Quản lý Chat Folders")
                                                 .clicked()
                                             {
@@ -5833,6 +5833,7 @@ impl ZaloGuiApp {
                                                         Vec2::new(36.0, 20.0),
                                                         Sense::click(),
                                                     );
+                                                    let sw_resp = sw_resp.widen_hit(ui);
                                                     ui.painter().rect_filled(
                                                         sw_r,
                                                         Rounding::same(10.0),
@@ -6062,6 +6063,7 @@ impl ZaloGuiApp {
                                         let (id_rect, id_resp) = ui.allocate_exact_size(
                                             Vec2::new(98.0, 22.0), Sense::click(),
                                         );
+                                        let id_resp = id_resp.widen_hit(ui);
                                         ui.painter().rect_filled(
                                             id_rect,
                                             Rounding::same(5.0),
@@ -7219,7 +7221,7 @@ impl ZaloGuiApp {
                                     );
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         if ui
-                                            .small_button(format!("Bỏ ghim {}", lucide::X))
+                                            .small_button(format!("Bỏ ghim {}", lucide::X)).widen_hit(ui)
                                             .on_hover_cursor(CursorIcon::PointingHand)
                                             .clicked()
                                         {
@@ -7287,7 +7289,7 @@ impl ZaloGuiApp {
                                             Layout::right_to_left(Align::Center),
                                             |ui| {
                                                 if ui
-                                                    .small_button(lucide::X)
+                                                    .small_button(lucide::X).widen_hit(ui)
                                                     .on_hover_cursor(CursorIcon::PointingHand)
                                                     .on_hover_text_named("Ẩn thanh thông báo cập nhật")
                                                     .clicked()
@@ -7295,7 +7297,7 @@ impl ZaloGuiApp {
                                                     self.update_banner_dismissed = true;
                                                 }
                                                 if ui
-                                                    .small_button("Chi tiết")
+                                                    .small_button("Chi tiết").widen_hit(ui)
                                                     .on_hover_cursor(CursorIcon::PointingHand)
                                                     .clicked()
                                                 {
@@ -7367,7 +7369,7 @@ impl ZaloGuiApp {
                                     );
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         if ui
-                                            .small_button(format!("Xem tất cả {}", lucide::X))
+                                            .small_button(format!("Xem tất cả {}", lucide::X)).widen_hit(ui)
                                             .on_hover_cursor(CursorIcon::PointingHand)
                                             .clicked()
                                         {
@@ -7475,6 +7477,7 @@ impl ZaloGuiApp {
                                                             Vec2::splat(16.0),
                                                             Sense::click(),
                                                         );
+                                                    let clr_resp = clr_resp.widen_hit(ui);
                                                     if clr_resp.hovered() {
                                                         ui.painter().circle_filled(
                                                             clr_r.center(),
@@ -8857,7 +8860,7 @@ impl ZaloGuiApp {
                                             Layout::right_to_left(Align::Center),
                                             |ui| {
                                                 if ui
-                                                    .small_button(lucide::X)
+                                                    .small_button(lucide::X).widen_hit(ui)
                                                     .on_hover_cursor(CursorIcon::PointingHand)
                                                     .on_hover_text_named("Hủy trả lời")
                                                     .clicked()
@@ -8917,7 +8920,7 @@ impl ZaloGuiApp {
                                             Layout::right_to_left(Align::Center),
                                             |ui| {
                                                 if ui
-                                                    .small_button(lucide::X)
+                                                    .small_button(lucide::X).widen_hit(ui)
                                                     .on_hover_cursor(CursorIcon::PointingHand)
                                                     .on_hover_text_named("Hủy sửa")
                                                     .clicked()
@@ -8987,7 +8990,7 @@ impl ZaloGuiApp {
                                                 voice_send = true;
                                             }
                                             if ui
-                                                .small_button(lucide::X)
+                                                .small_button(lucide::X).widen_hit(ui)
                                                 .on_hover_cursor(CursorIcon::PointingHand)
                                                 .on_hover_text_named("Hủy ghi âm")
                                                 .clicked()
@@ -9068,7 +9071,7 @@ impl ZaloGuiApp {
                                     );
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         if ui
-                                            .small_button(format!("{} Hủy tất cả", lucide::X))
+                                            .small_button(format!("{} Hủy tất cả", lucide::X)).widen_hit(ui)
                                             .on_hover_cursor(CursorIcon::PointingHand)
                                             .on_hover_text_named("Bỏ toàn bộ tệp đang chờ (Esc)")
                                             .clicked()
@@ -9201,10 +9204,10 @@ impl ZaloGuiApp {
                                         .strong(),
                                     );
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if ui.small_button("Hủy").clicked() {
+                                        if ui.small_button("Hủy").widen_hit(ui).clicked() {
                                             cancel_sched_id = Some(next_sched.id);
                                         }
-                                        if ui.small_button("Quản lý").clicked() {
+                                        if ui.small_button("Quản lý").widen_hit(ui).clicked() {
                                             open_sched_mgr = true;
                                         }
                                     });
@@ -12424,10 +12427,10 @@ impl ZaloGuiApp {
                                             .color(pal.text_secondary),
                                         );
                                     });
-                                    if ui.small_button("Xem").clicked() {
+                                    if ui.small_button("Xem").widen_hit(ui).clicked() {
                                         jump = Some((r.thread_id.clone(), r.msg_id.clone()));
                                     }
-                                    if ui.small_button("🗑 Xoá").clicked() {
+                                    if ui.small_button("🗑 Xoá").widen_hit(ui).clicked() {
                                         del = Some(r.id);
                                     }
                                 });

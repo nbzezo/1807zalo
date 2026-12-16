@@ -8095,13 +8095,13 @@ impl ZaloGuiApp {
                                                     ui.with_layout(
                                                         Layout::right_to_left(Align::Center),
                                                         |ui| {
-                                                            if ui.small_button("Hủy").clicked() {
+                                                            if ui.small_button("Hủy").widen_hit(ui).clicked() {
                                                                 action_cancel = Some(item.id);
                                                             }
-                                                            if ui.small_button("Sửa").clicked() {
+                                                            if ui.small_button("Sửa").widen_hit(ui).clicked() {
                                                                 action_edit = Some(item.clone());
                                                             }
-                                                            if ui.small_button("Gửi ngay").clicked()
+                                                            if ui.small_button("Gửi ngay").widen_hit(ui).clicked()
                                                             {
                                                                 action_send_now =
                                                                     Some(item.clone());
@@ -8349,7 +8349,7 @@ impl ZaloGuiApp {
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            if ui.small_button("🗑 Xóa").clicked() {
+                                            if ui.small_button("🗑 Xóa").widen_hit(ui).clicked() {
                                                 delete_idx = Some(i);
                                             }
                                         },
@@ -8477,10 +8477,10 @@ impl ZaloGuiApp {
                                 ui.horizontal(|ui| {
                                     ui.label(egui::RichText::new(format!("★ {}", title)).role(TextRole::Label).strong().color(pal.text_primary));
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if ui.small_button("Bỏ lưu").clicked() {
+                                        if ui.small_button("Bỏ lưu").widen_hit(ui).clicked() {
                                             unsave = Some(item.msg_id.clone());
                                         }
-                                        if ui.small_button("Nhảy tới ➜").clicked() {
+                                        if ui.small_button("Nhảy tới ➜").widen_hit(ui).clicked() {
                                             if let Some(idx) = self.threads.iter().position(|t| t.id == item.thread_id) {
                                                 jump_to = Some((idx, item.msg_id.clone()));
                                             } else {
@@ -8515,7 +8515,7 @@ impl ZaloGuiApp {
                                     if due_te.changed() {
                                         self.saved_due_drafts.insert(item.msg_id.clone(), due_s.clone());
                                     }
-                                    if ui.small_button("Lưu").clicked() {
+                                    if ui.small_button("Lưu").widen_hit(ui).clicked() {
                                         let note = self.saved_note_drafts.get(&item.msg_id).cloned().unwrap_or_else(|| item.note.clone());
                                         let due_raw = self.saved_due_drafts.get(&item.msg_id).cloned().unwrap_or_default();
                                         let due_at = if due_raw.trim().is_empty() { item.due_at } else { crate::scheduler::parse_custom_schedule_input(&due_raw, chrono::Local::now().timestamp()).unwrap_or(item.due_at) };
@@ -14439,7 +14439,7 @@ impl ZaloGuiApp {
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if ui
-                                    .small_button(lucide::X)
+                                    .small_button(lucide::X).widen_hit(ui)
                                     .on_hover_cursor(CursorIcon::PointingHand)
                                     .on_hover_text_named("Ẩn xem trước liên kết")
                                     .clicked()

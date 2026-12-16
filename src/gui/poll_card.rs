@@ -417,7 +417,7 @@ fn render_poll_body(
             {
                 action = Some(PollCardAction::Submit(selection.clone()));
             }
-            if st.draft.is_some() && changed && ui.small_button("Hủy").clicked() {
+            if st.draft.is_some() && changed && ui.small_button("Hủy").widen_hit(ui).clicked() {
                 action = Some(PollCardAction::CancelDraft);
             }
         });

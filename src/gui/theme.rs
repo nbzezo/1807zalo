@@ -660,6 +660,26 @@ impl ResponseA11yExt for egui::Response {
     }
 }
 
+/// Pointer-target sizing for small controls (PR-12).
+pub(super) trait HitTargetExt: Sized {
+    /// Widen the clickable area to `MIN_HIT_TARGET` without changing what is painted.
+    fn widen_hit(self, ui: &egui::Ui) -> Self;
+}
+
+impl HitTargetExt for egui::Response {
+    fn widen_hit(self, ui: &egui::Ui) -> Self {
+        let hit = super::responsive::min_hit_rect(self.rect);
+        if hit == self.rect || !self.sense.click {
+            return self;
+        }
+        let extra = ui.interact(hit, self.id.with("min_hit_target"), Sense::click());
+        if extra.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        self | extra
+    }
+}
+
 /// Mark `id` as a live region so screen readers announce `text` when it appears or changes;
 /// `urgent` interrupts (errors), otherwise it waits for a pause.
 pub(super) fn announce_live(ctx: &egui::Context, id: Id, text: &str, urgent: bool) {
@@ -1834,6 +1854,7 @@ pub(super) fn render_toggle_switch(
     pal: &ThemePalette,
 ) -> egui::Response {
     let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(36.0, 20.0), Sense::click());
+    resp = resp.widen_hit(ui);
     if resp.clicked() {
         *value = !*value;
         resp.mark_changed();
