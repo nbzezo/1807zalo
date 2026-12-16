@@ -6464,7 +6464,7 @@ pub(super) fn render_chat_bubble(
                                             pal.danger_text,
                                         ),
                                         crate::message_model::DeliveryState::Read if is_latest_outgoing => {
-                                            (format!("{} · Đã xem", msg.time), pal.primary)
+                                            (format!("{} · Đã xem", msg.time), pal.primary_text)
                                         }
                                         _ if is_latest_outgoing => {
                                             (format!("{} · Đã nhận", msg.time), pal.bubble_out_meta)

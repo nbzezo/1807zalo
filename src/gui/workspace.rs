@@ -2069,11 +2069,16 @@ impl ZaloGuiApp {
                             let cur_label = self.settings.thread_labels.get(&t.id).cloned();
 
                             // macOS source-list selection: solid accent row, every token re-based on it.
-                            let sel_pal = is_selected.then(|| pal.on_selected_row());
+                            let row_hovered = row_resp.hovered();
+                            let sel_pal = if is_selected {
+                                Some(pal.on_selected_row())
+                            } else {
+                                row_hovered.then(|| pal.on_hovered_row())
+                            };
                             let rp = sel_pal.as_ref().unwrap_or(pal);
                             let bg = if is_selected {
                                 rp.bg_selected
-                            } else if row_resp.hovered() {
+                            } else if row_hovered {
                                 rp.bg_hover
                             } else {
                                 Color32::TRANSPARENT
@@ -2226,7 +2231,7 @@ impl ZaloGuiApp {
                                 let time_right = row_rect.right() - 9.0;
                                 if !row_time.is_empty() {
                                     let is_thread_unread = self.unread_counts.get(&t.id).copied().unwrap_or(0) > 0;
-                                    let time_col = if is_thread_unread { rp.primary } else { rp.text_muted };
+                                    let time_col = if is_thread_unread { rp.primary_text } else { rp.text_muted };
                                     ui.painter().text(
                                         Pos2::new(time_right, row_text_top + 13.5),
                                         egui::Align2::RIGHT_TOP,
@@ -6483,7 +6488,7 @@ impl ZaloGuiApp {
                                         let (sub_status_lbl, sub_status_col): (String, Color32) =
                                             if is_typing_now {
                                                 let who = self.typing_map.get(&thread_id).map(|(w, _)| w.as_str()).unwrap_or("Đang");
-                                                (format!("✍ {who} đang soạn thảo…"), pal.primary)
+                                                (format!("✍ {who} đang soạn thảo…"), pal.primary_text)
                                             } else if is_group {
                                                 let m_cnt = self.group_members_map.get(&thread_id)
                                                     .map(|m| m.len())
@@ -7216,7 +7221,7 @@ impl ZaloGuiApp {
                                     ui.label(
                                         RichText::new(format!("{} Tin ghim:", lucide::PIN))
                                             .size(12.5)
-                                            .color(pal.primary)
+                                            .color(pal.primary_text)
                                             .strong(),
                                     );
                                     ui.label(
@@ -8851,7 +8856,7 @@ impl ZaloGuiApp {
                                             ui.label(
                                                 RichText::new(format!("Đang trả lời {who}"))
                                                     .size(12.0)
-                                                    .color(pal.primary)
+                                                    .color(pal.primary_text)
                                                     .strong(),
                                             );
                                             ui.label(
@@ -8910,7 +8915,7 @@ impl ZaloGuiApp {
                                                         "Đang sửa tin nhắn (Enter để lưu — bên kia sẽ thấy thu hồi + tin mới)",
                                                     )
                                                     .size(12.0)
-                                                    .color(pal.primary)
+                                                    .color(pal.primary_text)
                                                     .strong(),
                                                 );
                                             });
@@ -9034,7 +9039,7 @@ impl ZaloGuiApp {
                                                 RichText::new(format!("✍  {typing_who} đang soạn thảo…"))
                                                     .size(12.5)
                                                     .italics()
-                                                    .color(pal.primary),
+                                                    .color(pal.primary_text),
                                             );
                                         });
                                     });
@@ -9070,7 +9075,7 @@ impl ZaloGuiApp {
                                             super::attachments::MAX_PENDING_ATTACHMENTS
                                         ))
                                         .size(12.0)
-                                        .color(pal.primary)
+                                        .color(pal.primary_text)
                                         .strong(),
                                     );
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -9326,7 +9331,7 @@ impl ZaloGuiApp {
                                                         ui.label(
                                                             RichText::new("Gửi nhanh")
                                                                 .size(16.0)
-                                                                .color(pal.primary)
+                                                                .color(pal.primary_text)
                                                                 .strong(),
                                                         );
                                                         ui.add_space(4.0);
@@ -9344,7 +9349,7 @@ impl ZaloGuiApp {
                                                                     "Video sẽ được gửi dạng Video phát trực tiếp",
                                                                 )
                                                                 .size(12.0)
-                                                                .color(pal.primary),
+                                                                .color(pal.primary_text),
                                                             );
                                                         }
                                                     });
@@ -11780,7 +11785,7 @@ impl ZaloGuiApp {
                             ui.label(
                                 RichText::new("👥  NHẮC ĐẾN THÀNH VIÊN (@mention)")
                                     .size(11.0)
-                                    .color(pal.primary)
+                                    .color(pal.primary_text)
                                     .strong(),
                             );
                         });

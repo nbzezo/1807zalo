@@ -1755,7 +1755,7 @@ impl ZaloGuiApp {
                         let btn = egui::Button::new(
                             RichText::new(cat_name)
                                 .size(11.5)
-                                .color(if is_sel { pal.primary } else { pal.text_secondary })
+                                .color(if is_sel { pal.primary_text } else { pal.text_secondary })
                                 .strong(),
                         )
                         .fill(if is_sel { pal.bg_selected } else { pal.bg_input_track })

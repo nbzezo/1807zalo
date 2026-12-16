@@ -23,6 +23,7 @@ use crate::session::Session;
 
 pub mod appearance;
 pub mod responsive;
+pub mod tokens;
 mod app_lock_ui;
 pub(crate) mod attachments;
 mod color_emoji;

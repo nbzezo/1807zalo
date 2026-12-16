@@ -457,7 +457,7 @@ nội dung vẫn bị che.
 - [x] PR-0a Ngân sách chiều rộng, drawer tự chuyển dạng nổi (chờ kiểm tra bằng mắt trên Windows)
 - [x] PR-0b Khung soạn tin không bị cắt đáy (chờ kiểm tra bằng mắt trên Windows)
 - [x] PR-0c Header chat ở chiều rộng hẹp (chờ kiểm tra bằng mắt trên Windows)
-- [ ] PR-1 Token màu và tương phản
+- [x] PR-1 Token màu và tương phản (chờ kiểm tra bằng mắt trên Windows)
 - [ ] PR-2 Nút Sao chép và nhãn tiếng Việt
 - [ ] PR-3 Landing
 - [ ] PR-4 Nền móng thang cỡ chữ + R13

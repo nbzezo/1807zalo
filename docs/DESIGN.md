@@ -14,7 +14,9 @@ colors:
   dark-text-primary: "#ECEDEF"
   dark-text-secondary: "#B8BCC4"
   dark-text-muted: "#9CA1AA"
+  dark-text-on-selected-muted: "#B8BCC4"
   dark-primary: "#2563EB"
+  dark-primary-text: "#6AAEFC"
   dark-primary-hover: "#60A5FA"
   dark-online: "#4ADE80"
   dark-danger: "#DC2626"
@@ -39,7 +41,9 @@ colors:
   light-text-primary: "#1D1D1F"
   light-text-secondary: "#4B5160"
   light-text-muted: "#646B78"
+  light-text-on-selected-muted: "#4B5160"
   light-primary: "#0068FF"
+  light-primary-text: "#0055D4"
   light-primary-hover: "#0055D4"
   light-online: "#047857"
   light-danger: "#C31818"
@@ -47,8 +51,8 @@ colors:
   light-bubble-out-bg: "#005FE8"
   light-bubble-out-text: "#FFFFFF"
   light-bubble-out-meta: "#E3EEFF"
-  light-bubble-in-bg: "#EEF0F3"
-  light-bubble-in-border: "#EEF0F3"
+  light-bubble-in-bg: "#EBEEF2"
+  light-bubble-in-border: "#C4CAD3"
   light-bubble-in-text: "#1D1D1F"
   light-bubble-in-meta: "#5C6470"
 typography:
@@ -117,11 +121,12 @@ Mật độ vừa phải, thiên về đọc nhanh: chữ nhỏ (đa số 11.5�
 
 ## Colors
 
-Bảng màu xám xanh lạnh, một nhấn xanh dương, màu trạng thái dịu. Nguồn: `ThemePalette::dark()` / `ThemePalette::light()`. Người dùng có thể ghi đè từng màu bằng `theme.json` (`#RRGGBB`), vì vậy **không bao giờ hard-code màu thay cho trường của palette**.
+Bảng màu xám xanh lạnh, một nhấn xanh dương, màu trạng thái dịu. Nguồn duy nhất của giá trị RGB: bảng `DARK` / `LIGHT` trong `src/gui/tokens.rs` (`ThemePalette::dark()` / `light()` đọc từ đó); `tests/theme_contrast_regressions.rs` kiểm tra tương phản WCAG của từng cặp chữ/nền. Người dùng có thể ghi đè từng màu bằng `theme.json` (`#RRGGBB`), vì vậy **không bao giờ hard-code màu thay cho trường của palette**.
 
 ### Primary
 - **Xanh hành động** (`dark-primary` / `light-primary`): nút chính, viền focus, avatar đang chọn, trạng thái "Đã xem" của tin gửi đi, viền chọn. Bản sáng là xanh Zalo.
-- **Xanh hover** (`*-primary-hover`): trạng thái hover của phần tử dùng primary.
+- **Xanh hover** (`*-primary-hover`): trạng thái hover của phần tử dùng primary; cũng là màu viền focus (>= 3:1 trên `bg-input`).
+- **Xanh chữ** (`*-primary-text`): khi màu nhấn dùng làm **màu chữ** (tiêu đề "Đang trả lời…", "Tin ghim", "Đã xem", nhãn đang chọn) trên canvas, sidebar, hàng hover/chọn. Đạt >= 4.5:1 trên mọi nền chính. `primary` (nền/viền) không dùng làm màu chữ vì bản tối chỉ đạt ~3:1. Khi người dùng đặt màu nhấn riêng, `primary-text` được dẫn xuất tự động cho đủ tương phản.
 
 ### Neutral
 - **Nền app** (`*-bg-app`): thanh điều hướng trái và khung ngoài cùng.
@@ -132,6 +137,7 @@ Bảng màu xám xanh lạnh, một nhấn xanh dương, màu trạng thái dị
 - **Nền ô nhập** (`*-bg-input`): ô tìm kiếm, ô soạn tin; tối hơn hoặc nhạt hơn nền cha để thành "giếng".
 - **Viền** (`*-border`): đường chia 1px.
 - **Chữ** (`*-text-primary` / `secondary` / `muted`): ba bậc. Muted chỉ dành cho thông tin phụ (giờ, mô tả), phải vẫn đọc được (bản sáng đạt ~4.6:1).
+- **Chữ phụ trên hàng nổi bật** (`*-text-on-selected-muted`): thay `muted` khi hàng đang hover hoặc nền `bg-selected` (palette `on_hovered_row()`, hàm `row_muted(highlighted)`), vì `muted` chỉ đạt ~4.4:1 trên các nền đó.
 
 ### Trạng thái
 - **Trực tuyến** (`*-online`): chấm online (đạt WCAG 2.1 AA >= 4.5:1 trên mọi nền chính).
@@ -140,13 +146,15 @@ Bảng màu xám xanh lạnh, một nhấn xanh dương, màu trạng thái dị
 
 ### Bong bóng chat
 - **Tin gửi đi** (`*-bubble-out-*`): xanh navy đậm ở bản tối, xanh nhạt ở bản sáng. Chữ phụ (giờ, trạng thái) dùng `bubble-out-meta`.
-- **Tin nhận** (`*-bubble-in-*`): trùng màu hover (tối) hoặc trắng có viền (sáng).
+- **Tin nhận** (`*-bubble-in-*`): trùng màu hover (tối, không viền) hoặc xám nhạt có viền `bubble-in-border` `#C4CAD3` (sáng, 1.65:1 với canvas trắng) để ranh giới bong bóng không bị mờ.
 - **Màu avatar chữ cái**: tám màu cố định trong `avatar_color_for`, chọn theo băm tên để cùng một người luôn cùng màu.
 
 ### Named Rules
 **The Palette-Only Rule.** Màu chỉ lấy từ `ThemePalette`. Cần màu mới thì thêm trường vào palette cho cả hai chế độ, không viết `Color32::from_rgb` tại chỗ.
 
 **The One Voice Rule.** `primary` chỉ xuất hiện ở hành động và trạng thái đang chọn. Không dùng nó làm màu trang trí.
+
+**The Accent Text Rule.** Chữ màu nhấn dùng `primary_text`, không dùng `primary`. `primary` dành cho nền, viền và icon trên nền đặc.
 
 **The Both Modes Rule.** Mọi thay đổi UI phải đẹp ở cả bản tối và bản sáng. Kiểm tra cả hai trước khi báo xong.
 
@@ -212,7 +220,7 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **6px** (nút nhỏ, n
 ### Bong bóng tin nhắn
 - **Hình:** bo 18px, góc phía người gửi ở chân bong bóng thu còn 6px; bong bóng nối tiếp trong cụm thu cả góc đầu (`bubble_cluster_rounding`). Không viền.
 - **Tin gửi đi:** căn phải, nền màu nhấn đặc `bubble-out-bg`, chữ trắng. Mọi thứ vẽ bên trong (link, trạng thái, chip, trích dẫn) dùng palette dẫn xuất `on_outgoing_bubble()` để luôn đọc được. Dòng cuối có giờ và trạng thái (Đang gửi / Đã nhận / Đã xem / Lỗi gửi) bằng chữ 11px.
-- **Tin nhận:** căn trái, nền xám nhạt `bubble-in-bg`, không viền (chỉ vẽ viền nếu `theme.json` đặt `bubble_in_border` khác nền), avatar 30px ở đầu cụm.
+- **Tin nhận:** căn trái, nền xám nhạt `bubble-in-bg`, avatar 30px ở đầu cụm. Viền 1px chỉ vẽ khi `bubble_in_border` khác nền: bản sáng mặc định có viền, bản tối không.
 - **Sticker / ảnh không khung:** nền trong suốt, đệm 2px.
 - **Tương tác:** nhấp đúp để trả lời; chuột phải mở menu; rê chuột hiện thanh cảm xúc.
 

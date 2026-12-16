@@ -19,7 +19,9 @@ pub(super) struct ThemePalette {
     pub(super) text_primary: Color32,
     pub(super) text_secondary: Color32,
     pub(super) text_muted: Color32,
+    pub(super) text_on_selected_muted: Color32,
     pub(super) primary: Color32,
+    pub(super) primary_text: Color32,
     pub(super) primary_hover: Color32,
     pub(super) accent_online: Color32,
     pub(super) danger: Color32,
@@ -65,25 +67,15 @@ pub fn palette_text_contrasts(dark: bool) -> Vec<(&'static str, f32)> {
         ("bubble_in_meta/bubble_in_bg", contrast_ratio(p.bubble_in_meta, p.bubble_in_bg)),
         ("selected_row_text/selected_row_bg", contrast_ratio(row.text_primary, row.bg_selected)),
         ("primary_fg/primary", contrast_ratio(p.primary_fg, p.primary)),
+        ("primary_text/bg_chat_canvas", contrast_ratio(p.primary_text, p.bg_chat_canvas)),
+        ("primary_text/bg_selected", contrast_ratio(p.primary_text, p.bg_selected)),
+        ("text_on_selected_muted/bg_selected", contrast_ratio(p.text_on_selected_muted, p.bg_selected)),
+        ("hovered_row_muted/bg_hover", contrast_ratio(p.on_hovered_row().text_muted, p.bg_hover)),
     ]
 }
 
-pub(crate) fn relative_luminance(c: Color32) -> f32 {
-    let srgb_to_linear = |v: u8| -> f32 {
-        let vf = v as f32 / 255.0;
-        if vf <= 0.04045 {
-            vf / 12.92
-        } else {
-            ((vf + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * srgb_to_linear(c.r()) + 0.7152 * srgb_to_linear(c.g()) + 0.0722 * srgb_to_linear(c.b())
-}
-
 pub(crate) fn contrast_ratio(c1: Color32, c2: Color32) -> f32 {
-    let l1 = relative_luminance(c1);
-    let l2 = relative_luminance(c2);
-    (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
+    super::tokens::contrast_ratio([c1.r(), c1.g(), c1.b()], [c2.r(), c2.g(), c2.b()])
 }
 
 impl ThemePalette {
@@ -120,75 +112,49 @@ impl ThemePalette {
     }
 
     pub(super) fn dark() -> Self {
-        // macOS-style dark surfaces (neutral graphite) + WCAG 2.1 AA contrast tokens (>= 4.5:1)
-        Self {
-            is_dark: true,
-            bg_app: Color32::from_rgb(38, 39, 43),          // #26272B source-list sidebar / title bar
-            bg_sidebar: Color32::from_rgb(32, 33, 37),      // #202125 conversation list
-            bg_chat_canvas: Color32::from_rgb(27, 28, 31),  // #1B1C1F reading area (one step deeper)
-            bg_elevated: Color32::from_rgb(42, 43, 48),     // #2A2B30
-            bg_hover: Color32::from_rgb(48, 50, 55),        // #303237
-            bg_selected: Color32::from_rgb(31, 58, 99),     // #1F3A63
-            bg_input: Color32::from_rgb(26, 27, 30),        // #1A1B1E (darker than bg_elevated)
-            bg_input_track: Color32::from_rgb(44, 46, 51),  // #2C2E33 segmented track
-            border: Color32::from_rgb(56, 58, 64),          // #383A40
-            text_primary: Color32::from_rgb(236, 237, 239), // #ECEDEF
-            text_secondary: Color32::from_rgb(184, 188, 196), // #B8BCC4
-            text_muted: Color32::from_rgb(156, 161, 170),   // #9CA1AA (5.8:1 on #26272B)
-            primary: Color32::from_rgb(37, 99, 235),        // #2563EB (5.17:1 with white)
-            primary_hover: Color32::from_rgb(96, 165, 250), // #60A5FA (4.99-5.51:1 on dark)
-            accent_online: Color32::from_rgb(74, 222, 128), // #4ADE80 (7.96-9.37:1 on dark)
-            danger: Color32::from_rgb(220, 38, 38),         // #DC2626 (4.83:1 with white)
-            danger_text: Color32::from_rgb(248, 113, 113),  // #F87171 (5.02-5.91:1 on dark)
-            warning: Color32::from_rgb(251, 191, 36),       // #FBBF24 (8.31-9.79:1 on dark)
-            reaction_star: Color32::from_rgb(251, 191, 36), // #FBBF24
-            code_bg: Color32::from_rgb(22, 23, 26),         // #16171A
-            link_text: Color32::from_rgb(96, 165, 250),     // #60A5FA
-            primary_fg: Color32::WHITE,
-            bubble_out_bg: Color32::from_rgb(26, 98, 214),    // #1A62D6 solid accent bubble (5.6:1 with white)
-            bubble_out_text: Color32::WHITE,                  // #FFFFFF
-            bubble_out_meta: Color32::from_rgb(227, 238, 255), // #E3EEFF (4.77:1)
-            bubble_in_bg: Color32::from_rgb(50, 52, 58),      // #32343A
-            bubble_in_border: Color32::from_rgb(50, 52, 58),  // #32343A (borderless)
-            bubble_in_text: Color32::from_rgb(236, 237, 239), // #ECEDEF
-            bubble_in_meta: Color32::from_rgb(163, 168, 177), // #A3A8B1 (5.9:1)
-        }
+        Self::from_tokens(true, &super::tokens::DARK)
     }
 
     pub(super) fn light() -> Self {
-        // macOS-style light surfaces (vibrancy-like grey sidebar, white canvas) + Zalo blue
-        // accent + WCAG 2.1 AA contrast (>= 4.5:1)
+        Self::from_tokens(false, &super::tokens::LIGHT)
+    }
+
+    /// Build a palette from built-in tokens (`gui::tokens`), the single source of RGB values.
+    fn from_tokens(is_dark: bool, t: &super::tokens::PaletteTokens) -> Self {
+        let c = |rgb: super::tokens::Rgb| Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
         Self {
-            is_dark: false,
-            bg_app: Color32::from_rgb(236, 238, 242),         // #ECEEF2 source-list sidebar / title bar
-            bg_sidebar: Color32::from_rgb(247, 248, 250),     // #F7F8FA conversation list
-            bg_chat_canvas: Color32::WHITE,                   // #FFFFFF reading area
-            bg_elevated: Color32::WHITE,                      // #FFFFFF
-            bg_hover: Color32::from_rgb(232, 234, 238),       // #E8EAEE
-            bg_selected: Color32::from_rgb(221, 233, 255),    // #DDE9FF
-            bg_input: Color32::WHITE,                         // #FFFFFF
-            bg_input_track: Color32::from_rgb(232, 234, 238), // #E8EAEE segmented track
-            border: Color32::from_rgb(217, 221, 228),         // #D9DDE4
-            text_primary: Color32::from_rgb(29, 29, 31),      // #1D1D1F
-            text_secondary: Color32::from_rgb(75, 81, 96),    // #4B5160
-            text_muted: Color32::from_rgb(100, 107, 120),     // #646B78 (4.54-5.0:1)
-            primary: Color32::from_rgb(0, 104, 255),          // #0068FF (4.75:1 with white)
-            primary_hover: Color32::from_rgb(0, 85, 212),     // #0055D4 (5.65:1 on #DDE9FF)
-            accent_online: Color32::from_rgb(4, 120, 87),     // #047857 (4.79-5.48:1)
-            danger: Color32::from_rgb(195, 24, 24),           // #C31818 (5.30-6.06:1)
-            danger_text: Color32::from_rgb(195, 24, 24),      // #C31818
-            warning: Color32::from_rgb(154, 91, 0),           // #9A5B00 (4.74-5.43:1)
-            reaction_star: Color32::from_rgb(154, 91, 0),     // #9A5B00
-            code_bg: Color32::from_rgb(241, 243, 246),        // #F1F3F6
-            link_text: Color32::from_rgb(0, 85, 212),         // #0055D4
-            primary_fg: Color32::WHITE,
-            bubble_out_bg: Color32::from_rgb(0, 95, 232),     // #005FE8 solid accent bubble (5.5:1 with white)
-            bubble_out_text: Color32::WHITE,                  // #FFFFFF
-            bubble_out_meta: Color32::from_rgb(227, 238, 255), // #E3EEFF (4.72:1)
-            bubble_in_bg: Color32::from_rgb(235, 238, 242),   // #EBEEF2
-            bubble_in_border: Color32::from_rgb(235, 238, 242), // #EBEEF2 (borderless)
-            bubble_in_text: Color32::from_rgb(29, 29, 31),    // #1D1D1F
-            bubble_in_meta: Color32::from_rgb(92, 100, 112),  // #5C6470 (5.2:1)
+            is_dark,
+            bg_app: c(t.bg_app),
+            bg_sidebar: c(t.bg_sidebar),
+            bg_chat_canvas: c(t.bg_chat_canvas),
+            bg_elevated: c(t.bg_elevated),
+            bg_hover: c(t.bg_hover),
+            bg_selected: c(t.bg_selected),
+            bg_input: c(t.bg_input),
+            bg_input_track: c(t.bg_input_track),
+            border: c(t.border),
+            text_primary: c(t.text_primary),
+            text_secondary: c(t.text_secondary),
+            text_muted: c(t.text_muted),
+            text_on_selected_muted: c(t.text_on_selected_muted),
+            primary: c(t.primary),
+            primary_text: c(t.primary_text),
+            primary_hover: c(t.primary_hover),
+            accent_online: c(t.accent_online),
+            danger: c(t.danger),
+            danger_text: c(t.danger_text),
+            warning: c(t.warning),
+            reaction_star: c(t.reaction_star),
+            code_bg: c(t.code_bg),
+            link_text: c(t.link_text),
+            primary_fg: c(t.primary_fg),
+            bubble_out_bg: c(t.bubble_out_bg),
+            bubble_out_text: c(t.bubble_out_text),
+            bubble_out_meta: c(t.bubble_out_meta),
+            bubble_in_bg: c(t.bubble_in_bg),
+            bubble_in_border: c(t.bubble_in_border),
+            bubble_in_text: c(t.bubble_in_text),
+            bubble_in_meta: c(t.bubble_in_meta),
         }
     }
 
@@ -201,11 +167,49 @@ impl ThemePalette {
             text_primary: fg,
             text_secondary: fg,
             text_muted: fg,
+            text_on_selected_muted: fg,
             primary: fg,
+            primary_text: fg,
             primary_hover: fg,
             primary_fg: self.primary,
             ..*self
         }
+    }
+
+    /// Palette for a hovered list row (`bg_hover` fill): secondary text steps up to
+    /// `text_on_selected_muted` so it keeps WCAG AA contrast on the darker/lighter fill.
+    pub(super) fn on_hovered_row(&self) -> Self {
+        Self {
+            text_muted: self.text_on_selected_muted,
+            ..*self
+        }
+    }
+
+    /// Secondary-text color for a list row, picking the highlighted variant when the row is
+    /// selected (`bg_selected` fill) or hovered.
+    pub(super) fn row_muted(&self, highlighted: bool) -> Color32 {
+        if highlighted {
+            self.text_on_selected_muted
+        } else {
+            self.text_muted
+        }
+    }
+
+    /// Accent variant of `accent` that reads as text (>= 4.5:1) on every main surface,
+    /// mixing it toward white (dark mode) or black (light mode) until it does.
+    fn readable_accent_text(&self, accent: Color32) -> Color32 {
+        let target = if self.is_dark { 255.0_f32 } else { 0.0_f32 };
+        let surfaces = [self.bg_app, self.bg_sidebar, self.bg_chat_canvas, self.bg_hover, self.bg_selected];
+        let mut candidate = Color32::from_rgb(accent.r(), accent.g(), accent.b());
+        for step in 0..=20_u8 {
+            let t = f32::from(step) / 20.0;
+            let mix = |v: u8| (f32::from(v) + (target - f32::from(v)) * t).round().clamp(0.0, 255.0) as u8;
+            candidate = Color32::from_rgb(mix(accent.r()), mix(accent.g()), mix(accent.b()));
+            if surfaces.iter().all(|s| contrast_ratio(candidate, *s) >= 4.5) {
+                break;
+            }
+        }
+        candidate
     }
 
     /// Palette for widgets painted *inside* a solid outgoing bubble: every surface and text
@@ -225,7 +229,9 @@ impl ThemePalette {
             text_primary: fg,
             text_secondary: meta,
             text_muted: meta,
+            text_on_selected_muted: meta,
             primary: fg,
+            primary_text: fg,
             primary_hover: fg,
             primary_fg: self.bubble_out_bg,
             link_text: fg,
@@ -361,7 +367,9 @@ impl ThemePalette {
             ("text_primary", &mut self.text_primary),
             ("text_secondary", &mut self.text_secondary),
             ("text_muted", &mut self.text_muted),
+            ("text_on_selected_muted", &mut self.text_on_selected_muted),
             ("primary", &mut self.primary),
+            ("primary_text", &mut self.primary_text),
             ("primary_hover", &mut self.primary_hover),
             ("accent_online", &mut self.accent_online),
             ("danger", &mut self.danger),
@@ -404,7 +412,9 @@ impl ThemePalette {
                 "text_primary": format_hex_color(p.text_primary),
                 "text_secondary": format_hex_color(p.text_secondary),
                 "text_muted": format_hex_color(p.text_muted),
+                "text_on_selected_muted": format_hex_color(p.text_on_selected_muted),
                 "primary": format_hex_color(p.primary),
+                "primary_text": format_hex_color(p.primary_text),
                 "primary_hover": format_hex_color(p.primary_hover),
                 "accent_online": format_hex_color(p.accent_online),
                 "danger": format_hex_color(p.danger),
@@ -454,6 +464,7 @@ impl ThemePalette {
             if let Some(c) = parse_hex_color(hex).filter(|c| c.a() > 0) {
                 let effective = blend_over(c, self.bg_app);
                 self.primary = c;
+                self.primary_text = self.readable_accent_text(effective);
                 self.primary_hover = Color32::from_rgba_unmultiplied(
                     c.r().saturating_add(25),
                     c.g().saturating_add(25),

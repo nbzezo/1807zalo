@@ -10852,7 +10852,7 @@ impl ZaloGuiApp {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new("Sao chép").size(12.5).color(pal.primary),
+                                    RichText::new("Sao chép").size(12.5).color(pal.primary_text),
                                 )
                                 .min_size(Vec2::new(88.0, 28.0)),
                             )
@@ -10890,7 +10890,7 @@ impl ZaloGuiApp {
                                     .selectable_label(
                                         selected,
                                         RichText::new(&sheet.name).size(12.0).color(if selected {
-                                            pal.primary
+                                            pal.primary_text
                                         } else {
                                             pal.text_secondary
                                         }),
@@ -10993,7 +10993,7 @@ impl ZaloGuiApp {
                                                 RichText::new(Self::excel_col_label(col))
                                                     .size(11.5)
                                                     .strong()
-                                                    .color(pal.primary),
+                                                    .color(pal.primary_text),
                                             );
                                         }
                                         ui.end_row();
@@ -11039,7 +11039,7 @@ impl ZaloGuiApp {
                                 ui.label(
                                     RichText::new(hdr.trim_matches(['=', ' ', '[', ']']))
                                         .size(12.5)
-                                        .color(pal.primary)
+                                        .color(pal.primary_text)
                                         .strong(),
                                 );
                                 ui.add_space(6.0);
@@ -11185,7 +11185,7 @@ impl ZaloGuiApp {
                                 ui.label(
                                     RichText::new(format!("Tìm thấy {} dòng khớp:", matches.len()))
                                         .size(11.5)
-                                        .color(pal.primary),
+                                        .color(pal.primary_text),
                                 );
                                 ui.add_space(4.0);
                                 for (idx, line) in matches {
@@ -12098,7 +12098,7 @@ impl ZaloGuiApp {
                                         egui::Align2::RIGHT_CENTER,
                                         "Nhóm",
                                         FontId::proportional(11.0),
-                                        pal.text_muted,
+                                        pal.row_muted(selected || row_resp.hovered()),
                                     );
                                 }
 
