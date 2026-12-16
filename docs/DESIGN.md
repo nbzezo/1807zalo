@@ -3,14 +3,16 @@ name: 1807zalo (ứng dụng desktop egui)
 description: Ứng dụng Zalo native gọn nhẹ, tối ưu cho người dùng làm việc cả ngày; bố cục và bề mặt theo phong cách macOS, màu nhấn xanh Zalo.
 colors:
   dark-bg-app: "#26272B"
-  dark-bg-sidebar: "#222327"
-  dark-bg-chat-canvas: "#1E1F22"
+  dark-bg-sidebar: "#202125"
+  dark-bg-chat-canvas: "#1B1C1F"
   dark-bg-elevated: "#2A2B30"
   dark-bg-hover: "#303237"
   dark-bg-selected: "#1F3A63"
   dark-bg-input: "#1A1B1E"
   dark-bg-input-track: "#2C2E33"
-  dark-border: "#34363B"
+  dark-bg-popover: "#21252B"
+  dark-scrim: "#060910B2"
+  dark-border: "#383A40"
   dark-text-primary: "#ECEDEF"
   dark-text-secondary: "#B8BCC4"
   dark-text-muted: "#9CA1AA"
@@ -22,11 +24,19 @@ colors:
   dark-danger: "#DC2626"
   dark-danger-text: "#F87171"
   dark-warning: "#FBBF24"
+  dark-warning-bg: "#342916"
+  dark-warning-border: "#F59E0B"
+  dark-warning-fg: "#FEF3C7"
+  dark-success: "#15803D"
+  dark-reaction-star: "#FBBF24"
+  dark-code-bg: "#16171A"
+  dark-link-text: "#60A5FA"
+  dark-primary-fg: "#FFFFFF"
   dark-bubble-out-bg: "#1A62D6"
   dark-bubble-out-text: "#FFFFFF"
   dark-bubble-out-meta: "#E3EEFF"
-  dark-bubble-in-bg: "#2E3035"
-  dark-bubble-in-border: "#2E3035"
+  dark-bubble-in-bg: "#32343A"
+  dark-bubble-in-border: "#32343A"
   dark-bubble-in-text: "#ECEDEF"
   dark-bubble-in-meta: "#A3A8B1"
   light-bg-app: "#ECEEF2"
@@ -37,7 +47,9 @@ colors:
   light-bg-selected: "#DDE9FF"
   light-bg-input: "#FFFFFF"
   light-bg-input-track: "#E8EAEE"
-  light-border: "#E1E4E9"
+  light-bg-popover: "#FFFFFF"
+  light-scrim: "#0F172A84"
+  light-border: "#D9DDE4"
   light-text-primary: "#1D1D1F"
   light-text-secondary: "#4B5160"
   light-text-muted: "#646B78"
@@ -47,7 +59,16 @@ colors:
   light-primary-hover: "#0055D4"
   light-online: "#047857"
   light-danger: "#C31818"
+  light-danger-text: "#C31818"
   light-warning: "#9A5B00"
+  light-warning-bg: "#FFFBEB"
+  light-warning-border: "#D97706"
+  light-warning-fg: "#92400E"
+  light-success: "#15803D"
+  light-reaction-star: "#9A5B00"
+  light-code-bg: "#F1F3F6"
+  light-link-text: "#0055D4"
+  light-primary-fg: "#FFFFFF"
   light-bubble-out-bg: "#005FE8"
   light-bubble-out-text: "#FFFFFF"
   light-bubble-out-meta: "#E3EEFF"
@@ -153,6 +174,9 @@ Bảng màu xám xanh lạnh, một nhấn xanh dương, màu trạng thái dị
 - **Chữ phụ trên hàng nổi bật** (`*-text-on-selected-muted`): thay `muted` khi hàng đang hover hoặc nền `bg-selected` (palette `on_hovered_row()`, hàm `row_muted(highlighted)`), vì `muted` chỉ đạt ~4.4:1 trên các nền đó.
 
 ### Trạng thái
+- **Popover** (`*-bg-popover`): menu ngữ cảnh, thanh công cụ nổi. **Scrim** (`*-scrim`, có alpha): lớp làm tối phía sau hộp thoại và màn hình khoá.
+- **Băng cảnh báo** (`*-warning-bg` / `*-warning-border` / `*-warning-fg`): thông báo như "Hẹn giờ chỉ chạy khi app đang mở"; chữ đạt >= 4.5:1 trên nền.
+- **Thành công** (`*-success`): nút xác nhận nền xanh, chữ trắng đạt >= 4.5:1.
 - **Trực tuyến** (`*-online`): chấm online (đạt WCAG 2.1 AA >= 4.5:1 trên mọi nền chính).
 - **Nguy hiểm** (`*-danger` / `dark-danger-text`): nút xóa, thu hồi, lỗi gửi.
 - **Cảnh báo** (`*-warning`): nhấn nhẹ cảnh báo; trạng thái sao "Đã lưu" dùng token `reaction-star` đạt >= 4.5:1 (Dark `#FBBF24`, Light `#9A5B00`).
@@ -163,7 +187,9 @@ Bảng màu xám xanh lạnh, một nhấn xanh dương, màu trạng thái dị
 - **Màu avatar chữ cái**: tám màu cố định trong `avatar_color_for`, chọn theo băm tên để cùng một người luôn cùng màu.
 
 ### Named Rules
-**The Palette-Only Rule.** Màu chỉ lấy từ `ThemePalette`. Cần màu mới thì thêm trường vào palette cho cả hai chế độ, không viết `Color32::from_rgb` tại chỗ.
+**The Palette-Only Rule.** Màu chỉ lấy từ `ThemePalette`. Cần màu mới thì thêm trường vào `tokens::DARK`/`LIGHT` cho cả hai chế độ (tự có trong `theme.json` mẫu), không viết `Color32::from_rgb` tại chỗ. Màu cố định có chủ đích (ba nút cửa sổ, màu nhãn phân loại, màu loại tệp, bảng màu nhấn mẫu, bản đồ, khung tối của trình xem ảnh/video/bản đồ) là hằng có tên trong `tokens::fixed`, dùng qua `rgb()`/`rgba()`; lớp phủ trung tính dùng `Color32::from_black_alpha`/`from_white_alpha`; bề mặt trong suốt dùng `with_alpha(pal.x, a)`. `scripts/check_invariants.py` (R14) chặn mọi `Color32::from_rgb*` ngoài `theme.rs`/`tokens.rs`.
+
+**The Doc-Sync Rule.** Frontmatter của tài liệu này được `tests/design_doc_sync.rs` so với `gui::tokens` và `gui::type_scale`: đổi màu hoặc cỡ chữ trong code mà không sửa ở đây thì test đỏ, ghi rõ khoá nào lệch.
 
 **The One Voice Rule.** `primary` chỉ xuất hiện ở hành động và trạng thái đang chọn. Không dùng nó làm màu trang trí.
 
@@ -297,6 +323,15 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **6px** (nút nhỏ, n
 - `Alt+↑` / `Alt+↓`: hội thoại trước / sau trong danh sách đang hiển thị; `Alt+Shift+↑` / `Alt+Shift+↓`: hội thoại chưa đọc trước / sau. Dừng ở đầu/cuối danh sách, không quay vòng; hàng được chọn tự cuộn vào khung nhìn.
 - `Esc` đóng lần lượt: popover/hộp thoại → Info Drawer dạng nổi → xoá ô tìm kiếm sidebar.
 - Không đổi hội thoại khi bộ gõ (IME) đang soạn chữ. Phím mới không được trùng phím đang có (kiểm tra trong `tests/font_icon_and_shortcut_regressions.rs`).
+
+### Trợ năng (trình đọc màn hình)
+- AccessKit bật cho mọi nền tảng (`eframe` feature `accesskit`): NVDA/Narrator trên Windows, VoiceOver trên macOS, Orca trên Linux.
+- Nút chỉ có icon lấy tooltip làm tên đọc (`on_hover_text_named`); widget đã tự có tên (nút chữ, nhãn) giữ tên của nó (`ResponseA11yExt::named`).
+- Hàng hội thoại đọc là "Nhóm Dự án Hạ Long, 2 tin chưa đọc, 14:15, Phạm Quốc Việt: …" (`gui::a11y::accessible_row_label`); bong bóng đọc là "Bạn, 14:15: …, Đã xem" (`accessible_bubble_label`).
+- Tin mới được báo qua vùng thông báo lịch sự (`announce_live`, Polite); toast lỗi báo ngay (Assertive). Khi app khoá và ẩn nội dung thông báo, chỉ đọc "Tin nhắn mới".
+
+### Vùng bấm
+- Mọi vùng bấm tối thiểu 24×24px (`responsive::MIN_HIT_TARGET`, WCAG 2.2 AA). Nút nhỏ hơn (`small_button`, nút ✕ trên pill, công tắc, ô xoá tìm kiếm) giữ kích thước vẽ, chỉ nới vùng bấm quanh tâm bằng `widen_hit(ui)`.
 
 ## Do's and Don'ts
 

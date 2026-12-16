@@ -140,6 +140,51 @@ pub const LIGHT: PaletteTokens = PaletteTokens {
     bubble_in_meta: [0x5C, 0x64, 0x70],
 };
 
+impl PaletteTokens {
+    /// Every opaque color token as `(field name, rgb)`, in declaration order; `scrim` (the only
+    /// translucent token) is read directly. Used by the design-doc sync test.
+    pub fn opaque_entries(&self) -> [(&'static str, Rgb); 36] {
+        [
+            ("bg_app", self.bg_app),
+            ("bg_sidebar", self.bg_sidebar),
+            ("bg_chat_canvas", self.bg_chat_canvas),
+            ("bg_elevated", self.bg_elevated),
+            ("bg_hover", self.bg_hover),
+            ("bg_selected", self.bg_selected),
+            ("bg_input", self.bg_input),
+            ("bg_input_track", self.bg_input_track),
+            ("bg_popover", self.bg_popover),
+            ("border", self.border),
+            ("text_primary", self.text_primary),
+            ("text_secondary", self.text_secondary),
+            ("text_muted", self.text_muted),
+            ("text_on_selected_muted", self.text_on_selected_muted),
+            ("primary", self.primary),
+            ("primary_text", self.primary_text),
+            ("primary_hover", self.primary_hover),
+            ("accent_online", self.accent_online),
+            ("danger", self.danger),
+            ("danger_text", self.danger_text),
+            ("warning", self.warning),
+            ("warning_bg", self.warning_bg),
+            ("warning_border", self.warning_border),
+            ("warning_fg", self.warning_fg),
+            ("success", self.success),
+            ("reaction_star", self.reaction_star),
+            ("code_bg", self.code_bg),
+            ("link_text", self.link_text),
+            ("primary_fg", self.primary_fg),
+            ("bubble_out_bg", self.bubble_out_bg),
+            ("bubble_out_text", self.bubble_out_text),
+            ("bubble_out_meta", self.bubble_out_meta),
+            ("bubble_in_bg", self.bubble_in_bg),
+            ("bubble_in_border", self.bubble_in_border),
+            ("bubble_in_text", self.bubble_in_text),
+            ("bubble_in_meta", self.bubble_in_meta),
+        ]
+    }
+}
+
 /// Colors that are deliberately the same in both modes and are not user-themable: OS window
 /// controls, third-party brand/file-type hues, label categories, map rendering and the dark
 /// chrome of the photo/video/map viewers. Every hard-coded color outside `theme.rs` lives here.

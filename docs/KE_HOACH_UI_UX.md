@@ -473,4 +473,4 @@ nội dung vẫn bị che.
 - [x] PR-10 Màu về palette + R14 (ngưỡng 0)
 - [x] PR-11 AccessKit (chờ thử NVDA/Narrator trên Windows và đo RAM)
 - [x] PR-12 Vùng bấm tối thiểu
-- [ ] PR-13 Đồng bộ `DESIGN.md`
+- [x] PR-13 Đồng bộ `DESIGN.md`
