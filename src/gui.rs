@@ -3136,6 +3136,7 @@ impl ZaloGuiApp {
             loaded_settings.block_seen,
         );
         let dark_mode = resolve_dark_mode(&loaded_settings.theme_mode, &cc.egui_ctx);
+        egui_glow::painter::set_light_mode_text(!dark_mode);
         let mut initial_palette = ThemePalette::load_with_custom_override(dark_mode);
         initial_palette.apply_custom_colors(
             loaded_settings.custom_primary_color.as_deref(),
@@ -8660,6 +8661,9 @@ impl ZaloGuiApp {
             self.theme_dirty = true;
         }
         if self.theme_dirty {
+            if egui_glow::painter::set_light_mode_text(!self.dark_mode) {
+                ctx.request_repaint();
+            }
             self.refresh_cached_palette();
             self.cached_palette.apply_to_ctx_with_anim(
                 ctx,

@@ -6940,6 +6940,7 @@ dependencies = [
  "curve25519-dalek",
  "eframe",
  "egui-winit",
+ "egui_glow",
  "flate2",
  "futures-util",
  "generic-array",

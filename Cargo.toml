@@ -15,6 +15,8 @@ egui_glow = { path = "vendor/egui_glow" }
 
 [dependencies]
 unicode-normalization = "0.1"
+# Vendored (see [patch.crates-io]); used directly to pick the glyph coverage curve per theme.
+egui_glow = { version = "0.29", default-features = false }
 aes = "0.8"
 cbc = "0.1"
 cipher = "0.4"

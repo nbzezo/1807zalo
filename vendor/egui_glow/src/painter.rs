@@ -1,7 +1,13 @@
 #![allow(clippy::collapsible_else_if)]
 #![allow(unsafe_code)]
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 
 use egui::{
     emath::Rect,
@@ -103,6 +109,37 @@ pub struct Painter {
 
     /// Used to make sure we are destroyed correctly.
     destroyed: bool,
+
+    /// 1807zalo patch: raw glyph coverage of every font atlas, kept so the atlas can be
+    /// re-uploaded with another coverage curve when the app switches light/dark mode.
+    font_coverage: HashMap<egui::TextureId, FontCoverage>,
+
+    /// Coverage curve the font atlases were last uploaded with (`true` = light mode).
+    font_curve_light: bool,
+}
+
+/// Quantized coverage (`0..=255`) of one font atlas texture.
+struct FontCoverage {
+    size: [usize; 2],
+    options: egui::TextureOptions,
+    pixels: Vec<u8>,
+}
+
+/// Whether text is drawn dark-on-light (`true`) or light-on-dark (`false`).
+static LIGHT_MODE_TEXT: AtomicBool = AtomicBool::new(false);
+
+/// Tell every painter which coverage curve to use for glyphs.
+///
+/// Light mode uses linear coverage, dark mode `2c - c^2` (egui >= 0.32 defaults). Painters
+/// re-upload their font atlases on the next frame after the value changes. Returns `true`
+/// when the value changed.
+pub fn set_light_mode_text(light: bool) -> bool {
+    LIGHT_MODE_TEXT.swap(light, Ordering::Relaxed) != light
+}
+
+/// Current value set by [`set_light_mode_text`].
+pub fn light_mode_text() -> bool {
+    LIGHT_MODE_TEXT.load(Ordering::Relaxed)
 }
 
 /// A callback function that can be used to compose an [`egui::PaintCallback`] for custom rendering
@@ -274,6 +311,8 @@ impl Painter {
                 next_native_tex_id: 1 << 32,
                 textures_to_destroy: Vec::new(),
                 destroyed: false,
+                font_coverage: HashMap::new(),
+                font_curve_light: light_mode_text(),
             })
         }
     }
@@ -368,8 +407,16 @@ impl Painter {
     ) {
         crate::profile_function!();
 
+        let want_light = light_mode_text();
+        let curve_changed = want_light != self.font_curve_light;
+        self.font_curve_light = want_light;
+
         for (id, image_delta) in &textures_delta.set {
             self.set_texture(*id, image_delta);
+        }
+
+        if curve_changed {
+            self.reupload_font_atlases();
         }
 
         self.paint_primitives(screen_size_px, pixels_per_point, clipped_primitives);
@@ -539,20 +586,12 @@ impl Painter {
                     "Mismatch between texture size and texel count"
                 );
 
-                let data: Vec<u8> = {
-                    crate::profile_scope!("font -> sRGBA");
-                    // 1807zalo patch: upstream maps coverage through `c^0.55`, which lifts the
-                    // faint anti-aliasing fringe of every glyph and makes small text look soft.
-                    // `2c - c^2` (egui >= 0.31 default) keeps stems solid with a tight edge.
-                    image
-                        .pixels
-                        .iter()
-                        .flat_map(|&coverage| {
-                            let a = alpha_from_coverage(coverage);
-                            [a, a, a, a]
-                        })
-                        .collect()
-                };
+                // 1807zalo patch: upstream maps coverage through `c^0.55`, which lifts the
+                // faint anti-aliasing fringe of every glyph and makes small text look soft.
+                // The curve now follows the theme (see `alpha_from_coverage_for`).
+                let coverage: Vec<u8> = image.pixels.iter().map(|&c| quantize_coverage(c)).collect();
+                self.store_font_coverage(tex_id, delta, image.size, &coverage);
+                let data = font_rgba(&coverage, self.font_curve_light);
 
                 self.upload_texture_srgb(delta.pos, image.size, delta.options, &data);
             }
@@ -654,7 +693,67 @@ impl Painter {
         }
     }
 
+    /// Keep the raw coverage of a font atlas (full image or patched region).
+    fn store_font_coverage(
+        &mut self,
+        tex_id: egui::TextureId,
+        delta: &egui::epaint::ImageDelta,
+        [w, h]: [usize; 2],
+        coverage: &[u8],
+    ) {
+        match delta.pos {
+            None => {
+                self.font_coverage.insert(
+                    tex_id,
+                    FontCoverage {
+                        size: [w, h],
+                        options: delta.options,
+                        pixels: coverage.to_vec(),
+                    },
+                );
+            }
+            Some([x, y]) => {
+                let Some(atlas) = self.font_coverage.get_mut(&tex_id) else {
+                    return;
+                };
+                let [aw, ah] = atlas.size;
+                if x + w > aw || y + h > ah {
+                    // Out-of-range patch: drop the cache so a stale atlas is never re-uploaded.
+                    self.font_coverage.remove(&tex_id);
+                    return;
+                }
+                for row in 0..h {
+                    let dst = (y + row) * aw + x;
+                    let src = row * w;
+                    atlas.pixels[dst..dst + w].copy_from_slice(&coverage[src..src + w]);
+                }
+            }
+        }
+    }
+
+    /// Re-upload every cached font atlas with the current coverage curve.
+    fn reupload_font_atlases(&mut self) {
+        let ids: Vec<egui::TextureId> = self.font_coverage.keys().copied().collect();
+        for id in ids {
+            let Some(&glow_texture) = self.textures.get(&id) else {
+                continue;
+            };
+            let Some((size, options, data)) = self
+                .font_coverage
+                .get(&id)
+                .map(|a| (a.size, a.options, font_rgba(&a.pixels, self.font_curve_light)))
+            else {
+                continue;
+            };
+            unsafe {
+                self.gl.bind_texture(glow::TEXTURE_2D, Some(glow_texture));
+            }
+            self.upload_texture_srgb(None, size, options, &data);
+        }
+    }
+
     pub fn free_texture(&mut self, tex_id: egui::TextureId) {
+        self.font_coverage.remove(&tex_id);
         if let Some(old_tex) = self.textures.remove(&tex_id) {
             unsafe { self.gl.delete_texture(old_tex) };
         }
@@ -819,9 +918,38 @@ fn set_clip_rect(
     }
 }
 
-/// Premultiplied glyph alpha for a rasterized coverage value (`2c - c^2`, rounded to `u8`).
+/// Quantize a rasterized coverage value to `0..=255`.
+#[inline]
+fn quantize_coverage(coverage: f32) -> u8 {
+    let c = if coverage.is_finite() { coverage.max(0.0).min(1.0) } else { 0.0 };
+    (c * 255.0 + 0.5) as u8
+}
+
+/// Premultiplied RGBA texels for quantized coverage under the light/dark curve.
+fn font_rgba(coverage: &[u8], light: bool) -> Vec<u8> {
+    coverage
+        .iter()
+        .flat_map(|&c| {
+            let a = alpha_from_coverage_for(f32::from(c) / 255.0, light);
+            [a, a, a, a]
+        })
+        .collect()
+}
+
+/// Premultiplied glyph alpha for a coverage value under the current theme curve.
 #[inline]
 pub fn alpha_from_coverage(coverage: f32) -> u8 {
+    alpha_from_coverage_for(coverage, light_mode_text())
+}
+
+/// Premultiplied glyph alpha for a coverage value, rounded to `u8`.
+///
+/// Light mode (dark text on a light surface) uses linear coverage: the gamma-space blend
+/// already darkens the fringe, and lifting it further smears the glyph edge. Dark mode uses
+/// `2c - c^2`, which keeps thin light strokes solid on dark surfaces.
+#[inline]
+pub fn alpha_from_coverage_for(coverage: f32, light: bool) -> u8 {
     let c = if coverage.is_finite() { coverage.max(0.0).min(1.0) } else { 0.0 };
-    (((2.0 - c) * c) * 255.0 + 0.5) as u8
+    let a = if light { c } else { (2.0 - c) * c };
+    (a * 255.0 + 0.5) as u8
 }
