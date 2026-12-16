@@ -249,7 +249,8 @@ pub fn sanitize_sidebar_preview_text(raw: &str) -> String {
 
 /// Sanitize Zalo internal shortcode tokens and raw bracket markers for sidebar previews.
 fn sanitize_sidebar_preview(raw: &str) -> (Option<bool>, String) {
-    let trimmed = raw.trim();
+    let normalized = crate::text_norm::nfc(raw);
+    let trimmed = normalized.trim();
     if trimmed.is_empty() {
         return (None, String::new());
     }
