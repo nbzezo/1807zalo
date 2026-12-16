@@ -1703,6 +1703,9 @@ pub(crate) fn merge_sent_message(thread: &mut Thread, mut message: ChatMessage) 
 /// contact aliases (`is_contact_name == true`) and preventing non-contact or placeholder
 /// names from overwriting contact aliases or real names (#125, #126).
 pub fn adopt_thread_name(target: &mut Thread, name: String, is_contact_name: bool) {
+    // Names carry no wire offsets, so composing NFD input here is safe and keeps
+    // rendering, search and placeholder comparisons consistent.
+    let name = crate::text_norm::nfc(&name).into_owned();
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return;

@@ -30,3 +30,15 @@ fn sidebar_preview_is_normalized() {
     let nfd = "hu\u{031B}o\u{031B}\u{0301}ng Viettel";
     assert_eq!(sanitize_sidebar_preview_text(nfd), "hướng Viettel");
 }
+
+#[test]
+fn adopted_thread_name_is_composed() {
+    let mut t = zalo_rust::chat::Thread {
+        id: "123".into(),
+        ..Default::default()
+    };
+    // "Nguyễn Hướng" in NFD.
+    let nfd = "Nguye\u{0302}\u{0303}n Hu\u{031B}o\u{031B}\u{0301}ng".to_string();
+    zalo_rust::chat::adopt_thread_name(&mut t, nfd, true);
+    assert_eq!(t.name, "Nguyễn Hướng");
+}

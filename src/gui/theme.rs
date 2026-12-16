@@ -634,16 +634,22 @@ pub(super) fn avatar_color_for(name: &str, is_group: bool) -> Color32 {
     PALETTE[hash % PALETTE.len()]
 }
 
+/// Truncate `s` to at most `max_chars` characters, appending `…` when cut.
+///
+/// The text is composed to NFC first so decomposed (NFD) Vietnamese names render with
+/// attached tone marks and are never cut between a base letter and its combining mark.
 pub(super) fn truncate_chars<'a>(s: &'a str, max_chars: usize) -> std::borrow::Cow<'a, str> {
+    let s = crate::text_norm::nfc(s);
     if let Some((byte_idx, _)) = s.char_indices().nth(max_chars) {
         std::borrow::Cow::Owned(format!("{}…", &s[..byte_idx]))
     } else {
-        std::borrow::Cow::Borrowed(s)
+        s
     }
 }
 
 /// Extract up to 2 uppercase alphanumeric initials from a display name (e.g. `"Nguyễn An"` -> `"NA"`, `"Hoang"` -> `"H"`).
 pub(super) fn avatar_initials(name: &str) -> String {
+    let name = crate::text_norm::nfc(name);
     let clean_words: Vec<&str> = name
         .split_whitespace()
         .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))

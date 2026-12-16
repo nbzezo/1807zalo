@@ -1994,7 +1994,7 @@ impl ZaloGuiApp {
                                         ui.set_max_width(popup_w - 86.0);
                                         ui.add(
                                             egui::Label::new(
-                                                RichText::new(&s_name)
+                                                RichText::new(crate::text_norm::nfc(&s_name))
                                                     .size(13.5)
                                                     .color(pal.text_primary)
                                                     .strong(),
@@ -2536,7 +2536,7 @@ impl ZaloGuiApp {
                                 ui.vertical(|ui| {
                                     ui.horizontal(|ui| {
                                         ui.label(
-                                            RichText::new(&prof.display_name)
+                                            RichText::new(crate::text_norm::nfc(&prof.display_name))
                                                 .size(15.0)
                                                 .color(pal.text_primary)
                                                 .strong(),
@@ -3800,7 +3800,7 @@ impl ZaloGuiApp {
                                                                                 );
                                                                                 ui.add_space(8.0);
                                                                                 ui.vertical(|ui| {
-                                                                                    ui.label(RichText::new(&acc.display_name).size(13.0).color(pal.text_primary).strong());
+                                                                                    ui.label(RichText::new(crate::text_norm::nfc(&acc.display_name)).size(13.0).color(pal.text_primary).strong());
                                                                                     ui.label(RichText::new(acc.subtitle()).size(11.5).color(pal.text_muted));
                                                                                 });
                                                                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -8512,7 +8512,7 @@ impl ZaloGuiApp {
                                 } else { item.text.clone() };
                                 ui.label(egui::RichText::new(snippet).size(12.5).color(pal.text_primary));
                                 if !item.sender_name.is_empty() {
-                                    ui.label(egui::RichText::new(format!("— {}", item.sender_name)).size(10.5).color(pal.text_muted));
+                                    ui.label(egui::RichText::new(format!("— {}", crate::text_norm::nfc(&item.sender_name))).size(10.5).color(pal.text_muted));
                                 }
                                 if !item.note.is_empty() {
                                     ui.label(egui::RichText::new(format!("📝 {}", item.note)).size(11.5).color(pal.text_secondary));
@@ -10008,7 +10008,7 @@ impl ZaloGuiApp {
                                         &mut self.loading_stickers,
                                     );
                                     ui.label(
-                                        RichText::new(p_name.as_str())
+                                        RichText::new(crate::text_norm::nfc(p_name.as_str()))
                                             .size(12.5)
                                             .color(pal.text_primary),
                                     );
@@ -10639,7 +10639,7 @@ impl ZaloGuiApp {
 
                             ui.add_space(12.0);
                             ui.label(
-                                RichText::new(&call.partner_name)
+                                RichText::new(crate::text_norm::nfc(&call.partner_name))
                                     .size(19.5)
                                     .color(pal.text_primary)
                                     .strong(),
@@ -15654,7 +15654,7 @@ impl ZaloGuiApp {
                         ui.add_space(6.0);
                         ui.vertical(|ui| {
                             ui.label(
-                                RichText::new(&prof_name)
+                                RichText::new(crate::text_norm::nfc(&prof_name))
                                     .size(16.5)
                                     .color(pal.text_primary)
                                     .strong(),
@@ -15864,7 +15864,7 @@ impl ZaloGuiApp {
                             ui.horizontal(|ui| {
                                 let name_resp = ui.add(
                                     egui::Label::new(
-                                        RichText::new(&resolved_author_name)
+                                        RichText::new(crate::text_norm::nfc(&resolved_author_name))
                                             .size(14.5)
                                             .color(pal.primary_hover)
                                             .strong(),
