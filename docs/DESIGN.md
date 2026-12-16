@@ -209,7 +209,7 @@ Cách dùng: `RichText::new(t).role(TextRole::Caption)`, `role_font(TextRole::Bo
 Bố cục desktop ba cột (chế độ rộng >= 880px): **sidebar nguồn** (rộng 212px: tài khoản ở trên, nhóm "Tin nhắn" / "Khám phá" có nhãn, Đồng bộ và Cài đặt ở đáy; dưới 880px thu về **thanh icon** 62px, dưới 620px còn 52px), **sidebar hội thoại** (rộng 300px, thu gọn còn 68px có chấm chưa đọc ở < 620px), **vùng chat** (phần còn lại: danh sách tin, rồi ô soạn tin), và **Info Drawer** (chỉ gắn cạnh khi vùng chat vẫn còn ≥ 440px (`MIN_CHAT_WIDTH`), ngược lại hiện nổi dạng **Info Overlay**; danh sách hội thoại không bao giờ bị co lại để nhường chỗ cho drawer và rộng tối đa `cửa sổ − rail − 440`, không quá 420px).
 
 - **Cửa sổ:** mặc định 1020×700, tối thiểu 480×360. Giao diện phải còn dùng được ở 480×360; Composer & nội dung không được bị đẩy khỏi đáy hoặc cắt ở mép phải.
-- **Chuyển động (Animations):** Tích hợp chuyển động mượt cho trượt tab, hover reaction bar, Info Overlay, Sticker Picker và Toast; có nút **Bật/Tắt** và thanh chỉnh tốc độ **50%–200%** trong **Cài đặt → Giao diện** (`animations_enabled`, `animation_speed`). Khi tắt, mọi chuyển trạng thái diễn ra tức thì (0ms).
+- **Chuyển động (Animations):** Tích hợp chuyển động mượt cho trượt tab, hover reaction bar, Info Overlay, Sticker Picker và Toast; có nút **Bật/Tắt** và thanh chỉnh tốc độ **50%–200%** trong **Cài đặt → Giao diện** (`animations_enabled`, `animation_speed`). Khi tắt, mọi chuyển trạng thái diễn ra tức thì (0ms). **Lần chạy đầu** (chưa có `app_settings.json`), giá trị mặc định theo thiết lập giảm chuyển động của hệ điều hành (`src/system_motion.rs`: Windows `SPI_GETCLIENTAREAANIMATION`, GNOME `enable-animations`, macOS `reduceMotion`); không đọc được thì giữ bật. Sau đó luôn theo lựa chọn của người dùng.
 - **Nhịp khoảng cách:** khoảng cách giữa các phần tử 8×6px, đệm nút 10×6px (cấu hình trong `apply_to_ctx`).
 - **Bong bóng:** rộng tối đa 72% vùng chat, kẹp trong 140–520px. Đệm trong 12px ngang, 8.5px dọc. Sticker và ảnh không khung dùng đệm 2px và rộng cố định (sticker 116px).
 - **Nhóm tin liền nhau:** cùng người gửi thì cách 2.5px; đổi người cách 9px. Avatar 30px chỉ hiện ở tin đầu của cụm.
@@ -282,7 +282,21 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **6px** (nút nhỏ, n
 
 ### Toast
 - Thông báo ngắn, tiếng Việt, hiển thị qua `show_toast`; không dùng hộp thoại chặn cho thông tin không cần xác nhận.
+- **Thời gian (`gui::toast::toast_lifetime_ms`):** Info/Success tự tắt sau 3,2 giây, 4,8 giây nếu dài hơn 70 ký tự, 6 giây nếu có nút hành động; rê chuột vào thì tạm dừng.
+- **Toast lỗi (`show_error_toast(msg, retry)`):** không tự tắt, nhấn màu `danger-text` với icon cấm, có nút ✕ "Đóng thông báo" và nút "Thử lại" nền `danger` khi có hành động (`RetryAction`: lưu lại cài đặt, lưu lại tập tin). Dùng cho lỗi thật ("Không thể…", "Lỗi…", "…thất bại"), không dùng cho nhắc nhập liệu.
+- **Khi app khoá và bật "ẩn nội dung thông báo":** chữ thay bằng "Thông báo mới", mọi nút hành động (mở thư mục, thử lại) bị bỏ (`toast::prepare_toast_payload`).
 - **Popup thông báo tin nhắn mới ở góc màn hình (`zalo_corner_notification_popup`):** Cửa sổ nổi không viền (`with_decorations(false)`, `with_always_on_top()`, `376×148`), nền `bg-elevated`, viền 1px `primary`, bo 12px. Hiển thị avatar tròn 42px (ảnh thật hoặc màu băm theo tên + chấm `accent-online`), tên người gửi (13.5px đậm), nội dung trích trước (12px), nút `Mở chat ↗` (bo 6px), pill số tin chưa đọc (bo 11px), và ô trả lời nhanh trực tiếp. Tự tạm dừng đếm ngược khi rê chuột hoặc đang nhập chữ.
+
+### Vòng focus bàn phím
+- Widget đang focus hiện vòng 2px màu `primary-hover`, cách mép 2px, **chỉ khi lần nhập gần nhất là bàn phím** (Tab, mũi tên, Enter, Space); nhấp chuột thì vòng biến mất (`gui::focus::should_show_focus_ring`).
+- Một lượt vẽ chung mỗi frame (`theme::paint_keyboard_focus_ring`) phủ mọi widget `Sense::click()` và nút egui chuẩn với cùng một kiểu. Widget muốn vòng theo đúng bo góc của mình gọi `paint_focus_ring(ui, &resp, rect, rounding, pal)` (hàng hội thoại: bo 10px). Ô nhập bỏ qua vì `styled_input_frame` đã đổi viền khi focus.
+
+### Phím tắt
+- Bảng đầy đủ mở bằng `Ctrl+/` (`gui::navigation::CHEAT_SHEET`); trên macOS hiển thị `Cmd`.
+- `Ctrl+K` mở "Chuyển nhanh": gõ tên hội thoại, không dấu cũng được ("ha long" khớp "Hạ Long"), ↑/↓ để chọn, Enter để mở, Esc để đóng. Hội thoại ẩn có mã PIN không bao giờ hiện ở đây.
+- `Alt+↑` / `Alt+↓`: hội thoại trước / sau trong danh sách đang hiển thị; `Alt+Shift+↑` / `Alt+Shift+↓`: hội thoại chưa đọc trước / sau. Dừng ở đầu/cuối danh sách, không quay vòng; hàng được chọn tự cuộn vào khung nhìn.
+- `Esc` đóng lần lượt: popover/hộp thoại → Info Drawer dạng nổi → xoá ô tìm kiếm sidebar.
+- Không đổi hội thoại khi bộ gõ (IME) đang soạn chữ. Phím mới không được trùng phím đang có (kiểm tra trong `tests/font_icon_and_shortcut_regressions.rs`).
 
 ## Do's and Don'ts
 

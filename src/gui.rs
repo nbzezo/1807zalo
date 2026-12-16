@@ -2157,10 +2157,16 @@ impl AppSettings {
     }
 
     fn load() -> Self {
-        let mut settings = std::fs::read_to_string("app_settings.json")
-            .ok()
+        let raw = std::fs::read_to_string("app_settings.json").ok();
+        let first_run = raw.is_none();
+        let mut settings = raw
             .and_then(|s| serde_json::from_str::<Self>(&s).ok())
             .unwrap_or_default();
+        if first_run {
+            settings.animations_enabled = crate::system_motion::default_animations_enabled(
+                crate::system_motion::os_reduce_motion(),
+            );
+        }
         settings.pinned_threads =
             crate::chat::sanitize_pinned_thread_ids(&settings.pinned_threads);
         settings.normalize_muted_threads_at(crate::login::unix_now() as i64);
