@@ -101,6 +101,15 @@ MAX_LINT_SUPPRESSIONS: dict[str, int] = {
 # Ratchets: these technical-debt ceilings may only shrink, never grow.
 MAX_REGULAR_COMMENTS = 1238
 MAX_GUI_MANUAL_TIMERS = 33
+# R13: hard-coded font sizes in GUI code; each type-scale migration batch lowers this ceiling
+# until it reaches 0 and becomes a ban. theme.rs and type_scale.rs own the numeric sizes.
+MAX_FONT_SIZE_LITERALS = 897
+FONT_SIZE_EXEMPT_FILES = {"src/gui/theme.rs", "src/gui/type_scale.rs"}
+FONT_SIZE_LITERAL_RE = re.compile(
+    r"\.size\(\s*\d+(?:\.\d+)?(?:_?f32)?\s*\)"
+    r"|FontId::(?:proportional|monospace)\(\s*\d"
+    r"|FontId::new\(\s*\d"
+)
 
 
 @dataclass
@@ -440,6 +449,37 @@ def check_r7_no_new_manual_timers() -> list[Violation]:
     return violations
 
 
+def check_r13_font_size_literals() -> list[Violation]:
+    violations: list[Violation] = []
+    hits: list[tuple[str, str]] = []
+    for path in GUI_FILES:
+        rel = path.relative_to(ROOT).as_posix()
+        if rel in FONT_SIZE_EXEMPT_FILES:
+            continue
+        lines = split_prod_lines(path)
+        masked = "\n".join(strip_strings_and_comments(raw) for _, raw in lines)
+        for match in FONT_SIZE_LITERAL_RE.finditer(masked):
+            lineno = lines[masked.count("\n", 0, match.start())][0]
+            hits.append((f"{rel}:{lineno}", match.group(0).replace("\n", " ")))
+    if len(hits) > MAX_FONT_SIZE_LITERALS:
+        for location, snippet in hits[: max(1, 20 - MAX_FONT_SIZE_LITERALS)]:
+            violations.append(
+                Violation(
+                    rule="R13:font-size-literal-ratchet",
+                    location=f"{location} (count={len(hits)} > limit={MAX_FONT_SIZE_LITERALS})",
+                    snippet=snippet,
+                    fix_hint=(
+                        "FIX ROOT CAUSE: Do not hard-code font sizes in GUI code. Pick a semantic role: "
+                        "`RichText::new(t).role(TextRole::Caption)` or `role_font(TextRole::Body)` / "
+                        "`role_font_weighted(role, Weight::SemiBold)` (see `src/gui/type_scale.rs`). "
+                        "Icon-only glyphs use `.icon_size(px)` / `icon_font(px)`; "
+                        f"limit <= {MAX_FONT_SIZE_LITERALS}."
+                    ),
+                )
+            )
+    return violations
+
+
 def check_r8_no_windows_powershell_gui_notify() -> list[Violation]:
     violations: list[Violation] = []
     fix = (
@@ -613,6 +653,7 @@ def main() -> int:
         ("R10 Lint suppression ratchet (allow attributes)", check_r10_lint_suppressions),
         ("R11 Legacy top-level re-notes prohibition", check_r11_no_legacy_root_re_notes),
         ("R12 Canonical group ID boundary (group_wire_id)", check_r12_canonical_group_id_boundary),
+        (f"R13 Font size literal ratchet (<= {MAX_FONT_SIZE_LITERALS})", check_r13_font_size_literals),
     ]
 
     all_violations: list[Violation] = []

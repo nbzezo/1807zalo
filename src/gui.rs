@@ -24,6 +24,7 @@ use crate::session::Session;
 pub mod appearance;
 pub mod responsive;
 pub mod tokens;
+pub mod type_scale;
 mod app_lock_ui;
 pub(crate) mod attachments;
 mod color_emoji;
@@ -58,6 +59,7 @@ use messages::*;
 use poll_card::*;
 use stickers::*;
 use theme::*;
+use type_scale::TextRole;
 pub use crate::media::run_bounded_pipe_command;
 pub use modals::{
     call_bottom_panel_height, clamp_progress_fraction, compute_call_incoming_columns,

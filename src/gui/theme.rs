@@ -319,9 +319,11 @@ impl ThemePalette {
         } else {
             0.0
         };
-        style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(13.5));
-        style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
-        style.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(11.5));
+        style.text_styles.insert(egui::TextStyle::Body, role_font(TextRole::Body));
+        style.text_styles.insert(egui::TextStyle::Button, role_font(TextRole::Body));
+        style.text_styles.insert(egui::TextStyle::Small, role_font(TextRole::Caption));
+        style.text_styles.insert(egui::TextStyle::Heading, role_font(TextRole::Heading));
+        style.text_styles.insert(egui::TextStyle::Monospace, role_font(TextRole::Mono));
         style.visuals = visuals;
 
         // Bind active egui::Theme, style slot, and current style so OS theme/persistence
@@ -594,6 +596,65 @@ pub(super) fn styled_input_frame(pal: &ThemePalette, focused: bool) -> egui::Fra
 /// Font family identifier for SemiBold headings/labels (backed by `BeVietnamPro-SemiBold.ttf`).
 pub(super) fn font_family_semibold() -> egui::FontFamily {
     egui::FontFamily::Name("semibold".into())
+}
+
+/// Diameter of the inline loading spinner.
+pub(super) const SPINNER_SIZE: f32 = 13.0;
+
+/// Font weight paired with a `TextRole`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Weight {
+    Regular,
+    SemiBold,
+}
+
+/// `FontId` for a text role at regular weight (monospace for `TextRole::Mono`).
+pub(super) fn role_font(role: TextRole) -> FontId {
+    role_font_weighted(role, Weight::Regular)
+}
+
+/// `FontId` for a text role at the given weight.
+pub(super) fn role_font_weighted(role: TextRole, weight: Weight) -> FontId {
+    let size = super::type_scale::size(role);
+    match (role, weight) {
+        (TextRole::Mono, _) => FontId::monospace(size),
+        (_, Weight::Regular) => FontId::proportional(size),
+        (_, Weight::SemiBold) => FontId::new(size, font_family_semibold()),
+    }
+}
+
+/// Monospace `FontId` sized by a reading role (e.g. a short ID at `Caption` size).
+pub(super) fn mono_font(role: TextRole) -> FontId {
+    FontId::monospace(super::type_scale::size(role))
+}
+
+/// `FontId` for an icon glyph (Lucide or emoji used as an icon), sized like the icon box it
+/// fills rather than by text role.
+pub(super) fn icon_font(px: f32) -> FontId {
+    FontId::proportional(px)
+}
+
+/// Text-role sizing for `RichText`: `RichText::new(t).role(TextRole::Caption)`.
+pub(super) trait RichTextRoleExt {
+    /// Size the text by its role.
+    fn role(self, role: TextRole) -> RichText;
+    /// Size an icon-only glyph (Lucide / emoji) to its icon box.
+    fn icon_size(self, px: f32) -> RichText;
+}
+
+impl RichTextRoleExt for RichText {
+    fn role(self, role: TextRole) -> RichText {
+        let text = self.size(super::type_scale::size(role));
+        if role == TextRole::Mono {
+            text.monospace()
+        } else {
+            text
+        }
+    }
+
+    fn icon_size(self, px: f32) -> RichText {
+        self.size(px)
+    }
 }
 
 pub(super) fn parse_hex_color(s: &str) -> Option<Color32> {
@@ -1061,6 +1122,7 @@ pub mod lucide {
     pub const PANEL_RIGHT: &str = "\u{e431}";
     pub const PIN: &str = "\u{e259}";
     pub const COPY: &str = "\u{e09e}";
+    pub const HEART: &str = "\u{e0f2}";
     pub const STAR: &str = "\u{e176}";
     pub const GLOBE: &str = "\u{e0e8}";
     pub const LINK: &str = "\u{e102}";
@@ -1102,6 +1164,30 @@ pub mod lucide {
     pub const FLIP_VERTICAL: &str = "\u{e360}";
     pub const UNDO_2: &str = "\u{e2a1}";
     pub const FRAME: &str = "\u{e291}";
+}
+
+/// Count pill (unread / "9+" / "99+") centered on `center`, sized from the label so it never
+/// clips. `cutout` paints a ring in the surrounding surface color, as on avatar corners.
+pub(super) fn paint_count_pill(
+    painter: &egui::Painter,
+    center: Pos2,
+    label: &str,
+    fill: Color32,
+    fg: Color32,
+    cutout: Option<Color32>,
+) {
+    let font = role_font(TextRole::Caption);
+    let galley = painter.layout_no_wrap(label.to_string(), font, fg);
+    let h = super::responsive::BADGE_PILL_HEIGHT;
+    let rect = Rect::from_center_size(
+        center,
+        Vec2::new(super::responsive::badge_pill_width(galley.size().x), h),
+    );
+    if let Some(ring) = cutout {
+        painter.rect_filled(rect.expand(1.5), Rounding::same(h * 0.5 + 1.5), ring);
+    }
+    painter.rect_filled(rect, Rounding::same(h * 0.5), fill);
+    painter.galley(rect.center() - galley.size() * 0.5, galley, fg);
 }
 
 pub(super) fn draw_lucide_icon(
