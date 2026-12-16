@@ -8,17 +8,38 @@
 <meta name="robots" content="index, follow">
 <link rel="canonical" href="https://ctdozlite.ctdo.net/privacy.html">
 <link rel="icon" href="assets/app_icon.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="preload" href="assets/fonts/be-vietnam-pro-regular.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+  @font-face {
+    font-family: 'Be Vietnam Pro';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url('assets/fonts/be-vietnam-pro-regular.woff2') format('woff2');
+  }
+  @font-face {
+    font-family: 'Be Vietnam Pro';
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    src: url('assets/fonts/be-vietnam-pro-semibold.woff2') format('woff2');
+  }
+  @font-face {
+    font-family: 'Be Vietnam Pro';
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src: url('assets/fonts/be-vietnam-pro-bold.woff2') format('woff2');
+  }
+</style>
 <style>
   :root {
     --radius-card: 12px;
     --radius-btn: 8px;
     --radius-chip: 999px;
     --max: 860px;
-    --sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
-    --mono: 'JetBrains Mono', ui-monospace, monospace;
+    --sans: 'Be Vietnam Pro', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Consolas, 'Liberation Mono', monospace;
     --ease: cubic-bezier(0.16, 1, 0.3, 1);
   }
 
@@ -190,9 +211,42 @@
     flex-wrap: wrap;
     gap: 16px;
   }
+
+  .skip-link {
+    position: absolute;
+    left: 12px;
+    top: -48px;
+    z-index: 1000;
+    padding: 8px 14px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: var(--accent-contrast);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .skip-link:focus { top: 12px; }
+
+  a:focus-visible,
+  button:focus-visible,
+  summary:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  main[tabindex="-1"]:focus { outline: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    * { transition: none !important; animation: none !important; }
+    .reveal { opacity: 1; transform: none; }
+  }
 </style>
 </head>
 <body>
+<a class="skip-link" href="#main">Bỏ qua tới nội dung</a>
 
 <header class="nav">
   <div class="wrap nav-in">
@@ -209,7 +263,7 @@
   </div>
 </header>
 
-<main>
+<main id="main" tabindex="-1">
   <div class="wrap">
     <div class="meta-tag">Chính sách minh bạch &amp; Bảo vệ dữ liệu cá nhân</div>
     <h1>Chính sách quyền riêng tư</h1>
@@ -262,7 +316,7 @@
       <li><strong>Trợ lý AI (LLM):</strong> khi dùng chức năng tóm tắt/trả lời (ví dụ lệnh <code>/sum</code> trong TUI, agent trong GUI), nội dung hội thoại và ghi chú được gửi tới endpoint AI bạn cấu hình trong Cài đặt &rarr; Trợ lý AI. Nếu endpoint là một dịch vụ host (DeepSeek, OpenAI, Anthropic, OpenRouter...), nội dung đó rời máy và chịu điều khoản của nhà cung cấp đó — thường đặt máy chủ ở nước ngoài. Nếu endpoint là Ollama trên 127.0.0.1, dữ liệu không rời máy. Ứng dụng có thể tự nhận cấu hình từ <code>~/.config/opencode/opencode.json</code> nếu bạn có — hãy kiểm tra mục "Trợ lý AI" trong Cài đặt để biết provider đang dùng.</li>
       <li><strong>Cầu nối Telegram &harr; Zalo (<code>--tg-bridge</code>):</strong> nội dung tin nhắn, tệp đính kèm và thông tin điều khiển được chuyển qua Telegram Bot API tới/từ các chat Telegram bạn cấu hình qua <code>TELEGRAM_BOT_TOKEN</code> và <code>TELEGRAM_OWNER_ID</code>.</li>
       <li><strong>Kiểm tra cập nhật:</strong> Ứng dụng truy vấn GitHub Releases API (<code>api.github.com</code>) để kiểm tra phiên bản ổn định mới (hoặc bản thử nghiệm Pre-release như v0.1.8-beta nếu bạn tự bật tùy chọn kênh Beta trong <em>Cài đặt &rarr; Cập nhật</em>). GitHub nhìn thấy địa chỉ IP và User-Agent của kết nối HTTP; không có dữ liệu hội thoại nào được gửi kèm.</li>
-      <li><strong>Trang web dự án:</strong> Mở <code>ctdozlite.ctdo.net</code> sẽ tải phông chữ từ Google Fonts (<code>fonts.googleapis.com</code> / <code>fonts.gstatic.com</code>) — trình duyệt của bạn kết nối trực tiếp tới máy chủ Google cho tác vụ hiển thị này. Ứng dụng desktop không kết nối tới Google.</li>
+      <li><strong>Trang web dự án:</strong> Phông chữ của <code>ctdozlite.ctdo.net</code> (Be Vietnam Pro, giấy phép SIL OFL) được lưu ngay trên trang, nên trình duyệt không cần kết nối tới máy chủ phông chữ bên thứ ba khi hiển thị. Ứng dụng desktop không kết nối tới Google.</li>
     </ul>
     <p>
       Nhóm phát triển <strong>không</strong> phải là bên kiểm soát hay xử lý dữ liệu cho các kết nối này. Nếu bạn bật một tính năng tùy chọn, bạn chính là bên quyết định chuyển dữ liệu (có thể bao gồm dữ liệu của người khác trong hội thoại) tới dịch vụ bạn chọn, và chịu trách nhiệm với điều khoản của dịch vụ đó, cũng như các quy định về chuyển dữ liệu cá nhân ra nước ngoài (Điều 20 Luật 91/2025/QH15) nếu endpoint đặt ở nước ngoài. Với hội thoại nhóm/1-1, người gửi khác trong hội thoại không thể đồng ý trước với việc bạn dùng trợ lý AI — hãy cân nhắc trước khi bật cho các hội thoại nhạy cảm.

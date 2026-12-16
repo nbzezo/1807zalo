@@ -459,7 +459,7 @@ nội dung vẫn bị che.
 - [x] PR-0c Header chat ở chiều rộng hẹp (chờ kiểm tra bằng mắt trên Windows)
 - [x] PR-1 Token màu và tương phản (chờ kiểm tra bằng mắt trên Windows)
 - [x] PR-2 Nút Sao chép và nhãn tiếng Việt (chờ kiểm tra bằng mắt trên Windows)
-- [ ] PR-3 Landing
+- [x] PR-3 Landing: tương phản, focus, link bỏ qua, giảm chuyển động, tự host Be Vietnam Pro (bước "Thống nhất nhận diện" màu nhấn chưa làm, chờ duyệt ảnh)
 - [ ] PR-4 Nền móng thang cỡ chữ + R13
 - [ ] PR-5a Chữ dưới 11px
 - [ ] PR-5b `workspace.rs`

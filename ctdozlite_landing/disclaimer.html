@@ -8,17 +8,38 @@
 <meta name="robots" content="index, follow">
 <link rel="canonical" href="https://ctdozlite.ctdo.net/disclaimer.html">
 <link rel="icon" href="assets/app_icon.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="preload" href="assets/fonts/be-vietnam-pro-regular.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+  @font-face {
+    font-family: 'Be Vietnam Pro';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url('assets/fonts/be-vietnam-pro-regular.woff2') format('woff2');
+  }
+  @font-face {
+    font-family: 'Be Vietnam Pro';
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    src: url('assets/fonts/be-vietnam-pro-semibold.woff2') format('woff2');
+  }
+  @font-face {
+    font-family: 'Be Vietnam Pro';
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src: url('assets/fonts/be-vietnam-pro-bold.woff2') format('woff2');
+  }
+</style>
 <style>
   :root {
     --radius-card: 12px;
     --radius-btn: 8px;
     --radius-chip: 999px;
     --max: 860px;
-    --sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
-    --mono: 'JetBrains Mono', ui-monospace, monospace;
+    --sans: 'Be Vietnam Pro', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Consolas, 'Liberation Mono', monospace;
     --ease: cubic-bezier(0.16, 1, 0.3, 1);
   }
 
@@ -191,9 +212,42 @@
     flex-wrap: wrap;
     gap: 16px;
   }
+
+  .skip-link {
+    position: absolute;
+    left: 12px;
+    top: -48px;
+    z-index: 1000;
+    padding: 8px 14px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: var(--accent-contrast);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .skip-link:focus { top: 12px; }
+
+  a:focus-visible,
+  button:focus-visible,
+  summary:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  main[tabindex="-1"]:focus { outline: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    * { transition: none !important; animation: none !important; }
+    .reveal { opacity: 1; transform: none; }
+  }
 </style>
 </head>
 <body>
+<a class="skip-link" href="#main">Bỏ qua tới nội dung</a>
 
 <header class="nav">
   <div class="wrap nav-in">
@@ -210,7 +264,7 @@
   </div>
 </header>
 
-<main>
+<main id="main" tabindex="-1">
   <div class="wrap">
     <div class="meta-tag">Thông tin pháp lý &amp; Phạm vi dự án phi thương mại</div>
     <h1>Tuyên bố miễn trừ trách nhiệm (Disclaimer)</h1>
@@ -265,7 +319,7 @@
       <li><strong>Trợ lý AI (LLM):</strong> nội dung hội thoại/ghi chú bạn đưa vào trợ lý được gửi tới endpoint AI bạn cấu hình (ví dụ DeepSeek, OpenAI, Anthropic, Ollama cục bộ...). Mặc định Ollama chạy trên chính máy bạn nên dữ liệu không rời máy; các endpoint ở máy chủ khác đồng nghĩa gửi dữ liệu cho nhà cung cấp đó.</li>
       <li><strong>Cầu nối Telegram ↔ Zalo:</strong> nội dung, tệp đính kèm và thông tin điều khiển được chuyển qua Telegram Bot API theo cấu hình <code>TELEGRAM_BOT_TOKEN</code> của bạn.</li>
       <li><strong>Kiểm tra cập nhật:</strong> Ứng dụng gọi GitHub Releases API để kiểm tra phiên bản mới (mặc định bản ổn định; có thể bật kênh Beta/Pre-release trong <em>Cài đặt &rarr; Cập nhật</em> từ <code>v0.1.7</code>); GitHub thấy địa chỉ IP và User-Agent của bạn. Không có telemetry hay dữ liệu hội thoại nào được gửi kèm.</li>
-      <li><strong>Trang web dự án <code>ctdozlite.ctdo.net</code>:</strong> tải font chữ trực tiếp từ Google Fonts; trình duyệt của bạn kết nối tới máy chủ của Google khi mở trang. Ứng dụng desktop không kết nối tới Google.</li>
+      <li><strong>Trang web dự án <code>ctdozlite.ctdo.net</code>:</strong> dùng font chữ lưu ngay trên trang, không tải từ máy chủ phông chữ bên thứ ba. Ứng dụng desktop không kết nối tới Google.</li>
     </ul>
 
     <h2>6. Tài nguyên thử nghiệm &amp; Cam kết phản hồi trong 72 giờ</h2>
