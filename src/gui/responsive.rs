@@ -38,6 +38,324 @@ pub fn list_pane_for_width(content_w: f32, preferred_w: f32) -> ListPane {
     }
 }
 
+/// Narrowest chat column the workspace keeps when the Info Drawer docks beside it.
+///
+/// At this width a bubble (72 % of the column) still reaches about 300 px and the composer
+/// toolbar fits on one row.
+pub const MIN_CHAT_WIDTH: f32 = 440.0;
+/// Upper bound for the user-resizable conversation list.
+pub const MAX_CONVERSATION_LIST_WIDTH: f32 = 420.0;
+
+/// Where the conversation Info Drawer is drawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DrawerPlacement {
+    /// The drawer is closed.
+    Hidden,
+    /// The drawer docks to the right of the chat column at this width.
+    Docked(f32),
+    /// Not enough room to dock: the drawer slides over the chat at this width.
+    Overlay(f32),
+}
+
+/// Width of the Info Drawer for a window `screen_w` pixels wide.
+pub fn info_drawer_width(screen_w: f32) -> f32 {
+    if !screen_w.is_finite() || screen_w <= 0.0 {
+        return 240.0;
+    }
+    if screen_w < 880.0 {
+        (screen_w * 0.85).clamp(240.0, 340.0)
+    } else {
+        (screen_w * 0.27).clamp(276.0, 340.0)
+    }
+}
+
+/// Decide how the Info Drawer fits once the left panels have taken their width.
+///
+/// `remaining_w` is the width left for the chat column and the drawer together, i.e. after the
+/// navigation rail and the conversation list. The list never shrinks to make room: when docking
+/// would leave the chat narrower than [`MIN_CHAT_WIDTH`], the drawer becomes an overlay.
+pub fn drawer_placement(screen_w: f32, remaining_w: f32, open: bool) -> DrawerPlacement {
+    let drawer_w = info_drawer_width(screen_w);
+    if !open {
+        return DrawerPlacement::Hidden;
+    }
+    if remaining_w.is_finite() && remaining_w - drawer_w >= MIN_CHAT_WIDTH {
+        DrawerPlacement::Docked(drawer_w)
+    } else {
+        DrawerPlacement::Overlay(drawer_w)
+    }
+}
+
+/// Whether an open Info Drawer would dock for this layout (independent of its open state).
+pub fn drawer_docks(screen_w: f32, remaining_w: f32) -> bool {
+    matches!(
+        drawer_placement(screen_w, remaining_w, true),
+        DrawerPlacement::Docked(_)
+    )
+}
+
+/// Open state of the Info Drawer after a frame in which its placement mode may have changed.
+///
+/// - `prev_overlay`: the mode of the previous frame (`None` on the first frame).
+/// - `now_overlay`: whether the drawer would be an overlay this frame.
+/// - `open_now`: the current open state; `saved_open`: the user's saved docked preference.
+///
+/// Shrinking the window from docked to overlay closes the drawer instead of covering the chat
+/// (the saved preference is kept). Widening back to docked restores the saved preference. On
+/// the first frame an overlay starts closed, so a saved "open" never covers the chat at launch.
+pub fn drawer_open_after_mode_change(
+    prev_overlay: Option<bool>,
+    now_overlay: bool,
+    open_now: bool,
+    saved_open: bool,
+) -> bool {
+    match (prev_overlay, now_overlay) {
+        (None, true) => false,
+        (None, false) => open_now,
+        (Some(false), true) => false,
+        (Some(true), false) => open_now || saved_open,
+        _ => open_now,
+    }
+}
+
+/// Widest the conversation list may be dragged while the chat keeps [`MIN_CHAT_WIDTH`].
+///
+/// Never returns less than `list_min_w`, so on small windows the list keeps its minimum and the
+/// chat takes what is left.
+pub fn conversation_list_max_width(screen_w: f32, rail_w: f32, list_min_w: f32) -> f32 {
+    let min_w = if list_min_w.is_finite() { list_min_w.max(0.0) } else { 0.0 };
+    let room = screen_w - rail_w - MIN_CHAT_WIDTH;
+    if !room.is_finite() {
+        return min_w;
+    }
+    room.min(MAX_CONVERSATION_LIST_WIDTH).max(min_w)
+}
+
+/// A button of the composer toolbar (the row above the message input).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComposerTool {
+    /// "Nhãn dán & Emoji": opens the sticker picker.
+    Sticker,
+    /// "Gửi hình ảnh": picks images to send.
+    Image,
+    /// "HD": toggles sending original-quality images.
+    Hd,
+    /// "Đính kèm": attaches files or a folder.
+    Attach,
+    /// "Chụp màn hình": starts a screen capture.
+    Screenshot,
+    /// "Ghi âm": records a voice message.
+    Voice,
+    /// "Hẹn giờ": schedules a message.
+    Schedule,
+}
+
+/// Left-to-right order of the composer toolbar buttons.
+pub const COMPOSER_TOOLS_DISPLAY_ORDER: [ComposerTool; 7] = [
+    ComposerTool::Sticker,
+    ComposerTool::Image,
+    ComposerTool::Hd,
+    ComposerTool::Attach,
+    ComposerTool::Screenshot,
+    ComposerTool::Voice,
+    ComposerTool::Schedule,
+];
+
+/// Order in which toolbar buttons keep their place when the row is short (first = kept longest).
+pub const COMPOSER_TOOLS_PRIORITY: [ComposerTool; 7] = [
+    ComposerTool::Sticker,
+    ComposerTool::Image,
+    ComposerTool::Attach,
+    ComposerTool::Voice,
+    ComposerTool::Screenshot,
+    ComposerTool::Hd,
+    ComposerTool::Schedule,
+];
+
+/// Size of one composer toolbar button (and of the "…" overflow button).
+pub const COMPOSER_TOOL_BUTTON_W: f32 = 30.0;
+/// Horizontal gap between composer toolbar items.
+pub const COMPOSER_TOOL_GAP: f32 = 6.0;
+/// Width of the separator drawn between the screenshot and voice buttons.
+pub const COMPOSER_TOOL_DIVIDER_W: f32 = 9.0;
+
+/// Buttons that fit on the composer toolbar row and the ones moved into the "…" menu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolbarLayout {
+    /// Buttons drawn on the row, in display order.
+    pub visible: Vec<ComposerTool>,
+    /// Buttons listed in the "…" menu, in display order. Empty when everything fits.
+    pub overflowed: Vec<ComposerTool>,
+    /// Whether the separator between the screenshot and voice buttons is drawn.
+    pub show_divider: bool,
+}
+
+impl ToolbarLayout {
+    /// Total width of the row, including the separator and the "…" button.
+    pub fn width(&self) -> f32 {
+        toolbar_row_width(self.visible.len(), self.show_divider, !self.overflowed.is_empty())
+    }
+}
+
+fn toolbar_row_width(buttons: usize, divider: bool, overflow: bool) -> f32 {
+    let items = buttons + usize::from(divider) + usize::from(overflow);
+    let mut w = (buttons + usize::from(overflow)) as f32 * COMPOSER_TOOL_BUTTON_W;
+    if divider {
+        w += COMPOSER_TOOL_DIVIDER_W;
+    }
+    w + items.saturating_sub(1) as f32 * COMPOSER_TOOL_GAP
+}
+
+/// Fit the composer toolbar into one row `row_w` pixels wide.
+///
+/// Buttons are dropped from the end of [`COMPOSER_TOOLS_PRIORITY`] into a "…" menu until the
+/// row fits. The sticker button always stays, even when nothing else fits.
+pub fn toolbar_layout(row_w: f32) -> ToolbarLayout {
+    let row_w = if row_w.is_finite() { row_w } else { 0.0 };
+    let total = COMPOSER_TOOLS_PRIORITY.len();
+    let build = |keep: usize| {
+        let kept = &COMPOSER_TOOLS_PRIORITY[..keep];
+        let visible: Vec<ComposerTool> = COMPOSER_TOOLS_DISPLAY_ORDER
+            .iter()
+            .copied()
+            .filter(|t| kept.contains(t))
+            .collect();
+        let overflowed: Vec<ComposerTool> = COMPOSER_TOOLS_DISPLAY_ORDER
+            .iter()
+            .copied()
+            .filter(|t| !kept.contains(t))
+            .collect();
+        let show_divider = visible.contains(&ComposerTool::Screenshot)
+            && visible.contains(&ComposerTool::Voice);
+        ToolbarLayout {
+            visible,
+            overflowed,
+            show_divider,
+        }
+    };
+    (1..=total)
+        .rev()
+        .map(build)
+        .find(|layout| layout.width() <= row_w)
+        .unwrap_or_else(|| build(1))
+}
+
+/// Height reserved below the message list for the composer and its banners.
+///
+/// Uses the height measured in the previous frame when there is one, otherwise `estimate`.
+pub fn composer_reserved_height(measured: Option<f32>, estimate: f32) -> f32 {
+    match measured {
+        Some(h) if h.is_finite() && h > 0.0 => h,
+        _ => estimate,
+    }
+}
+
+/// Height of the message list once `reserved_bottom_h` is kept for the composer.
+///
+/// The list keeps at least 48 px so a nearly degenerate window still shows something.
+pub fn chat_stream_height(avail_h: f32, reserved_bottom_h: f32) -> f32 {
+    if !avail_h.is_finite() || avail_h <= 0.0 {
+        return 64.0;
+    }
+    let reserved = if reserved_bottom_h.is_finite() {
+        reserved_bottom_h.max(0.0)
+    } else {
+        0.0
+    };
+    (avail_h - reserved).max(48.0)
+}
+
+/// Visual line count of the composer text, capped at 5 like the input box.
+///
+/// `rows` is the row count of the text laid out with the input's real font and wrap width.
+pub fn composer_visible_lines(rows: usize) -> usize {
+    rows.clamp(1, 5)
+}
+
+/// A button of the chat header's action cluster.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeaderAction {
+    /// "Tìm trong hội thoại".
+    Search,
+    /// "Tin nhắn tự xoá".
+    Vanish,
+    /// "Gọi video" (or "Họp Zavi" in groups).
+    Video,
+    /// "Gọi thoại": never moved into the menu.
+    Audio,
+    /// Info Drawer toggle: never moved into the menu.
+    Drawer,
+}
+
+/// Order in which header buttons move into the "…" menu when the title needs room.
+pub const HEADER_OVERFLOW_ORDER: [HeaderAction; 3] =
+    [HeaderAction::Search, HeaderAction::Vanish, HeaderAction::Video];
+
+/// Narrowest width the conversation title keeps before header buttons go into the menu.
+pub const HEADER_TITLE_MIN_W: f32 = 140.0;
+
+/// Header buttons that stay on the bar and the ones moved into the "…" menu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeaderActionsFit {
+    /// Buttons drawn on the bar, in the order given.
+    pub visible: Vec<HeaderAction>,
+    /// Buttons listed in the "…" menu, in the order given.
+    pub overflowed: Vec<HeaderAction>,
+    /// Width of the whole cluster, including `extra_w` and the "…" button.
+    pub actions_w: f32,
+}
+
+/// Fit the header buttons beside the conversation title.
+///
+/// `actions` lists the buttons with their widths. `extra_w` covers fixed parts such as the
+/// separator and padding. Buttons move into the menu in [`HEADER_OVERFLOW_ORDER`] until the
+/// title keeps `title_min_w`; the call and drawer buttons always stay.
+pub fn header_actions_fit(
+    avail_w: f32,
+    title_min_w: f32,
+    actions: &[(HeaderAction, f32)],
+    gap: f32,
+    extra_w: f32,
+    overflow_w: f32,
+) -> HeaderActionsFit {
+    let avail_w = if avail_w.is_finite() { avail_w } else { 0.0 };
+    let measure = |dropped: &[HeaderAction]| {
+        let kept: Vec<f32> = actions
+            .iter()
+            .filter(|(a, _)| !dropped.contains(a))
+            .map(|(_, w)| *w)
+            .collect();
+        let has_menu = actions.iter().any(|(a, _)| dropped.contains(a));
+        let items = kept.len() + usize::from(has_menu);
+        kept.iter().sum::<f32>()
+            + if has_menu { overflow_w } else { 0.0 }
+            + items.saturating_sub(1) as f32 * gap
+            + extra_w
+    };
+    let mut dropped: Vec<HeaderAction> = Vec::new();
+    for next in HEADER_OVERFLOW_ORDER {
+        if avail_w - measure(&dropped) >= title_min_w {
+            break;
+        }
+        if actions.iter().any(|(a, _)| *a == next) {
+            dropped.push(next);
+        }
+    }
+    HeaderActionsFit {
+        visible: actions
+            .iter()
+            .map(|(a, _)| *a)
+            .filter(|a| !dropped.contains(a))
+            .collect(),
+        overflowed: actions
+            .iter()
+            .map(|(a, _)| *a)
+            .filter(|a| dropped.contains(a))
+            .collect(),
+        actions_w: measure(&dropped),
+    }
+}
+
 /// Width of a centred reading column inside `avail` pixels with `pad` on each side.
 pub fn reading_column_width(avail: f32, pad: f32, max_w: f32) -> f32 {
     if !avail.is_finite() || avail <= 0.0 {

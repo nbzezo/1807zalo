@@ -103,8 +103,9 @@ vùng chat chỉ còn ~270px; tên hội thoại bị cắt còn "Vợ …"; tha
 2. Danh sách hội thoại **giữ nguyên chiều rộng người dùng đã kéo**; mở drawer không làm danh sách co lại.
 3. Info Drawer chỉ gắn cạnh khi còn đủ chỗ cho cả ba cột; nếu không, nó tự hiện dạng **nổi** (trượt đè lên
    vùng chat, nền mờ phía sau, `Esc` hoặc bấm ra ngoài để đóng) — đúng dạng đang dùng khi cửa sổ < 880px.
-4. Khi tự chuyển sang dạng nổi vì thiếu chỗ, **không ghi đè** lựa chọn "mở drawer" người dùng đã lưu; nới cửa
-   sổ ra đủ rộng thì drawer tự gắn lại.
+4. Khi tự chuyển sang dạng nổi vì thiếu chỗ (thu nhỏ cửa sổ, hoặc mở app ở cửa sổ hẹp), drawer **tự đóng** để
+   không che chat, nhưng **không ghi đè** lựa chọn "mở drawer" người dùng đã lưu; nới cửa sổ ra đủ rộng thì
+   drawer mở lại và gắn cạnh theo lựa chọn đã lưu.
 
 Áp vào ví dụ trong ảnh (1026px, rail 62, danh sách 380, drawer 277): chat chỉ còn 307 < 440 → drawer
 chuyển sang dạng nổi, chat rộng ~584px. Drawer (rộng `0,27 × cửa sổ`, kẹp 276–340px) chỉ gắn cạnh từ khoảng **1208px** (rail thu gọn) hoặc
@@ -113,12 +114,15 @@ chuyển sang dạng nổi, chat rộng ~584px. Drawer (rộng `0,27 × cửa s�
 **Việc cần làm**
 1. Trong `src/gui/responsive.rs` (đã là `pub mod`, đang có test), thêm:
    - `pub const MIN_CHAT_WIDTH: f32 = 440.0;`
-   - `pub enum DrawerPlacement { Docked(f32), Overlay(f32), Hidden }`
-   - `pub struct WorkspaceLayout { list_w, drawer, chat_w }`
-   - `pub fn workspace_layout(screen_w, rail_w, list_pref_w, list_is_rail, drawer_open) -> WorkspaceLayout`
-     (hàm thuần, thay cho các phép so sánh 880/620 rải rác trong `render_chat_workspace`).
-2. Giới hạn rộng tối đa của danh sách đổi thành `screen_w - rail_w - MIN_CHAT_WIDTH`, trừ thêm drawer khi
-   drawer đang gắn cạnh.
+   - `pub enum DrawerPlacement { Hidden, Docked(f32), Overlay(f32) }`
+   - `pub fn drawer_placement(screen_w, remaining_w, open)`: `remaining_w` là chiều rộng còn lại sau rail và
+     danh sách (đo bằng `ctx.available_rect()` sau khi vẽ hai panel trái), nên dùng đúng chiều rộng danh sách
+     người dùng đã kéo.
+   - `pub fn info_drawer_width(screen_w)` (công thức cũ 0,85/0,27, kẹp 240–340 / 276–340).
+   - `pub fn drawer_open_after_mode_change(...)`: quy tắc tự đóng / mở lại ở mục 4.
+   - `pub fn conversation_list_max_width(screen_w, rail_w, list_min_w)`.
+2. Giới hạn rộng tối đa của danh sách đổi thành `screen_w - rail_w - MIN_CHAT_WIDTH` (tối đa 420, không nhỏ
+   hơn mức tối thiểu). Theo quyết định A, giới hạn này **không** trừ drawer: drawer không gắn được thì nổi.
 3. Hai nhánh hiển thị drawer ở `workspace.rs:6120-6170` chọn theo `DrawerPlacement`, không theo
    `is_compact_w`. Nhánh `Esc` để đóng ở `workspace.rs:3283` cũng theo `Overlay`.
 4. Mốc 880px/620px giữ cho sidebar điều hướng và chế độ rail của danh sách; chỉ riêng drawer chuyển sang
@@ -144,8 +148,8 @@ chuyển sang dạng nổi, chat rộng ~584px. Drawer (rộng `0,27 × cửa s�
    - Nút còn hiện giữ nguyên thứ tự trái sang phải như hôm nay; chỉ bớt nút ở cuối danh sách ưu tiên.
    - Vạch ngăn giữa Chụp màn hình và Ghi âm chỉ vẽ khi cả hai nút cùng hiện.
    - Trong menu, HD hiện dạng bật/tắt kèm trạng thái ("Đang bật"); Hẹn giờ mở hộp hẹn giờ như nút hiện tại.
-   - Hàm thuần `toolbar_layout(row_w, button_w, gap, overflow_w, priority) -> (visible, overflowed)` đặt trong
-     `responsive.rs`.
+   - Hàm thuần `toolbar_layout(row_w) -> ToolbarLayout { visible, overflowed, show_divider }` đặt trong
+     `responsive.rs`; cỡ nút, khoảng cách và thứ tự ưu tiên là hằng số cùng module.
 2. **Đo chiều cao thật thay cho hằng số:** sau mỗi frame lưu chiều cao thực tế của khung soạn tin vào
    `ctx.data` (theo `thread_id`); frame sau dùng số đo đó trong `compute_chat_stream_height`.
    `COMPOSER_BASE_HEIGHT` chỉ còn là giá trị cho frame đầu tiên. Khi số đo đổi, gọi `request_repaint` một lần
@@ -450,9 +454,9 @@ nội dung vẫn bị che.
 
 ## 4. Theo dõi tiến độ
 
-- [ ] PR-0a Ngân sách chiều rộng, drawer tự chuyển dạng nổi
-- [ ] PR-0b Khung soạn tin không bị cắt đáy
-- [ ] PR-0c Header chat ở chiều rộng hẹp
+- [x] PR-0a Ngân sách chiều rộng, drawer tự chuyển dạng nổi (chờ kiểm tra bằng mắt trên Windows)
+- [x] PR-0b Khung soạn tin không bị cắt đáy (chờ kiểm tra bằng mắt trên Windows)
+- [x] PR-0c Header chat ở chiều rộng hẹp (chờ kiểm tra bằng mắt trên Windows)
 - [ ] PR-1 Token màu và tương phản
 - [ ] PR-2 Nút Sao chép và nhãn tiếng Việt
 - [ ] PR-3 Landing

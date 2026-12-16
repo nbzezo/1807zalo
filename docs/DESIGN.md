@@ -173,7 +173,7 @@ Cỡ thực tế đang dùng nhiều nhất (đếm trong `messages.rs`/`workspa
 
 ## Layout
 
-Bố cục desktop ba cột (chế độ rộng >= 880px): **sidebar nguồn** (rộng 212px: tài khoản ở trên, nhóm "Tin nhắn" / "Khám phá" có nhãn, Đồng bộ và Cài đặt ở đáy; dưới 880px thu về **thanh icon** 62px, dưới 620px còn 52px), **sidebar hội thoại** (rộng 300px, thu gọn còn 68px có chấm chưa đọc ở < 620px), **vùng chat** (phần còn lại: danh sách tin, rồi ô soạn tin), và **Info Drawer** (nổi dạng **Info Overlay** khi < 880px).
+Bố cục desktop ba cột (chế độ rộng >= 880px): **sidebar nguồn** (rộng 212px: tài khoản ở trên, nhóm "Tin nhắn" / "Khám phá" có nhãn, Đồng bộ và Cài đặt ở đáy; dưới 880px thu về **thanh icon** 62px, dưới 620px còn 52px), **sidebar hội thoại** (rộng 300px, thu gọn còn 68px có chấm chưa đọc ở < 620px), **vùng chat** (phần còn lại: danh sách tin, rồi ô soạn tin), và **Info Drawer** (chỉ gắn cạnh khi vùng chat vẫn còn ≥ 440px (`MIN_CHAT_WIDTH`), ngược lại hiện nổi dạng **Info Overlay**; danh sách hội thoại không bao giờ bị co lại để nhường chỗ cho drawer và rộng tối đa `cửa sổ − rail − 440`, không quá 420px).
 
 - **Cửa sổ:** mặc định 1020×700, tối thiểu 480×360. Giao diện phải còn dùng được ở 480×360; Composer & nội dung không được bị đẩy khỏi đáy hoặc cắt ở mép phải.
 - **Chuyển động (Animations):** Tích hợp chuyển động mượt cho trượt tab, hover reaction bar, Info Overlay, Sticker Picker và Toast; có nút **Bật/Tắt** và thanh chỉnh tốc độ **50%–200%** trong **Cài đặt → Giao diện** (`animations_enabled`, `animation_speed`). Khi tắt, mọi chuyển trạng thái diễn ra tức thì (0ms).
@@ -235,6 +235,11 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **6px** (nút nhỏ, n
 
 ### Ô soạn tin
 - Nền vùng soạn = `bg-chat-canvas`. Ô nhập dạng viên thuốc bo 22px, viền `primary` khi focus. Nút gửi tròn 32px bên trong ô, màu nhấn khi có nội dung.
+- Thanh công cụ phía trên ô nhập **luôn một hàng** (nút 30px, cách 6px). Thiếu chỗ thì nút cuối danh sách ưu tiên gom vào nút **"…"** mở menu; thứ tự giữ lại: Nhãn dán & Emoji → Gửi ảnh → Đính kèm → Ghi âm → Chụp màn hình → HD → Hẹn giờ. Chat từ 290px trở lên hiện đủ 7 nút.
+- Chiều cao vùng soạn tin (kể cả các dải trả lời / sửa / ghi âm / tệp đính kèm) được **đo thật** mỗi frame; danh sách tin nhận phần còn lại (sàn 48px), nên khung soạn tin không bị đẩy khỏi đáy. Số dòng ô nhập (tối đa 5) tính theo font thật.
+
+### Header chat
+- Tên hội thoại giữ tối thiểu 140px (hoặc cả tên nếu ngắn hơn) trước cụm nút. Thiếu chỗ thì gom vào menu **"…"** theo thứ tự Tìm trong hội thoại → Tin tự xoá → Gọi video; Gọi thoại và nút Info Drawer luôn còn. Dòng phụ cắt bằng "…", rê chuột xem đủ.
 
 ### Avatar
 - Tròn. Ảnh thật khi có; không có thì chữ cái đầu trên màu băm theo tên. Nhóm không có ảnh riêng dùng bố cục ghép `multi:`. Cỡ thường gặp: 40px (điều hướng), 34px (danh sách), 30px (trong chat).

@@ -2767,6 +2767,8 @@ pub struct ZaloGuiApp {
     pub(crate) video_player: Option<VideoPlayerModal>,
 
     info_drawer_open: bool,
+    /// Placement mode of the Info Drawer in the previous frame (`Some(true)` = overlay).
+    drawer_overlay_last: Option<bool>,
     sidebar_collapsed: bool,
     last_sidebar_rail: bool,
     /// Sidebar list cache (query, filter, len, fingerprint, selected, indices, at).
@@ -3294,6 +3296,7 @@ impl ZaloGuiApp {
             video_player: None,
             status_msg: "Trực tuyến · Sẵn sàng".into(),
             info_drawer_open: loaded_settings.info_drawer_open,
+            drawer_overlay_last: None,
             sidebar_collapsed: false,
             last_sidebar_rail: false,
             thread_list_cache: None,

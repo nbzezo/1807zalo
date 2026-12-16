@@ -3,12 +3,20 @@ use super::*;
 /// Computes the vertical height reserved for the central chat message ScrollArea
 /// so the composer toolbar and optional sticker picker remain visible on compact windows (e.g. 480x360).
 pub(crate) fn compute_chat_stream_height(avail_h: f32, reserved_bottom_h: f32) -> f32 {
-    if !avail_h.is_finite() || avail_h <= 0.0 {
-        return 64.0;
+    super::responsive::chat_stream_height(avail_h, reserved_bottom_h)
+}
+
+/// Visual line count (1–5) of the composer text laid out with the input's real font.
+///
+/// `input_w` is the input box width; the wrap width matches the multi-line text field.
+fn composer_text_lines(ui: &egui::Ui, text: &str, input_w: f32) -> usize {
+    if text.is_empty() {
+        return 1;
     }
-    // Never let the message ScrollArea claim more height than remains above the composer;
-    // keep a small floor (48px) only when window is nearly degenerate.
-    (avail_h - reserved_bottom_h).max(48.0)
+    let wrap_w = ((input_w - 18.0).max(24.0) - 8.0).max(16.0);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let rows = ui.fonts(|f| f.layout(text.to_owned(), font, Color32::WHITE, wrap_w).rows.len());
+    super::responsive::composer_visible_lines(rows)
 }
 
 /// Base height reserved below the message stream for the 2-row composer bar
@@ -115,41 +123,7 @@ fn sync_chat_scroll_bottom_pass(
 
 /// Computes the overlay/panel width for the conversation Info Drawer at a given viewport width.
 pub(crate) fn compute_compact_drawer_width(screen_w: f32) -> f32 {
-    if screen_w < 880.0 {
-        (screen_w * 0.85).clamp(240.0, 340.0)
-    } else {
-        (screen_w * 0.27).clamp(276.0, 340.0)
-    }
-}
-
-/// Computes total width reserved for the right-aligned action buttons in the Chat Header.
-pub(crate) fn compute_chat_header_actions_width(is_group: bool, is_narrow_w: bool) -> f32 {
-    // Buttons: search(34) + vanish(34) + audio(34) + video(96 or 34) + divider(8) + drawer(34) + gaps(20)
-    let vid_w = if is_group && !is_narrow_w { 96.0 } else { 34.0 };
-    34.0 * 4.0 + vid_w + 8.0 + 5.0 * 4.0 + 8.0
-}
-
-/// Computes exact width reserved for the Chat Header right action cluster accounting for
-/// narrow-mode compaction and whether voice/video call buttons are shown.
-pub(crate) fn compute_chat_header_actions_width_exact(
-    is_group: bool,
-    is_narrow_w: bool,
-    show_calls: bool,
-) -> f32 {
-    if is_narrow_w {
-        let btn = 30.0_f32;
-        let gap = 2.0_f32;
-        let count = 2usize + if show_calls { 2 } else { 0 };
-        btn * (count as f32) + gap * ((count - 1) as f32) + 10.0
-    } else {
-        let btn = 34.0_f32;
-        let gap = 4.0_f32;
-        let vid_w = if is_group { 96.0 } else { btn };
-        let items_w = btn /*drawer*/ + 8.0 /*divider*/ + btn /*vanish*/ + btn /*search*/
-            + if show_calls { vid_w + btn /*audio*/ } else { 0.0 };
-        let count = 4usize + if show_calls { 2 } else { 0 };
-        items_w + gap * ((count - 1) as f32) + 10.0
-    }
+    super::responsive::info_drawer_width(screen_w)
 }
 
 /// Computes exact pixels reserved on the right side of a sidebar thread row header.
@@ -906,7 +880,7 @@ impl ZaloGuiApp {
             ("conversation_sidebar_narrow", 68.0_f32, 68.0_f32)
         } else {
             let min_w = (screen_w * 0.28).clamp(200.0, 240.0);
-            let max_w = (screen_w - left_rail_w - 320.0).clamp(min_w, 420.0);
+            let max_w = super::responsive::conversation_list_max_width(screen_w, left_rail_w, min_w);
             ("conversation_sidebar", min_w, max_w)
         };
         let sidebar_safe_max_w = sidebar_max_w.max(sidebar_min_w);
@@ -3277,19 +3251,30 @@ impl ZaloGuiApp {
             .get(self.selected_thread_index)
             .is_some_and(|t| self.is_thread_hidden_locked(&t.id, t.presentation.hidden));
 
-        // 3. COLLAPSIBLE RIGHT CONVERSATION INFO DRAWER (Panel >= 880px, Animated Overlay < 880px)
+        // 3. COLLAPSIBLE RIGHT CONVERSATION INFO DRAWER (docked if chat keeps MIN_CHAT_WIDTH, else overlay)
         let mut open_chat_member: Option<crate::chat::SidebarMember> = None;
         let mut view_profile_member: Option<String> = None;
-        if is_compact_w && self.info_drawer_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
+        let drawer_overlay_mode =
+            !super::responsive::drawer_docks(screen_w, ctx.available_rect().width());
+        if self.drawer_overlay_last != Some(drawer_overlay_mode) {
+            self.info_drawer_open = super::responsive::drawer_open_after_mode_change(
+                self.drawer_overlay_last,
+                drawer_overlay_mode,
+                self.info_drawer_open,
+                self.settings.info_drawer_open,
+            );
+            self.drawer_overlay_last = Some(drawer_overlay_mode);
+        }
+        if drawer_overlay_mode && self.info_drawer_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.info_drawer_open = false;
         }
         let drawer_slide_t = self.anim_bool(
             ctx,
             Id::new("info_drawer_slide"),
-            self.info_drawer_open && is_compact_w,
+            self.info_drawer_open && drawer_overlay_mode,
             0.16,
         );
-        let show_info_drawer = if is_compact_w {
+        let show_info_drawer = if drawer_overlay_mode {
             self.info_drawer_open || drawer_slide_t > 0.01
         } else {
             self.info_drawer_open
@@ -6113,7 +6098,7 @@ impl ZaloGuiApp {
                         ui.add_space(18.0);
                             });
                 };
-                if is_compact_w {
+                if drawer_overlay_mode {
                     let screen = ctx.screen_rect();
                     let top_offset = ctx.available_rect().top();
                     let avail_h = (screen.bottom() - top_offset).max(160.0);
@@ -6176,7 +6161,7 @@ impl ZaloGuiApp {
                 }
                 if close_drawer_requested {
                     self.info_drawer_open = false;
-                    if !is_compact_w {
+                    if !drawer_overlay_mode {
                         self.settings.info_drawer_open = false;
                         self.settings.save();
                     }
@@ -6355,7 +6340,31 @@ impl ZaloGuiApp {
                                 // Reserve room for the right-hand action cluster so the name/tag
                                 // block can never be overlapped by the call buttons.
                                 let show_calls = !is_cloud_thread && !is_system_thread && !is_self_thread;
-                                let actions_w = compute_chat_header_actions_width_exact(is_group, header_narrow, show_calls);
+                                let hdr_btn = if header_narrow { 30.0 } else { 34.0 };
+                                let hdr_gap = if header_narrow { 2.0 } else { 4.0 };
+                                let mut hdr_actions = vec![(super::responsive::HeaderAction::Drawer, hdr_btn)];
+                                if show_calls {
+                                    let vid_w = if is_group && !header_narrow { 96.0 } else { hdr_btn };
+                                    hdr_actions.push((super::responsive::HeaderAction::Video, vid_w));
+                                    hdr_actions.push((super::responsive::HeaderAction::Audio, hdr_btn));
+                                }
+                                hdr_actions.push((super::responsive::HeaderAction::Vanish, hdr_btn));
+                                hdr_actions.push((super::responsive::HeaderAction::Search, hdr_btn));
+                                let title_w = ui.fonts(|f| {
+                                    f.layout_no_wrap(thread_name.clone(), FontId::proportional(15.0), Color32::WHITE)
+                                        .size()
+                                        .x
+                                });
+                                let hdr_fit = super::responsive::header_actions_fit(
+                                    ui.available_width(),
+                                    title_w.min(super::responsive::HEADER_TITLE_MIN_W),
+                                    &hdr_actions,
+                                    hdr_gap,
+                                    10.0 + if header_narrow { 0.0 } else { 8.0 + hdr_gap },
+                                    hdr_btn,
+                                );
+                                let hdr_shows = |a: super::responsive::HeaderAction| hdr_fit.visible.contains(&a);
+                                let actions_w = hdr_fit.actions_w;
                                 let left_info_w =
                                     (ui.available_width() - actions_w).max(24.0);
                                 ui.allocate_ui_with_layout(
@@ -6576,7 +6585,7 @@ impl ZaloGuiApp {
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.spacing_mut().item_spacing.x = if header_narrow { 2.0 } else { 4.0 };
                                     let btn_sz = if header_narrow { 30.0 } else { 34.0 };
-                                    // Info Drawer Toggle Button (always accessible; opens overlay on < 880px)
+                                    // Info Drawer Toggle Button (never moved into the "…" menu)
                                     let (drw_rect, drw_resp) = ui.allocate_exact_size(
                                         Vec2::new(btn_sz, btn_sz),
                                         Sense::click(),
@@ -6610,7 +6619,7 @@ impl ZaloGuiApp {
                                         .clicked()
                                     {
                                         self.info_drawer_open = !self.info_drawer_open;
-                                        if !is_compact_w {
+                                        if !drawer_overlay_mode {
                                             self.settings.info_drawer_open = self.info_drawer_open;
                                             self.settings.save();
                                         }
@@ -6627,7 +6636,8 @@ impl ZaloGuiApp {
                                         );
                                     }
 
-                                    if !is_cloud_thread && !is_system_thread && !is_self_thread {
+                                    if show_calls {
+                                    if hdr_shows(super::responsive::HeaderAction::Video) {
                                     let vid_btn_w = if is_group && !header_narrow { 96.0 } else { btn_sz };
                                     let (vid_rect, vid_resp) = ui.allocate_exact_size(
                                         Vec2::new(vid_btn_w, if header_narrow { btn_sz } else { 32.0 }),
@@ -6713,6 +6723,7 @@ impl ZaloGuiApp {
                                         );
                                     }
 
+                                    }
                                     let (aud_rect, aud_resp) = ui.allocate_exact_size(
                                         Vec2::new(btn_sz, btn_sz),
                                         Sense::click(),
@@ -6756,10 +6767,10 @@ impl ZaloGuiApp {
                                         );
                                     }
                                     }
-                                    if !header_narrow {
-                                    // Vanish toggle (tin nhắn tự xoá local-only) — vector clock icon
                                     let vanish_on =
                                         thread_vanish.as_ref().is_some_and(|v| v.enabled());
+                                    let mut vanish_pos: Option<Pos2> = None;
+                                    if hdr_shows(super::responsive::HeaderAction::Vanish) {
                                     let (vanish_rect, vanish_resp) = ui.allocate_exact_size(
                                         Vec2::new(btn_sz, btn_sz),
                                         Sense::click(),
@@ -6795,8 +6806,8 @@ impl ZaloGuiApp {
                                             pal.primary,
                                         );
                                     }
-                                    let vanish_pos =
-                                        vanish_rect.left_bottom() + Vec2::new(-160.0, 6.0);
+                                    vanish_pos =
+                                        Some(vanish_rect.left_bottom() + Vec2::new(-160.0, 6.0));
                                     if vanish_resp
                                         .on_hover_cursor(CursorIcon::PointingHand)
                                         .on_hover_text(if vanish_on {
@@ -6808,10 +6819,111 @@ impl ZaloGuiApp {
                                     {
                                         self.vanish_picker_open = !self.vanish_picker_open;
                                     }
+                                    }
+                                    let mut search_toggle = ui.input(|i| {
+                                        (i.modifiers.ctrl || i.modifiers.command) && i.key_pressed(Key::F)
+                                    });
+                                    if hdr_shows(super::responsive::HeaderAction::Search) {
+                                    let (srch_rect, srch_resp) = ui.allocate_exact_size(
+                                        Vec2::new(btn_sz, btn_sz),
+                                        Sense::click(),
+                                    );
+                                    ui.painter().rect_filled(
+                                        srch_rect,
+                                        Rounding::same(8.0),
+                                        if self.in_chat_search_open {
+                                            pal.primary.linear_multiply(0.18)
+                                        } else if srch_resp.hovered() {
+                                            pal.bg_hover
+                                        } else {
+                                            Color32::TRANSPARENT
+                                        },
+                                    );
+                                    draw_icon_search(
+                                        ui.painter(),
+                                        srch_rect.center(),
+                                        16.5,
+                                        if self.in_chat_search_open {
+                                            pal.primary_hover
+                                        } else if srch_resp.hovered() {
+                                            pal.text_primary
+                                        } else {
+                                            pal.text_secondary
+                                        },
+                                    );
+                                    if srch_resp
+                                        .on_hover_cursor(CursorIcon::PointingHand)
+                                        .on_hover_text("Tìm kiếm tin nhắn trong hội thoại này (Ctrl+F)")
+                                        .clicked()
+                                    {
+                                        search_toggle = true;
+                                    }
+                                    }
+                                    let mut vanish_fallback_pos = ui.cursor().left_bottom();
+                                    if !hdr_fit.overflowed.is_empty() {
+                                        let more_resp = overflow_menu_button(
+                                            ui,
+                                            Vec2::new(btn_sz, btn_sz),
+                                            8.0,
+                                            pal,
+                                            "Thêm",
+                                        );
+                                        vanish_fallback_pos = more_resp.rect.left_bottom() + Vec2::new(-160.0, 6.0);
+                                        let more_id = ui.make_persistent_id(("chat_header_more", &thread_id));
+                                        if more_resp.clicked() {
+                                            ui.memory_mut(|m| m.toggle_popup(more_id));
+                                        }
+                                        egui::popup::popup_below_widget(
+                                            ui,
+                                            more_id,
+                                            &more_resp,
+                                            egui::PopupCloseBehavior::CloseOnClick,
+                                            |ui| {
+                                                ui.set_min_width(220.0);
+                                                for action in hdr_fit.overflowed.iter().copied() {
+                                                    match action {
+                                                        super::responsive::HeaderAction::Search => {
+                                                            if ui.button(format!("{}  Tìm trong hội thoại", lucide::SEARCH)).clicked() {
+                                                                search_toggle = true;
+                                                            }
+                                                        }
+                                                        super::responsive::HeaderAction::Vanish => {
+                                                            let lbl = if vanish_on {
+                                                                format!("{}  Tin nhắn tự xoá: Đang bật", lucide::CLOCK)
+                                                            } else {
+                                                                format!("{}  Tin nhắn tự xoá", lucide::CLOCK)
+                                                            };
+                                                            if ui.button(lbl).clicked() {
+                                                                self.vanish_picker_open = !self.vanish_picker_open;
+                                                            }
+                                                        }
+                                                        super::responsive::HeaderAction::Video => {
+                                                            let lbl = if is_group { "Họp nhóm Zavi (Video)" } else { "Gọi video" };
+                                                            if ui.button(format!("{}  {lbl}", lucide::VIDEO)).clicked() {
+                                                                self.start_outgoing_call(
+                                                                    thread_id.clone(),
+                                                                    thread_name.clone(),
+                                                                    true,
+                                                                    is_group,
+                                                                    if is_group {
+                                                                        "Đang gọi nhóm Zavi…".into()
+                                                                    } else {
+                                                                        "Đang kết nối cuộc gọi video…".into()
+                                                                    },
+                                                                );
+                                                            }
+                                                        }
+                                                        super::responsive::HeaderAction::Audio
+                                                        | super::responsive::HeaderAction::Drawer => {}
+                                                    }
+                                                }
+                                            },
+                                        );
+                                    }
                                     if self.vanish_picker_open {
                                         egui::Area::new(Id::new(("vanish_picker", &thread_id)))
                                             .order(egui::Order::Foreground)
-                                            .fixed_pos(vanish_pos)
+                                            .fixed_pos(vanish_pos.unwrap_or(vanish_fallback_pos))
                                             .show(ctx, |ui| {
                                                 egui::Frame::none()
                                                     .fill(pal.bg_elevated)
@@ -6900,43 +7012,7 @@ impl ZaloGuiApp {
                                                     });
                                             });
                                     }
-                                    }
-                                    let (srch_rect, srch_resp) = ui.allocate_exact_size(
-                                        Vec2::new(btn_sz, btn_sz),
-                                        Sense::click(),
-                                    );
-                                    ui.painter().rect_filled(
-                                        srch_rect,
-                                        Rounding::same(8.0),
-                                        if self.in_chat_search_open {
-                                            pal.primary.linear_multiply(0.18)
-                                        } else if srch_resp.hovered() {
-                                            pal.bg_hover
-                                        } else {
-                                            Color32::TRANSPARENT
-                                        },
-                                    );
-                                    draw_icon_search(
-                                        ui.painter(),
-                                        srch_rect.center(),
-                                        16.5,
-                                        if self.in_chat_search_open {
-                                            pal.primary_hover
-                                        } else if srch_resp.hovered() {
-                                            pal.text_primary
-                                        } else {
-                                            pal.text_secondary
-                                        },
-                                    );
-                                    if srch_resp
-                                        .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text("Tìm kiếm tin nhắn trong hội thoại này (Ctrl+F)")
-                                        .clicked()
-                                        || ui.input(|i| {
-                                            (i.modifiers.ctrl || i.modifiers.command)
-                                                && i.key_pressed(Key::F)
-                                        })
-                                    {
+                                    if search_toggle {
                                         self.in_chat_search_open = !self.in_chat_search_open;
                                         if self.in_chat_search_open {
                                             self.in_chat_search_focus_pending = true;
@@ -7683,18 +7759,21 @@ impl ZaloGuiApp {
                     } else {
                         (HashMap::new(), HashMap::new())
                     };
-                    let approx_chars_per_line = ((central_rect.width() - 120.0).max(80.0) / 7.5).max(12.0) as usize;
-                    let composer_lines = self
-                        .input_message
-                        .split('\n')
-                        .map(|seg| seg.chars().count().div_ceil(approx_chars_per_line).max(1))
-                        .sum::<usize>()
-                        .clamp(1, 5);
+                    let composer_lines = composer_text_lines(
+                        ui,
+                        &self.input_message,
+                        compute_composer_layout(central_rect.width(), is_narrow_w).input_w,
+                    );
                     let composer_extra_h = if posting_restricted { 0.0 } else { (composer_lines.saturating_sub(1) as f32) * 20.0 };
                     let base_composer_h = if posting_restricted { 64.0 } else { COMPOSER_BASE_HEIGHT };
+                    let composer_h_id = Id::new(("composer_bottom_h", &thread_id, posting_restricted));
+                    let measured_composer_h = ctx.data(|d| d.get_temp::<f32>(composer_h_id));
                     let msg_area_height = compute_chat_stream_height(
                         ui.available_height(),
-                        base_composer_h + composer_extra_h + picker_reserve,
+                        super::responsive::composer_reserved_height(
+                            measured_composer_h,
+                            base_composer_h + composer_extra_h + picker_reserve,
+                        ),
                     );
                     let chat_host_w = central_rect.width().max(1.0);
                     let (chat_host_rect, _) = ui.allocate_exact_size(
@@ -9374,314 +9453,331 @@ impl ZaloGuiApp {
                             }
 
                             // Row 1: Zalo PC Icon Toolbar Strip (never crowds the text box)
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+                            let toolbar = super::responsive::toolbar_layout(comp_inner_w);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(super::responsive::COMPOSER_TOOL_GAP, 4.0);
 
-                                let (stk_rect, stk_resp) = ui.allocate_exact_size(
-                                    Vec2::new(30.0, 28.0),
-                                    Sense::click(),
-                                );
-                                sticker_btn_rect = stk_rect;
-                                if self.sticker_picker_open {
-                                    ui.painter().rect_filled(
-                                        stk_rect,
-                                        Rounding::same(6.0),
-                                        pal.bg_selected,
-                                    );
-                                } else if stk_resp.hovered() {
-                                    ui.painter().rect_filled(
-                                        stk_rect,
-                                        Rounding::same(6.0),
-                                        pal.bg_hover,
-                                    );
-                                }
-                                draw_icon_sticker(
-                                    ui.painter(),
-                                    stk_rect.center(),
-                                    17.0,
-                                    if self.sticker_picker_open {
-                                        pal.primary
-                                    } else if stk_resp.hovered() {
-                                        pal.text_primary
-                                    } else {
-                                        pal.text_secondary
-                                    },
-                                );
-                                if stk_resp
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text("Nhãn dán & Emoji")
-                                    .clicked()
-                                {
-                                    self.sticker_picker_open = !self.sticker_picker_open;
-                                }
-
-                                let (img_rect, img_resp) = ui.allocate_exact_size(
-                                    Vec2::new(30.0, 28.0),
-                                    Sense::click(),
-                                );
-                                if img_resp.hovered() {
-                                    ui.painter().rect_filled(
-                                        img_rect,
-                                        Rounding::same(6.0),
-                                        pal.bg_hover,
-                                    );
-                                }
-                                draw_icon_image(
-                                    ui.painter(),
-                                    img_rect.center(),
-                                    17.0,
-                                    if img_resp.hovered() {
-                                        pal.accent_online
-                                    } else {
-                                        pal.text_secondary
-                                    },
-                                );
-                                if img_resp
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text("Gửi hình ảnh (chọn được nhiều ảnh)")
-                                    .clicked()
-                                {
-                                    if let Some(tx) = WORKER_TX.get() {
-                                        let _ = tx.send(WorkerCmd::PickAttachments {
-                                            mode: super::attachments::PickMode::Images,
-                                        });
-                                    }
-                                }
-
-                                let hd_active = self.send_hd_original;
-                                let (hd_rect, hd_resp) = ui.allocate_exact_size(
-                                    Vec2::new(30.0, 28.0),
-                                    Sense::click(),
-                                );
-                                let (hd_bg, hd_stroke, hd_text_col) = if hd_active {
-                                    (
-                                        if hd_resp.hovered() {
-                                            pal.primary.gamma_multiply(0.24)
-                                        } else {
-                                            pal.soft_tint(pal.primary)
-                                        },
-                                        pal.soft_stroke(pal.primary),
-                                        pal.primary_hover,
-                                    )
-                                } else {
-                                    (
-                                        if hd_resp.hovered() {
-                                            pal.bg_hover
-                                        } else {
-                                            Color32::TRANSPARENT
-                                        },
-                                        pal.border,
-                                        pal.text_secondary,
-                                    )
-                                };
-                                ui.painter().rect_filled(
-                                    hd_rect,
-                                    Rounding::same(6.0),
-                                    hd_bg,
-                                );
-                                ui.painter().rect_stroke(
-                                    hd_rect,
-                                    Rounding::same(6.0),
-                                    Stroke::new(1.0_f32, hd_stroke),
-                                );
-                                ui.painter().text(
-                                    hd_rect.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    "HD",
-                                    FontId::proportional(11.0),
-                                    hd_text_col,
-                                );
-                                let hd_tooltip = if hd_active {
-                                    "Chế độ gửi ảnh gốc Original / HD: ĐANG BẬT (Ảnh không bị nén, giữ nguyên 100% chất lượng)"
-                                } else {
-                                    "Chế độ gửi ảnh gốc Original / HD: Đang TẮT (Bấm để bật gửi ảnh chất lượng cao không nén)"
-                                };
-                                if hd_resp
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text(hd_tooltip)
-                                    .clicked()
-                                {
-                                    self.send_hd_original = !self.send_hd_original;
-                                    let msg = if self.send_hd_original {
-                                        "Đã BẬT gửi ảnh gốc Original / HD (không nén)"
-                                    } else {
-                                        "Đã TẮT gửi ảnh gốc Original (chế độ thường)"
-                                    };
-                                    self.show_toast(msg.to_string());
-                                }
-
-                                let (att_rect, att_resp) = ui.allocate_exact_size(
-                                    Vec2::new(30.0, 28.0),
-                                    Sense::click(),
-                                );
-                                if att_resp.hovered() {
-                                    ui.painter().rect_filled(
-                                        att_rect,
-                                        Rounding::same(6.0),
-                                        pal.bg_hover,
-                                    );
-                                }
-                                draw_icon_attachment(
-                                    ui.painter(),
-                                    att_rect.center(),
-                                    16.5,
-                                    if att_resp.hovered() {
-                                        pal.primary_hover
-                                    } else {
-                                        pal.text_secondary
-                                    },
-                                );
-                                let attach_menu_id = ui.make_persistent_id("composer_attach_menu");
-                                let att_resp = att_resp
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text("Đính kèm File / Thư mục");
-                                if att_resp.clicked() {
-                                    ui.memory_mut(|m| m.toggle_popup(attach_menu_id));
-                                }
-                                let mut pick_mode: Option<super::attachments::PickMode> = None;
-                                egui::popup::popup_above_or_below_widget(
-                                    ui,
-                                    attach_menu_id,
-                                    &att_resp,
-                                    egui::AboveOrBelow::Above,
-                                    egui::PopupCloseBehavior::CloseOnClick,
-                                    |ui| {
-                                        ui.set_min_width(170.0);
-                                        if ui
-                                            .button(format!("{}  Chọn File", lucide::FILE_TEXT))
+                                for tool in toolbar.visible.iter().copied() {
+                                match tool {
+                                    super::responsive::ComposerTool::Sticker => {
+                                        let (stk_rect, stk_resp) = ui.allocate_exact_size(
+                                            Vec2::new(30.0, 28.0),
+                                            Sense::click(),
+                                        );
+                                        sticker_btn_rect = stk_rect;
+                                        if self.sticker_picker_open {
+                                            ui.painter().rect_filled(
+                                                stk_rect,
+                                                Rounding::same(6.0),
+                                                pal.bg_selected,
+                                            );
+                                        } else if stk_resp.hovered() {
+                                            ui.painter().rect_filled(
+                                                stk_rect,
+                                                Rounding::same(6.0),
+                                                pal.bg_hover,
+                                            );
+                                        }
+                                        draw_icon_sticker(
+                                            ui.painter(),
+                                            stk_rect.center(),
+                                            17.0,
+                                            if self.sticker_picker_open {
+                                                pal.primary
+                                            } else if stk_resp.hovered() {
+                                                pal.text_primary
+                                            } else {
+                                                pal.text_secondary
+                                            },
+                                        );
+                                        if stk_resp
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text("Nhãn dán & Emoji")
                                             .clicked()
                                         {
-                                            pick_mode = Some(super::attachments::PickMode::Files);
+                                            self.sticker_picker_open = !self.sticker_picker_open;
                                         }
-                                        if ui
-                                            .button(format!("{}  Chọn Thư mục", lucide::FOLDER_OPEN))
+                                    }
+                                    super::responsive::ComposerTool::Image => {
+                                        let (img_rect, img_resp) = ui.allocate_exact_size(
+                                            Vec2::new(30.0, 28.0),
+                                            Sense::click(),
+                                        );
+                                        if img_resp.hovered() {
+                                            ui.painter().rect_filled(
+                                                img_rect,
+                                                Rounding::same(6.0),
+                                                pal.bg_hover,
+                                            );
+                                        }
+                                        draw_icon_image(
+                                            ui.painter(),
+                                            img_rect.center(),
+                                            17.0,
+                                            if img_resp.hovered() {
+                                                pal.accent_online
+                                            } else {
+                                                pal.text_secondary
+                                            },
+                                        );
+                                        if img_resp
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text("Gửi hình ảnh (chọn được nhiều ảnh)")
                                             .clicked()
                                         {
-                                            pick_mode = Some(super::attachments::PickMode::Folder);
+                                            if let Some(tx) = WORKER_TX.get() {
+                                                let _ = tx.send(WorkerCmd::PickAttachments {
+                                                    mode: super::attachments::PickMode::Images,
+                                                });
+                                            }
                                         }
-                                    },
-                                );
-                                if let Some(mode) = pick_mode {
-                                    if let Some(tx) = WORKER_TX.get() {
-                                        let _ = tx.send(WorkerCmd::PickAttachments { mode });
                                     }
-                                }
-
-                                let (cam_rect, cam_resp) = ui.allocate_exact_size(
-                                    Vec2::new(30.0, 28.0),
-                                    Sense::click(),
-                                );
-                                if cam_resp.hovered() {
-                                    ui.painter().rect_filled(
-                                        cam_rect,
-                                        Rounding::same(6.0),
-                                        pal.bg_hover,
-                                    );
-                                }
-                                draw_icon_camera(
-                                    ui.painter(),
-                                    cam_rect.center(),
-                                    17.0,
-                                    if cam_resp.hovered() {
-                                        pal.primary_hover
-                                    } else {
-                                        pal.text_secondary
-                                    },
-                                );
-                                if cam_resp
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text("Chụp ảnh màn hình (Alt+A hoặc click)")
-                                    .clicked()
-                                {
-                                    if let Some(tx) = WORKER_TX.get() {
-                                        let _ = tx.send(WorkerCmd::TriggerScreenshot);
-                                        self.show_toast("Đang bật chế độ chụp màn hình… Kéo chuột để chọn vùng cần chụp");
-                                    }
-                                }
-
-                                let (tb_div, _) = ui.allocate_exact_size(
-                                    Vec2::new(9.0, 28.0),
-                                    Sense::hover(),
-                                );
-                                ui.painter().line_segment(
-                                    [
-                                        Pos2::new(tb_div.center().x, tb_div.top() + 6.0),
-                                        Pos2::new(tb_div.center().x, tb_div.bottom() - 6.0),
-                                    ],
-                                    Stroke::new(1.0_f32, pal.border),
-                                );
-
-                                let (mic_rect, mic_resp) = ui.allocate_exact_size(
-                                    Vec2::new(30.0, 28.0),
-                                    Sense::click(),
-                                );
-                                let mic_active = self.voice_recorder.is_some();
-                                if mic_resp.hovered() || mic_active {
-                                    ui.painter().rect_filled(
-                                        mic_rect,
-                                        Rounding::same(6.0),
-                                        if mic_active {
-                                            pal.danger.linear_multiply(0.2)
+                                    super::responsive::ComposerTool::Hd => {
+                                        let hd_active = self.send_hd_original;
+                                        let (hd_rect, hd_resp) = ui.allocate_exact_size(
+                                            Vec2::new(30.0, 28.0),
+                                            Sense::click(),
+                                        );
+                                        let (hd_bg, hd_stroke, hd_text_col) = if hd_active {
+                                            (
+                                                if hd_resp.hovered() {
+                                                    pal.primary.gamma_multiply(0.24)
+                                                } else {
+                                                    pal.soft_tint(pal.primary)
+                                                },
+                                                pal.soft_stroke(pal.primary),
+                                                pal.primary_hover,
+                                            )
                                         } else {
-                                            pal.bg_hover
-                                        },
-                                    );
-                                }
-                                draw_icon_mic(
-                                    ui.painter(),
-                                    mic_rect.center(),
-                                    17.0,
-                                    if mic_active {
-                                        pal.danger
-                                    } else if mic_resp.hovered() {
-                                        pal.primary_hover
-                                    } else {
-                                        pal.text_secondary
-                                    },
-                                );
-                                if mic_resp
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text(if mic_active {
-                                        "Đang thu — bấm để dừng và gửi"
-                                    } else {
-                                        "Ghi âm tin nhắn thoại"
-                                    })
-                                    .clicked()
-                                {
-                                    if mic_active {
-                                        self.finish_voice_recording(&thread_id, is_group);
-                                    } else {
-                                        self.toggle_voice_recording();
+                                            (
+                                                if hd_resp.hovered() {
+                                                    pal.bg_hover
+                                                } else {
+                                                    Color32::TRANSPARENT
+                                                },
+                                                pal.border,
+                                                pal.text_secondary,
+                                            )
+                                        };
+                                        ui.painter().rect_filled(
+                                            hd_rect,
+                                            Rounding::same(6.0),
+                                            hd_bg,
+                                        );
+                                        ui.painter().rect_stroke(
+                                            hd_rect,
+                                            Rounding::same(6.0),
+                                            Stroke::new(1.0_f32, hd_stroke),
+                                        );
+                                        ui.painter().text(
+                                            hd_rect.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            "HD",
+                                            FontId::proportional(11.0),
+                                            hd_text_col,
+                                        );
+                                        let hd_tooltip = if hd_active {
+                                            "Chế độ gửi ảnh gốc Original / HD: ĐANG BẬT (Ảnh không bị nén, giữ nguyên 100% chất lượng)"
+                                        } else {
+                                            "Chế độ gửi ảnh gốc Original / HD: Đang TẮT (Bấm để bật gửi ảnh chất lượng cao không nén)"
+                                        };
+                                        if hd_resp
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text(hd_tooltip)
+                                            .clicked()
+                                        {
+                                            self.send_hd_original = !self.send_hd_original;
+                                            let msg = if self.send_hd_original {
+                                                "Đã BẬT gửi ảnh gốc Original / HD (không nén)"
+                                            } else {
+                                                "Đã TẮT gửi ảnh gốc Original (chế độ thường)"
+                                            };
+                                            self.show_toast(msg.to_string());
+                                        }
+                                    }
+                                    super::responsive::ComposerTool::Attach => {
+                                        let (att_rect, att_resp) = ui.allocate_exact_size(
+                                            Vec2::new(30.0, 28.0),
+                                            Sense::click(),
+                                        );
+                                        if att_resp.hovered() {
+                                            ui.painter().rect_filled(
+                                                att_rect,
+                                                Rounding::same(6.0),
+                                                pal.bg_hover,
+                                            );
+                                        }
+                                        draw_icon_attachment(
+                                            ui.painter(),
+                                            att_rect.center(),
+                                            16.5,
+                                            if att_resp.hovered() {
+                                                pal.primary_hover
+                                            } else {
+                                                pal.text_secondary
+                                            },
+                                        );
+                                        let attach_menu_id = ui.make_persistent_id("composer_attach_menu");
+                                        let att_resp = att_resp
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text("Đính kèm File / Thư mục");
+                                        if att_resp.clicked() {
+                                            ui.memory_mut(|m| m.toggle_popup(attach_menu_id));
+                                        }
+                                        let mut pick_mode: Option<super::attachments::PickMode> = None;
+                                        egui::popup::popup_above_or_below_widget(
+                                            ui,
+                                            attach_menu_id,
+                                            &att_resp,
+                                            egui::AboveOrBelow::Above,
+                                            egui::PopupCloseBehavior::CloseOnClick,
+                                            |ui| {
+                                                ui.set_min_width(170.0);
+                                                if ui
+                                                    .button(format!("{}  Chọn File", lucide::FILE_TEXT))
+                                                    .clicked()
+                                                {
+                                                    pick_mode = Some(super::attachments::PickMode::Files);
+                                                }
+                                                if ui
+                                                    .button(format!("{}  Chọn Thư mục", lucide::FOLDER_OPEN))
+                                                    .clicked()
+                                                {
+                                                    pick_mode = Some(super::attachments::PickMode::Folder);
+                                                }
+                                            },
+                                        );
+                                        if let Some(mode) = pick_mode {
+                                            if let Some(tx) = WORKER_TX.get() {
+                                                let _ = tx.send(WorkerCmd::PickAttachments { mode });
+                                            }
+                                        }
+                                    }
+                                    super::responsive::ComposerTool::Screenshot => {
+                                        let (cam_rect, cam_resp) = ui.allocate_exact_size(
+                                            Vec2::new(30.0, 28.0),
+                                            Sense::click(),
+                                        );
+                                        if cam_resp.hovered() {
+                                            ui.painter().rect_filled(
+                                                cam_rect,
+                                                Rounding::same(6.0),
+                                                pal.bg_hover,
+                                            );
+                                        }
+                                        draw_icon_camera(
+                                            ui.painter(),
+                                            cam_rect.center(),
+                                            17.0,
+                                            if cam_resp.hovered() {
+                                                pal.primary_hover
+                                            } else {
+                                                pal.text_secondary
+                                            },
+                                        );
+                                        if cam_resp
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text("Chụp ảnh màn hình (Alt+A hoặc click)")
+                                            .clicked()
+                                        {
+                                            if let Some(tx) = WORKER_TX.get() {
+                                                let _ = tx.send(WorkerCmd::TriggerScreenshot);
+                                                self.show_toast("Đang bật chế độ chụp màn hình… Kéo chuột để chọn vùng cần chụp");
+                                            }
+                                        }
+                                    }
+                                    super::responsive::ComposerTool::Voice => {
+                                        if toolbar.show_divider {
+                                            let (tb_div, _) = ui.allocate_exact_size(
+                                                Vec2::new(9.0, 28.0),
+                                                Sense::hover(),
+                                            );
+                                            ui.painter().line_segment(
+                                                [
+                                                    Pos2::new(tb_div.center().x, tb_div.top() + 6.0),
+                                                    Pos2::new(tb_div.center().x, tb_div.bottom() - 6.0),
+                                                ],
+                                                Stroke::new(1.0_f32, pal.border),
+                                            );
+                                        }
+                                        let (mic_rect, mic_resp) = ui.allocate_exact_size(
+                                            Vec2::new(30.0, 28.0),
+                                            Sense::click(),
+                                        );
+                                        let mic_active = self.voice_recorder.is_some();
+                                        if mic_resp.hovered() || mic_active {
+                                            ui.painter().rect_filled(
+                                                mic_rect,
+                                                Rounding::same(6.0),
+                                                if mic_active {
+                                                    pal.danger.linear_multiply(0.2)
+                                                } else {
+                                                    pal.bg_hover
+                                                },
+                                            );
+                                        }
+                                        draw_icon_mic(
+                                            ui.painter(),
+                                            mic_rect.center(),
+                                            17.0,
+                                            if mic_active {
+                                                pal.danger
+                                            } else if mic_resp.hovered() {
+                                                pal.primary_hover
+                                            } else {
+                                                pal.text_secondary
+                                            },
+                                        );
+                                        if mic_resp
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text(if mic_active {
+                                                "Đang thu — bấm để dừng và gửi"
+                                            } else {
+                                                "Ghi âm tin nhắn thoại"
+                                            })
+                                            .clicked()
+                                        {
+                                            if mic_active {
+                                                self.finish_voice_recording(&thread_id, is_group);
+                                            } else {
+                                                self.toggle_voice_recording();
+                                            }
+                                        }
+                                    }
+                                    super::responsive::ComposerTool::Schedule => {
+                                        let (sched_rect, sched_resp) = ui.allocate_exact_size(
+                                            Vec2::new(30.0, 28.0),
+                                            Sense::click(),
+                                        );
+                                        if self.schedule_modal_open || sched_resp.hovered() {
+                                            ui.painter().rect_filled(
+                                                sched_rect,
+                                                Rounding::same(6.0),
+                                                pal.bg_hover,
+                                            );
+                                        }
+                                        draw_icon_clock(
+                                            ui.painter(),
+                                            sched_rect.center(),
+                                            16.5,
+                                            if self.schedule_modal_open || sched_resp.hovered() {
+                                                pal.primary_hover
+                                            } else {
+                                                pal.text_secondary
+                                            },
+                                        );
+                                        if sched_resp
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text("Hẹn giờ gửi tin nhắn & Nhắc hẹn")
+                                            .clicked()
+                                        {
+                                            self.schedule_modal_open = !self.schedule_modal_open;
+                                        }
                                     }
                                 }
-
-                                let (sched_rect, sched_resp) = ui.allocate_exact_size(
-                                    Vec2::new(30.0, 28.0),
-                                    Sense::click(),
-                                );
-                                if self.schedule_modal_open || sched_resp.hovered() {
-                                    ui.painter().rect_filled(
-                                        sched_rect,
-                                        Rounding::same(6.0),
-                                        pal.bg_hover,
-                                    );
                                 }
-                                draw_icon_clock(
-                                    ui.painter(),
-                                    sched_rect.center(),
-                                    16.5,
-                                    if self.schedule_modal_open || sched_resp.hovered() {
-                                        pal.primary_hover
-                                    } else {
-                                        pal.text_secondary
-                                    },
-                                );
-                                if sched_resp
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text("Hẹn giờ gửi tin nhắn & Nhắc hẹn")
-                                    .clicked()
-                                {
-                                    self.schedule_modal_open = !self.schedule_modal_open;
+                                if !toolbar.overflowed.is_empty() {
+                                    self.render_composer_tool_overflow(ui, &toolbar.overflowed, &thread_id, is_group, pal);
                                 }
                             });
 
@@ -9716,15 +9812,8 @@ impl ZaloGuiApp {
 
                                             let send_btn_w = comp_layout.send_btn_w;
                                             let input_w = comp_layout.input_w;
-                                            let chars_per_row = (input_w / 7.5).max(12.0) as usize;
-                                            let vis_lines = self
-                                                .input_message
-                                                .split('\n')
-                                                .map(|seg| {
-                                                    seg.chars().count().div_ceil(chars_per_row).max(1)
-                                                })
-                                                .sum::<usize>()
-                                                .clamp(1, 5);
+                                            let vis_lines =
+                                                composer_text_lines(ui, &self.input_message, input_w);
                                             let box_h = if vis_lines <= 1 {
                                                 38.0
                                             } else {
@@ -10148,6 +10237,13 @@ impl ZaloGuiApp {
                                 });
                         });
 
+                    let composer_bottom_h = composer_frame.response.rect.bottom() - chat_host_rect.bottom();
+                    if composer_bottom_h.is_finite()
+                        && measured_composer_h.is_none_or(|h| (h - composer_bottom_h).abs() > 0.5)
+                    {
+                        ctx.data_mut(|d| d.insert_temp(composer_h_id, composer_bottom_h));
+                        ctx.request_repaint();
+                    }
                     // 4a. Floating Mention Suggestion Popover (`egui::Area`, rendered AFTER composer bar)
                     let mut click_chosen_mention = None;
                     if !mention_candidates.is_empty() {
@@ -11281,6 +11377,125 @@ pub(crate) fn extract_active_mention_query(text: &str) -> Option<(usize, &str)> 
 }
 
 /// Render the collapsed "Tin nhắn từ người lạ" sidebar row matching Zalo PC/Web.
+/// Draws the "…" button that opens a menu of buttons with no room on their row.
+fn overflow_menu_button(ui: &mut egui::Ui, size: Vec2, rounding: f32, pal: &ThemePalette, tooltip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, Rounding::same(rounding), pal.bg_hover);
+    }
+    let col = if resp.hovered() { pal.text_primary } else { pal.text_secondary };
+    for dx in [-5.0_f32, 0.0, 5.0] {
+        ui.painter().circle_filled(Pos2::new(rect.center().x + dx, rect.center().y), 1.7, col);
+    }
+    resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tooltip)
+}
+
+impl ZaloGuiApp {
+    /// Draws the composer toolbar's "…" button and the menu of the buttons that did not fit.
+    fn render_composer_tool_overflow(
+        &mut self,
+        ui: &mut egui::Ui,
+        overflowed: &[super::responsive::ComposerTool],
+        thread_id: &str,
+        is_group: bool,
+        pal: &ThemePalette,
+    ) {
+        use super::responsive::ComposerTool;
+        let size = Vec2::new(super::responsive::COMPOSER_TOOL_BUTTON_W, 28.0);
+        let resp = overflow_menu_button(ui, size, 6.0, pal, "Thêm công cụ");
+        let menu_id = ui.make_persistent_id("composer_tool_overflow_menu");
+        if resp.clicked() {
+            ui.memory_mut(|m| m.toggle_popup(menu_id));
+        }
+        egui::popup::popup_above_or_below_widget(
+            ui,
+            menu_id,
+            &resp,
+            egui::AboveOrBelow::Above,
+            egui::PopupCloseBehavior::CloseOnClick,
+            |ui| {
+                ui.set_min_width(210.0);
+                for tool in overflowed.iter().copied() {
+                    match tool {
+                        ComposerTool::Sticker => {
+                            if ui.button(format!("{}  Nhãn dán & Emoji", lucide::SMILE)).clicked() {
+                                self.sticker_picker_open = !self.sticker_picker_open;
+                            }
+                        }
+                        ComposerTool::Image => {
+                            if ui.button(format!("{}  Gửi hình ảnh", lucide::IMAGE)).clicked() {
+                                if let Some(tx) = WORKER_TX.get() {
+                                    let _ = tx.send(WorkerCmd::PickAttachments {
+                                        mode: super::attachments::PickMode::Images,
+                                    });
+                                }
+                            }
+                        }
+                        ComposerTool::Hd => {
+                            let label = if self.send_hd_original {
+                                "HD  Gửi ảnh gốc: Đang bật"
+                            } else {
+                                "HD  Gửi ảnh gốc: Đang tắt"
+                            };
+                            if ui.button(label).clicked() {
+                                self.send_hd_original = !self.send_hd_original;
+                                let msg = if self.send_hd_original {
+                                    "Đã BẬT gửi ảnh gốc Original / HD (không nén)"
+                                } else {
+                                    "Đã TẮT gửi ảnh gốc Original (chế độ thường)"
+                                };
+                                self.show_toast(msg.to_string());
+                            }
+                        }
+                        ComposerTool::Attach => {
+                            let mut pick_mode = None;
+                            if ui.button(format!("{}  Đính kèm File", lucide::FILE_TEXT)).clicked() {
+                                pick_mode = Some(super::attachments::PickMode::Files);
+                            }
+                            if ui.button(format!("{}  Đính kèm Thư mục", lucide::FOLDER_OPEN)).clicked() {
+                                pick_mode = Some(super::attachments::PickMode::Folder);
+                            }
+                            if let Some(mode) = pick_mode {
+                                if let Some(tx) = WORKER_TX.get() {
+                                    let _ = tx.send(WorkerCmd::PickAttachments { mode });
+                                }
+                            }
+                        }
+                        ComposerTool::Screenshot => {
+                            if ui.button(format!("{}  Chụp màn hình", lucide::CAMERA)).clicked() {
+                                if let Some(tx) = WORKER_TX.get() {
+                                    let _ = tx.send(WorkerCmd::TriggerScreenshot);
+                                    self.show_toast("Đang bật chế độ chụp màn hình… Kéo chuột để chọn vùng cần chụp");
+                                }
+                            }
+                        }
+                        ComposerTool::Voice => {
+                            let recording = self.voice_recorder.is_some();
+                            let label = if recording {
+                                format!("{}  Dừng và gửi tin thoại", lucide::MIC)
+                            } else {
+                                format!("{}  Ghi âm tin nhắn thoại", lucide::MIC)
+                            };
+                            if ui.button(label).clicked() {
+                                if recording {
+                                    self.finish_voice_recording(thread_id, is_group);
+                                } else {
+                                    self.toggle_voice_recording();
+                                }
+                            }
+                        }
+                        ComposerTool::Schedule => {
+                            if ui.button(format!("{}  Hẹn giờ gửi tin nhắn", lucide::CLOCK)).clicked() {
+                                self.schedule_modal_open = !self.schedule_modal_open;
+                            }
+                        }
+                    }
+                }
+            },
+        );
+    }
+}
+
 impl ZaloGuiApp {
     fn render_stranger_box_row(
         &mut self,
