@@ -101,9 +101,9 @@ MAX_LINT_SUPPRESSIONS: dict[str, int] = {
 # Ratchets: these technical-debt ceilings may only shrink, never grow.
 MAX_REGULAR_COMMENTS = 1238
 MAX_GUI_MANUAL_TIMERS = 33
-# R13: hard-coded font sizes in GUI code; each type-scale migration batch lowers this ceiling
-# until it reaches 0 and becomes a ban. theme.rs and type_scale.rs own the numeric sizes.
-MAX_FONT_SIZE_LITERALS = 547
+# R13: hard-coded font sizes in GUI code. The type-scale migration brought this to 0, so the
+# ratchet now works as a ban; theme.rs and type_scale.rs own the only numeric sizes.
+MAX_FONT_SIZE_LITERALS = 0
 FONT_SIZE_EXEMPT_FILES = {"src/gui/theme.rs", "src/gui/type_scale.rs"}
 FONT_SIZE_LITERAL_RE = re.compile(
     r"\.size\(\s*\d+(?:\.\d+)?(?:_?f32)?\s*\)"

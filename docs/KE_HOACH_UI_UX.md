@@ -464,8 +464,8 @@ nội dung vẫn bị che.
 - [x] PR-5a Chữ dưới 11px, badge dạng pill, tim bằng icon
 - [x] PR-5b `workspace.rs`
 - [x] PR-5c `messages.rs` và thẻ liên quan
-- [ ] PR-5d `modals.rs`
-- [ ] PR-5e Phần còn lại, R13 thành luật cấm
+- [x] PR-5d `modals.rs`
+- [x] PR-5e Phần còn lại, R13 thành luật cấm (ngưỡng 0) — cả Đợt 2 chờ kiểm tra bằng mắt trên Windows
 - [ ] PR-6 Vòng focus
 - [ ] PR-7 Phím tắt điều hướng
 - [ ] PR-8 Toast lỗi

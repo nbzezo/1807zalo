@@ -56,17 +56,30 @@ colors:
   light-bubble-in-text: "#1D1D1F"
   light-bubble-in-meta: "#5C6470"
 typography:
-  body:
-    fontFamily: "Be Vietnam Pro"
-    fontSize: "13.5px"
-    fontWeight: 400
   caption:
     fontFamily: "Be Vietnam Pro"
-    fontSize: "11.5px"
+    fontSize: "11px"
+    lineHeight: "15px"
     fontWeight: 400
   label:
     fontFamily: "Be Vietnam Pro"
-    fontSize: "12.5px"
+    fontSize: "12px"
+    lineHeight: "16px"
+    fontWeight: 400
+  body:
+    fontFamily: "Be Vietnam Pro"
+    fontSize: "13.5px"
+    lineHeight: "19px"
+    fontWeight: 400
+  title:
+    fontFamily: "Be Vietnam Pro"
+    fontSize: "15px"
+    lineHeight: "20px"
+    fontWeight: 600
+  heading:
+    fontFamily: "Be Vietnam Pro"
+    fontSize: "18px"
+    lineHeight: "24px"
     fontWeight: 600
 rounded:
   xs: "6px"
@@ -168,14 +181,26 @@ Bảng màu xám xanh lạnh, một nhấn xanh dương, màu trạng thái dị
 **Character:** Sans hình học, gọn, đọc tốt ở cỡ nhỏ và với dấu tiếng Việt chồng. Không dùng font thứ hai cho chữ; icon luôn là Lucide hoặc ảnh emoji đóng gói.
 
 ### Hierarchy
-Cỡ thực tế đang dùng nhiều nhất (đếm trong `messages.rs`/`workspace.rs`), từ nhỏ đến lớn:
-- **Meta / giờ / nhãn nhỏ** (400, 11–11.5px): giờ tin nhắn, trạng thái gửi, số trên pill, nhãn "Đã ghim".
-- **Phụ / nhãn** (400–600, 12–12.5px): tiêu đề thẻ, tab, tên người trích dẫn.
-- **Nội dung** (400, 13.5px): chữ trong bong bóng và danh sách.
-- **Tiêu đề nhỏ** (600, 13.8–15px): tên hội thoại, tiêu đề hộp thoại.
+Thang cỡ chữ nằm ở `src/gui/type_scale.rs` (`TextRole`), là nguồn duy nhất của cỡ chữ. Đơn vị là pt egui trước khi nhân "Cỡ chữ" trong Cài đặt (90/100/110/125%, `ctx.set_zoom_factor`).
+
+| Role | Cỡ / dòng | Dùng cho |
+|---|---|---|
+| `Caption` | 11 / 15 | giờ, trạng thái gửi, số trên badge, nhãn nhóm ("Trưởng nhóm", "nháp"), tiêu đề mục sidebar |
+| `Label` | 12 / 16 | xem trước tin, tab, tên người gửi, chữ phụ có nghĩa |
+| `Body` | 13,5 / 19 | nội dung bong bóng, ô soạn tin, ô tìm kiếm, tên hội thoại, mục điều hướng, nút (mặc định của egui) |
+| `Title` | 15 / 20 | tên hội thoại trên header, tiêu đề hộp thoại |
+| `Heading` | 18 / 24 | tiêu đề trang Cài đặt, màn hình trống, đăng nhập |
+
+Ngoại lệ có tên: `EmojiJumbo`, `AvatarInitial`, `Mono` (khối code, 12,5). Glyph icon (Lucide, emoji dùng như icon) không theo role mà theo cỡ ô icon: `.icon_size(px)` / `icon_font(px)`. Chữ đơn cách cỡ nhỏ (ID ngắn) dùng `mono_font(TextRole::Caption)`.
+
+Cách dùng: `RichText::new(t).role(TextRole::Caption)`, `role_font(TextRole::Body)` cho `painter.text`/galley, `role_font_weighted(role, Weight::SemiBold)` cho chữ đậm. Không chữ đọc nào nhỏ hơn `MIN_TEXT_SIZE` = 11.
+
+**Badge đếm:** pill cao 18px, rộng tối thiểu 18px, đo từ chữ nên chứa được "99+" (`responsive::badge_pill_width`, `theme::paint_count_pill`). Tim trên chấm cảm xúc là icon Lucide `heart`, không phải ký tự.
 
 ### Named Rules
 **The Vietnamese-First Rule.** Chuỗi hiển thị viết bằng tiếng Việt có dấu. Không dùng tiếng Anh cho nhãn, toast, tooltip. Bình luận trong code vẫn bằng tiếng Anh (xem `AGENTS.md`).
+
+**The Type-Role Rule.** Không viết cỡ chữ bằng số trong `src/gui*` (ngoài `theme.rs`, `type_scale.rs`): chọn một `TextRole`. `scripts/check_invariants.py` (R13) chặn mọi `.size(<số>)`, `FontId::proportional(<số>)`, `FontId::monospace(<số>)`, `FontId::new(<số>`.
 
 **The Real-Icon Rule.** Icon cảm xúc dùng ảnh đóng gói trong `src/assets/emojis/` qua `emoji_to_tex_key`; chỉ rơi về ký tự emoji khi chưa có texture.
 
@@ -273,7 +298,7 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **6px** (nút nhỏ, n
 ### Don't:
 - **Don't** thêm bóng đổ cho thẻ, pill, hàng danh sách; hệ thống phẳng theo mặc định.
 - **Don't** dùng `primary` để trang trí.
-- **Don't** tạo bậc bo góc hoặc cỡ chữ mới cho một chỗ riêng lẻ.
+- **Don't** tạo bậc bo góc hoặc cỡ chữ mới cho một chỗ riêng lẻ; cỡ chữ chỉ lấy từ `TextRole`.
 - **Don't** tự cộng, đoán hay bịa số (cảm xúc, chưa đọc, thành viên). Chỉ hiển thị dữ liệu máy chủ đã xác nhận.
 - **Don't** để nội dung bị cắt ở mép phải khi cửa sổ hẹp.
 - **Don't** chặn luồng giao diện bằng I/O hoặc đợi mạng.

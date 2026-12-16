@@ -15,7 +15,7 @@ fn settings_btn_primary(
 ) -> egui::Response {
     let btn = egui::Button::new(
         RichText::new(label.into())
-            .size(12.5)
+            .role(TextRole::Label)
             .color(pal.primary_fg)
             .strong(),
     )
@@ -34,7 +34,7 @@ fn settings_btn_secondary(
 ) -> egui::Response {
     let btn = egui::Button::new(
         RichText::new(label.into())
-            .size(12.5)
+            .role(TextRole::Label)
             .color(pal.text_primary),
     )
     .fill(settings_btn_fill_secondary(pal))
@@ -57,7 +57,7 @@ fn settings_btn_accent(
     };
     let btn = egui::Button::new(
         RichText::new(label.into())
-            .size(12.5)
+            .role(TextRole::Label)
             .color(accent_fg)
             .strong(),
     )
@@ -76,7 +76,7 @@ fn settings_btn_danger(
 ) -> egui::Response {
     let btn = egui::Button::new(
         RichText::new(label.into())
-            .size(12.5)
+            .role(TextRole::Label)
             .color(pal.danger_text)
             .strong(),
     )
@@ -101,11 +101,11 @@ fn settings_pill_btn(
     };
     let text = if selected {
         RichText::new(label)
-            .size(11.5)
+            .role(TextRole::Label)
             .color(sel_fg)
             .strong()
     } else {
-        RichText::new(label).size(11.5).color(pal.text_primary)
+        RichText::new(label).role(TextRole::Label).color(pal.text_primary)
     };
     let btn = egui::Button::new(text)
         .fill(if selected {
@@ -148,7 +148,7 @@ fn settings_section_header(
             ui.label(
                 RichText::new(title)
                     .color(pal.text_primary)
-                    .size(12.5)
+                    .role(TextRole::Label)
                     .strong(),
             );
             if let Some(badge) = right_badge {
@@ -161,7 +161,7 @@ fn settings_section_header(
                             .inner_margin(Margin::symmetric(7.0, 2.0))
                             .show(ui, |ui| {
                                 ui.label(
-                                    RichText::new(badge).size(11.5).color(pal.text_muted),
+                                    RichText::new(badge).role(TextRole::Caption).color(pal.text_muted),
                                 );
                             });
                     });
@@ -172,7 +172,7 @@ fn settings_section_header(
     if let Some(sub) = subtitle {
         if !sub.is_empty() {
             ui.add_space(2.0);
-            ui.label(RichText::new(sub).color(pal.text_muted).size(11.5));
+            ui.label(RichText::new(sub).color(pal.text_muted).role(TextRole::Caption));
         }
     }
     ui.add_space(6.0);
@@ -208,15 +208,15 @@ fn settings_toggle_row(
             ui.vertical(|ui| {
                 ui.set_max_width(text_w);
                 let lbl = if has_sub {
-                    RichText::new(title).color(pal.text_primary).size(13.0).strong()
+                    RichText::new(title).color(pal.text_primary).role(TextRole::Body).strong()
                 } else {
-                    RichText::new(title).color(pal.text_primary).size(13.0)
+                    RichText::new(title).color(pal.text_primary).role(TextRole::Body)
                 };
                 ui.label(lbl);
                 if let Some(sub) = subtitle {
                     if !sub.is_empty() {
                         ui.add_space(2.0);
-                        ui.label(RichText::new(sub).color(pal.text_muted).size(11.5));
+                        ui.label(RichText::new(sub).color(pal.text_muted).role(TextRole::Caption));
                     }
                 }
             });
@@ -255,15 +255,15 @@ fn settings_radio_row(
             ui.vertical(|ui| {
                 ui.set_max_width(text_w);
                 let title_rt = if selected && has_sub {
-                    RichText::new(title).color(pal.text_primary).size(13.0).strong()
+                    RichText::new(title).color(pal.text_primary).role(TextRole::Body).strong()
                 } else {
-                    RichText::new(title).color(pal.text_primary).size(13.0)
+                    RichText::new(title).color(pal.text_primary).role(TextRole::Body)
                 };
                 ui.label(title_rt);
                 if let Some(sub) = subtitle {
                     if !sub.is_empty() {
                         ui.add_space(2.0);
-                        ui.label(RichText::new(sub).color(pal.text_muted).size(11.5));
+                        ui.label(RichText::new(sub).color(pal.text_muted).role(TextRole::Caption));
                     }
                 }
             });
@@ -290,7 +290,7 @@ fn settings_slider_row(
     ui.allocate_ui(Vec2::new(card_w, 26.0), |ui| {
         ui.set_width(card_w);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(title).color(pal.text_primary).size(12.5));
+            ui.label(RichText::new(title).color(pal.text_primary).role(TextRole::Label));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
                 egui::Frame::none()
@@ -303,7 +303,7 @@ fn settings_slider_row(
                             Vec2::new(44.0, 16.0),
                             egui::Label::new(
                                 RichText::new(display_text)
-                                    .size(11.5)
+                                    .role(TextRole::Label)
                                     .strong()
                                     .color(if enabled {
                                         pal.text_secondary
@@ -749,7 +749,7 @@ fn render_phone_sync_controls_ui(
             ui.label(
                 RichText::new(step_label)
                     .color(step_color)
-                    .size(12.5)
+                    .role(TextRole::Label)
                     .strong(),
             );
             if snap.mobile_idle {
@@ -759,7 +759,7 @@ fn render_phone_sync_controls_ui(
                         "⏸ Điện thoại đang tạm nghỉ — giữ kết nối và tự tiếp tục khi điện thoại hoạt động lại…",
                     )
                     .color(pal.warning)
-                    .size(12.0),
+                    .role(TextRole::Label),
                 );
             } else if matches!(
                 snap.step,
@@ -770,7 +770,7 @@ fn render_phone_sync_controls_ui(
                 ui.label(
                     RichText::new("▶ Điện thoại đang hoạt động")
                         .color(pal.accent_online)
-                        .size(11.8),
+                        .role(TextRole::Label),
                 );
             }
             if snap.received_batches > 0
@@ -802,7 +802,7 @@ fn render_phone_sync_controls_ui(
                     ui.label(
                         RichText::new(detail)
                             .color(pal.text_secondary)
-                            .size(12.0),
+                            .role(TextRole::Label),
                     );
                 }
             }
@@ -812,7 +812,7 @@ fn render_phone_sync_controls_ui(
             ui.label(
                 RichText::new(phone_sync_status)
                     .color(pal.text_primary)
-                    .size(12.2),
+                    .role(TextRole::Label),
             );
         }
         ui.add_space(8.0);
@@ -851,7 +851,7 @@ fn render_phone_sync_controls_ui(
             ui.label(
                 RichText::new(phone_sync_status)
                     .color(status_color)
-                    .size(12.0),
+                    .role(TextRole::Label),
             );
         }
     }
@@ -861,9 +861,9 @@ fn render_phone_sync_controls_ui(
 fn render_labeled_progress_bar(ui: &mut egui::Ui, frac: f32, label: &str, pal: &ThemePalette) {
     let safe_frac = clamp_progress_fraction(frac);
     ui.horizontal(|ui| {
-        ui.add(egui::Spinner::new().size(13.0).color(pal.primary));
+        ui.add(egui::Spinner::new().size(SPINNER_SIZE).color(pal.primary));
         ui.add_space(4.0);
-        ui.label(RichText::new(label).size(12.0).color(pal.text_primary));
+        ui.label(RichText::new(label).role(TextRole::Label).color(pal.text_primary));
     });
     ui.add_space(4.0);
     ui.add(
@@ -907,7 +907,7 @@ impl ZaloGuiApp {
                         };
                         ui.label(
                             RichText::new(display_user)
-                                .size(14.0)
+                                .role(TextRole::Body)
                                 .color(pal.text_primary)
                                 .strong(),
                         );
@@ -917,14 +917,14 @@ impl ZaloGuiApp {
                                 .circle_filled(dr.center(), 3.8, pal.accent_online);
                             ui.label(
                                 RichText::new("Đang hoạt động")
-                                    .size(11.5)
+                                    .role(TextRole::Label)
                                     .color(pal.text_secondary),
                             );
                         });
                         if !self.user_uin.is_empty() {
                             ui.label(
                                 RichText::new(format!("UIN: {}", self.user_uin))
-                                    .size(10.5)
+                                    .role(TextRole::Caption)
                                     .color(pal.text_muted),
                             );
                         }
@@ -934,7 +934,7 @@ impl ZaloGuiApp {
                         ui.add_space(4.0);
                         ui.label(
                             RichText::new("Tài khoản đã đăng nhập")
-                                .size(10.5)
+                                .role(TextRole::Caption)
                                 .color(pal.text_muted),
                         );
                         ui.add_space(2.0);
@@ -969,7 +969,7 @@ impl ZaloGuiApp {
                                 Pos2::new(row.left() + 40.0, row.center().y),
                                 egui::Align2::LEFT_CENTER,
                                 truncate_chars(name, 17),
-                                FontId::proportional(12.5),
+                                role_font(TextRole::Label),
                                 pal.text_primary,
                             );
                             let unread = self.background_unread.get(&acc.uin).copied().unwrap_or(0);
@@ -978,7 +978,7 @@ impl ZaloGuiApp {
                                     Pos2::new(row.right() - 10.0, row.center().y),
                                     egui::Align2::RIGHT_CENTER,
                                     lucide::CHECK,
-                                    FontId::proportional(13.0),
+                                    icon_font(13.0),
                                     pal.accent_online,
                                 );
                             } else if unread > 0 {
@@ -998,7 +998,7 @@ impl ZaloGuiApp {
                                     badge.center(),
                                     egui::Align2::CENTER_CENTER,
                                     label,
-                                    FontId::proportional(10.5),
+                                    role_font(TextRole::Caption),
                                     Color32::WHITE,
                                 );
                             }
@@ -1028,14 +1028,14 @@ impl ZaloGuiApp {
                                 icon_center,
                                 egui::Align2::CENTER_CENTER,
                                 lucide::PLUS,
-                                FontId::proportional(14.0),
+                                icon_font(14.0),
                                 pal.primary_hover,
                             );
                             ui.painter().text(
                                 Pos2::new(row.left() + 40.0, row.center().y),
                                 egui::Align2::LEFT_CENTER,
                                 "Thêm tài khoản",
-                                FontId::proportional(12.5),
+                                role_font(TextRole::Label),
                                 pal.primary_hover,
                             );
                             if resp
@@ -1055,7 +1055,7 @@ impl ZaloGuiApp {
                                 [200.0, 28.0],
                                 egui::Button::new(
                                     RichText::new(format!("{}  Quản lý tài khoản", lucide::USER))
-                                        .size(12.2)
+                                        .role(TextRole::Label)
                                         .color(pal.text_primary),
                                 )
                                 .fill(Color32::TRANSPARENT),
@@ -1073,7 +1073,7 @@ impl ZaloGuiApp {
                                 [200.0, 28.0],
                                 egui::Button::new(
                                     RichText::new(format!("{}  Nhật ký & Hồ sơ Social", lucide::NEWSPAPER))
-                                        .size(12.2)
+                                        .role(TextRole::Label)
                                         .color(pal.text_primary),
                                 )
                                 .fill(Color32::TRANSPARENT),
@@ -1091,7 +1091,7 @@ impl ZaloGuiApp {
                                 [200.0, 28.0],
                                 egui::Button::new(
                                     RichText::new(format!("{}  Làm mới hội thoại", lucide::REFRESH))
-                                        .size(12.2)
+                                        .role(TextRole::Label)
                                         .color(pal.text_primary),
                                 )
                                 .fill(Color32::TRANSPARENT),
@@ -1116,7 +1116,7 @@ impl ZaloGuiApp {
                             .add_sized(
                                 [200.0, 28.0],
                                 egui::Button::new(
-                                    RichText::new(theme_lbl).size(12.2).color(pal.text_primary),
+                                    RichText::new(theme_lbl).role(TextRole::Label).color(pal.text_primary),
                                 )
                                 .fill(Color32::TRANSPARENT),
                             )
@@ -1152,7 +1152,7 @@ impl ZaloGuiApp {
                             .add_sized(
                                 [200.0, 28.0],
                                 egui::Button::new(
-                                    RichText::new(upd_lbl).size(12.2).color(if has_upd {
+                                    RichText::new(upd_lbl).role(TextRole::Label).color(if has_upd {
                                         pal.accent_online
                                     } else {
                                         pal.text_primary
@@ -1184,7 +1184,7 @@ impl ZaloGuiApp {
                                 .add_sized(
                                     [200.0, 28.0],
                                     egui::Button::new(
-                                        RichText::new(dev_lbl).size(12.2).color(pal.warning),
+                                        RichText::new(dev_lbl).role(TextRole::Label).color(pal.warning),
                                     )
                                     .fill(Color32::TRANSPARENT),
                                 )
@@ -1208,7 +1208,7 @@ impl ZaloGuiApp {
                                 [200.0, 30.0],
                                 egui::Button::new(
                                     RichText::new("Xoá dữ liệu tin nhắn cục bộ")
-                                        .size(12.0)
+                                        .role(TextRole::Label)
                                         .color(pal.text_secondary),
                                 )
                                 .fill(pal.bg_input)
@@ -1233,7 +1233,7 @@ impl ZaloGuiApp {
                                 [200.0, 30.0],
                                 egui::Button::new(
                                     RichText::new("Đăng xuất tài khoản")
-                                        .size(12.5)
+                                        .role(TextRole::Label)
                                         .color(pal.danger_text)
                                         .strong(),
                                 )
@@ -1256,7 +1256,7 @@ impl ZaloGuiApp {
                                         "{}  Thoát hoàn toàn (Ctrl+Q)",
                                         lucide::X
                                     ))
-                                    .size(12.0)
+                                    .role(TextRole::Label)
                                     .color(pal.text_secondary),
                                 )
                                 .fill(pal.bg_input)
@@ -1429,7 +1429,7 @@ impl ZaloGuiApp {
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new("Đồng bộ tin nhắn")
-                                    .size(14.0)
+                                    .role(TextRole::Body)
                                     .color(pal.text_primary)
                                     .strong(),
                             );
@@ -1442,7 +1442,7 @@ impl ZaloGuiApp {
                                 .show(ui, |ui| {
                                     ui.label(
                                         RichText::new(&badge_text)
-                                            .size(11.0)
+                                            .role(TextRole::Label)
                                             .color(badge_color)
                                             .strong(),
                                     );
@@ -1453,7 +1453,7 @@ impl ZaloGuiApp {
                                         Vec2::splat(24.0),
                                         egui::Button::new(
                                             RichText::new(lucide::X)
-                                                .size(13.0)
+                                                .icon_size(13.0)
                                                 .color(pal.text_secondary),
                                         )
                                         .fill(Color32::TRANSPARENT)
@@ -1480,7 +1480,7 @@ impl ZaloGuiApp {
                                 ui.set_width(pop_w);
                                 ui.label(
                                     RichText::new("Đồng bộ từ điện thoại")
-                                        .size(13.0)
+                                        .role(TextRole::Body)
                                         .color(pal.text_primary)
                                         .strong(),
                                 );
@@ -1489,7 +1489,7 @@ impl ZaloGuiApp {
                                     RichText::new(
                                         "Cập nhật tin nhắn cá nhân và nhóm gần đây từ Zalo trên điện thoại (Sync V2/V1).",
                                     )
-                                    .size(11.8)
+                                    .role(TextRole::Label)
                                     .color(pal.text_secondary),
                                 );
                                 ui.add_space(8.0);
@@ -1507,7 +1507,7 @@ impl ZaloGuiApp {
 
                                 ui.label(
                                     RichText::new("Đồng bộ Nhóm & Cloud của tôi")
-                                        .size(13.0)
+                                        .role(TextRole::Body)
                                         .color(pal.text_primary)
                                         .strong(),
                                 );
@@ -1516,7 +1516,7 @@ impl ZaloGuiApp {
                                     RichText::new(format!(
                                         "Đã lưu {total_threads} hội thoại ({total_msgs} tin nhắn) trên máy."
                                     ))
-                                    .size(11.8)
+                                    .role(TextRole::Label)
                                     .color(pal.text_secondary),
                                 );
                                 ui.add_space(8.0);
@@ -1524,7 +1524,7 @@ impl ZaloGuiApp {
                                     ui.label(
                                         RichText::new(&self.status_msg)
                                             .color(pal.primary_hover)
-                                            .size(12.2),
+                                            .role(TextRole::Label),
                                     );
                                     ui.add_space(6.0);
                                     if settings_btn_danger(ui, "Dừng", pal).clicked() {
@@ -1709,7 +1709,7 @@ impl ZaloGuiApp {
                             ui.horizontal_centered(|ui| {
                                 ui.label(
                                     RichText::new(lucide::BELL)
-                                        .size(14.0)
+                                        .icon_size(14.0)
                                         .color(pal.primary_hover),
                                 );
                                 ui.add_space(4.0);
@@ -1721,7 +1721,7 @@ impl ZaloGuiApp {
                                 let mut text_resp = ui.add(
                                     egui::Label::new(
                                         RichText::new(&simple_text)
-                                            .size(13.0)
+                                            .role(TextRole::Body)
                                             .strong()
                                             .color(pal.text_primary),
                                     )
@@ -1739,7 +1739,7 @@ impl ZaloGuiApp {
                                         .add(
                                             egui::Button::new(
                                                 RichText::new(lucide::X)
-                                                    .size(11.0)
+                                                    .icon_size(11.0)
                                                     .color(pal.text_muted),
                                             )
                                             .frame(false),
@@ -1841,7 +1841,7 @@ impl ZaloGuiApp {
                                 }
                                 ui.label(
                                     RichText::new("1807zalo · Tin nhắn mới")
-                                        .size(11.5)
+                                        .role(TextRole::Label)
                                         .color(pal.text_secondary)
                                         .strong(),
                                 );
@@ -1853,7 +1853,7 @@ impl ZaloGuiApp {
                                         .show(ui, |ui| {
                                             ui.label(
                                                 RichText::new(format!("{unread_cnt} chưa đọc"))
-                                                    .size(10.5)
+                                                    .role(TextRole::Caption)
                                                     .color(Color32::WHITE)
                                                     .strong(),
                                             );
@@ -1864,7 +1864,7 @@ impl ZaloGuiApp {
                                     |ui| {
                                         let close_btn = egui::Button::new(
                                             RichText::new(lucide::X)
-                                                .size(12.5)
+                                                .icon_size(12.5)
                                                 .color(pal.text_muted),
                                         )
                                         .frame(false);
@@ -1890,7 +1890,7 @@ impl ZaloGuiApp {
                                             };
                                             let open_btn = egui::Button::new(
                                                 RichText::new("Mở chat")
-                                                    .size(11.5)
+                                                    .role(TextRole::Label)
                                                     .color(open_fg)
                                                     .strong(),
                                             )
@@ -1928,7 +1928,7 @@ impl ZaloGuiApp {
                                             av_rect.center(),
                                             egui::Align2::CENTER_CENTER,
                                             lucide::LOCK,
-                                            FontId::proportional(16.0),
+                                            icon_font(16.0),
                                             pal.text_secondary,
                                         );
                                     } else {
@@ -1979,7 +1979,7 @@ impl ZaloGuiApp {
                                                 av_rect.center(),
                                                 egui::Align2::CENTER_CENTER,
                                                 ch,
-                                                FontId::proportional(16.0),
+                                                icon_font(16.0),
                                                 Color32::WHITE,
                                             );
                                         }
@@ -1995,7 +1995,7 @@ impl ZaloGuiApp {
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(&s_name)
-                                                    .size(13.5)
+                                                    .role(TextRole::Body)
                                                     .color(pal.text_primary)
                                                     .strong(),
                                             )
@@ -2005,7 +2005,7 @@ impl ZaloGuiApp {
                                         // At most two lines, ending in "…" when longer.
                                         let mut job = egui::text::LayoutJob::simple(
                                             p_text.clone(),
-                                            FontId::proportional(12.0),
+                                            role_font(TextRole::Label),
                                             pal.text_secondary,
                                             ui.available_width(),
                                         );
@@ -2042,7 +2042,7 @@ impl ZaloGuiApp {
                                                     .color(pal.text_muted),
                                             )
                                             .margin(Margin::symmetric(8.0, 5.0))
-                                            .font(FontId::proportional(12.0)),
+                                            .font(role_font(TextRole::Label)),
                                     );
                                     if te_resp.has_focus() {
                                         paused = true;
@@ -2054,7 +2054,7 @@ impl ZaloGuiApp {
                                             [50.0, 29.0],
                                             egui::Button::new(
                                                 RichText::new("Gửi")
-                                                    .size(12.0)
+                                                    .role(TextRole::Label)
                                                     .color(pal.primary_fg)
                                                     .strong(),
                                             )
@@ -2298,7 +2298,7 @@ impl ZaloGuiApp {
                                     ui.add(
                                         egui::Label::new(
                                             RichText::new(headline)
-                                                .size(12.5)
+                                                .role(TextRole::Label)
                                                 .color(pal.text_primary)
                                                 .strong(),
                                         )
@@ -2309,7 +2309,7 @@ impl ZaloGuiApp {
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(sub)
-                                                    .size(11.5)
+                                                    .role(TextRole::Label)
                                                     .color(pal.text_secondary),
                                             )
                                             .wrap()
@@ -2323,7 +2323,7 @@ impl ZaloGuiApp {
                                                 "{} Mở thư mục",
                                                 lucide::FOLDER_OPEN
                                             ))
-                                            .size(11.5)
+                                            .role(TextRole::Label)
                                             .color(pal.text_primary),
                                         )
                                         .fill(pal.bg_app)
@@ -2448,7 +2448,7 @@ impl ZaloGuiApp {
                     RichText::new(
                         "Nhập số điện thoại để tìm tài khoản Zalo (VD: 0912345678 hoặc +84...):",
                     )
-                    .size(12.2)
+                    .role(TextRole::Label)
                     .color(pal.text_secondary),
                 );
                 ui.add_space(6.0);
@@ -2464,7 +2464,7 @@ impl ZaloGuiApp {
 
                     let search_btn = egui::Button::new(
                         RichText::new("Tìm kiếm")
-                            .size(12.8)
+                            .role(TextRole::Label)
                             .color(Color32::WHITE)
                             .strong(),
                     )
@@ -2492,7 +2492,7 @@ impl ZaloGuiApp {
                         ui.add_space(6.0);
                         ui.label(
                             RichText::new("Đang tra cứu hồ sơ Zalo theo số điện thoại…")
-                                .size(12.5)
+                                .role(TextRole::Label)
                                 .color(pal.text_secondary),
                         );
                         ui.add_space(12.0);
@@ -2506,7 +2506,7 @@ impl ZaloGuiApp {
                         .show(ui, |ui| {
                             ui.label(
                                 RichText::new(format!("Không tìm thấy: {err}"))
-                                    .size(12.5)
+                                    .role(TextRole::Label)
                                     .color(pal.text_primary)
                                     .strong(),
                             );
@@ -2537,7 +2537,7 @@ impl ZaloGuiApp {
                                     ui.horizontal(|ui| {
                                         ui.label(
                                             RichText::new(&prof.display_name)
-                                                .size(15.0)
+                                                .role(TextRole::Title)
                                                 .color(pal.text_primary)
                                                 .strong(),
                                         );
@@ -2566,7 +2566,7 @@ impl ZaloGuiApp {
                                             .show(ui, |ui| {
                                                 ui.label(
                                                     RichText::new(f_lbl)
-                                                        .size(10.5)
+                                                        .role(TextRole::Caption)
                                                         .color(f_col)
                                                         .strong(),
                                                 );
@@ -2577,13 +2577,13 @@ impl ZaloGuiApp {
                                             "SĐT: {} · UID: {}",
                                             prof.phone, prof.user_id
                                         ))
-                                        .size(11.5)
+                                        .role(TextRole::Label)
                                         .color(pal.text_secondary),
                                     );
                                     if !prof.status.is_empty() {
                                         ui.label(
                                             RichText::new(&prof.status)
-                                                .size(11.5)
+                                                .role(TextRole::Caption)
                                                 .color(pal.text_muted),
                                         );
                                     }
@@ -2594,7 +2594,7 @@ impl ZaloGuiApp {
                             ui.horizontal(|ui| {
                                 let chat_btn = egui::Button::new(
                                     RichText::new("Nhắn tin ngay")
-                                        .size(12.5)
+                                        .role(TextRole::Label)
                                         .color(Color32::WHITE)
                                         .strong(),
                                 )
@@ -2616,7 +2616,7 @@ impl ZaloGuiApp {
                                                 "{} Đã là bạn bè",
                                                 lucide::CHECK
                                             ))
-                                            .size(12.2)
+                                            .role(TextRole::Label)
                                             .color(pal.accent_online)
                                             .strong(),
                                         )
@@ -2629,7 +2629,7 @@ impl ZaloGuiApp {
                                     crate::chat::FriendshipStatus::OutgoingPending => {
                                         let pending_btn = egui::Button::new(
                                             RichText::new("Đã gửi lời mời")
-                                                .size(12.2)
+                                                .role(TextRole::Label)
                                                 .color(pal.warning)
                                                 .strong(),
                                         )
@@ -2645,7 +2645,7 @@ impl ZaloGuiApp {
                                                 "{} Đồng ý kết bạn",
                                                 lucide::CHECK
                                             ))
-                                            .size(12.5)
+                                            .role(TextRole::Label)
                                             .color(Color32::WHITE)
                                             .strong(),
                                         )
@@ -2669,7 +2669,7 @@ impl ZaloGuiApp {
                                                 "{} Kết bạn Zalo",
                                                 lucide::USER_PLUS
                                             ))
-                                            .size(12.5)
+                                            .role(TextRole::Label)
                                             .color(pal.accent_online)
                                             .strong(),
                                         )
@@ -2967,7 +2967,7 @@ impl ZaloGuiApp {
                                     Pos2::new(hdr_r.left() + 18.0, hdr_r.center().y),
                                     egui::Align2::LEFT_CENTER,
                                     "Cài đặt",
-                                    FontId::new(15.0, font_family_semibold()),
+                                    role_font_weighted(TextRole::Title, Weight::SemiBold),
                                     pal.text_primary,
                                 );
                                 ui.painter().line_segment(
@@ -3060,9 +3060,9 @@ impl ZaloGuiApp {
                                                             pal.text_secondary
                                                         };
                                                         let label_font = if is_active {
-                                                            FontId::new(12.5, font_family_semibold())
+                                                            role_font_weighted(TextRole::Label, Weight::SemiBold)
                                                         } else {
-                                                            FontId::proportional(12.5)
+                                                            role_font(TextRole::Label)
                                                         };
                                                         draw_lucide_icon(
                                                             ui.painter(),
@@ -3128,7 +3128,7 @@ impl ZaloGuiApp {
                                     Pos2::new(lo_rect.left() + 36.0, lo_rect.center().y),
                                     egui::Align2::LEFT_CENTER,
                                     "Đăng xuất",
-                                    FontId::new(12.5, font_family_semibold()),
+                                    role_font_weighted(TextRole::Label, Weight::SemiBold),
                                     pal.danger_text,
                                 );
                                 if lo_resp
@@ -3184,7 +3184,7 @@ impl ZaloGuiApp {
                                     Pos2::new(chdr_r.left() + content_pad_x, chdr_r.center().y),
                                     egui::Align2::LEFT_CENTER,
                                     tab_title,
-                                    FontId::new(15.0, font_family_semibold()),
+                                    role_font_weighted(TextRole::Title, Weight::SemiBold),
                                     pal.text_primary,
                                 );
                                 let close_r = Rect::from_center_size(
@@ -3306,7 +3306,7 @@ impl ZaloGuiApp {
                                                                         ui.label(
                                                                             RichText::new("Ngôn ngữ hiển thị")
                                                                                 .color(pal.text_primary)
-                                                                                .size(13.0),
+                                                                                .role(TextRole::Body),
                                                                         );
                                                                         ui.with_layout(
                                                                             Layout::right_to_left(Align::Center),
@@ -3330,7 +3330,7 @@ impl ZaloGuiApp {
                                                                         ui.label(
                                                                             RichText::new("Dịch tin nhắn sang ngôn ngữ")
                                                                                 .color(pal.text_primary)
-                                                                                .size(13.0),
+                                                                                .role(TextRole::Body),
                                                                         );
                                                                         ui.with_layout(
                                                                             Layout::right_to_left(Align::Center),
@@ -3426,12 +3426,12 @@ impl ZaloGuiApp {
                                                                             ui.label(
                                                                                 RichText::new("Thư mục lưu tệp")
                                                                                     .color(pal.text_primary)
-                                                                                    .size(13.0),
+                                                                                    .role(TextRole::Body),
                                                                             );
                                                                             ui.add(
                                                                                 egui::Label::new(
                                                                                     RichText::new(display_dl_dir)
-                                                                                        .size(11.5)
+                                                                                        .role(TextRole::Caption)
                                                                                         .color(pal.text_muted),
                                                                                 )
                                                                                 .truncate(),
@@ -3476,7 +3476,7 @@ impl ZaloGuiApp {
                                                                         ui.label(
                                                                             RichText::new(format!("{} Microphone", lucide::MIC))
                                                                                 .color(pal.text_primary)
-                                                                                .size(13.0),
+                                                                                .role(TextRole::Body),
                                                                         );
                                                                         ui.with_layout(
                                                                             Layout::right_to_left(Align::Center),
@@ -3515,7 +3515,7 @@ impl ZaloGuiApp {
                                                                         ui.label(
                                                                             RichText::new(format!("{} Camera", lucide::VIDEO))
                                                                                 .color(pal.text_primary)
-                                                                                .size(13.0),
+                                                                                .role(TextRole::Body),
                                                                         );
                                                                         ui.with_layout(
                                                                             Layout::right_to_left(Align::Center),
@@ -3571,7 +3571,7 @@ impl ZaloGuiApp {
                                                                         ui.label(
                                                                             RichText::new("Mức tín hiệu đầu vào")
                                                                                 .color(pal.text_secondary)
-                                                                                .size(12.5),
+                                                                                .role(TextRole::Label),
                                                                         );
                                                                         ui.with_layout(
                                                                             Layout::right_to_left(Align::Center),
@@ -3644,7 +3644,7 @@ impl ZaloGuiApp {
                                                                 ui.label(
                                                                     RichText::new("Địa chỉ Proxy")
                                                                         .color(pal.text_primary)
-                                                                        .size(12.5),
+                                                                        .role(TextRole::Label),
                                                                 );
                                                                 ui.add_space(4.0);
                                                                 ui.horizontal(|ui| {
@@ -3696,7 +3696,7 @@ impl ZaloGuiApp {
                                                                     ui.vertical(|ui| {
                                                                         ui.label(
                                                                             RichText::new(user_disp)
-                                                                                .size(13.5)
+                                                                                .role(TextRole::Body)
                                                                                 .color(pal.text_primary)
                                                                                 .strong(),
                                                                         );
@@ -3704,9 +3704,9 @@ impl ZaloGuiApp {
                                                                         ui.horizontal(|ui| {
                                                                             let (dr, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
                                                                             ui.painter().circle_filled(dr.center(), 3.5, pal.accent_online);
-                                                                            ui.label(RichText::new("Đang hoạt động").size(11.5).color(pal.accent_online));
+                                                                            ui.label(RichText::new("Đang hoạt động").role(TextRole::Label).color(pal.accent_online));
                                                                             if !self.user_uin.is_empty() {
-                                                                                ui.label(RichText::new(format!("· UIN {}", self.user_uin)).size(11.5).color(pal.text_muted));
+                                                                                ui.label(RichText::new(format!("· UIN {}", self.user_uin)).role(TextRole::Caption).color(pal.text_muted));
                                                                             }
                                                                         });
                                                                     });
@@ -3725,7 +3725,7 @@ impl ZaloGuiApp {
                                                                     ui.label(
                                                                         RichText::new("Tài khoản đã lưu trên thiết bị")
                                                                             .color(pal.text_primary)
-                                                                            .size(12.5)
+                                                                            .role(TextRole::Label)
                                                                             .strong(),
                                                                     );
                                                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -3744,7 +3744,7 @@ impl ZaloGuiApp {
                                                             ui.add_space(2.0);
                                                             ui.label(
                                                                 RichText::new("Chuyển đổi nhanh giữa các tài khoản Zalo đã lưu trên thiết bị")
-                                                                    .size(11.5)
+                                                                    .role(TextRole::Caption)
                                                                     .color(pal.text_muted),
                                                             );
                                                             ui.add_space(6.0);
@@ -3758,7 +3758,7 @@ impl ZaloGuiApp {
                                                                     ui.set_max_width(card_w);
                                                                     ui.label(
                                                                         RichText::new("Chưa có tài khoản khác được lưu trên thiết bị.")
-                                                                            .size(12.5)
+                                                                            .role(TextRole::Label)
                                                                             .color(pal.text_muted),
                                                                     );
                                                                 });
@@ -3800,20 +3800,20 @@ impl ZaloGuiApp {
                                                                                 );
                                                                                 ui.add_space(8.0);
                                                                                 ui.vertical(|ui| {
-                                                                                    ui.label(RichText::new(&acc.display_name).size(13.0).color(pal.text_primary).strong());
-                                                                                    ui.label(RichText::new(acc.subtitle()).size(11.5).color(pal.text_muted));
+                                                                                    ui.label(RichText::new(&acc.display_name).role(TextRole::Body).color(pal.text_primary).strong());
+                                                                                    ui.label(RichText::new(acc.subtitle()).role(TextRole::Caption).color(pal.text_muted));
                                                                                 });
                                                                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                                                     if acc.is_current {
                                                                                         ui.label(
                                                                                             RichText::new(format!("{} Đang sử dụng", lucide::CHECK))
-                                                                                                .size(11.5)
+                                                                                                .role(TextRole::Label)
                                                                                                 .color(pal.accent_online)
                                                                                                 .strong(),
                                                                                         );
                                                                                     } else {
                                                                                         let del_btn = egui::Button::new(
-                                                                                            RichText::new(lucide::X).size(12.5).color(pal.text_muted),
+                                                                                            RichText::new(lucide::X).icon_size(12.5).color(pal.text_muted),
                                                                                         )
                                                                                         .fill(settings_btn_fill_secondary(pal))
                                                                                         .stroke(Stroke::new(1.0_f32, pal.border))
@@ -3874,7 +3874,7 @@ impl ZaloGuiApp {
                                                                     ui.label(
                                                                         RichText::new("Tên hồ sơ")
                                                                             .color(pal.text_secondary)
-                                                                            .size(12.5),
+                                                                            .role(TextRole::Label),
                                                                     );
                                                                     ui.add_sized(
                                                                         [150.0, 30.0],
@@ -3917,7 +3917,7 @@ impl ZaloGuiApp {
                                                                 ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
                                                                     ui.set_width(card_w);
                                                                     ui.horizontal(|ui| {
-                                                                        ui.label(RichText::new("Hiện ngày sinh").color(pal.text_primary).size(13.0));
+                                                                        ui.label(RichText::new("Hiện ngày sinh").color(pal.text_primary).role(TextRole::Body));
                                                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                                             egui::ComboBox::from_id_salt("setting_bday_combo")
                                                                                 .width(180.0)
@@ -4028,7 +4028,7 @@ impl ZaloGuiApp {
                                                                 ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
                                                                     ui.set_width(card_w);
                                                                     ui.horizontal(|ui| {
-                                                                        ui.label(RichText::new("Cho phép nhắn tin").color(pal.text_primary).size(13.0));
+                                                                        ui.label(RichText::new("Cho phép nhắn tin").color(pal.text_primary).role(TextRole::Body));
                                                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                                             egui::ComboBox::from_id_salt("setting_msg_stranger_combo")
                                                                                 .width(180.0)
@@ -4045,7 +4045,7 @@ impl ZaloGuiApp {
                                                                 ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
                                                                     ui.set_width(card_w);
                                                                     ui.horizontal(|ui| {
-                                                                        ui.label(RichText::new("Cho phép gọi điện").color(pal.text_primary).size(13.0));
+                                                                        ui.label(RichText::new("Cho phép gọi điện").color(pal.text_primary).role(TextRole::Body));
                                                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                                             egui::ComboBox::from_id_salt("setting_call_stranger_combo")
                                                                                 .width(220.0)
@@ -4127,7 +4127,7 @@ impl ZaloGuiApp {
                                                                         "Gửi yêu cầu đến ứng dụng Zalo trên điện thoại để cập nhật tin nhắn cá nhân và nhóm gần đây về máy tính.",
                                                                     )
                                                                     .color(pal.text_primary)
-                                                                    .size(13.0),
+                                                                    .role(TextRole::Body),
                                                                 );
                                                                 ui.add_space(4.0);
                                                                 ui.label(
@@ -4135,7 +4135,7 @@ impl ZaloGuiApp {
                                                                         "Điện thoại cần kết nối mạng và mở ứng dụng Zalo để xác nhận yêu cầu đồng bộ.",
                                                                     )
                                                                     .color(pal.text_muted)
-                                                                    .size(11.5),
+                                                                    .role(TextRole::Caption),
                                                                 );
                                                                 ui.add_space(10.0);
                                                                 match render_phone_sync_controls_ui(
@@ -4176,19 +4176,19 @@ impl ZaloGuiApp {
                                                                 ui.label(
                                                                     RichText::new("Tải lịch sử tin nhắn nhóm và Cloud của tôi từ máy chủ Zalo (tối đa 1.000 tin nhắn mỗi cuộc trò chuyện).")
                                                                         .color(pal.text_primary)
-                                                                        .size(13.0),
+                                                                        .role(TextRole::Body),
                                                                 );
                                                                 ui.add_space(4.0);
                                                                 let total_msgs: usize = self.threads.iter().map(|t| t.messages.len()).sum();
                                                                 ui.label(
                                                                     RichText::new(format!("Đã lưu {} cuộc trò chuyện ({total_msgs} tin nhắn) trên máy.", self.threads.len()))
                                                                         .color(pal.text_muted)
-                                                                        .size(11.5),
+                                                                        .role(TextRole::Caption),
                                                                 );
                                                                 ui.add_space(10.0);
                                                                 if crate::history_sync::RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
                                                                     let active_col = if pal.is_dark { pal.primary_hover } else { pal.primary };
-                                                                    ui.label(RichText::new(&self.status_msg).color(active_col).size(12.5));
+                                                                    ui.label(RichText::new(&self.status_msg).color(active_col).role(TextRole::Label));
                                                                     ui.add_space(6.0);
                                                                     if settings_btn_danger(ui, "Dừng", pal).clicked() {
                                                                         crate::history_sync::CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -4219,7 +4219,7 @@ impl ZaloGuiApp {
                                                                 ui.label(
                                                                     RichText::new("Nhập dữ liệu tin nhắn từ tệp sao lưu (.db, .sqlite, .json) hoặc thư mục dữ liệu Zalo mà không làm mất tin nhắn hiện có.")
                                                                         .color(pal.text_secondary)
-                                                                        .size(12.5),
+                                                                        .role(TextRole::Label),
                                                                 );
                                                                 ui.add_space(10.0);
                                                                 ui.horizontal_wrapped(|ui| {
@@ -4245,14 +4245,14 @@ impl ZaloGuiApp {
                                                                 ui.set_min_width(card_w);
                                                                 ui.set_max_width(card_w);
                                                                 ui.hyperlink_to(
-                                                                    RichText::new("Hướng dẫn lấy UIN từ phiên Zalo đã đăng nhập").size(12.5),
+                                                                    RichText::new("Hướng dẫn lấy UIN từ phiên Zalo đã đăng nhập").role(TextRole::Label),
                                                                     "https://imtien.com/software-development/decrypting-zalo-desktop-backups/",
                                                                 );
                                                                 ui.add_space(4.0);
                                                                 ui.collapsing("Các bước lấy UIN thủ công trên Windows", |ui| {
-                                                                    ui.label(RichText::new("1. Thoát hoàn toàn Zalo từ khay hệ thống. Mở Zalo.exe với --remote-debugging-address=127.0.0.1 --remote-debugging-port=9229.").size(11.5).color(pal.text_secondary));
-                                                                    ui.label(RichText::new("2. Trong Chrome/Edge, mở chrome://inspect, kết nối localhost:9229, chọn trang Zalo chính để lấy UIN nội bộ.").size(11.5).color(pal.text_secondary));
-                                                                    ui.label(RichText::new("3. Thoát phiên debugger, mở Zalo bình thường rồi nhập UIN vào ô bên dưới.").size(11.5).color(pal.text_secondary));
+                                                                    ui.label(RichText::new("1. Thoát hoàn toàn Zalo từ khay hệ thống. Mở Zalo.exe với --remote-debugging-address=127.0.0.1 --remote-debugging-port=9229.").role(TextRole::Label).color(pal.text_secondary));
+                                                                    ui.label(RichText::new("2. Trong Chrome/Edge, mở chrome://inspect, kết nối localhost:9229, chọn trang Zalo chính để lấy UIN nội bộ.").role(TextRole::Label).color(pal.text_secondary));
+                                                                    ui.label(RichText::new("3. Thoát phiên debugger, mở Zalo bình thường rồi nhập UIN vào ô bên dưới.").role(TextRole::Label).color(pal.text_secondary));
                                                                 });
                                                                 settings_row_divider(ui, card_w, pal);
                                                                 let backup_busy = self.backup_operation.is_some();
@@ -4268,13 +4268,13 @@ impl ZaloGuiApp {
                                                                             .file_name()
                                                                             .map(|n| n.to_string_lossy().into_owned())
                                                                             .unwrap_or_default();
-                                                                        ui.label(RichText::new(fname).size(12.5).color(pal.text_primary));
+                                                                        ui.label(RichText::new(fname).role(TextRole::Label).color(pal.text_primary));
                                                                     }
                                                                 });
                                                                 ui.add_space(6.0);
                                                                 ui.label(
                                                                     RichText::new("Thoát Zalo Desktop hoàn toàn từ khay hệ thống trước khi bấm Tự tìm khóa.")
-                                                                        .size(11.5)
+                                                                        .role(TextRole::Caption)
                                                                         .color(pal.text_muted),
                                                                 );
                                                                 ui.add_space(8.0);
@@ -4317,7 +4317,7 @@ impl ZaloGuiApp {
                                                                         });
                                                                     }
                                                                     if !self.backup_status.is_empty() {
-                                                                        ui.label(RichText::new(&self.backup_status).color(pal.text_secondary).size(11.5));
+                                                                        ui.label(RichText::new(&self.backup_status).color(pal.text_secondary).role(TextRole::Label));
                                                                     }
                                                                 });
                                                             });
@@ -4368,12 +4368,12 @@ impl ZaloGuiApp {
                                                                         ui.label(
                                                                             RichText::new("Dữ liệu Zalo đang dùng")
                                                                                 .color(pal.text_secondary)
-                                                                                .size(11.5),
+                                                                                .role(TextRole::Label),
                                                                         );
                                                                         ui.label(
                                                                             RichText::new(crate::storage_manager::format_bytes(snap.zalo_total_bytes))
                                                                                 .color(zalo_col)
-                                                                                .size(22.0)
+                                                                                .role(TextRole::Heading)
                                                                                 .strong(),
                                                                         );
                                                                     });
@@ -4390,7 +4390,7 @@ impl ZaloGuiApp {
                                                                 ui.label(
                                                                     RichText::new(format!("Vị trí lưu trữ: {drive_lbl}"))
                                                                         .color(pal.text_secondary)
-                                                                        .size(11.5),
+                                                                        .role(TextRole::Label),
                                                                 )
                                                                 .on_hover_text(full_root.display().to_string());
                                                                 ui.add_space(8.0);
@@ -4432,17 +4432,17 @@ impl ZaloGuiApp {
                                                                 ui.horizontal(|ui| {
                                                                     let (sq1, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
                                                                     ui.painter().rect_filled(sq1, Rounding::same(2.0), zalo_col);
-                                                                    ui.label(RichText::new("Zalo").color(pal.text_secondary).size(11.5));
+                                                                    ui.label(RichText::new("Zalo").color(pal.text_secondary).role(TextRole::Label));
                                                                     ui.add_space(10.0);
                                                                     let (sq2, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
                                                                     ui.painter().rect_filled(sq2, Rounding::same(2.0), other_col);
-                                                                    ui.label(RichText::new("Ứng dụng khác").color(pal.text_secondary).size(11.5));
+                                                                    ui.label(RichText::new("Ứng dụng khác").color(pal.text_secondary).role(TextRole::Label));
                                                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                                         if snap.disk_total_bytes > 0 {
                                                                             ui.label(
                                                                                 RichText::new(format!("{} trống", crate::storage_manager::format_bytes(snap.disk_free_bytes)))
                                                                                     .color(pal.text_muted)
-                                                                                    .size(11.5),
+                                                                                    .role(TextRole::Caption),
                                                                             );
                                                                         }
                                                                     });
@@ -4499,15 +4499,15 @@ impl ZaloGuiApp {
                                                                     ui.add_space(4.0);
                                                                     ui.vertical(|ui| {
                                                                         ui.set_max_width((card_w - 150.0).max(140.0));
-                                                                        ui.label(RichText::new("Tin nhắn media").color(pal.text_primary).size(13.0).strong());
-                                                                        ui.label(RichText::new("Ảnh, video, tệp và tin nhắn thoại lưu trên máy này").color(pal.text_muted).size(11.5));
+                                                                        ui.label(RichText::new("Tin nhắn media").color(pal.text_primary).role(TextRole::Body).strong());
+                                                                        ui.label(RichText::new("Ảnh, video, tệp và tin nhắn thoại lưu trên máy này").color(pal.text_muted).role(TextRole::Caption));
                                                                     });
                                                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                                         let chev = if self.storage_media_expanded { lucide::CHEVRON_DOWN } else { lucide::CHEVRON_RIGHT };
                                                                         let (ch_r, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
                                                                         draw_lucide_icon(ui.painter(), ch_r.center(), chev, 14.5, pal.text_secondary);
                                                                         ui.add_space(6.0);
-                                                                        ui.label(RichText::new(crate::storage_manager::format_bytes(snap.media_total_bytes)).color(pal.text_primary).size(13.5).strong());
+                                                                        ui.label(RichText::new(crate::storage_manager::format_bytes(snap.media_total_bytes)).color(pal.text_primary).role(TextRole::Body).strong());
                                                                     });
                                                                 });
                                                                 if header_resp.clicked() {
@@ -4528,10 +4528,10 @@ impl ZaloGuiApp {
                                                                         ui.horizontal(|ui| {
                                                                             let (r, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
                                                                             draw_lucide_icon(ui.painter(), r.center(), ic, 13.5, pal.text_secondary);
-                                                                            ui.label(RichText::new(cat.label_vi()).color(pal.text_primary).size(12.5));
+                                                                            ui.label(RichText::new(cat.label_vi()).color(pal.text_primary).role(TextRole::Label));
                                                                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                                                 let open_btn = egui::Button::new(
-                                                                                    RichText::new(format!("{} Mở", lucide::FOLDER_OPEN)).size(11.5).color(pal.text_primary),
+                                                                                    RichText::new(format!("{} Mở", lucide::FOLDER_OPEN)).role(TextRole::Label).color(pal.text_primary),
                                                                                 )
                                                                                 .fill(settings_btn_fill_secondary(pal))
                                                                                 .stroke(Stroke::new(1.0_f32, pal.border))
@@ -4541,7 +4541,7 @@ impl ZaloGuiApp {
                                                                                     open_storage_dir = Some(crate::storage_manager::ensure_media_category_dir(&active_uin, cat));
                                                                                 }
                                                                                 ui.add_space(8.0);
-                                                                                ui.label(RichText::new(crate::storage_manager::format_bytes(bytes)).color(pal.text_secondary).size(12.5).strong());
+                                                                                ui.label(RichText::new(crate::storage_manager::format_bytes(bytes)).color(pal.text_secondary).role(TextRole::Label).strong());
                                                                             });
                                                                         });
                                                                     }
@@ -4558,8 +4558,8 @@ impl ZaloGuiApp {
                                                                     ui.add_space(4.0);
                                                                     ui.vertical(|ui| {
                                                                         ui.set_max_width((card_w - 150.0).max(140.0));
-                                                                        ui.label(RichText::new("Bộ nhớ đệm").color(pal.text_primary).size(13.0).strong());
-                                                                        ui.label(RichText::new("Dữ liệu tạm để tăng tốc ứng dụng, có thể dọn dẹp an toàn").color(pal.text_muted).size(11.5));
+                                                                        ui.label(RichText::new("Bộ nhớ đệm").color(pal.text_primary).role(TextRole::Body).strong());
+                                                                        ui.label(RichText::new("Dữ liệu tạm để tăng tốc ứng dụng, có thể dọn dẹp an toàn").color(pal.text_muted).role(TextRole::Caption));
                                                                     });
                                                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                                         let (tr_r, tr_resp) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
@@ -4581,7 +4581,7 @@ impl ZaloGuiApp {
                                                                             clear_cache_now = true;
                                                                         }
                                                                         ui.add_space(6.0);
-                                                                        ui.label(RichText::new(crate::storage_manager::format_bytes(snap.cache_bytes)).color(pal.text_primary).size(13.5).strong());
+                                                                        ui.label(RichText::new(crate::storage_manager::format_bytes(snap.cache_bytes)).color(pal.text_primary).role(TextRole::Body).strong());
                                                                     });
                                                                 });
                                                             });
@@ -4596,12 +4596,12 @@ impl ZaloGuiApp {
                                                                     ui.add_space(4.0);
                                                                     ui.vertical(|ui| {
                                                                         ui.set_max_width((card_w - 140.0).max(140.0));
-                                                                        ui.label(RichText::new("Dữ liệu hệ thống").color(pal.text_primary).size(13.0).strong());
-                                                                        ui.label(RichText::new("Cơ sở dữ liệu tin nhắn và dữ liệu vận hành ứng dụng").color(pal.text_muted).size(11.5));
+                                                                        ui.label(RichText::new("Dữ liệu hệ thống").color(pal.text_primary).role(TextRole::Body).strong());
+                                                                        ui.label(RichText::new("Cơ sở dữ liệu tin nhắn và dữ liệu vận hành ứng dụng").color(pal.text_muted).role(TextRole::Caption));
                                                                     });
                                                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                                         ui.add_space(6.0);
-                                                                        ui.label(RichText::new(crate::storage_manager::format_bytes(snap.system_bytes)).color(pal.text_primary).size(13.5).strong());
+                                                                        ui.label(RichText::new(crate::storage_manager::format_bytes(snap.system_bytes)).color(pal.text_primary).role(TextRole::Body).strong());
                                                                     });
                                                                 });
                                                             });
@@ -4615,11 +4615,11 @@ impl ZaloGuiApp {
                                                                 } else {
                                                                     format!("Cập nhật lần cuối lúc {}.", snap.updated_at_label)
                                                                 };
-                                                                ui.label(RichText::new(ts_text).color(pal.text_muted).size(11.5));
+                                                                ui.label(RichText::new(ts_text).color(pal.text_muted).role(TextRole::Caption));
                                                                 if !scanning {
                                                                     let refresh_resp = ui.add(
                                                                         egui::Label::new(
-                                                                            RichText::new("Làm mới").color(pal.link_text).size(11.5),
+                                                                            RichText::new("Làm mới").color(pal.link_text).role(TextRole::Label),
                                                                         )
                                                                         .sense(Sense::click()),
                                                                     );
@@ -4796,14 +4796,7 @@ impl ZaloGuiApp {
                                                                     Pos2::new(dot_c.x + 12.0, lbl_r.center().y),
                                                                     egui::Align2::LEFT_CENTER,
                                                                     label,
-                                                                    FontId::new(
-                                                                        12.0,
-                                                                        if selected {
-                                                                            font_family_semibold()
-                                                                        } else {
-                                                                            egui::FontFamily::Proportional
-                                                                        },
-                                                                    ),
+                                                                    role_font_weighted(TextRole::Label, if selected { Weight::SemiBold } else { Weight::Regular }),
                                                                     if selected {
                                                                         pal.primary
                                                                     } else {
@@ -4853,13 +4846,13 @@ impl ZaloGuiApp {
                                                             ui.label(
                                                                 RichText::new("Phông chữ hiển thị")
                                                                     .color(pal.text_primary)
-                                                                    .size(13.0)
+                                                                    .role(TextRole::Body)
                                                                     .strong(),
                                                             );
                                                             ui.label(
                                                                 RichText::new("Hỗ trợ đầy đủ dấu tiếng Việt")
                                                                     .color(pal.text_muted)
-                                                                    .size(11.5),
+                                                                    .role(TextRole::Caption),
                                                             );
                                                         });
                                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -4908,13 +4901,13 @@ impl ZaloGuiApp {
                                                         ui.label(
                                                             RichText::new("Thu phóng giao diện")
                                                                 .color(pal.text_primary)
-                                                                .size(13.0)
+                                                                .role(TextRole::Body)
                                                                 .strong(),
                                                         );
                                                         ui.label(
                                                             RichText::new("Điều chỉnh kích thước chữ và biểu tượng")
                                                                 .color(pal.text_muted)
-                                                                .size(11.5),
+                                                                .role(TextRole::Caption),
                                                         );
                                                     });
                                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -4957,13 +4950,13 @@ impl ZaloGuiApp {
                                                         ui.label(
                                                             RichText::new("Mật độ hội thoại")
                                                                 .color(pal.text_primary)
-                                                                .size(13.0)
+                                                                .role(TextRole::Body)
                                                                 .strong(),
                                                         );
                                                         ui.label(
                                                             RichText::new(self.settings.conversation_density.description())
                                                                 .color(pal.text_muted)
-                                                                .size(11.5),
+                                                                .role(TextRole::Caption),
                                                         );
                                                     });
                                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -5027,7 +5020,7 @@ impl ZaloGuiApp {
                                                         ui.label(
                                                             RichText::new("Mức tốc độ nhanh")
                                                                 .color(pal.text_secondary)
-                                                                .size(12.5),
+                                                                .role(TextRole::Label),
                                                         );
                                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                             ui.spacing_mut().item_spacing.x = 6.0;
@@ -5090,7 +5083,7 @@ impl ZaloGuiApp {
                                                 ui.label(
                                                     RichText::new("Bảng màu gợi ý")
                                                         .color(pal.text_secondary)
-                                                        .size(12.0)
+                                                        .role(TextRole::Label)
                                                         .strong(),
                                                 );
                                                 ui.add_space(6.0);
@@ -5138,14 +5131,7 @@ impl ZaloGuiApp {
                                                             Pos2::new(btn_rect.left() + 26.0, btn_rect.center().y),
                                                             egui::Align2::LEFT_CENTER,
                                                             name,
-                                                            FontId::new(
-                                                                11.5,
-                                                                if is_active {
-                                                                    font_family_semibold()
-                                                                } else {
-                                                                    egui::FontFamily::Proportional
-                                                                },
-                                                            ),
+                                                            role_font_weighted(TextRole::Caption, if is_active { Weight::SemiBold } else { Weight::Regular }),
                                                             if is_active { pal.primary } else { pal.text_primary },
                                                         );
                                                         if btn_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
@@ -5160,7 +5146,7 @@ impl ZaloGuiApp {
                                                 ui.label(
                                                     RichText::new("Tùy chỉnh màu chi tiết")
                                                         .color(pal.text_secondary)
-                                                        .size(12.0)
+                                                        .role(TextRole::Label)
                                                         .strong(),
                                                 );
                                                 ui.add_space(6.0);
@@ -5172,12 +5158,12 @@ impl ZaloGuiApp {
                                                     .and_then(crate::gui::theme::parse_hex_color)
                                                     .unwrap_or(pal.primary);
                                                 ui.horizontal(|ui| {
-                                                    ui.label(RichText::new("Màu chủ đạo").color(pal.text_primary).size(12.5));
+                                                    ui.label(RichText::new("Màu chủ đạo").color(pal.text_primary).role(TextRole::Label));
                                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                         if self.settings.custom_primary_color.is_some() {
                                                             let rst = egui::Button::new(
                                                                 RichText::new(lucide::REFRESH)
-                                                                    .size(12.0)
+                                                                    .icon_size(12.0)
                                                                     .color(pal.text_primary),
                                                             )
                                                             .fill(settings_btn_fill_secondary(pal))
@@ -5198,7 +5184,7 @@ impl ZaloGuiApp {
                                                             RichText::new(crate::gui::theme::format_hex_color(cur_primary))
                                                                 .color(pal.text_secondary)
                                                                 .monospace()
-                                                                .size(11.5),
+                                                                .role(TextRole::Label),
                                                         );
                                                         if ui.color_edit_button_srgba(&mut cur_primary).changed() {
                                                             self.settings.custom_primary_color =
@@ -5216,12 +5202,12 @@ impl ZaloGuiApp {
                                                     .and_then(crate::gui::theme::parse_hex_color)
                                                     .unwrap_or(pal.accent_online);
                                                 ui.horizontal(|ui| {
-                                                    ui.label(RichText::new("Màu điểm nhấn & trạng thái").color(pal.text_primary).size(12.5));
+                                                    ui.label(RichText::new("Màu điểm nhấn & trạng thái").color(pal.text_primary).role(TextRole::Label));
                                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                         if self.settings.custom_accent_color.is_some() {
                                                             let rst = egui::Button::new(
                                                                 RichText::new(lucide::REFRESH)
-                                                                    .size(12.0)
+                                                                    .icon_size(12.0)
                                                                     .color(pal.text_primary),
                                                             )
                                                             .fill(settings_btn_fill_secondary(pal))
@@ -5242,7 +5228,7 @@ impl ZaloGuiApp {
                                                             RichText::new(crate::gui::theme::format_hex_color(cur_accent))
                                                                 .color(pal.text_secondary)
                                                                 .monospace()
-                                                                .size(11.5),
+                                                                .role(TextRole::Label),
                                                         );
                                                         if ui.color_edit_button_srgba(&mut cur_accent).changed() {
                                                             self.settings.custom_accent_color =
@@ -5260,12 +5246,12 @@ impl ZaloGuiApp {
                                                     .and_then(crate::gui::theme::parse_hex_color)
                                                     .unwrap_or(pal.bubble_out_bg);
                                                 ui.horizontal(|ui| {
-                                                    ui.label(RichText::new("Bong bóng tin nhắn gửi đi").color(pal.text_primary).size(12.5));
+                                                    ui.label(RichText::new("Bong bóng tin nhắn gửi đi").color(pal.text_primary).role(TextRole::Label));
                                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                         if self.settings.custom_bubble_out_bg.is_some() {
                                                             let rst = egui::Button::new(
                                                                 RichText::new(lucide::REFRESH)
-                                                                    .size(12.0)
+                                                                    .icon_size(12.0)
                                                                     .color(pal.text_primary),
                                                             )
                                                             .fill(settings_btn_fill_secondary(pal))
@@ -5286,7 +5272,7 @@ impl ZaloGuiApp {
                                                             RichText::new(crate::gui::theme::format_hex_color(cur_bubble_out))
                                                                 .color(pal.text_secondary)
                                                                 .monospace()
-                                                                .size(11.5),
+                                                                .role(TextRole::Label),
                                                         );
                                                         if ui.color_edit_button_srgba(&mut cur_bubble_out).changed() {
                                                             self.settings.custom_bubble_out_bg =
@@ -5304,12 +5290,12 @@ impl ZaloGuiApp {
                                                     .and_then(crate::gui::theme::parse_hex_color)
                                                     .unwrap_or(pal.bubble_in_bg);
                                                 ui.horizontal(|ui| {
-                                                    ui.label(RichText::new("Bong bóng tin nhắn nhận").color(pal.text_primary).size(12.5));
+                                                    ui.label(RichText::new("Bong bóng tin nhắn nhận").color(pal.text_primary).role(TextRole::Label));
                                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                         if self.settings.custom_bubble_in_bg.is_some() {
                                                             let rst = egui::Button::new(
                                                                 RichText::new(lucide::REFRESH)
-                                                                    .size(12.0)
+                                                                    .icon_size(12.0)
                                                                     .color(pal.text_primary),
                                                             )
                                                             .fill(settings_btn_fill_secondary(pal))
@@ -5330,7 +5316,7 @@ impl ZaloGuiApp {
                                                             RichText::new(crate::gui::theme::format_hex_color(cur_bubble_in))
                                                                 .color(pal.text_secondary)
                                                                 .monospace()
-                                                                .size(11.5),
+                                                                .role(TextRole::Label),
                                                         );
                                                         if ui.color_edit_button_srgba(&mut cur_bubble_in).changed() {
                                                             self.settings.custom_bubble_in_bg =
@@ -5345,7 +5331,7 @@ impl ZaloGuiApp {
                                                 ui.label(
                                                     RichText::new("Xem trước")
                                                         .color(pal.text_secondary)
-                                                        .size(12.0)
+                                                        .role(TextRole::Label)
                                                         .strong(),
                                                 );
                                                 ui.add_space(6.0);
@@ -5380,9 +5366,9 @@ impl ZaloGuiApp {
                                                                         ui.label(
                                                                             RichText::new("Chào bạn! Màu sắc và phông chữ mới hiển thị thế nào?")
                                                                                 .color(in_text_col)
-                                                                                .size(12.5),
+                                                                                .role(TextRole::Label),
                                                                         );
-                                                                        ui.label(RichText::new("10:45").color(in_meta_col).size(10.5));
+                                                                        ui.label(RichText::new("10:45").color(in_meta_col).role(TextRole::Caption));
                                                                     });
                                                                 });
                                                         });
@@ -5411,9 +5397,9 @@ impl ZaloGuiApp {
                                                                             ui.label(
                                                                                 RichText::new("Rất rõ ràng, giao diện cập nhật tức thì!")
                                                                                     .color(out_text_col)
-                                                                                    .size(12.5),
+                                                                                    .role(TextRole::Label),
                                                                             );
-                                                                            ui.label(RichText::new("10:46 · Đã gửi").color(out_meta_col).size(10.5));
+                                                                            ui.label(RichText::new("10:46 · Đã gửi").color(out_meta_col).role(TextRole::Caption));
                                                                         });
                                                                     });
                                                             });
@@ -5524,7 +5510,7 @@ impl ZaloGuiApp {
                                                     ui.label(
                                                         RichText::new(auth_label)
                                                             .color(pal.text_primary)
-                                                            .size(12.5)
+                                                            .role(TextRole::Label)
                                                             .strong(),
                                                     );
                                                     ui.add_space(8.0);
@@ -5668,14 +5654,7 @@ impl ZaloGuiApp {
                                                                     Pos2::new(dot_c.x + 12.0, lbl_r.center().y),
                                                                     egui::Align2::LEFT_CENTER,
                                                                     label,
-                                                                    FontId::new(
-                                                                        12.5,
-                                                                        if selected {
-                                                                            font_family_semibold()
-                                                                        } else {
-                                                                            egui::FontFamily::Proportional
-                                                                        },
-                                                                    ),
+                                                                    role_font_weighted(TextRole::Label, if selected { Weight::SemiBold } else { Weight::Regular }),
                                                                     if selected { pal.primary } else { pal.text_primary },
                                                                 );
                                                                 if l_resp
@@ -5799,13 +5778,13 @@ impl ZaloGuiApp {
                                                         ui.label(
                                                             RichText::new("Phản hồi nhanh khi từ chối cuộc gọi")
                                                                 .color(pal.text_primary)
-                                                                .size(12.5)
+                                                                .role(TextRole::Label)
                                                                 .strong(),
                                                         );
                                                         ui.label(
                                                             RichText::new("Từ chối cuộc gọi đến kèm tin nhắn soạn sẵn (tối đa 5 mẫu)")
                                                                 .color(pal.text_muted)
-                                                                .size(11.5),
+                                                                .role(TextRole::Caption),
                                                         );
                                                     });
                                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -5856,7 +5835,7 @@ impl ZaloGuiApp {
                                                                 egui::Button::new(
                                                                     RichText::new(lucide::X)
                                                                         .color(pal.danger_text)
-                                                                        .size(13.0),
+                                                                        .icon_size(13.0),
                                                                 )
                                                                 .fill(pal.soft_tint(pal.danger))
                                                                 .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.danger)))
@@ -5898,7 +5877,7 @@ impl ZaloGuiApp {
                                                             && ui.input(|i| i.key_pressed(Key::Enter));
                                                         let add_btn = egui::Button::new(
                                                             RichText::new("+ Thêm")
-                                                                .size(12.5)
+                                                                .role(TextRole::Label)
                                                                 .color(pal.primary_fg)
                                                                 .strong(),
                                                         )
@@ -5950,12 +5929,12 @@ impl ZaloGuiApp {
                                                         ui.label(
                                                             RichText::new(lucide::LOCK)
                                                                 .color(pal.accent_online)
-                                                                .size(13.0),
+                                                                .icon_size(13.0),
                                                         );
                                                         ui.label(
                                                             RichText::new("Đang bật · Đã thiết lập mã PIN 4 số")
                                                                 .color(pal.accent_online)
-                                                                .size(13.0)
+                                                                .role(TextRole::Body)
                                                                 .strong(),
                                                         );
                                                     });
@@ -5965,7 +5944,7 @@ impl ZaloGuiApp {
                                                             "Đang ẩn {hidden_cnt} cuộc trò chuyện · Gõ mã PIN hoặc tên vào ô Tìm kiếm để mở lại."
                                                         ))
                                                         .color(pal.text_muted)
-                                                        .size(11.5),
+                                                        .role(TextRole::Caption),
                                                     );
                                                     ui.add_space(10.0);
                                                     ui.horizontal_wrapped(|ui| {
@@ -6006,7 +5985,7 @@ impl ZaloGuiApp {
                                                             ui.label(
                                                                 RichText::new("Chưa thiết lập mã PIN ẩn trò chuyện")
                                                                     .color(pal.text_secondary)
-                                                                    .size(12.5),
+                                                                    .role(TextRole::Label),
                                                             );
                                                         });
                                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -6221,13 +6200,13 @@ impl ZaloGuiApp {
                                                         ui.label(
                                                             RichText::new("Gợi ý nhắc tên")
                                                                 .color(pal.text_primary)
-                                                                .size(13.0)
+                                                                .role(TextRole::Body)
                                                                 .strong(),
                                                         );
                                                         ui.label(
                                                             RichText::new("Gợi ý thành viên khi gõ @")
                                                                 .color(pal.text_muted)
-                                                                .size(11.5),
+                                                                .role(TextRole::Caption),
                                                         );
                                                     });
                                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -6246,7 +6225,7 @@ impl ZaloGuiApp {
                                                         b_rect.center(),
                                                         egui::Align2::CENTER_CENTER,
                                                         "GIF",
-                                                        FontId::new(10.0, font_family_semibold()),
+                                                        role_font_weighted(TextRole::Caption, Weight::SemiBold),
                                                         pal.primary_hover,
                                                     );
                                                     ui.vertical(|ui| {
@@ -6254,13 +6233,13 @@ impl ZaloGuiApp {
                                                         ui.label(
                                                             RichText::new("Tìm kiếm ảnh động GIF")
                                                                 .color(pal.text_primary)
-                                                                .size(13.0)
+                                                                .role(TextRole::Body)
                                                                 .strong(),
                                                         );
                                                         ui.label(
                                                             RichText::new("Gợi ý và tìm kiếm ảnh động theo từ khóa")
                                                                 .color(pal.text_muted)
-                                                                .size(11.5),
+                                                                .role(TextRole::Caption),
                                                         );
                                                     });
                                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -6287,13 +6266,13 @@ impl ZaloGuiApp {
                                                         ui.label(
                                                             RichText::new("Tìm nhãn dán theo từ khóa")
                                                                 .color(pal.text_primary)
-                                                                .size(13.0)
+                                                                .role(TextRole::Body)
                                                                 .strong(),
                                                         );
                                                         ui.label(
                                                             RichText::new("Gợi ý và tìm kiếm nhãn dán nhanh")
                                                                 .color(pal.text_muted)
-                                                                .size(11.5),
+                                                                .role(TextRole::Caption),
                                                         );
                                                     });
                                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -6326,14 +6305,14 @@ impl ZaloGuiApp {
                                                         rules.len()
                                                     ))
                                                     .color(pal.text_primary)
-                                                    .size(12.5)
+                                                    .role(TextRole::Label)
                                                     .strong(),
                                                 );
                                                 ui.add_space(4.0);
                                                 ui.label(
                                                     RichText::new("Hỗ trợ kết nối cổng API cục bộ và giao thức MCP để tích hợp với các trợ lý AI (Claude, Cursor…).")
                                                         .color(pal.text_muted)
-                                                        .size(11.5),
+                                                        .role(TextRole::Caption),
                                                 );
                                                 ui.add_space(10.0);
                                                 if settings_btn_secondary(ui, "Xuất tệp mẫu quy tắc trả lời (JSON)", pal).clicked() {
@@ -6364,13 +6343,13 @@ impl ZaloGuiApp {
                                                             ui.label(
                                                                 RichText::new(format!("opencode đang dùng: {mref}"))
                                                                     .color(pal.text_primary)
-                                                                    .size(12.0)
+                                                                    .role(TextRole::Label)
                                                                     .strong(),
                                                             );
                                                             ui.label(
                                                                 RichText::new(format!("Endpoint: {url}"))
                                                                     .color(pal.text_muted)
-                                                                    .size(11.5),
+                                                                    .role(TextRole::Caption),
                                                             );
                                                             ui.add_space(8.0);
                                                             if settings_btn_secondary(ui, "Đồng bộ model từ opencode", pal).clicked() {
@@ -6388,7 +6367,7 @@ impl ZaloGuiApp {
                                                         });
                                                     ui.add_space(10.0);
                                                 }
-                                                ui.label(RichText::new("Base URL (tương thích OpenAI)").color(pal.text_primary).size(12.2));
+                                                ui.label(RichText::new("Base URL (tương thích OpenAI)").color(pal.text_primary).role(TextRole::Label));
                                                 ui.add_space(2.0);
                                                 ui.add_sized(
                                                     [card_w, 30.0],
@@ -6397,7 +6376,7 @@ impl ZaloGuiApp {
                                                         .hint_text("https://.../v1 — trống = theo opencode.json"),
                                                 );
                                                 ui.add_space(8.0);
-                                                ui.label(RichText::new("API key").color(pal.text_primary).size(12.2));
+                                                ui.label(RichText::new("API key").color(pal.text_primary).role(TextRole::Label));
                                                 ui.add_space(2.0);
                                                 ui.add_sized(
                                                     [card_w, 30.0],
@@ -6407,7 +6386,7 @@ impl ZaloGuiApp {
                                                         .password(true),
                                                 );
                                                 ui.add_space(8.0);
-                                                ui.label(RichText::new("Tên Model").color(pal.text_primary).size(12.2));
+                                                ui.label(RichText::new("Tên Model").color(pal.text_primary).role(TextRole::Label));
                                                 ui.add_space(2.0);
                                                 ui.add_sized(
                                                     [card_w, 30.0],
@@ -6432,14 +6411,14 @@ impl ZaloGuiApp {
                                                         self.llm_test_pending = true;
                                                     }
                                                     if let Some(ref r) = self.llm_test_result {
-                                                        ui.label(RichText::new(format!("→ {r}")).color(pal.text_secondary).size(11.5));
+                                                        ui.label(RichText::new(format!("→ {r}")).color(pal.text_secondary).role(TextRole::Label));
                                                     }
                                                 });
                                                 ui.add_space(4.0);
                                                 ui.label(
                                                     RichText::new("Biến môi trường CTDOZ_BASE_URL / CTDOZ_API_KEY / CTDOZ_MODEL luôn được ưu tiên.")
                                                         .color(pal.text_muted)
-                                                        .size(11.0),
+                                                        .role(TextRole::Caption),
                                                 );
                                             });
                                         }
@@ -6508,7 +6487,7 @@ impl ZaloGuiApp {
                                                             ui.horizontal(|ui| {
                                                                 ui.label(
                                                                     RichText::new("1807zalo")
-                                                                        .size(15.0)
+                                                                        .role(TextRole::Title)
                                                                         .color(pal.text_primary)
                                                                         .strong(),
                                                                 );
@@ -6520,7 +6499,7 @@ impl ZaloGuiApp {
                                                                     .show(ui, |ui| {
                                                                         ui.label(
                                                                             RichText::new(format!("v{cur_ver}"))
-                                                                                .size(11.5)
+                                                                                .role(TextRole::Label)
                                                                                 .color(pal.primary_hover)
                                                                                 .strong(),
                                                                         );
@@ -6556,7 +6535,7 @@ impl ZaloGuiApp {
                                                             };
                                                             ui.label(
                                                                 RichText::new(sub_txt)
-                                                                    .size(12.2)
+                                                                    .role(TextRole::Label)
                                                                     .color(sub_col),
                                                             );
                                                         });
@@ -6577,7 +6556,7 @@ impl ZaloGuiApp {
                                                                             };
                                                                             let upd_btn = egui::Button::new(
                                                                                 RichText::new(upd_lbl)
-                                                                                    .size(12.5)
+                                                                                    .role(TextRole::Label)
                                                                                     .color(pal.primary_fg)
                                                                                     .strong(),
                                                                             )
@@ -6615,7 +6594,7 @@ impl ZaloGuiApp {
                                                                 };
                                                                 let chk_btn = egui::Button::new(
                                                                     RichText::new(chk_lbl)
-                                                                        .size(12.5)
+                                                                        .role(TextRole::Label)
                                                                         .color(pal.text_primary),
                                                                 )
                                                                 .fill(settings_btn_fill_secondary(pal))
@@ -6664,7 +6643,7 @@ impl ZaloGuiApp {
                                                         ui.add_space(4.0);
                                                         ui.label(
                                                             RichText::new("Ứng dụng sẽ tự động cập nhật và khởi động lại sau khi tải xong.")
-                                                                .size(11.5)
+                                                                .role(TextRole::Caption)
                                                                 .color(pal.text_muted),
                                                         );
                                                     } else if self.update_status.starts_with("Lỗi")
@@ -6673,7 +6652,7 @@ impl ZaloGuiApp {
                                                         ui.add_space(10.0);
                                                         ui.label(
                                                             RichText::new(&self.update_status)
-                                                                .size(12.0)
+                                                                .role(TextRole::Label)
                                                                 .color(pal.danger),
                                                         );
                                                     }
@@ -6696,7 +6675,7 @@ impl ZaloGuiApp {
                                                                     );
                                                                     ui.label(
                                                                         RichText::new(hdr)
-                                                                            .size(12.2)
+                                                                            .role(TextRole::Label)
                                                                             .color(pal.text_primary)
                                                                             .strong(),
                                                                     );
@@ -6722,7 +6701,7 @@ impl ZaloGuiApp {
                                                             if !info.published_at.is_empty() {
                                                                 ui.label(
                                                                     RichText::new(format!("Phát hành: {}", info.published_at))
-                                                                        .size(11.5)
+                                                                        .role(TextRole::Caption)
                                                                         .color(pal.text_muted),
                                                                 );
                                                             }
@@ -6733,7 +6712,7 @@ impl ZaloGuiApp {
                                                                             "Chi tiết bản phát hành {}",
                                                                             lucide::EXTERNAL_LINK
                                                                         ))
-                                                                        .size(11.5)
+                                                                        .role(TextRole::Label)
                                                                         .color(pal.primary_hover),
                                                                     )
                                                                     .sense(Sense::click()),
@@ -7064,7 +7043,7 @@ impl ZaloGuiApp {
                 ui.set_max_width(iw);
 
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(title).size(15.0).color(pal.text_primary).strong());
+                    ui.label(RichText::new(title).role(TextRole::Title).color(pal.text_primary).strong());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let (cr, c_resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
                         if c_resp.hovered() {
@@ -7098,7 +7077,7 @@ impl ZaloGuiApp {
                         "Nhập mã PIN 4 số để xác nhận bỏ ẩn cuộc trò chuyện này."
                     }
                 };
-                ui.label(RichText::new(subtitle).size(12.2).color(pal.text_secondary));
+                ui.label(RichText::new(subtitle).role(TextRole::Label).color(pal.text_secondary));
                 ui.add_space(10.0);
 
                 let mut enter_pressed = false;
@@ -7118,7 +7097,7 @@ impl ZaloGuiApp {
                         }
                         _ => "Mã PIN hiện tại",
                     };
-                    ui.label(RichText::new(cur_lbl).size(12.0).color(pal.text_primary));
+                    ui.label(RichText::new(cur_lbl).role(TextRole::Label).color(pal.text_primary));
                     let resp = ui.add_sized(
                         [iw, 30.0],
                         egui::TextEdit::singleline(&mut st.current_pin)
@@ -7141,7 +7120,7 @@ impl ZaloGuiApp {
                 }
 
                 if need_new {
-                    ui.label(RichText::new("Mã PIN mới (4 chữ số)").size(12.0).color(pal.text_primary));
+                    ui.label(RichText::new("Mã PIN mới (4 chữ số)").role(TextRole::Label).color(pal.text_primary));
                     let resp_new = ui.add_sized(
                         [iw, 30.0],
                         egui::TextEdit::singleline(&mut st.new_pin)
@@ -7159,7 +7138,7 @@ impl ZaloGuiApp {
                     }
                     ui.add_space(8.0);
 
-                    ui.label(RichText::new("Xác nhận mã PIN").size(12.0).color(pal.text_primary));
+                    ui.label(RichText::new("Xác nhận mã PIN").role(TextRole::Label).color(pal.text_primary));
                     let resp_cfm = ui.add_sized(
                         [iw, 30.0],
                         egui::TextEdit::singleline(&mut st.confirm_pin)
@@ -7178,7 +7157,7 @@ impl ZaloGuiApp {
                 }
 
                 if let Some(ref err) = st.error {
-                    ui.label(RichText::new(err).size(12.0).color(pal.danger_text));
+                    ui.label(RichText::new(err).role(TextRole::Label).color(pal.danger_text));
                     ui.add_space(6.0);
                 }
 
@@ -7208,7 +7187,7 @@ impl ZaloGuiApp {
                             if ui
                                 .add(
                                     egui::Label::new(
-                                        RichText::new("Quên mã PIN?").size(11.8).color(pal.link_text),
+                                        RichText::new("Quên mã PIN?").role(TextRole::Label).color(pal.link_text),
                                     )
                                     .sense(Sense::click()),
                                 )
@@ -7460,7 +7439,7 @@ impl ZaloGuiApp {
                                     "{}  Có bản cập nhật mới từ GitHub Releases",
                                     lucide::SPARKLES
                                 ))
-                                .size(15.5)
+                                .role(TextRole::Title)
                                 .color(pal.text_primary)
                                 .strong(),
                             );
@@ -7524,7 +7503,7 @@ impl ZaloGuiApp {
                                 ui.add(
                                     egui::Label::new(
                                         RichText::new(&info.release_title)
-                                            .size(14.2)
+                                            .role(TextRole::Body)
                                             .color(pal.text_primary)
                                             .strong(),
                                     )
@@ -7547,7 +7526,7 @@ impl ZaloGuiApp {
                                                     "v{}  ->  v{}",
                                                     info.current_version, info.latest_version
                                                 ))
-                                                .size(11.5)
+                                                .role(TextRole::Label)
                                                 .color(pal.primary_hover)
                                                 .strong(),
                                             );
@@ -7574,7 +7553,7 @@ impl ZaloGuiApp {
                                     if !meta_parts.is_empty() {
                                         ui.label(
                                             RichText::new(meta_parts.join("  ·  "))
-                                                .size(11.5)
+                                                .role(TextRole::Label)
                                                 .color(pal.text_secondary),
                                         );
                                     }
@@ -7598,7 +7577,7 @@ impl ZaloGuiApp {
                                             "Chi tiết cập nhật & sửa lỗi trong v{} (từ GitHub Releases API):",
                                             info.latest_version
                                         ))
-                                        .size(12.2)
+                                        .role(TextRole::Label)
                                         .color(pal.text_primary)
                                         .strong(),
                                     );
@@ -7651,7 +7630,7 @@ impl ZaloGuiApp {
                                 RichText::new(
                                     "Ứng dụng sẽ tự động xác thực SHA-256 và khởi động lại ngay khi tải xong.",
                                 )
-                                .size(11.2)
+                                .role(TextRole::Caption)
                                 .color(pal.text_muted),
                             );
                         } else if self.update_status.starts_with("Lỗi")
@@ -7660,7 +7639,7 @@ impl ZaloGuiApp {
                             ui.add_space(8.0);
                             ui.label(
                                 RichText::new(&self.update_status)
-                                    .size(12.0)
+                                    .role(TextRole::Label)
                                     .color(pal.danger),
                             );
                         }
@@ -7676,7 +7655,7 @@ impl ZaloGuiApp {
                                 };
                                 let upd_btn = egui::Button::new(
                                     RichText::new(btn_lbl)
-                                        .size(12.8)
+                                        .role(TextRole::Label)
                                         .color(Color32::WHITE)
                                         .strong(),
                                 )
@@ -7697,7 +7676,7 @@ impl ZaloGuiApp {
                                 .add(
                                     egui::Button::new(
                                         RichText::new(format!("{}  Xem trên GitHub", lucide::GLOBE))
-                                            .size(12.2)
+                                            .role(TextRole::Label)
                                             .color(pal.text_primary),
                                     )
                                     .fill(pal.bg_input)
@@ -7719,7 +7698,7 @@ impl ZaloGuiApp {
                                         !self.update_downloading,
                                         egui::Button::new(
                                             RichText::new("Để sau")
-                                                .size(12.2)
+                                                .role(TextRole::Label)
                                                 .color(pal.text_primary),
                                         )
                                         .fill(pal.bg_input)
@@ -7737,7 +7716,7 @@ impl ZaloGuiApp {
                                         !self.update_downloading,
                                         egui::Button::new(
                                             RichText::new("Bỏ qua bản này")
-                                                .size(11.8)
+                                                .role(TextRole::Label)
                                                 .color(pal.text_secondary),
                                         )
                                         .fill(Color32::TRANSPARENT)
@@ -7841,7 +7820,7 @@ impl ZaloGuiApp {
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new("🕒 Hẹn giờ gửi tin nhắn & Nhắc hẹn")
-                                    .size(15.5)
+                                    .role(TextRole::Title)
                                     .color(pal.text_primary)
                                     .strong(),
                             );
@@ -7906,7 +7885,7 @@ impl ZaloGuiApp {
                                         RichText::new(
                                             "⚠ Lưu ý: Hiện tại ứng dụng không sử dụng máy chủ trung gian, nên chức năng hẹn giờ gửi tin nhắn chỉ khả dụng khi đang chạy 1807zalo.",
                                         )
-                                        .size(12.5)
+                                        .role(TextRole::Label)
                                         .color(warn_fg)
                                         .strong(),
                                     )
@@ -7930,12 +7909,12 @@ impl ZaloGuiApp {
                                             } else {
                                                 "👤 Người nhận:"
                                             })
-                                            .size(12.0)
+                                            .role(TextRole::Label)
                                             .color(pal.text_secondary),
                                         );
                                         ui.label(
                                             RichText::new(truncate_chars(tname, 38))
-                                                .size(12.8)
+                                                .role(TextRole::Label)
                                                 .color(pal.primary_hover)
                                                 .strong(),
                                         );
@@ -7946,7 +7925,7 @@ impl ZaloGuiApp {
 
                         ui.label(
                             RichText::new("Nội dung tin nhắn sẽ gửi:")
-                                .size(12.2)
+                                .role(TextRole::Label)
                                 .color(pal.text_secondary)
                                 .strong(),
                         );
@@ -7971,7 +7950,7 @@ impl ZaloGuiApp {
                         ui.add_space(12.0);
                         ui.label(
                             RichText::new("Chọn mốc thời gian nhanh:")
-                                .size(12.2)
+                                .role(TextRole::Label)
                                 .color(pal.text_secondary)
                                 .strong(),
                         );
@@ -7993,7 +7972,7 @@ impl ZaloGuiApp {
                             ] {
                                 let btn = egui::Button::new(
                                     RichText::new(short_lbl)
-                                        .size(12.0)
+                                        .role(TextRole::Label)
                                         .color(pal.text_primary)
                                         .strong(),
                                 )
@@ -8015,7 +7994,7 @@ impl ZaloGuiApp {
                         ui.add_space(12.0);
                         ui.label(
                             RichText::new("Hoặc nhập giờ tùy chỉnh:")
-                                .size(12.2)
+                                .role(TextRole::Label)
                                 .color(pal.text_secondary)
                                 .strong(),
                         );
@@ -8037,7 +8016,7 @@ impl ZaloGuiApp {
                                 } else {
                                     "🕒 Đặt lịch"
                                 })
-                                .size(12.5)
+                                .role(TextRole::Label)
                                 .color(Color32::WHITE)
                                 .strong(),
                             )
@@ -8069,7 +8048,7 @@ impl ZaloGuiApp {
                                     "Danh sách tin nhắn đang chờ gửi ({})",
                                     self.scheduled_items.len()
                                 ))
-                                .size(12.5)
+                                .role(TextRole::Label)
                                 .color(pal.text_primary)
                                 .strong(),
                             );
@@ -8098,7 +8077,7 @@ impl ZaloGuiApp {
                                                                     item.deliver_at
                                                                 )
                                                             ))
-                                                            .size(11.5)
+                                                            .role(TextRole::Label)
                                                             .color(pal.primary_hover)
                                                             .strong(),
                                                         );
@@ -8106,7 +8085,7 @@ impl ZaloGuiApp {
                                                             RichText::new(truncate_chars(
                                                                 &item.text, 42,
                                                             ))
-                                                            .size(12.0)
+                                                            .role(TextRole::Label)
                                                             .color(pal.text_primary),
                                                         );
                                                     });
@@ -8242,7 +8221,7 @@ impl ZaloGuiApp {
                 if items.is_empty() {
                     ui.label(
                         egui::RichText::new("Không tìm thấy bản cũ (có thể DB đã xóa).")
-                            .size(12.5)
+                            .role(TextRole::Label)
                             .color(pal.text_muted),
                     );
                 } else {
@@ -8251,13 +8230,13 @@ impl ZaloGuiApp {
                             let when = crate::clock::message_time(rec.edited_at * 1000);
                             ui.label(
                                 egui::RichText::new(format!("Bản {} · {}", i + 1, when))
-                                    .size(11.5)
+                                    .role(TextRole::Caption)
                                     .color(pal.text_muted)
                                     .strong(),
                             );
                             ui.label(
                                 egui::RichText::new(&rec.old_text)
-                                    .size(13.0)
+                                    .role(TextRole::Body)
                                     .color(pal.text_secondary),
                             );
                             ui.add_space(6.0);
@@ -8267,11 +8246,11 @@ impl ZaloGuiApp {
                 ui.separator();
                 ui.label(
                     egui::RichText::new("Bản hiện tại:")
-                        .size(11.5)
+                        .role(TextRole::Caption)
                         .color(pal.text_muted)
                         .strong(),
                 );
-                ui.label(egui::RichText::new(&current).size(13.0).color(pal.text_primary));
+                ui.label(egui::RichText::new(&current).role(TextRole::Body).color(pal.text_primary));
             });
         if !open {
             self.edit_history_open = None;
@@ -8298,7 +8277,7 @@ impl ZaloGuiApp {
             .show(ctx, |ui| {
                 ui.label(
                     egui::RichText::new("Nhóm hội thoại thành tab lọc kiểu Telegram.")
-                        .size(11.5)
+                        .role(TextRole::Label)
                         .color(pal.text_secondary),
                 );
                 ui.add_space(6.0);
@@ -8341,7 +8320,7 @@ impl ZaloGuiApp {
                     ui.vertical_centered(|ui| {
                         ui.label(
                             egui::RichText::new("Chưa có thư mục nào.")
-                                .size(12.5)
+                                .role(TextRole::Label)
                                 .color(pal.text_muted),
                         );
                     });
@@ -8360,7 +8339,7 @@ impl ZaloGuiApp {
                                 ui.horizontal(|ui| {
                                     ui.label(
                                         egui::RichText::new(format!("📁 {}", f.name))
-                                            .size(13.0)
+                                            .role(TextRole::Body)
                                             .strong()
                                             .color(pal.text_primary),
                                     );
@@ -8393,7 +8372,7 @@ impl ZaloGuiApp {
                                 ui.horizontal(|ui| {
                                     ui.label(
                                         egui::RichText::new("Nhãn:")
-                                            .size(11.5)
+                                            .role(TextRole::Label)
                                             .color(pal.text_secondary),
                                     );
                                     if ui
@@ -8417,7 +8396,7 @@ impl ZaloGuiApp {
                                         "{} thread gán tay · rule rỗng = hiện tất cả",
                                         fo.thread_ids.len()
                                     ))
-                                    .size(11.0)
+                                    .role(TextRole::Caption)
                                     .color(pal.text_muted),
                                 );
                                 if fo_changed {
@@ -8471,14 +8450,14 @@ impl ZaloGuiApp {
             .show(ctx, |ui| {
                 ui.label(
                     egui::RichText::new("Tin đã lưu (mọi hội thoại). Star = lưu, đồng bộ 2 chiều.")
-                        .size(11.5)
+                        .role(TextRole::Label)
                         .color(pal.text_secondary),
                 );
                 ui.add_space(6.0);
                 if self.saved_items.is_empty() {
                     ui.vertical_centered(|ui| {
                         ui.add_space(30.0);
-                        ui.label(egui::RichText::new("Chưa có tin nào. Bấm ⋯ trên tin nhắn → Lưu tin nhắn.").size(13.0).color(pal.text_muted));
+                        ui.label(egui::RichText::new("Chưa có tin nào. Bấm ⋯ trên tin nhắn → Lưu tin nhắn.").role(TextRole::Body).color(pal.text_muted));
                     });
                     return;
                 }
@@ -8493,7 +8472,7 @@ impl ZaloGuiApp {
                             .show(ui, |ui| {
                                 let title = if item.thread_name.is_empty() { item.thread_id.clone() } else { item.thread_name.clone() };
                                 ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new(format!("★ {}", title)).size(12.5).strong().color(pal.text_primary));
+                                    ui.label(egui::RichText::new(format!("★ {}", title)).role(TextRole::Label).strong().color(pal.text_primary));
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         if ui.small_button("Bỏ lưu").clicked() {
                                             unsave = Some(item.msg_id.clone());
@@ -8510,17 +8489,17 @@ impl ZaloGuiApp {
                                 let snippet = if item.text.chars().count() > 140 {
                                     format!("{}…", item.text.chars().take(140).collect::<String>())
                                 } else { item.text.clone() };
-                                ui.label(egui::RichText::new(snippet).size(12.5).color(pal.text_primary));
+                                ui.label(egui::RichText::new(snippet).role(TextRole::Label).color(pal.text_primary));
                                 if !item.sender_name.is_empty() {
-                                    ui.label(egui::RichText::new(format!("— {}", item.sender_name)).size(10.5).color(pal.text_muted));
+                                    ui.label(egui::RichText::new(format!("— {}", item.sender_name)).role(TextRole::Caption).color(pal.text_muted));
                                 }
                                 if !item.note.is_empty() {
-                                    ui.label(egui::RichText::new(format!("📝 {}", item.note)).size(11.5).color(pal.text_secondary));
+                                    ui.label(egui::RichText::new(format!("📝 {}", item.note)).role(TextRole::Label).color(pal.text_secondary));
                                 }
                                 if item.due_at > 0 {
                                     let now = chrono::Local::now().timestamp();
                                     let late = item.due_at <= now;
-                                    ui.label(egui::RichText::new(format!("⏰ {} {}", if late { "TỚI HẠN" } else { "Hạn" }, crate::scheduler::format_schedule_time(item.due_at))).size(11.0).color(if late { egui::Color32::RED } else { pal.primary_hover }));
+                                    ui.label(egui::RichText::new(format!("⏰ {} {}", if late { "TỚI HẠN" } else { "Hạn" }, crate::scheduler::format_schedule_time(item.due_at))).role(TextRole::Label).color(if late { egui::Color32::RED } else { pal.primary_hover }));
                                 }
                                 ui.horizontal(|ui| {
                                     let mut draft = self.saved_note_drafts.get(&item.msg_id).cloned().unwrap_or_else(|| item.note.clone());
@@ -8776,7 +8755,7 @@ impl ZaloGuiApp {
                         let measured = f
                             .layout_no_wrap(
                                 badge_txt.clone(),
-                                FontId::proportional(11.5),
+                                role_font(TextRole::Caption),
                                 pill_fg,
                             )
                             .size()
@@ -8838,7 +8817,7 @@ impl ZaloGuiApp {
                             badge_rect.center(),
                             egui::Align2::CENTER_CENTER,
                             badge_txt,
-                            FontId::proportional(11.5),
+                            role_font(TextRole::Caption),
                             pill_fg,
                         );
 
@@ -8895,7 +8874,7 @@ impl ZaloGuiApp {
                                 lucide::MIC,
                                 truncate_chars(cur_mic_lbl, combo_chars)
                             ),
-                            FontId::proportional(11.5),
+                            role_font(TextRole::Caption),
                             pal.text_primary,
                         );
                         draw_lucide_icon(
@@ -8919,7 +8898,7 @@ impl ZaloGuiApp {
                                     "Mặc định hệ thống".to_string()
                                 };
                                 if ui
-                                    .selectable_label(def_sel, RichText::new(def_lbl).size(12.0))
+                                    .selectable_label(def_sel, RichText::new(def_lbl).role(TextRole::Label))
                                     .on_hover_cursor(CursorIcon::PointingHand)
                                     .clicked()
                                 {
@@ -8936,7 +8915,7 @@ impl ZaloGuiApp {
                                         row_txt.into_owned()
                                     };
                                     if ui
-                                        .selectable_label(is_sel, RichText::new(disp).size(12.0))
+                                        .selectable_label(is_sel, RichText::new(disp).role(TextRole::Label))
                                         .on_hover_text(m.as_str())
                                         .on_hover_cursor(CursorIcon::PointingHand)
                                         .clicked()
@@ -8996,7 +8975,7 @@ impl ZaloGuiApp {
                                 lucide::VIDEO,
                                 truncate_chars(cur_cam_lbl, combo_chars)
                             ),
-                            FontId::proportional(11.5),
+                            role_font(TextRole::Caption),
                             pal.text_primary,
                         );
                         draw_lucide_icon(
@@ -9020,7 +8999,7 @@ impl ZaloGuiApp {
                                     "Tự động (Camera đầu tiên)".to_string()
                                 };
                                 if ui
-                                    .selectable_label(def_sel, RichText::new(def_lbl).size(12.0))
+                                    .selectable_label(def_sel, RichText::new(def_lbl).role(TextRole::Label))
                                     .on_hover_cursor(CursorIcon::PointingHand)
                                     .clicked()
                                 {
@@ -9037,7 +9016,7 @@ impl ZaloGuiApp {
                                         row_txt.into_owned()
                                     };
                                     if ui
-                                        .selectable_label(is_sel, RichText::new(disp).size(12.0))
+                                        .selectable_label(is_sel, RichText::new(disp).role(TextRole::Label))
                                         .on_hover_text(c.as_str())
                                         .on_hover_cursor(CursorIcon::PointingHand)
                                         .clicked()
@@ -9054,7 +9033,7 @@ impl ZaloGuiApp {
                                         } else {
                                             "⚠️ Không phát hiện camera (bấm Quét lại)"
                                         })
-                                        .size(11.5)
+                                        .role(TextRole::Caption)
                                         .color(pal.text_muted),
                                     );
                                 }
@@ -9135,7 +9114,7 @@ impl ZaloGuiApp {
                         if let Some(err_msg) = &call.error_reason {
                             ui.label(
                                 RichText::new("Cuộc gọi chưa kết nối được")
-                                    .size(12.5)
+                                    .role(TextRole::Label)
                                     .color(pal.danger_text)
                                     .strong(),
                             );
@@ -9153,7 +9132,7 @@ impl ZaloGuiApp {
                                     ui.set_max_width(banner_w);
                                     ui.label(
                                         RichText::new(truncate_chars(clean_err, 120))
-                                            .size(12.0)
+                                            .role(TextRole::Label)
                                             .color(pal.danger_text),
                                     );
                                 });
@@ -9162,7 +9141,7 @@ impl ZaloGuiApp {
                             let text_w = ui.fonts(|f| {
                                 f.layout_no_wrap(
                                     status_full,
-                                    FontId::proportional(13.0),
+                                    role_font(TextRole::Body),
                                     pal.text_primary,
                                 )
                                 .size()
@@ -9193,7 +9172,7 @@ impl ZaloGuiApp {
                                 &call.state_label,
                                 0.0,
                                 egui::TextFormat {
-                                    font_id: FontId::proportional(12.5),
+                                    font_id: role_font(TextRole::Label),
                                     color: pal.text_primary,
                                     ..Default::default()
                                 },
@@ -9202,7 +9181,7 @@ impl ZaloGuiApp {
                                 "  ·  ",
                                 0.0,
                                 egui::TextFormat {
-                                    font_id: FontId::proportional(12.5),
+                                    font_id: role_font(TextRole::Label),
                                     color: pal.text_muted,
                                     ..Default::default()
                                 },
@@ -9216,7 +9195,7 @@ impl ZaloGuiApp {
                                 &timer_str,
                                 0.0,
                                 egui::TextFormat {
-                                    font_id: FontId::monospace(13.0),
+                                    font_id: role_font(TextRole::Mono),
                                     color: timer_col,
                                     ..Default::default()
                                 },
@@ -9243,7 +9222,7 @@ impl ZaloGuiApp {
                                     ui.spacing_mut().item_spacing.x = 12.0;
                                     let retry_btn = egui::Button::new(
                                         RichText::new(format!("{} Gọi lại", lucide::PHONE_CALL))
-                                            .size(12.8)
+                                            .role(TextRole::Label)
                                             .color(pal.primary_fg)
                                             .strong(),
                                     )
@@ -9260,7 +9239,7 @@ impl ZaloGuiApp {
 
                                     let close_btn = egui::Button::new(
                                         RichText::new(format!("{} Đóng", lucide::X))
-                                            .size(12.8)
+                                            .role(TextRole::Label)
                                             .color(pal.text_primary)
                                             .strong(),
                                     )
@@ -9320,7 +9299,7 @@ impl ZaloGuiApp {
                                     Pos2::new(cx, dock_rect.top() + 66.0),
                                     egui::Align2::CENTER_CENTER,
                                     label,
-                                    FontId::proportional(11.5),
+                                    role_font(TextRole::Caption),
                                     label_col,
                                 );
                                 resp.clicked()
@@ -9500,7 +9479,7 @@ impl ZaloGuiApp {
                                     Pos2::new(cx, dock_rect.top() + 63.0),
                                     egui::Align2::CENTER_CENTER,
                                     label,
-                                    FontId::proportional(11.0),
+                                    role_font(TextRole::Caption),
                                     label_col,
                                 );
                                 resp.clicked()
@@ -9742,14 +9721,14 @@ impl ZaloGuiApp {
                                     cnt_pos,
                                     egui::Align2::CENTER_CENTER,
                                     group_remotes.len().to_string(),
-                                    FontId::proportional(9.5),
+                                    role_font(TextRole::Caption),
                                     pal.primary_fg,
                                 );
                                 ui.painter().text(
                                     Pos2::new(cx, dock_rect.top() + 63.0),
                                     egui::Align2::CENTER_CENTER,
                                     "Thành viên",
-                                    FontId::proportional(11.0),
+                                    role_font(TextRole::Caption),
                                     pal.text_secondary,
                                 );
                                 if mem_resp.clicked() {
@@ -9840,7 +9819,7 @@ impl ZaloGuiApp {
                                     }
                                     ui.label(
                                         RichText::new(format!("{g:>3}%"))
-                                            .font(FontId::monospace(11.0))
+                                            .font(mono_font(TextRole::Caption))
                                             .color(pal.text_secondary),
                                     );
 
@@ -9851,7 +9830,7 @@ impl ZaloGuiApp {
                                                 call.call_page > 0,
                                                 egui::Button::new(
                                                     RichText::new("‹")
-                                                        .size(13.0)
+                                                        .icon_size(13.0)
                                                         .color(pal.text_primary),
                                                 )
                                                 .fill(Color32::TRANSPARENT)
@@ -9868,7 +9847,7 @@ impl ZaloGuiApp {
                                                 (call.call_page + 1).min(total_pages),
                                                 total_pages
                                             ))
-                                            .font(FontId::monospace(11.0))
+                                            .font(mono_font(TextRole::Caption))
                                             .color(pal.text_secondary),
                                         );
                                         if ui
@@ -9876,7 +9855,7 @@ impl ZaloGuiApp {
                                                 call.call_page + 1 < total_pages,
                                                 egui::Button::new(
                                                     RichText::new("›")
-                                                        .size(13.0)
+                                                        .icon_size(13.0)
                                                         .color(pal.text_primary),
                                                 )
                                                 .fill(Color32::TRANSPARENT)
@@ -9915,7 +9894,7 @@ impl ZaloGuiApp {
                                 ui.set_width(card_w);
                                 ui.label(
                                     RichText::new("Chọn tin nhắn để từ chối & gửi ngay:")
-                                        .size(11.8)
+                                        .role(TextRole::Label)
                                         .color(pal.text_secondary)
                                         .strong(),
                                 );
@@ -9923,7 +9902,7 @@ impl ZaloGuiApp {
                                 for tpl in &self.settings.quick_reply_items {
                                     let btn = egui::Button::new(
                                         RichText::new(tpl.as_str())
-                                            .size(12.5)
+                                            .role(TextRole::Label)
                                             .color(pal.text_primary),
                                     )
                                     .fill(pal.bg_input)
@@ -9982,7 +9961,7 @@ impl ZaloGuiApp {
                 .show(vp_ctx, |ui| {
                     ui.label(
                         RichText::new("Đang trong cuộc gọi")
-                            .size(11.5)
+                            .role(TextRole::Caption)
                             .color(pal.text_muted)
                             .strong(),
                     );
@@ -10009,7 +9988,7 @@ impl ZaloGuiApp {
                                     );
                                     ui.label(
                                         RichText::new(p_name.as_str())
-                                            .size(12.5)
+                                            .role(TextRole::Label)
                                             .color(pal.text_primary),
                                     );
                                 });
@@ -10020,7 +9999,7 @@ impl ZaloGuiApp {
                     ui.separator();
                     ui.label(
                         RichText::new("Mời thêm thành viên nhóm")
-                            .size(11.5)
+                            .role(TextRole::Caption)
                             .color(pal.text_muted)
                             .strong(),
                     );
@@ -10073,7 +10052,7 @@ impl ZaloGuiApp {
                                     );
                                     ui.label(
                                         RichText::new(truncate_chars(&m.name, 20))
-                                            .size(12.5)
+                                            .role(TextRole::Label)
                                             .color(pal.text_primary),
                                     );
                                     ui.with_layout(
@@ -10081,7 +10060,7 @@ impl ZaloGuiApp {
                                         |ui| {
                                             let btn = egui::Button::new(
                                                 RichText::new("Mời gọi")
-                                                    .size(11.5)
+                                                    .role(TextRole::Label)
                                                     .color(Color32::WHITE),
                                             )
                                             .fill(pal.primary)
@@ -10102,7 +10081,7 @@ impl ZaloGuiApp {
                             if !any_shown {
                                 ui.label(
                                     RichText::new("Không còn thành viên nào phù hợp")
-                                        .size(11.5)
+                                        .role(TextRole::Caption)
                                         .color(pal.text_muted),
                                 );
                             }
@@ -10347,7 +10326,7 @@ impl ZaloGuiApp {
                                             Pos2::new(tile_rect.center().x, center.y + 52.0),
                                             egui::Align2::CENTER_CENTER,
                                             p_name,
-                                            FontId::proportional(15.5),
+                                            role_font(TextRole::Title),
                                             pal.text_primary,
                                         );
                                         let sub_status = if is_self_tile {
@@ -10359,7 +10338,7 @@ impl ZaloGuiApp {
                                             Pos2::new(tile_rect.center().x, center.y + 72.0),
                                             egui::Align2::CENTER_CENTER,
                                             sub_status,
-                                            FontId::proportional(11.5),
+                                            role_font(TextRole::Caption),
                                             if is_self_tile {
                                                 pal.accent_online
                                             } else {
@@ -10397,7 +10376,7 @@ impl ZaloGuiApp {
                                         Pos2::new(tag_rect.left() + 20.0, tag_rect.center().y),
                                         egui::Align2::LEFT_CENTER,
                                         truncate_chars(p_name, 18),
-                                        FontId::proportional(11.5),
+                                        role_font(TextRole::Caption),
                                         Color32::WHITE,
                                     );
                                 }
@@ -10475,14 +10454,14 @@ impl ZaloGuiApp {
                                     Pos2::new(stage_rect.center().x, center.y + 56.0),
                                     egui::Align2::CENTER_CENTER,
                                     &call.partner_name,
-                                    FontId::proportional(19.0),
+                                    role_font(TextRole::Heading),
                                     pal.text_primary,
                                 );
                                 painter.text(
                                     Pos2::new(stage_rect.center().x, center.y + 79.0),
                                     egui::Align2::CENTER_CENTER,
                                     stage_sub,
-                                    FontId::proportional(12.5),
+                                    role_font(TextRole::Label),
                                     if call.is_incoming_ringing {
                                         pal.accent_online
                                     } else {
@@ -10586,7 +10565,7 @@ impl ZaloGuiApp {
                                     pip_badge_rect.center(),
                                     egui::Align2::CENTER_CENTER,
                                     pip_status,
-                                    FontId::proportional(10.5),
+                                    role_font(TextRole::Caption),
                                     pip_col,
                                 );
                                 painter.rect_stroke(
@@ -10640,7 +10619,7 @@ impl ZaloGuiApp {
                             ui.add_space(12.0);
                             ui.label(
                                 RichText::new(&call.partner_name)
-                                    .size(19.5)
+                                    .role(TextRole::Heading)
                                     .color(pal.text_primary)
                                     .strong(),
                             );
@@ -10653,7 +10632,7 @@ impl ZaloGuiApp {
                                 };
                                 ui.label(
                                     RichText::new(voice_sub)
-                                        .size(12.5)
+                                        .role(TextRole::Label)
                                         .color(if call.is_incoming_ringing {
                                             pal.accent_online
                                         } else {
@@ -10829,7 +10808,7 @@ impl ZaloGuiApp {
                             }
                             ui.label(
                                 RichText::new(format!("{}%", (zoom * 100.0).round() as i32))
-                                    .size(12.0)
+                                    .role(TextRole::Label)
                                     .color(pal.text_secondary),
                             );
                             if settings_btn_secondary(ui, "+", pal).clicked() {
@@ -10846,13 +10825,13 @@ impl ZaloGuiApp {
                         } else {
                             format!("{} dòng · {} ký tự", text.lines().count(), text.chars().count())
                         };
-                        ui.label(RichText::new(meta).size(11.5).color(pal.text_muted));
+                        ui.label(RichText::new(meta).role(TextRole::Caption).color(pal.text_muted));
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new("Sao chép").size(12.5).color(pal.primary_text),
+                                    RichText::new("Sao chép").role(TextRole::Label).color(pal.primary_text),
                                 )
                                 .min_size(Vec2::new(88.0, 28.0)),
                             )
@@ -10865,7 +10844,7 @@ impl ZaloGuiApp {
                         if !query.is_empty()
                             && ui
                                 .add(egui::Button::new(
-                                    RichText::new("✕").size(11.5).color(pal.text_muted),
+                                    RichText::new("✕").icon_size(11.5).color(pal.text_muted),
                                 ))
                                 .on_hover_text("Xoá tìm kiếm")
                                 .clicked()
@@ -10889,7 +10868,7 @@ impl ZaloGuiApp {
                                 if ui
                                     .selectable_label(
                                         selected,
-                                        RichText::new(&sheet.name).size(12.0).color(if selected {
+                                        RichText::new(&sheet.name).role(TextRole::Label).color(if selected {
                                             pal.primary_text
                                         } else {
                                             pal.text_secondary
@@ -10938,7 +10917,7 @@ impl ZaloGuiApp {
                                             p_idx + 1,
                                             visual_pages.len()
                                         ))
-                                        .size(11.5)
+                                        .role(TextRole::Caption)
                                         .color(pal.text_muted),
                                     );
                                     ui.add_space(12.0);
@@ -10973,7 +10952,7 @@ impl ZaloGuiApp {
                                 if matched.is_empty() {
                                     ui.label(
                                         RichText::new("Không có dòng nào khớp từ khoá.")
-                                            .size(12.5)
+                                            .role(TextRole::Label)
                                             .color(pal.text_muted),
                                     );
                                     return;
@@ -10984,14 +10963,14 @@ impl ZaloGuiApp {
                                     .show(ui, |ui| {
                                         ui.label(
                                             RichText::new("#")
-                                                .size(11.5)
+                                                .icon_size(11.5)
                                                 .strong()
                                                 .color(pal.text_muted),
                                         );
                                         for col in 0..col_count {
                                             ui.label(
                                                 RichText::new(Self::excel_col_label(col))
-                                                    .size(11.5)
+                                                    .role(TextRole::Label)
                                                     .strong()
                                                     .color(pal.primary_text),
                                             );
@@ -11001,7 +10980,7 @@ impl ZaloGuiApp {
                                         for (row_idx, row) in matched {
                                             ui.label(
                                                 RichText::new((row_idx + 1).to_string())
-                                                    .size(11.5)
+                                                    .role(TextRole::Caption)
                                                     .color(pal.text_muted),
                                             );
                                             for col in 0..col_count {
@@ -11012,7 +10991,7 @@ impl ZaloGuiApp {
                                                 ui.add(
                                                     egui::Label::new(
                                                         RichText::new(cell)
-                                                            .size(12.5)
+                                                            .role(TextRole::Label)
                                                             .color(pal.text_primary),
                                                     )
                                                     .selectable(true),
@@ -11025,7 +11004,7 @@ impl ZaloGuiApp {
                     } else {
                         ui.label(
                             RichText::new("Bảng tính không có dữ liệu.")
-                                .size(12.5)
+                                .role(TextRole::Label)
                                 .color(pal.text_muted),
                         );
                     }
@@ -11038,7 +11017,7 @@ impl ZaloGuiApp {
                             if let Some(hdr) = lines.next() {
                                 ui.label(
                                     RichText::new(hdr.trim_matches(['=', ' ', '[', ']']))
-                                        .size(12.5)
+                                        .role(TextRole::Label)
                                         .color(pal.primary_text)
                                         .strong(),
                                 );
@@ -11051,7 +11030,7 @@ impl ZaloGuiApp {
                                     for col in ["Loại", "Gốc", "Nén", "Đường dẫn"] {
                                         ui.label(
                                             RichText::new(col)
-                                                .size(11.5)
+                                                .role(TextRole::Caption)
                                                 .color(pal.text_muted)
                                                 .strong(),
                                         );
@@ -11073,7 +11052,7 @@ impl ZaloGuiApp {
                                             let is_dir = kind == "DIR";
                                             ui.label(
                                                 RichText::new(if is_dir { "📁" } else { "📄" })
-                                                    .size(12.0)
+                                                    .icon_size(12.0)
                                                     .color(if is_dir {
                                                         pal.warning
                                                     } else {
@@ -11082,19 +11061,19 @@ impl ZaloGuiApp {
                                             );
                                             ui.label(
                                                 RichText::new(sz)
-                                                    .size(11.5)
+                                                    .role(TextRole::Label)
                                                     .monospace()
                                                     .color(pal.text_secondary),
                                             );
                                             ui.label(
                                                 RichText::new(pk)
-                                                    .size(11.5)
+                                                    .role(TextRole::Caption)
                                                     .monospace()
                                                     .color(pal.text_muted),
                                             );
                                             ui.label(
                                                 RichText::new(path)
-                                                    .size(12.0)
+                                                    .role(TextRole::Mono)
                                                     .monospace()
                                                     .color(pal.text_primary),
                                             );
@@ -11102,7 +11081,7 @@ impl ZaloGuiApp {
                                         } else {
                                             ui.label(
                                                 RichText::new(line)
-                                                    .size(11.5)
+                                                    .role(TextRole::Caption)
                                                     .color(pal.text_muted),
                                             );
                                             ui.end_row();
@@ -11145,14 +11124,14 @@ impl ZaloGuiApp {
                                     ui.spacing_mut().item_spacing.x = 10.0;
                                     ui.label(
                                         RichText::new(format!("{:>4}", idx + 1))
-                                            .size(11.5)
+                                            .role(TextRole::Caption)
                                             .monospace()
                                             .color(pal.text_muted),
                                     );
                                     ui.add(
                                         egui::Label::new(
                                             RichText::new(line)
-                                                .size(12.5)
+                                                .role(TextRole::Mono)
                                                 .monospace()
                                                 .color(line_col),
                                         )
@@ -11169,7 +11148,7 @@ impl ZaloGuiApp {
                             if q_lower.is_empty() {
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(&text).size(13.0).color(pal.text_primary),
+                                        RichText::new(&text).role(TextRole::Body).color(pal.text_primary),
                                     )
                                     .wrap()
                                     .selectable(true),
@@ -11184,7 +11163,7 @@ impl ZaloGuiApp {
                                     .collect();
                                 ui.label(
                                     RichText::new(format!("Tìm thấy {} dòng khớp:", matches.len()))
-                                        .size(11.5)
+                                        .role(TextRole::Label)
                                         .color(pal.primary_text),
                                 );
                                 ui.add_space(4.0);
@@ -11192,14 +11171,14 @@ impl ZaloGuiApp {
                                     ui.horizontal_top(|ui| {
                                         ui.label(
                                             RichText::new(format!("L{}", idx + 1))
-                                                .size(11.5)
+                                                .role(TextRole::Caption)
                                                 .monospace()
                                                 .color(pal.text_muted),
                                         );
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(line)
-                                                    .size(13.0)
+                                                    .role(TextRole::Body)
                                                     .color(pal.text_primary),
                                             )
                                             .wrap()
@@ -11217,7 +11196,7 @@ impl ZaloGuiApp {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new("Đóng").size(12.5).color(pal.text_secondary),
+                                    RichText::new("Đóng").role(TextRole::Label).color(pal.text_secondary),
                                 )
                                 .min_size(Vec2::new(92.0, 30.0)),
                             )
@@ -11282,7 +11261,7 @@ impl ZaloGuiApp {
                                     "Xoá zalo_history.db và threads_cache.json trên máy này. \
                                      Không thể hoàn tác, và tin nhắn cũ chỉ tải lại được từ đám mây Zalo.",
                                 )
-                                .size(12.5)
+                                .role(TextRole::Label)
                                 .color(pal.text_secondary),
                             )
                             .wrap(),
@@ -11291,7 +11270,7 @@ impl ZaloGuiApp {
                         ui.add(
                             egui::Label::new(
                                 RichText::new("Phiên đăng nhập trong session.json giữ nguyên.")
-                                    .size(12.0)
+                                    .role(TextRole::Label)
                                     .color(pal.text_muted),
                             )
                             .wrap(),
@@ -11303,7 +11282,7 @@ impl ZaloGuiApp {
                                     [140.0, 30.0],
                                     egui::Button::new(
                                         RichText::new("Xoá dữ liệu")
-                                            .size(12.5)
+                                            .role(TextRole::Label)
                                             .color(pal.danger_text)
                                             .strong(),
                                     )
@@ -11319,7 +11298,7 @@ impl ZaloGuiApp {
                                 .add_sized(
                                     [100.0, 30.0],
                                     egui::Button::new(
-                                        RichText::new("Huỷ").size(12.5).color(pal.text_secondary),
+                                        RichText::new("Huỷ").role(TextRole::Label).color(pal.text_secondary),
                                     )
                                     .fill(pal.bg_input)
                                     .stroke(Stroke::new(1.0_f32, pal.border))
@@ -11376,7 +11355,7 @@ impl ZaloGuiApp {
                         ui.add(
                             egui::Label::new(
                                 RichText::new(format!("Bạn có chắc chắn muốn đăng xuất khỏi {acc_label}?"))
-                                    .size(13.0)
+                                    .role(TextRole::Body)
                                     .color(pal.text_primary)
                                     .strong(),
                             )
@@ -11388,7 +11367,7 @@ impl ZaloGuiApp {
                                 RichText::new(
                                     "Phiên đăng nhập và lịch sử trò chuyện vẫn được lưu trong danh sách tài khoản trên thiết bị để bạn có thể đăng nhập lại chỉ với 1 cú nhấp mà không cần quét lại mã QR.",
                                 )
-                                .size(12.0)
+                                .role(TextRole::Label)
                                 .color(pal.text_secondary),
                             )
                             .wrap(),
@@ -11400,7 +11379,7 @@ impl ZaloGuiApp {
                                     [140.0, 32.0],
                                     egui::Button::new(
                                         RichText::new("Đăng xuất")
-                                            .size(12.5)
+                                            .role(TextRole::Label)
                                             .color(pal.danger_text)
                                             .strong(),
                                     )
@@ -11417,7 +11396,7 @@ impl ZaloGuiApp {
                                 .add_sized(
                                     [105.0, 32.0],
                                     egui::Button::new(
-                                        RichText::new("Hủy").size(12.5).color(pal.text_secondary),
+                                        RichText::new("Hủy").role(TextRole::Label).color(pal.text_secondary),
                                     )
                                     .fill(pal.bg_input)
                                     .stroke(Stroke::new(1.0_f32, pal.border))
@@ -11483,14 +11462,14 @@ impl ZaloGuiApp {
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                 ui.label(
                     RichText::new("Tài khoản đã lưu")
-                        .font(FontId::new(12.5, crate::gui::theme::font_family_semibold()))
+                        .font(role_font_weighted(TextRole::Label, Weight::SemiBold))
                         .color(pal.text_primary),
                 );
                 ui.add_space(2.0);
                 ui.add(
                     egui::Label::new(
                         RichText::new("Chọn để đăng nhập nhanh không cần quét QR")
-                            .size(11.5)
+                            .role(TextRole::Caption)
                             .color(pal.text_muted),
                     )
                     .wrap(),
@@ -11541,7 +11520,7 @@ impl ZaloGuiApp {
                                     ui.vertical(|ui| {
                                         ui.label(
                                             RichText::new(truncate_chars(disp_name, max_chars))
-                                                .size(12.8)
+                                                .role(TextRole::Label)
                                                 .color(pal.text_primary)
                                                 .strong(),
                                         );
@@ -11550,7 +11529,7 @@ impl ZaloGuiApp {
                                                 &acc.subtitle(),
                                                 max_chars + 2,
                                             ))
-                                            .size(11.0)
+                                            .role(TextRole::Caption)
                                             .color(pal.text_muted),
                                         );
                                     });
@@ -11581,7 +11560,7 @@ impl ZaloGuiApp {
                                                 del_rect.center(),
                                                 egui::Align2::CENTER_CENTER,
                                                 lucide::TRASH_2,
-                                                FontId::proportional(13.5),
+                                                icon_font(13.5),
                                                 if del_resp.hovered() {
                                                     pal.danger_text
                                                 } else {
@@ -11604,7 +11583,7 @@ impl ZaloGuiApp {
                                                 } else {
                                                     "Đăng nhập"
                                                 })
-                                                .size(12.0)
+                                                .role(TextRole::Label)
                                                 .color(pal.primary_fg)
                                                 .strong(),
                                             )
@@ -11866,7 +11845,7 @@ impl ZaloGuiApp {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("Chia sẻ")
-                            .size(16.0)
+                            .role(TextRole::Title)
                             .color(pal.text_primary)
                             .strong(),
                     );
@@ -11937,7 +11916,7 @@ impl ZaloGuiApp {
                         let galley = ui.fonts(|f| {
                             f.layout_no_wrap(
                                 tab_lbl.to_string(),
-                                FontId::proportional(13.0),
+                                role_font(TextRole::Body),
                                 txt_col,
                             )
                         });
@@ -11949,7 +11928,7 @@ impl ZaloGuiApp {
                             Pos2::new(tr.center().x, tr.top() + 10.0),
                             egui::Align2::CENTER_CENTER,
                             tab_lbl,
-                            FontId::proportional(13.0),
+                            role_font(TextRole::Body),
                             if tresp.hovered() && !active {
                                 pal.text_primary
                             } else {
@@ -12011,7 +11990,7 @@ impl ZaloGuiApp {
                             ui.vertical_centered(|ui| {
                                 ui.label(
                                     RichText::new("Không tìm thấy người dùng hoặc nhóm phù hợp")
-                                        .size(12.8)
+                                        .role(TextRole::Label)
                                         .color(pal.text_muted),
                                 );
                             });
@@ -12097,14 +12076,14 @@ impl ZaloGuiApp {
                                         Pos2::new(row_r.right() - right_reserve + 32.0, row_r.center().y),
                                         egui::Align2::RIGHT_CENTER,
                                         "Nhóm",
-                                        FontId::proportional(11.0),
+                                        role_font(TextRole::Caption),
                                         pal.row_muted(selected || row_resp.hovered()),
                                     );
                                 }
 
                                 let name_x = row_r.left() + 76.0;
                                 let name_avail = (row_r.right() - name_x - right_reserve).max(40.0);
-                                let name_font = FontId::proportional(13.5);
+                                let name_font = role_font(TextRole::Body);
                                 let disp_name = super::workspace::fit_text_to_width(
                                     ui,
                                     &c.name,
@@ -12183,14 +12162,14 @@ impl ZaloGuiApp {
                                 ui.set_max_width((inner_w - 86.0).max(120.0));
                                 ui.label(
                                     RichText::new(&preview_title)
-                                        .size(13.0)
+                                        .role(TextRole::Body)
                                         .color(pal.text_primary)
                                         .strong(),
                                 );
                                 if let Some(ref sub) = preview_sub {
                                     ui.label(
                                         RichText::new(sub)
-                                            .size(11.8)
+                                            .role(TextRole::Label)
                                             .color(pal.text_secondary),
                                     );
                                 }
@@ -12372,14 +12351,14 @@ impl ZaloGuiApp {
                             ui.add_space(10.0);
                             ui.label(
                                 RichText::new(&sheet.name)
-                                    .size(16.5)
+                                    .role(TextRole::Title)
                                     .color(pal.text_primary)
                                     .strong(),
                             );
                             ui.add_space(3.0);
                             ui.label(
                                 RichText::new(&sheet.role_label)
-                                    .size(12.5)
+                                    .role(TextRole::Label)
                                     .color(pal.text_secondary),
                             );
                             ui.add_space(16.0);
@@ -12399,7 +12378,7 @@ impl ZaloGuiApp {
                                 r.center(),
                                 egui::Align2::CENTER_CENTER,
                                 label,
-                                FontId::proportional(14.5),
+                                role_font(TextRole::Title),
                                 pal.link_text,
                             );
                             resp.on_hover_cursor(CursorIcon::PointingHand).clicked()
@@ -12437,7 +12416,7 @@ impl ZaloGuiApp {
                             r.center(),
                             egui::Align2::CENTER_CENTER,
                             "Hủy",
-                            FontId::proportional(14.5),
+                            role_font(TextRole::Title),
                             pal.primary,
                         );
                         if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
@@ -12730,7 +12709,7 @@ impl ZaloGuiApp {
                             img_rect.center() - Vec2::new(0.0, 14.0),
                             egui::Align2::CENTER_CENTER,
                             "Không thể tải hình ảnh (ảnh lỗi hoặc đã hết hạn)",
-                            FontId::proportional(13.0),
+                            role_font(TextRole::Body),
                             pal.text_primary,
                         );
                         let retry_r = Rect::from_center_size(
@@ -12753,7 +12732,7 @@ impl ZaloGuiApp {
                             retry_r.center(),
                             egui::Align2::CENTER_CENTER,
                             "↻ Thử tải lại",
-                            FontId::proportional(12.5),
+                            role_font(TextRole::Label),
                             Color32::WHITE,
                         );
                         if retry_resp.clicked() {
@@ -12786,7 +12765,7 @@ impl ZaloGuiApp {
                             img_rect.center(),
                             egui::Align2::CENTER_CENTER,
                             "Đang tải hình ảnh…",
-                            FontId::proportional(13.0),
+                            role_font(TextRole::Body),
                             pal.text_primary,
                         );
                     }
@@ -12831,7 +12810,7 @@ impl ZaloGuiApp {
                         pill.center(),
                         egui::Align2::CENTER_CENTER,
                         counter,
-                        FontId::proportional(12.5),
+                        role_font(TextRole::Label),
                         Color32::WHITE,
                     );
 
@@ -12972,7 +12951,7 @@ impl ZaloGuiApp {
                                 ui.spacing_mut().item_spacing.y = 1.0;
                                 ui.label(
                                     RichText::new(truncate_chars(clean_title, 44))
-                                        .size(13.0)
+                                        .role(TextRole::Body)
                                         .color(pal.text_primary)
                                         .strong(),
                                 );
@@ -12988,7 +12967,7 @@ impl ZaloGuiApp {
                                         viewer.sender, viewer.time
                                     )
                                 };
-                                ui.label(RichText::new(sub).size(11.0).color(pal.text_muted));
+                                ui.label(RichText::new(sub).role(TextRole::Caption).color(pal.text_muted));
                             });
 
                             // Right: Unified Zoom + Actions + Close
@@ -13034,7 +13013,7 @@ impl ZaloGuiApp {
                                 if !viewer.full_url.is_empty() {
                                     let print_btn = egui::Button::new(
                                         RichText::new(format!("{} In", lucide::PRINTER))
-                                            .size(11.8)
+                                            .role(TextRole::Label)
                                             .color(pal.text_primary),
                                     )
                                     .fill(pal.bg_elevated)
@@ -13052,7 +13031,7 @@ impl ZaloGuiApp {
 
                                     let save_btn = egui::Button::new(
                                         RichText::new(format!("{} Tải về", lucide::DOWNLOAD))
-                                            .size(11.8)
+                                            .role(TextRole::Label)
                                             .color(pal.text_primary),
                                     )
                                     .fill(pal.bg_elevated)
@@ -13073,7 +13052,7 @@ impl ZaloGuiApp {
 
                                     let ext_btn = egui::Button::new(
                                         RichText::new(format!("{} Mở gốc", lucide::EXTERNAL_LINK))
-                                            .size(11.8)
+                                            .role(TextRole::Label)
                                             .color(pal.text_primary),
                                     )
                                     .fill(pal.bg_elevated)
@@ -13093,7 +13072,7 @@ impl ZaloGuiApp {
 
                                     let copy_btn = egui::Button::new(
                                         RichText::new(format!("{} Sao chép", lucide::COPY))
-                                            .size(11.8)
+                                            .role(TextRole::Label)
                                             .color(pal.text_secondary),
                                     )
                                     .fill(pal.bg_elevated)
@@ -13112,7 +13091,7 @@ impl ZaloGuiApp {
 
                                 let zin_btn = egui::Button::new(
                                     RichText::new(lucide::PLUS)
-                                        .size(12.5)
+                                        .icon_size(12.5)
                                         .color(pal.text_secondary),
                                 )
                                 .fill(pal.bg_elevated)
@@ -13131,7 +13110,7 @@ impl ZaloGuiApp {
                                 let zoom_pct = format!("{:.0}%", viewer.zoom * 100.0);
                                 let zreset_btn = egui::Button::new(
                                     RichText::new(zoom_pct)
-                                        .size(11.8)
+                                        .role(TextRole::Label)
                                         .color(pal.primary_hover)
                                         .strong(),
                                 )
@@ -13151,7 +13130,7 @@ impl ZaloGuiApp {
 
                                 let zout_btn = egui::Button::new(
                                     RichText::new(lucide::MINUS)
-                                        .size(12.5)
+                                        .icon_size(12.5)
                                         .color(pal.text_secondary),
                                 )
                                 .fill(pal.bg_elevated)
@@ -13319,7 +13298,7 @@ impl ZaloGuiApp {
                                     };
                                     ui.label(
                                         RichText::new(status)
-                                            .size(11.5)
+                                            .role(TextRole::Label)
                                             .color(pal.text_secondary),
                                     );
                                 });
@@ -13336,7 +13315,7 @@ impl ZaloGuiApp {
                                     };
                                     let save_btn = egui::Button::new(
                                         RichText::new(save_label)
-                                            .size(12.5)
+                                            .role(TextRole::Label)
                                             .color(if can_export_now {
                                                 pal.text_primary
                                             } else {
@@ -13371,7 +13350,7 @@ impl ZaloGuiApp {
                                             };
                                             let print_btn = egui::Button::new(
                                                 RichText::new(print_label)
-                                                    .size(12.5)
+                                                    .role(TextRole::Label)
                                                     .strong()
                                                     .color(pal.primary_fg),
                                             )
@@ -13397,7 +13376,7 @@ impl ZaloGuiApp {
 
                                             let cancel_btn = egui::Button::new(
                                                 RichText::new("Hủy")
-                                                    .size(12.5)
+                                                    .role(TextRole::Label)
                                                     .color(pal.text_primary),
                                             )
                                             .fill(pal.bg_elevated)
@@ -13716,7 +13695,7 @@ impl ZaloGuiApp {
                     let galley = ui.fonts(|f| {
                         f.layout_no_wrap(
                             status_text.to_string(),
-                            FontId::proportional(13.0),
+                            role_font(TextRole::Body),
                             Color32::WHITE,
                         )
                     });
@@ -13760,7 +13739,7 @@ impl ZaloGuiApp {
                 let attr_galley = ui.fonts(|f| {
                     f.layout_no_wrap(
                         "© OpenStreetMap contributors".to_string(),
-                        FontId::proportional(10.5),
+                        role_font(TextRole::Caption),
                         Color32::from_rgb(30, 41, 59),
                     )
                 });
@@ -13809,7 +13788,7 @@ impl ZaloGuiApp {
                                 .unwrap_or("Bản đồ vị trí");
                             ui.label(
                                 RichText::new(format!("{} {heading}", lucide::PIN))
-                                    .size(14.0)
+                                    .role(TextRole::Body)
                                     .strong()
                                     .color(Color32::WHITE),
                             );
@@ -13833,7 +13812,7 @@ impl ZaloGuiApp {
                             }
                             ui.label(
                                 RichText::new(meta_parts.join(" · "))
-                                    .size(12.0)
+                                    .role(TextRole::Label)
                                     .color(Color32::from_rgb(186, 200, 220)),
                             );
 
@@ -14044,7 +14023,7 @@ impl ZaloGuiApp {
                         hint_pos,
                         egui::Align2::CENTER_CENTER,
                         if viewer.is_downloading { "⏳ Đang tải video…" } else { "▶ Bấm để phát video" },
-                        FontId::proportional(13.0),
+                        role_font(TextRole::Body),
                         Color32::WHITE,
                     );
 
@@ -14071,7 +14050,7 @@ impl ZaloGuiApp {
                         video_rect.center(),
                         egui::Align2::CENTER_CENTER,
                         if viewer.is_downloading { "⏳ Đang tải video…" } else { "▶ Bấm để phát video" },
-                        FontId::proportional(14.0),
+                        role_font(TextRole::Body),
                         pal.text_primary,
                     );
                     if bg_resp.clicked() {
@@ -14107,7 +14086,7 @@ impl ZaloGuiApp {
                             };
                             let play_btn = egui::Button::new(
                                 RichText::new(play_label)
-                                    .size(13.0)
+                                    .role(TextRole::Body)
                                     .color(pal.primary_fg)
                                     .strong(),
                             )
@@ -14133,7 +14112,7 @@ impl ZaloGuiApp {
                             };
                             ui.label(
                                 RichText::new(status_text)
-                                    .size(12.0)
+                                    .role(TextRole::Label)
                                     .color(pal.text_muted),
                             );
 
@@ -14143,7 +14122,7 @@ impl ZaloGuiApp {
                                 // Close button [Esc]
                                 let close_dock_btn = egui::Button::new(
                                     RichText::new("✕ Đóng")
-                                        .size(11.8)
+                                        .role(TextRole::Label)
                                         .color(pal.text_secondary),
                                 )
                                 .fill(pal.bg_elevated)
@@ -14161,7 +14140,7 @@ impl ZaloGuiApp {
 
                                 let os_btn = egui::Button::new(
                                     RichText::new(format!("{} Mở trình phát máy", lucide::EXTERNAL_LINK))
-                                        .size(11.8)
+                                        .role(TextRole::Label)
                                         .color(pal.text_primary),
                                 )
                                 .fill(pal.bg_elevated)
@@ -14247,7 +14226,7 @@ impl ZaloGuiApp {
                                 ui.spacing_mut().item_spacing.y = 1.0;
                                 ui.label(
                                     RichText::new(&clean_title)
-                                        .size(13.0)
+                                        .role(TextRole::Body)
                                         .color(pal.text_primary)
                                         .strong(),
                                 );
@@ -14256,7 +14235,7 @@ impl ZaloGuiApp {
                                 } else {
                                     format!("Gửi bởi {} lúc {}", viewer.sender, viewer.time)
                                 };
-                                ui.label(RichText::new(sub).size(11.0).color(pal.text_muted));
+                                ui.label(RichText::new(sub).role(TextRole::Caption).color(pal.text_muted));
                             });
 
                             // Right controls: Save to disk + Copy link + Close
@@ -14301,7 +14280,7 @@ impl ZaloGuiApp {
 
                                 let save_btn = egui::Button::new(
                                     RichText::new("📥 Lưu về máy")
-                                        .size(11.8)
+                                        .role(TextRole::Label)
                                         .color(pal.text_primary),
                                 )
                                 .fill(pal.bg_elevated)
@@ -14324,7 +14303,7 @@ impl ZaloGuiApp {
                                 if !viewer.url.is_empty() {
                                     let copy_btn = egui::Button::new(
                                         RichText::new(format!("{} Sao chép", lucide::COPY))
-                                            .size(11.8)
+                                            .role(TextRole::Label)
                                             .color(pal.text_secondary),
                                     )
                                     .fill(pal.bg_elevated)
@@ -14467,7 +14446,7 @@ impl ZaloGuiApp {
                                         lucide::GLOBE,
                                         truncate_chars(&meta.title, 54)
                                     ))
-                                    .size(12.5)
+                                    .role(TextRole::Label)
                                     .color(pal.primary_hover)
                                     .strong(),
                                 );
@@ -14476,7 +14455,7 @@ impl ZaloGuiApp {
                                 } else {
                                     clean_display_url(&meta.url, 48)
                                 };
-                                ui.label(RichText::new(sub).size(11.3).color(pal.text_secondary));
+                                ui.label(RichText::new(sub).role(TextRole::Label).color(pal.text_secondary));
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if ui
@@ -14807,7 +14786,7 @@ impl ZaloGuiApp {
                         Pos2::new(row_r.left() + 44.0, row_r.center().y),
                         egui::Align2::LEFT_CENTER,
                         label,
-                        FontId::proportional(13.5),
+                        role_font(TextRole::Body),
                         if active {
                             Color32::WHITE
                         } else {
@@ -14894,7 +14873,7 @@ impl ZaloGuiApp {
                     Pos2::new(title_x + 54.0, hdr_rect.center().y),
                     egui::Align2::LEFT_CENTER,
                     header_title,
-                    FontId::proportional(15.5),
+                    role_font(TextRole::Title),
                     pal.text_primary,
                 );
 
@@ -14943,7 +14922,7 @@ impl ZaloGuiApp {
                                             } else {
                                                 format!("Bạn bè ({})", items.len())
                                             })
-                                            .size(13.5)
+                                            .role(TextRole::Body)
                                             .color(pal.text_primary)
                                             .strong(),
                                         );
@@ -15037,7 +15016,7 @@ impl ZaloGuiApp {
                                                     ] {
                                                         let btn = egui::Button::new(
                                                             RichText::new(pill_txt)
-                                                                .size(12.2)
+                                                                .role(TextRole::Label)
                                                                 .color(pal.text_primary),
                                                         )
                                                         .fill(pal.bg_input)
@@ -15065,7 +15044,7 @@ impl ZaloGuiApp {
                                                         ui.add_space(10.0);
                                                         ui.label(
                                                             RichText::new(&current_letter)
-                                                                .size(13.2)
+                                                                .role(TextRole::Body)
                                                                 .color(pal.text_secondary)
                                                                 .strong(),
                                                         );
@@ -15098,14 +15077,14 @@ impl ZaloGuiApp {
                                                         Pos2::new(r.left() + 60.0, r.center().y),
                                                         egui::Align2::LEFT_CENTER,
                                                         &tname,
-                                                        FontId::proportional(14.2),
+                                                        role_font(TextRole::Body),
                                                         pal.text_primary,
                                                     );
                                                     ui.painter().text(
                                                         Pos2::new(r.right() - 16.0, r.center().y),
                                                         egui::Align2::RIGHT_CENTER,
                                                         "•••",
-                                                        FontId::proportional(13.0),
+                                                        icon_font(13.0),
                                                         pal.text_muted,
                                                     );
                                                     ui.painter().line_segment(
@@ -15136,7 +15115,7 @@ impl ZaloGuiApp {
                                                 RichText::new(
                                                     "Chưa có lời mời mới nào đang chờ xử lý.",
                                                 )
-                                                .size(14.0)
+                                                .role(TextRole::Body)
                                                 .color(pal.text_muted),
                                             );
                                             ui.add_space(10.0);
@@ -15146,7 +15125,7 @@ impl ZaloGuiApp {
                                                         "{} Tìm bạn qua số điện thoại",
                                                         lucide::SEARCH
                                                     ))
-                                                    .size(12.5),
+                                                    .role(TextRole::Label),
                                                 )
                                                 .clicked()
                                             {
@@ -15221,14 +15200,14 @@ impl ZaloGuiApp {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("Tường nhà")
-                            .size(17.5)
+                            .role(TextRole::Heading)
                             .color(pal.text_primary)
                             .strong(),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let refresh_btn = egui::Button::new(
                             RichText::new(format!("{} Làm mới", lucide::REFRESH))
-                                .size(12.0)
+                                .role(TextRole::Label)
                                 .color(pal.text_primary),
                         )
                         .fill(pal.bg_elevated)
@@ -15299,7 +15278,7 @@ impl ZaloGuiApp {
                 let all_selected = self.feed_target_uid.is_empty();
                 let all_btn = egui::Button::new(
                     RichText::new(format!("{}  Nhật ký tất cả mọi người", lucide::GLOBE))
-                        .size(12.8)
+                        .role(TextRole::Label)
                         .color(if all_selected {
                             Color32::WHITE
                         } else {
@@ -15337,7 +15316,7 @@ impl ZaloGuiApp {
                         "BẠN BÈ TRÊN TƯỜNG NHÀ ({})",
                         self.feed_friend_profiles.len()
                     ))
-                    .size(11.0)
+                    .role(TextRole::Caption)
                     .color(pal.text_muted)
                     .strong(),
                 );
@@ -15409,7 +15388,7 @@ impl ZaloGuiApp {
                                 Pos2::new(row_rect.left() + 52.0, row_rect.top() + 17.0),
                                 egui::Align2::LEFT_CENTER,
                                 truncate_chars(&resolved_name, 22),
-                                FontId::proportional(13.2),
+                                role_font(TextRole::Body),
                                 if is_sel && pal.is_dark {
                                     Color32::WHITE
                                 } else {
@@ -15429,7 +15408,7 @@ impl ZaloGuiApp {
                                 Pos2::new(row_rect.left() + 52.0, row_rect.top() + 36.0),
                                 egui::Align2::LEFT_CENTER,
                                 sub_line,
-                                FontId::proportional(11.3),
+                                role_font(TextRole::Caption),
                                 if is_sel && pal.is_dark {
                                     Color32::from_rgb(190, 212, 248)
                                 } else {
@@ -15487,7 +15466,7 @@ impl ZaloGuiApp {
                         if collapsed {
                             let friends_btn = egui::Button::new(
                                 RichText::new(lucide::USERS.to_string())
-                                    .size(14.0)
+                                    .icon_size(14.0)
                                     .color(pal.text_primary),
                             )
                             .fill(pal.bg_elevated)
@@ -15655,14 +15634,14 @@ impl ZaloGuiApp {
                         ui.vertical(|ui| {
                             ui.label(
                                 RichText::new(&prof_name)
-                                    .size(16.5)
+                                    .role(TextRole::Title)
                                     .color(pal.text_primary)
                                     .strong(),
                             );
                             if !prof.status.is_empty() {
                                 ui.label(
                                     RichText::new(&prof.status)
-                                        .size(13.0)
+                                        .role(TextRole::Body)
                                         .color(pal.text_secondary),
                                 );
                             }
@@ -15676,7 +15655,7 @@ impl ZaloGuiApp {
                                         &prof.sdob
                                     }
                                 ))
-                                .size(11.8)
+                                .role(TextRole::Caption)
                                 .color(pal.text_muted),
                             );
                         });
@@ -15688,7 +15667,7 @@ impl ZaloGuiApp {
                                 } else {
                                     "Xem tất cả mọi người".to_string()
                                 })
-                                .size(12.2)
+                                .role(TextRole::Label)
                                 .color(pal.text_primary),
                             )
                             .fill(pal.bg_input)
@@ -15723,7 +15702,7 @@ impl ZaloGuiApp {
                             lucide::GLOBE,
                             self.feed_items.len()
                         ))
-                        .size(13.2)
+                        .role(TextRole::Body)
                         .color(pal.text_primary)
                         .strong(),
                     );
@@ -15735,7 +15714,7 @@ impl ZaloGuiApp {
                             } else {
                                 format!("{}  Kho ảnh cá nhân", lucide::IMAGE)
                             })
-                            .size(12.0)
+                            .role(TextRole::Label)
                             .color(pal.text_primary),
                         )
                         .fill(pal.bg_input)
@@ -15768,7 +15747,7 @@ impl ZaloGuiApp {
         if self.feed_loading_timeline && self.feed_items.is_empty() {
             ui.label(
                 RichText::new("Đang đồng bộ Nhật ký & bài đăng của bạn bè…")
-                    .size(13.5)
+                    .role(TextRole::Body)
                     .color(pal.text_secondary),
             );
             return;
@@ -15865,7 +15844,7 @@ impl ZaloGuiApp {
                                 let name_resp = ui.add(
                                     egui::Label::new(
                                         RichText::new(&resolved_author_name)
-                                            .size(14.5)
+                                            .role(TextRole::Title)
                                             .color(pal.primary_hover)
                                             .strong(),
                                     )
@@ -15884,14 +15863,14 @@ impl ZaloGuiApp {
                                 if let Some(badge) = &item.status_badge {
                                     ui.label(
                                         RichText::new(format!("· {badge}"))
-                                            .size(11.8)
+                                            .role(TextRole::Caption)
                                             .color(pal.text_muted),
                                     );
                                 }
                             });
                             ui.label(
                                 RichText::new(&resolved_date)
-                                    .size(11.8)
+                                    .role(TextRole::Caption)
                                     .color(pal.text_muted),
                             );
                         });
@@ -15902,7 +15881,7 @@ impl ZaloGuiApp {
                         ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
                             ui.label(
                                 RichText::new(&item.content)
-                                    .size(14.2)
+                                    .role(TextRole::Body)
                                     .color(pal.text_primary),
                             );
                         });
@@ -16109,7 +16088,7 @@ impl ZaloGuiApp {
                                     ui.spacing_mut().item_spacing.x = 5.0;
                                     ui.label(
                                         RichText::new("♥")
-                                            .size(13.5)
+                                            .icon_size(13.5)
                                             .color(Color32::from_rgb(239, 68, 68)),
                                     );
                                     ui.label(
@@ -16117,7 +16096,7 @@ impl ZaloGuiApp {
                                             "{} lượt thích",
                                             item.reaction.like_count
                                         ))
-                                        .size(12.2)
+                                        .role(TextRole::Label)
                                         .color(pal.text_secondary)
                                         .strong(),
                                     );
@@ -16134,7 +16113,7 @@ impl ZaloGuiApp {
                                     ui.spacing_mut().item_spacing.x = 6.0;
                                     ui.label(
                                         RichText::new(lucide::MESSAGE_SQUARE)
-                                            .size(12.5)
+                                            .icon_size(12.5)
                                             .color(pal.primary_hover),
                                     );
                                     ui.label(
@@ -16142,7 +16121,7 @@ impl ZaloGuiApp {
                                             "{} bình luận",
                                             item.reaction.comment_count
                                         ))
-                                        .size(12.2)
+                                        .role(TextRole::Label)
                                         .color(pal.text_secondary)
                                         .strong(),
                                     );
@@ -16166,7 +16145,7 @@ impl ZaloGuiApp {
                     ui.vertical_centered(|ui| {
                         ui.label(
                             RichText::new("Người dùng này chưa có bài viết nào trên Nhật ký")
-                                .size(14.5)
+                                .role(TextRole::Title)
                                 .color(pal.text_secondary)
                                 .strong(),
                         );
@@ -16174,7 +16153,7 @@ impl ZaloGuiApp {
                         if !target_filter.is_empty() {
                             let all_b = egui::Button::new(
                                 RichText::new("Xem Nhật ký tất cả mọi người")
-                                    .size(12.5)
+                                    .role(TextRole::Label)
                                     .color(Color32::WHITE)
                                     .strong(),
                             )
@@ -16259,14 +16238,14 @@ impl ZaloGuiApp {
                             "Kho ảnh Nhật ký cá nhân ({} ảnh)",
                             self.feed_avatars.len()
                         ))
-                        .size(14.5)
+                        .role(TextRole::Title)
                         .color(pal.text_primary)
                         .strong(),
                     );
                     if ui
                         .add_enabled(
                             !self.feed_loading_avatars,
-                            egui::Button::new(RichText::new("Làm mới").size(12.0)),
+                            egui::Button::new(RichText::new("Làm mới").role(TextRole::Label)),
                         )
                         .clicked()
                     {
@@ -16990,7 +16969,7 @@ fn render_print_section_header(
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(title)
-                    .size(12.5)
+                    .role(TextRole::Label)
                     .strong()
                     .color(pal.text_primary),
             );
@@ -16998,7 +16977,7 @@ fn render_print_section_header(
                 if !h.is_empty() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add(
-                            egui::Label::new(RichText::new(h).size(11.5).color(pal.text_muted))
+                            egui::Label::new(RichText::new(h).role(TextRole::Caption).color(pal.text_muted))
                                 .truncate(),
                         );
                     });
@@ -17096,7 +17075,7 @@ fn render_print_toolbar_btn(
     } else {
         pal.text_secondary
     };
-    let btn = egui::Button::new(RichText::new(icon).size(12.5).color(fg))
+    let btn = egui::Button::new(RichText::new(icon).icon_size(12.5).color(fg))
         .fill(if active {
             pal.bg_selected
         } else {
@@ -17218,7 +17197,7 @@ fn render_image_print_preview_stage(
             let meta_color = if low_dpi { pal.warning } else { pal.text_muted };
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let lbl = ui.add(
-                    egui::Label::new(RichText::new(meta_text).size(11.5).color(meta_color))
+                    egui::Label::new(RichText::new(meta_text).role(TextRole::Label).color(meta_color))
                         .truncate(),
                 );
                 if low_dpi {
@@ -17378,7 +17357,7 @@ fn render_image_print_preview_stage(
     };
     ui.vertical_centered(|ui| {
         ui.add(
-            egui::Label::new(RichText::new(bottom_text).size(11.5).color(pal.text_muted))
+            egui::Label::new(RichText::new(bottom_text).role(TextRole::Caption).color(pal.text_muted))
                 .truncate(),
         );
     });
@@ -17410,7 +17389,7 @@ fn render_image_print_settings_pane(
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new("Thiết lập in")
-                                .size(13.5)
+                                .role(TextRole::Body)
                                 .strong()
                                 .color(pal.text_primary),
                         );
@@ -17420,7 +17399,7 @@ fn render_image_print_settings_pane(
                                 |ui| {
                                     let reset_btn = egui::Button::new(
                                         RichText::new("Đặt lại")
-                                            .size(11.5)
+                                            .role(TextRole::Label)
                                             .color(selected_fg),
                                     )
                                     .fill(Color32::TRANSPARENT)
@@ -17495,7 +17474,7 @@ fn render_image_print_settings_pane(
                             });
                         let refresh_btn = egui::Button::new(
                             RichText::new(lucide::REFRESH)
-                                .size(12.5)
+                                .icon_size(12.5)
                                 .color(pal.text_secondary),
                         )
                         .fill(pal.bg_input)
@@ -17522,7 +17501,7 @@ fn render_image_print_settings_pane(
                         RichText::new(
                             "Máy in đang ở chế độ ngoại tuyến — lệnh in sẽ chờ khi có kết nối.",
                         )
-                        .size(11.5)
+                        .role(TextRole::Label)
                         .color(pal.warning),
                     );
                 } else if !modal.loading && modal.printers.is_empty() {
@@ -17536,7 +17515,7 @@ fn render_image_print_settings_pane(
                             ui.set_width((inner_w - 22.0).max(140.0));
                             ui.label(
                                 RichText::new("Chưa phát hiện máy in nào. Hãy bật máy in hoặc Microsoft Print to PDF rồi bấm làm mới.")
-                                    .size(11.5)
+                                    .role(TextRole::Label)
                                     .color(pal.text_secondary),
                             );
                         });
@@ -17548,7 +17527,7 @@ fn render_image_print_settings_pane(
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new("Số bản in")
-                                .size(12.5)
+                                .role(TextRole::Label)
                                 .strong()
                                 .color(pal.text_primary),
                         );
@@ -17557,7 +17536,7 @@ fn render_image_print_settings_pane(
                             let copies = modal.options.clamped_copies();
                             let plus_btn = egui::Button::new(
                                 RichText::new(lucide::PLUS)
-                                    .size(12.5)
+                                    .icon_size(12.5)
                                     .color(if copies < 99 {
                                         pal.text_primary
                                     } else {
@@ -17580,14 +17559,14 @@ fn render_image_print_settings_pane(
                                 Vec2::new(34.0, 28.0),
                                 egui::Label::new(
                                     RichText::new(copies.to_string())
-                                        .size(13.5)
+                                        .role(TextRole::Body)
                                         .strong()
                                         .color(pal.text_primary),
                                 ),
                             );
                             let minus_btn = egui::Button::new(
                                 RichText::new(lucide::MINUS)
-                                    .size(12.5)
+                                    .icon_size(12.5)
                                     .color(if copies > 1 {
                                         pal.text_primary
                                     } else {
@@ -17789,7 +17768,7 @@ fn render_image_print_settings_pane(
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(modal.options.fit_mode.description())
-                        .size(11.5)
+                        .role(TextRole::Caption)
                         .color(pal.text_muted),
                 );
 
@@ -17840,7 +17819,7 @@ fn render_image_print_settings_pane(
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new("Thu phóng")
-                                .size(12.5)
+                                .role(TextRole::Label)
                                 .strong()
                                 .color(pal.text_primary),
                         );
@@ -17848,13 +17827,13 @@ fn render_image_print_settings_pane(
                             ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
                             ui.label(
                                 RichText::new(format!("{scale_pct}%"))
-                                    .size(11.5)
+                                    .role(TextRole::Caption)
                                     .color(pal.text_muted),
                             );
                             if scale_pct != 100 {
                                 let reset_scale_btn = egui::Button::new(
                                     RichText::new("100%")
-                                        .size(11.5)
+                                        .role(TextRole::Label)
                                         .color(selected_fg),
                                 )
                                 .fill(Color32::TRANSPARENT)
@@ -17909,12 +17888,12 @@ fn render_image_print_settings_pane(
                                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
                                 ui.label(
                                     RichText::new(adv_chevron)
-                                        .size(12.5)
+                                        .icon_size(12.5)
                                         .color(pal.text_secondary),
                                 );
                                 ui.label(
                                     RichText::new("Tùy chọn nâng cao")
-                                        .size(12.5)
+                                        .role(TextRole::Label)
                                         .strong()
                                         .color(pal.text_primary),
                                 );
@@ -17924,7 +17903,7 @@ fn render_image_print_settings_pane(
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(adv_summary)
-                                                    .size(11.5)
+                                                    .role(TextRole::Caption)
                                                     .color(pal.text_muted),
                                             )
                                             .truncate(),
@@ -18020,7 +17999,7 @@ fn render_image_print_settings_pane(
                                 ui.checkbox(
                                     &mut modal.options.draw_tile_border,
                                     RichText::new("Kẻ viền cắt quanh ảnh")
-                                        .size(12.5)
+                                        .role(TextRole::Label)
                                         .color(pal.text_primary),
                                 );
                             });
@@ -18037,11 +18016,11 @@ fn render_image_print_settings_pane(
                         .show(ui, |ui| {
                             ui.set_width((inner_w - 22.0).max(140.0));
                             ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new(err).size(11.5).color(pal.danger_text));
+                                ui.label(RichText::new(err).role(TextRole::Label).color(pal.danger_text));
                                 if modal.image_bytes.is_none() {
                                     let retry_btn = egui::Button::new(
                                         RichText::new("Thử lại")
-                                            .size(11.5)
+                                            .role(TextRole::Label)
                                             .color(pal.text_primary),
                                     )
                                     .fill(pal.bg_elevated)
