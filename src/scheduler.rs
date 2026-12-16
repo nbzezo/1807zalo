@@ -131,6 +131,17 @@ pub fn compute_preset_timestamp(now_ts: i64, preset: SchedulePreset) -> i64 {
     }
 }
 
+fn relative_timestamp(now_ts: i64, amount: i64, unit: i64) -> Result<i64, String> {
+    if amount <= 0 {
+        return Err("Thời gian hẹn giờ phải lớn hơn thời điểm hiện tại".into());
+    }
+    amount
+        .checked_mul(unit)
+        .and_then(|delta| now_ts.checked_add(delta))
+        .filter(|ts| Local.timestamp_opt(*ts, 0).single().is_some())
+        .ok_or_else(|| "Thời gian hẹn giờ vượt giới hạn hỗ trợ".into())
+}
+
 /// Parse user-entered schedule time (`+15m`, `+2h`, `HH:MM`, `DD/MM/YYYY HH:MM`, `YYYY-MM-DD HH:MM`).
 pub fn parse_custom_schedule_input(input: &str, now_ts: i64) -> Result<i64, String> {
     let s = input.trim();
@@ -146,20 +157,14 @@ pub fn parse_custom_schedule_input(input: &str, now_ts: i64) -> Result<i64, Stri
                 .trim()
                 .parse()
                 .map_err(|_| "Số phút không hợp lệ (ví dụ: +15m)".to_string())?;
-            if n <= 0 {
-                return Err("Thời gian hẹn giờ phải lớn hơn thời điểm hiện tại".into());
-            }
-            return Ok(now_ts + n * 60);
+            return relative_timestamp(now_ts, n, 60);
         }
         if let Some(hours) = rest.strip_suffix('h').or_else(|| rest.strip_suffix('g')) {
             let n: i64 = hours
                 .trim()
                 .parse()
                 .map_err(|_| "Số giờ không hợp lệ (ví dụ: +2h)".to_string())?;
-            if n <= 0 {
-                return Err("Thời gian hẹn giờ phải lớn hơn thời điểm hiện tại".into());
-            }
-            return Ok(now_ts + n * 3600);
+            return relative_timestamp(now_ts, n, 3600);
         }
     }
 
@@ -172,10 +177,7 @@ pub fn parse_custom_schedule_input(input: &str, now_ts: i64) -> Result<i64, Stri
     let rel_cand = s.strip_prefix('+').unwrap_or(s).trim();
     if let Some(secs) = rel_cand.strip_suffix('s') {
         if let Ok(n) = secs.trim().parse::<i64>() {
-            if n <= 0 {
-                return Err("Thời gian hẹn giờ phải lớn hơn thời điểm hiện tại".into());
-            }
-            return Ok(now_ts + n);
+            return relative_timestamp(now_ts, n, 1);
         }
     }
     if let Some(mins) = rel_cand
@@ -184,10 +186,7 @@ pub fn parse_custom_schedule_input(input: &str, now_ts: i64) -> Result<i64, Stri
         .or_else(|| rel_cand.strip_suffix('m'))
     {
         if let Ok(n) = mins.trim().parse::<i64>() {
-            if n <= 0 {
-                return Err("Thời gian hẹn giờ phải lớn hơn thời điểm hiện tại".into());
-            }
-            return Ok(now_ts + n * 60);
+            return relative_timestamp(now_ts, n, 60);
         }
     }
     if let Some(hours) = rel_cand
@@ -195,10 +194,7 @@ pub fn parse_custom_schedule_input(input: &str, now_ts: i64) -> Result<i64, Stri
         .or_else(|| rel_cand.strip_suffix('g'))
     {
         if let Ok(n) = hours.trim().parse::<i64>() {
-            if n <= 0 {
-                return Err("Thời gian hẹn giờ phải lớn hơn thời điểm hiện tại".into());
-            }
-            return Ok(now_ts + n * 3600);
+            return relative_timestamp(now_ts, n, 3600);
         }
     }
     for fmt in [
@@ -463,11 +459,22 @@ pub fn cancel_scheduled_message(db_path: &str, id: i64) -> Result<bool> {
     cancel_scheduled_message_on(&conn, id)
 }
 
-pub(crate) fn cancel_scheduled_message_on(conn: &Connection, id: i64) -> Result<bool> {
+/// Cancel a queued message on an existing connection without opening another database.
+pub fn cancel_scheduled_message_on(conn: &Connection, id: i64) -> Result<bool> {
     let changed = conn.execute(
-        "DELETE FROM scheduled_messages WHERE id = ?1 AND status != 'sent'",
+        "DELETE FROM scheduled_messages WHERE id = ?1 AND status IN ('pending', 'failed')",
         params![id],
     )?;
+    if changed == 0 {
+        let sending: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM scheduled_messages WHERE id = ?1 AND status = 'sending')",
+            params![id],
+            |row| row.get(0),
+        )?;
+        if sending {
+            anyhow::bail!("Tin nhắn đang được gửi, không thể hủy");
+        }
+    }
     Ok(changed > 0)
 }
 

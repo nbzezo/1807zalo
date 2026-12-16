@@ -9218,9 +9218,12 @@ impl ZaloGuiApp {
                             });
                         if let Some(cid) = cancel_sched_id {
                             let db = crate::store::db_path_for_account(&self.user_uin);
-                            let _ = crate::scheduler::cancel_scheduled_message(&db, cid);
+                            match crate::scheduler::cancel_scheduled_message(&db, cid) {
+                                Ok(true) => self.show_toast("Đã hủy tin nhắn hẹn giờ"),
+                                Ok(false) => self.show_toast("Không tìm thấy tin nhắn có thể hủy"),
+                                Err(error) => self.show_toast(error.to_string()),
+                            }
                             self.refresh_scheduled_items();
-                            self.show_toast("Đã hủy tin nhắn hẹn giờ");
                         }
                         if open_sched_mgr {
                             self.schedule_modal_open = true;

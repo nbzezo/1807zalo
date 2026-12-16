@@ -8178,9 +8178,13 @@ impl ZaloGuiApp {
             }
         }
         if let Some(id) = action_cancel {
-            let _ = crate::scheduler::cancel_scheduled_message(&sched_db, id);
+            let cancelled = crate::scheduler::cancel_scheduled_message(&sched_db, id);
+            match cancelled {
+                Ok(true) => self.show_toast("Đã hủy tin nhắn hẹn giờ"),
+                Ok(false) => self.show_toast("Không tìm thấy tin nhắn có thể hủy"),
+                Err(error) => self.show_toast(error.to_string()),
+            }
             self.refresh_scheduled_items();
-            self.show_toast("Đã hủy tin nhắn hẹn giờ");
         }
         if let Some(item) = action_edit {
             self.input_message = item.text;
@@ -8188,7 +8192,17 @@ impl ZaloGuiApp {
             self.schedule_custom_input = crate::scheduler::format_schedule_time(item.deliver_at);
         }
         if let Some(item) = action_send_now {
-            let _ = crate::scheduler::cancel_scheduled_message(&sched_db, item.id);
+            match crate::scheduler::cancel_scheduled_message(&sched_db, item.id) {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.show_toast("Không tìm thấy tin nhắn có thể gửi");
+                    return;
+                }
+                Err(error) => {
+                    self.show_toast(error.to_string());
+                    return;
+                }
+            }
             self.refresh_scheduled_items();
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::SendMessage {

@@ -87,7 +87,7 @@ Yêu cầu: **Rust stable**, **CMake 3.15+**, trình biên dịch C/C++ (để b
 # sudo apt install -y build-essential cmake pkg-config libasound2-dev libxcb-render0-dev \
 #   libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libgtk-3-dev zenity xclip wl-clipboard ffmpeg
 
-git clone https://github.com/ctdoteam1110/ctdozlite.git
+git clone https://github.com/nbzezo/1807zalo.git
 cd 1807zalo
 CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --locked --bin 1807zalo
 ```

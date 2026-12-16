@@ -505,20 +505,41 @@ fn save_current_account_snapshot_unlocked(data_dir: &Path, uin: &str) -> Result<
         }
     }
 
+    migrate_legacy_history_in(data_dir, uin)?;
+    Ok(())
+}
+
+/// Preserve legacy history while creating the first isolated account database.
+pub fn migrate_legacy_history_in(data_dir: &Path, uin: &str) -> Result<()> {
+    if !is_safe_uin(uin) {
+        anyhow::bail!("Định danh tài khoản không hợp lệ");
+    }
+    let dir = accounts_dir_in(data_dir);
+    std::fs::create_dir_all(&dir)?;
     // One-time migration when upgrading from legacy single-account (`zalo_history.db` in root)
     // before any `accounts/*_history.db` exists at all.
     let acc_db = dir.join(format!("{uin}_history.db"));
     if !acc_db.exists() && !any_account_history_db_exists(&dir) {
-        let legacy_db = data_dir.join("zalo_history.db");
-        if legacy_db.exists() {
-            let _ = std::fs::copy(&legacy_db, &acc_db);
-        }
         let acc_threads = threads_snapshot_path_in(data_dir, uin);
         let legacy_threads = data_dir.join("threads_cache.json");
         if !acc_threads.exists() && legacy_threads.exists() {
-            let _ = std::fs::copy(&legacy_threads, &acc_threads);
+            let bytes = std::fs::read(&legacy_threads)?;
+            crate::data_dir::write_private_atomic(&acc_threads, &bytes)?;
         }
-        remove_legacy_shared_caches_in(data_dir);
+        let legacy_db = data_dir.join("zalo_history.db");
+        if legacy_db.exists() {
+            let source = rusqlite::Connection::open_with_flags(
+                &legacy_db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )?;
+            // SQLite backup preserves rowids used by FTS and includes committed WAL data.
+            let staging = dir.join(format!("{uin}_history.migrating"));
+            if staging.exists() {
+                std::fs::remove_file(&staging)?;
+            }
+            source.backup(rusqlite::DatabaseName::Main, &staging, None)?;
+            std::fs::rename(&staging, &acc_db)?;
+        }
+        // Keep legacy files as a recovery copy until explicit cleanup.
     }
     Ok(())
 }
@@ -589,7 +610,7 @@ pub fn switch_to_account(current_uin: &str, target_uin: &str) -> Result<()> {
         anyhow::bail!("Target UIN không hợp lệ");
     }
     if is_safe_uin(current_uin) {
-        let _ = save_current_account_snapshot(current_uin);
+        save_current_account_snapshot(current_uin)?;
     }
     remove_legacy_shared_caches();
 
