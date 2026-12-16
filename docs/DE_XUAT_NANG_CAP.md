@@ -59,7 +59,7 @@ Kiểm thử hồi quy: `tests/api_auth_and_scheduled_tools_regressions.rs` (4 t
 2. **v0.2.0:** ký Ed25519 cho updater, giới hạn kết nối REST, tách `chat.rs` / `gui/modals.rs` (ratchet `R13`).
 3. **v0.2.x:** chỉnh sửa tin nhắn, voice không cần ffmpeg, webhook. *(MCP unread/file và FTS5 đã xong ở `edc6a75`.)*
 
-## 5. Việc còn tồn đọng sau phiên rà soát (cập nhật 2026-12-15, main `edc6a75`)
+## 5. Việc còn tồn đọng sau phiên rà soát (cập nhật 2026-12-16; tính năng ở `edc6a75`)
 
 ### 5.1 Cần kiểm thử thủ công trên Windows (chưa làm)
 
@@ -103,5 +103,6 @@ Kiểm thử hồi quy: `tests/api_auth_and_scheduled_tools_regressions.rs` (4 t
 ### 5.5 Phối hợp 3 phiên
 
 - [x] Bước 1: nhánh `claude/vibrant-wright-6ed2ko` đã vào `main` (`edc6a75`).
-- [ ] Bước 2: phiên macOS (`claude/blissful-lamport-indbq3`) merge `main`, gộp `CHANGELOG.md` `[Unreleased]`, chạy build/test, rồi merge.
-- [ ] Bước 3: nhánh đổi slug (`claude/kind-ride-fnwgly` @ `6b3c573`) merge cuối.
+- [x] Bước 2: phiên macOS (`claude/blissful-lamport-indbq3`) đã merge vào `main` (`cb95496`).
+- [x] Bước 3: nhánh đổi slug (`claude/kind-ride-fnwgly`) đã merge cuối (`e5c479a`, 598 test pass).
+- Sau đó `main` tiếp tục nhận các bản phát hành v0.2.0 → v0.4.0 (`082c849`). Ghi chú này được merge cùng lượt đó.
