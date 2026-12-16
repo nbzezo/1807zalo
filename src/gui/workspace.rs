@@ -1377,18 +1377,21 @@ impl ZaloGuiApp {
                                                     .x
                                                 });
                                                 let badge_info = if badge_unread > 0 {
-                                                    let badge_txt = if badge_unread > 99 {
-                                                        "99+".to_string()
-                                                    } else {
-                                                        badge_unread.to_string()
-                                                    };
-                                                    let bw = if badge_txt.len() >= 3 {
-                                                        24.0
-                                                    } else if badge_txt.len() == 2 {
-                                                        19.0
-                                                    } else {
-                                                        15.0
-                                                    };
+                                                    let badge_txt =
+                                                        super::responsive::badge_count_label(
+                                                            badge_unread,
+                                                            99,
+                                                        );
+                                                    let label_w = ui.fonts(|f| {
+                                                        f.layout_no_wrap(
+                                                            badge_txt.clone(),
+                                                            role_font(TextRole::Caption),
+                                                            Color32::WHITE,
+                                                        )
+                                                        .size()
+                                                        .x
+                                                    });
+                                                    let bw = super::responsive::badge_pill_width(label_w);
                                                     Some((badge_txt, bw))
                                                 } else {
                                                     None
@@ -1429,18 +1432,18 @@ impl ZaloGuiApp {
                                                                 + bw * 0.5,
                                                             tab_rect.top() + 8.0,
                                                         ),
-                                                        Vec2::new(bw, 14.0),
+                                                        Vec2::new(bw, super::responsive::BADGE_PILL_HEIGHT),
                                                     );
                                                     ui.painter().rect_filled(
                                                         badge_rect,
-                                                        Rounding::same(7.0),
+                                                        Rounding::same(super::responsive::BADGE_PILL_HEIGHT * 0.5),
                                                         pal.danger,
                                                     );
                                                     ui.painter().text(
                                                         badge_rect.center(),
                                                         egui::Align2::CENTER_CENTER,
                                                         badge_txt,
-                                                        FontId::proportional(9.5),
+                                                        role_font(TextRole::Caption),
                                                         Color32::WHITE,
                                                     );
                                                 } else {
@@ -2111,25 +2114,14 @@ impl ZaloGuiApp {
                                         avatar_center.x + av_radius * 0.72,
                                         avatar_center.y - av_radius * 0.72,
                                     );
-                                    let badge_txt = if narrow_unread > 9 {
-                                        "9+".to_string()
-                                    } else {
-                                        narrow_unread.to_string()
-                                    };
+                                    let badge_txt =
+                                        super::responsive::badge_count_label(narrow_unread, 9);
                                     let cutout_col = if is_selected {
                                         rp.bg_selected
                                     } else {
                                         rp.bg_sidebar
                                     };
-                                    ui.painter().circle_filled(bpos, 8.5, cutout_col);
-                                    ui.painter().circle_filled(bpos, 7.0, rp.danger);
-                                    ui.painter().text(
-                                        bpos,
-                                        egui::Align2::CENTER_CENTER,
-                                        badge_txt,
-                                        FontId::proportional(8.8),
-                                        Color32::WHITE,
-                                    );
+                                    paint_count_pill(ui.painter(), bpos, &badge_txt, rp.danger, Color32::WHITE, Some(cutout_col));
                                 }
                             }
                             // Cutout status dot (`2.5px` ring matching row background) only when user is actively online
@@ -2164,11 +2156,11 @@ impl ZaloGuiApp {
                                     5.5,
                                     Color32::from_rgb(236, 72, 153),
                                 );
-                                ui.painter().text(
+                                draw_lucide_icon(
+                                    ui.painter(),
                                     react_dot,
-                                    egui::Align2::CENTER_CENTER,
-                                    "\u{2764}",
-                                    FontId::proportional(7.5),
+                                    lucide::HEART,
+                                    7.0,
                                     Color32::WHITE,
                                 );
                             }
@@ -2352,16 +2344,25 @@ impl ZaloGuiApp {
                                 let react_n =
                                     self.reaction_unread_counts.get(&t.id).copied().unwrap_or(0);
                                 let has_draft = self.draft_threads.contains(&t.id);
-                                let badge_w = if unread_n > 0 {
-                                    if unread_n >= 10 { 26.0 } else { 20.0 }
-                                } else {
-                                    0.0
+                                let pill_label_w = |label: &str| {
+                                    ui.fonts(|f| {
+                                        f.layout_no_wrap(
+                                            label.to_string(),
+                                            role_font(TextRole::Caption),
+                                            Color32::WHITE,
+                                        )
+                                        .size()
+                                        .x
+                                    })
                                 };
-                                let react_w = if react_n > 0 {
-                                    if react_n >= 10 { 28.0 } else { 24.0 }
-                                } else {
-                                    0.0
-                                };
+                                let badge_txt = super::responsive::badge_count_label(unread_n, 99);
+                                let react_txt = super::responsive::badge_count_label(react_n, 99);
+                                let heart_w = 10.0;
+                                let badge_pill_w = super::responsive::badge_pill_width(pill_label_w(&badge_txt));
+                                let react_pill_w =
+                                    super::responsive::badge_pill_width(pill_label_w(&react_txt) + heart_w);
+                                let badge_w = if unread_n > 0 { badge_pill_w + 2.0 } else { 0.0 };
+                                let react_w = if react_n > 0 { react_pill_w + 6.0 } else { 0.0 };
                                 let draft_w = if has_draft { 48.0 } else { 0.0 };
                                 let call_icon_w = if preview_call_icon.is_some() { 16.0 } else { 0.0 };
                                 let avail_snip_w = (row_rect.right()
@@ -2375,7 +2376,7 @@ impl ZaloGuiApp {
                                 let snip_font = FontId::proportional(12.5);
                                 let snippet = fit_text_to_width(ui, &raw_preview, &snip_font, avail_snip_w);
                                 let snip_col = if is_typing_in_t {
-                                    rp.primary
+                                    rp.primary_text
                                 } else if unread_n > 0 {
                                     rp.text_primary
                                 } else {
@@ -2406,7 +2407,7 @@ impl ZaloGuiApp {
                                     let right_pills_off = badge_w + react_w + if badge_w + react_w > 0.0 { 4.0 } else { 0.0 };
                                     let galley = ui.painter().layout_no_wrap(
                                         "nháp".to_string(),
-                                        FontId::proportional(10.5),
+                                        role_font(TextRole::Caption),
                                         rp.text_muted,
                                     );
                                     let right_x = row_rect.right() - 8.0 - right_pills_off;
@@ -2419,71 +2420,58 @@ impl ZaloGuiApp {
                                     draw_icon_pencil(ui.painter(), pencil_center, 10.0, rp.text_muted);
                                     ui.painter().galley(text_pos, galley, rp.text_muted);
                                 }
+                                let pill_h = super::responsive::BADGE_PILL_HEIGHT;
                                 if unread_n > 0 {
-                                    let badge_txt = if unread_n > 99 {
-                                        "99+".to_string()
-                                    } else {
-                                        unread_n.to_string()
-                                    };
-                                    let bw = if unread_n >= 10 { 22.0 } else { 18.0 };
                                     let b_rect = Rect::from_min_size(
                                         Pos2::new(
-                                            row_rect.right() - bw - 8.0,
-                                            row_text_top + 31.5,
+                                            row_rect.right() - badge_pill_w - 8.0,
+                                            row_text_top + 31.0,
                                         ),
-                                        Vec2::new(bw, 17.0),
+                                        Vec2::new(badge_pill_w, pill_h),
                                     );
                                     ui.painter().rect_filled(
                                         b_rect,
-                                        Rounding::same(8.5),
+                                        Rounding::same(pill_h * 0.5),
                                         rp.primary,
                                     );
                                     ui.painter().text(
                                         b_rect.center(),
                                         egui::Align2::CENTER_CENTER,
-                                        badge_txt,
-                                        FontId::proportional(10.2),
+                                        &badge_txt,
+                                        role_font(TextRole::Caption),
                                         rp.primary_fg,
                                     );
                                 }
                                 // Separate reaction indicator (Zalo PC style).
                                 // Message badge stays bottom-right; reaction pill sits just
                                 // left of it (or alone) so counts never mix.
-                                let react_n =
-                                    self.reaction_unread_counts.get(&t.id).copied().unwrap_or(0);
                                 if react_n > 0 {
-                                    let react_txt = if react_n > 99 {
-                                        "99+".to_string()
-                                    } else {
-                                        react_n.to_string()
-                                    };
-                                    let rw = if react_n >= 10 { 22.0 } else { 18.0 };
-                                    let msg_bw = if unread_n >= 10 { 22.0 } else { 18.0 };
-                                    let x_off = if unread_n > 0 { msg_bw + 6.0 } else { 0.0 };
+                                    let x_off = if unread_n > 0 { badge_pill_w + 6.0 } else { 0.0 };
                                     let r_rect = Rect::from_min_size(
                                         Pos2::new(
-                                            row_rect.right() - rw - 8.0 - x_off,
-                                            row_text_top + 31.5,
+                                            row_rect.right() - react_pill_w - 8.0 - x_off,
+                                            row_text_top + 31.0,
                                         ),
-                                        Vec2::new(rw, 17.0),
+                                        Vec2::new(react_pill_w, pill_h),
                                     );
                                     ui.painter().rect_filled(
                                         r_rect,
-                                        Rounding::same(8.5),
+                                        Rounding::same(pill_h * 0.5),
                                         Color32::from_rgb(236, 72, 153),
                                     );
-                                    ui.painter().text(
-                                        r_rect.center() + Vec2::new(-5.0, 0.0),
-                                        egui::Align2::CENTER_CENTER,
-                                        "\u{2764}",
-                                        FontId::proportional(9.0),
+                                    let inner_left = r_rect.left() + super::responsive::BADGE_PILL_PAD_X;
+                                    draw_lucide_icon(
+                                        ui.painter(),
+                                        Pos2::new(inner_left + heart_w * 0.4, r_rect.center().y),
+                                        lucide::HEART,
+                                        9.0,
                                         Color32::WHITE,
                                     );
                                     ui.painter().text(
-                                        r_rect.center() + Vec2::new(4.5, 0.0),
-                                        egui::Align2::CENTER_CENTER,
-                                        react_txt,
-                                        FontId::proportional(10.2),
+                                        Pos2::new(inner_left + heart_w, r_rect.center().y),
+                                        egui::Align2::LEFT_CENTER,
+                                        &react_txt,
+                                        role_font(TextRole::Caption),
                                         Color32::WHITE,
                                     );
                                 }
@@ -4407,7 +4395,7 @@ impl ZaloGuiApp {
                                                                         RichText::new(
                                                                             "Trưởng nhóm",
                                                                         )
-                                                                        .size(9.5)
+                                                                        .role(TextRole::Caption)
                                                                         .color(Color32::from_rgb(
                                                                             245, 158, 11,
                                                                         )),
@@ -4415,7 +4403,7 @@ impl ZaloGuiApp {
                                                                 } else if m.role == "admin" {
                                                                     ui.label(
                                                                         RichText::new("Phó nhóm")
-                                                                            .size(9.5)
+                                                                            .role(TextRole::Caption)
                                                                             .color(
                                                                                 pal.primary_hover,
                                                                             ),
@@ -11552,20 +11540,8 @@ impl ZaloGuiApp {
                     avatar_center.x + av_radius * 0.72,
                     avatar_center.y - av_radius * 0.72,
                 );
-                let badge_txt = if badge_val > 9 {
-                    "9+".to_string()
-                } else {
-                    badge_val.to_string()
-                };
-                ui.painter().circle_filled(bpos, 8.5, pal.bg_sidebar);
-                ui.painter().circle_filled(bpos, 7.0, pal.danger);
-                ui.painter().text(
-                    bpos,
-                    egui::Align2::CENTER_CENTER,
-                    badge_txt,
-                    FontId::proportional(8.8),
-                    Color32::WHITE,
-                );
+                let badge_txt = super::responsive::badge_count_label(badge_val, 9);
+                paint_count_pill(ui.painter(), bpos, &badge_txt, pal.danger, Color32::WHITE, Some(pal.bg_sidebar));
             }
         } else {
             let text_left = row_rect.left() + 60.0;
