@@ -25,6 +25,7 @@ pub mod appearance;
 pub mod focus;
 pub mod navigation;
 pub mod responsive;
+pub mod toast;
 pub mod tokens;
 pub mod type_scale;
 mod app_lock_ui;
@@ -62,6 +63,7 @@ use poll_card::*;
 use stickers::*;
 use theme::*;
 use type_scale::TextRole;
+use toast::{prepare_toast_payload, ToastKind};
 pub use crate::media::run_bounded_pipe_command;
 pub use modals::{
     call_bottom_panel_height, clamp_progress_fraction, compute_call_incoming_columns,
@@ -2569,25 +2571,15 @@ pub(super) fn toast_overlay_allows_standard_toast(app_locked: bool) -> bool {
     !app_locked
 }
 
-/// Mask toast text and scrub file-reveal metadata while lock-screen notification hiding is active.
-fn prepare_toast_payload(
-    app_locked: bool,
-    hide_notifications_when_locked: bool,
-    raw: String,
-    reveal_path: Option<String>,
-) -> (String, Option<String>) {
-    let masked = crate::app_lock::mask_toast_text(
-        app_locked,
-        hide_notifications_when_locked,
-        "Thông báo mới",
-        raw,
-    );
-    let safe_reveal = if app_locked && hide_notifications_when_locked {
-        None
-    } else {
-        reveal_path
-    };
-    (masked, safe_reveal)
+
+/// Action an error toast can retry (PR-8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RetryAction {
+    /// Write the settings file again (the async settings writer only exists on Windows).
+    #[cfg(windows)]
+    SaveSettings,
+    /// Ask the worker to save a photo/video/file again.
+    SaveMedia { url: String, file_name: String },
 }
 
 /// Return true only when an active call overlay represents a live call (not a closed error dialog).
@@ -2807,6 +2799,10 @@ pub struct ZaloGuiApp {
     /// "Đăng xuất" is pending confirmation (#130).
     pub(crate) logout_confirm_open: bool,
     toast_notice: Option<(String, std::time::Instant)>,
+    /// Kind of the current toast; `Error` toasts never auto-dismiss (PR-8).
+    toast_kind: ToastKind,
+    /// Action behind the error toast's "Thử lại" button.
+    toast_retry: Option<RetryAction>,
     /// Saved file shown by the current toast's "Mở thư mục" button, if any.
     toast_reveal_path: Option<String>,
     /// Rich corner notification popup for incoming messages
@@ -3338,6 +3334,8 @@ impl ZaloGuiApp {
             wipe_confirm_open: false,
             logout_confirm_open: false,
             toast_notice: None,
+            toast_kind: ToastKind::Info,
+            toast_retry: None,
             toast_reveal_path: None,
             incoming_popup: None,
             phone_modal_open: false,
@@ -4297,6 +4295,10 @@ impl ZaloGuiApp {
             self.show_toast("Đang tải, vui lòng chờ…");
             return;
         }
+        let retry = (!url.is_empty() && cached_path.is_none()).then(|| RetryAction::SaveMedia {
+            url: url.clone(),
+            file_name: file_name.clone(),
+        });
         if WORKER_TX.get().is_some_and(|tx| {
             tx.send(WorkerCmd::SaveMedia {
                 url: track_key.clone(),
@@ -4312,7 +4314,7 @@ impl ZaloGuiApp {
             }
             self.show_toast("Đang lưu tập tin về máy…");
         } else {
-            self.show_toast("Không thể khởi động tác vụ lưu tập tin");
+            self.show_error_toast("Không thể khởi động tác vụ lưu tập tin", retry);
         }
     }
 
@@ -5721,7 +5723,7 @@ impl ZaloGuiApp {
                     }
                 }
                 #[cfg(windows)]
-                GuiEvent::SettingsSaveFailed => self.show_toast("Không thể lưu cài đặt."),
+                GuiEvent::SettingsSaveFailed => self.show_error_toast("Không thể lưu cài đặt.", Some(RetryAction::SaveSettings)),
                 #[cfg(windows)]
                 GuiEvent::SettingsFlushed => {
                     self.finish_windows_quit(ctx);
@@ -7036,7 +7038,7 @@ impl ZaloGuiApp {
                         self.status_msg = format!("Đã chuyển tiếp tới {target_name}");
                     }
                     Some(err) => {
-                        self.show_toast(format!("Chuyển tiếp tới {target_name} thất bại: {err}"));
+                        self.show_error_toast(format!("Chuyển tiếp tới {target_name} thất bại: {err}"), None);
                         self.status_msg = format!("Chuyển tiếp thất bại: {err}");
                     }
                 },
@@ -7554,7 +7556,7 @@ impl ZaloGuiApp {
                         }
                         self.show_toast("Đã rời nhóm thành công");
                     } else if let Some(err) = error {
-                        self.show_toast(format!("Rời nhóm thất bại: {err}"));
+                        self.show_error_toast(format!("Rời nhóm thất bại: {err}"), None);
                     }
                 }
                 GuiEvent::ScriptLogsUpdated { .. } => {
@@ -7969,7 +7971,7 @@ impl ZaloGuiApp {
                         self.settings.save();
                     }
                     if let Some(err) = error {
-                        self.show_toast(format!("Không thể đồng bộ mục Ưu tiên/Khác: {err}"));
+                        self.show_error_toast(format!("Không thể đồng bộ mục Ưu tiên/Khác: {err}"), None);
                     }
                 }
                 GuiEvent::ArchivedChatListSynced {
@@ -8025,7 +8027,7 @@ impl ZaloGuiApp {
                         self.thread_list_cache = None;
                     }
                     if let Some(err) = error {
-                        self.show_toast(format!("Không thể chuyển mục hội thoại: {err}"));
+                        self.show_error_toast(format!("Không thể chuyển mục hội thoại: {err}"), None);
                     }
                 }
                 GuiEvent::PhoneSyncProgress {
@@ -8255,7 +8257,7 @@ impl ZaloGuiApp {
                     Err(e) => {
                         let msg = format!("⚠️ Lỗi lưu tập tin: {e}");
                         self.status_msg = msg.clone();
-                        self.show_toast(msg);
+                        self.show_error_toast(msg, None);
                     }
                 },
                 GuiEvent::MediaSaved { url, result } => {
@@ -8265,7 +8267,7 @@ impl ZaloGuiApp {
                             format!("Đã lưu \"{fname}\" tại {path}"),
                             path,
                         ),
-                        Err(e) => self.show_toast(format!("Lỗi tải về: {e}")),
+                        Err(e) => self.show_error_toast(format!("Lỗi tải về: {e}"), None),
                     }
                 }
                 GuiEvent::PrintImageReady {
@@ -8328,7 +8330,7 @@ impl ZaloGuiApp {
                                     modal.printing = false;
                                     modal.error = Some(err.clone());
                                 }
-                                self.show_toast(format!("Lỗi in ảnh: {err}"));
+                                self.show_error_toast(format!("Lỗi in ảnh: {err}"), None);
                             }
                         }
                     }
@@ -8346,7 +8348,7 @@ impl ZaloGuiApp {
                                 }
                                 Err(err) => {
                                     modal.error = Some(err.clone());
-                                    self.show_toast(format!("Lỗi lưu trang in: {err}"));
+                                    self.show_error_toast(format!("Lỗi lưu trang in: {err}"), None);
                                 }
                             }
                         }
@@ -11017,7 +11019,7 @@ impl ZaloGuiApp {
     pub(crate) fn begin_add_account(&mut self) {
         self.flush_group_note_pending();
         if let Err(e) = crate::account_manager::save_current_account_snapshot(&self.user_uin) {
-            self.show_toast(format!("⚠️ Không lưu được phiên hiện tại: {e}"));
+            self.show_error_toast(format!("⚠️ Không lưu được phiên hiện tại: {e}"), None);
             self.pending_add_account_uin = None;
             return;
         }
@@ -11088,7 +11090,7 @@ impl ZaloGuiApp {
     fn show_toast(&mut self, msg: impl Into<String>) {
         let raw = msg.into();
         let mask = self.should_mask_notifications();
-        let (text, _) = prepare_toast_payload(
+        let (text, _) = prepare_toast_payload::<String>(
             self.app_locked,
             self.app_lock_config.hide_notifications_when_locked,
             raw.clone(),
@@ -11099,6 +11101,39 @@ impl ZaloGuiApp {
         }
         self.toast_notice = Some((text, std::time::Instant::now()));
         self.toast_reveal_path = None;
+        self.toast_kind = ToastKind::Info;
+        self.toast_retry = None;
+    }
+
+    /// Drop the current toast and everything attached to it.
+    fn clear_toast(&mut self) {
+        self.toast_notice = None;
+        self.toast_reveal_path = None;
+        self.toast_kind = ToastKind::Info;
+        self.toast_retry = None;
+    }
+
+    /// Error toast: stays until dismissed, painted in `danger`, with a "Thử lại" button when
+    /// `retry` is given. Lock-screen masking applies exactly as for other toasts.
+    fn show_error_toast(&mut self, msg: impl Into<String>, retry: Option<RetryAction>) {
+        let (_, retry) = prepare_toast_payload(
+            self.app_locked,
+            self.app_lock_config.hide_notifications_when_locked,
+            String::new(),
+            retry,
+        );
+        self.show_toast(msg);
+        self.toast_kind = ToastKind::Error;
+        self.toast_retry = retry;
+    }
+
+    /// Run the action behind an error toast's "Thử lại" button.
+    fn run_retry_action(&mut self, action: RetryAction) {
+        match action {
+            #[cfg(windows)]
+            RetryAction::SaveSettings => self.settings.save(),
+            RetryAction::SaveMedia { url, file_name } => self.save_media(url, file_name),
+        }
     }
 
     /// Toast with an "Mở thư mục" button that reveals `path` in the OS file manager.
@@ -11481,7 +11516,7 @@ impl ZaloGuiApp {
                     && !self.windows_tray.as_ref().is_some_and(windows_tray::Tray::register) =>
             {
                 self.restore_windows_tray(ctx);
-                self.show_toast("Không thể khôi phục biểu tượng khay hệ thống.");
+                self.show_error_toast("Không thể khôi phục biểu tượng khay hệ thống.", None);
             }
             _ => {}
         }
@@ -11531,7 +11566,7 @@ impl ZaloGuiApp {
                         Err(err) => {
                             crate::logger::log_error("gui::windows_tray", &err.to_string());
                             eprintln!("Could not create Windows tray icon: {err}");
-                            self.show_toast("Không thể tạo biểu tượng khay hệ thống.");
+                            self.show_error_toast("Không thể tạo biểu tượng khay hệ thống.", None);
                         }
                     }
                 }

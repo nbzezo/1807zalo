@@ -4679,11 +4679,11 @@ impl ZaloGuiApp {
                                                         ok = true;
                                                     }
                                                     Err(e) => {
-                                                        self.show_toast(format!("Lỗi lưu quyền riêng tư: {e}"));
+                                                        self.show_error_toast(format!("Lỗi lưu quyền riêng tư: {e}"), None);
                                                     }
                                                 }
                                             } else {
-                                                self.show_toast("Lỗi mở DB — quyền giữ nguyên");
+                                                self.show_error_toast("Lỗi mở DB — quyền giữ nguyên", None);
                                             }
                                             if !ok {
                                                 // Ép frame sau đọc lại từ DB (stored), không giữ giá trị lật lỗi.

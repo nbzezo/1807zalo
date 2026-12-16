@@ -2157,18 +2157,12 @@ impl ZaloGuiApp {
         } else {
             None
         };
-        // Longer messages and action toasts stay slightly longer; users can also dismiss via ✕.
-        let lifetime = if reveal_path.is_some() {
-            6000
-        } else if text.chars().count() > 70 {
-            4800
-        } else {
-            3200
-        };
+        let kind = self.toast_kind;
+        let retry = if allow_interact { self.toast_retry.clone() } else { None };
+        let lifetime = super::toast::toast_lifetime_ms(kind, text.chars().count(), reveal_path.is_some());
         let elapsed_ms = ts.elapsed().as_millis() as u64;
-        if elapsed_ms > lifetime {
-            self.toast_notice = None;
-            self.toast_reveal_path = None;
+        if lifetime.is_some_and(|l| elapsed_ms > l) {
+            self.clear_toast();
             return;
         }
         let slide = if self.settings.animations_enabled {
@@ -2197,7 +2191,8 @@ impl ZaloGuiApp {
             18.0
         };
         let lower = text.to_lowercase();
-        let (accent_col, badge_icon) = if text.contains('⚠')
+        let (accent_col, badge_icon) = if kind == super::toast::ToastKind::Error
+            || text.contains('⚠')
             || lower.contains("thất bại")
             || lower.contains("không thể")
             || lower.contains("lỗi")
@@ -2235,8 +2230,9 @@ impl ZaloGuiApp {
         } else {
             (display_text, None)
         };
-        let remaining_frac = (1.0 - (elapsed_ms as f32 / lifetime.max(1) as f32)).clamp(0.0, 1.0);
+        let remaining_frac = lifetime.map(|l| (1.0 - (elapsed_ms as f32 / l.max(1) as f32)).clamp(0.0, 1.0));
         let mut reveal_clicked = false;
+        let mut retry_clicked = false;
         let mut dismiss_clicked = false;
         let area = egui::Area::new(Id::new("floating_toast_notice"))
             .order(egui::Order::Tooltip)
@@ -2336,6 +2332,25 @@ impl ZaloGuiApp {
                                             .on_hover_text("Mở thư mục chứa tập tin vừa lưu")
                                             .clicked();
                                     }
+                                    if retry.is_some() {
+                                        ui.add_space(5.0);
+                                        let btn = egui::Button::new(
+                                            RichText::new(format!(
+                                                "{} {}",
+                                                lucide::REFRESH,
+                                                super::toast::TOAST_RETRY_LABEL
+                                            ))
+                                            .role(TextRole::Label)
+                                            .color(pal.primary_fg),
+                                        )
+                                        .fill(pal.danger)
+                                        .rounding(Rounding::same(6.0))
+                                        .min_size(Vec2::new(88.0, 26.0));
+                                        retry_clicked = ui
+                                            .add(btn)
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .clicked();
+                                    }
                                 },
                             );
 
@@ -2362,7 +2377,7 @@ impl ZaloGuiApp {
                             );
                             if x_resp
                                 .on_hover_cursor(CursorIcon::PointingHand)
-                                .on_hover_text("Đóng thông báo")
+                                .on_hover_text(super::toast::TOAST_DISMISS_TOOLTIP)
                                 .clicked()
                             {
                                 dismiss_clicked = true;
@@ -2382,7 +2397,7 @@ impl ZaloGuiApp {
                     Rounding::same(1.0),
                     pal.border.linear_multiply(0.5),
                 );
-                let fill_w = (bar_w * remaining_frac).max(0.0);
+                let fill_w = remaining_frac.map_or(bar_w, |f| (bar_w * f).max(0.0));
                 if fill_w > 0.5 {
                     ui.painter().rect_filled(
                         Rect::from_min_size(bar_track.min, Vec2::new(fill_w, 2.0)),
@@ -2392,21 +2407,27 @@ impl ZaloGuiApp {
                 }
             });
         if dismiss_clicked {
-            self.toast_notice = None;
-            self.toast_reveal_path = None;
+            self.clear_toast();
+            return;
+        }
+        if retry_clicked {
+            self.clear_toast();
+            if let Some(action) = retry {
+                self.run_retry_action(action);
+            }
             return;
         }
         if let Some(path) = reveal_path {
             if reveal_clicked {
                 super::reveal_in_file_manager(&path);
-                self.toast_notice = None;
-                self.toast_reveal_path = None;
+                self.clear_toast();
                 return;
             }
         }
-        if ctx
-            .input(|i| i.pointer.hover_pos())
-            .is_some_and(|p| area.response.rect.contains(p))
+        if lifetime.is_some()
+            && ctx
+                .input(|i| i.pointer.hover_pos())
+                .is_some_and(|p| area.response.rect.contains(p))
         {
             // Pause auto-dismiss while the user hovers to read the toast.
             if let Some((_, ts)) = self.toast_notice.as_mut() {
@@ -2824,7 +2845,7 @@ impl ZaloGuiApp {
                             "✅ Đã nhập {m_cnt} tin nhắn từ {t_cnt} hội thoại vào {db_path}"
                         ));
                     }
-                    Err(e) => self.show_toast(format!("⚠️ Lỗi nhập lịch sử: {e}")),
+                    Err(e) => self.show_error_toast(format!("⚠️ Lỗi nhập lịch sử: {e}"), None),
                 }
             }
         }
@@ -6844,7 +6865,7 @@ impl ZaloGuiApp {
                         self.show_toast(format!("🚀 Đã mở cửa sổ Zalo mới (Profile: {profile})"));
                     }
                     Err(e) => {
-                        self.show_toast(format!("⚠️ Không mở được cửa sổ mới: {e}"));
+                        self.show_error_toast(format!("⚠️ Không mở được cửa sổ mới: {e}"), None);
                     }
                 }
             }
@@ -6936,7 +6957,7 @@ impl ZaloGuiApp {
         if export_theme_tpl {
             match ThemePalette::export_template("theme.json") {
                 Ok(_) => self.show_toast("Đã xuất mẫu theme.json tại thư mục ứng dụng"),
-                Err(e) => self.show_toast(format!("Lỗi xuất theme.json: {e}")),
+                Err(e) => self.show_error_toast(format!("Lỗi xuất theme.json: {e}"), None),
             }
         }
         if reload_theme_json {
@@ -6946,7 +6967,7 @@ impl ZaloGuiApp {
         if export_sticker_tpl {
             match export_custom_stickers_template("custom_stickers.json") {
                 Ok(_) => self.show_toast("Đã xuất mẫu custom_stickers.json tại thư mục ứng dụng"),
-                Err(e) => self.show_toast(format!("Lỗi xuất custom_stickers.json: {e}")),
+                Err(e) => self.show_error_toast(format!("Lỗi xuất custom_stickers.json: {e}"), None),
             }
         }
         if reload_sticker_json {
@@ -8146,7 +8167,7 @@ impl ZaloGuiApp {
                             );
                         }
                         Err(e) => {
-                            self.show_toast(format!("⚠️ Lỗi cập nhật lịch hẹn: {e}"));
+                            self.show_error_toast(format!("⚠️ Lỗi cập nhật lịch hẹn: {e}"), None);
                         }
                     }
                 } else {
@@ -8168,7 +8189,7 @@ impl ZaloGuiApp {
                             ));
                         }
                         Err(e) => {
-                            self.show_toast(format!("⚠️ Lỗi đặt lịch hẹn giờ: {e}"));
+                            self.show_error_toast(format!("⚠️ Lỗi đặt lịch hẹn giờ: {e}"), None);
                         }
                     }
                 }
