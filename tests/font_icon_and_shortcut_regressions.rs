@@ -109,3 +109,21 @@ fn nothing_to_migrate_on_a_clean_profile() {
     assert!(plan_legacy_shortcut_moves(&roots).is_empty());
     assert!(plan_legacy_shortcut_moves(&ShortcutRoots::default()).is_empty());
 }
+
+#[test]
+fn code_block_copy_button_is_labelled_in_vietnamese() {
+    use zalo_rust::gui::{
+        code_copy_label, CODE_COPIED_FEEDBACK_SECS, CODE_COPIED_LABEL, CODE_COPY_LABEL,
+        CODE_COPY_TOOLTIP,
+    };
+    assert_eq!(CODE_COPY_LABEL, "Sao chép");
+    assert_eq!(CODE_COPIED_LABEL, "Đã chép");
+    assert_eq!(CODE_COPY_TOOLTIP, "Sao chép đoạn code");
+    assert!(!CODE_COPY_LABEL.contains("Copy"));
+    assert_eq!(code_copy_label(None), CODE_COPY_LABEL);
+    assert_eq!(code_copy_label(Some(0.0)), CODE_COPIED_LABEL);
+    assert_eq!(code_copy_label(Some(1.4)), CODE_COPIED_LABEL);
+    assert_eq!(code_copy_label(Some(CODE_COPIED_FEEDBACK_SECS)), CODE_COPY_LABEL);
+    assert_eq!(code_copy_label(Some(-1.0)), CODE_COPY_LABEL);
+    assert!((CODE_COPIED_FEEDBACK_SECS - 1.5).abs() < f64::EPSILON);
+}

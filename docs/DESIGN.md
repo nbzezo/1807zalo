@@ -266,7 +266,7 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **6px** (nút nhỏ, n
 - **Do** gom nhiều chip/pill cùng loại thành một phần tử gọn nếu có nguy cơ rộng hơn bong bóng chứa chúng.
 - **Do** xem giao diện ở 480px và ở 1020px trước khi báo xong.
 - **Do** để phần tử nổi tự giữ hover của nó và kiểm tra bằng cách đưa chuột vào chính phần tử đó.
-- **Do** dùng icon và emoji đóng gói (`src/assets/`), tiếng Việt cho mọi chuỗi hiển thị.
+- **Do** dùng icon và emoji đóng gói (`src/assets/`), tiếng Việt cho mọi chuỗi hiển thị (vd. nút sao chép khối code là icon Lucide `copy` + "Sao chép", đổi thành "Đã chép" trong 1,5 giây).
 - **Do** để mọi việc nặng (mạng, đĩa, mã hóa) đi qua `WorkerCmd`; giao diện chỉ vẽ và gửi lệnh.
 - **Do** hiển thị số liệu thật. Số không có nguồn thì ghi rõ "chưa rõ".
 

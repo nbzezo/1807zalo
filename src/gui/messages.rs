@@ -2004,6 +2004,23 @@ pub(super) fn render_chat_markdown_block_opts(
     clicked_mention
 }
 
+/// Label of the copy button on a Markdown code block.
+pub const CODE_COPY_LABEL: &str = "Sao chép";
+/// Label shown briefly after the code block was copied.
+pub const CODE_COPIED_LABEL: &str = "Đã chép";
+/// Tooltip of the code block copy button.
+pub const CODE_COPY_TOOLTIP: &str = "Sao chép đoạn code";
+/// How long the copy button keeps showing [`CODE_COPIED_LABEL`], in seconds.
+pub const CODE_COPIED_FEEDBACK_SECS: f64 = 1.5;
+
+/// Copy-button label given the seconds elapsed since the last copy (`None` if never copied).
+pub fn code_copy_label(secs_since_copy: Option<f64>) -> &'static str {
+    match secs_since_copy {
+        Some(dt) if (0.0..CODE_COPIED_FEEDBACK_SECS).contains(&dt) => CODE_COPIED_LABEL,
+        _ => CODE_COPY_LABEL,
+    }
+}
+
 fn render_code_block(ui: &mut egui::Ui, lang: &str, body: &str, pal: &ThemePalette) {
     let title = if lang.is_empty() { "code".to_string() } else { lang.to_string() };
     egui::Frame::none()
@@ -2015,8 +2032,24 @@ fn render_code_block(ui: &mut egui::Ui, lang: &str, body: &str, pal: &ThemePalet
             ui.horizontal(|ui| {
                 ui.label(RichText::new(title).size(11.5).color(pal.text_muted).monospace());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.small_button("📋 Copy").on_hover_text("Sao chép code").clicked() {
+                    let copied_key = ui.id().with(("code_copy_at", body.len(), lang));
+                    let now = ui.input(|i| i.time);
+                    let copied_at = ui.data(|d| d.get_temp::<f64>(copied_key));
+                    let label = code_copy_label(copied_at.map(|t| now - t));
+                    let icon = if label == CODE_COPIED_LABEL { lucide::CHECK } else { lucide::COPY };
+                    if ui
+                        .small_button(RichText::new(format!("{icon} {label}")).color(pal.text_secondary))
+                        .on_hover_text(CODE_COPY_TOOLTIP)
+                        .clicked()
+                    {
                         ui.ctx().copy_text(body.to_string());
+                        ui.data_mut(|d| d.insert_temp(copied_key, now));
+                    }
+                    if let Some(t) = copied_at {
+                        let remaining = CODE_COPIED_FEEDBACK_SECS - (now - t);
+                        if remaining > 0.0 {
+                            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(remaining));
+                        }
                     }
                 });
             });
@@ -7256,7 +7289,7 @@ pub(super) fn bubble_context_menu(
                     }
 
                     if !vanished
-                        && menu_item(ui, lucide::COPY, "Copy tin nhắn", pal.text_primary)
+                        && menu_item(ui, lucide::COPY, "Sao chép tin nhắn", pal.text_primary)
                             .clicked()
                     {
                         ui.ctx().copy_text(msg.text.clone());

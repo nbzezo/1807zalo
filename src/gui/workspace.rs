@@ -10904,7 +10904,7 @@ impl ZaloGuiApp {
         if !self.script_output.trim().is_empty() {
             ui.add_space(6.0);
             ui.label(
-                RichText::new("Output").size(11.0).color(pal.text_primary).strong(),
+                RichText::new("Kết quả").size(11.0).color(pal.text_primary).strong(),
             );
             ui.label(
                 RichText::new(self.script_output.clone())
@@ -10993,7 +10993,7 @@ impl ZaloGuiApp {
             );
         });
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Trigger").size(11.0).color(pal.text_secondary));
+            ui.label(RichText::new("Kích hoạt khi").size(11.0).color(pal.text_secondary));
             egui::ComboBox::from_id_salt("script_trigger_combo")
                 .selected_text(self.script_trigger_draft.clone())
                 .show_ui(ui, |ui| {
@@ -11237,7 +11237,7 @@ impl ZaloGuiApp {
         if !self.script_output.trim().is_empty() {
             ui.add_space(6.0);
             ui.label(
-                RichText::new("Output").size(11.0).color(pal.text_primary).strong(),
+                RichText::new("Kết quả").size(11.0).color(pal.text_primary).strong(),
             );
             ui.label(
                 RichText::new(self.script_output.clone())
