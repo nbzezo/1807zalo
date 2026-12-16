@@ -5,6 +5,39 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
+### Giao diện
+
+- **Cửa sổ hẹp vẫn dùng được**: Vùng chat luôn giữ tối thiểu 440px; Info Drawer tự chuyển sang dạng nổi khi không đủ chỗ. Khung soạn tin không còn bị cắt đáy: thanh công cụ một hàng, phần dư vào menu "…". Header chat gom nút vào menu khi hẹp nhưng vẫn giữ tên hội thoại.
+- **Thang cỡ chữ thống nhất**: Năm bậc Caption 11 / Label 12 / Body 13,5 / Title 15 / Heading 18, không chữ nào nhỏ hơn 11px. Tuỳ chọn "Cỡ chữ" (90–125%) vẫn phóng to đều toàn bộ.
+- **Tương phản tốt hơn**: Chữ màu nhấn dùng token riêng (`primary_text`), đạt WCAG AA trên mọi nền ở cả hai chế độ; chữ phụ trên hàng đang chọn/rê chuột đậm hơn; bong bóng nhận ở chế độ sáng có viền rõ.
+- **Badge chưa đọc dạng pill** cao 18px, chứa vừa "99+"; tim cảm xúc vẽ bằng icon.
+- **Chữ tiếng Việt hiển thị đúng dấu**: Văn bản gõ dạng tổ hợp (Unicode tổ hợp/NFD) được chuẩn hoá NFC khi hiển thị, dấu không còn tách khỏi chữ. Chữ ở chế độ sáng sắc nét hơn.
+- **Màu đều theo theme**: Mọi màu trong giao diện lấy từ bảng màu hoặc hằng có tên, nên `theme.json` ghi đè được thêm: nền popover, lớp làm tối sau hộp thoại, băng cảnh báo, nút thành công.
+- **Nhãn tiếng Việt**: Nút sao chép khối code thành "Sao chép" (đổi "Đã chép" 1,5 giây); "Copy tin nhắn", "Output", "Trigger" đã được Việt hoá.
+
+### Bàn phím & trợ năng
+
+- **Phím tắt mới**: `Ctrl+K` mở "Chuyển nhanh" (gõ tên không dấu cũng được), `Alt+↑/↓` sang hội thoại trước/sau, `Alt+Shift+↑/↓` sang hội thoại chưa đọc, `Ctrl+/` mở bảng phím tắt, `Esc` đóng lần lượt popover → Info Drawer → ô tìm kiếm. macOS dùng `Cmd`. Không đổi hội thoại khi bộ gõ đang soạn chữ.
+- **Vòng focus khi dùng Tab**: Mọi nút và hàng có vòng focus 2px, chỉ hiện khi điều khiển bằng bàn phím.
+- **Trình đọc màn hình (AccessKit)**: NVDA/Narrator, VoiceOver, Orca đọc được tên nút chỉ có icon, hàng hội thoại ("Nhóm …, 2 tin chưa đọc, 14:15, …") và bong bóng; tin mới và toast lỗi được đọc tự động. Khi app khoá và ẩn nội dung thông báo, chỉ đọc "Tin nhắn mới".
+- **Vùng bấm tối thiểu 24px** cho nút nhỏ (✕, công tắc, nút trên pill) mà không đổi kích thước hiển thị.
+- **Giảm chuyển động theo hệ điều hành**: Lần chạy đầu, tuỳ chọn chuyển động theo thiết lập "giảm chuyển động" của Windows/GNOME/macOS.
+
+### Thông báo
+
+- **Toast lỗi không tự tắt**: Báo lỗi (lưu tập tin, in ảnh, chuyển tiếp…) ở lại tới khi bấm ✕, có nút "Thử lại" khi làm lại được (lưu lại tập tin, lưu lại cài đặt). Toast thường vẫn tự tắt như cũ.
+
+### Trang web dự án
+
+- **Landing dễ đọc hơn**: Chữ phụ đạt tương phản AA, có vòng focus, link "Bỏ qua tới nội dung", giảm chuyển động theo trình duyệt. Font Be Vietnam Pro được lưu ngay trên trang, không còn tải từ Google Fonts.
+
+### Kiểm tra tự động
+
+- **Luật mới trong `scripts/check_invariants.py`**: R13 cấm viết cỡ chữ bằng số trong `src/gui*` (dùng `TextRole`), R14 cấm `Color32::from_rgb*` ngoài `theme.rs`/`tokens.rs`.
+- **`docs/DESIGN.md` đồng bộ với code**: Test `tests/design_doc_sync.rs` báo lỗi khi màu hoặc cỡ chữ trong tài liệu lệch với code.
+
 ## [0.4.0] - 2026-12-16
 
 ### Giao diện
