@@ -2160,7 +2160,7 @@ impl ZaloGuiApp {
                                 ui.painter().circle_filled(
                                     react_dot,
                                     5.5,
-                                    Color32::from_rgb(236, 72, 153),
+                                    rgb(fixed::REACTION_PINK),
                                 );
                                 draw_lucide_icon(
                                     ui.painter(),
@@ -2271,14 +2271,7 @@ impl ZaloGuiApp {
                                     }
                                 }
                                 if let Some(ref lbl) = cur_label {
-                                    let tag_col = match lbl.as_str() {
-                                        "Khách hàng" => Color32::from_rgb(239, 68, 68),
-                                        "Gia đình" => Color32::from_rgb(34, 197, 94),
-                                        "Công việc" => Color32::from_rgb(249, 115, 22),
-                                        "Bạn bè" => Color32::from_rgb(168, 85, 247),
-                                        "Trả lời sau" => Color32::from_rgb(234, 179, 8),
-                                        _ => Color32::from_rgb(59, 130, 246),
-                                    };
+                                    let tag_col = rgb(fixed::label_color(lbl.as_str()));
                                     ui.painter().circle_filled(
                                         Pos2::new(text_left - 8.0, row_text_top + 39.5),
                                         3.5,
@@ -2463,7 +2456,7 @@ impl ZaloGuiApp {
                                     ui.painter().rect_filled(
                                         r_rect,
                                         Rounding::same(pill_h * 0.5),
-                                        Color32::from_rgb(236, 72, 153),
+                                        rgb(fixed::REACTION_PINK),
                                     );
                                     let inner_left = r_rect.left() + super::responsive::BADGE_PILL_PAD_X;
                                     draw_lucide_icon(
@@ -2555,14 +2548,7 @@ impl ZaloGuiApp {
                                         .color(pal.text_primary),
                                     |ui| {
                                         style_context_menu(ui, pal, 156.0);
-                                        let categories = [
-                                            ("Khách hàng", Color32::from_rgb(239, 68, 68)),
-                                            ("Gia đình", Color32::from_rgb(34, 197, 94)),
-                                            ("Công việc", Color32::from_rgb(249, 115, 22)),
-                                            ("Bạn bè", Color32::from_rgb(168, 85, 247)),
-                                            ("Trả lời sau", Color32::from_rgb(234, 179, 8)),
-                                            ("Đồng nghiệp", Color32::from_rgb(59, 130, 246)),
-                                        ];
+                                        let categories = fixed::LABELS.map(|(name, dot)| (name, rgb(dot)));
                                         for (cat_name, dot_col) in categories {
                                             let is_cur = cur_label.as_deref() == Some(cat_name);
                                             if context_menu_color_dot_item(
@@ -3445,16 +3431,16 @@ impl ZaloGuiApp {
                                 let lower = display_name.to_ascii_lowercase();
                                 let (badge, bcol, kind_lbl): (&'static str, Color32, &str) =
                                     if lower.ends_with(".doc") || lower.ends_with(".docx") {
-                                        ("W", Color32::from_rgb(37, 99, 235), "Word")
+                                        ("W", rgb(fixed::FILE_WORD), "Word")
                                     } else if lower.ends_with(".xls")
                                         || lower.ends_with(".xlsx")
                                         || lower.ends_with(".csv")
                                     {
-                                        ("X", Color32::from_rgb(22, 163, 74), "Excel")
+                                        ("X", rgb(fixed::FILE_EXCEL), "Excel")
                                     } else if lower.ends_with(".ppt") || lower.ends_with(".pptx") {
-                                        ("P", Color32::from_rgb(234, 88, 12), "PowerPoint")
+                                        ("P", rgb(fixed::FILE_POWERPOINT), "PowerPoint")
                                     } else if lower.ends_with(".pdf") {
-                                        ("PDF", Color32::from_rgb(220, 38, 38), "PDF")
+                                        ("PDF", rgb(fixed::FILE_PDF), "PDF")
                                     } else if lower.ends_with(".mp4")
                                         || lower.ends_with(".mov")
                                         || lower.ends_with(".mkv")
@@ -3462,14 +3448,14 @@ impl ZaloGuiApp {
                                         || m.link_src.as_deref() == Some("Video Zalo")
                                         || m.text.trim().starts_with("[Video]")
                                     {
-                                        ("PLAY", Color32::from_rgb(124, 58, 237), "Video")
+                                        ("PLAY", rgb(fixed::FILE_VIDEO), "Video")
                                     } else if lower.ends_with(".zip")
                                         || lower.ends_with(".rar")
                                         || lower.ends_with(".7z")
                                     {
-                                        ("ZIP", Color32::from_rgb(217, 119, 6), "Nén")
+                                        ("ZIP", rgb(fixed::FILE_ARCHIVE), "Nén")
                                     } else {
-                                        (lucide::FILE_TEXT, Color32::from_rgb(100, 116, 139), "Tập tin")
+                                        (lucide::FILE_TEXT, rgb(fixed::FILE_OTHER), "Tập tin")
                                     };
                                 let sub_lbl = m
                                     .link_desc
@@ -3822,7 +3808,7 @@ impl ZaloGuiApp {
                                             }
                                             crate::chat::FriendshipStatus::Stranger => (
                                                 "Người lạ · Chưa kết bạn".into(),
-                                                Color32::from_rgb(249, 115, 22),
+                                                pal.stranger_fg(),
                                             ),
                                             crate::chat::FriendshipStatus::Unknown => {
                                                 ("Đang kiểm tra kết bạn…".into(), pal.text_muted)
@@ -4402,9 +4388,7 @@ impl ZaloGuiApp {
                                                                             "Trưởng nhóm",
                                                                         )
                                                                         .role(TextRole::Caption)
-                                                                        .color(Color32::from_rgb(
-                                                                            245, 158, 11,
-                                                                        )),
+                                                                        .color(pal.warning),
                                                                     );
                                                                 } else if m.role == "admin" {
                                                                     ui.label(
@@ -5940,7 +5924,7 @@ impl ZaloGuiApp {
                         egui::Frame::none()
                             .inner_margin(Margin::symmetric(16.0, 12.0))
                             .show(ui, |ui| {
-                                let danger_col = Color32::from_rgb(220, 38, 38);
+                                let danger_col = pal.danger_text;
 
                                 let rep_resp = clickable_full_row(ui, pal, |ui| {
                                     let (warn_r, _) = ui.allocate_exact_size(
@@ -6448,8 +6432,8 @@ impl ZaloGuiApp {
                                                                 (
                                                                     "Người lạ".to_string(),
                                                                     st_c,
-                                                                    pal.soft_tint(Color32::from_rgb(249, 115, 22)),
-                                                                    pal.soft_stroke(Color32::from_rgb(249, 115, 22)),
+                                                                    pal.soft_tint(pal.stranger_fg()),
+                                                                    pal.soft_stroke(pal.stranger_fg()),
                                                                 )
                                                             }
                                                             crate::chat::FriendshipStatus::Unknown => (
@@ -6539,7 +6523,7 @@ impl ZaloGuiApp {
                                                     ),
                                                     crate::chat::FriendshipStatus::Stranger => (
                                                         "Người lạ · Chưa kết bạn trên Zalo".into(),
-                                                        Color32::from_rgb(249, 115, 22),
+                                                        pal.stranger_fg(),
                                                     ),
                                                     crate::chat::FriendshipStatus::Unknown => {
                                                         match cur_onl {
@@ -6987,9 +6971,7 @@ impl ZaloGuiApp {
                                                                     egui::Button::new(
                                                                         RichText::new("Tắt tự xoá")
                                                                             .role(TextRole::Body)
-                                                                            .color(Color32::from_rgb(
-                                                                                239, 68, 68,
-                                                                            )),
+                                                                            .color(pal.danger_text),
                                                                     )
                                                                     .frame(false)
                                                                     .min_size(Vec2::new(180.0, 28.0)),
@@ -9109,11 +9091,7 @@ impl ZaloGuiApp {
                                                     None => {
                                                         let is_vid = super::attachments::is_video_path(&att.path);
                                                         let tile_bg = if is_vid {
-                                                            if pal.is_dark {
-                                                                Color32::from_rgb(30, 58, 95)
-                                                            } else {
-                                                                Color32::from_rgb(232, 241, 255)
-                                                            }
+                                                            pal.bg_selected
                                                         } else {
                                                             pal.bg_hover
                                                         };
@@ -9293,16 +9271,8 @@ impl ZaloGuiApp {
                                 let quick_h = (drop_split_y - area_top - 6.0).max(80.0);
                                 let prev_h = (screen.bottom() - drop_split_y - 10.0).max(70.0);
                                 let in_quick = live_drag_ptr.map_or(true, |p| p.y < drop_split_y);
-                                let overlay_bg = if pal.is_dark {
-                                    Color32::from_rgba_unmultiplied(24, 28, 35, 228)
-                                } else {
-                                    Color32::from_rgba_unmultiplied(244, 247, 252, 232)
-                                };
-                                let active_bg = if pal.is_dark {
-                                    Color32::from_rgba_unmultiplied(30, 58, 95, 236)
-                                } else {
-                                    Color32::from_rgba_unmultiplied(228, 240, 255, 242)
-                                };
+                                let overlay_bg = with_alpha(pal.bg_chat_canvas, 230);
+                                let active_bg = with_alpha(pal.bg_selected, 240);
                                 egui::Area::new(Id::new("chat_drag_drop_overlay"))
                                     .order(egui::Order::Foreground)
                                     .fixed_pos(Pos2::new(area_left, area_top))
@@ -10954,7 +10924,7 @@ impl ZaloGuiApp {
                 let preview: String = line.chars().take(120).collect();
                 ui.label(
                     RichText::new(preview).role(TextRole::Caption).color(if l.level == "error" {
-                        Color32::from_rgb(200, 90, 90)
+                        pal.danger_text
                     } else {
                         pal.text_muted
                     }),
@@ -11746,11 +11716,7 @@ impl ZaloGuiApp {
             .fixed_pos(pos)
             .show(ctx, |ui| {
                 egui::Frame::none()
-                    .fill(if pal.is_dark {
-                        Color32::from_rgb(33, 37, 43)
-                    } else {
-                        Color32::WHITE
-                    })
+                    .fill(pal.bg_popover)
                     .stroke(Stroke::new(1.0_f32, pal.border))
                     .rounding(Rounding::same(10.0))
                     .shadow(egui::epaint::Shadow {
@@ -11850,7 +11816,7 @@ impl ZaloGuiApp {
                                         };
                                         let role_col = match cand.role.as_str() {
                                             "creator" | "Trưởng nhóm" => {
-                                                Color32::from_rgb(234, 179, 8)
+                                                pal.warning
                                             }
                                             "admin" | "Phó nhóm" => pal.primary,
                                             _ => pal.text_muted,
@@ -12380,7 +12346,7 @@ impl ZaloGuiApp {
                         }
                     });
                     if let Some(e) = save_err.clone() {
-                        ui.label(RichText::new(e).role(TextRole::Label).color(Color32::from_rgb(239, 68, 68)));
+                        ui.label(RichText::new(e).role(TextRole::Label).color(pal.danger_text));
                     }
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {

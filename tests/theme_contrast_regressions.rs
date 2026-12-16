@@ -123,3 +123,67 @@ fn accent_fill_is_not_reused_as_text_color() {
         assert_ne!(t.primary_text, t.primary, "{}: primary_text must differ from primary", mode_name(dark));
     }
 }
+
+#[test]
+fn wave4_status_tokens_meet_aa() {
+    for dark in [true, false] {
+        let t = palette(dark);
+        assert_pairs(
+            dark,
+            AA_TEXT,
+            &[
+                ("warning_fg", t.warning_fg, "warning_bg", t.warning_bg),
+                ("white", [0xFF, 0xFF, 0xFF], "success", t.success),
+                ("text_primary", t.text_primary, "bg_popover", t.bg_popover),
+                ("text_muted", t.text_muted, "bg_popover", t.bg_popover),
+            ],
+        );
+        assert_pairs(
+            dark,
+            AA_NON_TEXT,
+            &[("warning_border", t.warning_border, "warning_bg", t.warning_bg)],
+        );
+        assert!(t.scrim[3] > 0x60, "{}: scrim must actually dim the app", mode_name(dark));
+    }
+}
+
+#[test]
+fn label_categories_have_distinct_colors_and_a_fallback() {
+    use zalo_rust::gui::tokens::fixed::{label_color, LABELS};
+    for (i, (_, a)) in LABELS.iter().enumerate() {
+        for (_, b) in &LABELS[i + 1..] {
+            assert_ne!(a, b);
+        }
+    }
+    assert_eq!(label_color("Gia đình"), LABELS[1].1);
+    assert_eq!(label_color("nhãn lạ"), LABELS[LABELS.len() - 1].1);
+}
+
+#[test]
+fn exported_theme_template_lists_every_palette_key() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("theme.json");
+    zalo_rust::gui::export_theme_template(path.to_str().expect("utf-8 path")).expect("export");
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
+    let keys = [
+        "bg_app", "bg_sidebar", "bg_chat_canvas", "bg_elevated", "bg_hover", "bg_selected",
+        "bg_input", "bg_input_track", "bg_popover", "scrim", "border", "text_primary",
+        "text_secondary", "text_muted", "text_on_selected_muted", "primary", "primary_text",
+        "primary_hover", "accent_online", "danger", "danger_text", "warning", "warning_bg",
+        "warning_border", "warning_fg", "success", "reaction_star", "code_bg", "link_text",
+        "bubble_out_bg", "bubble_out_text", "bubble_out_meta", "bubble_in_bg",
+        "bubble_in_border", "bubble_in_text", "bubble_in_meta",
+    ];
+    for mode in ["dark", "light"] {
+        let map = doc.get(mode).and_then(|v| v.as_object()).expect("mode map");
+        for key in keys {
+            let hex = map.get(key).and_then(|v| v.as_str()).unwrap_or_default();
+            assert!(
+                hex.starts_with('#') && (hex.len() == 7 || hex.len() == 9),
+                "{mode}.{key} missing or malformed: {hex:?}"
+            );
+        }
+    }
+    assert_eq!(doc["dark"]["scrim"], "#060910B2");
+}

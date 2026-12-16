@@ -1335,11 +1335,7 @@ impl ZaloGuiApp {
                 ui.painter().rect_filled(
                     bg_rect,
                     Rounding::ZERO,
-                    if pal.is_dark {
-                        Color32::from_rgba_unmultiplied(6, 9, 16, 178)
-                    } else {
-                        Color32::from_rgba_unmultiplied(15, 23, 42, 132)
-                    },
+                    pal.scrim,
                 );
                 if bg_resp.clicked() {
                     close_modal = true;

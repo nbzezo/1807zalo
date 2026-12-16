@@ -15,6 +15,8 @@ pub(super) struct ThemePalette {
     pub(super) bg_selected: Color32,
     pub(super) bg_input: Color32,
     pub(super) bg_input_track: Color32,
+    pub(super) bg_popover: Color32,
+    pub(super) scrim: Color32,
     pub(super) border: Color32,
     pub(super) text_primary: Color32,
     pub(super) text_secondary: Color32,
@@ -27,6 +29,10 @@ pub(super) struct ThemePalette {
     pub(super) danger: Color32,
     pub(super) danger_text: Color32,
     pub(super) warning: Color32,
+    pub(super) warning_bg: Color32,
+    pub(super) warning_border: Color32,
+    pub(super) warning_fg: Color32,
+    pub(super) success: Color32,
     pub(super) reaction_star: Color32,
     pub(super) code_bg: Color32,
     pub(super) link_text: Color32,
@@ -49,6 +55,11 @@ pub(super) fn nav_popover_x(ctx: &egui::Context) -> f32 {
     ctx.data(|d| d.get_temp::<f32>(Id::new(LEFT_NAV_WIDTH_KEY)))
         .unwrap_or(62.0)
         + 6.0
+}
+
+/// Write the sample `theme.json` (both modes, every overridable key) to `path`.
+pub fn export_theme_template(path: &str) -> std::io::Result<()> {
+    ThemePalette::export_template(path)
 }
 
 /// Contrast ratios of the text/surface pairs the macOS-style palette promises to keep at
@@ -132,6 +143,8 @@ impl ThemePalette {
             bg_selected: c(t.bg_selected),
             bg_input: c(t.bg_input),
             bg_input_track: c(t.bg_input_track),
+            bg_popover: c(t.bg_popover),
+            scrim: rgba(t.scrim),
             border: c(t.border),
             text_primary: c(t.text_primary),
             text_secondary: c(t.text_secondary),
@@ -144,6 +157,10 @@ impl ThemePalette {
             danger: c(t.danger),
             danger_text: c(t.danger_text),
             warning: c(t.warning),
+            warning_bg: c(t.warning_bg),
+            warning_border: c(t.warning_border),
+            warning_fg: c(t.warning_fg),
+            success: c(t.success),
             reaction_star: c(t.reaction_star),
             code_bg: c(t.code_bg),
             link_text: c(t.link_text),
@@ -365,6 +382,8 @@ impl ThemePalette {
             ("bg_selected", &mut self.bg_selected),
             ("bg_input", &mut self.bg_input),
             ("bg_input_track", &mut self.bg_input_track),
+            ("bg_popover", &mut self.bg_popover),
+            ("scrim", &mut self.scrim),
             ("border", &mut self.border),
             ("text_primary", &mut self.text_primary),
             ("text_secondary", &mut self.text_secondary),
@@ -377,6 +396,10 @@ impl ThemePalette {
             ("danger", &mut self.danger),
             ("danger_text", &mut self.danger_text),
             ("warning", &mut self.warning),
+            ("warning_bg", &mut self.warning_bg),
+            ("warning_border", &mut self.warning_border),
+            ("warning_fg", &mut self.warning_fg),
+            ("success", &mut self.success),
             ("reaction_star", &mut self.reaction_star),
             ("code_bg", &mut self.code_bg),
             ("link_text", &mut self.link_text),
@@ -410,6 +433,8 @@ impl ThemePalette {
                 "bg_selected": format_hex_color(p.bg_selected),
                 "bg_input": format_hex_color(p.bg_input),
                 "bg_input_track": format_hex_color(p.bg_input_track),
+                "bg_popover": format_hex_color(p.bg_popover),
+                "scrim": format_hex_color(p.scrim),
                 "border": format_hex_color(p.border),
                 "text_primary": format_hex_color(p.text_primary),
                 "text_secondary": format_hex_color(p.text_secondary),
@@ -422,6 +447,10 @@ impl ThemePalette {
                 "danger": format_hex_color(p.danger),
                 "danger_text": format_hex_color(p.danger_text),
                 "warning": format_hex_color(p.warning),
+                "warning_bg": format_hex_color(p.warning_bg),
+                "warning_border": format_hex_color(p.warning_border),
+                "warning_fg": format_hex_color(p.warning_fg),
+                "success": format_hex_color(p.success),
                 "reaction_star": format_hex_color(p.reaction_star),
                 "code_bg": format_hex_color(p.code_bg),
                 "link_text": format_hex_color(p.link_text),
@@ -596,6 +625,22 @@ pub(super) fn styled_input_frame(pal: &ThemePalette, focused: bool) -> egui::Fra
 /// Font family identifier for SemiBold headings/labels (backed by `BeVietnamPro-SemiBold.ttf`).
 pub(super) fn font_family_semibold() -> egui::FontFamily {
     egui::FontFamily::Name("semibold".into())
+}
+
+/// Opaque color from a `tokens` RGB triple.
+pub(super) fn rgb(c: super::tokens::Rgb) -> Color32 {
+    Color32::from_rgb(c[0], c[1], c[2])
+}
+
+/// Color from a `tokens` RGBA quadruple (straight alpha).
+pub(super) fn rgba(c: super::tokens::Rgba) -> Color32 {
+    Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
+}
+
+/// `color` with its alpha replaced by `alpha` (straight alpha), e.g. a translucent surface.
+pub(super) fn with_alpha(color: Color32, alpha: u8) -> Color32 {
+    let [r, g, b, _] = color.to_srgba_unmultiplied();
+    Color32::from_rgba_unmultiplied(r, g, b, alpha)
 }
 
 /// egui temp-memory key: whether the most recent navigation input came from the keyboard.

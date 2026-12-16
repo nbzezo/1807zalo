@@ -1878,16 +1878,8 @@ impl ZaloGuiApp {
                                         }
                                         if allow_interact {
                                             ui.add_space(4.0);
-                                            let open_fg = if pal.is_dark {
-                                                Color32::from_rgb(147, 197, 253)
-                                            } else {
-                                                pal.primary
-                                            };
-                                            let open_bg = if pal.is_dark {
-                                                Color32::from_rgb(30, 58, 95)
-                                            } else {
-                                                Color32::from_rgb(232, 241, 255)
-                                            };
+                                            let open_fg = pal.primary_text;
+                                            let open_bg = pal.bg_selected;
                                             let open_btn = egui::Button::new(
                                                 RichText::new("Mở chat")
                                                     .role(TextRole::Label)
@@ -2884,11 +2876,7 @@ impl ZaloGuiApp {
                 ui.painter().rect_filled(
                     bg_rect,
                     Rounding::ZERO,
-                    if pal.is_dark {
-                        Color32::from_rgba_unmultiplied(6, 9, 16, 178)
-                    } else {
-                        Color32::from_rgba_unmultiplied(15, 23, 42, 132)
-                    },
+                    pal.scrim,
                 );
                 if bg_resp.clicked() {
                     if let Some(pos) = bg_resp.interact_pointer_pos() {
@@ -4722,7 +4710,7 @@ impl ZaloGuiApp {
                                                                             ne: 0.0,
                                                                             se: 0.0,
                                                                         },
-                                                                        Color32::from_rgb(241, 246, 255),
+                                                                        rgb(fixed::PREVIEW_LIGHT_SURFACE),
                                                                     );
                                                                     ui.painter().rect_filled(
                                                                         right_half,
@@ -4732,14 +4720,14 @@ impl ZaloGuiApp {
                                                                             ne: 8.0,
                                                                             se: 8.0,
                                                                         },
-                                                                        Color32::from_rgb(26, 29, 35),
+                                                                        rgb(fixed::PREVIEW_DARK_SURFACE),
                                                                     );
                                                                 } else {
                                                                     ui.painter().rect_filled(
                                                                         card_r,
                                                                         Rounding::same(8.0),
                                                                         if is_dark_val {
-                                                                            Color32::from_rgb(26, 29, 35)
+                                                                            rgb(fixed::PREVIEW_DARK_SURFACE)
                                                                         } else {
                                                                             Color32::WHITE
                                                                         },
@@ -4772,9 +4760,9 @@ impl ZaloGuiApp {
                                                                     mock_in,
                                                                     Rounding::same(4.0),
                                                                     if is_dark_val && mode_key != "light" {
-                                                                        Color32::from_rgb(40, 45, 52)
+                                                                        rgb(fixed::PREVIEW_DARK_BUBBLE)
                                                                     } else {
-                                                                        Color32::from_rgb(232, 238, 246)
+                                                                        rgb(fixed::PREVIEW_LIGHT_BUBBLE)
                                                                     },
                                                                 );
                                                                 let mock_out = Rect::from_min_size(
@@ -5111,13 +5099,13 @@ impl ZaloGuiApp {
                                                 ui.horizontal_wrapped(|ui| {
                                                     ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
                                                     let swatches = [
-                                                        ("Zalo Blue", "#0068FF", Color32::from_rgb(0, 104, 255)),
-                                                        ("Atom Blue", "#528BFF", Color32::from_rgb(82, 139, 255)),
-                                                        ("Emerald", "#059669", Color32::from_rgb(5, 150, 105)),
-                                                        ("Violet", "#7C3AED", Color32::from_rgb(124, 58, 237)),
-                                                        ("Rose", "#E11D48", Color32::from_rgb(225, 29, 72)),
-                                                        ("Amber", "#D97706", Color32::from_rgb(217, 119, 6)),
-                                                        ("Slate", "#475569", Color32::from_rgb(71, 85, 105)),
+                                                        (fixed::ACCENT_SWATCHES[0].0, fixed::ACCENT_SWATCHES[0].1, rgb(fixed::ACCENT_SWATCHES[0].2)),
+                                                        (fixed::ACCENT_SWATCHES[1].0, fixed::ACCENT_SWATCHES[1].1, rgb(fixed::ACCENT_SWATCHES[1].2)),
+                                                        (fixed::ACCENT_SWATCHES[2].0, fixed::ACCENT_SWATCHES[2].1, rgb(fixed::ACCENT_SWATCHES[2].2)),
+                                                        (fixed::ACCENT_SWATCHES[3].0, fixed::ACCENT_SWATCHES[3].1, rgb(fixed::ACCENT_SWATCHES[3].2)),
+                                                        (fixed::ACCENT_SWATCHES[4].0, fixed::ACCENT_SWATCHES[4].1, rgb(fixed::ACCENT_SWATCHES[4].2)),
+                                                        (fixed::ACCENT_SWATCHES[5].0, fixed::ACCENT_SWATCHES[5].1, rgb(fixed::ACCENT_SWATCHES[5].2)),
+                                                        (fixed::ACCENT_SWATCHES[6].0, fixed::ACCENT_SWATCHES[6].1, rgb(fixed::ACCENT_SWATCHES[6].2)),
                                                     ];
                                                     for (name, hex, col) in swatches {
                                                         let is_active = self.settings.custom_primary_color.as_deref() == Some(hex);
@@ -5368,14 +5356,14 @@ impl ZaloGuiApp {
                                                                 + 0.587 * (cur_bubble_in.g() as f32)
                                                                 + 0.114 * (cur_bubble_in.b() as f32);
                                                             let in_text_col = if lum_in > 140.0 {
-                                                                Color32::from_rgb(15, 23, 42)
+                                                                rgb(fixed::PREVIEW_TEXT_ON_LIGHT)
                                                             } else {
-                                                                Color32::from_rgb(215, 218, 224)
+                                                                rgb(fixed::PREVIEW_IN_TEXT_ON_DARK)
                                                             };
                                                             let in_meta_col = if lum_in > 140.0 {
-                                                                Color32::from_rgb(100, 116, 139)
+                                                                rgb(fixed::PREVIEW_IN_META_ON_LIGHT)
                                                             } else {
-                                                                Color32::from_rgb(142, 150, 165)
+                                                                rgb(fixed::PREVIEW_IN_META_ON_DARK)
                                                             };
                                                             egui::Frame::none()
                                                                 .fill(cur_bubble_in)
@@ -5400,14 +5388,14 @@ impl ZaloGuiApp {
                                                                     + 0.587 * (cur_bubble_out.g() as f32)
                                                                     + 0.114 * (cur_bubble_out.b() as f32);
                                                                 let out_text_col = if lum_out > 140.0 {
-                                                                    Color32::from_rgb(15, 23, 42)
+                                                                    rgb(fixed::PREVIEW_TEXT_ON_LIGHT)
                                                                 } else {
-                                                                    Color32::from_rgb(235, 240, 246)
+                                                                    rgb(fixed::PREVIEW_OUT_TEXT_ON_DARK)
                                                                 };
                                                                 let out_meta_col = if lum_out > 140.0 {
-                                                                    Color32::from_rgb(71, 92, 122)
+                                                                    rgb(fixed::PREVIEW_OUT_META_ON_LIGHT)
                                                                 } else {
-                                                                    Color32::from_rgb(154, 171, 192)
+                                                                    rgb(fixed::PREVIEW_OUT_META_ON_DARK)
                                                                 };
                                                                 egui::Frame::none()
                                                                     .fill(cur_bubble_out)
@@ -7427,7 +7415,7 @@ impl ZaloGuiApp {
                 ui.painter().rect_filled(
                     r,
                     Rounding::ZERO,
-                    Color32::from_rgba_unmultiplied(0, 0, 0, if pal.is_dark { 155 } else { 95 }),
+                    Color32::from_black_alpha(if pal.is_dark { 155 } else { 95 }),
                 );
                 if resp.clicked() && !self.update_downloading {
                     open = false;
@@ -7447,7 +7435,7 @@ impl ZaloGuiApp {
                         offset: Vec2::new(0.0, 12.0),
                         blur: 32.0,
                         spread: 0.0,
-                        color: Color32::from_rgba_unmultiplied(0, 0, 0, 130),
+                        color: Color32::from_black_alpha(130),
                     })
                     .inner_margin(Margin::symmetric(22.0, 18.0))
                     .show(ui, |ui| {
@@ -7680,8 +7668,8 @@ impl ZaloGuiApp {
                                         .color(Color32::WHITE)
                                         .strong(),
                                 )
-                                .fill(Color32::from_rgb(22, 163, 74))
-                                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(34, 197, 94)))
+                                .fill(pal.success)
+                                .stroke(Stroke::new(1.0_f32, pal.success))
                                 .rounding(Rounding::same(8.0))
                                 .min_size(Vec2::new(168.0, 36.0));
                                 if ui
@@ -7811,7 +7799,7 @@ impl ZaloGuiApp {
                 ui.painter().rect_filled(
                     r,
                     Rounding::ZERO,
-                    Color32::from_rgba_unmultiplied(0, 0, 0, if pal.is_dark { 155 } else { 95 }),
+                    Color32::from_black_alpha(if pal.is_dark { 155 } else { 95 }),
                 );
                 if resp.clicked() {
                     backdrop_clicked_pos = resp.interact_pointer_pos();
@@ -7881,19 +7869,7 @@ impl ZaloGuiApp {
                         ui.add_space(8.0);
 
                         // Notice Banner: Client-side scheduling only (no remote server)
-                        let (warn_bg, warn_border, warn_fg) = if pal.is_dark {
-                            (
-                                Color32::from_rgb(52, 41, 22),
-                                Color32::from_rgb(245, 158, 11),
-                                Color32::from_rgb(254, 243, 199),
-                            )
-                        } else {
-                            (
-                                Color32::from_rgb(255, 251, 235),
-                                Color32::from_rgb(217, 119, 6),
-                                Color32::from_rgb(146, 64, 14),
-                            )
-                        };
+                        let (warn_bg, warn_border, warn_fg) = (pal.warning_bg, pal.warning_border, pal.warning_fg);
                         egui::Frame::none()
                             .fill(warn_bg)
                             .stroke(Stroke::new(1.2_f32, warn_border))
@@ -8751,20 +8727,16 @@ impl ZaloGuiApp {
                 .show(vp_ctx, |ui| {
                     let pill_accent = if has_err {
                         pal.danger
-                    } else if pal.is_dark {
-                        Color32::from_rgb(74, 222, 128)
                     } else {
-                        Color32::from_rgb(4, 120, 87)
-                    };
+                    pal.accent_online
+                };
                     let pill_col = pal.soft_tint(pill_accent);
                     let pill_stroke = pal.soft_stroke(pill_accent);
                     let pill_fg = if has_err {
                         pal.danger_text
-                    } else if pal.is_dark {
-                        Color32::from_rgb(110, 231, 183)
                     } else {
-                        Color32::from_rgb(4, 120, 87)
-                    };
+                    pal.accent_online
+                };
                     let badge_txt = if call.is_group {
                         format!("{} Họp Zavi", lucide::VIDEO)
                     } else if call.is_video {
@@ -9207,11 +9179,7 @@ impl ZaloGuiApp {
                                     ..Default::default()
                                 },
                             );
-                            let timer_col = if pal.is_dark {
-                                pal.accent_online
-                            } else {
-                                Color32::from_rgb(4, 120, 87)
-                            };
+                            let timer_col = pal.accent_online;
                             job.append(
                                 &timer_str,
                                 0.0,
@@ -9408,15 +9376,11 @@ impl ZaloGuiApp {
                             }
 
                             let accept_fg = if pal.is_dark {
-                                Color32::from_rgb(10, 20, 14)
+                                rgb(fixed::CALL_ACCEPT_FG_DARK)
                             } else {
                                 Color32::WHITE
                             };
-                            let accept_label_col = if pal.is_dark {
-                                pal.accent_online
-                            } else {
-                                Color32::from_rgb(4, 120, 87)
-                            };
+                            let accept_label_col = pal.accent_online;
                             if draw_incoming_slot(
                                 ui,
                                 &mut col_idx,
@@ -10137,7 +10101,7 @@ impl ZaloGuiApp {
                     ui.vertical_centered(|ui| {
                         if is_video_stage {
                             let stage_bg = if pal.is_dark {
-                                Color32::from_rgb(15, 20, 30)
+                                rgb(fixed::MEDIA_STAGE)
                             } else {
                                 pal.bg_app
                             };
@@ -10247,7 +10211,7 @@ impl ZaloGuiApp {
                                     painter.rect_filled(
                                         tile_rect,
                                         Rounding::same(14.0),
-                                        Color32::from_rgb(10, 14, 22),
+                                        rgb(fixed::MEDIA_TILE),
                                     );
                                     let is_active_speaker = if is_self_tile {
                                         local_speaking
@@ -10382,7 +10346,7 @@ impl ZaloGuiApp {
                                     painter.rect_filled(
                                         tag_rect,
                                         Rounding::same(11.0),
-                                        Color32::from_rgba_unmultiplied(8, 11, 18, 195),
+                                        Color32::from_black_alpha(195),
                                     );
                                     painter.circle_filled(
                                         Pos2::new(tag_rect.left() + 11.0, tag_rect.center().y),
@@ -10423,7 +10387,7 @@ impl ZaloGuiApp {
                                 painter.rect_filled(
                                     draw_rect.expand(2.0),
                                     Rounding::same(12.0),
-                                    Color32::from_rgb(8, 11, 18),
+                                    rgb(fixed::MEDIA_TILE_EDGE),
                                 );
                                 painter.image(
                                     vtex.id(),
@@ -10436,7 +10400,7 @@ impl ZaloGuiApp {
                                     Rounding::same(12.0),
                                     Stroke::new(
                                         1.2_f32,
-                                        Color32::from_rgba_unmultiplied(148, 163, 184, 70),
+                                        rgba(fixed::MEDIA_TILE_STROKE),
                                     ),
                                 );
                             } else {
@@ -10577,9 +10541,9 @@ impl ZaloGuiApp {
                                     pip_badge_rect,
                                     Rounding::same(11.0),
                                     if pal.is_dark {
-                                        Color32::from_rgba_unmultiplied(8, 11, 18, 196)
+                                        Color32::from_black_alpha(196)
                                     } else {
-                                        Color32::from_rgba_unmultiplied(15, 23, 42, 210)
+                                        Color32::from_black_alpha(210)
                                     },
                                 );
                                 painter.text(
@@ -11781,14 +11745,7 @@ impl ZaloGuiApp {
                 {
                     return None;
                 }
-                let cat_dot = label_opt.map(|lbl| match lbl {
-                    "Khách hàng" => Color32::from_rgb(239, 68, 68),
-                    "Gia đình" => Color32::from_rgb(34, 197, 94),
-                    "Công việc" => Color32::from_rgb(249, 115, 22),
-                    "Bạn bè" => Color32::from_rgb(168, 85, 247),
-                    "Trả lời sau" => Color32::from_rgb(234, 179, 8),
-                    _ => Color32::from_rgb(59, 130, 246),
-                });
+                let cat_dot = label_opt.map(|lbl| rgb(fixed::label_color(lbl)));
                 let last_ts_ms = t
                     .messages
                     .last()
@@ -12304,7 +12261,7 @@ impl ZaloGuiApp {
                 ui.painter().rect_filled(
                     screen,
                     Rounding::ZERO,
-                    Color32::from_rgba_unmultiplied(0, 0, 0, 125),
+                    Color32::from_black_alpha(125),
                 );
                 if bg_resp.clicked() {
                     self.mention_profile_sheet = None;
@@ -12361,12 +12318,12 @@ impl ZaloGuiApp {
                             if matches!(sheet.role_kind.as_str(), "creator" | "admin") {
                                 let badge_c = av_rect.center() + Vec2::new(19.0, 19.0);
                                 let badge_col = if sheet.role_kind == "creator" {
-                                    Color32::from_rgb(245, 158, 11)
+                                    pal.warning
                                 } else {
-                                    Color32::from_rgb(148, 163, 184)
+                                    pal.text_muted
                                 };
                                 ui.painter().circle_filled(badge_c, 10.0, pal.bg_elevated);
-                                ui.painter().circle_filled(badge_c, 8.5, Color32::from_rgb(71, 85, 105));
+                                ui.painter().circle_filled(badge_c, 8.5, pal.border);
                                 draw_lucide_icon(ui.painter(), badge_c, lucide::SHIELD_CHECK, 9.5, badge_col);
                             }
                             ui.add_space(10.0);
@@ -12669,9 +12626,9 @@ impl ZaloGuiApp {
                     ui.allocate_exact_size(stage_area_rect.size(), Sense::click_and_drag());
                 let painter = ui.painter().with_clip_rect(bg_rect);
                 let bg_col = if pal.is_dark {
-                    Color32::from_rgba_unmultiplied(24, 26, 31, 244)
+                    rgba(fixed::MEDIA_BACKDROP_DARK)
                 } else {
-                    Color32::from_rgba_unmultiplied(24, 28, 36, 228)
+                    rgba(fixed::MEDIA_BACKDROP_LIGHT)
                 };
                 painter.rect_filled(bg_rect, Rounding::ZERO, bg_col);
 
@@ -13662,9 +13619,9 @@ impl ZaloGuiApp {
                     ui.allocate_exact_size(stage_area_rect.size(), Sense::click_and_drag());
                 let painter = ui.painter().with_clip_rect(bg_rect);
                 let bg_col = if pal.is_dark {
-                    Color32::from_rgba_unmultiplied(24, 26, 31, 244)
+                    rgba(fixed::MEDIA_BACKDROP_DARK)
                 } else {
-                    Color32::from_rgba_unmultiplied(24, 28, 36, 228)
+                    rgba(fixed::MEDIA_BACKDROP_LIGHT)
                 };
                 painter.rect_filled(bg_rect, Rounding::ZERO, bg_col);
 
@@ -13702,7 +13659,7 @@ impl ZaloGuiApp {
                     map_painter.rect_filled(
                         map_rect,
                         Rounding::same(10.0),
-                        Color32::from_rgb(226, 232, 240),
+                        rgb(fixed::MAP_PLACEHOLDER),
                     );
                     map_painter.image(
                         tex.id(),
@@ -13727,7 +13684,7 @@ impl ZaloGuiApp {
                     map_painter.rect_filled(
                         badge_rect,
                         Rounding::same(12.0),
-                        Color32::from_rgba_unmultiplied(15, 23, 42, 200),
+                        Color32::from_black_alpha(200),
                     );
                     map_painter.galley(
                         badge_rect.min + Vec2::new(10.0, 5.0),
@@ -13761,7 +13718,7 @@ impl ZaloGuiApp {
                     f.layout_no_wrap(
                         "© OpenStreetMap contributors".to_string(),
                         role_font(TextRole::Caption),
-                        Color32::from_rgb(30, 41, 59),
+                        rgb(fixed::MAP_ATTRIBUTION_TEXT),
                     )
                 });
                 let pill_size = attr_galley.size() + Vec2::new(10.0, 6.0);
@@ -13775,18 +13732,18 @@ impl ZaloGuiApp {
                 map_painter.rect_filled(
                     pill_rect,
                     Rounding::same(4.0),
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 215),
+                    Color32::from_white_alpha(215),
                 );
                 map_painter.galley(
                     pill_rect.min + Vec2::new(5.0, 3.0),
                     attr_galley,
-                    Color32::from_rgb(30, 41, 59),
+                    rgb(fixed::MAP_ATTRIBUTION_TEXT),
                 );
 
                 painter.rect_stroke(
                     map_rect,
                     Rounding::same(10.0),
-                    Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 70)),
+                    Stroke::new(1.5_f32, Color32::from_white_alpha(70)),
                 );
             });
 
@@ -13796,7 +13753,7 @@ impl ZaloGuiApp {
             .fixed_pos(toolbar_rect.min)
             .show(ctx, |ui| {
                 egui::Frame::none()
-                    .fill(Color32::from_rgba_unmultiplied(15, 23, 42, 240))
+                    .fill(rgba(fixed::MEDIA_TOOLBAR_BG))
                     .inner_margin(Margin::symmetric(14.0, 6.0))
                     .show(ui, |ui| {
                         ui.set_min_size(Vec2::new(toolbar_rect.width(), toolbar_h - 12.0));
@@ -13834,7 +13791,7 @@ impl ZaloGuiApp {
                             ui.label(
                                 RichText::new(meta_parts.join(" · "))
                                     .role(TextRole::Label)
-                                    .color(Color32::from_rgb(186, 200, 220)),
+                                    .color(rgb(fixed::MEDIA_META_TEXT)),
                             );
 
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -13995,7 +13952,7 @@ impl ZaloGuiApp {
                 let (bg_rect, bg_resp) =
                     ui.allocate_exact_size(stage_area_rect.size(), Sense::click());
                 let painter = ui.painter().with_clip_rect(bg_rect);
-                let bg_col = Color32::from_rgba_unmultiplied(12, 14, 18, 248);
+                let bg_col = rgba(fixed::MEDIA_VIEWER_BG);
                 painter.rect_filled(bg_rect, Rounding::ZERO, bg_col);
 
                 let video_center = Pos2::new(bg_rect.center().x, bg_rect.center().y - 28.0);
@@ -14092,7 +14049,7 @@ impl ZaloGuiApp {
             .fixed_pos(controls_pos)
             .show(ctx, |ui| {
                 egui::Frame::none()
-                    .fill(Color32::from_rgba_unmultiplied(26, 29, 36, 240))
+                    .fill(rgba(fixed::MEDIA_CONTROLS_BG))
                     .stroke(Stroke::new(1.0_f32, pal.border))
                     .rounding(Rounding::same(24.0))
                     .inner_margin(Margin::symmetric(14.0, 6.0))
@@ -14418,11 +14375,7 @@ impl ZaloGuiApp {
             .fixed_pos(pos)
             .show(ctx, |ui| {
                 egui::Frame::none()
-                    .fill(if pal.is_dark {
-                        Color32::from_rgba_unmultiplied(33, 37, 43, 248)
-                    } else {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 250)
-                    })
+                    .fill(with_alpha(pal.bg_popover, 248))
                     .stroke(Stroke::new(1.0_f32, pal.border))
                     .rounding(Rounding {
                         nw: 12.0,
@@ -14560,6 +14513,7 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn render_dev_scanner(&mut self, ui: &mut egui::Ui) {
+        let pal = self.cached_palette;
         egui::ScrollArea::vertical()
             .id_salt("dev_scanner_scroll")
             .show(ui, |ui| {
@@ -14572,9 +14526,9 @@ impl ZaloGuiApp {
 
                 for f in &self.scanner_findings {
                     let (badge_text, color) = match f.level {
-                        FindingLevel::Info => ("INFO", Color32::from_rgb(40, 167, 69)),
-                        FindingLevel::Warning => ("CẢNH BÁO", Color32::from_rgb(255, 193, 7)),
-                        FindingLevel::Critical => ("NGHIÊM TRỌNG", Color32::RED),
+                        FindingLevel::Info => ("INFO", pal.accent_online),
+                        FindingLevel::Warning => ("CẢNH BÁO", pal.warning),
+                        FindingLevel::Critical => ("NGHIÊM TRỌNG", pal.danger),
                     };
 
                     egui::Frame::group(ui.style())
@@ -14588,7 +14542,7 @@ impl ZaloGuiApp {
                             ui.label(&f.detail);
                             ui.label(
                                 RichText::new(format!("Khắc phục: {}", f.suggestion))
-                                    .color(Color32::from_rgb(0, 104, 255)),
+                                    .color(pal.primary_text),
                             );
                         });
                     ui.add_space(6.0);
@@ -14758,11 +14712,7 @@ impl ZaloGuiApp {
 
                 ui.add_space(12.0);
 
-                let active_row_bg = if pal.is_dark {
-                    Color32::from_rgb(28, 56, 98) // Solid dark Zalo blue highlight (like Zalo PC screenshot)
-                } else {
-                    Color32::from_rgb(229, 241, 255)
-                };
+                let active_row_bg = pal.bg_selected;
 
                 for (tab, icon, label) in [
                     (ContactsSubTab::Friends, lucide::USER, "Danh sách bạn bè"),
@@ -15375,11 +15325,7 @@ impl ZaloGuiApp {
                                 Sense::click(),
                             );
                             if is_sel {
-                                let active_bg = if pal.is_dark {
-                                    Color32::from_rgb(28, 56, 98)
-                                } else {
-                                    pal.primary.linear_multiply(0.16)
-                                };
+                                let active_bg = pal.bg_selected;
                                 ui.painter()
                                     .rect_filled(row_rect, Rounding::same(8.0), active_bg);
                                 ui.painter().rect_stroke(
@@ -15431,7 +15377,7 @@ impl ZaloGuiApp {
                                 sub_line,
                                 role_font(TextRole::Caption),
                                 if is_sel && pal.is_dark {
-                                    Color32::from_rgb(190, 212, 248)
+                                    pal.text_on_selected_muted
                                 } else {
                                     pal.text_secondary
                                 },
@@ -16110,7 +16056,7 @@ impl ZaloGuiApp {
                                     ui.label(
                                         RichText::new("♥")
                                             .icon_size(13.5)
-                                            .color(Color32::from_rgb(239, 68, 68)),
+                                            .color(pal.danger_text),
                                     );
                                     ui.label(
                                         RichText::new(format!(

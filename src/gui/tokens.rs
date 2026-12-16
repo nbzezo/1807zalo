@@ -4,6 +4,8 @@
 
 /// An opaque sRGB color as `[r, g, b]`.
 pub type Rgb = [u8; 3];
+/// An sRGB color with straight (unmultiplied) alpha as `[r, g, b, a]`.
+pub type Rgba = [u8; 4];
 
 /// Every named color of one built-in palette. `ThemePalette::dark()` / `light()` read from here;
 /// `theme.json` overrides are applied on top afterwards.
@@ -17,6 +19,10 @@ pub struct PaletteTokens {
     pub bg_selected: Rgb,
     pub bg_input: Rgb,
     pub bg_input_track: Rgb,
+    /// Context menus, hover toolbars and other floating popovers.
+    pub bg_popover: Rgb,
+    /// Dimming layer behind modal dialogs and the lock screen.
+    pub scrim: Rgba,
     pub border: Rgb,
     pub text_primary: Rgb,
     pub text_secondary: Rgb,
@@ -33,6 +39,12 @@ pub struct PaletteTokens {
     pub danger: Rgb,
     pub danger_text: Rgb,
     pub warning: Rgb,
+    /// Warning banner fill, border and text (e.g. the scheduling notice).
+    pub warning_bg: Rgb,
+    pub warning_border: Rgb,
+    pub warning_fg: Rgb,
+    /// Fill of confirm/success buttons; white text on it stays >= 4.5:1.
+    pub success: Rgb,
     pub reaction_star: Rgb,
     pub code_bg: Rgb,
     pub link_text: Rgb,
@@ -56,6 +68,8 @@ pub const DARK: PaletteTokens = PaletteTokens {
     bg_selected: [0x1F, 0x3A, 0x63],
     bg_input: [0x1A, 0x1B, 0x1E],
     bg_input_track: [0x2C, 0x2E, 0x33],
+    bg_popover: [0x21, 0x25, 0x2B],
+    scrim: [0x06, 0x09, 0x10, 0xB2],
     border: [0x38, 0x3A, 0x40],
     text_primary: [0xEC, 0xED, 0xEF],
     text_secondary: [0xB8, 0xBC, 0xC4],
@@ -68,6 +82,10 @@ pub const DARK: PaletteTokens = PaletteTokens {
     danger: [0xDC, 0x26, 0x26],
     danger_text: [0xF8, 0x71, 0x71],
     warning: [0xFB, 0xBF, 0x24],
+    warning_bg: [0x34, 0x29, 0x16],
+    warning_border: [0xF5, 0x9E, 0x0B],
+    warning_fg: [0xFE, 0xF3, 0xC7],
+    success: [0x15, 0x80, 0x3D],
     reaction_star: [0xFB, 0xBF, 0x24],
     code_bg: [0x16, 0x17, 0x1A],
     link_text: [0x60, 0xA5, 0xFA],
@@ -91,6 +109,8 @@ pub const LIGHT: PaletteTokens = PaletteTokens {
     bg_selected: [0xDD, 0xE9, 0xFF],
     bg_input: [0xFF, 0xFF, 0xFF],
     bg_input_track: [0xE8, 0xEA, 0xEE],
+    bg_popover: [0xFF, 0xFF, 0xFF],
+    scrim: [0x0F, 0x17, 0x2A, 0x84],
     border: [0xD9, 0xDD, 0xE4],
     text_primary: [0x1D, 0x1D, 0x1F],
     text_secondary: [0x4B, 0x51, 0x60],
@@ -103,6 +123,10 @@ pub const LIGHT: PaletteTokens = PaletteTokens {
     danger: [0xC3, 0x18, 0x18],
     danger_text: [0xC3, 0x18, 0x18],
     warning: [0x9A, 0x5B, 0x00],
+    warning_bg: [0xFF, 0xFB, 0xEB],
+    warning_border: [0xD9, 0x77, 0x06],
+    warning_fg: [0x92, 0x40, 0x0E],
+    success: [0x15, 0x80, 0x3D],
     reaction_star: [0x9A, 0x5B, 0x00],
     code_bg: [0xF1, 0xF3, 0xF6],
     link_text: [0x00, 0x55, 0xD4],
@@ -115,6 +139,105 @@ pub const LIGHT: PaletteTokens = PaletteTokens {
     bubble_in_text: [0x1D, 0x1D, 0x1F],
     bubble_in_meta: [0x5C, 0x64, 0x70],
 };
+
+/// Colors that are deliberately the same in both modes and are not user-themable: OS window
+/// controls, third-party brand/file-type hues, label categories, map rendering and the dark
+/// chrome of the photo/video/map viewers. Every hard-coded color outside `theme.rs` lives here.
+pub mod fixed {
+    use super::{Rgb, Rgba};
+
+    pub const WINDOW_CLOSE_MAC: Rgb = [0xFF, 0x5F, 0x57];
+    pub const WINDOW_MINIMIZE_MAC: Rgb = [0xFE, 0xBC, 0x2E];
+    pub const WINDOW_ZOOM_MAC: Rgb = [0x28, 0xC8, 0x40];
+    pub const WINDOW_CLOSE_HOVER_WIN: Rgb = [0xE8, 0x11, 0x23];
+
+    pub const REACTION_PINK: Rgb = [0xEC, 0x48, 0x99];
+
+    /// Conversation label categories, in menu order; unknown labels use the last hue.
+    pub const LABELS: [(&str, Rgb); 6] = [
+        ("Khách hàng", [0xEF, 0x44, 0x44]),
+        ("Gia đình", [0x22, 0xC5, 0x5E]),
+        ("Công việc", [0xF9, 0x73, 0x16]),
+        ("Bạn bè", [0xA8, 0x55, 0xF7]),
+        ("Trả lời sau", [0xEA, 0xB3, 0x08]),
+        ("Đồng nghiệp", [0x3B, 0x82, 0xF6]),
+    ];
+
+    /// Dot color of a conversation label.
+    pub fn label_color(name: &str) -> Rgb {
+        LABELS
+            .iter()
+            .find(|(label, _)| *label == name)
+            .map_or(LABELS[LABELS.len() - 1].1, |(_, rgb)| *rgb)
+    }
+
+    pub const FILE_WORD: Rgb = [0x25, 0x63, 0xEB];
+    pub const FILE_EXCEL: Rgb = [0x16, 0xA3, 0x4A];
+    pub const FILE_POWERPOINT: Rgb = [0xEA, 0x58, 0x0C];
+    pub const FILE_PDF: Rgb = [0xDC, 0x26, 0x26];
+    pub const FILE_VIDEO: Rgb = [0x7C, 0x3A, 0xED];
+    pub const FILE_ARCHIVE: Rgb = [0xD9, 0x77, 0x06];
+    pub const FILE_OTHER: Rgb = [0x64, 0x74, 0x8B];
+
+    pub const ATTACH_PDF: Rgb = [0xEB, 0x57, 0x57];
+    pub const ATTACH_WORD: Rgb = [0x2D, 0x78, 0xF0];
+    pub const ATTACH_EXCEL: Rgb = [0x27, 0xAE, 0x60];
+    pub const ATTACH_POWERPOINT: Rgb = [0xF2, 0x99, 0x4A];
+    pub const ATTACH_ARCHIVE: Rgb = [0xF2, 0xC9, 0x4C];
+
+    /// Accent presets offered in Cài đặt → Giao diện: (name, hex, color).
+    pub const ACCENT_SWATCHES: [(&str, &str, Rgb); 7] = [
+        ("Zalo Blue", "#0068FF", [0x00, 0x68, 0xFF]),
+        ("Atom Blue", "#528BFF", [0x52, 0x8B, 0xFF]),
+        ("Emerald", "#059669", [0x05, 0x96, 0x69]),
+        ("Violet", "#7C3AED", [0x7C, 0x3A, 0xED]),
+        ("Rose", "#E11D48", [0xE1, 0x1D, 0x48]),
+        ("Amber", "#D97706", [0xD9, 0x77, 0x06]),
+        ("Slate", "#475569", [0x47, 0x55, 0x69]),
+    ];
+
+    /// Theme picker preview cards (they show the other mode, so they cannot follow the palette).
+    pub const PREVIEW_LIGHT_SURFACE: Rgb = [0xF1, 0xF6, 0xFF];
+    pub const PREVIEW_DARK_SURFACE: Rgb = [0x1A, 0x1D, 0x23];
+    pub const PREVIEW_DARK_BUBBLE: Rgb = [0x28, 0x2D, 0x34];
+    pub const PREVIEW_LIGHT_BUBBLE: Rgb = [0xE8, 0xEE, 0xF6];
+    /// Custom-bubble preview text, picked by the bubble's luminance.
+    pub const PREVIEW_TEXT_ON_LIGHT: Rgb = [0x0F, 0x17, 0x2A];
+    pub const PREVIEW_IN_TEXT_ON_DARK: Rgb = [0xD7, 0xDA, 0xE0];
+    pub const PREVIEW_IN_META_ON_LIGHT: Rgb = [0x64, 0x74, 0x8B];
+    pub const PREVIEW_IN_META_ON_DARK: Rgb = [0x8E, 0x96, 0xA5];
+    pub const PREVIEW_OUT_TEXT_ON_DARK: Rgb = [0xEB, 0xF0, 0xF6];
+    pub const PREVIEW_OUT_META_ON_LIGHT: Rgb = [0x47, 0x5C, 0x7A];
+    pub const PREVIEW_OUT_META_ON_DARK: Rgb = [0x9A, 0xAB, 0xC0];
+
+    /// OpenStreetMap-style fallback grid and map chrome.
+    pub const MAP_DARK_BG: Rgb = [0x21, 0x29, 0x36];
+    pub const MAP_DARK_MINOR_ROAD: Rgb = [0x2F, 0x3A, 0x4A];
+    pub const MAP_DARK_MAJOR_ROAD: Rgb = [0x40, 0x4F, 0x63];
+    pub const MAP_DARK_PARK: Rgba = [0x22, 0x5A, 0x3E, 0x6E];
+    pub const MAP_LIGHT_BG: Rgb = [0xEE, 0xF2, 0xF7];
+    pub const MAP_LIGHT_MINOR_ROAD: Rgb = [0xDA, 0xE2, 0xEC];
+    pub const MAP_LIGHT_MAJOR_ROAD: Rgb = [0xFD, 0xE6, 0x8A];
+    pub const MAP_LIGHT_PARK: Rgba = [0xBB, 0xF7, 0xD0, 0x96];
+    pub const MAP_PLACEHOLDER: Rgb = [0xE2, 0xE8, 0xF0];
+    pub const MAP_ATTRIBUTION_TEXT: Rgb = [0x1E, 0x29, 0x3B];
+    pub const MAP_PIN: Rgb = [0xEF, 0x44, 0x44];
+    pub const MAP_PIN_BORDER: Rgb = [0xB9, 0x1C, 0x1C];
+
+    /// Dark chrome of the call stage and the photo/video/map viewers.
+    pub const MEDIA_STAGE: Rgb = [0x0F, 0x14, 0x1E];
+    pub const MEDIA_TILE: Rgb = [0x0A, 0x0E, 0x16];
+    pub const MEDIA_TILE_EDGE: Rgb = [0x08, 0x0B, 0x12];
+    pub const MEDIA_TILE_STROKE: Rgba = [0x94, 0xA3, 0xB8, 0x46];
+    pub const MEDIA_BACKDROP_DARK: Rgba = [0x18, 0x1A, 0x1F, 0xF4];
+    pub const MEDIA_BACKDROP_LIGHT: Rgba = [0x18, 0x1C, 0x24, 0xE4];
+    pub const MEDIA_VIEWER_BG: Rgba = [0x0C, 0x0E, 0x12, 0xF8];
+    pub const MEDIA_CONTROLS_BG: Rgba = [0x1A, 0x1D, 0x24, 0xF0];
+    pub const MEDIA_TOOLBAR_BG: Rgba = [0x0F, 0x17, 0x2A, 0xF0];
+    pub const MEDIA_META_TEXT: Rgb = [0xBA, 0xC8, 0xDC];
+    /// Label on the green "accept call" button in dark mode.
+    pub const CALL_ACCEPT_FG_DARK: Rgb = [0x0A, 0x14, 0x0E];
+}
 
 /// Built-in tokens for the requested mode.
 pub fn palette(dark: bool) -> &'static PaletteTokens {

@@ -470,7 +470,7 @@ nội dung vẫn bị che.
 - [x] PR-7 Phím tắt điều hướng (chờ thử với UniKey/EVKey và IME trên Windows)
 - [x] PR-8 Toast lỗi
 - [x] PR-9 Giảm chuyển động theo hệ điều hành (phần Windows chưa biên dịch thử được trong container)
-- [ ] PR-10 Màu về palette + R14
+- [x] PR-10 Màu về palette + R14 (ngưỡng 0)
 - [ ] PR-11 AccessKit
 - [ ] PR-12 Vùng bấm tối thiểu
 - [ ] PR-13 Đồng bộ `DESIGN.md`

@@ -263,9 +263,9 @@ pub(super) fn render_call_card_widget(
 ) -> Option<BubbleAction> {
     let mut action = None;
     let accent = if card.is_missed_or_failed {
-        Color32::from_rgb(239, 68, 68)
+        pal.danger_text
     } else {
-        Color32::from_rgb(34, 197, 94)
+        pal.accent_online
     };
 
     ui.set_width(card_width);
@@ -1074,11 +1074,7 @@ pub(super) fn render_date_divider(ui: &mut egui::Ui, msg: &ChatMessage, pal: &Th
         if left_space > 0.0 {
             ui.add_space(left_space);
         }
-        let pill_bg = if pal.is_dark {
-            Color32::from_rgba_unmultiplied(30, 34, 41, 235)
-        } else {
-            Color32::from_rgba_unmultiplied(219, 228, 240, 215)
-        };
+        let pill_bg = with_alpha(pal.bg_elevated, 230);
         egui::Frame::none()
             .fill(pill_bg)
             .rounding(Rounding::same(10.0))
@@ -1087,11 +1083,7 @@ pub(super) fn render_date_divider(ui: &mut egui::Ui, msg: &ChatMessage, pal: &Th
                 ui.label(
                     RichText::new(label)
                         .role(TextRole::Label)
-                        .color(if pal.is_dark {
-                            Color32::from_rgb(215, 218, 224)
-                        } else {
-                            pal.text_secondary
-                        })
+                        .color(pal.text_secondary)
                         .strong(),
                 );
             });
@@ -2155,12 +2147,12 @@ pub(super) fn paint_map_pin(painter: &egui::Painter, tip: Pos2) {
     painter.circle_filled(
         Pos2::new(tip.x, tip.y + 1.5),
         5.5,
-        Color32::from_rgba_unmultiplied(15, 23, 42, 72),
+        Color32::from_black_alpha(72),
     );
     let head_center = Pos2::new(tip.x, tip.y - 16.0);
     let radius = 9.5_f32;
-    let pin_red = Color32::from_rgb(239, 68, 68);
-    let pin_border = Color32::from_rgb(185, 28, 28);
+    let pin_red = rgb(fixed::MAP_PIN);
+    let pin_border = rgb(fixed::MAP_PIN_BORDER);
 
     let pointer = vec![
         Pos2::new(head_center.x - radius * 0.78, head_center.y + radius * 0.45),
@@ -2181,17 +2173,17 @@ pub(super) fn paint_map_pin(painter: &egui::Painter, tip: Pos2) {
 pub(super) fn paint_map_fallback_grid(painter: &egui::Painter, rect: Rect, is_dark: bool) {
     let (bg, minor_road, major_road, park) = if is_dark {
         (
-            Color32::from_rgb(33, 41, 54),
-            Color32::from_rgb(47, 58, 74),
-            Color32::from_rgb(64, 79, 99),
-            Color32::from_rgba_unmultiplied(34, 90, 62, 110),
+            rgb(fixed::MAP_DARK_BG),
+            rgb(fixed::MAP_DARK_MINOR_ROAD),
+            rgb(fixed::MAP_DARK_MAJOR_ROAD),
+            rgba(fixed::MAP_DARK_PARK),
         )
     } else {
         (
-            Color32::from_rgb(238, 242, 247),
-            Color32::from_rgb(218, 226, 236),
-            Color32::from_rgb(253, 230, 138),
-            Color32::from_rgba_unmultiplied(187, 247, 208, 150),
+            rgb(fixed::MAP_LIGHT_BG),
+            rgb(fixed::MAP_LIGHT_MINOR_ROAD),
+            rgb(fixed::MAP_LIGHT_MAJOR_ROAD),
+            rgba(fixed::MAP_LIGHT_PARK),
         )
     };
     painter.rect_filled(rect, Rounding::same(8.0), bg);
@@ -2308,7 +2300,7 @@ fn render_location_card(
             painter.rect_filled(
                 map_rect,
                 rounding,
-                Color32::from_rgba_unmultiplied(15, 23, 42, 24),
+                Color32::from_black_alpha(24),
             );
         }
         paint_map_pin(&painter, map_rect.center());
@@ -2317,7 +2309,7 @@ fn render_location_card(
             f.layout_no_wrap(
                 "© OpenStreetMap".to_string(),
                 role_font(TextRole::Caption),
-                Color32::from_rgb(30, 41, 59),
+                rgb(fixed::MAP_ATTRIBUTION_TEXT),
             )
         });
         let pill_size = attr_galley.size() + Vec2::new(8.0, 4.0);
@@ -2331,12 +2323,12 @@ fn render_location_card(
         painter.rect_filled(
             pill_rect,
             Rounding::same(4.0),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 205),
+            Color32::from_white_alpha(205),
         );
         painter.galley(
             pill_rect.min + Vec2::new(4.0, 2.0),
             attr_galley,
-            Color32::from_rgb(30, 41, 59),
+            rgb(fixed::MAP_ATTRIBUTION_TEXT),
         );
     } else {
         paint_map_fallback_grid(&painter, map_rect, pal.is_dark);
@@ -2361,7 +2353,7 @@ fn render_location_card(
         painter.rect_filled(
             badge_rect,
             Rounding::same(10.0),
-            Color32::from_rgba_unmultiplied(15, 23, 42, 185),
+            Color32::from_black_alpha(185),
         );
         painter.galley(
             badge_rect.min + Vec2::new(7.0, 3.0),
@@ -2587,16 +2579,8 @@ pub(super) fn render_message_body(
     }
     let is_anti_recalled = !msg.is_outgoing && trimmed_text.starts_with("[Đã thu hồi]");
     if is_anti_recalled {
-        let badge_bg = if pal.is_dark {
-            Color32::from_rgba_unmultiplied(245, 158, 11, 36)
-        } else {
-            Color32::from_rgba_unmultiplied(245, 158, 11, 28)
-        };
-        let badge_fg = if pal.is_dark {
-            Color32::from_rgb(251, 191, 36)
-        } else {
-            Color32::from_rgb(180, 83, 9)
-        };
+        let badge_bg = pal.warning_bg;
+        let badge_fg = pal.warning;
         egui::Frame::none()
             .fill(badge_bg)
             .rounding(Rounding::same(6.0))
@@ -2738,7 +2722,7 @@ pub(super) fn render_message_body(
                         ui.painter().rect_filled(
                             resp.rect,
                             Rounding::same(12.0),
-                            Color32::from_rgba_unmultiplied(6, 10, 20, 88),
+                            Color32::from_black_alpha(88),
                         );
                     }
                     if extract_photo_user_caption(msg).is_none()
@@ -2771,7 +2755,7 @@ pub(super) fn render_message_body(
                         ui.painter().rect_filled(
                             pill_rect,
                             Rounding::same(8.0),
-                            Color32::from_rgba_unmultiplied(15, 23, 42, 180),
+                            Color32::from_black_alpha(180),
                         );
                         ui.painter().text(
                             pill_rect.center(),
@@ -4781,7 +4765,7 @@ fn media_save_overlay(ui: &mut egui::Ui, media_rect: Rect, id: Id) -> bool {
     ui.painter().circle_filled(
         btn.center(),
         size * 0.5,
-        Color32::from_rgba_unmultiplied(15, 23, 42, alpha),
+        Color32::from_black_alpha(alpha),
     );
     draw_lucide_icon(
         ui.painter(),
@@ -4973,11 +4957,7 @@ fn render_video_fallback_card(
     text_col: Color32,
     pal: &ThemePalette,
 ) -> Option<BubbleAction> {
-    let link_col = if pal.is_dark {
-        Color32::from_rgb(97, 175, 239)
-    } else {
-        pal.primary
-    };
+    let link_col = pal.link_text;
     let (icon, kind_label) = attachment_kind_label(AttachmentKind::Video);
     ui.label(
         RichText::new(format!("{icon}  {}", truncate_chars(title_str, 48)))
@@ -5112,11 +5092,11 @@ fn render_doc_card(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
         let icon_col = match kind {
-            AttachmentKind::Pdf => Color32::from_rgb(235, 87, 87),
-            AttachmentKind::Word => Color32::from_rgb(45, 120, 240),
-            AttachmentKind::Excel => Color32::from_rgb(39, 174, 96),
-            AttachmentKind::PowerPoint => Color32::from_rgb(242, 153, 74),
-            AttachmentKind::Archive => Color32::from_rgb(242, 201, 76),
+            AttachmentKind::Pdf => rgb(fixed::ATTACH_PDF),
+            AttachmentKind::Word => rgb(fixed::ATTACH_WORD),
+            AttachmentKind::Excel => rgb(fixed::ATTACH_EXCEL),
+            AttachmentKind::PowerPoint => rgb(fixed::ATTACH_POWERPOINT),
+            AttachmentKind::Archive => rgb(fixed::ATTACH_ARCHIVE),
             _ => pal.primary,
         };
         let (badge_rect, _) = ui.allocate_exact_size(Vec2::new(40.0, 40.0), Sense::hover());
@@ -5274,7 +5254,7 @@ fn render_doc_card(
         ui.painter().rect_filled(
             pill_rect,
             Rounding::same(6.0),
-            Color32::from_rgba_unmultiplied(15, 23, 42, 200),
+            Color32::from_black_alpha(200),
         );
         ui.painter().text(
             pill_rect.center(),
@@ -7197,11 +7177,7 @@ pub(super) fn bubble_context_menu(
         .fixed_pos(pos)
         .show(ui.ctx(), |ui| {
             let frame_resp = egui::Frame::none()
-                .fill(if pal.is_dark {
-                    Color32::from_rgb(33, 37, 43)
-                } else {
-                    Color32::WHITE
-                })
+                .fill(pal.bg_popover)
                 .stroke(Stroke::new(1.0_f32, pal.border))
                 .rounding(Rounding::same(8.0))
                 .shadow(egui::epaint::Shadow {
@@ -7571,7 +7547,7 @@ pub(super) fn bubble_context_menu(
                         && msg.text.trim() != "[Tin nhắn đã thu hồi]"
                         && !msg.text.starts_with("[Đã thu hồi]")
                     {
-                        if menu_item(ui, lucide::BAN, "Thu hồi", Color32::from_rgb(249, 115, 22))
+                        if menu_item(ui, lucide::BAN, "Thu hồi", pal.warning)
                             .clicked()
                         {
                             action = Some(BubbleAction::RecallForEveryone);
@@ -7583,7 +7559,7 @@ pub(super) fn bubble_context_menu(
                         ui,
                         lucide::TRASH_2,
                         "Xóa chỉ ở phía tôi",
-                        Color32::from_rgb(239, 68, 68),
+                        pal.danger_text,
                     )
                     .clicked()
                     {
@@ -7648,11 +7624,7 @@ pub(super) fn bubble_context_menu(
                 .fixed_pos(fly_pos)
                 .show(ui.ctx(), |ui| {
                     egui::Frame::none()
-                        .fill(if pal.is_dark {
-                            Color32::from_rgb(33, 37, 43)
-                        } else {
-                            Color32::WHITE
-                        })
+                        .fill(pal.bg_popover)
                         .stroke(Stroke::new(1.0_f32, pal.border))
                         .rounding(Rounding::same(8.0))
                         .shadow(egui::epaint::Shadow {
@@ -7897,15 +7869,15 @@ pub(super) fn render_quote_block_with_media(
     } else {
         (pal.bubble_in_text, pal.bubble_in_meta)
     };
-    let bar_col = Color32::from_rgb(102, 166, 255);
+    let bar_col = pal.primary_hover;
     let bg_col = if outgoing && pal.is_dark {
-        Color32::from_rgba_unmultiplied(0, 0, 0, 42)
+        Color32::from_black_alpha(42)
     } else if outgoing {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 150)
+        Color32::from_white_alpha(150)
     } else if pal.is_dark {
-        Color32::from_rgba_unmultiplied(0, 0, 0, 42)
+        Color32::from_black_alpha(42)
     } else {
-        Color32::from_rgb(229, 241, 255)
+        pal.bg_selected
     };
 
     let empty_failed = HashMap::new();
@@ -7956,7 +7928,7 @@ pub(super) fn render_quote_block_with_media(
                         ui.painter().circle_filled(
                             img_resp.rect.center(),
                             8.0,
-                            Color32::from_rgba_unmultiplied(0, 0, 0, 145),
+                            Color32::from_black_alpha(145),
                         );
                         let c = img_resp.rect.center();
                         ui.painter().add(egui::Shape::convex_polygon(
@@ -8163,11 +8135,7 @@ pub(super) fn render_hover_reaction_bar(
         .fixed_pos(Pos2::new(x, y))
         .show(ui.ctx(), |ui| {
             egui::Frame::none()
-                .fill(if pal.is_dark {
-                    Color32::from_rgb(33, 37, 43)
-                } else {
-                    Color32::WHITE
-                })
+                .fill(pal.bg_popover)
                 .stroke(Stroke::new(1.0_f32, pal.border))
                 .rounding(Rounding::same(8.0))
                 .shadow(egui::epaint::Shadow {

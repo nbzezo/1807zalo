@@ -50,7 +50,7 @@ pub use messages::{
     bubble_cluster_rounding, code_copy_label, CODE_COPIED_FEEDBACK_SECS, CODE_COPIED_LABEL,
     CODE_COPY_LABEL, CODE_COPY_TOOLTIP,
 };
-pub use theme::palette_text_contrasts;
+pub use theme::{export_theme_template, palette_text_contrasts};
 pub use messages::{
     classify_oa_banner_state, compute_oa_banner_size, compute_oa_card_width,
     compute_video_thumb_size, cover_uv_for, extract_oa_card_view, image_file_preview_size,
@@ -62,6 +62,7 @@ use messages::*;
 use poll_card::*;
 use stickers::*;
 use theme::*;
+use tokens::fixed;
 use type_scale::TextRole;
 use toast::{prepare_toast_payload, ToastKind};
 pub use crate::media::run_bounded_pipe_command;
@@ -2645,11 +2646,11 @@ fn paint_traffic_lights(ui: &mut egui::Ui, close_hides: bool) -> (Rect, [bool; 3
     let group_hover = ui.rect_contains_pointer(rect);
     let specs: [(Color32, &str); 3] = [
         (
-            Color32::from_rgb(255, 95, 87),
+            rgb(fixed::WINDOW_CLOSE_MAC),
             if close_hides { "Ẩn cửa sổ" } else { "Đóng ứng dụng" },
         ),
-        (Color32::from_rgb(254, 188, 46), "Thu nhỏ"),
-        (Color32::from_rgb(40, 200, 64), "Phóng to / Khôi phục"),
+        (rgb(fixed::WINDOW_MINIMIZE_MAC), "Thu nhỏ"),
+        (rgb(fixed::WINDOW_ZOOM_MAC), "Phóng to / Khôi phục"),
     ];
     let glyph = Color32::from_black_alpha(150);
     let mut clicked = [false; 3];
@@ -9405,7 +9406,7 @@ impl ZaloGuiApp {
                                 ui.painter().rect_filled(
                                     close_rect,
                                     Rounding::ZERO,
-                                    Color32::from_rgb(232, 17, 35),
+                                    rgb(fixed::WINDOW_CLOSE_HOVER_WIN),
                                 );
                             }
                             let close_fg = if close_resp.hovered() {
@@ -9789,7 +9790,7 @@ pub fn blur_qr_color_image(src: &egui::ColorImage) -> egui::ColorImage {
             let r = (p[0] * 0.72 + 248.0 * 0.28).round().max(0.0).min(255.0) as u8;
             let g = (p[1] * 0.72 + 250.0 * 0.28).round().max(0.0).min(255.0) as u8;
             let b = (p[2] * 0.72 + 252.0 * 0.28).round().max(0.0).min(255.0) as u8;
-            Color32::from_rgb(r, g, b)
+            rgb([r, g, b])
         })
         .collect();
     egui::ColorImage { size: [w, h], pixels }
@@ -10502,16 +10503,11 @@ impl ZaloGuiApp {
                                     Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                                     Color32::WHITE,
                                 );
-                                let [r, g, b, _] = pal.bg_elevated.to_array();
+                                
                                 ui.painter().rect_filled(
                                     qr_box_rect,
                                     Rounding::same(12.0),
-                                    Color32::from_rgba_unmultiplied(
-                                        r,
-                                        g,
-                                        b,
-                                        if pal.is_dark { 172 } else { 190 },
-                                    ),
+                                    with_alpha(pal.bg_elevated, if pal.is_dark { 172 } else { 190 }),
                                 );
                             } else {
                                 ui.painter().rect_filled(
@@ -10620,16 +10616,11 @@ impl ZaloGuiApp {
                                     Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                                     Color32::WHITE,
                                 );
-                                let [r, g, b, _] = pal.bg_elevated.to_array();
+                                
                                 ui.painter().rect_filled(
                                     qr_box_rect,
                                     Rounding::same(12.0),
-                                    Color32::from_rgba_unmultiplied(
-                                        r,
-                                        g,
-                                        b,
-                                        if pal.is_dark { 172 } else { 190 },
-                                    ),
+                                    with_alpha(pal.bg_elevated, if pal.is_dark { 172 } else { 190 }),
                                 );
                             } else {
                                 ui.painter().rect_filled(

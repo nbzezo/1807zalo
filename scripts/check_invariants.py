@@ -105,6 +105,11 @@ MAX_GUI_MANUAL_TIMERS = 33
 # ratchet now works as a ban; theme.rs and type_scale.rs own the only numeric sizes.
 MAX_FONT_SIZE_LITERALS = 0
 FONT_SIZE_EXEMPT_FILES = {"src/gui/theme.rs", "src/gui/type_scale.rs"}
+# R14: hard-coded colors in GUI code. Every color outside theme.rs / tokens.rs comes from the
+# palette or a named `tokens::fixed` constant; the migration brought this to 0 (a ban).
+MAX_HARDCODED_COLORS = 0
+COLOR_EXEMPT_FILES = {"src/gui/theme.rs", "src/gui/tokens.rs"}
+HARDCODED_COLOR_RE = re.compile(r"Color32::from_rgb(?:a_unmultiplied|a_premultiplied)?\(")
 FONT_SIZE_LITERAL_RE = re.compile(
     r"\.size\(\s*\d+(?:\.\d+)?(?:_?f32)?\s*\)"
     r"|FontId::(?:proportional|monospace)\(\s*\d"
@@ -480,6 +485,36 @@ def check_r13_font_size_literals() -> list[Violation]:
     return violations
 
 
+def check_r14_palette_only() -> list[Violation]:
+    violations: list[Violation] = []
+    hits: list[tuple[str, str]] = []
+    for path in GUI_FILES:
+        rel = path.relative_to(ROOT).as_posix()
+        if rel in COLOR_EXEMPT_FILES:
+            continue
+        for lineno, raw in split_prod_lines(path):
+            code = strip_strings_and_comments(raw)
+            if HARDCODED_COLOR_RE.search(code):
+                hits.append((f"{rel}:{lineno}", raw.strip()))
+    if len(hits) > MAX_HARDCODED_COLORS:
+        for location, snippet in hits[: max(1, 20 - MAX_HARDCODED_COLORS)]:
+            violations.append(
+                Violation(
+                    rule="R14:palette-only-ratchet",
+                    location=f"{location} (count={len(hits)} > limit={MAX_HARDCODED_COLORS})",
+                    snippet=snippet,
+                    fix_hint=(
+                        "FIX ROOT CAUSE: Do not hard-code colors in GUI code; they ignore theme.json and "
+                        "the light/dark modes. Use a `ThemePalette` field (add one to `tokens::DARK`/`LIGHT` "
+                        "for both modes if needed), a named `tokens::fixed` constant via `rgb()`/`rgba()`, "
+                        "`with_alpha(pal.x, a)`, or `Color32::from_black_alpha`/`from_white_alpha` for "
+                        f"neutral veils (limit <= {MAX_HARDCODED_COLORS})."
+                    ),
+                )
+            )
+    return violations
+
+
 def check_r8_no_windows_powershell_gui_notify() -> list[Violation]:
     violations: list[Violation] = []
     fix = (
@@ -654,6 +689,7 @@ def main() -> int:
         ("R11 Legacy top-level re-notes prohibition", check_r11_no_legacy_root_re_notes),
         ("R12 Canonical group ID boundary (group_wire_id)", check_r12_canonical_group_id_boundary),
         (f"R13 Font size literal ratchet (<= {MAX_FONT_SIZE_LITERALS})", check_r13_font_size_literals),
+        (f"R14 Palette-only colors ratchet (<= {MAX_HARDCODED_COLORS})", check_r14_palette_only),
     ]
 
     all_violations: list[Violation] = []
