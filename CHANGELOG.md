@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
 ### Đổi tên & nhận diện
 
 - **Đổi tên ứng dụng thành `1807zalo`**: Tên cửa sổ, khay hệ thống, thông báo, file chạy (`1807zalo` / `1807zalo.exe`), bộ cài, gói `.deb`/`.rpm`/AppImage/DMG và tài liệu. Định danh mã hoá phiên (`session_vault`), khoá keychain và biến môi trường `CTDOZLITE_*` được giữ nguyên nên không ai bị đăng xuất.
