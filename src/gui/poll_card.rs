@@ -164,7 +164,7 @@ pub(super) fn render_poll_card(
                 ui.vertical(|ui| {
                     ui.label(
                         RichText::new("BÌNH CHỌN")
-                            .size(10.5)
+                            .role(TextRole::Caption)
                             .strong()
                             .color(pal.text_muted),
                     );
@@ -176,7 +176,7 @@ pub(super) fn render_poll_card(
                     ui.add(
                         egui::Label::new(
                             RichText::new(question.trim())
-                                .size(14.5)
+                                .role(TextRole::Title)
                                 .strong()
                                 .color(pal.text_primary),
                         )
@@ -196,7 +196,7 @@ pub(super) fn render_poll_card(
                                 ui.spinner();
                                 ui.label(
                                     RichText::new("Đang tải bình chọn…")
-                                        .size(12.5)
+                                        .role(TextRole::Label)
                                         .color(pal.text_secondary),
                                 );
                             });
@@ -209,7 +209,7 @@ pub(super) fn render_poll_card(
                                         "Có lỗi xảy ra khi lấy thông tin bình chọn ({})",
                                         st.error.as_deref().unwrap_or_default()
                                     ))
-                                    .size(12.5)
+                                    .role(TextRole::Label)
                                     .color(pal.danger_text),
                                 )
                                 .wrap(),
@@ -258,7 +258,7 @@ fn render_poll_body(
     if !flags.is_empty() {
         ui.label(
             RichText::new(flags.join(" · "))
-                .size(11.5)
+                .role(TextRole::Caption)
                 .color(pal.text_muted),
         );
     }
@@ -317,7 +317,7 @@ fn render_poll_body(
         let galley = ui.fonts(|f| {
             f.layout(
                 opt.content.clone(),
-                FontId::proportional(13.0),
+                role_font(TextRole::Body),
                 pal.text_primary,
                 text_w,
             )
@@ -332,7 +332,7 @@ fn render_poll_body(
                 Pos2::new(rect.right() - 10.0, rect.center().y),
                 egui::Align2::RIGHT_CENTER,
                 count_text,
-                FontId::proportional(12.5),
+                role_font(TextRole::Label),
                 pal.text_secondary,
             );
         }
@@ -348,7 +348,7 @@ fn render_poll_body(
             ui.add(
                 egui::Label::new(
                     RichText::new(voter_line(&opt.voters, names, my_uid))
-                        .size(11.0)
+                        .role(TextRole::Caption)
                         .color(pal.text_muted),
                 )
                 .wrap(),
@@ -372,7 +372,7 @@ fn render_poll_body(
                 format!("{voters} người bình chọn")
             }
         };
-        ui.label(RichText::new(summary).size(11.5).color(pal.text_secondary));
+        ui.label(RichText::new(summary).role(TextRole::Label).color(pal.text_secondary));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if st.voting {
                 ui.spinner();
@@ -386,7 +386,7 @@ fn render_poll_body(
                 };
                 ui.label(
                     RichText::new(format!("{icon} {}", b.label()))
-                        .size(11.5)
+                        .role(TextRole::Caption)
                         .color(pal.text_muted),
                 );
                 return;
@@ -399,7 +399,7 @@ fn render_poll_body(
                 "Đổi lựa chọn"
             };
             let btn =
-                egui::Button::new(RichText::new(label).size(12.5).strong().color(if changed {
+                egui::Button::new(RichText::new(label).role(TextRole::Label).strong().color(if changed {
                     pal.primary_fg
                 } else {
                     pal.text_muted
@@ -425,7 +425,7 @@ fn render_poll_body(
     if d.is_hide_vote_preview && block.is_none() {
         ui.label(
             RichText::new("Bạn không thể thay đổi lựa chọn sau khi bình chọn")
-                .size(11.0)
+                .role(TextRole::Caption)
                 .color(pal.text_muted),
         );
     }

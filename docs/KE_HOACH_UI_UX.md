@@ -462,8 +462,8 @@ nội dung vẫn bị che.
 - [x] PR-3 Landing: tương phản, focus, link bỏ qua, giảm chuyển động, tự host Be Vietnam Pro (bước "Thống nhất nhận diện" màu nhấn chưa làm, chờ duyệt ảnh)
 - [x] PR-4 Nền móng thang cỡ chữ + R13 (chờ kiểm tra bằng mắt trên Windows)
 - [x] PR-5a Chữ dưới 11px, badge dạng pill, tim bằng icon
-- [ ] PR-5b `workspace.rs`
-- [ ] PR-5c `messages.rs` và thẻ liên quan
+- [x] PR-5b `workspace.rs`
+- [x] PR-5c `messages.rs` và thẻ liên quan
 - [ ] PR-5d `modals.rs`
 - [ ] PR-5e Phần còn lại, R13 thành luật cấm
 - [ ] PR-6 Vòng focus

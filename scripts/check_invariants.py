@@ -103,7 +103,7 @@ MAX_REGULAR_COMMENTS = 1238
 MAX_GUI_MANUAL_TIMERS = 33
 # R13: hard-coded font sizes in GUI code; each type-scale migration batch lowers this ceiling
 # until it reaches 0 and becomes a ban. theme.rs and type_scale.rs own the numeric sizes.
-MAX_FONT_SIZE_LITERALS = 887
+MAX_FONT_SIZE_LITERALS = 547
 FONT_SIZE_EXEMPT_FILES = {"src/gui/theme.rs", "src/gui/type_scale.rs"}
 FONT_SIZE_LITERAL_RE = re.compile(
     r"\.size\(\s*\d+(?:\.\d+)?(?:_?f32)?\s*\)"
