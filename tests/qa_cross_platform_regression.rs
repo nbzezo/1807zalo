@@ -439,6 +439,15 @@ fn qa_sqlite_timeline_user_feed_and_realtime_like_comment_override() {
 // 2. MULTI-ACCOUNT SNAPSHOT & QUICK-LOGIN LIFECYCLE (`src/account_manager.rs`)
 // ============================================================================
 
+fn read_marker(path: &str) -> String {
+    let conn = rusqlite::Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    conn.query_row("SELECT v FROM marker", [], |r| r.get(0)).unwrap()
+}
+
 #[test]
 fn qa_multi_account_snapshot_list_switch_and_delete_lifecycle() {
     let _guard = CWD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -459,19 +468,26 @@ fn qa_multi_account_snapshot_list_switch_and_delete_lifecycle() {
         });
         std::fs::write("session.json", session_acc1.to_string()).unwrap();
         std::fs::write("threads_cache.json", r#"[{"id":"thread_acc1"}]"#).unwrap();
-        std::fs::write("zalo_history.db", b"sqlite_acc1_bytes").unwrap();
+        // Migration now uses the SQLite backup API, so the legacy DB must be a real database.
+        {
+            let legacy = rusqlite::Connection::open("zalo_history.db").unwrap();
+            legacy
+                .execute_batch(
+                    "CREATE TABLE marker(v TEXT); INSERT INTO marker(v) VALUES ('sqlite_acc1');",
+                )
+                .unwrap();
+        }
 
         save_current_account_snapshot("111000111").unwrap();
         assert_eq!(
             std::fs::read_to_string("accounts/111000111_threads.json").unwrap(),
             r#"[{"id":"thread_acc1"}]"#
         );
-        assert_eq!(
-            std::fs::read("accounts/111000111_history.db").unwrap(),
-            b"sqlite_acc1_bytes"
-        );
-        assert!(!std::path::Path::new("threads_cache.json").exists());
-        assert!(!std::path::Path::new("zalo_history.db").exists());
+        assert_eq!(read_marker("accounts/111000111_history.db"), "sqlite_acc1");
+        let acc1_db_bytes = std::fs::read("accounts/111000111_history.db").unwrap();
+        // Legacy root files are kept as a recovery copy until an explicit cleanup.
+        assert!(std::path::Path::new("threads_cache.json").exists());
+        assert!(std::path::Path::new("zalo_history.db").exists());
 
         // 2) Tài khoản 2 (UIN: 222000222): lưu trực tiếp vào `accounts/222000222_*`.
         // Dù root có file cũ còn sót cũng KHÔNG được ghi đè lên tài khoản 2.
@@ -518,7 +534,7 @@ fn qa_multi_account_snapshot_list_switch_and_delete_lifecycle() {
         assert!(!std::path::Path::new("zalo_history.db").exists());
         assert_eq!(
             std::fs::read("accounts/111000111_history.db").unwrap(),
-            b"sqlite_acc1_bytes"
+            acc1_db_bytes
         );
         assert_eq!(
             std::fs::read("accounts/222000222_history.db").unwrap(),
@@ -540,7 +556,7 @@ fn qa_multi_account_snapshot_list_switch_and_delete_lifecycle() {
         );
         assert_eq!(
             std::fs::read("accounts/111000111_history.db").unwrap(),
-            b"sqlite_acc1_bytes"
+            acc1_db_bytes
         );
 
         // Chuyển sang UIN không tồn tại phải trả lỗi an toàn
