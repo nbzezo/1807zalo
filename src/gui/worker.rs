@@ -1,6 +1,8 @@
 use super::*;
 
-pub(super) static KNOWN_THREADS: std::sync::Mutex<(String, u64, Vec<(String, String, bool)>)> =
+type KnownThreads = (String, u64, Vec<(String, String, bool)>);
+
+pub(super) static KNOWN_THREADS: std::sync::Mutex<KnownThreads> =
     std::sync::Mutex::new((String::new(), 0, Vec::new()));
 
 pub(super) static VANISH_THREADS: std::sync::Mutex<(String, u64, Vec<String>)> =
@@ -2477,7 +2479,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 let _ = gui_tx_sched.send(GuiEvent::ScheduledListUpdated);
                                 ctx_sched.request_repaint();
                             }
-                            let now_ts = crate::login::unix_now() as i64;
+                            let now_ts = crate::login::unix_now();
                             let due = crate::scheduler::claim_due_scheduled_messages(
                                 &db_path,
                                 now_ts,
@@ -2561,7 +2563,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 continue;
                             }
                             db_compact_ticks = db_compact_ticks.wrapping_add(1);
-                            if db_compact_ticks % 900 == 0 {
+                            if db_compact_ticks.is_multiple_of(900) {
                                 let compact_db = crate::store::db_path_for_account(&cur_uin);
                                 let _ = tokio::task::spawn_blocking(move || {
                                     crate::chat::with_account_storage_lock(|| {
@@ -2676,7 +2678,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             if cur_uin.is_empty() {
                                 continue;
                             }
-                            let now_sec = crate::login::unix_now() as i64;
+                            let now_sec = crate::login::unix_now();
                             let due: Vec<crate::store::ReminderItem> =
                                 tokio::task::spawn_blocking(move || {
                                     let mut out = Vec::new();
@@ -2909,7 +2911,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             crate::chat::dispatch_file_done_controls(data_node);
                                             let mute_evs = crate::chat::extract_mute_controls(
                                                 data_node,
-                                                crate::login::unix_now() as i64,
+                                                crate::login::unix_now(),
                                             );
                                             if !mute_evs.is_empty()
                                                 && session_matches_activation(
@@ -3857,7 +3859,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     .as_ref()
                                     .map(|l| l.uin.clone())
                                     .unwrap_or_default();
-                                let action_now = crate::login::unix_now() as i64;
+                                let action_now = crate::login::unix_now();
                                 let set_ok = match crate::chat::set_mute_conversation(
                                     &s,
                                     &thread_id,
@@ -3900,7 +3902,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             .load(std::sync::atomic::Ordering::SeqCst)
                                             == post_write_epoch
                                     {
-                                        let sync_now = crate::login::unix_now() as i64;
+                                        let sync_now = crate::login::unix_now();
                                         if let Some(mut mute_map) = crate::unread::extract_mute_map(
                                             &mute_resp,
                                             sync_now,
@@ -5080,7 +5082,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 let req_clone = request.clone();
                                 let wipe_gen_inner = std::sync::Arc::clone(&wipe_gen_clone);
                                 enum LocalPageOutcome {
-                                    Loaded(Option<Thread>),
+                                    Loaded(Option<Box<Thread>>),
                                     Stale,
                                 }
                                 let outcome = tokio::task::spawn_blocking(move || {
@@ -5109,13 +5111,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                     crate::store::MessageStore::PRELOAD_MSGS,
                                                 )
                                                 .ok()
-                                                .map(|_| thread)
+                                                .map(|_| Box::new(thread))
                                         });
                                     LocalPageOutcome::Loaded(loaded)
                                 })
                                 .await;
                                 let Ok(LocalPageOutcome::Loaded(thread)) = outcome else {
-                                    if let Err(_) = outcome {
+                                    if outcome.is_err() {
                                         let _ = gui_tx_clone.send(GuiEvent::LocalHistoryLoaded {
                                             request,
                                             thread: None,
@@ -5132,7 +5134,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                                 let _ = gui_tx_clone.send(GuiEvent::LocalHistoryLoaded {
                                     request,
-                                    thread,
+                                    thread: thread.map(|t| *t),
                                 });
                                 ctx_clone.request_repaint();
                             });
@@ -5176,15 +5178,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     },
                                 );
                             }
+                            type HistoryLoadInflightMap = std::collections::HashMap<
+                                (u64, u64, String),
+                                HistoryLoadInflightEntry,
+                            >;
                             struct HistoryLoadInflightGuard {
-                                map: std::sync::Arc<
-                                    std::sync::Mutex<
-                                        std::collections::HashMap<
-                                            (u64, u64, String),
-                                            HistoryLoadInflightEntry,
-                                        >,
-                                    >,
-                                >,
+                                map: std::sync::Arc<std::sync::Mutex<HistoryLoadInflightMap>>,
                                 key: (u64, u64, String),
                                 owner_id: u64,
                             }
@@ -5357,7 +5356,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 );
                                             }
                                             let loaded_from_db = t.messages.len();
-                                            let persisted_fp = |msgs: &[crate::chat::ChatMessage]| -> Vec<(String, String, String, String, String, i64, bool, String)> {
+                                            type PersistedFingerprint = (String, String, String, String, String, i64, bool, String);
+                                            let persisted_fp = |msgs: &[crate::chat::ChatMessage]| -> Vec<PersistedFingerprint> {
                                                 msgs.iter()
                                                     .map(|m| {
                                                         let sm = crate::store::StoredMessage::from(m);
@@ -6037,7 +6037,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 text,
                                                 time: now,
                                                 is_outgoing: true,
-                                                ts: (crate::login::unix_now() * 1000) as i64,
+                                                ts: (crate::login::unix_now() * 1000),
                                                 delivery: crate::message_model::DeliveryState::ServerAccepted,
                                                 link_url: Some(meta.url),
                                                 link_title: if meta.title.is_empty() {
@@ -6109,8 +6109,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         });
                                         if crate::session::SessionStatus::from_error(&e)
                                             == crate::session::SessionStatus::Expired
-                                        {
-                                            if !QR_LOGIN_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
+                                            && !QR_LOGIN_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
                                                 && session_matches_active(&s)
                                             {
                                                 let had_login = {
@@ -6135,7 +6134,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                     }
                                                 }
                                             }
-                                        }
                                         ctx_clone.request_repaint();
                                     }
                                 }
@@ -6222,7 +6220,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 text: clean_text.to_string(),
                                                 time: crate::ui::clock(),
                                                 is_outgoing: true,
-                                                ts: (crate::login::unix_now() * 1000) as i64,
+                                                ts: (crate::login::unix_now() * 1000),
                                                 delivery: crate::message_model::DeliveryState::ServerAccepted,
                                                 link_url: msg.link_url.clone(),
                                                 link_thumb: msg.link_thumb.clone(),
@@ -6513,7 +6511,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             old_text,
                                             new_text,
                                             new_msg_id: final_id,
-                                            new_ts: (crate::login::unix_now() * 1000) as i64,
+                                            new_ts: (crate::login::unix_now() * 1000),
                                         });
                                     }
                                     Ok(resp) => {
@@ -6656,8 +6654,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         });
                                         if crate::session::SessionStatus::from_error(&e)
                                             == crate::session::SessionStatus::Expired
-                                        {
-                                            if !QR_LOGIN_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
+                                            && !QR_LOGIN_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
                                                 && session_matches_active(&s)
                                             {
                                                 let had_login = {
@@ -6683,7 +6680,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                     }
                                                 }
                                             }
-                                        }
                                         ctx_clone.request_repaint();
                                     }
                                 }
@@ -7954,7 +7950,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
-                                if let Ok((info_map, _)) = crate::chat::fetch_group_profiles(&s, &[group_id.clone()]).await {
+                                if let Ok((info_map, _)) = crate::chat::fetch_group_profiles(&s, std::slice::from_ref(&group_id)).await {
                                     if let Some(info) = info_map.get(&group_id) {
                                         let mut member_uids: Vec<String> = Vec::new();
                                         if let Some(arr) = info.get("memVerList").and_then(serde_json::Value::as_array) {
@@ -9536,111 +9532,6 @@ pub(crate) fn capture_screen_interactive(gui_tx: crate::gui::GuiTx, ctx: egui::C
     }
 }
 
-#[cfg(test)]
-mod streaming_download_tests {
-    use super::*;
-    use tokio::io::AsyncWriteExt;
-
-    fn unique_temp_dir(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "1807zalo_stream_test_{}_{}_{}",
-            tag,
-            std::process::id(),
-            crate::login::unix_now()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[tokio::test]
-    async fn stream_response_to_unique_file_writes_multi_chunk_and_deduplicates_name() {
-        let payload: Vec<u8> = (0..(256 * 1024)).map(|i| (i % 251) as u8).collect();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-
-        let server_payload = payload.clone();
-        let server = tokio::spawn(async move {
-            for _ in 0..2 {
-                let (mut sock, _) = listener.accept().await.unwrap();
-                let mut req_buf = [0u8; 1024];
-                let _ = tokio::io::AsyncReadExt::read(&mut sock, &mut req_buf).await;
-                let header = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    server_payload.len()
-                );
-                sock.write_all(header.as_bytes()).await.unwrap();
-                for part in server_payload.chunks(16 * 1024) {
-                    sock.write_all(part).await.unwrap();
-                }
-                sock.shutdown().await.unwrap();
-            }
-        });
-
-        let dir = unique_temp_dir("ok");
-        let client = reqwest::Client::new();
-        let url = format!("http://{addr}/file.bin");
-
-        let mut resp1 = client.get(&url).send().await.unwrap();
-        let (name1, path1) =
-            stream_response_to_unique_file(&mut resp1, dir.clone(), "report.pdf".into())
-                .await
-                .unwrap();
-        assert_eq!(name1, "report.pdf");
-        assert_eq!(std::fs::read(&path1).unwrap(), payload);
-
-        let mut resp2 = client.get(&url).send().await.unwrap();
-        let (name2, path2) =
-            stream_response_to_unique_file(&mut resp2, dir.clone(), "report.pdf".into())
-                .await
-                .unwrap();
-        assert_eq!(name2, "report (1).pdf");
-        assert_eq!(std::fs::read(&path2).unwrap(), payload);
-
-        server.await.unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
-    async fn stream_response_to_unique_file_removes_partial_file_on_truncated_stream() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-
-        let server = tokio::spawn(async move {
-            let (mut sock, _) = listener.accept().await.unwrap();
-            let mut req_buf = [0u8; 1024];
-            let _ = tokio::io::AsyncReadExt::read(&mut sock, &mut req_buf).await;
-            let header = "HTTP/1.1 200 OK\r\nContent-Length: 500000\r\nConnection: close\r\n\r\n";
-            sock.write_all(header.as_bytes()).await.unwrap();
-            sock.write_all(&vec![b'A'; 4096]).await.unwrap();
-            let _ = sock.shutdown().await;
-        });
-
-        let dir = unique_temp_dir("truncated");
-        let client = reqwest::Client::new();
-        let mut resp = client
-            .get(format!("http://{addr}/broken.bin"))
-            .send()
-            .await
-            .unwrap();
-        let res = stream_response_to_unique_file(&mut resp, dir.clone(), "broken.bin".into()).await;
-        assert!(res.is_err(), "truncated HTTP body must return error");
-
-        let leftover: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .flatten()
-            .map(|e| e.file_name())
-            .collect();
-        assert!(
-            leftover.is_empty(),
-            "partial download file must be cleaned up on stream error, found: {leftover:?}"
-        );
-
-        server.await.unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
 fn load_backup_image(
     account: &str,
     media_id: &str,
@@ -9892,4 +9783,109 @@ fn export_print_page_png_blocking(
     }
 
     Ok((final_name, dest_path.display().to_string()))
+}
+
+#[cfg(test)]
+mod streaming_download_tests {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    fn unique_temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "1807zalo_stream_test_{}_{}_{}",
+            tag,
+            std::process::id(),
+            crate::login::unix_now()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn stream_response_to_unique_file_writes_multi_chunk_and_deduplicates_name() {
+        let payload: Vec<u8> = (0..(256 * 1024)).map(|i| (i % 251) as u8).collect();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server_payload = payload.clone();
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut req_buf = [0u8; 1024];
+                let _ = tokio::io::AsyncReadExt::read(&mut sock, &mut req_buf).await;
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    server_payload.len()
+                );
+                sock.write_all(header.as_bytes()).await.unwrap();
+                for part in server_payload.chunks(16 * 1024) {
+                    sock.write_all(part).await.unwrap();
+                }
+                sock.shutdown().await.unwrap();
+            }
+        });
+
+        let dir = unique_temp_dir("ok");
+        let client = reqwest::Client::new();
+        let url = format!("http://{addr}/file.bin");
+
+        let mut resp1 = client.get(&url).send().await.unwrap();
+        let (name1, path1) =
+            stream_response_to_unique_file(&mut resp1, dir.clone(), "report.pdf".into())
+                .await
+                .unwrap();
+        assert_eq!(name1, "report.pdf");
+        assert_eq!(std::fs::read(&path1).unwrap(), payload);
+
+        let mut resp2 = client.get(&url).send().await.unwrap();
+        let (name2, path2) =
+            stream_response_to_unique_file(&mut resp2, dir.clone(), "report.pdf".into())
+                .await
+                .unwrap();
+        assert_eq!(name2, "report (1).pdf");
+        assert_eq!(std::fs::read(&path2).unwrap(), payload);
+
+        server.await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn stream_response_to_unique_file_removes_partial_file_on_truncated_stream() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut req_buf = [0u8; 1024];
+            let _ = tokio::io::AsyncReadExt::read(&mut sock, &mut req_buf).await;
+            let header = "HTTP/1.1 200 OK\r\nContent-Length: 500000\r\nConnection: close\r\n\r\n";
+            sock.write_all(header.as_bytes()).await.unwrap();
+            sock.write_all(&vec![b'A'; 4096]).await.unwrap();
+            let _ = sock.shutdown().await;
+        });
+
+        let dir = unique_temp_dir("truncated");
+        let client = reqwest::Client::new();
+        let mut resp = client
+            .get(format!("http://{addr}/broken.bin"))
+            .send()
+            .await
+            .unwrap();
+        let res = stream_response_to_unique_file(&mut resp, dir.clone(), "broken.bin".into()).await;
+        assert!(res.is_err(), "truncated HTTP body must return error");
+
+        let leftover: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert!(
+            leftover.is_empty(),
+            "partial download file must be cleaned up on stream error, found: {leftover:?}"
+        );
+
+        server.await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

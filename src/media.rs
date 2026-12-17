@@ -117,6 +117,7 @@ fn is_usable_ffmpeg_file(path: &std::path::Path) -> bool {
     true
 }
 
+#[cfg(target_os = "windows")]
 fn scan_winget_gyan_ffmpeg(local_app_data: &std::path::Path) -> Option<std::path::PathBuf> {
     let pkgs = local_app_data.join("Microsoft").join("WinGet").join("Packages");
     let entries = std::fs::read_dir(&pkgs).ok()?;
@@ -154,14 +155,12 @@ fn resolve_ffmpeg_exe_with(
     win_programfiles_x86: Option<&std::path::Path>,
     include_system_fallbacks: bool,
 ) -> Option<std::path::PathBuf> {
-    for raw_opt in env_overrides {
-        if let Some(raw) = raw_opt {
-            let trimmed = raw.to_string_lossy().trim().trim_matches('"').to_string();
-            if !trimmed.is_empty() {
-                let p = std::path::PathBuf::from(trimmed);
-                if is_usable_ffmpeg_file(&p) {
-                    return Some(p);
-                }
+    for raw in env_overrides.iter().flatten() {
+        let trimmed = raw.to_string_lossy().trim().trim_matches('"').to_string();
+        if !trimmed.is_empty() {
+            let p = std::path::PathBuf::from(trimmed);
+            if is_usable_ffmpeg_file(&p) {
+                return Some(p);
             }
         }
     }
@@ -288,7 +287,7 @@ pub fn resolve_ffmpeg_exe() -> Option<std::path::PathBuf> {
 
 /// Build a `Command` targeting the resolved `ffmpeg` binary (suppressing console flash on Windows).
 pub fn ffmpeg_command() -> std::process::Command {
-    let mut cmd = match resolve_ffmpeg_exe() {
+    let cmd = match resolve_ffmpeg_exe() {
         Some(path) => std::process::Command::new(path),
         None => std::process::Command::new("ffmpeg"),
     };
@@ -1046,8 +1045,6 @@ fn mix_peer_bridge_audio(for_slot: u16, frame: &mut [f32]) {
         }
     }
 }
-
-/// True if a raw relay-framed datagram is RTCP (PT 200..=207) containing a PLI or FIR.
 
 const VIDEO_PT: u8 = 97;
 
@@ -1861,9 +1858,7 @@ impl TwccFeedbackTracker {
         if rem != 0 {
             let pad = 4 - rem;
             pkt[0] |= 0x20;
-            for _ in 0..(pad - 1) {
-                pkt.push(0);
-            }
+            pkt.resize(pkt.len() + pad - 1, 0);
             pkt.push(pad as u8);
         }
         let words_minus_1 = ((pkt.len() / 4) - 1) as u16;
@@ -2181,17 +2176,13 @@ fn find_aud_delimiter(buf: &[u8], start_from: usize) -> Option<usize> {
     if buf.len() < start_from + 6 {
         return None;
     }
-    for i in start_from..=buf.len() - 6 {
-        if buf[i] == 0
+    (start_from..=buf.len() - 6).find(|&i| {
+        buf[i] == 0
             && buf[i + 1] == 0
             && buf[i + 2] == 0
             && buf[i + 3] == 1
             && (buf[i + 4] & 0x1F) == 9
-        {
-            return Some(i);
-        }
-    }
-    None
+    })
 }
 
 fn strip_leading_aud(au: &[u8]) -> Vec<u8> {
@@ -2474,8 +2465,6 @@ fn send_dgram(
         }
     }
 }
-
-/// True if a (compound) RTCP packet contains a PLI (PSFB fmt 1) or FIR (PSFB fmt 4).
 
 /// Extract the Opus payload slice from a standard RFC 3550 RTP v2 packet (handling CSRC & header extensions).
 pub fn extract_rtp_opus_payload(rtp: &[u8]) -> Option<&[u8]> {
@@ -2921,7 +2910,7 @@ fn run_media_loop(
             } else if vid_elapsed >= Duration::from_millis(VIDEO_TX_INTERVAL_MS) {
                 let force_kf = vid_frame_no == 0
                     || vid_gop_pos >= H264_PSLICES.len()
-                    || vid_frame_no % VIDEO_IDR_INTERVAL_FRAMES == 0
+                    || vid_frame_no.is_multiple_of(VIDEO_IDR_INTERVAL_FRAMES)
                     || want_keyframe.swap(false, Ordering::Relaxed);
                 select_outbound_video_au(
                     cam_on,
@@ -3406,7 +3395,7 @@ fn run_media_loop(
                 static LOGGED_RX: std::sync::atomic::AtomicUsize =
                     std::sync::atomic::AtomicUsize::new(0);
                 let cnt = LOGGED_RX.fetch_add(1, Ordering::Relaxed);
-                if cnt < 16 || cnt % 100 == 0 {
+                if cnt < 16 || cnt.is_multiple_of(100) {
                     crate::call::trace_line(
                         "RTP<",
                         format!("from={peer_s} len={n} outer=0x{:02x} pt={pt}", raw_pkt[0]),
@@ -3449,7 +3438,7 @@ fn run_media_loop(
                             primary_video_ssrc = pkt_ssrc;
                         }
                         last_primary_vid_rx = Some(std::time::Instant::now());
-                        if let (Some(payload), Some(ref h)) =
+                        if let (Some(payload), Some(h)) =
                             (dec_vid_payload.as_deref(), parsed_h.as_ref())
                         {
                             if push_video_rtp_to_ingress(
@@ -3505,7 +3494,7 @@ fn run_media_loop(
                             None
                         };
                         if let Some(i) = idx {
-                            if let (Some(payload), Some(ref h)) =
+                            if let (Some(payload), Some(h)) =
                                 (dec_vid_payload.as_deref(), parsed_h.as_ref())
                             {
                                 let stream = &mut extra_vid_streams[i];
@@ -3663,7 +3652,7 @@ fn run_h264_native_decoder(
             Ok(Some(frame)) => {
                 if queue.finish_frame() {
                     decoded_count += 1;
-                    if decoded_count == 1 || decoded_count % 100 == 0 {
+                    if decoded_count == 1 || decoded_count.is_multiple_of(100) {
                         crate::voip_log::line(
                             "VDEC",
                             format!(
@@ -3687,7 +3676,7 @@ fn run_h264_native_decoder(
             Ok(None) => {}
             Err(e) => {
                 err_count += 1;
-                if err_count <= 5 || err_count % 50 == 0 {
+                if err_count <= 5 || err_count.is_multiple_of(50) {
                     crate::voip_log::line("VDEC", format!("native decode error #{err_count}: {e}"));
                 }
                 let _ = decoder.reset();

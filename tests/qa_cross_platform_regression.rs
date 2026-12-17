@@ -715,21 +715,17 @@ fn qa_out_of_order_feed_timestamps_sort_deterministically() {
     };
 
     // Giả lập các gói tin đến lộn xộn do mạng chập chờn (bao gồm 2 bài cùng timestamp để kiểm tra tie-breaker `feed_id`)
-    let mut permutation_a = vec![
-        make_item("feed_001", 1_700_000_100_000),
+    let mut permutation_a = [make_item("feed_001", 1_700_000_100_000),
         make_item("feed_005", 1_700_000_900_000),
         make_item("feed_003_a", 1_700_000_500_000),
         make_item("feed_002", 1_700_000_200_000),
-        make_item("feed_003_b", 1_700_000_500_000),
-    ];
+        make_item("feed_003_b", 1_700_000_500_000)];
 
-    let mut permutation_b = vec![
-        make_item("feed_003_b", 1_700_000_500_000),
+    let mut permutation_b = [make_item("feed_003_b", 1_700_000_500_000),
         make_item("feed_002", 1_700_000_200_000),
         make_item("feed_005", 1_700_000_900_000),
         make_item("feed_001", 1_700_000_100_000),
-        make_item("feed_003_a", 1_700_000_500_000),
-    ];
+        make_item("feed_003_a", 1_700_000_500_000)];
 
     let sort_fn = |a: &FeedItem, b: &FeedItem| {
         b.timestamp_ms

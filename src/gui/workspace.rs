@@ -200,7 +200,7 @@ pub(super) fn fit_text_to_width(ui: &egui::Ui, text: &str, font: &FontId, max_w:
     let mut lo = 0usize;
     let mut hi = chars.len();
     while lo < hi {
-        let mid = (lo + hi + 1) / 2;
+        let mid = (lo + hi).div_ceil(2);
         let mut candidate: String = chars[..mid].iter().collect();
         candidate.push('…');
         let w = ui.fonts(|f| f.layout_no_wrap(candidate, font.clone(), Color32::WHITE).size().x);
@@ -2003,7 +2003,7 @@ impl ZaloGuiApp {
                     AssignFolder(String, String, bool),
                 }
                 let mut pending_ctx_action: Option<ThreadCtxAction> = None;
-                let now_unix = crate::login::unix_now() as i64;
+                let now_unix = crate::login::unix_now();
                 egui::ScrollArea::vertical()
                     .id_salt("threads_list_scroll")
                     .auto_shrink([false, false])
@@ -3779,7 +3779,7 @@ impl ZaloGuiApp {
                                     let d_is_system = !d_is_group
                                         && !d_is_cloud
                                         && (selected_is_oa
-                                            || crate::chat::is_system_or_oa_thread(d_id, &d_name));
+                                            || crate::chat::is_system_or_oa_thread(d_id, d_name));
                                     let d_is_self = !d_is_group
                                         && !d_is_cloud
                                         && !self.user_uin.is_empty()
@@ -3840,7 +3840,7 @@ impl ZaloGuiApp {
                                     ui.add_space(16.0);
 
                                     // 4 Circular Icon Action Buttons — exact 4-column symmetry inside `content_w`
-                                    let now_unix_drawer = crate::login::unix_now() as i64;
+                                    let now_unix_drawer = crate::login::unix_now();
                                     let (d_pres_muted, d_unread_muted, d_unread_until) =
                                         drawer_thread_muted.unwrap_or((false, false, None));
                                     let is_muted = crate::unread::is_muted_state(
@@ -9291,7 +9291,7 @@ impl ZaloGuiApp {
                                 let area_w = (screen.right() - area_left - 8.0).max(120.0);
                                 let quick_h = (drop_split_y - area_top - 6.0).max(80.0);
                                 let prev_h = (screen.bottom() - drop_split_y - 10.0).max(70.0);
-                                let in_quick = live_drag_ptr.map_or(true, |p| p.y < drop_split_y);
+                                let in_quick = live_drag_ptr.is_none_or(|p| p.y < drop_split_y);
                                 let overlay_bg = with_alpha(pal.bg_chat_canvas, 230);
                                 let active_bg = with_alpha(pal.bg_selected, 240);
                                 egui::Area::new(Id::new("chat_drag_drop_overlay"))
@@ -9374,7 +9374,7 @@ impl ZaloGuiApp {
                             }
 
                             if !dropped.is_empty() {
-                                let quick_send = live_drag_ptr.map_or(true, |p| p.y < drop_split_y);
+                                let quick_send = live_drag_ptr.is_none_or(|p| p.y < drop_split_y);
                                 if quick_send {
                                     let active_tid = self
                                         .threads
@@ -10418,7 +10418,7 @@ impl ZaloGuiApp {
                         let _ = store.delete_thread(&tid_bg);
                     }
                 });
-                if let Some(pos) = self.threads.iter().position(|t| t.id == del_tid).or_else(|| {
+                if let Some(pos) = self.threads.iter().position(|t| t.id == del_tid).or({
                     if del_idx < self.threads.len() {
                         Some(del_idx)
                     } else {
@@ -10532,7 +10532,7 @@ impl ZaloGuiApp {
                         let _ = store.delete_thread(&tid_bg);
                     }
                 });
-                if let Some(pos) = self.threads.iter().position(|t| t.id == del_tid).or_else(|| {
+                if let Some(pos) = self.threads.iter().position(|t| t.id == del_tid).or({
                     if del_idx < self.threads.len() {
                         Some(del_idx)
                     } else {
@@ -12077,7 +12077,6 @@ impl ZaloGuiApp {
             avatar,
             role_label,
             role_kind,
-            thread_id: thread_id.to_string(),
             is_group_context: is_group,
         }
     }
@@ -12210,7 +12209,7 @@ impl ZaloGuiApp {
             Some(v) => v,
             None => return Err("Chưa chọn tin nhắn để nhắc".into()),
         };
-        let now_sec = crate::login::unix_now() as i64;
+        let now_sec = crate::login::unix_now();
         let db = crate::store::db_path_for_account(&self.user_uin);
         match crate::store::MessageStore::open(&db) {
             Ok(mut st) => match st.add_reminder(&thread_id, &msg_id, due_at, &preview, now_sec) {
@@ -12306,7 +12305,7 @@ impl ZaloGuiApp {
         // Picker nhanh: +15m / +1h / tối nay 21h / mai 8h / tuỳ chọn.
         let mut save_at: Option<i64> = None;
         let mut save_err: Option<String> = None;
-        let now_sec = crate::login::unix_now() as i64;
+        let now_sec = crate::login::unix_now();
         if let Some((tid, mid, preview)) = self.remind_pick_msg.clone() {
             egui::Window::new("⏰ Nhắc tôi về tin này")
                 .id(egui::Id::new("remind_picker"))
@@ -12393,7 +12392,7 @@ impl ZaloGuiApp {
             let mut close = false;
             let mut jump: Option<(String, String)> = None;
             let mut del: Option<i64> = None;
-            let now_lbl = crate::login::unix_now() as i64;
+            let now_lbl = crate::login::unix_now();
             egui::Window::new(format!("⏰ Tin cần nhắc ({})", self.reminder_items.len()))
                 .id(egui::Id::new("reminder_list_modal"))
                 .collapsible(false)
@@ -12467,61 +12466,6 @@ impl ZaloGuiApp {
     }
 }
 
-#[cfg(test)]
-mod composer_layout_tests {
-    use super::*;
-
-    #[test]
-    fn composer_layout_stays_within_central_bounds_across_widths() {
-        let cases = [
-            (652.5_f32, false),
-            (1100.0_f32, false),
-            (320.0_f32, false),
-            (320.0_f32, true),
-            (220.0_f32, true),
-            (100.0_f32, true),
-            (0.0_f32, true),
-            (f32::NAN, false),
-        ];
-
-        for (central_w, narrow) in cases {
-            let m = compute_composer_layout(central_w, narrow);
-            assert!(m.outer_w > 0.0 && m.outer_w.is_finite());
-            assert!(
-                m.comp_inner_w + 2.0 * m.frame_pad_x <= m.outer_w + 1e-3,
-                "comp_inner_w overflows outer_w for central_w={central_w}"
-            );
-            assert!(
-                m.row_inner_w + 2.0 * m.row_pad_x <= m.comp_inner_w + 1e-3,
-                "row_inner_w overflows comp_inner_w for central_w={central_w}"
-            );
-            assert!(
-                m.input_w + m.send_btn_w <= m.row_inner_w + 1e-3,
-                "row children overflow row_inner_w for central_w={central_w}"
-            );
-            if m.input_w > 0.0 {
-                assert!(
-                    m.input_w + m.gap_x + m.send_btn_w <= m.row_inner_w + 1e-3,
-                    "row children + gap overflow row_inner_w for central_w={central_w}"
-                );
-            }
-            if m.input_w >= 8.0 {
-                assert!(
-                    m.text_desired_w + 8.0 <= m.input_w + 1e-3,
-                    "text_desired_w overflows input_w for central_w={central_w}"
-                );
-            }
-        }
-
-        let standard = compute_composer_layout(652.5, false);
-        assert!(!standard.compact_send);
-        assert_eq!(standard.send_btn_w, 32.0);
-        assert!((standard.comp_inner_w - 624.5).abs() < 1e-3);
-        assert!((standard.row_inner_w - 600.5).abs() < 1e-3);
-        assert!(COMPOSER_BASE_HEIGHT >= 116.0);
-    }
-}
-
 /// Whether a sidebar row shows as pinned (server flag or local pin list).
 fn thread_is_pinned(t: &crate::chat::Thread, pinned_ids: &[String]) -> bool {
     t.presentation.pinned
@@ -12542,7 +12486,7 @@ pub fn left_nav_width(wide_nav: bool, is_narrow_w: bool) -> f32 {
 
 /// Column width while the nav slides between the icon rail (`t = 0`) and the source list (`t = 1`).
 pub fn animated_left_nav_width(t: f32, is_narrow_w: bool) -> f32 {
-    let t = if t.is_finite() { t.max(0.0).min(1.0) } else { 1.0 };
+    let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 1.0 };
     let rail = left_nav_width(false, is_narrow_w);
     let wide = left_nav_width(true, is_narrow_w);
     (rail + (wide - rail) * t).round()
@@ -13225,4 +13169,59 @@ fn esc_owned_by_overlay(ctx: &egui::Context) -> bool {
                 .iter()
                 .any(|layer| matches!(layer.order, egui::Order::Middle | egui::Order::Foreground))
     })
+}
+
+#[cfg(test)]
+mod composer_layout_tests {
+    use super::*;
+
+    #[test]
+    fn composer_layout_stays_within_central_bounds_across_widths() {
+        let cases = [
+            (652.5_f32, false),
+            (1100.0_f32, false),
+            (320.0_f32, false),
+            (320.0_f32, true),
+            (220.0_f32, true),
+            (100.0_f32, true),
+            (0.0_f32, true),
+            (f32::NAN, false),
+        ];
+
+        for (central_w, narrow) in cases {
+            let m = compute_composer_layout(central_w, narrow);
+            assert!(m.outer_w > 0.0 && m.outer_w.is_finite());
+            assert!(
+                m.comp_inner_w + 2.0 * m.frame_pad_x <= m.outer_w + 1e-3,
+                "comp_inner_w overflows outer_w for central_w={central_w}"
+            );
+            assert!(
+                m.row_inner_w + 2.0 * m.row_pad_x <= m.comp_inner_w + 1e-3,
+                "row_inner_w overflows comp_inner_w for central_w={central_w}"
+            );
+            assert!(
+                m.input_w + m.send_btn_w <= m.row_inner_w + 1e-3,
+                "row children overflow row_inner_w for central_w={central_w}"
+            );
+            if m.input_w > 0.0 {
+                assert!(
+                    m.input_w + m.gap_x + m.send_btn_w <= m.row_inner_w + 1e-3,
+                    "row children + gap overflow row_inner_w for central_w={central_w}"
+                );
+            }
+            if m.input_w >= 8.0 {
+                assert!(
+                    m.text_desired_w + 8.0 <= m.input_w + 1e-3,
+                    "text_desired_w overflows input_w for central_w={central_w}"
+                );
+            }
+        }
+
+        let standard = compute_composer_layout(652.5, false);
+        assert!(!standard.compact_send);
+        assert_eq!(standard.send_btn_w, 32.0);
+        assert!((standard.comp_inner_w - 624.5).abs() < 1e-3);
+        assert!((standard.row_inner_w - 600.5).abs() < 1e-3);
+        const { assert!(COMPOSER_BASE_HEIGHT >= 116.0) };
+    }
 }

@@ -84,7 +84,7 @@ fn merge_sent_message(thread: &mut Thread, message: ChatMessage) {
     crate::chat::merge_sent_message(thread, message);
 }
 
-#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct WinRect {
@@ -95,12 +95,12 @@ struct WinRect {
 }
 
 impl WinRect {
-    #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     fn width(self) -> i32 {
         self.right.saturating_sub(self.left)
     }
 
-    #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     fn height(self) -> i32 {
         self.bottom.saturating_sub(self.top)
     }
@@ -118,7 +118,7 @@ struct WinResizeDrag {
 
 /// Computes the target Win32 window rectangle during an 8-direction border drag,
 /// clamping width and height to `(min_w, min_h)` without flipping opposite edges.
-#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn compute_resized_rect(
     start: WinRect,
     dir: egui::ResizeDirection,
@@ -2171,7 +2171,7 @@ impl AppSettings {
         }
         settings.pinned_threads =
             crate::chat::sanitize_pinned_thread_ids(&settings.pinned_threads);
-        settings.normalize_muted_threads_at(crate::login::unix_now() as i64);
+        settings.normalize_muted_threads_at(crate::login::unix_now());
         let (font_family, migrated) = appearance::migrate_font_choice(
             &settings.font_family,
             settings.font_default_migrated,
@@ -2699,7 +2699,6 @@ pub(super) struct MentionProfileSheet {
     pub avatar: Option<String>,
     pub role_label: String,
     pub role_kind: String,
-    pub thread_id: String,
     pub is_group_context: bool,
 }
 
@@ -3208,7 +3207,7 @@ impl ZaloGuiApp {
             is_logged_in.then_some(user_uin.as_str()),
             &loaded_settings.split_priority_inbox_by_uin,
         );
-        let now_ts = crate::login::unix_now() as i64;
+        let now_ts = crate::login::unix_now();
         loaded_settings.switch_account_preferences(None, &user_uin, now_ts);
         set_backup_media_scope(&user_uin);
 
@@ -3779,22 +3778,6 @@ pub(crate) fn handle_sticker_fetch_failure_ex(
     if permanent {
         failures.insert(key.to_string(), (MAX_STICKER_FETCH_ATTEMPTS, now));
         return false;
-    }
-    record_sticker_fetch_failure(failures, key, now);
-    false
-}
-
-/// Handles a failed download while keeping failed non-call keys inside `loading` until cooldown/cap.
-/// Returns `true` when `key` is a remote call video texture whose cached handle should be removed.
-pub(crate) fn handle_sticker_fetch_failure(
-    loading: &mut HashSet<String>,
-    failures: &mut HashMap<String, (u8, std::time::Instant)>,
-    key: &str,
-    now: std::time::Instant,
-) -> bool {
-    if is_call_texture_key(key) {
-        loading.remove(key);
-        return key.starts_with("call_remote_video");
     }
     record_sticker_fetch_failure(failures, key, now);
     false
@@ -4409,19 +4392,6 @@ impl ZaloGuiApp {
             .unwrap_or_default();
     }
 
-    /// Bật/tắt lưu tin + đồng bộ star 2 chiều (WaveA2).
-    pub(super) fn toggle_saved_for(&mut self, thread_id: &str, msg_id: &str, starred: bool) {
-        let db = crate::store::db_path_for_account(&self.user_uin);
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-        if let Ok(mut st) = crate::store::MessageStore::open(&db) {
-            if starred {
-                let _ = st.save_message_item(msg_id, thread_id, now);
-            } else {
-                let _ = st.unsave_message_item(msg_id);
-            }
-        }
-        self.refresh_saved_items();
-    }
     /// Toast các tin đã lưu tới hạn (WaveA2). Gọi mỗi lần mở hộp Đã lưu / tick 2s.
     /// `due_at` nối scheduler: dùng format_schedule_time + toast, không gửi tin.
     pub(super) fn toast_due_saved(&mut self) {
@@ -4465,7 +4435,7 @@ impl ZaloGuiApp {
             self.draft_threads.insert(old_tid.clone());
         }
         let db = crate::store::db_path_for_account(&self.user_uin);
-        let now = crate::login::unix_now() as i64;
+        let now = crate::login::unix_now();
         std::thread::spawn(move || {
             if let Ok(mut st) = crate::store::MessageStore::open(&db) {
                 let _ = st.set_draft(&old_tid, &text, &reply_ref, now);
@@ -5173,7 +5143,7 @@ impl ZaloGuiApp {
         self.settings.switch_account_preferences(
             Some(&prev_uin),
             "",
-            crate::login::unix_now() as i64,
+            crate::login::unix_now(),
         );
         self.user_name.clear();
         self.user_uin.clear();
@@ -5677,7 +5647,7 @@ impl ZaloGuiApp {
                         self.settings.switch_account_preferences(
                             Some(&prev_uin),
                             &self.user_uin,
-                            crate::login::unix_now() as i64,
+                            crate::login::unix_now(),
                         );
                         self.settings.save();
                     }
@@ -5805,7 +5775,7 @@ impl ZaloGuiApp {
                         let mut chat_banners: Vec<(String, String)> = Vec::new();
                         let mut watch_toasts: Vec<String> = Vec::new();
                         let mut script_msg_pending: Vec<(String, Vec<ChatMessage>)> = Vec::new();
-                        let now_ts = crate::login::unix_now() as i64;
+                        let now_ts = crate::login::unix_now();
                         for mut nt in updates {
                             let settings_muted_until = crate::unread::active_mute_until(
                                 &self.settings.muted_threads,
@@ -6378,7 +6348,7 @@ impl ZaloGuiApp {
                     crate::account_manager::set_active_uin(&self.user_uin);
                     self.active_account_epoch = epoch;
                     self.send2me_id = send2me_id;
-                    let switch_now = crate::login::unix_now() as i64;
+                    let switch_now = crate::login::unix_now();
                     self.settings.switch_account_preferences(
                         Some(&prev_uin),
                         &self.user_uin,
@@ -6481,7 +6451,7 @@ impl ZaloGuiApp {
                                 text,
                                 time: now,
                                 is_outgoing: true,
-                                ts: (crate::login::unix_now() * 1000) as i64,
+                                ts: (crate::login::unix_now() * 1000),
                                 ..Default::default()
                             },
                         );
@@ -6525,7 +6495,7 @@ impl ZaloGuiApp {
                                 text: "[Nhãn dán]".into(),
                                 time: now,
                                 is_outgoing: true,
-                                ts: (crate::login::unix_now() * 1000) as i64,
+                                ts: (crate::login::unix_now() * 1000),
                                 sticker_id: Some(sticker_id),
                                 sticker_cate_id: Some(cate_id),
                                 sticker_type: Some(sticker_type),
@@ -6588,7 +6558,7 @@ impl ZaloGuiApp {
                                 text,
                                 time: now,
                                 is_outgoing: true,
-                                ts: (crate::login::unix_now() * 1000) as i64,
+                                ts: (crate::login::unix_now() * 1000),
                                 reply_to_id: Some(quoted.id.clone()),
                                 reply_to_sender: Some(quoted.sender.clone()),
                                 reply_to_text,
@@ -7805,7 +7775,7 @@ impl ZaloGuiApp {
                                     info.current_version
                                 );
                                 if !silent {
-                                    self.show_toast(&self.update_status.clone());
+                                    self.show_toast(self.update_status.clone());
                                 }
                             }
                             self.update_info = Some(info);
@@ -7813,7 +7783,7 @@ impl ZaloGuiApp {
                         Err(e) => {
                             self.update_status = format!("⚠️ Không kiểm tra được cập nhật: {e}");
                             if !silent {
-                                self.show_toast(&self.update_status.clone());
+                                self.show_toast(self.update_status.clone());
                             }
                         }
                     }
@@ -7876,7 +7846,7 @@ impl ZaloGuiApp {
                     }
                 }
                 GuiEvent::MuteSnapshotSynced { mute_map, .. } => {
-                    let now_ts = crate::login::unix_now() as i64;
+                    let now_ts = crate::login::unix_now();
                     apply_mute_snapshot_to_state(
                         &mut self.settings.muted_threads,
                         &mut self.threads,
@@ -8633,7 +8603,7 @@ impl ZaloGuiApp {
             self.ensure_windows_frameless_subclass(ctx);
         }
         self.memory_compact_ticks = self.memory_compact_ticks.wrapping_add(1);
-        if self.memory_compact_ticks == 16 || self.memory_compact_ticks % 128 == 0 {
+        if self.memory_compact_ticks == 16 || self.memory_compact_ticks.is_multiple_of(128) {
             self.compact_session_memory();
             if self.is_parked_in_windows_tray() {
                 self.shrink_idle_textures(4 * 1024 * 1024);
@@ -8769,7 +8739,7 @@ impl ZaloGuiApp {
         let scr_check = ctx.screen_rect();
         if scr_check.width() < 64.0 || scr_check.height() < 64.0 {
             if self.incoming_popup.is_some() && self.settings.enable_notifications {
-                let pal = self.cached_palette.clone();
+                let pal = self.cached_palette;
                 self.render_toast_overlay(ctx, &pal);
             }
             return;
@@ -9557,7 +9527,7 @@ impl ZaloGuiApp {
                             } else {
                                 "light".to_string()
                             };
-                            let _ = self.settings.save();
+                            self.settings.save();
                             self.theme_dirty = true;
                         }
 
@@ -9734,7 +9704,7 @@ pub fn blur_qr_color_image(src: &egui::ColorImage) -> egui::ColorImage {
     if w == 0 || h == 0 || src.pixels.len() != w.saturating_mul(h) {
         return egui::ColorImage::default();
     }
-    let radius = ((w.min(h) as f32 * 0.085).round() as usize).max(3).min(18);
+    let radius = ((w.min(h) as f32 * 0.085).round() as usize).clamp(3, 18);
     let mut buf: Vec<[f32; 3]> = src
         .pixels
         .iter()
@@ -9796,9 +9766,9 @@ pub fn blur_qr_color_image(src: &egui::ColorImage) -> egui::ColorImage {
     let pixels: Vec<Color32> = buf
         .into_iter()
         .map(|p| {
-            let r = (p[0] * 0.72 + 248.0 * 0.28).round().max(0.0).min(255.0) as u8;
-            let g = (p[1] * 0.72 + 250.0 * 0.28).round().max(0.0).min(255.0) as u8;
-            let b = (p[2] * 0.72 + 252.0 * 0.28).round().max(0.0).min(255.0) as u8;
+            let r = (p[0] * 0.72 + 248.0 * 0.28).round().clamp(0.0, 255.0) as u8;
+            let g = (p[1] * 0.72 + 250.0 * 0.28).round().clamp(0.0, 255.0) as u8;
+            let b = (p[2] * 0.72 + 252.0 * 0.28).round().clamp(0.0, 255.0) as u8;
             rgb([r, g, b])
         })
         .collect();
@@ -9879,7 +9849,7 @@ pub fn compute_login_layout(avail_w: f32, avail_h: f32) -> LoginLayoutMetrics {
         let pane_pad_x = if shell_w < 740.0 { 22.0 } else { 28.0 };
         let pane_pad_y = 26.0;
         let right_inner_w = (right_w - pane_pad_x * 2.0).max(180.0);
-        let qr_box_side = (right_inner_w - 16.0).min(244.0).max(176.0);
+        let qr_box_side = (right_inner_w - 16.0).clamp(176.0, 244.0);
         let qr_img_side = (qr_box_side - 24.0).max(152.0);
         let top_pad = ((h - 470.0) * 0.42).max(18.0);
         LoginLayoutMetrics {
@@ -9900,7 +9870,7 @@ pub fn compute_login_layout(avail_w: f32, avail_h: f32) -> LoginLayoutMetrics {
         let pane_pad_x = if shell_w < 340.0 { 16.0 } else { 24.0 };
         let pane_pad_y = 20.0;
         let inner_w = (shell_w - pane_pad_x * 2.0).max(140.0);
-        let qr_box_side = (inner_w - 8.0).min(244.0).max(140.0);
+        let qr_box_side = (inner_w - 8.0).clamp(140.0, 244.0);
         let qr_img_side = (qr_box_side - 24.0).max(116.0);
         let top_pad = ((h - 520.0) * 0.30).max(14.0);
         LoginLayoutMetrics {
@@ -10538,7 +10508,7 @@ impl ZaloGuiApp {
                                 |ui| {
                                     ui.add_space(((metrics.qr_box_side - 124.0) * 0.5).max(12.0));
                                     let card_w =
-                                        (metrics.qr_box_side - 36.0).min(196.0).max(148.0);
+                                        (metrics.qr_box_side - 36.0).clamp(148.0, 196.0);
                                     let card_inner_w = (card_w - 28.0).max(120.0);
                                     let card_side_pad =
                                         ((qr_box_rect.width() - card_w) * 0.5).max(8.0);
@@ -10649,7 +10619,7 @@ impl ZaloGuiApp {
                                 |ui| {
                                     ui.add_space(((metrics.qr_box_side - 118.0) * 0.5).max(12.0));
                                     let card_w =
-                                        (metrics.qr_box_side - 36.0).min(196.0).max(148.0);
+                                        (metrics.qr_box_side - 36.0).clamp(148.0, 196.0);
                                     let card_inner_w = (card_w - 28.0).max(120.0);
                                     let card_side_pad =
                                         ((qr_box_rect.width() - card_w) * 0.5).max(8.0);
@@ -11033,7 +11003,7 @@ impl ZaloGuiApp {
         self.settings.switch_account_preferences(
             Some(&prev_uin),
             "",
-            crate::login::unix_now() as i64,
+            crate::login::unix_now(),
         );
         self.has_saved_credentials_cached = true;
         if !self.user_uin.is_empty() {
@@ -11412,13 +11382,13 @@ fn tray_unread_message(message: &ChatMessage, seen: &str) -> bool {
 }
 
 /// Message alerts already requested during the current stay in the tray.
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 #[derive(Default)]
 struct TrayMessageAlerts {
     delivered: HashSet<(String, String, String)>,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 impl TrayMessageAlerts {
     fn record(
         &mut self,
@@ -11470,7 +11440,7 @@ fn unread_counts_from_read_points(threads: &[Thread]) -> HashMap<String, usize> 
 }
 
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 pub fn tray_notification_body(mask_notifications: bool, body: &str) -> &str {
     if mask_notifications {
         "Bạn có thông báo mới"
@@ -11679,7 +11649,7 @@ impl ZaloGuiApp {
 }
 
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum WindowsCloseAction {
     Quit,
@@ -11687,7 +11657,7 @@ pub enum WindowsCloseAction {
     Park,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 pub fn windows_close_action(quit: bool, close_to_tray: bool, active_call: bool) -> WindowsCloseAction {
     if quit || !close_to_tray {
         WindowsCloseAction::Quit

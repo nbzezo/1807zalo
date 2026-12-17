@@ -1561,22 +1561,6 @@ pub(super) fn draw_icon_play(
     painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
 }
 
-/// Draw a crisp vector pause icon (two vertical bars).
-pub(super) fn draw_icon_pause(
-    painter: &egui::Painter,
-    center: Pos2,
-    size: f32,
-    color: Color32,
-) {
-    let bar_w = (size * 0.18).clamp(2.0, 4.0);
-    let bar_h = (size * 0.65).max(6.0);
-    let gap = (size * 0.22).max(3.0);
-    let b1 = Rect::from_center_size(Pos2::new(center.x - gap, center.y), Vec2::new(bar_w, bar_h));
-    let b2 = Rect::from_center_size(Pos2::new(center.x + gap, center.y), Vec2::new(bar_w, bar_h));
-    painter.rect_filled(b1, Rounding::same(1.0), color);
-    painter.rect_filled(b2, Rounding::same(1.0), color);
-}
-
 /// Draw a crisp vector clock icon (avoids missing `🕒` glyph boxes).
 pub(super) fn draw_icon_clock(
     painter: &egui::Painter,

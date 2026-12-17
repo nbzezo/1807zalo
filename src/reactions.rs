@@ -784,15 +784,15 @@ pub fn event_identity(ev: &ReactionEvent) -> String {
     }
 }
 
-/// Effective per-type counts, per-sender counts, and senders whose latest reaction sequence
-/// was a clear (`rType == -1`) after replaying events in order.
-fn effective_counts(
-    events: &BTreeMap<String, ReactionEvent>,
-) -> (
+type EffectiveCounts = (
     BTreeMap<i32, u64>,
     BTreeMap<String, BTreeMap<i32, u64>>,
     std::collections::BTreeSet<String>,
-) {
+);
+
+/// Effective per-type counts, per-sender counts, and senders whose latest reaction sequence
+/// was a clear (`rType == -1`) after replaying events in order.
+fn effective_counts(events: &BTreeMap<String, ReactionEvent>) -> EffectiveCounts {
     let mut ordered: Vec<&ReactionEvent> = events.values().collect();
     ordered.sort_by(|a, b| event_order(a, b));
     let mut per_sender: BTreeMap<String, BTreeMap<i32, u64>> = BTreeMap::new();

@@ -116,7 +116,7 @@ pub fn decrypt_pipe_frame(hex_cipher: &str) -> Result<String> {
     if trimmed.is_empty() {
         bail!("empty pipe frame");
     }
-    if trimmed.len() % 2 != 0 {
+    if !trimmed.len().is_multiple_of(2) {
         bail!("odd hex length in pipe frame: {}", trimmed.len());
     }
     let mut raw = Vec::with_capacity(trimmed.len() / 2);
@@ -1609,6 +1609,8 @@ pub struct ZrtpProbeResult {
     pub server_tokens: BTreeMap<String, u32>,
 }
 
+pub type ZrtpInitResponse = (i32, u32, u32, Option<(String, u16)>);
+
 /// Parse a relay server's UDP response to `InitZRTP` (`0x008934FA` -> `0x00893810` in `ZaloCall.exe`).
 ///
 /// Layout after the 21-byte common header when `buf[0] == 0x02` (or `0x01`), `buf[1] in [0x7E, 0x7F]`,
@@ -1619,7 +1621,7 @@ pub struct ZrtpProbeResult {
 ///   - `29..33`: `token: u32 LE` (`[esi+0x14]`)
 ///   - `33..35` (when `sub_cmd == 2`): `addr_len: u16 LE`
 ///   - `35..35+addr_len`: UTF-8 `"public_ip|public_port"` (or `"public_ip:public_port"`)
-pub fn parse_zrtp_init_response(buf: &[u8]) -> Option<(i32, u32, u32, Option<(String, u16)>)> {
+pub fn parse_zrtp_init_response(buf: &[u8]) -> Option<ZrtpInitResponse> {
     if buf.len() < 25 || !matches!(buf[0], 0x01 | 0x02) || !matches!(buf[1], 0x7E | 0x7F) {
         return None;
     }
@@ -2374,11 +2376,10 @@ impl CallBridge {
                                     l.uin.is_empty() || !l.uin.chars().all(|c| c.is_ascii_digit())
                                 })
                                 .unwrap_or(false);
-                            if needs_uid {
-                                if s_lock.sync_profile_me().await.is_some() {
+                            if needs_uid
+                                && s_lock.sync_profile_me().await.is_some() {
                                     let _ = s_lock.save_to_file("session.json");
                                 }
-                            }
                             s_lock.clone()
                         };
 
@@ -2386,7 +2387,7 @@ impl CallBridge {
                             .duration_since(std::time::UNIX_EPOCH)
                             .map(|d| d.as_millis() as i64)
                             .unwrap_or(1_700_000_000_000);
-                        let call_id = ((now_ms % 1_800_000_000) + 100_000_000) as i64;
+                        let call_id = (now_ms % 1_800_000_000) + 100_000_000;
 
                         let gui_tx_clone = gui_tx.clone();
                         let ctx_clone = egui_ctx.clone();
@@ -3120,7 +3121,7 @@ impl CallBridge {
                                             .lock()
                                             .await
                                             .as_ref()
-                                            .map(|s| {
+                                            .map(|_s| {
                                                 // group_id dạng số; server nhận cả string.
                                                 gid.to_string()
                                             })
@@ -4331,7 +4332,7 @@ impl CallBridge {
                                     }
                                     let taken = guard.take();
                                     let reason = match status {
-                                        1 | 2 | 3 | 4 => {
+                                        1..=4 => {
                                             "Người nhận đang bận hoặc đã từ chối cuộc gọi"
                                         }
                                         5 => "Kết nối thoại bị gián đoạn hoặc người nhận từ chối",
@@ -4528,7 +4529,7 @@ impl CallBridge {
                                     v.as_i64()
                                         .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
                                 }) {
-                                    let now_ms = (crate::login::unix_now() * 1000) as i64;
+                                    let now_ms = crate::login::unix_now() * 1000;
                                     let ev_ms = if ev_ts < 10_000_000_000 {
                                         ev_ts * 1000
                                     } else {

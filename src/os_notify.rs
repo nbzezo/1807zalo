@@ -27,17 +27,9 @@ pub(crate) fn compact_text(raw: &str, max_chars: usize) -> String {
 }
 
 /// Escape for embedding inside a double-quoted AppleScript string literal.
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn escape_osascript(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
-/// Legacy single-quote escaper, kept for unit-test compatibility.
-/// The Windows notifier no longer interpolates text into PowerShell code
-/// (see `dispatch`); it passes title/body via environment variables instead.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn escape_powershell_single(s: &str) -> String {
-    s.replace('\'', "''")
 }
 
 fn dispatch(title: &str, body: &str, linux_icon: &str, mac_sound: Option<&str>) {

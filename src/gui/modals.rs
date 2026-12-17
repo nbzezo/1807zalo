@@ -669,7 +669,7 @@ pub fn image_viewer_fetch_exhausted(
     failed: &HashMap<String, (u8, std::time::Instant)>,
 ) -> bool {
     let thumb_done = thumb_key.is_empty() || is_sticker_fetch_exhausted(failed, thumb_key);
-    let hd_done = hd_key.map_or(true, |k| k.is_empty() || is_sticker_fetch_exhausted(failed, k));
+    let hd_done = hd_key.is_none_or(|k| k.is_empty() || is_sticker_fetch_exhausted(failed, k));
     let has_any = !thumb_key.is_empty() || hd_key.is_some_and(|k| !k.is_empty());
     has_any && thumb_done && hd_done
 }
@@ -2098,7 +2098,7 @@ impl ZaloGuiApp {
         }
         if allow_interact {
             if let Some((tid, is_group, text)) = quick_reply_send {
-                let now_ts = crate::login::unix_now() as i64;
+                let now_ts = crate::login::unix_now();
                 let now_time = crate::ui::clock();
                 if let Some(t) = self.threads.iter_mut().find(|t| t.id == tid) {
                     t.preview = format!("Bạn: {text}");
@@ -7789,7 +7789,7 @@ impl ZaloGuiApp {
             .threads
             .get(self.selected_thread_index)
             .map(|t| (t.id.clone(), t.name.clone(), t.is_group));
-        let now_ts = crate::login::unix_now() as i64;
+        let now_ts = crate::login::unix_now();
         let mut schedule_at: Option<i64> = None;
         let mut action_send_now: Option<crate::scheduler::ScheduledMessage> = None;
         let mut action_cancel: Option<i64> = None;
@@ -10186,12 +10186,12 @@ impl ZaloGuiApp {
                                     let mut out = vec![Rect::NOTHING; n_tiles];
                                     out[pinned] = main_r;
                                     let mut s_i = 0;
-                                    for i in 0..n_tiles {
+                                    for (i, slot) in out.iter_mut().enumerate() {
                                         if i == pinned {
                                             continue;
                                         }
                                         if let Some(sr) = strip_rs.get(s_i).copied() {
-                                            out[i] = sr;
+                                            *slot = sr;
                                         }
                                         s_i += 1;
                                     }
@@ -10205,7 +10205,9 @@ impl ZaloGuiApp {
                                 let local_speaking =
                                     !call.mic_muted && crate::media::mic_level_permille() > 45;
 
-                                for idx in 0..n_tiles {
+                                for (idx, (p_name, p_ava)) in
+                                    page_remotes.iter().enumerate().take(n_tiles)
+                                {
                                     let Some(tile_rect) = tile_rects
                                         .get(idx)
                                         .copied()
@@ -10258,7 +10260,6 @@ impl ZaloGuiApp {
                                     } else {
                                         format!("call_remote_video_{}", global_idx - 1)
                                     };
-                                    let (ref p_name, ref p_ava) = page_remotes[idx];
                                     let show_tex = (!is_self_tile || call.cam_enabled)
                                         && self.sticker_textures.contains_key(&tex_key);
                                     let has_vid = if show_tex {
@@ -16618,7 +16619,7 @@ fn collect_friend_shared_media_from_threads(
                 .as_ref()
                 .and_then(|v| {
                     v.as_str()
-                        .map(|s| crate::feed::clean_feed_uid(s))
+                        .map(crate::feed::clean_feed_uid)
                         .or_else(|| v.as_u64().map(|n| n.to_string()))
                         .or_else(|| v.as_i64().map(|n| n.to_string()))
                 })

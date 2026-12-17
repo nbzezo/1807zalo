@@ -222,7 +222,7 @@ pub fn validate_tar<R: Read>(input: R) -> Result<()> {
         }
         trailing += n as u64;
     }
-    if trailing % 512 != 0 {
+    if !trailing.is_multiple_of(512) {
         bail!("Phần cuối bản sao lưu không hợp lệ");
     }
     Ok(())
@@ -830,7 +830,7 @@ fn import_tar_records_inner<R: Read + Seek>(
                             .flatten()
                             .filter_map(|asset| {
                                 let cache_group =
-                                    asset.name.splitn(4, '_').nth(2).is_some_and(|part| {
+                                    asset.name.split('_').nth(2).is_some_and(|part| {
                                         part.starts_with('g') || part.starts_with('G')
                                     });
                                 if cache_group != thread.is_group {
@@ -999,7 +999,7 @@ impl<R: Read + std::io::Seek> Read for EncryptedTarReader<'_, R> {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
         use std::io::{Error, ErrorKind, SeekFrom};
         if self.cancel.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err(Error::new(ErrorKind::Other, "cancelled"));
+            return Err(Error::other("cancelled"));
         }
         if self.pos >= self.len || out.is_empty() {
             return Ok(0);
@@ -1007,7 +1007,7 @@ impl<R: Read + std::io::Seek> Read for EncryptedTarReader<'_, R> {
         let count = out.len().min(64 * 1024).min((self.len - self.pos) as usize);
         let start = self.pos / 16 * 16;
         let offset = (self.pos - start) as usize;
-        let bytes = (offset + count + 15) / 16 * 16;
+        let bytes = (offset + count).div_ceil(16) * 16;
         let mut previous = self.iv;
         if start > 0 {
             self.source.seek(SeekFrom::Start(start - 16))?;

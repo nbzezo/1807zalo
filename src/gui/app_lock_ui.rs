@@ -54,8 +54,6 @@ struct FieldOutput {
     enter_pressed: bool,
     has_focus: bool,
     toggle_clicked: bool,
-    #[cfg_attr(not(test), allow(dead_code))]
-    first_box_rect: Option<Rect>,
 }
 
 /// Transient state for the dedicated quick-setup modal stored in `egui::Context` temp data.
@@ -923,7 +921,6 @@ fn render_pin4_entry(
     let backing_rect = Rect::from_min_size(anchor_pos, Vec2::splat(2.0));
     let mut out = FieldOutput {
         toggle_clicked,
-        first_box_rect,
         ..Default::default()
     };
 

@@ -340,7 +340,7 @@ enum BgEvent {
     },
     AttachmentSent {
         thread_id: String,
-        msg: ChatMessage,
+        msg: Box<ChatMessage>,
     },
     StickerSent {
         thread_id: String,
@@ -426,6 +426,8 @@ pub const SPLASH_LOGO: [&str; 5] = [
     "        native zalo client - rust, no electron",
 ];
 
+type ModelEntry = (String, String, String);
+
 pub struct TuiApp<'a> {
     pub session: &'a mut Session,
     pub threads: Vec<Thread>,
@@ -475,7 +477,7 @@ pub struct TuiApp<'a> {
     boot_done: bool,
     llm_label: Option<String>,
     llm_override: Option<(String, String)>,
-    cached_models: Option<(std::time::Instant, Vec<(String, String, String)>)>,
+    cached_models: Option<(std::time::Instant, Vec<ModelEntry>)>,
     sidebar: SidebarMode,
     bg_rx: Receiver<BgEvent>,
     bg_tx: Sender<BgEvent>,
@@ -1243,7 +1245,7 @@ impl<'a> TuiApp<'a> {
                 Ok((_resp, msg)) => {
                     let _ = tx.send(BgEvent::AttachmentSent {
                         thread_id: to_id,
-                        msg,
+                        msg: Box::new(msg),
                     });
                 }
                 Err(e) => {
@@ -2392,15 +2394,14 @@ impl<'a> TuiApp<'a> {
                 }
                 KeyCode::Char('n') => self.jump_find(1),
                 KeyCode::Char('N') => self.jump_find(-1),
-                KeyCode::Char(c) => {
-                    if !c.is_control() && !mods.contains(KeyModifiers::CONTROL) {
+                KeyCode::Char(c)
+                    if !c.is_control() && !mods.contains(KeyModifiers::CONTROL) => {
                         self.find_query.push(c);
                         self.recompute_find_hits();
                         if !self.find_hits.is_empty() {
                             self.jump_find(0);
                         }
                     }
-                }
                 _ => {}
             }
             return;
@@ -2589,12 +2590,11 @@ impl<'a> TuiApp<'a> {
                     self.input_text.pop();
                     self.slash_sel = 0;
                 }
-                KeyCode::Char(c) => {
-                    if !c.is_control() && !mods.contains(KeyModifiers::CONTROL) {
+                KeyCode::Char(c)
+                    if !c.is_control() && !mods.contains(KeyModifiers::CONTROL) => {
                         self.input_text.push(c);
                         self.slash_sel = 0;
                     }
-                }
                 _ => {}
             },
         }
@@ -2893,6 +2893,7 @@ impl<'a> TuiApp<'a> {
                     self.status = "Đã gửi tin nhắn".into();
                 }
                 BgEvent::AttachmentSent { thread_id, msg } => {
+                    let msg = *msg;
                     let mut appended = false;
                     if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
                         if !t.messages.iter().any(|m| m.id == msg.id) {
@@ -3635,7 +3636,7 @@ fn ui_draw(f: &mut Frame, app: &mut TuiApp<'_>) {
     app.chat_view_h = inner_h;
 
     let _pct = if lines.len() <= inner_h {
-        format!("100%")
+        "100%".to_string()
     } else {
         format!(
             "{}%",
@@ -4282,13 +4283,12 @@ fn render_help(f: &mut Frame, area: Rect, scroll: usize) {
     );
     f.render_widget(Clear, modal_area);
 
-    let mut content: Vec<Line<'static>> = Vec::new();
-    content.push(Line::from(Span::styled(
+    let mut content: Vec<Line<'static>> = vec![Line::from(Span::styled(
         "=== PHÍM TẮT ZALO TUI ===",
         Style::default()
             .fg(Color::Cyan)
             .add_modifier(Modifier::BOLD),
-    )));
+    ))];
     content.push(Line::raw(""));
     content.push(help_line(
         "Tab / BackTab",

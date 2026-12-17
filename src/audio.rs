@@ -180,8 +180,6 @@ impl RecResampler {
     }
 }
 
-/// Hàm thuần để test: mono `input` ở `in_rate` → mono 16 kHz.
-
 /// State chia sẻ giữa `VoiceRecorder` và callback mic (`'static`).
 #[derive(Clone)]
 struct RecIngest {

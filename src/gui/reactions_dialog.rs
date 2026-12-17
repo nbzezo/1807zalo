@@ -69,7 +69,7 @@ impl ZaloGuiApp {
             .filter(|s| s.count > 0)
             .cloned()
             .collect();
-        summaries.sort_by(|a, b| b.count.cmp(&a.count));
+        summaries.sort_by_key(|s| std::cmp::Reverse(s.count));
         let total: u64 = summaries.iter().map(|s| s.count).sum();
         let tab = self
             .reactions_tab

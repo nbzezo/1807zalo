@@ -965,7 +965,7 @@ pub(super) fn extract_message_link_view(msg: &ChatMessage) -> Option<(String, St
     let pos = text.find("https://").or_else(|| text.find("http://"))?;
     let after = &text[pos..];
     let end = after.find(char::is_whitespace).unwrap_or(after.len());
-    let url = after[..end].trim_end_matches(|c: char| matches!(c, ')' | ']' | ',' | ';' | '>'));
+    let url = after[..end].trim_end_matches([')', ']', ',', ';', '>']);
     if url.len() < 10 || crate::chat::is_zalo_photo_cdn_url(url) {
         return None;
     }
@@ -1042,7 +1042,7 @@ pub(super) fn format_time_divider_label(msg: &ChatMessage) -> String {
     let hh = sec_of_day / 3600;
     let mm = (sec_of_day % 3600) / 60;
 
-    let now_sec = (crate::login::unix_now() as i64) + tz_offset_sec;
+    let now_sec = crate::login::unix_now() + tz_offset_sec;
     let today_day = now_sec.div_euclid(86_400);
     let (y, m, d) = civil_from_days(msg_day);
 
@@ -1548,7 +1548,7 @@ pub fn parse_inline_md_runs(text: &str, zalo_bold: bool) -> Vec<InlineMdRun> {
                     3
                 };
                 let next_char = after[all_len..].chars().next();
-                if next_char.map_or(true, |ch| {
+                if next_char.is_none_or(|ch| {
                     ch.is_whitespace() || matches!(ch, '.' | ',' | '!' | '?' | ':' | ';')
                 }) {
                     runs.push(InlineMdRun::Mention(rest[..1 + all_len].to_string()));
@@ -2658,7 +2658,7 @@ pub(super) fn render_message_body(
                 let [tw, th] = tex.size();
                 if (tw <= 2 || th <= 2) && !thumb_url.starts_with("backup-media:") {
                     // Expired or empty tombstone image on Zalo CDN (e.g. 1x1 jpeg)
-                    let ph_w = max_text_width.min(260.0).max(110.0);
+                    let ph_w = max_text_width.clamp(110.0, 260.0);
                     let ph_frame = egui::Frame::none()
                         .fill(text_col.linear_multiply(0.05))
                         .stroke(Stroke::new(1.0_f32, pal.border))
@@ -3370,7 +3370,7 @@ pub fn compute_oa_banner_size(tw: usize, th: usize, card_width: f32) -> (f32, f3
     } else {
         0.52_f32
     };
-    let h = (card_width * aspect).min(210.0_f32).max(0.0_f32);
+    let h = (card_width * aspect).clamp(0.0_f32, 210.0_f32);
     (card_width, h)
 }
 
@@ -3399,9 +3399,9 @@ pub fn resolve_oa_card_primary_url(card: &crate::chat::OaRichCard) -> Option<&st
 
 /// Resolve the promoted header (`banner_thumb`, `title`, `description`, `skip_first_item`) so
 /// `chat.list.action` header items render as a full-width cover without duplicating row 0.
-pub fn resolve_oa_card_header<'a>(
-    card: &'a crate::chat::OaRichCard,
-) -> (Option<&'a str>, Option<&'a str>, Option<&'a str>, bool) {
+pub fn resolve_oa_card_header(
+    card: &crate::chat::OaRichCard,
+) -> (Option<&str>, Option<&str>, Option<&str>, bool) {
     let top_banner = card
         .banner_thumb
         .as_deref()
@@ -3708,7 +3708,7 @@ fn render_oa_rich_card(
                 }
             }
             OaBannerState::Loading => {
-                let ph_h = (card_width * 0.44_f32).min(128.0_f32).max(64.0_f32);
+                let ph_h = (card_width * 0.44_f32).clamp(64.0_f32, 128.0_f32);
                 let (rect, resp) = ui.allocate_exact_size(
                     Vec2::new(card_width, ph_h),
                     if primary_url.is_some() {
@@ -3758,7 +3758,7 @@ fn render_oa_rich_card(
                 rendered_any_top = true;
             }
             OaBannerState::Retrying => {
-                let ph_h = (card_width * 0.44_f32).min(128.0_f32).max(64.0_f32);
+                let ph_h = (card_width * 0.44_f32).clamp(64.0_f32, 128.0_f32);
                 let (rect, resp) =
                     ui.allocate_exact_size(Vec2::new(card_width, ph_h), Sense::click());
                 ui.painter()
@@ -4659,9 +4659,7 @@ fn render_image_file_card(
                     .filter(|_| file_name.contains('.'))
                     .unwrap_or_default()
                     .to_ascii_uppercase();
-                let meta = if ext.is_empty() {
-                    "Hình ảnh".to_string()
-                } else if "Hình ảnh".to_ascii_uppercase().contains(&ext) {
+                let meta = if ext.is_empty() || "Hình ảnh".to_ascii_uppercase().contains(&ext) {
                     "Hình ảnh".to_string()
                 } else {
                     format!("Hình ảnh · {ext}")
@@ -4732,14 +4730,14 @@ pub fn compute_video_thumb_size(tw: usize, th: usize, max_text_width: f32) -> (f
     if th_f > tw_f {
         // Portrait / vertical video (e.g. 9:16 or 3:4)
         let max_h = 260.0_f32;
-        let max_w = max_text_width.max(1.0).min(220.0);
+        let max_w = max_text_width.clamp(1.0, 220.0);
         let scale = (max_w / tw_f).min(max_h / th_f);
         let w = (tw_f * scale).clamp(140.0_f32.min(max_w), max_w).ceil();
         let h = (th_f * scale).clamp(160.0_f32.min(max_h), max_h).ceil();
         (w, h)
     } else {
         // Landscape / horizontal video (e.g. 16:9 or 4:3)
-        let max_w = max_text_width.max(1.0).min(280.0);
+        let max_w = max_text_width.clamp(1.0, 280.0);
         let max_h = 180.0_f32;
         let scale = (max_w / tw_f).min(max_h / th_f);
         let w = (tw_f * scale).clamp(160.0_f32.min(max_w), max_w).ceil();
@@ -5474,7 +5472,7 @@ pub(super) fn photo_primary_url(msg: &ChatMessage) -> Option<&str> {
         let after = &t[pos..];
         let end = after.find(char::is_whitespace).unwrap_or(after.len());
         let candidate =
-            after[..end].trim_end_matches(|c: char| matches!(c, ')' | ']' | ',' | ';' | '>'));
+            after[..end].trim_end_matches([')', ']', ',', ';', '>']);
         if crate::chat::is_zalo_photo_cdn_url(candidate) {
             return Some(candidate);
         }
@@ -7173,7 +7171,7 @@ pub(super) fn bubble_context_menu(
             i.time,
         )
     });
-    let in_bubble = pointer_pos.map_or(false, |p| bubble.rect.contains(p));
+    let in_bubble = pointer_pos.is_some_and(|p| bubble.rect.contains(p));
 
     if in_bubble && secondary_clicked {
         let click_pos = pointer_pos.unwrap_or(bubble.rect.left_top());
@@ -7181,9 +7179,7 @@ pub(super) fn bubble_context_menu(
     }
 
     let active_menu: Option<(String, Pos2, usize)> = ui.ctx().data(|d| d.get_temp(ctx_menu_key));
-    let Some((_, menu_pos, _)) = active_menu.filter(|(k, _, _)| k == &this_key) else {
-        return None;
-    };
+    let (_, menu_pos, _) = active_menu.filter(|(k, _, _)| k == &this_key)?;
     let mut action = None;
     let mut close_menu = false;
 
@@ -7571,14 +7567,12 @@ pub(super) fn bubble_context_menu(
                         && msg.is_outgoing
                         && msg.text.trim() != "[Tin nhắn đã thu hồi]"
                         && !msg.text.starts_with("[Đã thu hồi]")
-                    {
-                        if menu_item(ui, lucide::BAN, "Thu hồi", pal.warning)
+                        && menu_item(ui, lucide::BAN, "Thu hồi", pal.warning)
                             .clicked()
                         {
                             action = Some(BubbleAction::RecallForEveryone);
                             close_menu = true;
                         }
-                    }
 
                     if menu_item(
                         ui,
@@ -7874,8 +7868,6 @@ pub(super) fn resolve_quote_view(
     })
 }
 
-/// Quoted-message block shown at the top of a reply bubble.
-
 /// Quoted-message block with optional thumbnail fetching and `ResourceLru` protection.
 pub(super) fn render_quote_block_with_media(
     ui: &mut egui::Ui,
@@ -7885,7 +7877,7 @@ pub(super) fn render_quote_block_with_media(
     max_w: f32,
     quoted_target: Option<&ChatMessage>,
     sticker_textures: Option<&HashMap<String, TextureHandle>>,
-    mut loading_stickers: Option<&mut HashSet<String>>,
+    loading_stickers: Option<&mut HashSet<String>>,
     failed_stickers: Option<&HashMap<String, (u8, std::time::Instant)>>,
 ) -> Option<BubbleAction> {
     let qv = resolve_quote_view(msg, quoted_target)?;
@@ -7909,7 +7901,7 @@ pub(super) fn render_quote_block_with_media(
     let failed_ref = failed_stickers.unwrap_or(&empty_failed);
     let mut thumb_tex: Option<TextureHandle> = None;
     if let (Some((tkey, url)), Some(textures)) = (quote_active_thumb_key(&qv, failed_ref), sticker_textures) {
-        if let Some(loading) = loading_stickers.as_deref_mut() {
+        if let Some(loading) = loading_stickers {
             crate::gui::queue_sticker_fetch(
                 textures,
                 loading,
@@ -8369,7 +8361,7 @@ pub(super) fn render_reactions(
                 }
             }
             // Most used first, so the pill shows the dominant icons.
-            items.sort_by(|a, b| b.1.cmp(&a.1));
+            items.sort_by_key(|item| std::cmp::Reverse(item.1));
             let total: u64 = items.iter().map(|(_, c)| *c).sum();
 
             if total > 0 {

@@ -772,7 +772,8 @@ fn inflate(buf: &[u8]) -> Result<Vec<u8>> {
         let head: String = buf.iter().take(12).map(|b| format!("{b:02x}")).collect();
         trace(format!("inflate input {} bytes head={head}", buf.len()));
     }
-    let attempts: [(&str, fn(&[u8]) -> Box<dyn Read + '_>); 2] = [
+    type MakeDecoder = for<'b> fn(&'b [u8]) -> Box<dyn Read + 'b>;
+    let attempts: [(&str, MakeDecoder); 2] = [
         ("gzip", |b| Box::new(flate2::read::GzDecoder::new(b))),
         ("zlib", |b| Box::new(flate2::read::ZlibDecoder::new(b))),
     ];
@@ -1167,13 +1168,13 @@ async fn run_once(
                 if authed {
                     let body = json!({ "eventId": now_ms() });
                     let f = encode_frame(CMD_PING, SUB_KEEP_CONNECTION, 1, Some(&body));
-                    ws.send(Message::Binary(f.into())).await?;
+                    ws.send(Message::Binary(f)).await?;
                     trace("-> ping");
                 }
             }
             Some(frame) = out_rx.recv() => {
                 if authed {
-                    ws.send(Message::Binary(frame.into())).await?;
+                    ws.send(Message::Binary(frame)).await?;
                     trace("-> outbound ws frame");
                 } else if pending_outbound.len() < MAX_PENDING_OUTBOUND {
                     pending_outbound.push(frame);
@@ -1243,13 +1244,13 @@ async fn run_once(
                         req_id += 1;
                         let cursor = queue_cursors.get(&(qcmd, qsub));
                         ws.send(Message::Binary(
-                            pull_frame_with_cursor(qcmd, qsub, &id, cursor).into(),
+                            pull_frame_with_cursor(qcmd, qsub, &id, cursor),
                         ))
                         .await?;
                         trace(format!("-> pull {qcmd}_{qsub} {id}"));
                     }
                     for queued in pending_outbound.drain(..) {
-                        ws.send(Message::Binary(queued.into())).await?;
+                        ws.send(Message::Binary(queued)).await?;
                         trace("-> flushed queued outbound ws frame");
                     }
                     continue;
@@ -1284,7 +1285,7 @@ async fn run_once(
                         });
                         let _ = ws
                             .send(Message::Binary(
-                                encode_frame(CMD_GET_MSG, 0, 1, Some(&get_req)).into(),
+                                encode_frame(CMD_GET_MSG, 0, 1, Some(&get_req)),
                             ))
                             .await;
                         trace(format!("-> get_msg 570_0 {id}"));
@@ -1305,7 +1306,7 @@ async fn run_once(
                     req_id += 1;
                     let _ = ws
                         .send(Message::Binary(
-                            pull_next_frame(cmd, sub_cmd, &id, last_id, pre_ids).into(),
+                            pull_next_frame(cmd, sub_cmd, &id, last_id, pre_ids),
                         ))
                         .await;
                     trace(format!("-> pull next {qkey} {id}"));

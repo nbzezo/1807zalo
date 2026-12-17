@@ -784,7 +784,7 @@ pub fn can_edit_message(msg: &ChatMessage, now_ms: i64) -> bool {
         return false;
     }
     let age_ms = now_ms.saturating_sub(msg.ts);
-    age_ms >= 0 && age_ms <= EDIT_WINDOW_SECS * 1000
+    (0..=EDIT_WINDOW_SECS * 1000).contains(&age_ms)
 }
 
 
@@ -4360,7 +4360,7 @@ pub fn extract_first_url(text: &str) -> Option<String> {
         .or_else(|| trimmed.find("http://"))?;
     let after = &trimmed[pos..];
     let end = after.find(char::is_whitespace).unwrap_or(after.len());
-    let url = after[..end].trim_end_matches(|c: char| matches!(c, ')' | ']' | ',' | ';'));
+    let url = after[..end].trim_end_matches([')', ']', ',', ';']);
     if url.len() >= 10 {
         Some(url.to_string())
     } else {
@@ -4442,7 +4442,7 @@ pub async fn scrape_opengraph_metadata(url: &str) -> Option<LinkMetadata> {
 
         if tag
             .get(1..5)
-            .map_or(false, |s| s.eq_ignore_ascii_case("meta"))
+            .is_some_and(|s| s.eq_ignore_ascii_case("meta"))
         {
             let key = extract_meta_attr(tag, "property")
                 .or_else(|| extract_meta_attr(tag, "name"))
@@ -4471,7 +4471,7 @@ pub async fn scrape_opengraph_metadata(url: &str) -> Option<LinkMetadata> {
         } else if og_title.is_empty()
             && tag
                 .get(1..6)
-                .map_or(false, |s| s.eq_ignore_ascii_case("title"))
+                .is_some_and(|s| s.eq_ignore_ascii_case("title"))
         {
             if let Some(close) = cursor.find("</") {
                 let raw_t = unescape_html_entities(&cursor[..close]);
@@ -4964,7 +4964,7 @@ pub async fn fetch_sticker_store_packs(s: &Session) -> Result<Vec<StickerPackInf
     }
 
     // Sort newest packs first (`id` descending) so modern Zalo packs appear at the top of the store
-    packs.sort_by(|a, b| b.id.cmp(&a.id));
+    packs.sort_by_key(|a| std::cmp::Reverse(a.id));
     if let Ok(txt) = serde_json::to_string(&packs) {
         let _ = std::fs::write(&cache_path, txt);
     }
@@ -5346,7 +5346,7 @@ async fn query_sticker_endpoints_once(
     // Merge and boost stickers that matched across multiple endpoints/queries
     let mut score_map: std::collections::HashMap<u64, (u64, u32, u8)> =
         std::collections::HashMap::new();
-    for batch in sugg_batches.into_iter().chain(search_batches.into_iter()) {
+    for batch in sugg_batches.into_iter().chain(search_batches) {
         for (cid, sid, stype, weight) in batch {
             score_map
                 .entry(sid)
@@ -5483,6 +5483,7 @@ pub async fn search_stickers_by_keyword(s: &Session, keyword: &str) -> Result<Ve
 /// Send a quote/reply message (`sendQuoteMessage` / `sendGroupQuoteMessage` in `compact-app-pc.b7bec208c4c8f73e09f8.js:14317494`):
 /// - 1-1 (`cmd 11771`): `POST {domains.chat}/api/message/quote?{common}`
 /// - Group (`cmd 11197`): `POST {domains.group}/api/group/quote?{common}`
+///
 /// Automatically falls back to `send_message` / `send_group_message` if the quoted message lacks a server ID.
 pub async fn send_quote_message(
     s: &Session,
@@ -6206,7 +6207,7 @@ fn merge_reply_metadata(existing: &mut ChatMessage, incoming: &ChatMessage) {
         }
         existing.reply_to_text = incoming.reply_to_text.clone();
     }
-    if existing.wire_ref.fields.get("quote").is_none() {
+    if !existing.wire_ref.fields.contains_key("quote") {
         if let Some(q) = incoming.wire_ref.fields.get("quote") {
             existing.wire_ref.fields.insert("quote".into(), q.clone());
         }
@@ -7565,8 +7566,8 @@ fn format_multi_group_avatar(
                 }
             }
         }
-        let clean_name = m_name.replace(';', " ").replace('|', " ");
-        let clean_ava = m_ava.replace(';', "").replace('|', "");
+        let clean_name = m_name.replace([';', '|'], " ");
+        let clean_ava = m_ava.replace([';', '|'], "");
         slots.push(format!("{clean_name}|{clean_ava}"));
     }
     if slots.is_empty() {
@@ -7931,7 +7932,7 @@ pub async fn resolve_thread_names(s: &Session, threads: &mut [Thread]) {
                     .unwrap_or("");
                 slots.push(format!(
                     "{}|{}",
-                    p.replace(';', " ").replace('|', " "),
+                    p.replace([';', '|'], " "),
                     matched_url
                 ));
             }
@@ -8755,17 +8756,17 @@ pub(crate) fn is_video_file_extension(ext: &str) -> bool {
     )
 }
 
+type LinkInfo = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
 /// Extract rich link/media card metadata (`link_url`, `link_title`, `link_desc`, `link_thumb`, `link_src`)
 /// from a Zalo `chat.recommended` (`recommened.link`) or rich-object `content`.
-fn extract_link_info(
-    v: &Value,
-) -> (
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-) {
+fn extract_link_info(v: &Value) -> LinkInfo {
     match v {
         Value::String(s) => {
             let trimmed = s.trim();
@@ -8901,9 +8902,6 @@ fn extract_link_info(
             }
             if is_video {
                 src = Some("Video Zalo".to_string());
-                if file_ext.is_none() {
-                    file_ext = Some("mp4".to_string());
-                }
                 if title.is_none()
                     || title
                         .as_deref()
@@ -11239,7 +11237,7 @@ pub async fn get_user_online_status(s: &Session, uid: &str) -> Result<(bool, Str
     } else {
         last_onl_raw
     };
-    let now_sec = crate::login::unix_now() as i64;
+    let now_sec = crate::login::unix_now();
     let diff_sec = (now_sec - last_sec).max(0);
     if diff_sec <= 300 {
         return Ok((true, "Vừa mới truy cập".into()));
@@ -12569,7 +12567,7 @@ pub async fn wake_phone_sync_v2(s: &Session) -> Result<String> {
         .map_err(|e| anyhow::anyhow!("Không sinh được khóa Sync V2: {e}"))?;
     crate::logger::log_sync(&format!(
         "V2 session mở: sync={}",
-        &sync_id.chars().take(8).collect::<String>()
+        sync_id.chars().take(8).collect::<String>()
     ));
     // KHÔNG gửi 592 ở đây: Zalo chỉ dùng 592 wake-up cho session ĐÃ tồn tại
     // (shared-worker.js `session.wakeup()`). Lệnh mở màn là 590.
@@ -13411,7 +13409,7 @@ pub fn send_sync_v2_request_with_queries(
     let sent_ws = crate::socket::send_sync_message_ws_request(&sync_data);
     crate::logger::log_sync(&format!(
         "590 gửi: sync={} ws_590={}",
-        &sync_id.chars().take(8).collect::<String>(),
+        sync_id.chars().take(8).collect::<String>(),
         sent_ws
     ));
     Ok(sent_ws)

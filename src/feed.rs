@@ -506,7 +506,7 @@ pub mod packet {
     pub const ERR_FEED_NO_NETWORK: i32 = 50001;
 
     /// Phiên bản client Zalo (`AbstractC27691d.f126612a` trong APK 26.10.02)
-    pub const CLIENT_VERSION: i32 = 26_10_02_903;
+    pub const CLIENT_VERSION: i32 = 261_002_903;
     pub const CMD_TYPE_REQUEST: u8 = 3;
 
     /// Tạo payload nhị phân chuẩn `pw0.e.d` (52 bytes):
@@ -665,7 +665,7 @@ impl crate::session::Session {
 
         // Fallback sang batch v2 cho 1 UID nếu endpoint v1 trả lỗi
         if let Ok(mut list) = self
-            .get_friend_social_profiles_batch(&[clean_target.clone()])
+            .get_friend_social_profiles_batch(std::slice::from_ref(&clean_target))
             .await
         {
             if let Some(p) = list.pop() {
@@ -818,13 +818,11 @@ impl crate::session::Session {
 
         let my_profile_opt = self.get_my_social_profile().await.ok();
         if let Some(ref mp) = my_profile_opt {
-            if !is_placeholder_author_name(&mp.display_name, &my_uid)
-                || is_placeholder_author_name(&my_name, &my_uid)
-            {
-                if !mp.display_name.trim().is_empty() {
+            if (!is_placeholder_author_name(&mp.display_name, &my_uid)
+                || is_placeholder_author_name(&my_name, &my_uid))
+                && !mp.display_name.trim().is_empty() {
                     my_name = mp.display_name.clone();
                 }
-            }
             if !mp.avatar_url.is_empty() {
                 my_ava = mp.avatar_url.clone();
             }

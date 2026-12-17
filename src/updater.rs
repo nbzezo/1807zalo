@@ -556,9 +556,9 @@ pub fn select_platform_asset_score(name: &str, target_os: &str, target_arch: &st
                 return 0;
             }
             let fmt_offset = if is_dmg { 0 } else { -15 };
-            let base = if (target_arch == "aarch64" || target_arch == "arm64") && has_arm64 {
-                110
-            } else if (target_arch == "x86_64" || target_arch == "amd64") && has_x64 {
+            let base = if ((target_arch == "aarch64" || target_arch == "arm64") && has_arm64)
+                || ((target_arch == "x86_64" || target_arch == "amd64") && has_x64)
+            {
                 110
             } else if !has_arm64 && !has_x64 {
                 100

@@ -1648,7 +1648,7 @@ async fn resolve_discovered_conversations(
         targets.push(SyncV2PartitionTarget {
             partition,
             thread_id: norm.thread_id,
-            remote_last_ts: i64::try_from(norm.last_ts).unwrap_or(0),
+            remote_last_ts: norm.last_ts,
         });
     }
     targets
@@ -4034,9 +4034,9 @@ static SYNC_V2_CONV_SESSION_IDS: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashSet<String>>,
 > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
 
-static SYNC_V2_DISCOVERED_CONVS: std::sync::LazyLock<
-    std::sync::Mutex<(u64, std::collections::HashMap<String, Vec<Sync2ConversationRecord>>)>,
-> = std::sync::LazyLock::new(|| std::sync::Mutex::new((0, std::collections::HashMap::new())));
+type DiscoveredConvs = (u64, std::collections::HashMap<String, Vec<Sync2ConversationRecord>>);
+
+static SYNC_V2_DISCOVERED_CONVS: std::sync::LazyLock<std::sync::Mutex<DiscoveredConvs>> = std::sync::LazyLock::new(|| std::sync::Mutex::new((0, std::collections::HashMap::new())));
 
 static PENDING_SYNC_MEDIA_ACTIONS: std::sync::LazyLock<
     std::sync::Mutex<Vec<serde_json::Value>>,
