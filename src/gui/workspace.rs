@@ -6668,7 +6668,7 @@ impl ZaloGuiApp {
                                         ui.painter().text(
                                             Pos2::new(vid_rect.left() + 31.0, vid_rect.center().y),
                                             egui::Align2::LEFT_CENTER,
-                                            "Họp Zavi",
+                                            "Video Call",
                                             role_font(TextRole::Label),
                                             pal.primary_hover,
                                         );

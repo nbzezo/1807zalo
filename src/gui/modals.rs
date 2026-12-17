@@ -8758,7 +8758,7 @@ impl ZaloGuiApp {
                     pal.accent_online
                 };
                     let badge_txt = if call.is_group {
-                        format!("{} Họp Zavi", lucide::VIDEO)
+                        format!("{} Video Call", lucide::VIDEO)
                     } else if call.is_video {
                         format!("{} Zalo Video · ZRTP", lucide::VIDEO)
                     } else {

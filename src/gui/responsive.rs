@@ -280,7 +280,7 @@ pub enum HeaderAction {
     Search,
     /// "Tin nhắn tự xoá".
     Vanish,
-    /// "Gọi video" (or "Họp Zavi" in groups).
+    /// "Gọi video" (or "Video Call" in groups).
     Video,
     /// "Gọi thoại": never moved into the menu.
     Audio,
