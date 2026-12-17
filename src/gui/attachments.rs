@@ -378,11 +378,11 @@ fn pick_native_folder() -> Option<PathBuf> {
 fn pick_native_files(images_only: bool, multi: bool) -> Vec<PathBuf> {
     let (prompt, of_type) = if images_only {
         (
-            "Chọn hình ảnh để gửi qua Zalo",
+            "Chọn hình ảnh",
             " of type {\"public.image\"}",
         )
     } else {
-        ("Chọn tập tin đính kèm để gửi qua Zalo", "")
+        ("Chọn tập tin đính kèm", "")
     };
     let multi_clause = if multi {
         " with multiple selections allowed"
@@ -607,8 +607,8 @@ pub(super) mod win {
             "All Files (*.*)\0*.*\0Video & Media (*.mp4;*.mov;*.mkv;*.mp3;*.wav)\0*.mp4;*.mov;*.mkv;*.mp3;*.wav\0Documents (*.pdf;*.zip;*.docx;*.xlsx;*.txt)\0*.pdf;*.zip;*.docx;*.xlsx;*.txt\0"
         };
         let title = match (images_only, multi) {
-            (true, _) => "Chọn hình ảnh để gửi qua Zalo (có thể chọn nhiều)",
-            (false, true) => "Chọn tập tin đính kèm để gửi qua Zalo (có thể chọn nhiều)",
+            (true, _) => "Chọn hình ảnh (có thể chọn nhiều)",
+            (false, true) => "Chọn tập tin đính kèm (có thể chọn nhiều)",
             (false, false) => "Chọn tập tin",
         };
         // `wide` appends the final NUL, giving the double-NUL the filter list requires.

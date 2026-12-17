@@ -1,0 +1,158 @@
+//! Editable task form and stable retry payload, retained by the GUI under its owner.
+use crate::personal_notes::NoteAttachment;
+use crate::personal_tasks::PersonalTask;
+use anyhow::{bail, Context, Result};
+use chrono::TimeZone;
+
+pub struct TaskEditor {
+    pub task: PersonalTask,
+    original: PersonalTask,
+    imported: bool,
+    pub start: String,
+    pub due: String,
+    initial_start: String,
+    initial_due: String,
+    pub error: String,
+    pub operation: Option<(String, PersonalTask)>,
+    pub file_candidates: Vec<NoteAttachment>,
+}
+
+pub fn message_quote(text: &str) -> String {
+    text.chars().take(240).collect()
+}
+
+pub fn format_time(time: Option<i64>) -> String {
+    time.and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|t| {
+            t.with_timezone(&chrono::Local)
+                .format("%d/%m/%Y %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+pub fn parse_time<T: TimeZone>(input: &str, zone: &T) -> Result<Option<i64>> {
+    if input.trim().is_empty() {
+        return Ok(None);
+    }
+    let local = chrono::NaiveDateTime::parse_from_str(input.trim(), "%d/%m/%Y %H:%M")
+        .context("Nhập ngày giờ theo DD/MM/YYYY HH:MM")?;
+    let time = zone
+        .from_local_datetime(&local)
+        .single()
+        .context("Giờ địa phương không tồn tại hoặc bị trùng. Hãy chọn giờ khác")?
+        .timestamp_millis();
+    if time < 0 {
+        bail!("Ngày giờ không hợp lệ");
+    }
+    Ok(Some(time))
+}
+
+impl TaskEditor {
+    pub fn new(task: PersonalTask) -> Self {
+        let start = format_time(task.content.start_at_ms);
+        let due = format_time(task.content.due_at_ms);
+        Self {
+            file_candidates: task.attachments.clone(),
+            original: task.clone(),
+            imported: false,
+            task,
+            initial_start: start.clone(),
+            initial_due: due.clone(),
+            start,
+            due,
+            error: String::new(),
+            operation: None,
+        }
+    }
+    pub fn new_import(task: PersonalTask) -> Self {
+        let mut editor = Self::new(task);
+        editor.imported = true;
+        editor
+    }
+    pub fn dirty(&self) -> bool {
+        self.imported
+            || self.file_candidates != self.original.attachments
+            || self.task != self.original
+            || self.start != self.initial_start
+            || self.due != self.initial_due
+            || self.operation.is_some()
+    }
+    pub fn add_attachment(&mut self, attachment: NoteAttachment) -> Result<()> {
+        if self.operation.is_some() {
+            bail!("Hãy kiểm tra kết quả lưu trước khi thêm tệp");
+        }
+        crate::personal_notes::validate_attachment(&attachment)?;
+        if !self.task.attachments.contains(&attachment) {
+            self.file_candidates.push(attachment.clone());
+            self.task.attachments.push(attachment);
+        }
+        Ok(())
+    }
+
+    pub fn live_files(&self) -> Vec<NoteAttachment> {
+        let mut files = self.task.attachments.clone();
+        if let Some((_, task)) = &self.operation {
+            files.extend(task.attachments.clone());
+        }
+        files
+    }
+    pub fn prepare_save(&mut self) -> Result<(String, PersonalTask)> {
+        if let Some(operation) = &self.operation {
+            return Ok(operation.clone());
+        }
+        let mut task = self.task.clone();
+        if self.start != self.initial_start {
+            task.content.start_at_ms = parse_time(&self.start, &chrono::Local)
+                .map_err(|error| anyhow::anyhow!("Giờ bắt đầu: {error}"))?;
+        }
+        if self.due != self.initial_due {
+            task.content.due_at_ms = parse_time(&self.due, &chrono::Local)
+                .map_err(|error| anyhow::anyhow!("Hạn hoặc giờ kết thúc: {error}"))?;
+        }
+        if task.content.start_at_ms != self.original.content.start_at_ms
+            || task.content.due_at_ms != self.original.content.due_at_ms
+            || task.content.repeat != self.original.content.repeat
+            || task.content.kind != self.original.content.kind
+        {
+            task.content.periods.clear();
+        }
+        task.validate()?;
+        if task.content.repeat != crate::personal_tasks::TaskRepeat::Once
+            && task.content.state.terminal()
+            && task.content.state != self.original.content.state
+        {
+            bail!("Chưa hỗ trợ hoàn thành hoặc hủy riêng từng kỳ lặp");
+        }
+        let mut random = [0_u8; 16];
+        getrandom::fill(&mut random).context("Không tạo được mã thao tác lưu")?;
+        let token: String = random.iter().map(|b| format!("{b:02x}")).collect();
+        let operation = (token, task);
+        self.operation = Some(operation.clone());
+        Ok(operation)
+    }
+}
+
+#[derive(Default)]
+pub struct TaskRecovery {
+    pending: std::collections::HashMap<String, TaskEditor>,
+}
+impl TaskRecovery {
+    pub fn live_files(&self, account: &str) -> Vec<NoteAttachment> {
+        self.pending
+            .get(account)
+            .map(TaskEditor::live_files)
+            .unwrap_or_default()
+    }
+    pub fn retain(&mut self, editor: TaskEditor) {
+        if editor.dirty() {
+            self.pending.insert(editor.task.account_id.clone(), editor);
+        }
+    }
+    pub fn take(&mut self, account: &str) -> Option<TaskEditor> {
+        self.pending.remove(account)
+    }
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+}

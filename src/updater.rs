@@ -556,9 +556,8 @@ pub fn select_platform_asset_score(name: &str, target_os: &str, target_arch: &st
                 return 0;
             }
             let fmt_offset = if is_dmg { 0 } else { -15 };
-            let base = if (target_arch == "aarch64" || target_arch == "arm64") && has_arm64 {
-                110
-            } else if (target_arch == "x86_64" || target_arch == "amd64") && has_x64 {
+            let base = if ((target_arch == "aarch64" || target_arch == "arm64") && has_arm64)
+                || ((target_arch == "x86_64" || target_arch == "amd64") && has_x64) {
                 110
             } else if !has_arm64 && !has_x64 {
                 100
@@ -821,13 +820,10 @@ pub fn parse_github_release_value(
 }
 
 /// Dispatch a non-blocking native OS desktop notification announcing a new GitHub release.
-pub fn notify_os_new_update(latest_version: &str, current_version: &str, release_title: &str) {
-    let title = format!("1807zalo — Có bản cập nhật mới v{latest_version}");
-    let body = if release_title.trim().is_empty() {
-        format!("Phiên bản mới v{latest_version} đã sẵn sàng trên GitHub (hiện tại: v{current_version}). Mở ứng dụng để cập nhật tự động.")
-    } else {
-        format!("{release_title} đã sẵn sàng trên GitHub (hiện tại: v{current_version}). Mở ứng dụng để cập nhật ngay!")
-    };
+pub fn notify_os_new_update(latest_version: &str, current_version: &str, release_notes: &str) {
+    let title = "1807zalo — Đã có phiên bản mới".to_owned();
+    let changes: Vec<_> = crate::release_notes::groups(release_notes).into_iter().flat_map(|(_, lines)| lines).take(4).collect();
+    let body = format!("Phiên bản mới v{latest_version} (đang dùng v{current_version}).\n{}", if changes.is_empty() { "Chưa có mô tả. Mở ứng dụng để xem trang phát hành.".into() } else { changes.join("\n") });
 
     #[cfg(target_os = "macos")]
     {

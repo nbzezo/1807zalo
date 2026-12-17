@@ -57,7 +57,7 @@ fn a_docked_drawer_never_squeezes_the_chat_below_the_minimum() {
     let mut screen = 480.0_f32;
     while screen <= 2560.0 {
         for rail in [52.0_f32, RAIL_COLLAPSED, RAIL_LABELED] {
-            let list_min = (screen * 0.28).max(200.0).min(240.0);
+            let list_min = (screen * 0.28).clamp(200.0, 240.0);
             let list_max = conversation_list_max_width(screen, rail, list_min);
             let mut list = list_min;
             while list <= list_max {
@@ -87,7 +87,7 @@ fn a_docked_drawer_never_squeezes_the_chat_below_the_minimum() {
 fn opening_the_drawer_never_changes_the_list_width() {
     // The list bound does not depend on the drawer at all.
     for screen in [880.0_f32, 1026.0, 1208.0, 1400.0, 1920.0] {
-        let min_w = (screen * 0.28).max(200.0).min(240.0);
+        let min_w = (screen * 0.28).clamp(200.0, 240.0);
         let bound = conversation_list_max_width(screen, RAIL_COLLAPSED, min_w);
         let remaining = screen - RAIL_COLLAPSED - bound;
         let _ = drawer_placement(screen, remaining, true);
@@ -98,7 +98,7 @@ fn opening_the_drawer_never_changes_the_list_width() {
 #[test]
 fn list_bound_keeps_the_chat_minimum_when_the_window_allows_it() {
     for screen in [880.0_f32, 1026.0, 1280.0, 1600.0, 2560.0] {
-        let min_w = (screen * 0.28).max(200.0).min(240.0);
+        let min_w = (screen * 0.28).clamp(200.0, 240.0);
         let bound = conversation_list_max_width(screen, RAIL_COLLAPSED, min_w);
         assert!(bound <= MAX_CONVERSATION_LIST_WIDTH);
         assert!(bound >= min_w);

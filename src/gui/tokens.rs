@@ -199,14 +199,7 @@ pub mod fixed {
     pub const REACTION_PINK: Rgb = [0xEC, 0x48, 0x99];
 
     /// Conversation label categories, in menu order; unknown labels use the last hue.
-    pub const LABELS: [(&str, Rgb); 6] = [
-        ("Khách hàng", [0xEF, 0x44, 0x44]),
-        ("Gia đình", [0x22, 0xC5, 0x5E]),
-        ("Công việc", [0xF9, 0x73, 0x16]),
-        ("Bạn bè", [0xA8, 0x55, 0xF7]),
-        ("Trả lời sau", [0xEA, 0xB3, 0x08]),
-        ("Đồng nghiệp", [0x3B, 0x82, 0xF6]),
-    ];
+    pub const LABELS: [(&str, Rgb); 6] = crate::labels::DEFAULT_LABELS;
 
     /// Dot color of a conversation label.
     pub fn label_color(name: &str) -> Rgb {

@@ -183,7 +183,7 @@ pub async fn recover(
                         if !ws.starts_with(&format!("ws://127.0.0.1:{port}/devtools/page/")) { continue; }
                         let Ok(Ok((mut socket, _))) = tokio::time::timeout(Duration::from_secs(2), tokio_tungstenite::connect_async(ws)).await else { continue; };
                         let request = serde_json::json!({"id":1,"method":"Runtime.evaluate","params":{"expression":expression,"returnByValue":true}}).to_string();
-                        if socket.send(Message::Text(request.into())).await.is_err() { continue; }
+                        if socket.send(Message::Text(request)).await.is_err() { continue; }
                         if let Ok(Some(Ok(Message::Text(text)))) = tokio::time::timeout(Duration::from_secs(2), socket.next()).await {
                             if let Ok(response) = serde_json::from_str::<serde_json::Value>(&text) {
                                 if let Some(value) = verified_candidate(&response, &header) { return Ok(value); }

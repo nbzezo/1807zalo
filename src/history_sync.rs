@@ -7,6 +7,8 @@
 //!   drains `lp_chat` multi-batch queues (`getChatFromPolling`), batch-queries `/api/preloadconvers/get-last-msgs`
 //!   across all 1-1 and group threads in 25-thread chunks, and syncs recent cloud/group history into `zalo_history.db`.
 
+type DiscoveredConversations = std::sync::Mutex<(u64, std::collections::HashMap<String, Vec<Sync2ConversationRecord>>)>;
+
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -1648,7 +1650,7 @@ async fn resolve_discovered_conversations(
         targets.push(SyncV2PartitionTarget {
             partition,
             thread_id: norm.thread_id,
-            remote_last_ts: i64::try_from(norm.last_ts).unwrap_or(0),
+            remote_last_ts: norm.last_ts,
         });
     }
     targets
@@ -2742,7 +2744,7 @@ fn decode_hex_bytes(hex: &str) -> Option<Vec<u8>> {
     }
     let bytes = hex.as_bytes();
     let mut out = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         let hi = (pair[0] as char).to_digit(16)?;
         let lo = (pair[1] as char).to_digit(16)?;
         out.push(((hi << 4) | lo) as u8);
@@ -4035,7 +4037,7 @@ static SYNC_V2_CONV_SESSION_IDS: std::sync::LazyLock<
 > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
 
 static SYNC_V2_DISCOVERED_CONVS: std::sync::LazyLock<
-    std::sync::Mutex<(u64, std::collections::HashMap<String, Vec<Sync2ConversationRecord>>)>,
+    DiscoveredConversations,
 > = std::sync::LazyLock::new(|| std::sync::Mutex::new((0, std::collections::HashMap::new())));
 
 static PENDING_SYNC_MEDIA_ACTIONS: std::sync::LazyLock<

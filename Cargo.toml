@@ -74,7 +74,6 @@ ksni = "0.3"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # Drives the vendored IME translation in tests/ime_commit_integration.rs.
-egui-winit = { version = "0.29", default-features = false }
 raw-window-handle = "0.6"
 
 [target.'cfg(unix)'.dependencies]
@@ -99,6 +98,8 @@ windows-sys = { version = "0.61.2", features = [
 ] }
 
 [dev-dependencies]
+# Vendored (see [patch.crates-io]); tests exercise the local patches directly.
+egui-winit = { version = "0.29", default-features = false }
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 

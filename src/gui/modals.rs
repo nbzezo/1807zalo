@@ -669,7 +669,7 @@ pub fn image_viewer_fetch_exhausted(
     failed: &HashMap<String, (u8, std::time::Instant)>,
 ) -> bool {
     let thumb_done = thumb_key.is_empty() || is_sticker_fetch_exhausted(failed, thumb_key);
-    let hd_done = hd_key.map_or(true, |k| k.is_empty() || is_sticker_fetch_exhausted(failed, k));
+    let hd_done = hd_key.is_none_or(|k| k.is_empty() || is_sticker_fetch_exhausted(failed, k));
     let has_any = !thumb_key.is_empty() || hd_key.is_some_and(|k| !k.is_empty());
     has_any && thumb_done && hd_done
 }
@@ -957,8 +957,7 @@ impl ZaloGuiApp {
                                 .filter(|s| !s.is_empty());
                             paint_user_avatar(
                                 ui.painter(),
-                                Pos2::new(row.left() + 19.0, row.center().y),
-                                13.0,
+                                (Pos2::new(row.left() + 19.0, row.center().y), 13.0),
                                 name,
                                 false,
                                 avatar,
@@ -1068,7 +1067,7 @@ impl ZaloGuiApp {
                             close_menu = true;
                         }
 
-                        if ui
+                        if self.feed_enabled() && ui
                             .add_sized(
                                 [200.0, 28.0],
                                 egui::Button::new(
@@ -1610,6 +1609,7 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn render_toast_overlay(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        self.render_note_reminder_popup(ctx, pal);
         let is_locked = self.app_locked;
         let mask_avatar = self.should_mask_notifications();
         let allow_interact = crate::app_lock::popup_allows_interaction(is_locked);
@@ -1783,6 +1783,7 @@ impl ZaloGuiApp {
                     .with_always_on_top()
                     .with_taskbar(false)
                     .with_resizable(false)
+                    .with_active(false)
                     .with_position(corner_pos)
                     .with_inner_size([popup_w, popup_h]);
 
@@ -2098,7 +2099,7 @@ impl ZaloGuiApp {
         }
         if allow_interact {
             if let Some((tid, is_group, text)) = quick_reply_send {
-                let now_ts = crate::login::unix_now() as i64;
+                let now_ts = crate::login::unix_now();
                 let now_time = crate::ui::clock();
                 if let Some(t) = self.threads.iter_mut().find(|t| t.id == tid) {
                     t.preview = format!("Bạn: {text}");
@@ -2542,8 +2543,7 @@ impl ZaloGuiApp {
                                     ui.allocate_exact_size(Vec2::splat(54.0), Sense::hover());
                                 paint_user_avatar(
                                     ui.painter(),
-                                    av_rect.center(),
-                                    27.0,
+                                    (av_rect.center(), 27.0),
                                     &prof.display_name,
                                     false,
                                     Some(prof.avatar.as_str()),
@@ -3699,8 +3699,7 @@ impl ZaloGuiApp {
                                                                     };
                                                                     paint_user_avatar(
                                                                         ui.painter(),
-                                                                        av_r.center(),
-                                                                        22.0,
+                                                                        (av_r.center(), 22.0),
                                                                         user_disp,
                                                                         false,
                                                                         self.user_avatar.as_deref(),
@@ -3805,8 +3804,7 @@ impl ZaloGuiApp {
                                                                                 let (av_r, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
                                                                                 paint_user_avatar(
                                                                                     ui.painter(),
-                                                                                    av_r.center(),
-                                                                                    17.0,
+                                                                                    (av_r.center(), 17.0),
                                                                                     &acc.display_name,
                                                                                     false,
                                                                                     acc.avatar.as_deref(),
@@ -4646,6 +4644,16 @@ impl ZaloGuiApp {
                                                             });
                                                         }
                                         SettingsTab::Appearance => {
+                                            let mut enabled = self.feed_enabled();
+                                            settings_card_frame(pal).show(ui, |ui| {
+                                                if ui.checkbox(&mut enabled, RichText::new("Tường nhà / Nhật ký bạn bè").role(TextRole::Body)).changed() {
+                                                    self.settings.feed_enabled_by_uin.insert(self.user_uin.clone(), enabled);
+                                                    self.settings.save();
+                                                    if !enabled { self.clear_feed_state(); }
+                                                }
+                                                ui.label(RichText::new("Chỉ tải khi mở Nhật ký. Áp dụng cho tài khoản này.").role(TextRole::Caption).color(pal.text_secondary));
+                                            });
+
                                             settings_section_header(
                                                 ui,
                                                 inner_w,
@@ -6558,7 +6566,8 @@ impl ZaloGuiApp {
                                                         ui.with_layout(
                                                             Layout::right_to_left(Align::Center),
                                                             |ui| {
-                                                                if let Some(ref info) = info_opt {
+                                                                if ui.button("Có gì mới trong phiên bản đang dùng").clicked() { self.current_release_open = true; }
+                                                    if let Some(ref info) = info_opt {
                                                                     if info.has_update {
                                                                         if let (Some(dl_url), Some(asset_name)) = (
                                                                             info.download_url.clone(),
@@ -6584,11 +6593,13 @@ impl ZaloGuiApp {
                                                                                 .on_hover_cursor(CursorIcon::PointingHand)
                                                                                 .clicked()
                                                                             {
-                                                                                self.update_downloading = true;
+                                                                                if !self.flush_all_personal_notes() { return; }
+                                                            self.update_downloading = true;
                                                                                 self.update_progress = Some((0, info.asset_size));
                                                                                 if let Some(tx) = WORKER_TX.get() {
                                                                                     let _ = tx.send(
                                                                                         WorkerCmd::DownloadAndApplyUpdate {
+                        release_notes: crate::release_notes::CachedRelease { version: info.latest_version.clone(), body: info.release_notes.clone(), url: info.html_url.clone() },
                                                                                             download_url: dl_url,
                                                                                             asset_name,
                                                                                             target_version: info.latest_version.clone(),
@@ -6673,43 +6684,7 @@ impl ZaloGuiApp {
                                                     }
 
                                                     if let Some(ref info) = info_opt {
-                                                        let bullets = extract_concise_changelog(&info.release_notes);
-                                                        if !bullets.is_empty() {
-                                                            ui.add_space(12.0);
-                                                            egui::Frame::none()
-                                                                .fill(pal.bg_input)
-                                                                .stroke(Stroke::new(1.0_f32, pal.border))
-                                                                .rounding(Rounding::same(8.0))
-                                                                .inner_margin(Margin::symmetric(12.0, 10.0))
-                                                                .show(ui, |ui| {
-                                                                    ui.set_min_width((card_w - 24.0).max(160.0));
-                                                                    ui.set_max_width((card_w - 24.0).max(160.0));
-                                                                    let hdr = format!(
-                                                                        "Thông tin bản cập nhật v{}:",
-                                                                        info.latest_version
-                                                                    );
-                                                                    ui.label(
-                                                                        RichText::new(hdr)
-                                                                            .role(TextRole::Label)
-                                                                            .color(pal.text_primary)
-                                                                            .strong(),
-                                                                    );
-                                                                    ui.add_space(4.0);
-                                                                    for b in bullets.iter().take(16) {
-                                                                        if let Some(e) = render_markdown_bullet_line(
-                                                                            ui,
-                                                                            b,
-                                                                            11.8,
-                                                                            pal.primary_hover,
-                                                                            pal.text_secondary,
-                                                                            pal,
-                                                                        ) {
-                                                                            self.show_toast(format!("Lỗi: {e}"));
-                                                                        }
-                                                                        ui.add_space(3.0);
-                                                                    }
-                                                                });
-                                                        }
+                                                        super::release_updates::render_notes(ui, &info.release_notes, pal);
 
                                                         ui.add_space(10.0);
                                                         ui.horizontal(|ui| {
@@ -6801,10 +6776,7 @@ impl ZaloGuiApp {
         if let Some(target) = switch_to_uin {
             self.settings_modal_open = false;
             // Lưu note pending của acc A vào đúng DB A trước khi worker snapshot/switch.
-            self.flush_group_note_pending();
-            if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::SwitchAccount { target_uin: target });
-            }
+            self.switch_to_saved_account(target);
         }
         if add_new_account {
             self.settings_modal_open = false;
@@ -7390,390 +7362,6 @@ impl ZaloGuiApp {
         }
     }
 
-    pub(super) fn render_update_notification_modal(
-        &mut self,
-        ctx: &egui::Context,
-        pal: &ThemePalette,
-    ) {
-        if !self.update_modal_open {
-            return;
-        }
-        let Some(info) = self.update_info.clone().filter(|u| u.has_update) else {
-            self.update_modal_open = false;
-            return;
-        };
-        if ctx.input(|i| i.key_pressed(Key::Escape)) && !self.update_downloading {
-            self.update_modal_open = false;
-            return;
-        }
-
-        let mut open = true;
-        let mut trigger_download = false;
-        let mut skip_this_version = false;
-        let mut remind_later = false;
-
-        let screen = ctx.screen_rect();
-        egui::Area::new(Id::new("update_modal_backdrop"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(screen.min)
-            .show(ctx, |ui| {
-                let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
-                ui.painter().rect_filled(
-                    r,
-                    Rounding::ZERO,
-                    Color32::from_black_alpha(if pal.is_dark { 155 } else { 95 }),
-                );
-                if resp.clicked() && !self.update_downloading {
-                    open = false;
-                }
-            });
-
-        let card_w = (screen.width() - 48.0).clamp(420.0, 560.0);
-        egui::Area::new(Id::new("update_modal_card"))
-            .order(egui::Order::Tooltip)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                egui::Frame::none()
-                    .fill(pal.bg_elevated)
-                    .rounding(Rounding::same(14.0))
-                    .stroke(Stroke::new(1.2_f32, pal.border))
-                    .shadow(egui::epaint::Shadow {
-                        offset: Vec2::new(0.0, 12.0),
-                        blur: 32.0,
-                        spread: 0.0,
-                        color: Color32::from_black_alpha(130),
-                    })
-                    .inner_margin(Margin::symmetric(22.0, 18.0))
-                    .show(ui, |ui| {
-                        let inner_w = card_w - 44.0;
-                        ui.set_width(inner_w);
-
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{}  Có bản cập nhật mới từ GitHub Releases",
-                                    lucide::SPARKLES
-                                ))
-                                .role(TextRole::Title)
-                                .color(pal.text_primary)
-                                .strong(),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let (x_r, x_resp) =
-                                    ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
-                                if x_resp.hovered() {
-                                    ui.painter().rect_filled(
-                                        x_r,
-                                        Rounding::same(6.0),
-                                        pal.bg_hover,
-                                    );
-                                }
-                                draw_lucide_icon(
-                                    ui.painter(),
-                                    x_r.center(),
-                                    lucide::X,
-                                    15.0,
-                                    if x_resp.hovered() {
-                                        pal.text_primary
-                                    } else {
-                                        pal.text_secondary
-                                    },
-                                );
-                                if x_resp
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text_named("Đóng (Esc)")
-                                    .clicked()
-                                    && !self.update_downloading
-                                {
-                                    open = false;
-                                }
-                            });
-                        });
-
-                        ui.add_space(8.0);
-                        ui.separator();
-                        ui.add_space(10.0);
-
-                        // 2. App Logo + Release Title + Version Transition Pill + Metadata
-                        ui.horizontal(|ui| {
-                            let (icon_r, _) =
-                                ui.allocate_exact_size(Vec2::splat(46.0), Sense::hover());
-                            if let Some(ref logo) = self.app_logo_texture {
-                                ui.painter().image(
-                                    logo.id(),
-                                    icon_r,
-                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                    Color32::WHITE,
-                                );
-                            } else {
-                                ui.painter().rect_filled(
-                                    icon_r,
-                                    Rounding::same(11.0),
-                                    pal.primary.linear_multiply(0.20),
-                                );
-                            }
-                            ui.add_space(8.0);
-                            ui.vertical(|ui| {
-                                ui.set_max_width((inner_w - 62.0).max(200.0));
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(&info.release_title)
-                                            .role(TextRole::Body)
-                                            .color(pal.text_primary)
-                                            .strong(),
-                                    )
-                                    .wrap(),
-                                );
-                                ui.add_space(5.0);
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 6.0;
-                                    egui::Frame::none()
-                                        .fill(pal.primary.linear_multiply(0.18))
-                                        .stroke(Stroke::new(
-                                            1.0_f32,
-                                            pal.primary.linear_multiply(0.45),
-                                        ))
-                                        .rounding(Rounding::same(6.0))
-                                        .inner_margin(Margin::symmetric(8.0, 2.0))
-                                        .show(ui, |ui| {
-                                            ui.label(
-                                                RichText::new(format!(
-                                                    "v{}  ->  v{}",
-                                                    info.current_version, info.latest_version
-                                                ))
-                                                .role(TextRole::Label)
-                                                .color(pal.primary_hover)
-                                                .strong(),
-                                            );
-                                        });
-
-                                    let mut meta_parts = Vec::new();
-                                    if !info.published_at.is_empty() {
-                                        meta_parts.push(format!("Phát hành: {}", info.published_at));
-                                    }
-                                    if info.asset_size > 0 {
-                                        let mb = (info.asset_size as f64) / (1024.0 * 1024.0);
-                                        meta_parts.push(format!("Dung lượng: {mb:.1} MB"));
-                                    }
-                                    if info.expected_sha256.is_some() {
-                                        meta_parts.push(format!(
-                                            "{} Đã xác thực SHA-256",
-                                            lucide::SHIELD_CHECK
-                                        ));
-                                    } else {
-                                        meta_parts.push(
-                                            "⚠️ Thiếu mã SHA-256 (không thể tự cập nhật)".to_string(),
-                                        );
-                                    }
-                                    if !meta_parts.is_empty() {
-                                        ui.label(
-                                            RichText::new(meta_parts.join("  ·  "))
-                                                .role(TextRole::Label)
-                                                .color(pal.text_secondary),
-                                        );
-                                    }
-                                });
-                            });
-                        });
-
-                        // 3. Scrollable Release Notes Box (padded top & bottom so text is never clipped)
-                        let bullets = extract_concise_changelog(&info.release_notes);
-                        if !bullets.is_empty() {
-                            ui.add_space(12.0);
-                            egui::Frame::none()
-                                .fill(pal.bg_input)
-                                .stroke(Stroke::new(1.0_f32, pal.border))
-                                .rounding(Rounding::same(10.0))
-                                .inner_margin(Margin::symmetric(14.0, 12.0))
-                                .show(ui, |ui| {
-                                    ui.set_width(inner_w - 28.0);
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "Chi tiết cập nhật & sửa lỗi trong v{} (từ GitHub Releases API):",
-                                            info.latest_version
-                                        ))
-                                        .role(TextRole::Label)
-                                        .color(pal.text_primary)
-                                        .strong(),
-                                    );
-                                    ui.add_space(8.0);
-                                    egui::ScrollArea::vertical()
-                                        .id_salt("update_modal_notes_scroll")
-                                        .max_height(215.0)
-                                        .auto_shrink([false, false])
-                                        .show(ui, |ui| {
-                                            ui.add_space(2.0);
-                                            for b in bullets.iter().take(20) {
-                                                if let Some(e) = render_markdown_bullet_line(
-                                                    ui,
-                                                    b,
-                                                    12.2,
-                                                    pal.accent_online,
-                                                    pal.text_secondary,
-                                                    pal,
-                                                ) {
-                                                    self.show_toast(format!("⚠️ {e}"));
-                                                }
-                                                ui.add_space(6.0);
-                                            }
-                                            ui.add_space(2.0);
-                                        });
-                                });
-                        }
-
-                        if self.update_downloading {
-                            ui.add_space(12.0);
-                            let (dl_bytes, tot_bytes) = self.update_progress.unwrap_or((0, 0));
-                            let frac = if tot_bytes > 0 {
-                                (dl_bytes as f32 / tot_bytes as f32).clamp(0.0, 1.0)
-                            } else {
-                                0.35
-                            };
-                            let dl_mb = dl_bytes as f64 / (1024.0 * 1024.0);
-                            let tot_mb = tot_bytes as f64 / (1024.0 * 1024.0);
-                            let p_txt = if tot_bytes > 0 {
-                                format!(
-                                    "Đang tải bản cập nhật: {dl_mb:.1} / {tot_mb:.1} MB ({:.0}%)",
-                                    frac * 100.0
-                                )
-                            } else {
-                                format!("Đang tải bản cập nhật: {dl_mb:.1} MB…")
-                            };
-                            render_labeled_progress_bar(ui, frac, &p_txt, pal);
-                            ui.add_space(4.0);
-                            ui.label(
-                                RichText::new(
-                                    "Ứng dụng sẽ tự động xác thực SHA-256 và khởi động lại ngay khi tải xong.",
-                                )
-                                .role(TextRole::Caption)
-                                .color(pal.text_muted),
-                            );
-                        } else if self.update_status.starts_with("Lỗi")
-                            || self.update_status.starts_with("⚠️")
-                        {
-                            ui.add_space(8.0);
-                            ui.label(
-                                RichText::new(&self.update_status)
-                                    .role(TextRole::Label)
-                                    .color(pal.danger),
-                            );
-                        }
-
-                        // 4. Bottom Action Bar (Crisp high-contrast emerald primary button)
-                        ui.add_space(14.0);
-                        ui.horizontal(|ui| {
-                            if info.download_url.is_some() && info.asset_name.is_some() {
-                                let btn_lbl = if self.update_downloading {
-                                    "Đang cập nhật…".to_string()
-                                } else {
-                                    format!("Cập nhật ngay (v{})", info.latest_version)
-                                };
-                                let upd_btn = egui::Button::new(
-                                    RichText::new(btn_lbl)
-                                        .role(TextRole::Label)
-                                        .color(Color32::WHITE)
-                                        .strong(),
-                                )
-                                .fill(pal.success)
-                                .stroke(Stroke::new(1.0_f32, pal.success))
-                                .rounding(Rounding::same(8.0))
-                                .min_size(Vec2::new(168.0, 36.0));
-                                if ui
-                                    .add_enabled(!self.update_downloading, upd_btn)
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .clicked()
-                                {
-                                    trigger_download = true;
-                                }
-                            }
-
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new(format!("{}  Xem trên GitHub", lucide::GLOBE))
-                                            .role(TextRole::Label)
-                                            .color(pal.text_primary),
-                                    )
-                                    .fill(pal.bg_input)
-                                    .stroke(Stroke::new(1.0_f32, pal.border))
-                                    .rounding(Rounding::same(8.0))
-                                    .min_size(Vec2::new(134.0, 36.0)),
-                                )
-                                .on_hover_cursor(CursorIcon::PointingHand)
-                                .clicked()
-                            {
-                                if let Err(e) = open_external_url(&info.html_url) {
-                                    self.show_toast(format!("⚠️ {e}"));
-                                }
-                            }
-
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui
-                                    .add_enabled(
-                                        !self.update_downloading,
-                                        egui::Button::new(
-                                            RichText::new("Để sau")
-                                                .role(TextRole::Label)
-                                                .color(pal.text_primary),
-                                        )
-                                        .fill(pal.bg_input)
-                                        .stroke(Stroke::new(1.0_f32, pal.border))
-                                        .rounding(Rounding::same(8.0))
-                                        .min_size(Vec2::new(68.0, 34.0)),
-                                    )
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .clicked()
-                                {
-                                    remind_later = true;
-                                }
-                                if ui
-                                    .add_enabled(
-                                        !self.update_downloading,
-                                        egui::Button::new(
-                                            RichText::new("Bỏ qua bản này")
-                                                .role(TextRole::Label)
-                                                .color(pal.text_secondary),
-                                        )
-                                        .fill(Color32::TRANSPARENT)
-                                        .rounding(Rounding::same(8.0))
-                                        .min_size(Vec2::new(104.0, 34.0)),
-                                    )
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .clicked()
-                                {
-                                    skip_this_version = true;
-                                }
-                            });
-                        });
-                    });
-            });
-        if trigger_download {
-            if let (Some(dl_url), Some(asset_name)) =
-                (info.download_url.clone(), info.asset_name.clone())
-            {
-                self.update_downloading = true;
-                self.update_progress = Some((0, info.asset_size));
-                if let Some(tx) = WORKER_TX.get() {
-                    let _ = tx.send(WorkerCmd::DownloadAndApplyUpdate {
-                        download_url: dl_url,
-                        asset_name,
-                        target_version: info.latest_version.clone(),
-                        expected_sha256: info.expected_sha256.clone(),
-                    });
-                }
-            }
-        }
-        if skip_this_version {
-            self.settings.skipped_update_version = info.latest_version;
-            self.settings.save();
-            self.update_modal_open = false;
-            self.update_banner_dismissed = true;
-        }
-        if remind_later || !open {
-            self.update_modal_open = false;
-        }
-    }
-
     pub(super) fn render_schedule_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         if !self.schedule_modal_open {
             return;
@@ -7789,7 +7377,7 @@ impl ZaloGuiApp {
             .threads
             .get(self.selected_thread_index)
             .map(|t| (t.id.clone(), t.name.clone(), t.is_group));
-        let now_ts = crate::login::unix_now() as i64;
+        let now_ts = crate::login::unix_now();
         let mut schedule_at: Option<i64> = None;
         let mut action_send_now: Option<crate::scheduler::ScheduledMessage> = None;
         let mut action_cancel: Option<i64> = None;
@@ -8384,30 +7972,15 @@ impl ZaloGuiApp {
                                         fo_changed = true;
                                     }
                                 });
-                                // Nhãn (cách nhau bởi dấu phẩy).
-                                let mut labels_str = fo.labels.join(", ");
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        egui::RichText::new("Nhãn:")
-                                            .role(TextRole::Label)
-                                            .color(pal.text_secondary),
-                                    );
-                                    if ui
-                                        .add(
-                                            egui::TextEdit::singleline(&mut labels_str)
-                                                .desired_width(260.0)
-                                                .hint_text("vd: cong-viec, gia-dinh"),
-                                        )
-                                        .changed()
-                                    {
-                                        fo.labels = labels_str
-                                            .split(',')
-                                            .map(|s| s.trim().to_string())
-                                            .filter(|s| !s.is_empty())
-                                            .collect();
-                                        fo_changed = true;
+                                ui.label("Nhãn (khớp ít nhất một nhãn):");
+                                for label in self.shared_labels.catalog.clone() {
+                                    let mut selected = self.shared_labels.folders.get(&f.name)
+                                        .is_some_and(|ids| ids.contains(&label.id));
+                                    if super::shared_labels::label_checkbox(ui, &label, &mut selected) {
+                                        self.change_labels(|labels| labels.set_link(
+                                            crate::labels::LabelTarget::Folder, &f.name, label.id, selected));
                                     }
-                                });
+                                }
                                 ui.label(
                                     egui::RichText::new(format!(
                                         "{} thread gán tay · rule rỗng = hiện tất cả",
@@ -8431,6 +8004,10 @@ impl ZaloGuiApp {
         if delete_idx.is_some() {
             if let Some(i) = delete_idx {
                 if i < self.settings.chat_folders.len() {
+                    let name = self.settings.chat_folders[i].name.clone();
+                    if !self.change_labels(|labels| labels.clear_links(crate::labels::LabelTarget::Folder, &name)) {
+                        return;
+                    }
                     let gone = self.settings.chat_folders.remove(i);
                     if self.settings.active_chat_folder == gone.name {
                         self.settings.active_chat_folder.clear();
@@ -9983,8 +9560,7 @@ impl ZaloGuiApp {
                                     );
                                     paint_user_avatar(
                                         ui.painter(),
-                                        av_r.center(),
-                                        12.0,
+                                        (av_r.center(), 12.0),
                                         p_name,
                                         false,
                                         p_ava.as_deref(),
@@ -10047,8 +9623,7 @@ impl ZaloGuiApp {
                                     );
                                     paint_user_avatar(
                                         ui.painter(),
-                                        av_r.center(),
-                                        12.0,
+                                        (av_r.center(), 12.0),
                                         &m.name,
                                         false,
                                         m.avatar.as_deref(),
@@ -10186,12 +9761,12 @@ impl ZaloGuiApp {
                                     let mut out = vec![Rect::NOTHING; n_tiles];
                                     out[pinned] = main_r;
                                     let mut s_i = 0;
-                                    for i in 0..n_tiles {
+                                    for (i, tile) in out.iter_mut().enumerate() {
                                         if i == pinned {
                                             continue;
                                         }
                                         if let Some(sr) = strip_rs.get(s_i).copied() {
-                                            out[i] = sr;
+                                            *tile = sr;
                                         }
                                         s_i += 1;
                                     }
@@ -10205,7 +9780,7 @@ impl ZaloGuiApp {
                                 let local_speaking =
                                     !call.mic_muted && crate::media::mic_level_permille() > 45;
 
-                                for idx in 0..n_tiles {
+                                for (idx, (p_name, p_ava)) in page_remotes.iter().take(n_tiles).enumerate() {
                                     let Some(tile_rect) = tile_rects
                                         .get(idx)
                                         .copied()
@@ -10258,7 +9833,6 @@ impl ZaloGuiApp {
                                     } else {
                                         format!("call_remote_video_{}", global_idx - 1)
                                     };
-                                    let (ref p_name, ref p_ava) = page_remotes[idx];
                                     let show_tex = (!is_self_tile || call.cam_enabled)
                                         && self.sticker_textures.contains_key(&tex_key);
                                     let has_vid = if show_tex {
@@ -10319,8 +9893,7 @@ impl ZaloGuiApp {
                                         );
                                         paint_user_avatar(
                                             painter,
-                                            center,
-                                            34.0,
+                                            (center, 34.0),
                                             p_name,
                                             false,
                                             p_ava.as_deref(),
@@ -10442,8 +10015,7 @@ impl ZaloGuiApp {
                                 );
                                 paint_user_avatar(
                                     painter,
-                                    center,
-                                    40.0,
+                                    (center, 40.0),
                                     &call.partner_name,
                                     call.is_group,
                                     call_ava.as_deref(),
@@ -10528,8 +10100,7 @@ impl ZaloGuiApp {
                                     };
                                     paint_user_avatar(
                                         painter,
-                                        Pos2::new(pip_rect.center().x, pip_rect.center().y - 12.0),
-                                        24.0,
+                                        (Pos2::new(pip_rect.center().x, pip_rect.center().y - 12.0), 24.0),
                                         self_disp,
                                         false,
                                         self.user_avatar.as_deref(),
@@ -10612,8 +10183,7 @@ impl ZaloGuiApp {
                             );
                             paint_user_avatar(
                                 ui.painter(),
-                                center,
-                                38.0,
+                                (center, 38.0),
                                 &call.partner_name,
                                 call.is_group,
                                 call_ava.as_deref(),
@@ -11416,6 +10986,8 @@ impl ZaloGuiApp {
                     });
             });
         if confirm {
+            if !self.flush_personal_note() { return; }
+            self.close_notes_for_identity_change();
             self.logout_confirm_open = false;
             self.settings_modal_open = false;
             self.profile_menu_open = false;
@@ -11513,8 +11085,7 @@ impl ZaloGuiApp {
                                         .filter(|s| !s.is_empty());
                                     paint_user_avatar(
                                         ui.painter(),
-                                        av_r.center(),
-                                        17.0,
+                                        (av_r.center(), 17.0),
                                         disp_name,
                                         false,
                                         av_opt,
@@ -11647,9 +11218,7 @@ impl ZaloGuiApp {
         if let Some(target_uin) = switch_to_uin {
             self.pending_add_account_uin = None;
             self.status_msg = "Đang khôi phục phiên đăng nhập đã lưu…".into();
-            if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::SwitchAccount { target_uin });
-            }
+            self.switch_to_saved_account(target_uin);
         }
         if let Some(uin) = delete_uin {
             match crate::account_manager::delete_saved_account(&uin) {
@@ -11669,7 +11238,7 @@ impl ZaloGuiApp {
             self.forward_selected_ids.clear();
             self.forward_note.clear();
             self.forward_filter.clear();
-            self.forward_category = None;
+            self.forward_category.clear();
             return;
         }
 
@@ -11726,7 +11295,7 @@ impl ZaloGuiApp {
             has_activity: bool,
             is_placeholder: bool,
             last_ts_ms: i64,
-            cat_dot: Option<Color32>,
+            cat_dots: Vec<Color32>,
         }
 
         let mut candidates: Vec<FwdCandidate> = self
@@ -11753,11 +11322,9 @@ impl ZaloGuiApp {
                     }
                     _ => {}
                 }
-                let label_opt = self.settings.thread_labels.get(&t.id).map(String::as_str);
-                if let Some(ref cat) = self.forward_category {
-                    if label_opt != Some(cat.as_str()) {
-                        return None;
-                    }
+                let label_ids = self.thread_label_ids(&t.id);
+                if !crate::labels::matches_any(label_ids, &self.forward_category) {
+                    return None;
                 }
                 if !q_lower.is_empty()
                     && !matches_vn_query(&t.name, &q_lower, &q_folded)
@@ -11765,7 +11332,8 @@ impl ZaloGuiApp {
                 {
                     return None;
                 }
-                let cat_dot = label_opt.map(|lbl| rgb(fixed::label_color(lbl)));
+                let cat_dots = self.shared_labels.catalog.iter()
+                    .filter(|label| label_ids.contains(&label.id)).map(|label| rgb(label.color)).collect();
                 let last_ts_ms = t
                     .messages
                     .last()
@@ -11780,7 +11348,7 @@ impl ZaloGuiApp {
                     has_activity,
                     is_placeholder,
                     last_ts_ms,
-                    cat_dot,
+                    cat_dots,
                 })
             })
             .collect();
@@ -11946,31 +11514,7 @@ impl ZaloGuiApp {
                     }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let sel_cat = self.forward_category.as_deref().unwrap_or("Phân loại");
-                        egui::ComboBox::from_id_salt("forward_category_filter_combo")
-                            .selected_text(sel_cat)
-                            .width(116.0)
-                            .show_ui(ui, |ui| {
-                                if ui
-                                    .selectable_label(self.forward_category.is_none(), "Tất cả")
-                                    .clicked()
-                                {
-                                    self.forward_category = None;
-                                }
-                                for cat in [
-                                    "Khách hàng",
-                                    "Gia đình",
-                                    "Công việc",
-                                    "Bạn bè",
-                                    "Trả lời sau",
-                                    "Đồng nghiệp",
-                                ] {
-                                    let is_cur = self.forward_category.as_deref() == Some(cat);
-                                    if ui.selectable_label(is_cur, cat).clicked() {
-                                        self.forward_category = Some(cat.to_string());
-                                    }
-                                }
-                            });
+                        self.render_label_filter(ui, true);
                     });
                 });
                 context_menu_divider(ui, pal);
@@ -12049,8 +11593,7 @@ impl ZaloGuiApp {
                                 } else {
                                     paint_user_avatar(
                                         ui.painter(),
-                                        av_c,
-                                        17.0,
+                                        (av_c, 17.0),
                                         &c.name,
                                         c.is_group,
                                         c.avatar.as_deref(),
@@ -12060,13 +11603,21 @@ impl ZaloGuiApp {
                                 }
 
                                 let mut right_reserve = 12.0_f32;
-                                if let Some(dot_col) = c.cat_dot {
+                                let shown = c.cat_dots.len().min(4);
+                                let extra_width = if c.cat_dots.len() > shown { 28.0 } else { 0.0 };
+                                right_reserve += shown as f32 * 12.0 + extra_width;
+                                let dots_left = row_r.right() - right_reserve;
+                                for (index, dot_col) in c.cat_dots.iter().take(shown).enumerate() {
                                     ui.painter().circle_filled(
-                                        Pos2::new(row_r.right() - 12.0, row_r.center().y),
+                                        Pos2::new(dots_left + index as f32 * 12.0, row_r.center().y),
                                         4.5,
-                                        dot_col,
+                                        *dot_col,
                                     );
-                                    right_reserve += 16.0;
+                                }
+                                if c.cat_dots.len() > shown {
+                                    ui.painter().text(Pos2::new(dots_left + shown as f32 * 12.0, row_r.center().y),
+                                        egui::Align2::LEFT_CENTER, format!("+{}", c.cat_dots.len() - shown),
+                                        role_font(TextRole::Caption), pal.text_secondary);
                                 }
                                 if c.is_group {
                                     right_reserve += 42.0;
@@ -12250,7 +11801,7 @@ impl ZaloGuiApp {
                 self.forward_selected_ids.clear();
                 self.forward_note.clear();
                 self.forward_filter.clear();
-                self.forward_category = None;
+                self.forward_category.clear();
                 ctx.request_repaint();
             }
         } else if close_modal {
@@ -12258,7 +11809,7 @@ impl ZaloGuiApp {
             self.forward_selected_ids.clear();
             self.forward_note.clear();
             self.forward_filter.clear();
-            self.forward_category = None;
+            self.forward_category.clear();
         }
     }
 
@@ -12295,7 +11846,7 @@ impl ZaloGuiApp {
         let mut action_insert_mention = false;
         let card_w = 312.0_f32.min((screen.width() - 32.0).max(240.0));
         let is_self_account = !sheet.uid.is_empty() && sheet.uid == self.user_uin;
-        let can_view_profile = !sheet.uid.is_empty();
+        let can_view_profile = self.feed_enabled() && !sheet.uid.is_empty();
         let can_dm_or_call = !sheet.uid.is_empty() && !is_self_account;
         let can_tag = sheet.is_group_context && !sheet.name.is_empty();
 
@@ -12327,8 +11878,7 @@ impl ZaloGuiApp {
                                 ui.allocate_exact_size(Vec2::splat(60.0), Sense::hover());
                             paint_user_avatar(
                                 ui.painter(),
-                                av_rect.center(),
-                                28.0,
+                                (av_rect.center(), 28.0),
                                 &sheet.name,
                                 false,
                                 sheet.avatar.as_deref(),
@@ -12431,8 +11981,8 @@ impl ZaloGuiApp {
             self.feed_loading_profile = true;
             self.feed_profile_error = None;
             self.trigger_feed_timeline_load();
-            if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::FetchSocialProfile { target_uid: uid });
+            if let (Some(tx), Some(permit)) = (WORKER_TX.get(), self.feed_request_permit()) {
+                let _ = tx.send(WorkerCmd::FetchSocialProfile { permit, target_uid: uid });
             }
             close_sheet = true;
         } else if action_open_dm {
@@ -15056,8 +14606,7 @@ impl ZaloGuiApp {
                                                     }
                                                     paint_user_avatar(
                                                         ui.painter(),
-                                                        Pos2::new(r.left() + 26.0, r.center().y),
-                                                        21.0,
+                                                        (Pos2::new(r.left() + 26.0, r.center().y), 21.0),
                                                         &tname,
                                                         is_grp,
                                                         tava.as_deref(),
@@ -15149,15 +14698,74 @@ impl ZaloGuiApp {
             });
     }
 
+    pub(super) fn feed_enabled(&self) -> bool {
+        self.settings
+            .feed_enabled_by_uin
+            .get(&self.user_uin)
+            .copied()
+            .unwrap_or(true)
+    }
+
+    pub(super) fn feed_request_permit(&mut self) -> Option<feed_lifecycle::FeedPermit> {
+        feed_lifecycle::request_permit(
+            self.feed_enabled(),
+            &self.user_uin,
+            self.active_account_epoch,
+            &mut self.feed_permit,
+        )
+    }
+
+    pub(super) fn accept_feed_result(&self, permit: &feed_lifecycle::FeedPermit) -> bool {
+        self.feed_enabled()
+            && permit.account == self.user_uin
+            && permit.epoch == self.active_account_epoch
+            && self
+                .feed_permit
+                .as_ref()
+                .is_some_and(|current| permit.matches(current))
+    }
+
+    pub(super) fn clear_feed_state(&mut self) {
+        if let Some(permit) = self.feed_permit.take() {
+            permit.cancel();
+        }
+        if self.feed_modal_open {
+            self.contacts_view_open = false;
+        }
+        self.feed_modal_open = false;
+        self.feed_sidebar_open = false;
+        self.feed_modal_tab = FeedModalTab::Profile;
+        self.feed_target_uid = String::new();
+        self.feed_loading_profile = false;
+        self.feed_profile = None;
+        self.feed_profile_error = None;
+        self.feed_loading_avatars = false;
+        self.feed_avatars = Vec::new();
+        self.feed_avatars_error = None;
+        self.feed_loading_timeline = false;
+        self.feed_items = Vec::new();
+        self.feed_friend_profiles = Vec::new();
+        self.feed_search_query = String::new();
+        self.feed_pkt_owner_id = String::new();
+        self.feed_pkt_viewer_id = String::new();
+        self.feed_pkt_tab = 0;
+        self.feed_pkt_page = 1;
+        self.feed_pkt_count = 20;
+    }
+
     pub(super) fn trigger_feed_timeline_load(&mut self) {
-        if self.feed_loading_timeline {
+        if !self.feed_enabled() || self.feed_loading_timeline {
             return;
         }
+        let Some(permit) = self.feed_request_permit() else {
+            return;
+        };
         self.feed_loading_timeline = true;
         let (friend_uids, shared_media_by_uid) =
             collect_friend_shared_media_from_threads(&self.threads, &self.user_uin);
         if let Some(tx) = WORKER_TX.get() {
             let _ = tx.send(WorkerCmd::FetchTimelineFeed {
+                permit,
                 friend_uids,
                 shared_media_by_uid,
             });
@@ -15165,6 +14773,7 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn render_feed_page(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        if !self.feed_enabled() { return; }
         let content_w = ctx.available_rect().width();
         let pane = crate::gui::responsive::list_pane_for_width(content_w, 292.0);
         let collapsed = pane == crate::gui::responsive::ListPane::Collapsed;
@@ -15363,8 +14972,7 @@ impl ZaloGuiApp {
                             let av_c = Pos2::new(row_rect.left() + 26.0, row_rect.center().y);
                             paint_user_avatar(
                                 ui.painter(),
-                                av_c,
-                                18.0,
+                                (av_c, 18.0),
                                 &resolved_name,
                                 false,
                                 (!resolved_ava.is_empty()).then_some(resolved_ava.as_str()),
@@ -15497,8 +15105,8 @@ impl ZaloGuiApp {
                                     && !self.feed_loading_avatars
                                 {
                                     self.feed_loading_avatars = true;
-                                    if let Some(tx) = WORKER_TX.get() {
-                                        let _ = tx.send(WorkerCmd::FetchMySocialAvatars {
+                                    if let (Some(tx), Some(permit)) = (WORKER_TX.get(), self.feed_request_permit()) {
+                                        let _ = tx.send(WorkerCmd::FetchMySocialAvatars { permit,
                                             page: 1,
                                             count: 20,
                                         });
@@ -15609,8 +15217,7 @@ impl ZaloGuiApp {
                         let (av_r, _) = ui.allocate_exact_size(Vec2::splat(56.0), Sense::hover());
                         paint_user_avatar(
                             ui.painter(),
-                            av_r.center(),
-                            28.0,
+                            (av_r.center(), 28.0),
                             &prof_name,
                             false,
                             (!prof_ava.is_empty()).then_some(prof_ava.as_str()),
@@ -15717,8 +15324,8 @@ impl ZaloGuiApp {
                             self.feed_modal_tab = FeedModalTab::Avatars;
                             if self.feed_avatars.is_empty() && !self.feed_loading_avatars {
                                 self.feed_loading_avatars = true;
-                                if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::FetchMySocialAvatars {
+                                if let (Some(tx), Some(permit)) = (WORKER_TX.get(), self.feed_request_permit()) {
+                                    let _ = tx.send(WorkerCmd::FetchMySocialAvatars { permit,
                                         page: 1,
                                         count: 20,
                                     });
@@ -15809,8 +15416,7 @@ impl ZaloGuiApp {
                             ui.allocate_exact_size(Vec2::splat(42.0), Sense::click());
                         paint_user_avatar(
                             ui.painter(),
-                            av_r.center(),
-                            21.0,
+                            (av_r.center(), 21.0),
                             &resolved_author_name,
                             false,
                             (!resolved_author_ava.is_empty())
@@ -16189,8 +15795,8 @@ impl ZaloGuiApp {
                     is_friend: true,
                     last_action_time: None,
                 });
-                if let Some(tx) = WORKER_TX.get() {
-                    let _ = tx.send(WorkerCmd::FetchSocialProfile { target_uid: uid });
+                if let (Some(tx), Some(permit)) = (WORKER_TX.get(), self.feed_request_permit()) {
+                    let _ = tx.send(WorkerCmd::FetchSocialProfile { permit, target_uid: uid });
                 }
             }
         }
@@ -16237,8 +15843,8 @@ impl ZaloGuiApp {
                         .clicked()
                     {
                         self.feed_loading_avatars = true;
-                        if let Some(tx) = WORKER_TX.get() {
-                            let _ = tx.send(WorkerCmd::FetchMySocialAvatars { page: 1, count: 20 });
+                        if let (Some(tx), Some(permit)) = (WORKER_TX.get(), self.feed_request_permit()) {
+                            let _ = tx.send(WorkerCmd::FetchMySocialAvatars { permit, page: 1, count: 20 });
                         }
                     }
                 });
@@ -16618,7 +16224,7 @@ fn collect_friend_shared_media_from_threads(
                 .as_ref()
                 .and_then(|v| {
                     v.as_str()
-                        .map(|s| crate::feed::clean_feed_uid(s))
+                        .map(crate::feed::clean_feed_uid)
                         .or_else(|| v.as_u64().map(|n| n.to_string()))
                         .or_else(|| v.as_i64().map(|n| n.to_string()))
                 })
@@ -16657,261 +16263,6 @@ fn collect_friend_shared_media_from_threads(
         }
     }
     (friend_uids, shared_media_by_uid)
-}
-
-/// Extract up to 6 concise changelog bullet lines from a GitHub Release body,
-/// skipping images (`![...]`), tables (`|...|`), code blocks (` ``` `), and OS install instructions.
-fn extract_concise_changelog(markdown: &str) -> Vec<String> {
-    let mut bullets: Vec<String> = Vec::new();
-    let mut in_code = false;
-    let mut in_install_section = false;
-
-    for line in markdown.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("```") {
-            in_code = !in_code;
-            continue;
-        }
-        if in_code || trimmed.is_empty() {
-            continue;
-        }
-        if trimmed.starts_with('#') {
-            let h_low = trimmed.to_lowercase();
-            in_install_section = h_low.contains("bản cài đặt")
-                || h_low.contains("hướng dẫn cài")
-                || h_low.contains("installation");
-            continue;
-        }
-        if in_install_section {
-            continue;
-        }
-        if let Some(b) = trimmed
-            .strip_prefix("- ")
-            .or_else(|| trimmed.strip_prefix("* "))
-        {
-            let b_clean = b.trim();
-            let b_low = b_clean.to_lowercase();
-            if b_clean.is_empty()
-                || b_low.starts_with("bộ cài đặt:")
-                || b_low.starts_with("bản chạy ngay")
-                || b_low.contains("sudo apt")
-                || b_low.contains("sudo dnf")
-                || b_low.contains(".deb")
-                || b_low.contains(".rpm")
-                || b_low.contains(".dmg")
-                || b_low.contains(".appimage")
-            {
-                continue;
-            }
-            bullets.push(b_clean.to_string());
-        }
-    }
-    bullets
-}
-
-/// Render a single bullet item containing `**bold**`, `` `code` ``, and `[label](url)` links
-/// into one unified wrapped `LayoutJob` so the bullet `• ` and text never collide or clip.
-fn render_markdown_bullet_line(
-    ui: &mut egui::Ui,
-    text: &str,
-    size: f32,
-    bullet_color: Color32,
-    base_color: Color32,
-    pal: &ThemePalette,
-) -> Option<String> {
-    let mut job = egui::text::LayoutJob::default();
-    job.append(
-        "•  ",
-        0.0,
-        egui::TextFormat {
-            font_id: FontId::proportional(size + 0.5),
-            color: bullet_color,
-            ..Default::default()
-        },
-    );
-    let first_link = append_markdown_inline_to_job(&mut job, text, size, base_color, pal);
-    if let Some(url) = first_link {
-        let resp = ui.add(egui::Label::new(job).wrap().sense(Sense::click()));
-        if resp
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text_named(&url)
-            .clicked()
-        {
-            if let Err(e) = open_external_url(&url) {
-                return Some(e);
-            }
-        }
-        None
-    } else {
-        ui.add(egui::Label::new(job).wrap());
-        None
-    }
-}
-
-fn find_next_markdown_link(s: &str) -> Option<(usize, usize, usize)> {
-    let mut search_from = 0;
-    while let Some(rel_lb) = s[search_from..].find('[') {
-        let lb = search_from + rel_lb;
-        let after_lb = &s[lb + 1..];
-        if let Some(rb) = after_lb.find("](") {
-            let label_part = &after_lb[..rb];
-            if !label_part.contains('[') && !label_part.contains('\n') {
-                let after_rb = &after_lb[rb + 2..];
-                if let Some(rp) = after_rb.find(')') {
-                    let url_part = &after_rb[..rp];
-                    if !url_part.contains(' ') && !url_part.contains('\n') {
-                        return Some((lb, lb + 1 + rb, lb + 1 + rb + 2 + rp));
-                    }
-                }
-            }
-        }
-        search_from = lb + 1;
-    }
-    None
-}
-
-fn append_markdown_inline_to_job(
-    job: &mut egui::text::LayoutJob,
-    text: &str,
-    size: f32,
-    base_color: Color32,
-    pal: &ThemePalette,
-) -> Option<String> {
-    let mut first_link: Option<String> = None;
-    let mut rest = text;
-
-    while !rest.is_empty() {
-        let next_bold = rest.find("**");
-        let next_code = rest.find('`');
-        let next_link = find_next_markdown_link(rest);
-
-        let min_pos = [next_bold, next_code, next_link.map(|(lb, _, _)| lb)]
-            .into_iter()
-            .flatten()
-            .min();
-
-        let Some(pos) = min_pos else {
-            job.append(
-                rest,
-                0.0,
-                egui::TextFormat {
-                    font_id: FontId::proportional(size),
-                    color: base_color,
-                    ..Default::default()
-                },
-            );
-            break;
-        };
-
-        if pos > 0 {
-            job.append(
-                &rest[..pos],
-                0.0,
-                egui::TextFormat {
-                    font_id: FontId::proportional(size),
-                    color: base_color,
-                    ..Default::default()
-                },
-            );
-            rest = &rest[pos..];
-            continue;
-        }
-
-        if let Some((0, rb_idx, rp_idx)) = next_link {
-            let label = &rest[1..rb_idx];
-            let url = &rest[rb_idx + 2..rp_idx];
-            if first_link.is_none() && (url.starts_with("http://") || url.starts_with("https://")) {
-                first_link = Some(url.to_string());
-            }
-            let clean_lbl = label.trim_matches('*').trim_matches('`');
-            job.append(
-                clean_lbl,
-                0.0,
-                egui::TextFormat {
-                    font_id: FontId::proportional(size),
-                    color: pal.primary_hover,
-                    underline: Stroke::new(1.0_f32, pal.primary_hover),
-                    ..Default::default()
-                },
-            );
-            rest = &rest[rp_idx + 1..];
-            continue;
-        }
-
-        if rest.starts_with("**") {
-            let after = &rest[2..];
-            if let Some(end_b) = after.find("**") {
-                let bold_txt = &after[..end_b];
-                let clean_bold = extract_markdown_links_inline(bold_txt);
-                job.append(
-                    &clean_bold,
-                    0.0,
-                    egui::TextFormat {
-                        font_id: FontId::proportional(size + 0.3),
-                        color: pal.text_primary,
-                        ..Default::default()
-                    },
-                );
-                rest = &after[end_b + 2..];
-                continue;
-            }
-        }
-
-        if rest.starts_with('`') {
-            let after = &rest[1..];
-            if let Some(end_c) = after.find('`') {
-                let code_txt = &after[..end_c];
-                job.append(
-                    code_txt,
-                    0.0,
-                    egui::TextFormat {
-                        font_id: FontId::monospace((size - 0.6).max(10.5)),
-                        color: pal.primary_hover,
-                        background: pal.bg_input,
-                        ..Default::default()
-                    },
-                );
-                rest = &after[end_c + 1..];
-                continue;
-            }
-        }
-
-        let mut chars = rest.chars();
-        if let Some(ch) = chars.next() {
-            let mut buf = [0u8; 4];
-            job.append(
-                ch.encode_utf8(&mut buf),
-                0.0,
-                egui::TextFormat {
-                    font_id: FontId::proportional(size),
-                    color: base_color,
-                    ..Default::default()
-                },
-            );
-            rest = chars.as_str();
-        } else {
-            break;
-        }
-    }
-
-    first_link
-}
-
-/// Collapse `[label](url)` inside a bold segment into `label` so raw URLs never leak.
-fn extract_markdown_links_inline(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while !rest.is_empty() {
-        if let Some((lb, rb, rp)) = find_next_markdown_link(rest) {
-            out.push_str(&rest[..lb]);
-            out.push_str(&rest[lb + 1..rb]);
-            rest = &rest[rp + 1..];
-        } else {
-            out.push_str(rest);
-            break;
-        }
-    }
-    out
 }
 
 fn sync_image_print_preview_texture(ctx: &egui::Context, modal: &mut ImagePrintModal) {

@@ -1,4 +1,10 @@
 //! Reaction summaries and wire events, preserving counts and lossless message IDs.
+type EffectiveReactionCounts = (
+    BTreeMap<i32, u64>,
+    BTreeMap<String, BTreeMap<i32, u64>>,
+    std::collections::BTreeSet<String>,
+);
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -788,11 +794,7 @@ pub fn event_identity(ev: &ReactionEvent) -> String {
 /// was a clear (`rType == -1`) after replaying events in order.
 fn effective_counts(
     events: &BTreeMap<String, ReactionEvent>,
-) -> (
-    BTreeMap<i32, u64>,
-    BTreeMap<String, BTreeMap<i32, u64>>,
-    std::collections::BTreeSet<String>,
-) {
+) -> EffectiveReactionCounts {
     let mut ordered: Vec<&ReactionEvent> = events.values().collect();
     ordered.sort_by(|a, b| event_order(a, b));
     let mut per_sender: BTreeMap<String, BTreeMap<i32, u64>> = BTreeMap::new();

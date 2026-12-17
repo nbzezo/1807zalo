@@ -54,8 +54,6 @@ struct FieldOutput {
     enter_pressed: bool,
     has_focus: bool,
     toggle_clicked: bool,
-    #[cfg_attr(not(test), allow(dead_code))]
-    first_box_rect: Option<Rect>,
 }
 
 /// Transient state for the dedicated quick-setup modal stored in `egui::Context` temp data.
@@ -679,8 +677,7 @@ fn render_passcode_field(
     pal: &ThemePalette,
     id_salt: &str,
     buf: &mut String,
-    mode: PasscodeMode,
-    hint: &str,
+    (mode, hint): (PasscodeMode, &str),
     show_passcode: &mut bool,
     request_focus: bool,
 ) -> FieldOutput {
@@ -923,7 +920,6 @@ fn render_pin4_entry(
     let backing_rect = Rect::from_min_size(anchor_pos, Vec2::splat(2.0));
     let mut out = FieldOutput {
         toggle_clicked,
-        first_box_rect,
         ..Default::default()
     };
 
@@ -989,8 +985,7 @@ fn render_labeled_passcode_input(
             pal,
             id_salt,
             buf,
-            mode,
-            hint,
+            (mode, hint),
             show_passcode,
             request_focus,
         ),
@@ -1672,8 +1667,7 @@ impl ZaloGuiApp {
                                                         pal,
                                                         "app_lock_unlock_disabled",
                                                         &mut disabled_buf,
-                                                        self.app_lock_config.mode,
-                                                        "Đang tạm khoá…",
+                                                        (self.app_lock_config.mode, "Đang tạm khoá…"),
                                                         &mut disabled_show,
                                                         false,
                                                     );

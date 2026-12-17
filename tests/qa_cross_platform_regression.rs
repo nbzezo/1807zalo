@@ -441,6 +441,17 @@ fn qa_sqlite_timeline_user_feed_and_realtime_like_comment_override() {
 
 #[test]
 fn qa_multi_account_snapshot_list_switch_and_delete_lifecycle() {
+    fn write_database(path: &str, marker: &str) {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE fixture_marker(value TEXT NOT NULL)").unwrap();
+        conn.execute("INSERT INTO fixture_marker VALUES(?1)", [marker]).unwrap();
+        conn.backup(rusqlite::DatabaseName::Main, path, None).unwrap();
+    }
+    fn read_marker(path: &str) -> String {
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.restore(rusqlite::DatabaseName::Main, path, None::<fn(rusqlite::backup::Progress)>).unwrap();
+        conn.query_row("SELECT value FROM fixture_marker", [], |row| row.get(0)).unwrap()
+    }
     let _guard = CWD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let original_cwd = std::env::current_dir().unwrap();
     let temp_workspace = create_isolated_temp_dir("multi-account");
@@ -459,19 +470,17 @@ fn qa_multi_account_snapshot_list_switch_and_delete_lifecycle() {
         });
         std::fs::write("session.json", session_acc1.to_string()).unwrap();
         std::fs::write("threads_cache.json", r#"[{"id":"thread_acc1"}]"#).unwrap();
-        std::fs::write("zalo_history.db", b"sqlite_acc1_bytes").unwrap();
+        write_database("zalo_history.db", "account-one");
 
         save_current_account_snapshot("111000111").unwrap();
         assert_eq!(
             std::fs::read_to_string("accounts/111000111_threads.json").unwrap(),
             r#"[{"id":"thread_acc1"}]"#
         );
-        assert_eq!(
-            std::fs::read("accounts/111000111_history.db").unwrap(),
-            b"sqlite_acc1_bytes"
-        );
-        assert!(!std::path::Path::new("threads_cache.json").exists());
-        assert!(!std::path::Path::new("zalo_history.db").exists());
+        assert_eq!(read_marker("accounts/111000111_history.db"), "account-one");
+        let expected_acc1 = std::fs::read("accounts/111000111_history.db").unwrap();
+        assert!(std::path::Path::new("threads_cache.json").exists());
+        assert_eq!(read_marker("zalo_history.db"), "account-one");
 
         // 2) Tài khoản 2 (UIN: 222000222): lưu trực tiếp vào `accounts/222000222_*`.
         // Dù root có file cũ còn sót cũng KHÔNG được ghi đè lên tài khoản 2.
@@ -484,13 +493,14 @@ fn qa_multi_account_snapshot_list_switch_and_delete_lifecycle() {
         });
         std::fs::write("session.json", session_acc2.to_string()).unwrap();
         std::fs::write("accounts/222000222_threads.json", r#"[{"id":"thread_acc2"}]"#).unwrap();
-        std::fs::write("accounts/222000222_history.db", b"sqlite_acc2_bytes").unwrap();
+        write_database("accounts/222000222_history.db", "account-two");
+        let expected_acc2 = std::fs::read("accounts/222000222_history.db").unwrap();
         std::fs::write("zalo_history.db", b"stale_leak_bytes").unwrap();
 
         save_current_account_snapshot("222000222").unwrap();
         assert_eq!(
             std::fs::read("accounts/222000222_history.db").unwrap(),
-            b"sqlite_acc2_bytes"
+            expected_acc2
         );
 
         // Kiểm tra `list_saved_accounts` bỏ qua các file `*_threads.json` và đánh dấu `is_current` chuẩn xác
@@ -518,11 +528,11 @@ fn qa_multi_account_snapshot_list_switch_and_delete_lifecycle() {
         assert!(!std::path::Path::new("zalo_history.db").exists());
         assert_eq!(
             std::fs::read("accounts/111000111_history.db").unwrap(),
-            b"sqlite_acc1_bytes"
+            expected_acc1
         );
         assert_eq!(
             std::fs::read("accounts/222000222_history.db").unwrap(),
-            b"sqlite_acc2_bytes"
+            expected_acc2
         );
 
         // Chuyển ngược lại sang tài khoản 2 để xác nhận dữ liệu cả hai bên vẫn cô lập toàn vẹn
@@ -536,11 +546,11 @@ fn qa_multi_account_snapshot_list_switch_and_delete_lifecycle() {
         assert_eq!(active_session_2["login"]["uin"], "222000222");
         assert_eq!(
             std::fs::read("accounts/222000222_history.db").unwrap(),
-            b"sqlite_acc2_bytes"
+            expected_acc2
         );
         assert_eq!(
             std::fs::read("accounts/111000111_history.db").unwrap(),
-            b"sqlite_acc1_bytes"
+            expected_acc1
         );
 
         // Chuyển sang UIN không tồn tại phải trả lỗi an toàn
@@ -699,7 +709,7 @@ fn qa_out_of_order_feed_timestamps_sort_deterministically() {
     };
 
     // Giả lập các gói tin đến lộn xộn do mạng chập chờn (bao gồm 2 bài cùng timestamp để kiểm tra tie-breaker `feed_id`)
-    let mut permutation_a = vec![
+    let mut permutation_a = [
         make_item("feed_001", 1_700_000_100_000),
         make_item("feed_005", 1_700_000_900_000),
         make_item("feed_003_a", 1_700_000_500_000),
@@ -707,7 +717,7 @@ fn qa_out_of_order_feed_timestamps_sort_deterministically() {
         make_item("feed_003_b", 1_700_000_500_000),
     ];
 
-    let mut permutation_b = vec![
+    let mut permutation_b = [
         make_item("feed_003_b", 1_700_000_500_000),
         make_item("feed_002", 1_700_000_200_000),
         make_item("feed_005", 1_700_000_900_000),

@@ -890,8 +890,9 @@ impl State {
 
         #[cfg(feature = "accesskit")]
         if let Some(accesskit) = self.accesskit.as_mut() {
-            if let Some(update) = accesskit_update {
+            if let Some(mut update) = accesskit_update {
                 crate::profile_scope!("accesskit");
+                keep_focus_in_tree(&mut update);
                 accesskit.update_if_active(|| update);
             }
         }
@@ -1011,6 +1012,21 @@ pub fn update_viewport_info(
 
     viewport_info.fullscreen = Some(window.fullscreen().is_some());
     viewport_info.focused = Some(window.has_focus());
+}
+
+/// Move the reported focus to the root when the focused widget was not painted in this pass.
+///
+/// Returning focus to a button behind a closing popup requests it one pass before the button is
+/// drawn again. `accesskit_consumer` panics on a focused id that is missing from the tree, which
+/// closes the whole application while a screen reader is active.
+#[cfg(feature = "accesskit")]
+pub fn keep_focus_in_tree(update: &mut accesskit::TreeUpdate) {
+    let Some(root) = update.tree.as_ref().map(|tree| tree.root) else {
+        return;
+    };
+    if !update.nodes.iter().any(|(id, _)| *id == update.focus) {
+        update.focus = root;
+    }
 }
 
 fn open_url_in_browser(_url: &str) {

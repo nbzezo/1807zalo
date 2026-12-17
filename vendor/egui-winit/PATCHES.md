@@ -90,3 +90,16 @@ Delete the `vendor/` directory and the `[patch.crates-io]` entry once the
 `eframe`/`egui-winit` version we depend on handles IME on Linux itself. If a
 `eframe` upgrade makes cargo warn that the patch "was not used", re-check
 whether the fix is still needed before re-applying it to the new version.
+
+## `src/lib.rs`: keep the AccessKit focus inside the tree
+
+`request_focus` on a widget that is not drawn in the same pass (a popup closes
+and returns focus to the button behind it) makes egui report a focused id with
+no matching node. `accesskit_consumer` then panics with "Focused id .. is not in
+the node list" and the whole application exits, but only while a screen reader
+or another UI Automation client is active.
+
+`handle_platform_output` now calls the new `pub fn keep_focus_in_tree` before
+`update_if_active`: a missing focus falls back to the root for that pass. The
+next pass draws the widget and reports it as focused. Covered by
+`tests/accesskit_focus.rs`.

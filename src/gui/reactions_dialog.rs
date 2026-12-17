@@ -69,7 +69,7 @@ impl ZaloGuiApp {
             .filter(|s| s.count > 0)
             .cloned()
             .collect();
-        summaries.sort_by(|a, b| b.count.cmp(&a.count));
+        summaries.sort_by_key(|a| std::cmp::Reverse(a.count));
         let total: u64 = summaries.iter().map(|s| s.count).sum();
         let tab = self
             .reactions_tab
@@ -212,8 +212,7 @@ impl ZaloGuiApp {
                                 } else {
                                     paint_user_avatar(
                                         ui.painter(),
-                                        av_rect.center(),
-                                        17.0,
+                                        (av_rect.center(), 17.0),
                                         &row.name,
                                         false,
                                         row.avatar.as_deref(),

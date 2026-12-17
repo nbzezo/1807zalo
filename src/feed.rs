@@ -506,7 +506,7 @@ pub mod packet {
     pub const ERR_FEED_NO_NETWORK: i32 = 50001;
 
     /// Phiên bản client Zalo (`AbstractC27691d.f126612a` trong APK 26.10.02)
-    pub const CLIENT_VERSION: i32 = 26_10_02_903;
+    pub const CLIENT_VERSION: i32 = 261_002_903;
     pub const CMD_TYPE_REQUEST: u8 = 3;
 
     /// Tạo payload nhị phân chuẩn `pw0.e.d` (52 bytes):
@@ -516,9 +516,7 @@ pub mod packet {
         tab: u8,
         page: i32,
         count: i32,
-        last_feed_id_server: i64,
-        last_feed_id_local: i64,
-        max_feed_id: i64,
+        (last_feed_id_server, last_feed_id_local, max_feed_id): (i64, i64, i64),
         feed_version: i64,
         source_enum: i16,
     ) -> Vec<u8> {
@@ -563,9 +561,7 @@ pub mod packet {
             tab as u8,
             page as i32,
             count as i32,
-            0,
-            0,
-            owner_id as i64,
+            (0, 0, owner_id as i64),
             2, // C26856y.y() feed_version = 2
             0,
         )
@@ -665,7 +661,7 @@ impl crate::session::Session {
 
         // Fallback sang batch v2 cho 1 UID nếu endpoint v1 trả lỗi
         if let Ok(mut list) = self
-            .get_friend_social_profiles_batch(&[clean_target.clone()])
+            .get_friend_social_profiles_batch(std::slice::from_ref(&clean_target))
             .await
         {
             if let Some(p) = list.pop() {
@@ -795,7 +791,11 @@ impl crate::session::Session {
         &self,
         friend_uids: &[String],
         shared_media_by_uid: &HashMap<String, Vec<FeedMedia>>,
+        cancelled: impl Fn() -> bool,
     ) -> Result<(Vec<SocialUserProfile>, Vec<FeedItem>)> {
+        if cancelled() {
+            return Err(anyhow!("Đã dừng tải Nhật ký"));
+        }
         let mut items: Vec<FeedItem> = Vec::new();
         let mut seen_feed_ids: HashSet<String> = HashSet::new();
         let now_ms = chrono::Utc::now().timestamp_millis();
@@ -818,18 +818,19 @@ impl crate::session::Session {
 
         let my_profile_opt = self.get_my_social_profile().await.ok();
         if let Some(ref mp) = my_profile_opt {
-            if !is_placeholder_author_name(&mp.display_name, &my_uid)
-                || is_placeholder_author_name(&my_name, &my_uid)
-            {
-                if !mp.display_name.trim().is_empty() {
+            if (!is_placeholder_author_name(&mp.display_name, &my_uid)
+                || is_placeholder_author_name(&my_name, &my_uid))
+                && !mp.display_name.trim().is_empty() {
                     my_name = mp.display_name.clone();
                 }
-            }
             if !mp.avatar_url.is_empty() {
                 my_ava = mp.avatar_url.clone();
             }
         }
 
+        if cancelled() {
+            return Err(anyhow!("Đã dừng tải Nhật ký"));
+        }
         if let Ok(my_photos) = self.get_my_social_avatar_list(1, 20).await {
             if !my_photos.is_empty() {
                 let my_ts_ms = my_profile_opt
@@ -899,6 +900,9 @@ impl crate::session::Session {
             }
         }
 
+        if cancelled() {
+            return Err(anyhow!("Đã dừng tải Nhật ký"));
+        }
         let batch_ids: Vec<String> = ordered_uids.into_iter().take(400).collect();
         let mut profiles = self
             .get_friend_social_profiles_batch(&batch_ids)
@@ -928,8 +932,14 @@ impl crate::session::Session {
             }
         }
 
+        if cancelled() {
+            return Err(anyhow!("Đã dừng tải Nhật ký"));
+        }
         if !missing_or_incomplete.is_empty() {
             for chunk in missing_or_incomplete.chunks(50) {
+                if cancelled() {
+                    return Err(anyhow!("Đã dừng tải Nhật ký"));
+                }
                 if let Ok(mini_map) = crate::chat::get_mini_profiles(self, chunk).await {
                     for (raw_k, pval) in &mini_map {
                         upsert_mini_profile_into_profiles(&mut profiles, raw_k, pval);
@@ -943,6 +953,9 @@ impl crate::session::Session {
                     .map(is_profile_incomplete)
                     .unwrap_or(true);
                 if still_missing {
+                    if cancelled() {
+                        return Err(anyhow!("Đã dừng tải Nhật ký"));
+                    }
                     if let Ok(p) = self.get_friend_social_profile(uid).await {
                         if let Some(existing) = profiles
                             .iter_mut()
@@ -972,6 +985,9 @@ impl crate::session::Session {
                 .cmp(&a.last_action_time.unwrap_or(0))
         });
 
+        if cancelled() {
+            return Err(anyhow!("Đã dừng tải Nhật ký"));
+        }
         let mut db_candidates = Vec::new();
         if let Ok(env_db) = std::env::var("ZALO_TIMELINE_DB") {
             if !env_db.trim().is_empty() {
@@ -982,6 +998,9 @@ impl crate::session::Session {
         db_candidates.push("databases/zalo".to_string());
 
         for db_path in db_candidates {
+            if cancelled() {
+                return Err(anyhow!("Đã dừng tải Nhật ký"));
+            }
             if std::path::Path::new(&db_path).exists() {
                 if let Ok(real_feeds) = load_real_timeline_from_sqlite(&db_path, "") {
                     for mut rf in real_feeds {
@@ -995,11 +1014,17 @@ impl crate::session::Session {
             }
         }
 
+        if cancelled() {
+            return Err(anyhow!("Đã dừng tải Nhật ký"));
+        }
         let profile_map: HashMap<String, &SocialUserProfile> = profiles
             .iter()
             .map(|p| (clean_feed_uid(&p.uid), p))
             .collect();
 
+        if cancelled() {
+            return Err(anyhow!("Đã dừng tải Nhật ký"));
+        }
         for (uid, media_vec) in shared_media_by_uid {
             if media_vec.is_empty() {
                 continue;

@@ -12,6 +12,8 @@
 //!   - Forwards incoming VoIP control events (`act_type == "voip"`) from `lp_control` (`queueIds: [4, 5]`)
 //!     to `ZaloCall.exe` via `{ "type": "control", "data": event }`.
 
+pub type ZrtpInitResponse = (i32, u32, u32, Option<(String, u16)>);
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -116,12 +118,12 @@ pub fn decrypt_pipe_frame(hex_cipher: &str) -> Result<String> {
     if trimmed.is_empty() {
         bail!("empty pipe frame");
     }
-    if trimmed.len() % 2 != 0 {
+    if !trimmed.len().is_multiple_of(2) {
         bail!("odd hex length in pipe frame: {}", trimmed.len());
     }
     let mut raw = Vec::with_capacity(trimmed.len() / 2);
     let bytes = trimmed.as_bytes();
-    for chunk in bytes.chunks_exact(2) {
+    for chunk in bytes.as_chunks::<2>().0 {
         let s = std::str::from_utf8(chunk)?;
         let b = u8::from_str_radix(s, 16)?;
         raw.push(b);
@@ -1334,8 +1336,7 @@ fn write_zrtp_common_header(
     ssrc_or_seq: u32,
     from_id: u32,
     call_or_magic: u32,
-    cmd: u16,
-    sub_cmd: u8,
+    (cmd, sub_cmd): (u16, u8),
 ) {
     buf.push(0x01); // [esi+0x04] magic = 1
     buf.push(payload_type); // [esi+0x05] 0x7E for InitZRTP, 0x01 for Ping/Echo/End
@@ -1364,7 +1365,7 @@ pub fn build_zrtp_init_packet(
     let cmd: u16 = if is_caller { 0x000B } else { 0x000C };
     let sess_bytes = sess_id.as_bytes();
     let mut buf = Vec::with_capacity(21 + 10 + sess_bytes.len());
-    write_zrtp_common_header(&mut buf, 0x7E, 0, 0, from_uid, 0, cmd, sub_cmd);
+    write_zrtp_common_header(&mut buf, 0x7E, 0, 0, from_uid, 0, (cmd, sub_cmd));
     buf.extend_from_slice(&call_id.to_le_bytes()); // [esi+0x34] = callId
     buf.extend_from_slice(&partner_uid.to_le_bytes()); // [esi+0x38] = partnerId
     buf.extend_from_slice(&(sess_bytes.len() as u16).to_le_bytes()); // write_str_u16_le (0x00892D42)
@@ -1385,7 +1386,7 @@ pub fn build_zrtp_group_init_packet(
     let sess_bytes = sess_id.as_bytes();
     let extra = [0x00u8, 0x03, 0x01, 0x01];
     let mut buf = Vec::with_capacity(21 + 10 + sess_bytes.len() + 6);
-    write_zrtp_common_header(&mut buf, 0x7E, 0, 0, from_uid, 0, 0x000B, 4);
+    write_zrtp_common_header(&mut buf, 0x7E, 0, 0, from_uid, 0, (0x000B, 4));
     buf.extend_from_slice(&call_id.to_le_bytes());
     buf.extend_from_slice(&group_id.to_le_bytes());
     buf.extend_from_slice(&(sess_bytes.len() as u16).to_le_bytes());
@@ -1400,7 +1401,7 @@ pub fn build_zrtp_group_init_packet_v6(from_uid: u32, call_id: u32, sess_id: &st
     let sess_bytes = sess_id.as_bytes();
     let extra = [0x00u8, 0x03, 0x01, 0x01];
     let mut buf = Vec::with_capacity(21 + 9 + sess_bytes.len() + 6);
-    write_zrtp_common_header(&mut buf, 0x7E, 0, 0, from_uid, 0, 0x000C, 6);
+    write_zrtp_common_header(&mut buf, 0x7E, 0, 0, from_uid, 0, (0x000C, 6));
     buf.extend_from_slice(&call_id.to_le_bytes());
     buf.extend_from_slice(&[0x00, 0x03, 0x00]);
     buf.extend_from_slice(&(sess_bytes.len() as u16).to_le_bytes());
@@ -1423,7 +1424,7 @@ pub fn build_zrtp_group_ping_packet(
     let sess_bytes = sess_id.as_bytes();
     let extra = [0x00u8, 0x03, 0x01];
     let mut buf = Vec::with_capacity(21 + 10 + sess_bytes.len() + 5);
-    write_zrtp_common_header(&mut buf, 0x7E, 0, 0, from_uid, token, 0x0033, 0x01);
+    write_zrtp_common_header(&mut buf, 0x7E, 0, 0, from_uid, token, (0x0033, 0x01));
     buf.extend_from_slice(&call_id.to_le_bytes());
     buf.extend_from_slice(&group_id.to_le_bytes());
     buf.extend_from_slice(&(sess_bytes.len() as u16).to_le_bytes());
@@ -1447,7 +1448,7 @@ pub fn build_zrtp_group_subscribe_video_packet(
     let count = partner_uids.len().min(32);
     let body_len = 1 + count * 5;
     let mut buf = Vec::with_capacity(21 + 2 + body_len);
-    write_zrtp_common_header(&mut buf, 0x01, 0, seq, from_uid, token, 0x0020, 0x0D);
+    write_zrtp_common_header(&mut buf, 0x01, 0, seq, from_uid, token, (0x0020, 0x0D));
     buf.extend_from_slice(&(body_len as u16).to_le_bytes());
     buf.push(count as u8);
     for &uid in partner_uids.iter().take(count) {
@@ -1467,7 +1468,7 @@ pub fn build_zrtp_group_video_layers_packet(from_uid: u32, token: u32, seq: u32)
         [(0, 120, 160, 120), (3, 300, 320, 240), (6, 600, 640, 480)];
     let body_len = 1 + layers.len() * 9;
     let mut buf = Vec::with_capacity(21 + 2 + body_len);
-    write_zrtp_common_header(&mut buf, 0x01, 0, seq, from_uid, token, 0x0020, 0x0C);
+    write_zrtp_common_header(&mut buf, 0x01, 0, seq, from_uid, token, (0x0020, 0x0C));
     buf.extend_from_slice(&(body_len as u16).to_le_bytes());
     buf.push(layers.len() as u8);
     for (qid, br, w, h) in layers {
@@ -1484,7 +1485,7 @@ pub fn build_zrtp_group_video_layers_packet(from_uid: u32, token: u32, seq: u32)
 pub fn build_zrtp_ping_packet(from_uid: u32, call_id: u32, sess_id: &str) -> Vec<u8> {
     let sess_bytes = sess_id.as_bytes();
     let mut buf = Vec::with_capacity(21 + 2 + sess_bytes.len());
-    write_zrtp_common_header(&mut buf, 0x01, 0, 0, from_uid, call_id, 0x0002, 0x01);
+    write_zrtp_common_header(&mut buf, 0x01, 0, 0, from_uid, call_id, (0x0002, 0x01));
     buf.extend_from_slice(&(sess_bytes.len() as u16).to_le_bytes());
     buf.extend_from_slice(sess_bytes);
     buf
@@ -1495,7 +1496,7 @@ pub fn build_zrtp_ping_packet(from_uid: u32, call_id: u32, sess_id: &str) -> Vec
 pub fn build_zrtp_echo_packet(seq: u32, ts_str: &str) -> Vec<u8> {
     let ts_bytes = ts_str.as_bytes();
     let mut buf = Vec::with_capacity(21 + 2 + ts_bytes.len());
-    write_zrtp_common_header(&mut buf, 0x01, 0, seq, 0x003E9765, 0x012F833C, 0x0005, 0x00);
+    write_zrtp_common_header(&mut buf, 0x01, 0, seq, 0x003E9765, 0x012F833C, (0x0005, 0x00));
     buf.extend_from_slice(&(ts_bytes.len() as u16).to_le_bytes());
     buf.extend_from_slice(ts_bytes);
     buf
@@ -1506,7 +1507,7 @@ pub fn build_zrtp_echo_packet(seq: u32, ts_str: &str) -> Vec<u8> {
 pub fn build_zrtp_end_packet(from_uid: u32, call_id: u32, sess_id: &str) -> Vec<u8> {
     let sess_bytes = sess_id.as_bytes();
     let mut buf = Vec::with_capacity(21 + 4 + sess_bytes.len());
-    write_zrtp_common_header(&mut buf, 0x01, 0, 0, from_uid, call_id, 0x0020, 0x09);
+    write_zrtp_common_header(&mut buf, 0x01, 0, 0, from_uid, call_id, (0x0020, 0x09));
     buf.extend_from_slice(&(sess_bytes.len() as u32).to_le_bytes());
     buf.extend_from_slice(sess_bytes);
     buf
@@ -1516,7 +1517,7 @@ pub fn build_zrtp_end_packet(from_uid: u32, call_id: u32, sess_id: &str) -> Vec<
 /// - `cmd = 0x0003`, `sub_cmd = 1`, `pkt_type = 0x7E`, `payload = [callId: u32 LE]`
 pub fn build_zrtp_group_end_packet(from_uid: u32, token: u32, call_id: u32) -> Vec<u8> {
     let mut buf = Vec::with_capacity(25);
-    write_zrtp_common_header(&mut buf, 0x7E, 0, 0, from_uid, token, 0x0003, 0x01);
+    write_zrtp_common_header(&mut buf, 0x7E, 0, 0, from_uid, token, (0x0003, 0x01));
     buf.extend_from_slice(&call_id.to_le_bytes());
     buf
 }
@@ -1619,7 +1620,7 @@ pub struct ZrtpProbeResult {
 ///   - `29..33`: `token: u32 LE` (`[esi+0x14]`)
 ///   - `33..35` (when `sub_cmd == 2`): `addr_len: u16 LE`
 ///   - `35..35+addr_len`: UTF-8 `"public_ip|public_port"` (or `"public_ip:public_port"`)
-pub fn parse_zrtp_init_response(buf: &[u8]) -> Option<(i32, u32, u32, Option<(String, u16)>)> {
+pub fn parse_zrtp_init_response(buf: &[u8]) -> Option<ZrtpInitResponse> {
     if buf.len() < 25 || !matches!(buf[0], 0x01 | 0x02) || !matches!(buf[1], 0x7E | 0x7F) {
         return None;
     }
@@ -2374,11 +2375,10 @@ impl CallBridge {
                                     l.uin.is_empty() || !l.uin.chars().all(|c| c.is_ascii_digit())
                                 })
                                 .unwrap_or(false);
-                            if needs_uid {
-                                if s_lock.sync_profile_me().await.is_some() {
+                            if needs_uid
+                                && s_lock.sync_profile_me().await.is_some() {
                                     let _ = s_lock.save_to_file("session.json");
                                 }
-                            }
                             s_lock.clone()
                         };
 
@@ -2386,7 +2386,7 @@ impl CallBridge {
                             .duration_since(std::time::UNIX_EPOCH)
                             .map(|d| d.as_millis() as i64)
                             .unwrap_or(1_700_000_000_000);
-                        let call_id = ((now_ms % 1_800_000_000) + 100_000_000) as i64;
+                        let call_id = (now_ms % 1_800_000_000) + 100_000_000;
 
                         let gui_tx_clone = gui_tx.clone();
                         let ctx_clone = egui_ctx.clone();
@@ -3120,7 +3120,7 @@ impl CallBridge {
                                             .lock()
                                             .await
                                             .as_ref()
-                                            .map(|s| {
+                                            .map(|_s| {
                                                 // group_id dạng số; server nhận cả string.
                                                 gid.to_string()
                                             })
@@ -4331,7 +4331,7 @@ impl CallBridge {
                                     }
                                     let taken = guard.take();
                                     let reason = match status {
-                                        1 | 2 | 3 | 4 => {
+                                        1..=4 => {
                                             "Người nhận đang bận hoặc đã từ chối cuộc gọi"
                                         }
                                         5 => "Kết nối thoại bị gián đoạn hoặc người nhận từ chối",
@@ -4528,7 +4528,7 @@ impl CallBridge {
                                     v.as_i64()
                                         .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
                                 }) {
-                                    let now_ms = (crate::login::unix_now() * 1000) as i64;
+                                    let now_ms = crate::login::unix_now() * 1000;
                                     let ev_ms = if ev_ts < 10_000_000_000 {
                                         ev_ts * 1000
                                     } else {

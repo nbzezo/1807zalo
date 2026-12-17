@@ -19,6 +19,17 @@ pub mod history_sync;
 /// Location parsing, Web Mercator tile math, stitching, and cookieless tile fetching.
 pub mod location;
 pub mod logger;
+pub mod labels;
+pub mod personal_notes;
+pub mod personal_tasks;
+pub mod task_calendar;
+pub mod task_reminders;
+pub mod release_notes;
+pub mod task_work;
+pub mod note_reminders;
+pub mod note_reminder_work;
+pub mod note_files;
+pub mod note_draft;
 pub mod login;
 pub mod media;
 pub mod message_model;
@@ -87,3 +98,10 @@ pub mod legacy_shortcuts;
 
 #[cfg(any(windows, test))]
 mod clipboard_dib;
+
+pub mod clipboard_image_file;
+pub mod note_image;
+pub mod note_image_work;
+pub mod note_message;
+pub mod note_history;
+pub mod task_editor;

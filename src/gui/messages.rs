@@ -694,6 +694,22 @@ pub(super) fn is_clipboard_paste_triggered(ctx: &egui::Context) -> bool {
     }
 }
 
+/// Probe formats only; decoding and clipboard I/O remain on the worker.
+pub(super) fn clipboard_has_image() -> bool {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        #[link(name = "user32")]
+        extern "system" {
+            fn IsClipboardFormatAvailable(format: u32) -> i32;
+            fn RegisterClipboardFormatA(name: *const u8) -> u32;
+        }
+        [8, 17, RegisterClipboardFormatA(c"PNG".as_ptr().cast()), RegisterClipboardFormatA(c"image/png".as_ptr().cast())]
+            .into_iter().any(|format| format != 0 && IsClipboardFormatAvailable(format) != 0)
+    }
+    #[cfg(not(target_os = "windows"))]
+    { false }
+}
+
 pub(super) fn finalize_clipboard_rgba_image(
     rgba: image::RgbaImage,
 ) -> Option<(std::path::PathBuf, u32, u32, egui::ColorImage)> {
@@ -709,7 +725,7 @@ pub(super) fn finalize_clipboard_rgba_image(
     let seq = CLIPBOARD_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let path = crate::account_manager::ensure_media_cache_dir()
         .join(format!("clipboard_{now_ms}_{seq}.png"));
-    rgba.save(&path).ok()?;
+    crate::clipboard_image_file::write_new_png(&path, &rgba).ok()?;
 
     let thumb = if width > 240 || height > 240 {
         image::imageops::thumbnail(&rgba, 240, 240)
@@ -749,8 +765,8 @@ pub(super) fn read_clipboard_image_to_png(
 
         // SAFETY: clipboard handles are inspected and released on this thread; locked data is copied before release.
         unsafe {
-            let cf_png = RegisterClipboardFormatA(b"PNG\0".as_ptr());
-            let cf_mime_png = RegisterClipboardFormatA(b"image/png\0".as_ptr());
+            let cf_png = RegisterClipboardFormatA(c"PNG".as_ptr().cast());
+            let cf_mime_png = RegisterClipboardFormatA(c"image/png".as_ptr().cast());
             let has_png = cf_png != 0 && IsClipboardFormatAvailable(cf_png) != 0;
             let has_mime_png = cf_mime_png != 0 && IsClipboardFormatAvailable(cf_mime_png) != 0;
             let has_dib = IsClipboardFormatAvailable(CF_DIB) != 0
@@ -965,7 +981,7 @@ pub(super) fn extract_message_link_view(msg: &ChatMessage) -> Option<(String, St
     let pos = text.find("https://").or_else(|| text.find("http://"))?;
     let after = &text[pos..];
     let end = after.find(char::is_whitespace).unwrap_or(after.len());
-    let url = after[..end].trim_end_matches(|c: char| matches!(c, ')' | ']' | ',' | ';' | '>'));
+    let url = after[..end].trim_end_matches([')', ']', ',', ';', '>']);
     if url.len() < 10 || crate::chat::is_zalo_photo_cdn_url(url) {
         return None;
     }
@@ -1042,7 +1058,7 @@ pub(super) fn format_time_divider_label(msg: &ChatMessage) -> String {
     let hh = sec_of_day / 3600;
     let mm = (sec_of_day % 3600) / 60;
 
-    let now_sec = (crate::login::unix_now() as i64) + tz_offset_sec;
+    let now_sec = crate::login::unix_now() + tz_offset_sec;
     let today_day = now_sec.div_euclid(86_400);
     let (y, m, d) = civil_from_days(msg_day);
 
@@ -1548,7 +1564,7 @@ pub fn parse_inline_md_runs(text: &str, zalo_bold: bool) -> Vec<InlineMdRun> {
                     3
                 };
                 let next_char = after[all_len..].chars().next();
-                if next_char.map_or(true, |ch| {
+                if next_char.is_none_or(|ch| {
                     ch.is_whitespace() || matches!(ch, '.' | ',' | '!' | '?' | ':' | ';')
                 }) {
                     runs.push(InlineMdRun::Mention(rest[..1 + all_len].to_string()));
@@ -2105,10 +2121,7 @@ pub(super) fn same_message_cluster(a: &ChatMessage, b: &ChatMessage, is_group: b
     }
     let a_ms = normalize_ts_ms(a.ts);
     let b_ms = normalize_ts_ms(b.ts);
-    if a_ms > 0 && b_ms > 0 && (b_ms - a_ms).abs() > 10 * 60 * 1000 {
-        return false;
-    }
-    true
+    !(a_ms > 0 && b_ms > 0 && (b_ms - a_ms).abs() > 10 * 60 * 1000)
 }
 
 /// Cách render markdown của một bubble (truyền từ settings → ít đổi callsite nhất).
@@ -2658,7 +2671,7 @@ pub(super) fn render_message_body(
                 let [tw, th] = tex.size();
                 if (tw <= 2 || th <= 2) && !thumb_url.starts_with("backup-media:") {
                     // Expired or empty tombstone image on Zalo CDN (e.g. 1x1 jpeg)
-                    let ph_w = max_text_width.min(260.0).max(110.0);
+                    let ph_w = max_text_width.min(260.0).clamp(110.0, 260.0);
                     let ph_frame = egui::Frame::none()
                         .fill(text_col.linear_multiply(0.05))
                         .stroke(Stroke::new(1.0_f32, pal.border))
@@ -3370,7 +3383,7 @@ pub fn compute_oa_banner_size(tw: usize, th: usize, card_width: f32) -> (f32, f3
     } else {
         0.52_f32
     };
-    let h = (card_width * aspect).min(210.0_f32).max(0.0_f32);
+    let h = (card_width * aspect).min(210.0_f32).clamp(0.0_f32, 210.0_f32);
     (card_width, h)
 }
 
@@ -3399,9 +3412,9 @@ pub fn resolve_oa_card_primary_url(card: &crate::chat::OaRichCard) -> Option<&st
 
 /// Resolve the promoted header (`banner_thumb`, `title`, `description`, `skip_first_item`) so
 /// `chat.list.action` header items render as a full-width cover without duplicating row 0.
-pub fn resolve_oa_card_header<'a>(
-    card: &'a crate::chat::OaRichCard,
-) -> (Option<&'a str>, Option<&'a str>, Option<&'a str>, bool) {
+pub fn resolve_oa_card_header(
+    card: &crate::chat::OaRichCard,
+) -> (Option<&str>, Option<&str>, Option<&str>, bool) {
     let top_banner = card
         .banner_thumb
         .as_deref()
@@ -3708,7 +3721,7 @@ fn render_oa_rich_card(
                 }
             }
             OaBannerState::Loading => {
-                let ph_h = (card_width * 0.44_f32).min(128.0_f32).max(64.0_f32);
+                let ph_h = (card_width * 0.44_f32).min(128.0_f32).clamp(64.0_f32, 128.0_f32);
                 let (rect, resp) = ui.allocate_exact_size(
                     Vec2::new(card_width, ph_h),
                     if primary_url.is_some() {
@@ -3758,7 +3771,7 @@ fn render_oa_rich_card(
                 rendered_any_top = true;
             }
             OaBannerState::Retrying => {
-                let ph_h = (card_width * 0.44_f32).min(128.0_f32).max(64.0_f32);
+                let ph_h = (card_width * 0.44_f32).min(128.0_f32).clamp(64.0_f32, 128.0_f32);
                 let (rect, resp) =
                     ui.allocate_exact_size(Vec2::new(card_width, ph_h), Sense::click());
                 ui.painter()
@@ -4523,10 +4536,12 @@ fn render_attachment_card(
             file_name,
             text_col,
             pal,
-            preview,
-            preview_page,
-            preview_loading,
-            preview_error,
+            DocumentPreview {
+                preview,
+                preview_page,
+                preview_loading,
+                preview_error
+            },
         ),
     }
 }
@@ -4659,9 +4674,7 @@ fn render_image_file_card(
                     .filter(|_| file_name.contains('.'))
                     .unwrap_or_default()
                     .to_ascii_uppercase();
-                let meta = if ext.is_empty() {
-                    "Hình ảnh".to_string()
-                } else if "Hình ảnh".to_ascii_uppercase().contains(&ext) {
+                let meta = if ext.is_empty() || "Hình ảnh".to_ascii_uppercase().contains(&ext) {
                     "Hình ảnh".to_string()
                 } else {
                     format!("Hình ảnh · {ext}")
@@ -4719,10 +4732,12 @@ fn render_image_file_card(
         file_name,
         text_col,
         pal,
-        preview,
-        preview_page,
-        preview_loading,
-        preview_error,
+        DocumentPreview {
+            preview,
+            preview_page,
+            preview_loading,
+            preview_error
+        },
     )
 }
 
@@ -4732,14 +4747,14 @@ pub fn compute_video_thumb_size(tw: usize, th: usize, max_text_width: f32) -> (f
     if th_f > tw_f {
         // Portrait / vertical video (e.g. 9:16 or 3:4)
         let max_h = 260.0_f32;
-        let max_w = max_text_width.max(1.0).min(220.0);
+        let max_w = max_text_width.max(1.0).clamp(1.0, 220.0);
         let scale = (max_w / tw_f).min(max_h / th_f);
         let w = (tw_f * scale).clamp(140.0_f32.min(max_w), max_w).ceil();
         let h = (th_f * scale).clamp(160.0_f32.min(max_h), max_h).ceil();
         (w, h)
     } else {
         // Landscape / horizontal video (e.g. 16:9 or 4:3)
-        let max_w = max_text_width.max(1.0).min(280.0);
+        let max_w = max_text_width.max(1.0).clamp(1.0, 280.0);
         let max_h = 180.0_f32;
         let scale = (max_w / tw_f).min(max_h / th_f);
         let w = (tw_f * scale).clamp(160.0_f32.min(max_w), max_w).ceil();
@@ -5076,6 +5091,13 @@ pub(super) fn previewable_ext(file_name: &str) -> bool {
     crate::doc_preview::is_previewable_ext(&ext)
 }
 
+struct DocumentPreview<'a> {
+    preview: Option<&'a str>,
+    preview_page: Option<(&'a TextureHandle, usize)>,
+    preview_loading: bool,
+    preview_error: Option<&'a str>,
+}
+
 fn render_doc_card(
     ui: &mut egui::Ui,
     msg: &ChatMessage,
@@ -5083,11 +5105,9 @@ fn render_doc_card(
     file_name: &str,
     text_col: Color32,
     pal: &ThemePalette,
-    preview: Option<&str>,
-    preview_page: Option<(&TextureHandle, usize)>,
-    preview_loading: bool,
-    preview_error: Option<&str>,
+    params: DocumentPreview<'_>,
 ) -> Option<BubbleAction> {
+    let DocumentPreview { preview, preview_page, preview_loading, preview_error } = params;
     let (icon, kind_label) = attachment_kind_label(kind);
     let mut action = None;
 
@@ -5474,7 +5494,7 @@ pub(super) fn photo_primary_url(msg: &ChatMessage) -> Option<&str> {
         let after = &t[pos..];
         let end = after.find(char::is_whitespace).unwrap_or(after.len());
         let candidate =
-            after[..end].trim_end_matches(|c: char| matches!(c, ')' | ']' | ',' | ';' | '>'));
+            after[..end].trim_end_matches([')', ']', ',', ';', '>']);
         if crate::chat::is_zalo_photo_cdn_url(candidate) {
             return Some(candidate);
         }
@@ -5757,11 +5777,9 @@ fn render_photo_album_grid(
                     ui,
                     &resp,
                     m,
-                    member_idx,
+    (member_idx, sender_label),
                     pal,
                     emoji_textures,
-                    true,
-                    sender_label,
                     false,
                 ) {
                     action = Some(BubbleAction::AlbumMember {
@@ -5981,32 +5999,37 @@ fn bubble_a11y_label(msg: &ChatMessage, is_group: bool, thread_name: &str, is_la
     super::a11y::accessible_bubble_label(sender, msg.is_outgoing, &msg.time, &text, status)
 }
 
+pub(super) struct ChatBubble<'a, 'cache> {
+    pub(super) msg: &'a ChatMessage,
+    pub(super) prev_same_sender: bool,
+    pub(super) next_same_sender: bool,
+    pub(super) is_latest_outgoing: bool,
+    pub(super) is_group: bool,
+    pub(super) thread_name: &'a str,
+    pub(super) sender_avatar: Option<&'a str>,
+    pub(super) pal: &'a ThemePalette,
+    pub(super) sticker_textures: &'a HashMap<String, TextureHandle>,
+    pub(super) loading_stickers: &'a mut HashSet<String>,
+    pub(super) failed_stickers: &'a HashMap<String, (u8, std::time::Instant)>,
+    pub(super) map_cache: &'a mut MapCacheState<'cache>,
+    pub(super) emoji_textures: &'a HashMap<String, TextureHandle>,
+    pub(super) idx: usize,
+    pub(super) album: &'a [(usize, &'a ChatMessage)],
+    pub(super) quoted_target: Option<&'a ChatMessage>,
+    pub(super) vanish_remain: Option<i64>,
+    pub(super) pending_translate: bool,
+    pub(super) preview: Option<&'a str>,
+    pub(super) preview_page: Option<(&'a TextureHandle, usize)>,
+    pub(super) preview_loading: bool,
+    pub(super) preview_error: Option<&'a str>,
+    pub(super) md: MdOptions,
+}
+
 pub(super) fn render_chat_bubble(
     ui: &mut egui::Ui,
-    msg: &ChatMessage,
-    prev_same_sender: bool,
-    next_same_sender: bool,
-    is_latest_outgoing: bool,
-    is_group: bool,
-    thread_name: &str,
-    sender_avatar: Option<&str>,
-    pal: &ThemePalette,
-    sticker_textures: &HashMap<String, TextureHandle>,
-    loading_stickers: &mut HashSet<String>,
-    failed_stickers: &HashMap<String, (u8, std::time::Instant)>,
-    map_cache: &mut MapCacheState<'_>,
-    emoji_textures: &HashMap<String, TextureHandle>,
-    idx: usize,
-    album: &[(usize, &ChatMessage)],
-    quoted_target: Option<&ChatMessage>,
-    vanish_remain: Option<i64>,
-    pending_translate: bool,
-    preview: Option<&str>,
-    preview_page: Option<(&TextureHandle, usize)>,
-    preview_loading: bool,
-    preview_error: Option<&str>,
-    md: MdOptions,
+    params: ChatBubble<'_, '_>,
 ) -> Option<BubbleAction> {
+    let ChatBubble { msg, prev_same_sender, next_same_sender, is_latest_outgoing, is_group, thread_name, sender_avatar, pal, sticker_textures, loading_stickers, failed_stickers, map_cache, emoji_textures, idx, album, quoted_target, vanish_remain, pending_translate, preview, preview_page, preview_loading, preview_error, md } = params;
     let avail_w = (ui.available_width() - 8.0).max(140.0);
     let max_bubble_width = (avail_w * 0.72).clamp(140.0, 520.0).min(avail_w);
     let max_text_width = (max_bubble_width - 24.0).max(90.0);
@@ -6426,9 +6449,7 @@ pub(super) fn render_chat_bubble(
                                 true,
                                 content_width,
                                 quoted_target,
-                                Some(sticker_textures),
-                                Some(loading_stickers),
-                                Some(failed_stickers),
+                                (Some(sticker_textures), Some(loading_stickers), Some(failed_stickers)),
                             );
                             if let Some(card) = &call_card_opt {
                                 card_action = render_call_card_widget(ui, card, pal, content_width);
@@ -6565,11 +6586,9 @@ pub(super) fn render_chat_bubble(
                             ui,
                             &fr.response,
                             msg,
-                            idx,
+                            (idx, "Bạn"),
                             pal,
                             emoji_textures,
-                            has_interactive_card,
-                            "Bạn",
                             pending_translate,
                         )
                     })
@@ -6592,8 +6611,7 @@ pub(super) fn render_chat_bubble(
                 let (av_rect, _) = ui.allocate_exact_size(Vec2::new(30.0, 30.0), Sense::hover());
                 paint_user_avatar(
                     ui.painter(),
-                    av_rect.center(),
-                    15.0,
+                    (av_rect.center(), 15.0),
                     display_sender,
                     false,
                     sender_avatar,
@@ -6673,9 +6691,7 @@ pub(super) fn render_chat_bubble(
                                 false,
                                 content_width,
                                 quoted_target,
-                                Some(sticker_textures),
-                                Some(loading_stickers),
-                                Some(failed_stickers),
+                                (Some(sticker_textures), Some(loading_stickers), Some(failed_stickers)),
                             );
                             if let Some(card) = &call_card_opt {
                                 card_action = render_call_card_widget(ui, card, pal, content_width);
@@ -6776,11 +6792,9 @@ pub(super) fn render_chat_bubble(
                             ui,
                             &fr.response,
                             msg,
-                            idx,
+                            (idx, display_sender),
                             pal,
                             emoji_textures,
-                            has_interactive_card,
-                            display_sender,
                             pending_translate,
                         )
                     })
@@ -6802,6 +6816,8 @@ pub(super) enum BubbleAction {
     TogglePin,
     ToggleStar,
     ScheduleReminder,
+    AddToNote,
+    CreateTask(crate::personal_tasks::TaskKind),
     /// Mở editor sửa tin (chỉ text của mình, trong 15 phút).
     EditMessage,
     /// Mở modal lịch sử các bản cũ của tin đã sửa.
@@ -6998,6 +7014,9 @@ fn compute_context_menu_metrics(msg: &ChatMessage, now_ms: i64) -> ContextMenuMe
     }
     rows += 1;
     let outer_w = inner_w + 22.0;
+    if !vanished && !crate::note_message::unavailable(msg) {
+        rows += 3;
+    }
     let outer_h = 76.0 + rows as f32 * 31.0;
     ContextMenuMetrics {
         inner_w,
@@ -7151,11 +7170,9 @@ pub(super) fn bubble_context_menu(
     ui: &mut egui::Ui,
     bubble: &egui::Response,
     msg: &ChatMessage,
-    idx: usize,
+    (idx, _display_sender): (usize, &str),
     pal: &ThemePalette,
     emoji_textures: &HashMap<String, TextureHandle>,
-    _has_interactive_card: bool,
-    _display_sender: &str,
     pending_translate: bool,
 ) -> Option<BubbleAction> {
     let ctx_menu_key = Id::new(BUBBLE_CTX_MENU_KEY);
@@ -7173,7 +7190,7 @@ pub(super) fn bubble_context_menu(
             i.time,
         )
     });
-    let in_bubble = pointer_pos.map_or(false, |p| bubble.rect.contains(p));
+    let in_bubble = pointer_pos.is_some_and(|p| bubble.rect.contains(p));
 
     if in_bubble && secondary_clicked {
         let click_pos = pointer_pos.unwrap_or(bubble.rect.left_top());
@@ -7181,9 +7198,7 @@ pub(super) fn bubble_context_menu(
     }
 
     let active_menu: Option<(String, Pos2, usize)> = ui.ctx().data(|d| d.get_temp(ctx_menu_key));
-    let Some((_, menu_pos, _)) = active_menu.filter(|(k, _, _)| k == &this_key) else {
-        return None;
-    };
+    let (_, menu_pos, _) = active_menu.filter(|(k, _, _)| k == &this_key)?;
     let mut action = None;
     let mut close_menu = false;
 
@@ -7416,6 +7431,22 @@ pub(super) fn bubble_context_menu(
                         close_menu = true;
                     }
 
+                    if !vanished && !crate::note_message::unavailable(msg)
+                        && menu_item(ui, lucide::FILE_TEXT, "Thêm vào ghi chú", pal.text_primary).clicked()
+                    {
+                        action = Some(BubbleAction::AddToNote);
+                        close_menu = true;
+                    }
+
+                    if !vanished && !crate::note_message::unavailable(msg) {
+                        for (kind, label) in [(crate::personal_tasks::TaskKind::Work, "Tạo công việc"), (crate::personal_tasks::TaskKind::Appointment, "Tạo lịch hẹn")] {
+                            if menu_item(ui, lucide::FILE_TEXT, label, pal.text_primary).clicked() {
+                                action = Some(BubbleAction::CreateTask(kind));
+                                close_menu = true;
+                            }
+                        }
+                    }
+
                     if !vanished
                         && menu_item(ui, lucide::BELL, "Hẹn giờ / Nhắc hẹn", pal.text_primary)
                             .clicked()
@@ -7571,14 +7602,12 @@ pub(super) fn bubble_context_menu(
                         && msg.is_outgoing
                         && msg.text.trim() != "[Tin nhắn đã thu hồi]"
                         && !msg.text.starts_with("[Đã thu hồi]")
-                    {
-                        if menu_item(ui, lucide::BAN, "Thu hồi", pal.warning)
+                        && menu_item(ui, lucide::BAN, "Thu hồi", pal.warning)
                             .clicked()
                         {
                             action = Some(BubbleAction::RecallForEveryone);
                             close_menu = true;
                         }
-                    }
 
                     if menu_item(
                         ui,
@@ -7874,7 +7903,7 @@ pub(super) fn resolve_quote_view(
     })
 }
 
-/// Quoted-message block shown at the top of a reply bubble.
+type QuoteMedia<'a> = (Option<&'a HashMap<String, TextureHandle>>, Option<&'a mut HashSet<String>>, Option<&'a HashMap<String, (u8, std::time::Instant)>>);
 
 /// Quoted-message block with optional thumbnail fetching and `ResourceLru` protection.
 pub(super) fn render_quote_block_with_media(
@@ -7884,9 +7913,7 @@ pub(super) fn render_quote_block_with_media(
     outgoing: bool,
     max_w: f32,
     quoted_target: Option<&ChatMessage>,
-    sticker_textures: Option<&HashMap<String, TextureHandle>>,
-    mut loading_stickers: Option<&mut HashSet<String>>,
-    failed_stickers: Option<&HashMap<String, (u8, std::time::Instant)>>,
+    (sticker_textures, loading_stickers, failed_stickers): QuoteMedia<'_>,
 ) -> Option<BubbleAction> {
     let qv = resolve_quote_view(msg, quoted_target)?;
     let (_text_col, meta_col) = if outgoing {
@@ -7909,7 +7936,7 @@ pub(super) fn render_quote_block_with_media(
     let failed_ref = failed_stickers.unwrap_or(&empty_failed);
     let mut thumb_tex: Option<TextureHandle> = None;
     if let (Some((tkey, url)), Some(textures)) = (quote_active_thumb_key(&qv, failed_ref), sticker_textures) {
-        if let Some(loading) = loading_stickers.as_deref_mut() {
+        if let Some(loading) = loading_stickers {
             crate::gui::queue_sticker_fetch(
                 textures,
                 loading,
@@ -8369,7 +8396,7 @@ pub(super) fn render_reactions(
                 }
             }
             // Most used first, so the pill shows the dominant icons.
-            items.sort_by(|a, b| b.1.cmp(&a.1));
+            items.sort_by_key(|a| std::cmp::Reverse(a.1));
             let total: u64 = items.iter().map(|(_, c)| *c).sum();
 
             if total > 0 {
@@ -8494,10 +8521,12 @@ mod preview_tests {
                             "example.docx",
                             Color32::WHITE,
                             &palette,
-                            preview,
-                            None,
-                            false,
-                            error,
+                            DocumentPreview {
+                                preview,
+                                preview_page: None,
+                                preview_loading: false,
+                                preview_error: error
+                            },
                         );
                     });
                 },
@@ -8690,10 +8719,12 @@ mod preview_tests {
                     &resolved_ppt,
                     Color32::WHITE,
                     &palette,
-                    None,
-                    None,
-                    false,
-                    None,
+                    DocumentPreview {
+                        preview: None,
+                        preview_page: None,
+                        preview_loading: false,
+                        preview_error: None
+                    },
                 );
             });
         });

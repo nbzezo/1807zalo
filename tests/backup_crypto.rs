@@ -225,7 +225,7 @@ fn merging_backup_records_is_idempotent_and_preserves_existing_messages() {
     let fresh = serde_json::json!({"msgId":"demo-new","toUid":"demo-thread","fromUid":"demo-peer","serverTime":1700000000001_i64,"msgType":1,"message":"new"});
     let first = merge_desktop_records(
         &mut store,
-        &[thread.clone()],
+        std::slice::from_ref(&thread),
         vec![record.clone(), fresh.clone()],
         "demo-self",
     )

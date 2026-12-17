@@ -1,0 +1,696 @@
+//! Personal notes belong to an account and never share group-note storage.
+
+use anyhow::{bail, Result};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+
+use crate::labels::{self, LabelTarget, Labels};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChecklistItem {
+    pub text: String,
+    pub checked: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NoteColor {
+    #[default]
+    Default,
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NoteRepeat {
+    Once,
+    Daily,
+    Weekly,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteReminder {
+    pub due_at_ms: i64,
+    pub repeat: NoteRepeat,
+    /// Legacy checkpoint; new delivery acknowledgements live outside the editable note snapshot.
+    pub last_delivered_at_ms: Option<i64>,
+}
+
+/// Conversation references deliberately have no download URL or cached payload.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MessageSource {
+    pub thread_id: String,
+    pub message_id: String,
+    pub file_id: Option<String>,
+    pub display_name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum NoteAttachment {
+    /// Relative to the account's owned attachment directory, never the original path.
+    LocalCopy {
+        relative_path: String,
+        display_name: String,
+        is_image: bool,
+    },
+    Conversation {
+        source: MessageSource,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PersonalNote {
+    pub account_id: String,
+    pub id: Option<i64>,
+    pub revision: i64,
+    pub title: String,
+    pub body: String,
+    pub checklist: Vec<ChecklistItem>,
+    pub color: NoteColor,
+    pub pinned: bool,
+    pub archived: bool,
+    pub deleted_at_ms: Option<i64>,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+    pub reminder: Option<NoteReminder>,
+    pub source: Option<MessageSource>,
+    pub attachments: Vec<NoteAttachment>,
+    pub label_ids: Vec<i64>,
+}
+
+impl PersonalNote {
+    pub fn new(account: &str) -> Result<Self> {
+        validate_account(account)?;
+        Ok(Self {
+            account_id: account.to_owned(),
+            id: None,
+            revision: 0,
+            title: String::new(),
+            body: String::new(),
+            checklist: Vec::new(),
+            color: NoteColor::Default,
+            pinned: false,
+            archived: false,
+            deleted_at_ms: None,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+            reminder: None,
+            source: None,
+            attachments: Vec::new(),
+            label_ids: Vec::new(),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteView {
+    All,
+    Archive,
+    Trash,
+}
+
+pub fn ensure_schema(conn: &Connection) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS personal_notes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            account_id TEXT NOT NULL,
+            revision INTEGER NOT NULL CHECK(revision > 0),
+            title TEXT NOT NULL, body TEXT NOT NULL, checklist_json TEXT NOT NULL,
+            color_json TEXT NOT NULL,
+            pinned INTEGER NOT NULL CHECK(pinned IN (0,1)),
+            archived INTEGER NOT NULL CHECK(archived IN (0,1)),
+            deleted_at_ms INTEGER,
+            created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL,
+            reminder_json TEXT, source_json TEXT,
+            UNIQUE(account_id,id)
+        );
+        CREATE INDEX IF NOT EXISTS personal_notes_board
+            ON personal_notes(account_id,deleted_at_ms,archived,pinned,updated_at_ms);
+        CREATE TABLE IF NOT EXISTS personal_note_attachments (
+            account_id TEXT NOT NULL, note_id INTEGER NOT NULL,
+            position INTEGER NOT NULL CHECK(position >= 0), payload_json TEXT NOT NULL,
+            PRIMARY KEY(account_id,note_id,position),
+            FOREIGN KEY(account_id,note_id) REFERENCES personal_notes(account_id,id)
+                ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS personal_note_reminder_deliveries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            account_id TEXT NOT NULL, note_id INTEGER NOT NULL,
+            schedule_json TEXT NOT NULL,
+            claimed_at_ms INTEGER NOT NULL CHECK(claimed_at_ms >= 0),
+            acknowledged_at_ms INTEGER CHECK(acknowledged_at_ms >= claimed_at_ms),
+            UNIQUE(account_id,note_id),
+            FOREIGN KEY(account_id,note_id) REFERENCES personal_notes(account_id,id)
+                ON DELETE CASCADE
+        );",
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub struct PersonalNotes<'a> {
+    conn: &'a Connection,
+    account: &'a str,
+}
+
+fn validate_account(account: &str) -> Result<()> {
+    if !crate::account_manager::is_safe_uin(account) {
+        bail!("Thiếu mã tài khoản hiện tại");
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_source(source: &MessageSource) -> Result<()> {
+    if source.thread_id.trim().is_empty() || source.message_id.trim().is_empty() {
+        bail!("Thiếu liên kết tin nhắn nguồn");
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_attachment(attachment: &NoteAttachment) -> Result<()> {
+    match attachment {
+        NoteAttachment::Conversation { source } => validate_source(source),
+        NoteAttachment::LocalCopy { relative_path, .. } => {
+            // Check both separators even when loading Windows paths on another platform.
+            if relative_path.is_empty()
+                || relative_path.contains(':')
+                || relative_path
+                    .split(['/', '\\'])
+                    .any(|s| s.is_empty() || s == "." || s == "..")
+            {
+                bail!("Đường dẫn tệp ghi chú không hợp lệ");
+            }
+            Ok(())
+        }
+    }
+}
+
+impl<'a> PersonalNotes<'a> {
+    /// Read the current schedule and durable checkpoint together; callers cache this off render.
+    pub fn reminder_status<T: chrono::TimeZone>(
+        &self,
+        note_id: i64,
+        zone: &T,
+    ) -> Result<Option<crate::note_reminders::ReminderStatus>> {
+        use crate::note_reminders::{next_occurrence, ReminderStatus};
+        type ReminderRow = (String, Option<String>, Option<i64>, Option<i64>);
+        let row: Option<ReminderRow> = self
+            .conn
+            .query_row(
+                "SELECT n.reminder_json,d.schedule_json,d.claimed_at_ms,d.acknowledged_at_ms
+             FROM personal_notes n LEFT JOIN personal_note_reminder_deliveries d
+             ON d.account_id=n.account_id AND d.note_id=n.id
+             WHERE n.account_id=?1 AND n.id=?2 AND n.deleted_at_ms IS NULL
+             AND n.reminder_json IS NOT NULL",
+                params![self.account, note_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        let Some((json, delivery_schedule, claimed, acknowledged)) = row else {
+            return Ok(None);
+        };
+        let mut reminder: NoteReminder = serde_json::from_str(&json)?;
+        if reminder.due_at_ms < 0 || reminder.last_delivered_at_ms.is_some_and(|last| last < 0) {
+            bail!("Thời gian nhắc không hợp lệ");
+        }
+        if let Some(schedule) = delivery_schedule {
+            if schedule != json {
+                bail!("Trạng thái lịch nhắc không khớp ghi chú");
+            }
+            if let Some(acknowledged) = acknowledged {
+                reminder.last_delivered_at_ms = Some(acknowledged);
+            } else if let Some(claimed) = claimed {
+                return Ok(Some(ReminderStatus::Pending(claimed)));
+            }
+        }
+        let next = match reminder.last_delivered_at_ms {
+            Some(last) => next_occurrence(&reminder, last, zone)?,
+            None => Some(reminder.due_at_ms),
+        };
+        Ok(Some(
+            next.map(ReminderStatus::Scheduled)
+                .unwrap_or(ReminderStatus::Completed),
+        ))
+    }
+
+    /// Claim at most 48 notes atomically, including archive but excluding trash.
+    /// Unacknowledged deliveries retain their ID across retries; content revisions never change.
+    /// This caps output, not metadata scanning; pending deliveries occupy slots until acknowledged.
+    pub fn claim_due_reminders<T: chrono::TimeZone>(
+        &self,
+        now_ms: i64,
+        zone: &T,
+    ) -> Result<Vec<crate::note_reminders::NoteReminderClaim>> {
+        if now_ms < 0 || !self.conn.is_autocommit() {
+            bail!("Không thể nhận lịch nhắc trong giao dịch hoặc thời gian không hợp lệ");
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        let mut claims = Vec::new();
+        {
+            let mut statement = tx.prepare(
+                "SELECT id,reminder_json FROM personal_notes
+                 WHERE account_id=?1 AND deleted_at_ms IS NULL AND reminder_json IS NOT NULL
+                 ORDER BY id",
+            )?;
+            let mut rows = statement.query([self.account])?;
+            while let Some(row) = rows.next()? {
+                let id: i64 = row.get(0)?;
+                let mut reminder: NoteReminder = serde_json::from_str(&row.get::<_, String>(1)?)?;
+                let schedule_json = serde_json::to_string(&reminder)?;
+                let delivery: Option<(i64, String, i64, Option<i64>)> = tx
+                    .query_row(
+                        "SELECT id,schedule_json,claimed_at_ms,acknowledged_at_ms
+                     FROM personal_note_reminder_deliveries WHERE account_id=?1 AND note_id=?2",
+                        params![self.account, id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    )
+                    .optional()?;
+                let mut pending = None;
+                if let Some((delivery_id, schedule, claimed, acknowledged)) = delivery {
+                    if schedule != schedule_json {
+                        bail!("Trạng thái lịch nhắc không khớp ghi chú");
+                    }
+                    if let Some(acknowledged) = acknowledged {
+                        reminder.last_delivered_at_ms = Some(acknowledged);
+                    } else {
+                        pending = Some((delivery_id, claimed));
+                    }
+                }
+                if let Some((delivery_id, claimed_at_ms)) = pending {
+                    claims.push(crate::note_reminders::NoteReminderClaim {
+                        target: crate::note_reminders::ReminderTarget::Note,
+                        account_id: self.account.to_owned(),
+                        item_id: id,
+                        delivery_id,
+                        claimed_at_ms,
+                    });
+                    if claims.len() == 48 {
+                        break;
+                    }
+                    continue;
+                }
+                if !crate::note_reminders::is_due(&reminder, now_ms, zone)? {
+                    continue;
+                }
+                tx.execute(
+                    "DELETE FROM personal_note_reminder_deliveries WHERE account_id=?1 AND note_id=?2",
+                    params![self.account, id],
+                )?;
+                tx.execute(
+                    "INSERT INTO personal_note_reminder_deliveries(account_id,note_id,schedule_json,claimed_at_ms)
+                     VALUES(?1,?2,?3,?4)",
+                    params![self.account, id, schedule_json, now_ms],
+                )?;
+                claims.push(crate::note_reminders::NoteReminderClaim {
+                    target: crate::note_reminders::ReminderTarget::Note,
+                    account_id: self.account.to_owned(),
+                    item_id: id,
+                    delivery_id: tx.last_insert_rowid(),
+                    claimed_at_ms: now_ms,
+                });
+                if claims.len() == 48 {
+                    break;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(claims)
+    }
+
+    /// Acknowledge only after display succeeds. A crash before acknowledgement may repeat display.
+    /// A delayed acknowledgement skips missed periods relative to actual delivery, not claim time.
+    pub fn acknowledge_reminder(
+        &self,
+        claim: &crate::note_reminders::NoteReminderClaim,
+        now_ms: i64,
+    ) -> Result<bool> {
+        if claim.target != crate::note_reminders::ReminderTarget::Note
+            || claim.account_id != self.account
+            || now_ms < 0
+            || !self.conn.is_autocommit()
+        {
+            bail!("Không thể xác nhận lịch nhắc của tài khoản hoặc giao dịch này");
+        }
+        let changed = self.conn.execute(
+            "UPDATE personal_note_reminder_deliveries SET acknowledged_at_ms=?5
+             WHERE account_id=?1 AND note_id=?2 AND id=?3 AND claimed_at_ms=?4
+             AND acknowledged_at_ms IS NULL AND EXISTS (
+                 SELECT 1 FROM personal_notes n WHERE n.account_id=?1 AND n.id=?2
+                 AND n.deleted_at_ms IS NULL AND n.reminder_json=schedule_json)",
+            params![
+                self.account,
+                claim.item_id,
+                claim.delivery_id,
+                claim.claimed_at_ms,
+                now_ms.max(claim.claimed_at_ms)
+            ],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Read fresh content only for a still-pending delivery of this account and schedule.
+    pub fn load_reminder_delivery(
+        &self,
+        claim: &crate::note_reminders::NoteReminderClaim,
+    ) -> Result<Option<PersonalNote>> {
+        if claim.target != crate::note_reminders::ReminderTarget::Note
+            || claim.account_id != self.account
+            || !self.conn.is_autocommit()
+        {
+            bail!("Không thể mở lịch nhắc của tài khoản hoặc giao dịch này");
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        let pending: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM personal_note_reminder_deliveries d
+             JOIN personal_notes n ON n.account_id=d.account_id AND n.id=d.note_id
+             WHERE d.account_id=?1 AND d.note_id=?2 AND d.id=?3 AND d.claimed_at_ms=?4
+             AND d.acknowledged_at_ms IS NULL AND n.deleted_at_ms IS NULL
+             AND n.reminder_json=d.schedule_json)",
+            params![
+                self.account,
+                claim.item_id,
+                claim.delivery_id,
+                claim.claimed_at_ms
+            ],
+            |r| r.get(0),
+        )?;
+        let note = if pending {
+            PersonalNotes::new(&tx, self.account)?.load_snapshot(claim.item_id)?
+        } else {
+            None
+        };
+        tx.commit()?;
+        Ok(note)
+    }
+
+    pub(crate) fn account(&self) -> &str {
+        self.account
+    }
+
+    /// Include archived and trashed notes: both still own their local copies.
+    pub fn local_copy_paths(&self) -> Result<std::collections::HashSet<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT payload_json FROM personal_note_attachments WHERE account_id=?1")?;
+        let payloads = stmt.query_map([self.account], |row| row.get::<_, String>(0))?;
+        let mut paths = std::collections::HashSet::new();
+        for payload in payloads {
+            let attachment: NoteAttachment = serde_json::from_str(&payload?)?;
+            validate_attachment(&attachment)?;
+            if let NoteAttachment::LocalCopy { relative_path, .. } = attachment {
+                paths.insert(relative_path);
+            }
+        }
+        paths.extend(crate::personal_tasks::local_copy_paths(
+            self.conn,
+            self.account,
+        )?);
+        Ok(paths)
+    }
+
+    pub(crate) fn is_autocommit(&self) -> bool {
+        self.conn.is_autocommit()
+    }
+
+    pub fn new(conn: &'a Connection, account: &'a str) -> Result<Self> {
+        validate_account(account)?;
+        Ok(Self { conn, account })
+    }
+
+    /// Return a committed snapshot; leave the caller's draft untouched on every error.
+    pub fn save(&self, draft: &PersonalNote, now_ms: i64) -> Result<PersonalNote> {
+        if draft.account_id != self.account {
+            bail!("Bản nháp thuộc tài khoản khác");
+        }
+        if now_ms < 0 || draft.deleted_at_ms.is_some_and(|t| t < 0) {
+            bail!("Thời gian ghi chú không hợp lệ");
+        }
+        if let Some(source) = &draft.source {
+            validate_source(source)?;
+        }
+        for attachment in &draft.attachments {
+            validate_attachment(attachment)?;
+        }
+        let mut note = draft.clone();
+        if note.deleted_at_ms.is_some() {
+            note.reminder = None;
+        }
+        if note
+            .reminder
+            .as_ref()
+            .is_some_and(|r| r.due_at_ms < 0 || r.last_delivered_at_ms.is_some_and(|t| t < 0))
+        {
+            bail!("Thời gian nhắc không hợp lệ");
+        }
+        note.revision = note
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("Phiên bản ghi chú không hợp lệ"))?;
+        if note.revision <= 0 || (note.id.is_none() && draft.revision != 0) {
+            bail!("Phiên bản ghi chú không hợp lệ");
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        if let Some(id) = note.id {
+            let created: Option<(i64, i64)> = tx
+                .query_row(
+                    "SELECT created_at_ms,updated_at_ms FROM personal_notes
+                 WHERE account_id=?1 AND id=?2 AND revision=?3",
+                    params![self.account, id, draft.revision],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let Some((created, updated)) = created else {
+                bail!("Ghi chú đã thay đổi hoặc không còn tồn tại. Hãy tải lại trước khi lưu");
+            };
+            note.created_at_ms = created;
+            note.updated_at_ms = now_ms.max(updated);
+            tx.execute(
+                "UPDATE personal_notes SET revision=?3,title=?4,body=?5,
+                checklist_json=?6,color_json=?7,pinned=?8,archived=?9,deleted_at_ms=?10,
+                updated_at_ms=?11,reminder_json=?12,source_json=?13 WHERE account_id=?1 AND id=?2",
+                params![
+                    self.account,
+                    id,
+                    note.revision,
+                    note.title,
+                    note.body,
+                    serde_json::to_string(&note.checklist)?,
+                    serde_json::to_string(&note.color)?,
+                    note.pinned,
+                    note.archived,
+                    note.deleted_at_ms,
+                    note.updated_at_ms,
+                    note.reminder
+                        .as_ref()
+                        .map(serde_json::to_string)
+                        .transpose()?,
+                    note.source
+                        .as_ref()
+                        .map(serde_json::to_string)
+                        .transpose()?
+                ],
+            )?;
+        } else {
+            note.created_at_ms = now_ms;
+            note.updated_at_ms = now_ms;
+            tx.execute("INSERT INTO personal_notes(account_id,revision,title,body,checklist_json,
+                color_json,pinned,archived,deleted_at_ms,created_at_ms,updated_at_ms,reminder_json,source_json)
+                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?10,?11,?12)",
+                params![self.account,note.revision,note.title,note.body,
+                    serde_json::to_string(&note.checklist)?,serde_json::to_string(&note.color)?,
+                    note.pinned,note.archived,note.deleted_at_ms,now_ms,
+                    note.reminder.as_ref().map(serde_json::to_string).transpose()?,
+                    note.source.as_ref().map(serde_json::to_string).transpose()?])?;
+            note.id = Some(tx.last_insert_rowid());
+        }
+        let id = note.id.ok_or_else(|| anyhow::anyhow!("Thiếu mã ghi chú"))?;
+        tx.execute(
+            "DELETE FROM personal_note_reminder_deliveries
+             WHERE account_id=?1 AND note_id=?2 AND schedule_json IS NOT ?3",
+            params![
+                self.account,
+                id,
+                note.reminder
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()?
+            ],
+        )?;
+        tx.execute(
+            "DELETE FROM personal_note_attachments WHERE account_id=?1 AND note_id=?2",
+            params![self.account, id],
+        )?;
+        for (position, attachment) in note.attachments.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO personal_note_attachments(account_id,note_id,position,payload_json)
+                VALUES(?1,?2,?3,?4)",
+                params![
+                    self.account,
+                    id,
+                    position as i64,
+                    serde_json::to_string(attachment)?
+                ],
+            )?;
+        }
+        let labels = Labels::new(&tx, self.account)?;
+        labels.clear_links(LabelTarget::Note, &id.to_string())?;
+        note.label_ids.sort_unstable();
+        note.label_ids.dedup();
+        for label in &note.label_ids {
+            labels.set_link(LabelTarget::Note, &id.to_string(), *label, true)?;
+        }
+        tx.commit()?;
+        Ok(note)
+    }
+
+    pub fn load(&self, id: i64) -> Result<Option<PersonalNote>> {
+        let tx = self.conn.unchecked_transaction()?;
+        let note = PersonalNotes::new(&tx, self.account)?.load_snapshot(id)?;
+        tx.commit()?;
+        Ok(note)
+    }
+
+    fn load_snapshot(&self, id: i64) -> Result<Option<PersonalNote>> {
+        let row = self.conn.query_row(
+            "SELECT revision,title,body,checklist_json,color_json,pinned,archived,deleted_at_ms,
+             created_at_ms,updated_at_ms,reminder_json,source_json FROM personal_notes
+             WHERE account_id=?1 AND id=?2", params![self.account,id], |r| {
+                Ok((r.get::<_,i64>(0)?, r.get::<_,String>(1)?,r.get::<_,String>(2)?,
+                    r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,bool>(5)?,r.get::<_,bool>(6)?,
+                    r.get::<_,Option<i64>>(7)?,r.get::<_,i64>(8)?,r.get::<_,i64>(9)?,
+                    r.get::<_,Option<String>>(10)?,r.get::<_,Option<String>>(11)?))
+            }).optional()?;
+        let Some((
+            revision,
+            title,
+            body,
+            checklist,
+            color,
+            pinned,
+            archived,
+            deleted_at_ms,
+            created_at_ms,
+            updated_at_ms,
+            reminder,
+            source,
+        )) = row
+        else {
+            return Ok(None);
+        };
+        let mut stmt = self.conn.prepare(
+            "SELECT payload_json FROM personal_note_attachments
+            WHERE account_id=?1 AND note_id=?2 ORDER BY position",
+        )?;
+        let payloads = stmt
+            .query_map(params![self.account, id], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let attachments = payloads
+            .iter()
+            .map(|p| serde_json::from_str(p))
+            .collect::<serde_json::Result<Vec<_>>>()?;
+        let mut stmt = self.conn.prepare(
+            "SELECT label_id FROM shared_label_links
+            WHERE account_id=?1 AND target_kind='note' AND target_id=?2 ORDER BY label_id",
+        )?;
+        let label_ids = stmt
+            .query_map(params![self.account, id.to_string()], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Some(PersonalNote {
+            account_id: self.account.to_owned(),
+            id: Some(id),
+            revision,
+            title,
+            body,
+            checklist: serde_json::from_str(&checklist)?,
+            color: serde_json::from_str(&color)?,
+            pinned,
+            archived,
+            deleted_at_ms,
+            created_at_ms,
+            updated_at_ms,
+            reminder: reminder.as_deref().map(serde_json::from_str).transpose()?,
+            source: source.as_deref().map(serde_json::from_str).transpose()?,
+            attachments,
+            label_ids,
+        }))
+    }
+
+    pub fn list(
+        &self,
+        view: NoteView,
+        query: &str,
+        selected_labels: &[i64],
+    ) -> Result<Vec<PersonalNote>> {
+        let tx = self.conn.unchecked_transaction()?;
+        let notes =
+            PersonalNotes::new(&tx, self.account)?.list_snapshot(view, query, selected_labels)?;
+        tx.commit()?;
+        Ok(notes)
+    }
+
+    fn list_snapshot(
+        &self,
+        view: NoteView,
+        query: &str,
+        selected_labels: &[i64],
+    ) -> Result<Vec<PersonalNote>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id FROM personal_notes WHERE account_id=?1
+            AND ((?2=2 AND deleted_at_ms IS NOT NULL) OR
+                (?2!=2 AND deleted_at_ms IS NULL AND archived=?2))
+            ORDER BY pinned DESC,updated_at_ms DESC,id DESC",
+        )?;
+        let view = match view {
+            NoteView::All => 0,
+            NoteView::Archive => 1,
+            NoteView::Trash => 2,
+        };
+        let ids = stmt
+            .query_map(params![self.account, view], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let query = query.trim().to_lowercase();
+        let mut notes = Vec::new();
+        for id in ids {
+            if let Some(note) = self.load_snapshot(id)? {
+                if labels::matches_any(&note.label_ids, selected_labels)
+                    && (query.is_empty()
+                        || note.title.to_lowercase().contains(&query)
+                        || note.body.to_lowercase().contains(&query))
+                {
+                    notes.push(note);
+                }
+            }
+        }
+        Ok(notes)
+    }
+
+    /// The UI must confirm first. Only a trashed, unchanged note can be removed.
+    pub fn delete_permanently(&self, id: i64, revision: i64) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        let changed = tx.execute(
+            "DELETE FROM personal_notes WHERE account_id=?1 AND id=?2
+            AND revision=?3 AND deleted_at_ms IS NOT NULL",
+            params![self.account, id, revision],
+        )?;
+        if changed != 1 {
+            bail!("Ghi chú đã thay đổi hoặc chưa nằm trong thùng rác");
+        }
+        tx.execute(
+            "DELETE FROM personal_note_reminder_deliveries WHERE account_id=?1 AND note_id=?2",
+            params![self.account, id],
+        )?;
+        tx.execute(
+            "DELETE FROM personal_note_attachments WHERE account_id=?1 AND note_id=?2",
+            params![self.account, id],
+        )?;
+        Labels::new(&tx, self.account)?.clear_links(LabelTarget::Note, &id.to_string())?;
+        tx.commit()?;
+        Ok(())
+    }
+}

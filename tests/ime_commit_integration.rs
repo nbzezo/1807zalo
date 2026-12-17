@@ -2,7 +2,7 @@
 //! method commits without a preedit (see vendor/egui-winit/PATCHES.md).
 
 use eframe::egui;
-use egui::{Event, ImeEvent, Key, Modifiers};
+use egui::{Event, ImeEvent};
 
 /// Types each frame's events into a focused single-line `TextEdit` and returns its text.
 fn typed(frames: Vec<Vec<Event>>) -> String {
@@ -32,16 +32,6 @@ fn letters(s: &str) -> Vec<Vec<Event>> {
         .collect()
 }
 
-fn backspace() -> Event {
-    Event::Key {
-        key: Key::Backspace,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: Modifiers::NONE,
-    }
-}
-
 #[test]
 fn commit_is_dropped_when_no_composition_started() {
     let mut frames = letters("th");
@@ -55,8 +45,19 @@ fn commit_is_dropped_when_no_composition_started() {
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
+    use egui::{Key, Modifiers};
     use egui_winit::winit::event::Ime;
     use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle};
+
+    fn backspace() -> Event {
+        Event::Key {
+            key: Key::Backspace,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }
+    }
 
     struct NoDisplay;
 

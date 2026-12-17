@@ -638,11 +638,16 @@ pub(super) trait ResponseA11yExt: Sized {
 
 impl ResponseA11yExt for egui::Response {
     fn named(self, name: &str) -> Self {
-        let missing = self
-            .ctx
-            .accesskit_node_builder(self.id, |builder| builder.name().is_none())
-            .unwrap_or(false);
-        if missing {
+        use egui::accesskit::Role;
+        let missing = self.ctx.accesskit_node_builder(self.id, |builder| {
+            let unnamed = builder.name().is_none_or(str::is_empty);
+            let typed = !matches!(builder.role(), Role::Unknown | Role::Button);
+            if unnamed && typed {
+                builder.set_name(name);
+            }
+            unnamed && !typed
+        });
+        if missing == Some(true) {
             let typ = if self.sense.click {
                 egui::WidgetType::Button
             } else {
@@ -658,6 +663,26 @@ impl ResponseA11yExt for egui::Response {
         let text = text.into();
         self.named(&text).on_hover_text(text)
     }
+}
+
+/// Checkbox whose empty box keeps a visible outline. Menus drop the default stroke, which
+/// leaves an unchecked box the same colour as the popup behind it.
+pub(super) fn outlined_checkbox(
+    ui: &mut egui::Ui,
+    checked: &mut bool,
+    text: impl Into<egui::WidgetText>,
+) -> egui::Response {
+    ui.scope(|ui| {
+        let stroke = Stroke::new(1.5_f32, ui.visuals().text_color().gamma_multiply(0.6));
+        let widgets = &mut ui.visuals_mut().widgets;
+        for state in [&mut widgets.inactive, &mut widgets.hovered] {
+            state.bg_stroke = stroke;
+            state.rounding = Rounding::same(4.0);
+        }
+        widgets.active.rounding = Rounding::same(4.0);
+        ui.checkbox(checked, text)
+    })
+    .inner
 }
 
 /// Pointer-target sizing for small controls (PR-12).
@@ -1064,8 +1089,7 @@ fn circular_image_mesh(
 
 fn paint_single_circle_avatar(
     painter: &egui::Painter,
-    center: Pos2,
-    radius: f32,
+    (center, radius): (Pos2, f32),
     name: &str,
     is_group: bool,
     avatar_url: Option<&str>,
@@ -1141,8 +1165,7 @@ fn paint_single_circle_avatar(
 ///   composite layout (3-member triangle or 2x2 member grid with optional member count badge).
 pub(super) fn paint_user_avatar(
     painter: &egui::Painter,
-    center: Pos2,
-    radius: f32,
+    (center, radius): (Pos2, f32),
     name: &str,
     is_group: bool,
     avatar_url: Option<&str>,
@@ -1157,7 +1180,13 @@ pub(super) fn paint_user_avatar(
 
     if !is_group || has_single_custom_photo {
         paint_single_circle_avatar(
-            painter, center, radius, name, is_group, avatar_url, textures, loading,
+            painter,
+            (center, radius),
+            name,
+            is_group,
+            avatar_url,
+            textures,
+            loading,
         );
         return;
     }
@@ -1184,7 +1213,13 @@ pub(super) fn paint_user_avatar(
     let has_any_photo = slots.iter().any(|(_, u)| !u.is_empty());
     if !has_any_photo {
         paint_single_circle_avatar(
-            painter, center, radius, name, true, None, textures, loading,
+            painter,
+            (center, radius),
+            name,
+            true,
+            None,
+            textures,
+            loading,
         );
         return;
     }
@@ -1213,8 +1248,7 @@ pub(super) fn paint_user_avatar(
                 painter.circle_filled(pos, sub_r + 1.2, border_col);
                 paint_single_circle_avatar(
                     painter,
-                    pos,
-                    sub_r,
+                    (pos, sub_r),
                     m_name,
                     false,
                     if m_url.is_empty() { None } else { Some(m_url.as_str()) },
@@ -1234,8 +1268,7 @@ pub(super) fn paint_user_avatar(
                 painter.circle_filled(pos, sub_r + 1.2, border_col);
                 paint_single_circle_avatar(
                     painter,
-                    pos,
-                    sub_r,
+                    (pos, sub_r),
                     m_name,
                     false,
                     if m_url.is_empty() { None } else { Some(m_url.as_str()) },
@@ -1273,8 +1306,7 @@ pub(super) fn paint_user_avatar(
             painter.circle_filled(p_br, sub_r + 1.2, border_col);
             paint_single_circle_avatar(
                 painter,
-                p_br,
-                sub_r,
+                (p_br, sub_r),
                 m_name,
                 false,
                 if m_url.is_empty() { None } else { Some(m_url.as_str()) },
@@ -1288,8 +1320,7 @@ pub(super) fn paint_user_avatar(
                 painter.circle_filled(pos, sub_r + 1.2, border_col);
                 paint_single_circle_avatar(
                     painter,
-                    pos,
-                    sub_r,
+                    (pos, sub_r),
                     m_name,
                     false,
                     if m_url.is_empty() { None } else { Some(m_url.as_str()) },
@@ -1561,21 +1592,6 @@ pub(super) fn draw_icon_play(
     painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
 }
 
-/// Draw a crisp vector pause icon (two vertical bars).
-pub(super) fn draw_icon_pause(
-    painter: &egui::Painter,
-    center: Pos2,
-    size: f32,
-    color: Color32,
-) {
-    let bar_w = (size * 0.18).clamp(2.0, 4.0);
-    let bar_h = (size * 0.65).max(6.0);
-    let gap = (size * 0.22).max(3.0);
-    let b1 = Rect::from_center_size(Pos2::new(center.x - gap, center.y), Vec2::new(bar_w, bar_h));
-    let b2 = Rect::from_center_size(Pos2::new(center.x + gap, center.y), Vec2::new(bar_w, bar_h));
-    painter.rect_filled(b1, Rounding::same(1.0), color);
-    painter.rect_filled(b2, Rounding::same(1.0), color);
-}
 
 /// Draw a crisp vector clock icon (avoids missing `🕒` glyph boxes).
 pub(super) fn draw_icon_clock(

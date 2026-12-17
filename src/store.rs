@@ -558,6 +558,9 @@ impl MessageStore {
     pub(crate) fn ensure_schema(&self) -> Result<()> {
         let conn = &self.conn;
         let user_ver = Self::supported_schema_version(conn)?;
+        crate::labels::ensure_schema(conn)?;
+        crate::personal_notes::ensure_schema(conn)?;
+        crate::personal_tasks::ensure_schema(conn)?;
         let table_exists: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages')",
             [],
@@ -1834,8 +1837,7 @@ impl MessageStore {
         thread_id: &str,
         name: &str,
         code: &str,
-        trigger: &str,
-        trigger_arg: &str,
+        (trigger, trigger_arg): (&str, &str),
         enabled: bool,
     ) -> Result<bool> {
         let _ = Self::ensure_script_schema(&self.conn);
@@ -2596,7 +2598,7 @@ impl MessageStore {
                 r.get(0)
             })
             .optional()?;
-        Ok(owner.as_deref().map_or(true, |id| id == account_id))
+        Ok(owner.as_deref().is_none_or(|id| id == account_id))
     }
 
     /// Bind an empty profile to an account, or verify its existing binding.
@@ -5474,7 +5476,7 @@ pub fn decrypt_sqlcipher_bytes(bytes: &[u8], passphrase: &[u8]) -> Option<Vec<u8
             }
             out.extend_from_slice(b"SQLite format 3\x00");
             out.extend_from_slice(&dec_buf);
-            out.extend(std::iter::repeat(0u8).take(reserve));
+            out.extend(std::iter::repeat_n(0u8, reserve));
         } else {
             dec_buf = page[0..page_size - reserve].to_vec();
             let decryptor = Aes256CbcDec::new((&derived_key).into(), iv.into());
@@ -5485,7 +5487,7 @@ pub fn decrypt_sqlcipher_bytes(bytes: &[u8], passphrase: &[u8]) -> Option<Vec<u8
                 return None;
             }
             out.extend_from_slice(&dec_buf);
-            out.extend(std::iter::repeat(0u8).take(reserve));
+            out.extend(std::iter::repeat_n(0u8, reserve));
         }
     }
     Some(out)
@@ -5507,9 +5509,9 @@ fn pbkdf2_hmac_sha512(password: &[u8], salt: &[u8], iterations: u32, output: &mu
         o_pad[i] ^= k[i];
     }
     let mut base_inner = Sha512::new();
-    base_inner.update(&i_pad);
+    base_inner.update(i_pad);
     let mut base_outer = Sha512::new();
-    base_outer.update(&o_pad);
+    base_outer.update(o_pad);
 
     let hmac = |data: &[u8]| -> [u8; 64] {
         let mut inner = base_inner.clone();
@@ -5517,7 +5519,7 @@ fn pbkdf2_hmac_sha512(password: &[u8], salt: &[u8], iterations: u32, output: &mu
         let inner_hash = inner.finalize();
 
         let mut outer = base_outer.clone();
-        outer.update(&inner_hash);
+        outer.update(inner_hash);
         let mut res = [0u8; 64];
         res.copy_from_slice(&outer.finalize());
         res

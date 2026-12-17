@@ -1,0 +1,108 @@
+#[path = "../src/gui/mention_draft.rs"]
+mod mention_draft;
+use mention_draft::MentionDraft;
+
+#[test]
+fn confirmed_vietnamese_name_does_not_reopen_after_more_text() {
+    for name in ["Nguyễn Văn An", "All"] {
+        let mut draft = MentionDraft::default();
+        draft.sync("a", "g", "@Ng");
+        let text = format!("@{name} ");
+        let end = text.chars().count() - 1;
+        draft.confirm(&text, 0, end);
+        assert!(draft.is_confirmed(0, end + 1));
+        for tail in ["An", "câu trả lời dài hơn ba từ"] {
+            let next = format!("{text}{tail}");
+            draft.sync("a", "g", &next);
+            assert!(draft.is_confirmed(0, next.chars().count()));
+        }
+        assert!(!draft.is_confirmed(0, end - 1));
+    }
+}
+
+#[test]
+fn edits_shift_or_invalidate_mentions_and_new_at_is_independent() {
+    let mut draft = MentionDraft::default();
+    draft.sync("a", "g", "@A ");
+    draft.confirm("@All ", 0, 4);
+    draft.sync("a", "g", "@All @B");
+    assert!(!draft.is_confirmed(5, 7));
+    draft.confirm("@All @Bình ", 5, 10);
+    assert!(draft.is_confirmed(5, 11));
+    draft.sync("a", "g", "x @All @Bình ");
+    assert!(draft.is_confirmed(2, 7));
+    assert!(draft.is_confirmed(7, 13));
+    draft.sync("a", "g", "x @All @Bính ");
+    assert!(!draft.is_confirmed(7, 13));
+    assert!(draft.is_confirmed(2, 7));
+}
+
+#[test]
+fn clearing_sending_and_switching_owner_forget_confirmations() {
+    for (account, thread, next) in [("a", "g", ""), ("b", "g", "@All "), ("a", "h", "@All ")] {
+        let mut draft = MentionDraft::default();
+        draft.sync("a", "g", "@");
+        draft.confirm("@All ", 0, 4);
+        draft.sync(account, thread, next);
+        assert!(!draft.is_confirmed(0, 5));
+    }
+}
+
+#[test]
+fn legacy_query_reproduces_reopening_but_confirmed_range_suppresses_it() {
+    use mention_draft::{extract_active_mention_query, replace_active_mention_in_text};
+    for name in ["Nguyễn Văn An", "All", "Trần Thị Bình"] {
+        for method in ["mouse", "Tab", "Enter"] {
+            let mut draft = MentionDraft::default();
+            draft.sync("account", "group", "@N");
+            let (text, cursor) = replace_active_mention_in_text("@N", Some(2), name).expect(method);
+            let (start, _) = extract_active_mention_query(&text).expect("legacy query reopens");
+            draft.confirm(&text, start, 1 + name.chars().count());
+            assert!(draft.is_confirmed(start, cursor), "{method}: {name}");
+            assert_eq!(cursor, text.chars().count());
+        }
+    }
+}
+
+#[test]
+fn replacement_preserves_quote_body_suffix_and_places_cursor_after_space() {
+    use mention_draft::replace_active_mention_in_text;
+    let (text, cursor) =
+        replace_active_mention_in_text("Xin @An phần sau", Some(7), "Nguyễn Văn An")
+            .expect("replace");
+    assert_eq!(text, "Xin @Nguyễn Văn An phần sau");
+    assert_eq!(cursor, "Xin @Nguyễn Văn An ".chars().count());
+    assert_eq!(
+        replace_active_mention_in_text("không có thẻ", None, "All"),
+        None
+    );
+}
+
+#[test]
+fn both_notification_variants_are_created_without_activation() {
+    let source = include_str!("../src/gui/modals.rs");
+    let mut count = 0;
+    for builder in source
+        .split("let builder = egui::ViewportBuilder::default()")
+        .skip(1)
+    {
+        let builder = builder.split(".with_inner_size").next().expect("builder");
+        if builder.contains(".with_position(corner_pos)") {
+            assert!(builder.contains(".with_active(false)"));
+            count += 1;
+        }
+    }
+    assert_eq!(count, 2);
+}
+
+#[test]
+fn a_bare_at_sign_is_not_mistaken_for_a_dismissed_query() {
+    assert_eq!(
+        mention_draft::extract_active_mention_query("Chào @"),
+        Some(("Chào ".len(), ""))
+    );
+    // An empty string cannot mean "nothing dismissed": it is also the query right after `@`.
+    let gui = include_str!("../src/gui.rs");
+    assert!(gui.contains("dismissed_mention_suggest_for: Option<String>"));
+    assert!(gui.contains("dismissed_mention_suggest_for: None,"));
+}

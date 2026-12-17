@@ -166,7 +166,7 @@ async fn invalid_transfers_preserve_existing_destination_and_unrelated_file() {
 async fn streaming_limit_rejects_body_without_content_length() {
     let mut raw = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
     raw.extend_from_slice(&[b'x'; 65]);
-    let checksum = format!("{:x}", Sha256::digest(&[b'x'; 65]));
+    let checksum = format!("{:x}", Sha256::digest([b'x'; 65]));
     let url = serve(raw, Duration::ZERO);
     assert!(fetch(&url, Some(&checksum), None, limits()).await.is_err());
 }

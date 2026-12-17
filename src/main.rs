@@ -277,7 +277,7 @@ fn main() -> Result<()> {
     }
 
     let session_restored = if !force_logout {
-        if let Ok(_) = s.load_from_file("session.json") {
+        if s.load_from_file("session.json").is_ok() {
             if let Some(li) = &s.login {
                 let name = if li.display_name.is_empty() {
                     "Zalo User"
