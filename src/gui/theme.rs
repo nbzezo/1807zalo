@@ -1592,7 +1592,6 @@ pub(super) fn draw_icon_play(
     painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
 }
 
-
 /// Draw a crisp vector clock icon (avoids missing `🕒` glyph boxes).
 pub(super) fn draw_icon_clock(
     painter: &egui::Painter,

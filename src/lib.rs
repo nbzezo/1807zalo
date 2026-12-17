@@ -96,7 +96,7 @@ pub mod native_notifications;
 pub mod image_print;
 pub mod legacy_shortcuts;
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 mod clipboard_dib;
 
 pub mod clipboard_image_file;

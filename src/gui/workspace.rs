@@ -6755,7 +6755,7 @@ impl ZaloGuiApp {
                                         ui.painter().text(
                                             Pos2::new(vid_rect.left() + 31.0, vid_rect.center().y),
                                             egui::Align2::LEFT_CENTER,
-                                            "Họp Zavi",
+                                            "Video Call",
                                             role_font(TextRole::Label),
                                             pal.primary_hover,
                                         );
@@ -6791,7 +6791,7 @@ impl ZaloGuiApp {
                                     if vid_resp
                                         .on_hover_cursor(CursorIcon::PointingHand)
                                         .on_hover_text_named(if is_group {
-                                            "Họp nhóm Zavi (Video)"
+                                            "Video Call nhóm"
                                         } else {
                                             "Gọi Video"
                                         })
@@ -6803,7 +6803,7 @@ impl ZaloGuiApp {
                                             true,
                                             is_group,
                                             if is_group {
-                                                "Đang gọi nhóm Zavi…".into()
+                                                "Đang gọi nhóm…".into()
                                             } else {
                                                 "Đang kết nối cuộc gọi video…".into()
                                             },
@@ -6835,7 +6835,7 @@ impl ZaloGuiApp {
                                     if aud_resp
                                         .on_hover_cursor(CursorIcon::PointingHand)
                                         .on_hover_text_named(if is_group {
-                                            "Gọi thoại nhóm (Zavi)"
+                                            "Gọi thoại nhóm"
                                         } else {
                                             "Gọi thoại"
                                         })
@@ -6847,7 +6847,7 @@ impl ZaloGuiApp {
                                             false,
                                             is_group,
                                             if is_group {
-                                                "Đang gọi nhóm Zavi…".into()
+                                                "Đang gọi nhóm…".into()
                                             } else {
                                                 "Đang kết nối cuộc gọi thoại…".into()
                                             },
@@ -6985,7 +6985,7 @@ impl ZaloGuiApp {
                                                             }
                                                         }
                                                         super::responsive::HeaderAction::Video => {
-                                                            let lbl = if is_group { "Họp nhóm Zavi (Video)" } else { "Gọi video" };
+                                                            let lbl = if is_group { "Video Call nhóm" } else { "Gọi video" };
                                                             if ui.button(format!("{}  {lbl}", lucide::VIDEO)).clicked() {
                                                                 self.start_outgoing_call(
                                                                     thread_id.clone(),
@@ -6993,7 +6993,7 @@ impl ZaloGuiApp {
                                                                     true,
                                                                     is_group,
                                                                     if is_group {
-                                                                        "Đang gọi nhóm Zavi…".into()
+                                                                        "Đang gọi nhóm…".into()
                                                                     } else {
                                                                         "Đang kết nối cuộc gọi video…".into()
                                                                     },

@@ -92,7 +92,7 @@ fn merge_sent_message(thread: &mut Thread, message: ChatMessage) {
     crate::chat::merge_sent_message(thread, message);
 }
 
-#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct WinRect {
@@ -103,12 +103,12 @@ struct WinRect {
 }
 
 impl WinRect {
-    #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     fn width(self) -> i32 {
         self.right.saturating_sub(self.left)
     }
 
-    #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     fn height(self) -> i32 {
         self.bottom.saturating_sub(self.top)
     }
@@ -126,7 +126,7 @@ struct WinResizeDrag {
 
 /// Computes the target Win32 window rectangle during an 8-direction border drag,
 /// clamping width and height to `(min_w, min_h)` without flipping opposite edges.
-#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn compute_resized_rect(
     start: WinRect,
     dir: egui::ResizeDirection,
@@ -3854,7 +3854,6 @@ pub(crate) fn handle_sticker_fetch_failure_ex(
     record_sticker_fetch_failure(failures, key, now);
     false
 }
-
 
 /// Releases cooled non-call failed keys from `loading` when retries remain, leaving exhausted keys blocked.
 pub(crate) fn release_cooled_failed_stickers_with_elapsed<F>(
@@ -11513,13 +11512,13 @@ fn tray_unread_message(message: &ChatMessage, seen: &str) -> bool {
 }
 
 /// Message alerts already requested during the current stay in the tray.
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 #[derive(Default)]
 struct TrayMessageAlerts {
     delivered: HashSet<(String, String, String)>,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 impl TrayMessageAlerts {
     fn record(
         &mut self,
@@ -11571,7 +11570,7 @@ fn unread_counts_from_read_points(threads: &[Thread]) -> HashMap<String, usize> 
 }
 
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 pub fn tray_notification_body(mask_notifications: bool, body: &str) -> &str {
     if mask_notifications {
         "Bạn có thông báo mới"
@@ -11781,7 +11780,7 @@ impl ZaloGuiApp {
 }
 
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum WindowsCloseAction {
     Quit,
@@ -11789,7 +11788,7 @@ pub enum WindowsCloseAction {
     Park,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 pub fn windows_close_action(quit: bool, close_to_tray: bool, active_call: bool) -> WindowsCloseAction {
     if quit || !close_to_tray {
         WindowsCloseAction::Quit

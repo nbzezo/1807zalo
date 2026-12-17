@@ -114,6 +114,7 @@ fn is_usable_ffmpeg_file(path: &std::path::Path) -> bool {
     meta.is_file()
 }
 
+#[cfg(target_os = "windows")]
 fn scan_winget_gyan_ffmpeg(local_app_data: &std::path::Path) -> Option<std::path::PathBuf> {
     let pkgs = local_app_data.join("Microsoft").join("WinGet").join("Packages");
     let entries = std::fs::read_dir(&pkgs).ok()?;
@@ -277,15 +278,17 @@ pub fn resolve_ffmpeg_exe() -> Option<std::path::PathBuf> {
 
 /// Build a `Command` targeting the resolved `ffmpeg` binary (suppressing console flash on Windows).
 pub fn ffmpeg_command() -> std::process::Command {
-    let mut cmd = match resolve_ffmpeg_exe() {
+    let cmd = match resolve_ffmpeg_exe() {
         Some(path) => std::process::Command::new(path),
         None => std::process::Command::new("ffmpeg"),
     };
     #[cfg(target_os = "windows")]
-    {
+    let cmd = {
         use std::os::windows::process::CommandExt;
+        let mut cmd = cmd;
         cmd.creation_flags(0x0800_0000);
-    }
+        cmd
+    };
     cmd
 }
 

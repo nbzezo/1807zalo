@@ -1,7 +1,7 @@
 use image::{ImageEncoder, Rgba, RgbaImage};
 use zalo_rust::image_print::{
     apply_image_transforms, apply_preview_rgba_transforms, compute_page_tiles,
-    compute_print_layout, decode_printable_image, effective_print_dpi, list_printers, page_size_mm,
+    compute_print_layout, decode_printable_image, effective_print_dpi, page_size_mm,
     parse_lpstat_output, render_page_png_bytes, rgba_to_bottom_up_bgra_on_white,
     transformed_dimensions, PaperSize, PrintAlignment, PrintColorMode, PrintFitMode,
     PrintGridLayout, PrintMarginPreset, PrintOptions, PrintOrientation, PrintQuality, PrinterInfo,
@@ -532,7 +532,7 @@ fn legacy_print_options_json_deserializes_with_safe_defaults() {
 #[cfg(target_os = "windows")]
 #[test]
 fn windows_list_printers_returns_unique_valid_entries() {
-    let printers = list_printers();
+    let printers = zalo_rust::image_print::list_printers();
     let mut seen = std::collections::HashSet::new();
     let mut default_count = 0usize;
     for p in &printers {
