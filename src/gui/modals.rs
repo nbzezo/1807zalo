@@ -8613,7 +8613,7 @@ impl ZaloGuiApp {
             520.0
         };
         let win_title = if call.is_group {
-            format!("Họp nhóm Zavi — {}", call.partner_name)
+            format!("Video Call nhóm — {}", call.partner_name)
         } else if call.is_video {
             format!("Zalo Video Call — {}", call.partner_name)
         } else {
@@ -9683,7 +9683,7 @@ impl ZaloGuiApp {
                                     .interact(hit_r, Id::new("call_act_members"), Sense::click())
                                     .on_hover_cursor(CursorIcon::PointingHand)
                                     .on_hover_text_named(format!(
-                                        "Thành viên cuộc gọi Zavi ({}) & Mời thêm",
+                                        "Thành viên cuộc gọi ({}) & Mời thêm",
                                         group_remotes.len()
                                     ));
                                 ui.painter().circle_filled(
