@@ -1950,7 +1950,6 @@ pub(crate) fn format_simple_tray_notification(unread_total: usize) -> String {
 pub(crate) struct AppSettings {
     show_all_contacts: bool,
     language: String,
-    autostart_on_boot: bool,
     close_to_tray: bool,
     remember_login: bool,
     download_dir: String,
@@ -2085,7 +2084,6 @@ impl Default for AppSettings {
         Self {
             show_all_contacts: false,
             language: "Tiếng Việt".into(),
-            autostart_on_boot: true,
             close_to_tray: true,
             remember_login: true,
             download_dir: default_dl,
@@ -3019,6 +3017,9 @@ pub struct ZaloGuiApp {
     windows_quit_deadline_secs: Option<f64>,
     #[cfg(windows)]
     windows_quit_ready: bool,
+    /// Sign-in entry as Windows reports it, read once each time the settings dialog opens.
+    #[cfg(windows)]
+    autostart_enabled: Option<bool>,
     settings_modal_open: bool,
     backup_file: Option<std::path::PathBuf>,
     backup_key: zeroize::Zeroizing<String>,
@@ -3532,6 +3533,8 @@ impl ZaloGuiApp {
             windows_quit_deadline_secs: None,
             #[cfg(windows)]
             windows_quit_ready: false,
+            #[cfg(windows)]
+            autostart_enabled: None,
             settings_modal_open: false,
             backup_file: None,
             backup_key: zeroize::Zeroizing::new(String::new()),

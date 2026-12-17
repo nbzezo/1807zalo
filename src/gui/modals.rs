@@ -2849,8 +2849,48 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Switch backed by the real Windows sign-in entry of this executable and data folder.
+    #[cfg(windows)]
+    fn autostart_row(&mut self, ui: &mut egui::Ui, card_w: f32, pal: &ThemePalette) {
+        use crate::autostart::{is_enabled, launch_command, set_enabled, SYSTEM_KEYS};
+        let command = || launch_command(&std::env::current_exe()?, &std::env::current_dir()?);
+        let current = *self.autostart_enabled.get_or_insert_with(|| {
+            command().and_then(|c| is_enabled(SYSTEM_KEYS, &c)).unwrap_or_else(|err| {
+                crate::logger::log_error("settings::autostart_read", &err.to_string());
+                false
+            })
+        });
+        let mut wanted = current;
+        settings_toggle_row(
+            ui,
+            card_w,
+            "Khởi động cùng Windows",
+            Some("Tự mở 1807zalo sau khi bạn đăng nhập vào máy"),
+            &mut wanted,
+            pal,
+        );
+        settings_row_divider(ui, card_w, pal);
+        if wanted == current {
+            return;
+        }
+        match command().and_then(|c| set_enabled(SYSTEM_KEYS, &c, wanted)) {
+            Ok(()) => self.autostart_enabled = Some(wanted),
+            Err(err) => {
+                crate::logger::log_error("settings::autostart_write", &err.to_string());
+                self.show_error_toast(
+                    format!("Không đổi được cài đặt khởi động cùng Windows: {err}"),
+                    None,
+                );
+            }
+        }
+    }
+
     pub(super) fn render_settings_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         if !self.settings_modal_open {
+            #[cfg(windows)]
+            {
+                self.autostart_enabled = None;
+            }
             self.app_lock_ui.reset_settings_drafts();
             return;
         }
@@ -3381,15 +3421,8 @@ impl ZaloGuiApp {
                                                             settings_card_frame(pal).show(ui, |ui| {
                                                                 ui.set_min_width(card_w);
                                                                 ui.set_max_width(card_w);
-                                                                settings_toggle_row(
-                                                                    ui,
-                                                                    card_w,
-                                                                    "Khởi động Zalo khi mở máy",
-                                                                    None,
-                                                                    &mut self.settings.autostart_on_boot,
-                                                                    pal,
-                                                                );
-                                                                settings_row_divider(ui, card_w, pal);
+                                                                #[cfg(windows)]
+                                                                self.autostart_row(ui, card_w, pal);
                                                                 let previous_close_to_tray = self.settings.close_to_tray;
                                                                 let close_to_tray_desc = if cfg!(target_os = "macos") {
                                                                     "Nhấn nút đóng (X) sẽ thu nhỏ ứng dụng xuống Dock thay vì thoát hoàn toàn (Ctrl+Q để thoát hẳn)"
