@@ -1,0 +1,535 @@
+//! Headless egui tests of the culled chat list (wave 4b): `gui::chat_culling` driving a real
+//! `ScrollArea::show_viewport` with multipass, 300 rows of 20–400 pt whose estimates are
+//! deliberately wrong. Every assertion reads the rects of the final (displayed) pass.
+
+use std::collections::HashMap;
+
+use eframe::egui::{self, Context, Event, Id, Pos2, RawInput, Rect, Sense, Vec2};
+use zalo_rust::gui::chat_culling::{
+    bottom_resync, context_menu_message, draw_rows, should_cull, snap_to_bottom, ChatScroll,
+    DrawRows, JumpRequest, ShownArea, CONTEXT_MENU_KEY,
+};
+use zalo_rust::row_layout::{LayoutEpoch, RowLayout, RowShape, RowSpec, OVERSCAN_PT};
+
+const VIEW_W: f32 = 480.0;
+const VIEW_H: f32 = 600.0;
+const HEADER: f32 = 30.0;
+
+#[derive(Clone)]
+struct TestRow {
+    key: String,
+    height: f32,
+    sig: u64,
+}
+
+struct Harness {
+    ctx: Context,
+    rows: Vec<TestRow>,
+    layout: RowLayout,
+    scroll: ChatScroll,
+    cull_setting: bool,
+    labels: bool,
+    dirty: bool,
+    jump: Option<usize>,
+    jump_fresh: bool,
+    time: f64,
+    scroll_id: Option<Id>,
+    drawn: Vec<String>,
+    rects: HashMap<String, Rect>,
+    viewport: Rect,
+    offset: f32,
+    content_h: f32,
+    passes: usize,
+    jump_flag_consumed: usize,
+}
+
+fn heights(n: usize, seed: u64) -> Vec<f32> {
+    let mut x = seed;
+    (0..n)
+        .map(|_| {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            20.0 + ((x >> 33) % 381) as f32
+        })
+        .collect()
+}
+
+impl Harness {
+    fn new(n: usize, cull_setting: bool) -> Self {
+        let rows = heights(n, 7)
+            .into_iter()
+            .enumerate()
+            .map(|(i, height)| TestRow {
+                key: format!("m{i}"),
+                height,
+                sig: 1,
+            })
+            .collect();
+        let mut layout = RowLayout::default();
+        layout.set_epoch(LayoutEpoch {
+            width: VIEW_W as i32,
+            pixels_per_point: 1.0,
+            font_size: 14.0,
+            display: 0,
+        });
+        let mut h = Self {
+            ctx: Context::default(),
+            rows,
+            layout,
+            scroll: ChatScroll::default(),
+            cull_setting,
+            labels: false,
+            dirty: true,
+            jump: None,
+            jump_fresh: false,
+            time: 0.0,
+            scroll_id: None,
+            drawn: Vec::new(),
+            rects: HashMap::new(),
+            viewport: Rect::NOTHING,
+            offset: 0.0,
+            content_h: 0.0,
+            passes: 0,
+            jump_flag_consumed: 0,
+        };
+        h.frames(3);
+        h
+    }
+
+    fn specs(&self) -> Vec<RowSpec> {
+        self.rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| RowSpec {
+                key: r.key.clone(),
+                pos: i,
+                messages: vec![i],
+                shape: RowShape::Text { chars: 30, lines: 1 },
+                divider: false,
+                extra_lines: 0,
+                signature: r.sig,
+            })
+            .collect()
+    }
+
+    fn frame_with(&mut self, events: Vec<Event>) {
+        if self.dirty {
+            self.layout.rebuild(self.specs());
+            self.dirty = false;
+        }
+        self.time += 1.0 / 60.0;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(VIEW_W, VIEW_H))),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let ctx = self.ctx.clone();
+        self.passes = 0;
+        let _ = ctx.run(input, |ctx| self.pass(ctx));
+    }
+
+    fn pass(&mut self, ctx: &Context) {
+        self.passes += 1;
+        self.drawn.clear();
+        self.rects.clear();
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none())
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                let scroll_id = ui.make_persistent_id(Id::new("list"));
+                self.scroll_id = Some(scroll_id);
+                let jump = self
+                    .jump
+                    .and_then(|m| self.layout.row_of_message(m))
+                    .map(|row| JumpRequest {
+                        row,
+                        fresh: self.jump_fresh,
+                    });
+                let mut pinned: Vec<usize> = Vec::new();
+                if let Some(j) = jump {
+                    pinned.push(j.row);
+                }
+                if let Some(row) = context_menu_message(ctx).and_then(|m| self.layout.row_of_message(m)) {
+                    pinned.push(row);
+                }
+                let cull = should_cull(ctx, self.cull_setting, self.scroll.tripped());
+                if self.cull_setting {
+                    self.scroll
+                        .before_show(ctx, scroll_id, &mut self.layout, VIEW_H, jump);
+                }
+                let rendered = egui::scroll_area::State::load(ctx, scroll_id).map_or(0.0, |s| s.offset.y);
+                let rows = &self.rows;
+                let labels = self.labels;
+                let layout = &mut self.layout;
+                let drawn = &mut self.drawn;
+                let rects = &mut self.rects;
+                let out = egui::ScrollArea::vertical()
+                    .id_salt("list")
+                    .auto_shrink([false, false])
+                    .animated(false)
+                    .stick_to_bottom(jump.is_none())
+                    .show_viewport(ui, |ui, viewport| {
+                        ui.spacing_mut().item_spacing = Vec2::ZERO;
+                        let content_top = ui.max_rect().top();
+                        ui.add_space(HEADER);
+                        draw_rows(
+                            ui,
+                            layout,
+                            &DrawRows {
+                                content_top,
+                                viewport,
+                                cull,
+                                overscan: OVERSCAN_PT,
+                                pinned: &pinned,
+                            },
+                            |ui, _row, pos| {
+                                let r = &rows[pos];
+                                let top = ui.cursor().top();
+                                if labels {
+                                    ui.label(format!("dòng {pos}"));
+                                }
+                                let used = ui.cursor().top() - top;
+                                let (rect, _) = ui.allocate_exact_size(
+                                    Vec2::new(200.0, (r.height - used).max(0.0)),
+                                    Sense::hover(),
+                                );
+                                let rect = Rect::from_min_max(Pos2::new(rect.left(), top), rect.max);
+                                drawn.push(r.key.clone());
+                                rects.insert(r.key.clone(), rect);
+                            },
+                        )
+                    });
+                if self.jump_fresh {
+                    self.jump_fresh = false;
+                    self.jump_flag_consumed += 1;
+                }
+                let resync = bottom_resync(
+                    false,
+                    jump.is_some(),
+                    rendered,
+                    out.state.offset.y,
+                    out.content_size.y,
+                    out.inner_rect.height(),
+                );
+                if let Some(y) = resync {
+                    snap_to_bottom(ctx, out.id, y);
+                }
+                let mut offset = resync.unwrap_or(out.state.offset.y);
+                if self.cull_setting {
+                    let after = self.scroll.after_show(
+                        ctx,
+                        &mut self.layout,
+                        ShownArea {
+                            id: out.id,
+                            offset_y: out.state.offset.y,
+                            content_h: out.content_size.y,
+                            inner_h: out.inner_rect.height(),
+                        },
+                        &out.inner,
+                        resync,
+                    );
+                    offset = after.offset_y;
+                }
+                self.viewport = out.inner_rect;
+                self.offset = offset;
+                self.content_h = out.content_size.y;
+            });
+    }
+
+    fn frames(&mut self, n: usize) {
+        for _ in 0..n {
+            self.frame_with(Vec::new());
+        }
+    }
+
+    /// Moves the view like a scrollbar drag: a small wheel step first, since a user scroll
+    /// is what makes egui leave stick-to-bottom, then the offset itself.
+    fn set_offset(&mut self, y: f32) {
+        self.frame_with(wheel(2.0));
+        self.frames(2);
+        let id = self.scroll_id.expect("ran a frame");
+        let mut st = egui::scroll_area::State::load(&self.ctx, id).unwrap_or_default();
+        st.offset.y = y;
+        st.store(&self.ctx, id);
+    }
+
+    /// Final-pass top visible row and its screen y.
+    fn top_visible(&self) -> (String, f32) {
+        let top = self.viewport.top();
+        let key = self
+            .drawn
+            .iter()
+            .filter(|k| self.rects[*k].bottom() > top)
+            .min_by(|a, b| self.rects[*a].top().total_cmp(&self.rects[*b].top()))
+            .expect("a visible row")
+            .clone();
+        let y = self.rects[&key].top();
+        (key, y)
+    }
+
+    fn real_total(&self) -> f32 {
+        HEADER + self.rows.iter().map(|r| r.height).sum::<f32>()
+    }
+
+    /// Real content y of the viewport top: rows above the top visible row at real height.
+    fn real_view_top(&self) -> f32 {
+        let (key, y) = self.top_visible();
+        let idx = self.rows.iter().position(|r| r.key == key).expect("row");
+        let above: f32 = HEADER + self.rows[..idx].iter().map(|r| r.height).sum::<f32>();
+        above + (self.viewport.top() - y)
+    }
+
+    fn index_of(&self, key: &str) -> usize {
+        self.rows.iter().position(|r| r.key == key).expect("row")
+    }
+
+    fn settle_in_middle(&mut self) {
+        self.set_offset(self.content_h / 2.0);
+        self.frames(6);
+        assert!(!self.scroll.at_bottom());
+    }
+}
+
+fn wheel(dy: f32) -> Vec<Event> {
+    vec![
+        Event::PointerMoved(Pos2::new(VIEW_W / 2.0, VIEW_H / 2.0)),
+        Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: Vec2::new(0.0, dy),
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]
+}
+
+#[test]
+fn case1_total_height_matches_full_drawing_once_measured() {
+    let mut full = Harness::new(300, false);
+    full.frames(2);
+    let mut culled = Harness::new(300, true);
+    let mut y = 0.0;
+    while y < culled.real_total() {
+        culled.set_offset(y);
+        culled.frames(2);
+        y += 300.0;
+    }
+    culled.frames(2);
+    assert!(
+        (full.content_h - culled.content_h).abs() <= 0.5,
+        "full {} vs culled {}",
+        full.content_h,
+        culled.content_h
+    );
+    assert_eq!(full.drawn.len(), 300);
+}
+
+#[test]
+fn case2_draws_about_the_viewport_plus_overscan() {
+    let mut h = Harness::new(300, true);
+    h.settle_in_middle();
+    let band = h.viewport.expand2(Vec2::new(0.0, OVERSCAN_PT));
+    let expected = h
+        .rows
+        .iter()
+        .filter(|r| h.rects.get(&r.key).is_some_and(|rect| rect.intersects(band)))
+        .count();
+    let visible = h
+        .drawn
+        .iter()
+        .filter(|k| h.rects[*k].intersects(h.viewport))
+        .count();
+    assert!(visible >= 1);
+    assert!(h.drawn.len() >= visible);
+    assert!(h.drawn.len() <= expected + 2, "drawn {} expected {}", h.drawn.len(), expected);
+    assert!(h.drawn.len() < 60, "drawn {}", h.drawn.len());
+}
+
+#[test]
+fn case3_insert_rows_at_top_keeps_the_anchor() {
+    let mut h = Harness::new(300, true);
+    h.settle_in_middle();
+    let (key, y) = h.top_visible();
+    let extra: Vec<TestRow> = heights(50, 99)
+        .into_iter()
+        .enumerate()
+        .map(|(i, height)| TestRow {
+            key: format!("old{i}"),
+            height,
+            sig: 1,
+        })
+        .collect();
+    h.rows.splice(0..0, extra);
+    h.dirty = true;
+    h.frames(1);
+    let after = h.rects.get(&key).expect("anchor drawn").top();
+    assert!((after - y).abs() <= 1.0, "anchor moved {}", after - y);
+}
+
+#[test]
+fn case4_row_above_grows_and_the_anchor_stays() {
+    let mut h = Harness::new(300, true);
+    h.settle_in_middle();
+    let (key, y) = h.top_visible();
+    let above = h.index_of(&key) - 1;
+    h.rows[above].height += 200.0;
+    h.frames(1);
+    let after = h.rects[&key].top();
+    assert!((after - y).abs() <= 1.0, "anchor moved {}", after - y);
+    assert!(h.passes <= 2);
+
+    // Same with new data (signature change), as a translation arriving would do.
+    let (key, y) = h.top_visible();
+    let above = h.index_of(&key) - 1;
+    h.rows[above].height += 200.0;
+    h.rows[above].sig = 2;
+    h.dirty = true;
+    h.frames(1);
+    let after = h.rects[&key].top();
+    assert!((after - y).abs() <= 1.0, "anchor moved {}", after - y);
+}
+
+#[test]
+fn case5_new_message_at_bottom_stays_at_bottom() {
+    let mut h = Harness::new(300, true);
+    h.frames(3);
+    assert!(h.scroll.at_bottom());
+    h.rows.push(TestRow {
+        key: "new".into(),
+        height: 180.0,
+        sig: 1,
+    });
+    h.dirty = true;
+    h.frames(1);
+    let max = h.content_h - h.viewport.height();
+    assert!((h.offset - max).abs() <= 1.0, "offset {} max {}", h.offset, max);
+    let rect = h.rects["new"];
+    assert!(rect.bottom() <= h.viewport.bottom() + 1.0 && rect.top() >= h.viewport.top());
+}
+
+#[test]
+fn case6_history_image_and_new_message_in_one_frame_keep_the_anchor() {
+    let mut h = Harness::new(300, true);
+    h.settle_in_middle();
+    let (key, y) = h.top_visible();
+    let anchor_idx = h.index_of(&key);
+    h.rows[anchor_idx - 1].height += 150.0;
+    h.rows[anchor_idx - 1].sig = 3;
+    let history: Vec<TestRow> = heights(30, 5)
+        .into_iter()
+        .enumerate()
+        .map(|(i, height)| TestRow {
+            key: format!("hist{i}"),
+            height,
+            sig: 1,
+        })
+        .collect();
+    h.rows.splice(0..0, history);
+    h.rows.push(TestRow {
+        key: "incoming".into(),
+        height: 90.0,
+        sig: 1,
+    });
+    h.dirty = true;
+    h.frames(1);
+    let after = h.rects[&key].top();
+    assert!((after - y).abs() <= 1.0, "anchor moved {}", after - y);
+}
+
+#[test]
+fn case7_jump_to_far_unmeasured_row_lands_within_three_frames() {
+    let mut h = Harness::new(300, true);
+    assert!(h.scroll.at_bottom());
+    let target = 20;
+    assert!(!h.layout.is_measured(target));
+    h.jump = Some(target);
+    h.jump_fresh = true;
+    let key = h.rows[target].key.clone();
+    let mut landed_at = None;
+    for frame in 1..=3 {
+        h.frames(1);
+        if h.rects.get(&key).is_some_and(|r| h.viewport.contains_rect(*r)) {
+            landed_at = Some(frame);
+            break;
+        }
+    }
+    assert!(landed_at.is_some(), "target not in viewport after 3 frames");
+    assert_eq!(h.jump_flag_consumed, 1, "jump flag consumed once");
+    h.frames(4);
+    let rect = h.rects[&key];
+    assert!(h.viewport.contains_rect(rect), "target drifted out while settling");
+}
+
+#[test]
+fn case8_held_button_or_selection_draws_every_row() {
+    let mut h = Harness::new(300, true);
+    h.labels = true;
+    h.settle_in_middle();
+    assert!(h.drawn.len() < 300);
+    let (key, _) = h.top_visible();
+    let start = h.rects[&key].left_top() + Vec2::new(4.0, 6.0);
+    h.frame_with(vec![
+        Event::PointerMoved(start),
+        Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.frame_with(vec![Event::PointerMoved(start + Vec2::new(30.0, 120.0))]);
+    h.frames(1);
+    assert_eq!(h.drawn.len(), h.rows.len(), "held button: no row skipped");
+    let end = start + Vec2::new(30.0, 120.0);
+    h.frame_with(vec![Event::PointerButton {
+        pos: end,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    h.frames(1);
+    let selecting = egui::text_selection::LabelSelectionState::load(&h.ctx).has_selection();
+    if selecting {
+        assert_eq!(h.drawn.len(), h.rows.len(), "selection: no row skipped");
+    }
+}
+
+#[test]
+fn case9_row_with_open_menu_is_drawn_when_scrolled_out() {
+    let mut h = Harness::new(300, true);
+    h.settle_in_middle();
+    let (key, _) = h.top_visible();
+    let idx = h.index_of(&key);
+    h.ctx.data_mut(|d| {
+        d.insert_temp(Id::new(CONTEXT_MENU_KEY), (format!("{key}_0"), Pos2::ZERO, idx));
+    });
+    h.set_offset(0.0);
+    h.frames(3);
+    assert!(h.drawn.contains(&key), "menu row dropped");
+    assert!(!h.rects[&key].intersects(h.viewport));
+    assert!(h.drawn.len() < 80);
+}
+
+#[test]
+fn wheel_input_is_not_undone_while_rows_get_measured() {
+    let mut h = Harness::new(300, true);
+    h.settle_in_middle();
+    let before = h.real_view_top();
+    for _ in 0..30 {
+        h.frame_with(wheel(40.0));
+    }
+    h.frames(30);
+    let moved = before - h.real_view_top();
+    assert!((moved - 1200.0).abs() <= 2.0, "scrolled {moved} for 1200 of wheel");
+}
+
+#[test]
+fn single_pass_budget_still_converges() {
+    let mut h = Harness::new(300, true);
+    h.ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::MIN);
+    h.settle_in_middle();
+    let (key, y) = h.top_visible();
+    let above = h.index_of(&key) - 1;
+    h.rows[above].height += 200.0;
+    h.frames(2);
+    let after = h.rects[&key].top();
+    assert!((after - y).abs() <= 1.0, "anchor moved {}", after - y);
+}

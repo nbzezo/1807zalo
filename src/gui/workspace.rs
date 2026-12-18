@@ -81,46 +81,7 @@ pub(crate) fn resolve_group_manage_click(is_group: bool, currently_open: bool) -
     }
 }
 
-/// Returns `Some(target_bottom_y)` when `chat_scroll` rendered at a stale offset while forced
-/// or stuck to bottom, so the frame discards and re-renders aligned to the bottom.
-pub(crate) fn compute_chat_scroll_resync(
-    force_bottom: bool,
-    jump_active: bool,
-    rendered_offset_y: f32,
-    post_offset_y: f32,
-    content_h: f32,
-    inner_h: f32,
-) -> Option<f32> {
-    if jump_active || !content_h.is_finite() || !inner_h.is_finite() {
-        return None;
-    }
-    let max_offset = (content_h - inner_h).max(0.0);
-    let rendered_stale = (rendered_offset_y - max_offset).abs() > 1.0;
-    let stuck_at_bottom = (post_offset_y - max_offset).abs() <= 1.0;
-    if (force_bottom && (rendered_stale || !stuck_at_bottom))
-        || (stuck_at_bottom && rendered_stale)
-    {
-        Some(max_offset)
-    } else {
-        None
-    }
-}
-
-/// Persists snapped bottom offset and requests an immediate multipass discard (or repaint fallback).
-fn sync_chat_scroll_bottom_pass(
-    ctx: &egui::Context,
-    scroll_id: Id,
-    target_y: f32,
-    offset_x: f32,
-) {
-    let mut state = egui::scroll_area::State::default();
-    state.offset = Vec2::new(offset_x, target_y);
-    state.store(ctx, scroll_id);
-    ctx.request_discard("chat_scroll_bottom_sync");
-    if !ctx.will_discard() {
-        ctx.request_repaint();
-    }
-}
+use super::chat_culling::bottom_resync as compute_chat_scroll_resync;
 
 /// Computes the overlay/panel width for the conversation Info Drawer at a given viewport width.
 pub(crate) fn compute_compact_drawer_width(screen_w: f32) -> f32 {
@@ -7831,7 +7792,6 @@ impl ZaloGuiApp {
                             .ensure(&self.user_uin, &thread_id, &self.threads, members);
                     }
                     self.debug_check_in_chat_filter(&thread_id, data_version);
-                    let member_lookup = &self.member_lookup;
                     let composer_lines = composer_text_lines(
                         ui,
                         &self.input_message,
@@ -7861,6 +7821,26 @@ impl ZaloGuiApp {
                     );
                     chat_host_ui.set_clip_rect(chat_host_rect.intersect(central_rect));
                     let scroll_id = chat_host_ui.make_persistent_id(Id::new(("chat_scroll", &thread_id)));
+                    let cull_setting = self.settings.cull_chat_rows;
+                    self.chat_cull.open(&self.user_uin, &thread_id);
+                    self.refresh_chat_rows(ctx, &thread_id, data_version, render_limit, is_group, chat_host_w);
+                    let jump_request = jump_index
+                        .and_then(|i| self.chat_cull.layout.row_of_message(i))
+                        .map(|row| super::chat_culling::JumpRequest { row, fresh: jump_scroll_pending });
+                    let pinned_rows = self.pinned_chat_rows(ctx, &thread_id, jump_request);
+                    let cull_rows =
+                        super::chat_culling::should_cull(ctx, cull_setting, self.chat_cull.disabled());
+                    if cull_setting {
+                        self.chat_cull.scroll.before_show(
+                            ctx,
+                            scroll_id,
+                            &mut self.chat_cull.layout,
+                            msg_area_height,
+                            jump_request,
+                        );
+                    }
+                    let mut chat_report: Option<super::chat_culling::DrawReport> = None;
+                    let member_lookup = &self.member_lookup;
                     let rendered_offset_y = egui::scroll_area::State::load(ctx, scroll_id)
                         .map_or(0.0, |s| s.offset.y);
                     if jump_index.is_some() {
@@ -7878,7 +7858,8 @@ impl ZaloGuiApp {
                         )
                         .animated(!force_snap)
                         .stick_to_bottom(jump_index.is_none())
-                        .show(&mut chat_host_ui, |ui| {
+                        .show_viewport(&mut chat_host_ui, |ui, viewport| {
+                            let content_top = ui.max_rect().top();
                             let stream_inner_w = ui.available_width();
                             egui::Frame::none()
                                 .inner_margin(Margin::symmetric(18.0, 12.0))
@@ -8084,12 +8065,18 @@ impl ZaloGuiApp {
                                                 );
                                             });
                                             let list_started = crate::ui_perf::start();
-                                            for (pos, idx) in visible_indices.iter().enumerate() {
-                                                // Later photos of an album are drawn inside the first one's grid.
-                                                let run_len = album_runs[pos];
-                                                if run_len == 0 {
-                                                    continue;
-                                                }
+                                            let draw = super::chat_culling::DrawRows {
+                                                content_top,
+                                                viewport,
+                                                cull: cull_rows,
+                                                overscan: crate::row_layout::OVERSCAN_PT,
+                                                pinned: &pinned_rows,
+                                            };
+                                            let report = super::chat_culling::draw_rows(ui, &mut self.chat_cull.layout, &draw, |ui, _row, pos| {
+                                                let Some(idx) = visible_indices.get(pos) else {
+                                                    return;
+                                                };
+                                                let run_len = album_runs.get(pos).copied().unwrap_or(1).max(1);
                                                 list_perf.rows_drawn += 1;
                                                 let album: Vec<(usize, &crate::chat::ChatMessage)> = if run_len >= 2 {
                                                     visible_indices
@@ -8243,12 +8230,13 @@ impl ZaloGuiApp {
                                                     render_quote_target(
                                                         ui,
                                                         row.response.rect,
-                                                        jump_scroll_pending,
+                                                        jump_scroll_pending && (!cull_setting || jump_request.is_none()),
                                                         pal.primary,
                                                     );
                                                     jump_scrolled |= jump_scroll_pending;
                                                 }
-                                            }
+                                            });
+                                            chat_report = Some(report);
                                             list_perf.chat_list = Some(list_started.elapsed());
                                             let _ = ui.allocate_exact_size(Vec2::new(1.0, 1.0), Sense::hover());
                                         }
@@ -8272,17 +8260,34 @@ impl ZaloGuiApp {
                         self.force_scroll_to_bottom = false;
                     }
                     if let Some(target_y) = resync_y {
-                        sync_chat_scroll_bottom_pass(
-                            ctx,
-                            chat_scroll_out.id,
-                            target_y,
-                            chat_scroll_out.state.offset.x,
-                        );
+                        super::chat_culling::snap_to_bottom(ctx, chat_scroll_out.id, target_y);
                     }
-                    let effective_offset_y = resync_y.unwrap_or(chat_scroll_out.state.offset.y);
+                    let mut effective_offset_y = resync_y.unwrap_or(chat_scroll_out.state.offset.y);
+                    if let (true, Some(report)) = (cull_setting, chat_report.as_ref()) {
+                        let after = self.chat_cull.scroll.after_show(
+                            ctx,
+                            &mut self.chat_cull.layout,
+                            super::chat_culling::ShownArea {
+                                id: chat_scroll_out.id,
+                                offset_y: chat_scroll_out.state.offset.y,
+                                content_h: chat_scroll_out.content_size.y,
+                                inner_h: chat_scroll_out.inner_rect.height(),
+                            },
+                            report,
+                            resync_y,
+                        );
+                        effective_offset_y = after.offset_y;
+                        if after.tripped && self.chat_cull.disable() {
+                            crate::logger::log_error(
+                                "gui::chat_culling",
+                                "anchor oscillated; drawing every row of this conversation for the session",
+                            );
+                        }
+                    }
                     let dist_from_bottom = (chat_scroll_out.content_size.y
                         - (effective_offset_y + chat_scroll_out.inner_rect.height()))
                         .max(0.0);
+                    let new_below = self.count_new_below(dist_from_bottom <= 1.0);
                     if dist_from_bottom > 180.0 {
                         let btn_size = 36.0;
                         let btn_pos = Pos2::new(
@@ -8315,9 +8320,33 @@ impl ZaloGuiApp {
                                             16.0,
                                             if resp.hovered() { pal.primary_hover } else { pal.text_primary },
                                         );
+                                        if new_below > 0 {
+                                            let badge = if new_below >= NEW_BELOW_CAP {
+                                                format!("{NEW_BELOW_CAP}+")
+                                            } else {
+                                                new_below.to_string()
+                                            };
+                                            let bw = 9.0 + 6.0 * badge.len() as f32;
+                                            let badge_rect = Rect::from_center_size(
+                                                Pos2::new(rect.right() - 4.0, rect.top() + 4.0),
+                                                Vec2::new(bw, 16.0),
+                                            );
+                                            ui.painter().rect_filled(badge_rect, Rounding::same(8.0), pal.danger);
+                                            ui.painter().text(
+                                                badge_rect.center(),
+                                                egui::Align2::CENTER_CENTER,
+                                                badge,
+                                                role_font(TextRole::Caption),
+                                                Color32::WHITE,
+                                            );
+                                        }
                                         if resp
                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text_named("Cuộn xuống tin nhắn mới nhất")
+                                            .on_hover_text_named(if new_below > 0 {
+                                                "Có tin nhắn mới — cuộn xuống tin nhắn mới nhất"
+                                            } else {
+                                                "Cuộn xuống tin nhắn mới nhất"
+                                            })
                                             .clicked()
                                         {
                                             self.force_scroll_to_bottom = true;
@@ -11287,6 +11316,202 @@ struct ChatListPerf {
     chat_list: Option<std::time::Duration>,
     filtered: Option<usize>,
     rows_drawn: usize,
+}
+
+/// Most new messages counted on the "scroll down" button; more show as "99+".
+const NEW_BELOW_CAP: usize = 99;
+
+/// Row specs of the culled chat list: one per bubble, album or system notice of `visible`,
+/// grouped exactly as the list draws them.
+fn chat_row_specs(
+    messages: &[crate::chat::ChatMessage],
+    visible: crate::in_chat_filter::VisibleRows<'_>,
+    is_group: bool,
+) -> Vec<crate::row_layout::RowSpec> {
+    use crate::row_layout::{signature_of, stable_row_key, RowShape, RowSpec};
+    let msgs: Vec<&crate::chat::ChatMessage> = visible.iter().map(|i| &messages[i]).collect();
+    let runs = album_run_lengths(&msgs);
+    let last_outgoing = messages
+        .iter()
+        .rposition(|m| m.is_outgoing && !is_system_notice_message(m));
+    let mut specs = Vec::with_capacity(msgs.len());
+    for (pos, &run) in runs.iter().enumerate() {
+        if run == 0 {
+            continue;
+        }
+        let msg = msgs[pos];
+        let prev = pos.checked_sub(1).and_then(|p| msgs.get(p).copied());
+        let next = msgs.get(pos + run).copied();
+        let members: Vec<usize> = visible.span(pos, pos + run).collect();
+        let divider = should_show_time_divider(prev, msg);
+        let system = is_system_notice_message(msg);
+        let shape = if system {
+            RowShape::System {
+                poll_card: is_group && crate::poll::poll_ref(msg).is_some(),
+            }
+        } else if run >= 2 {
+            RowShape::Album { count: run }
+        } else if msg.sticker_id.is_some() {
+            RowShape::Sticker
+        } else if crate::gui::messages::is_zalo_photo_message(msg)
+            || (crate::gui::messages::is_zalo_file_or_video_message(msg) && msg.media_size.is_some())
+        {
+            RowShape::Image { size: msg.media_size }
+        } else if crate::gui::messages::is_zalo_file_or_video_message(msg) {
+            RowShape::File
+        } else if msg.link_title.is_some() || msg.link_thumb.is_some() || msg.oa_card.is_some() {
+            RowShape::Card
+        } else {
+            RowShape::Text {
+                chars: msg.text.chars().count(),
+                lines: msg.text.lines().count(),
+            }
+        };
+        let prev_same = prev.is_some_and(|p| same_message_cluster(p, msg, is_group));
+        let next_same = next.is_some_and(|n| same_message_cluster(msg, n, is_group));
+        let latest = last_outgoing.is_some_and(|l| members.contains(&l));
+        let has_reactions = !msg.reactions.is_empty() || !msg.reaction_summaries.is_empty();
+        let extra_lines = 2 * u8::from(msg.reply_to_id.is_some())
+            + u8::from(has_reactions)
+            + 2 * u8::from(msg.translation.is_some());
+        let signature = signature_of(&(
+            (members.len(), msg.text.len(), msg.translation.as_ref().map(String::len)),
+            (msg.reactions.len(), msg.reaction_summaries.len(), msg.edited),
+            (msg.is_starred, msg.is_pinned, msg.media_size, msg.link_title.is_some()),
+            (divider, prev_same, next_same, latest),
+            (std::mem::discriminant(&msg.delivery), msg.id.len(), msg.sender.len()),
+        ));
+        specs.push(RowSpec {
+            key: stable_row_key(&msg.client_message_id, &msg.id).to_owned(),
+            pos,
+            messages: members,
+            shape,
+            divider,
+            extra_lines,
+            signature,
+        });
+    }
+    specs
+}
+
+impl ZaloGuiApp {
+    /// Rebuilds the culled list's rows when the open conversation's data, filter, render
+    /// window or display settings changed; otherwise keeps them (wave 4b).
+    fn refresh_chat_rows(
+        &mut self,
+        ctx: &egui::Context,
+        thread_id: &str,
+        data_version: u64,
+        render_limit: usize,
+        is_group: bool,
+        row_width: f32,
+    ) {
+        let density = self.settings.conversation_density;
+        let epoch = crate::row_layout::LayoutEpoch {
+            width: row_width.round() as i32,
+            pixels_per_point: ctx.pixels_per_point(),
+            font_size: egui::TextStyle::Body.resolve(&ctx.style()).size,
+            display: crate::row_layout::signature_of(&(
+                std::mem::discriminant(&density),
+                self.settings.render_markdown,
+                self.settings.zalo_single_star_bold,
+            )),
+        };
+        let epoch_changed = self.chat_cull.layout.set_epoch(epoch);
+        let only_starred = self.filter_starred_only;
+        let search_query = if self.in_chat_search_open {
+            self.in_chat_search_query.as_str()
+        } else {
+            ""
+        };
+        let key = crate::row_layout::signature_of(&(
+            data_version,
+            search_query,
+            only_starred,
+            render_limit,
+            is_group,
+        ));
+        if !epoch_changed && self.chat_cull.build_key == Some(key) {
+            return;
+        }
+        let Some(thread) = self.threads.get(self.selected_thread_index) else {
+            return;
+        };
+        let visible = if crate::in_chat_filter::is_filtering(search_query, only_starred) {
+            crate::in_chat_filter::VisibleRows::Picked(self.in_chat_filter.indices(
+                &self.user_uin,
+                thread_id,
+                search_query,
+                only_starred,
+                data_version,
+                &thread.messages,
+            ))
+        } else {
+            crate::in_chat_filter::VisibleRows::tail(thread.messages.len(), render_limit)
+        };
+        let specs = chat_row_specs(&thread.messages, visible, is_group);
+        self.chat_cull.layout.rebuild(specs);
+        self.chat_cull.build_key = Some(key);
+    }
+
+    /// Rows drawn even off screen: the jump target (with its album), the row whose context
+    /// menu or hover reaction bar is open, and rows with a translation in flight.
+    fn pinned_chat_rows(
+        &self,
+        ctx: &egui::Context,
+        thread_id: &str,
+        jump: Option<super::chat_culling::JumpRequest>,
+    ) -> Vec<usize> {
+        let layout = &self.chat_cull.layout;
+        let mut rows: Vec<usize> = jump.map(|j| j.row).into_iter().collect();
+        if let Some(row) =
+            super::chat_culling::context_menu_message(ctx).and_then(|i| layout.row_of_message(i))
+        {
+            rows.push(row);
+        }
+        let Some(thread) = self.threads.get(self.selected_thread_index) else {
+            return rows;
+        };
+        let find = |pred: &dyn Fn(&crate::chat::ChatMessage) -> bool| {
+            (0..layout.len()).find(|&row| {
+                layout
+                    .messages(row)
+                    .iter()
+                    .any(|&i| thread.messages.get(i).is_some_and(pred))
+            })
+        };
+        if let Some((id, ts)) = super::chat_culling::hover_bar_message(ctx) {
+            rows.extend(find(&|m| m.ts == ts && m.id == id));
+        }
+        for key in &self.translate_pending {
+            if let Some(msg_id) = key.strip_prefix(thread_id).and_then(|k| k.strip_prefix('\u{1f}')) {
+                rows.extend(find(&|m| m.id == msg_id));
+            }
+        }
+        rows
+    }
+
+    /// New messages below the reading position, for the "scroll down" button. At the
+    /// bottom it records the newest message as seen and returns 0.
+    fn count_new_below(&mut self, at_bottom: bool) -> usize {
+        let Some(thread) = self.threads.get(self.selected_thread_index) else {
+            return 0;
+        };
+        fn key_of(m: &crate::chat::ChatMessage) -> &str {
+            crate::row_layout::stable_row_key(&m.client_message_id, &m.id)
+        }
+        let Some(newest) = thread.messages.last().map(key_of) else {
+            return 0;
+        };
+        if at_bottom || self.chat_cull.seen_newest.is_none() {
+            if self.chat_cull.seen_newest.as_deref() != Some(newest) {
+                self.chat_cull.seen_newest = Some(newest.to_owned());
+            }
+            return 0;
+        }
+        let seen = self.chat_cull.seen_newest.as_deref().unwrap_or_default();
+        crate::row_layout::newer_than(thread.messages.iter().rev().map(key_of), seen, NEW_BELOW_CAP)
+    }
 }
 
 impl ZaloGuiApp {

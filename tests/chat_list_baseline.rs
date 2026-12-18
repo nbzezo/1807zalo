@@ -294,3 +294,128 @@ fn chat_list_baseline() {
         sqlite_numbers(n, &t);
     }
 }
+
+/// One headless frame of a chat list of `n` text rows, culled or not, at `offset` (`None`:
+/// the bottom). Rows are a framed label of the message text with a quote line on 30% of
+/// them, the shape of a plain bubble. Returns rows drawn in the displayed pass.
+fn culled_list_frame(
+    ctx: &eframe::egui::Context,
+    t: &Thread,
+    layout: &mut zalo_rust::row_layout::RowLayout,
+    scroll: &mut zalo_rust::gui::chat_culling::ChatScroll,
+    cull: bool,
+    time: f64,
+) -> usize {
+    use eframe::egui;
+    use zalo_rust::gui::chat_culling::{draw_rows, DrawRows, ShownArea};
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(720.0, 900.0))),
+        time: Some(time),
+        ..Default::default()
+    };
+    let mut drawn = 0;
+    let _ = ctx.run(input, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let id = ui.make_persistent_id(egui::Id::new("bench"));
+            scroll.before_show(ctx, id, layout, 900.0, None);
+            let out = egui::ScrollArea::vertical()
+                .id_salt("bench")
+                .auto_shrink([false, false])
+                .stick_to_bottom(true)
+                .show_viewport(ui, |ui, viewport| {
+                    let content_top = ui.max_rect().top();
+                    let opts = DrawRows {
+                        content_top,
+                        viewport,
+                        cull,
+                        overscan: zalo_rust::row_layout::OVERSCAN_PT,
+                        pinned: &[],
+                    };
+                    draw_rows(ui, layout, &opts, |ui, _row, pos| {
+                        let m = &t.messages[pos];
+                        egui::Frame::none()
+                            .inner_margin(egui::Margin::same(8.0))
+                            .show(ui, |ui| {
+                                if let Some(q) = &m.reply_to_text {
+                                    ui.label(q);
+                                }
+                                ui.label(&m.text);
+                            });
+                        ui.add_space(4.0);
+                    })
+                });
+            drawn = out.inner.drawn.len();
+            scroll.after_show(
+                ctx,
+                layout,
+                ShownArea {
+                    id: out.id,
+                    offset_y: out.state.offset.y,
+                    content_h: out.content_size.y,
+                    inner_h: out.inner_rect.height(),
+                },
+                &out.inner,
+                None,
+            );
+        });
+    });
+    drawn
+}
+
+fn culling_numbers(n: usize, t: &Thread) {
+    use zalo_rust::row_layout::{RowLayout, RowShape, RowSpec};
+    let specs = || -> Vec<RowSpec> {
+        t.messages
+            .iter()
+            .enumerate()
+            .map(|(i, m)| RowSpec {
+                key: m.client_message_id.clone(),
+                pos: i,
+                messages: vec![i],
+                shape: RowShape::Text {
+                    chars: m.text.chars().count(),
+                    lines: 1,
+                },
+                divider: false,
+                extra_lines: 2 * u8::from(m.reply_to_id.is_some()),
+                signature: 1,
+            })
+            .collect()
+    };
+    let us = median_us(runs_for(n), || {
+        let mut layout = RowLayout::default();
+        layout.rebuild(specs());
+        std::hint::black_box(layout.total());
+    });
+    println!("rows_layout_rebuild_{n}_us={us}");
+    for cull in [false, true] {
+        let ctx = eframe::egui::Context::default();
+        let mut layout = RowLayout::default();
+        layout.rebuild(specs());
+        let mut scroll = zalo_rust::gui::chat_culling::ChatScroll::default();
+        let mut time = 0.0;
+        for _ in 0..5 {
+            time += 1.0 / 60.0;
+            culled_list_frame(&ctx, t, &mut layout, &mut scroll, cull, time);
+        }
+        let mut drawn = 0;
+        let us = median_us(runs_for(n), || {
+            time += 1.0 / 60.0;
+            drawn = culled_list_frame(&ctx, t, &mut layout, &mut scroll, cull, time);
+        });
+        let tag = if cull { "culled" } else { "full" };
+        println!("rows_frame_{tag}_{n}_us={us}");
+        println!("rows_drawn_{tag}_{n}={drawn}");
+    }
+}
+
+#[test]
+#[ignore = "Run explicitly in release mode to measure row culling (wave 4b)"]
+fn chat_rows_culling_baseline() {
+    for n in [WINDOW, 1_000, 10_000] {
+        let mut t = thread(n);
+        t.messages.truncate(n);
+        culling_numbers(n, &t);
+    }
+}

@@ -6166,6 +6166,19 @@ impl ZaloGuiApp {
                                                 if settings_toggle_row(
                                                     ui,
                                                     card_w,
+                                                    "Chỉ vẽ tin nhắn đang hiển thị (mượt hơn)",
+                                                    Some("Tắt nếu danh sách tin nhắn bị nhảy hoặc thiếu tin khi cuộn"),
+                                                    &mut self.settings.cull_chat_rows,
+                                                    pal,
+                                                )
+                                                .changed()
+                                                {
+                                                    self.settings.save();
+                                                }
+                                                settings_row_divider(ui, card_w, pal);
+                                                if settings_toggle_row(
+                                                    ui,
+                                                    card_w,
                                                     "Nhấp đúp chuột vào tin nhắn để trả lời nhanh",
                                                     None,
                                                     &mut self.settings.double_click_to_reply,

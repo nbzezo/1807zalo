@@ -1,0 +1,511 @@
+//! egui side of the culled chat list (wave 4b).
+//!
+//! [`draw_rows`] draws the rows of a [`RowLayout`] that are near the viewport (plus pinned
+//! rows) inside a `ScrollArea::show_viewport` closure, with spacers of the exact remaining
+//! height above, between and below them, and measures every drawn row.
+//!
+//! [`ChatScroll`] keeps the reading position across data and height changes. Per pass:
+//! 1. [`ChatScroll::before_show`], before the scroll area: an active jump writes the target
+//!    offset; otherwise, away from the bottom, the anchor row's shift caused by the rebuilt
+//!    layout is added to the stored offset, so the pass is drawn in the right place.
+//! 2. [`ChatScroll::after_show`]: rows measured in this pass may have moved the anchor (or
+//!    the jump target); the shift is added to the offset and the pass is discarded.
+//!
+//! Only the shift caused by layout changes is applied, never a stored absolute offset, so
+//! wheel input, kinetic scrolling and scrollbar drags made in the same pass are kept.
+//! Priority, one mechanism per pass: jump, then stick-to-bottom, then the anchor.
+
+use eframe::egui::{self, Context, Id, Rect, Ui, Vec2};
+
+use crate::row_layout::{Anchor, AnchorGuard, RowLayout, ANCHOR_EPSILON};
+
+/// Passes a jump keeps re-centering its target while estimated heights above it settle.
+pub const JUMP_SETTLE_FRAMES: u32 = 12;
+
+/// A row drawn in this pass: content-y top and measured height.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DrawnRow {
+    pub row: usize,
+    pub top: f32,
+    pub height: f32,
+}
+
+/// What [`draw_rows`] did.
+#[derive(Debug, Default, Clone)]
+pub struct DrawReport {
+    /// Content y of the top of row 0 (the list header's height).
+    pub rows_origin: f32,
+    pub drawn: Vec<DrawnRow>,
+    /// A row measured before changed height.
+    pub remeasured: bool,
+    /// Rows measured for the first time.
+    pub first_measures: usize,
+}
+
+/// Inputs of [`draw_rows`].
+#[derive(Debug, Clone, Copy)]
+pub struct DrawRows<'a> {
+    /// Screen y of content y 0: `ui.max_rect().top()` of the scroll area's content `Ui`.
+    pub content_top: f32,
+    /// The viewport passed to the `show_viewport` closure.
+    pub viewport: Rect,
+    /// Draw only rows near the viewport; `false` draws every row.
+    pub cull: bool,
+    pub overscan: f32,
+    /// Rows always drawn: jump target, open menu, translation in flight.
+    pub pinned: &'a [usize],
+}
+
+/// Draws the rows of `layout` near the viewport, then stores their measured heights.
+///
+/// `draw_row(ui, row, pos)` draws one row; `pos` is its first message's position in the
+/// visible list. Each row is wrapped in `push_id` keyed by its stable key, so widget ids do
+/// not depend on which rows were skipped. The layout's prefix sums stay frozen while
+/// drawing; spacers use the heights known before this pass. Below the first drawn row the
+/// band ends at the real drawn geometry, so rows smaller than estimated cannot leave the
+/// viewport blank.
+pub fn draw_rows(
+    ui: &mut Ui,
+    layout: &mut RowLayout,
+    opts: &DrawRows<'_>,
+    mut draw_row: impl FnMut(&mut Ui, usize, usize),
+) -> DrawReport {
+    let rows_origin = ui.cursor().top() - opts.content_top;
+    let n = layout.len();
+    let mut pins: Vec<usize> = opts.pinned.iter().copied().filter(|&r| r < n).collect();
+    pins.sort_unstable();
+    pins.dedup();
+    let start = if opts.cull {
+        layout
+            .row_at(opts.viewport.top() - rows_origin - opts.overscan)
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let band_bottom = opts.viewport.bottom() - rows_origin + opts.overscan;
+    let mut next = 0usize;
+    let mut measured: Vec<(usize, f32, f32)> = Vec::new();
+
+    for &pin in pins.iter().filter(|&&p| p < start) {
+        place_row(ui, layout, pin, &mut next, opts.content_top, &mut measured, &mut draw_row);
+    }
+    let mut row = start.max(next);
+    while row < n {
+        if opts.cull && row > start {
+            let y = ui.cursor().top() - opts.content_top - rows_origin;
+            if y >= band_bottom {
+                break;
+            }
+        }
+        place_row(ui, layout, row, &mut next, opts.content_top, &mut measured, &mut draw_row);
+        row += 1;
+    }
+    let below: Vec<usize> = pins.iter().copied().filter(|&p| p >= next).collect();
+    for pin in below {
+        place_row(ui, layout, pin, &mut next, opts.content_top, &mut measured, &mut draw_row);
+    }
+    let rest = layout.total() - layout.y_of(next);
+    if rest > 0.0 {
+        ui.add_space(rest);
+    }
+
+    let mut report = DrawReport {
+        rows_origin,
+        ..DrawReport::default()
+    };
+    for (row, top, height) in measured {
+        let was_measured = layout.is_measured(row);
+        let delta = layout.record(row, height);
+        if !was_measured {
+            report.first_measures += 1;
+        } else if delta.abs() > ANCHOR_EPSILON {
+            report.remeasured = true;
+        }
+        report.drawn.push(DrawnRow { row, top, height });
+    }
+    report
+}
+
+fn place_row(
+    ui: &mut Ui,
+    layout: &mut RowLayout,
+    row: usize,
+    next: &mut usize,
+    content_top: f32,
+    measured: &mut Vec<(usize, f32, f32)>,
+    draw_row: &mut impl FnMut(&mut Ui, usize, usize),
+) {
+    let gap = layout.y_of(row) - layout.y_of(*next);
+    if gap > 0.0 {
+        ui.add_space(gap);
+    }
+    let top = ui.cursor().top();
+    let pos = layout.pos(row);
+    let key = layout.key(row).unwrap_or_default();
+    ui.push_id(("chat_row", key), |ui| draw_row(ui, row, pos));
+    let height = ui.cursor().top() - top;
+    measured.push((row, top - content_top, height));
+    *next = row + 1;
+}
+
+/// A jump to a row requested by the caller this frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct JumpRequest {
+    pub row: usize,
+    /// The jump was just issued (start it); otherwise it is the same jump still highlighted.
+    pub fresh: bool,
+}
+
+/// The scroll area's result, as [`ChatScroll::after_show`] needs it.
+#[derive(Debug, Clone, Copy)]
+pub struct ShownArea {
+    pub id: Id,
+    /// `ScrollAreaOutput::state.offset.y`: after this pass's input and clamping.
+    pub offset_y: f32,
+    pub content_h: f32,
+    pub inner_h: f32,
+}
+
+/// What [`ChatScroll::after_show`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct AfterShow {
+    /// Offset at the end of the pass, after any correction.
+    pub offset_y: f32,
+    /// The anchor was corrected and the pass discarded.
+    pub corrected: bool,
+    /// The anchor guard tripped on this pass.
+    pub tripped: bool,
+}
+
+#[derive(Debug, Clone)]
+struct Jump {
+    key: String,
+    frames_left: u32,
+    stable: u32,
+}
+
+/// Reading-position state of one conversation view.
+#[derive(Debug, Clone)]
+pub struct ChatScroll {
+    anchor: Option<Anchor>,
+    rows_origin: f32,
+    tail_pad: f32,
+    viewport_h: f32,
+    at_bottom: bool,
+    jump: Option<Jump>,
+    guard: AnchorGuard,
+    restore_once: bool,
+    /// Offset at the end of the last pass; a different stored offset was written by someone else.
+    last_offset: Option<f32>,
+    /// Anchor corrections made so far (both phases), for tests and counters.
+    pub corrections: u32,
+}
+
+impl Default for ChatScroll {
+    fn default() -> Self {
+        Self {
+            anchor: None,
+            rows_origin: 0.0,
+            tail_pad: 0.0,
+            viewport_h: 0.0,
+            at_bottom: true,
+            jump: None,
+            guard: AnchorGuard::default(),
+            restore_once: false,
+            last_offset: None,
+            corrections: 0,
+        }
+    }
+}
+
+impl ChatScroll {
+    /// The view was at the bottom at the end of the last pass.
+    pub fn at_bottom(&self) -> bool {
+        self.at_bottom
+    }
+
+    /// A jump is still settling.
+    pub fn jumping(&self) -> bool {
+        self.jump.is_some()
+    }
+
+    /// The anchor oscillated; the caller turns culling off for this conversation.
+    pub fn tripped(&self) -> bool {
+        self.guard.tripped()
+    }
+
+    pub fn anchor(&self) -> Option<&Anchor> {
+        self.anchor.as_ref()
+    }
+
+    /// Phase 1, before `ScrollArea::show_viewport`: starts or continues a jump, or applies the
+    /// anchor shift caused by the rebuilt layout to the stored offset.
+    pub fn before_show(
+        &mut self,
+        ctx: &Context,
+        scroll_id: Id,
+        layout: &mut RowLayout,
+        viewport_h: f32,
+        jump: Option<JumpRequest>,
+    ) {
+        if viewport_h > 0.0 {
+            self.viewport_h = viewport_h;
+        }
+        let stored = stored_offset(ctx, scroll_id);
+        if self.last_offset.is_some_and(|last| (last - stored).abs() > ANCHOR_EPSILON) {
+            self.anchor = layout.capture_anchor(stored - self.rows_origin);
+        }
+        match jump {
+            Some(req) if req.fresh => {
+                self.jump = layout.key(req.row).map(|key| Jump {
+                    key: key.to_owned(),
+                    frames_left: JUMP_SETTLE_FRAMES,
+                    stable: 0,
+                });
+            }
+            Some(_) => {}
+            None => self.jump = None,
+        }
+        let user_scrolls = ctx.input(|i| {
+            i.raw_scroll_delta != Vec2::ZERO
+                || i.smooth_scroll_delta != Vec2::ZERO
+                || i.pointer.is_decidedly_dragging()
+        });
+        if user_scrolls && jump.is_some_and(|j| !j.fresh) {
+            self.jump = None;
+        }
+        if let Some(target) = self.jump_target(layout) {
+            if let Some(j) = self.jump.as_mut() {
+                j.frames_left = j.frames_left.saturating_sub(1);
+            }
+            if (target - stored_offset(ctx, scroll_id)).abs() > 1.0 {
+                write_offset(ctx, scroll_id, target, true);
+            }
+            return;
+        }
+        self.jump = None;
+        if self.at_bottom || (self.guard.tripped() && !self.restore_once) {
+            return;
+        }
+        self.restore_once = false;
+        let Some(anchor) = self.anchor.as_mut() else {
+            return;
+        };
+        let Some(shift) = layout.anchor_shift(anchor) else {
+            return;
+        };
+        if shift.abs() > ANCHOR_EPSILON {
+            let current = stored_offset(ctx, scroll_id);
+            write_offset(ctx, scroll_id, (current + shift).max(0.0), false);
+            anchor.shift(shift);
+            self.corrections += 1;
+        }
+    }
+
+    /// Phase 2, after the scroll area: corrects the jump target or the anchor for the rows
+    /// measured in this pass (discarding the pass), then captures the reading position.
+    ///
+    /// `bottom_resync` is the bottom offset the caller is snapping to in this pass, if any;
+    /// stick-to-bottom then wins over the anchor.
+    pub fn after_show(
+        &mut self,
+        ctx: &Context,
+        layout: &mut RowLayout,
+        shown: ShownArea,
+        report: &DrawReport,
+        bottom_resync: Option<f32>,
+    ) -> AfterShow {
+        let origin_shift = report.rows_origin - self.rows_origin;
+        self.rows_origin = report.rows_origin;
+        self.tail_pad = (shown.content_h - (report.rows_origin + layout.total())).max(0.0);
+        if shown.inner_h > 0.0 {
+            self.viewport_h = shown.inner_h;
+        }
+        let max_offset = (shown.content_h - shown.inner_h).max(0.0);
+        let mut out = AfterShow {
+            offset_y: bottom_resync.unwrap_or(shown.offset_y),
+            ..AfterShow::default()
+        };
+        let mut correction = 0.0;
+        if let Some(target) = self.jump_target(layout) {
+            let moved = (target - shown.offset_y).abs() > 1.0;
+            if moved {
+                write_offset(ctx, shown.id, target, true);
+                request_pass(ctx, "chat_jump_settle");
+                out.offset_y = target;
+            }
+            if let Some(j) = self.jump.as_mut() {
+                j.stable = if moved { 0 } else { j.stable + 1 };
+                if j.stable >= 2 || j.frames_left == 0 {
+                    self.jump = None;
+                }
+            }
+        } else if bottom_resync.is_none() && !self.at_bottom && !self.guard.tripped() {
+            if let Some(anchor) = self.anchor.as_mut() {
+                if let Some(shift) = layout.anchor_shift(anchor) {
+                    let drift = shift + origin_shift;
+                    if drift.abs() > ANCHOR_EPSILON {
+                        let target = (shown.offset_y + drift).max(0.0);
+                        write_offset(ctx, shown.id, target, false);
+                        request_pass(ctx, "chat_anchor");
+                        anchor.shift(shift);
+                        out.offset_y = target;
+                        out.corrected = true;
+                        correction = drift;
+                        self.corrections += 1;
+                    }
+                }
+            }
+        }
+        if self.guard.observe(correction, report.remeasured) {
+            out.tripped = true;
+            self.restore_once = true;
+        }
+        self.at_bottom = self.jump.is_none() && out.offset_y >= max_offset - 1.0;
+        self.anchor = layout.capture_anchor(out.offset_y - self.rows_origin);
+        self.last_offset = Some(out.offset_y);
+        out
+    }
+
+    /// Offset that centers the jump target, clamped to the content.
+    fn jump_target(&mut self, layout: &mut RowLayout) -> Option<f32> {
+        let key = self.jump.as_ref()?.key.clone();
+        let Some(row) = layout.row_of_key(&key) else {
+            self.jump = None;
+            return None;
+        };
+        let top = self.rows_origin + layout.y_of(row);
+        let want = top + layout.height(row) * 0.5 - self.viewport_h * 0.5;
+        let max = (self.rows_origin + layout.total() + self.tail_pad - self.viewport_h).max(0.0);
+        Some(want.min(max).max(0.0))
+    }
+}
+
+fn stored_offset(ctx: &Context, id: Id) -> f32 {
+    egui::scroll_area::State::load(ctx, id).map_or(0.0, |s| s.offset.y)
+}
+
+/// Writes a vertical offset into the scroll area's stored state. `reset` drops any running
+/// scroll animation and velocity (a jump); otherwise the rest of the state is kept.
+fn write_offset(ctx: &Context, id: Id, y: f32, reset: bool) {
+    let mut state = if reset {
+        egui::scroll_area::State::default()
+    } else {
+        egui::scroll_area::State::load(ctx, id).unwrap_or_default()
+    };
+    let x = egui::scroll_area::State::load(ctx, id).map_or(0.0, |s| s.offset.x);
+    state.offset = Vec2::new(x, y);
+    state.store(ctx, id);
+}
+
+/// Asks egui to redo this frame, or to paint another frame when no pass is left.
+fn request_pass(ctx: &Context, reason: &'static str) {
+    ctx.request_discard(reason);
+    if !ctx.will_discard() {
+        ctx.request_repaint();
+    }
+}
+
+/// Data key of the open bubble context menu: `(message key, anchor pos, message index)`.
+pub const CONTEXT_MENU_KEY: &str = "active_bubble_context_menu";
+/// Data key of the bubble showing the hover reaction bar: `"{id}_{ts}"`.
+pub const HOVER_BAR_KEY: &str = "active_hover_reaction_bubble";
+
+/// Whether this frame may draw only the rows near the viewport.
+///
+/// Off when the setting is off, when culling was turned off for the conversation, while
+/// text is selected in a label, or while the primary button is held (a selection may be
+/// starting, or the scrollbar is dragged): those frames draw every row, as before 4b.
+pub fn should_cull(ctx: &Context, setting_on: bool, disabled_for_thread: bool) -> bool {
+    if !setting_on || disabled_for_thread {
+        return false;
+    }
+    let selecting = egui::text_selection::LabelSelectionState::load(ctx).has_selection();
+    let holding = ctx.input(|i| i.pointer.primary_down());
+    !selecting && !holding
+}
+
+/// Message index of the bubble whose context menu is open.
+pub fn context_menu_message(ctx: &Context) -> Option<usize> {
+    ctx.data(|d| d.get_temp::<(String, egui::Pos2, usize)>(Id::new(CONTEXT_MENU_KEY)))
+        .map(|(_, _, idx)| idx)
+}
+
+/// `(id, ts)` of the bubble showing the hover reaction bar.
+pub fn hover_bar_message(ctx: &Context) -> Option<(String, i64)> {
+    let key: String = ctx.data(|d| d.get_temp(Id::new(HOVER_BAR_KEY)))?;
+    let (id, ts) = key.rsplit_once('_')?;
+    Some((id.to_owned(), ts.parse().ok()?))
+}
+
+/// Returns `Some(target_bottom_y)` when the list rendered at a stale offset while forced or
+/// stuck to the bottom, so the frame discards and re-renders aligned to the bottom.
+pub fn bottom_resync(
+    force_bottom: bool,
+    jump_active: bool,
+    rendered_offset_y: f32,
+    post_offset_y: f32,
+    content_h: f32,
+    inner_h: f32,
+) -> Option<f32> {
+    if jump_active || !content_h.is_finite() || !inner_h.is_finite() {
+        return None;
+    }
+    let max_offset = (content_h - inner_h).max(0.0);
+    let rendered_stale = (rendered_offset_y - max_offset).abs() > 1.0;
+    let stuck_at_bottom = (post_offset_y - max_offset).abs() <= 1.0;
+    if (force_bottom && (rendered_stale || !stuck_at_bottom)) || (stuck_at_bottom && rendered_stale)
+    {
+        Some(max_offset)
+    } else {
+        None
+    }
+}
+
+/// Stores the bottom offset and redoes the frame there (or paints another frame).
+pub fn snap_to_bottom(ctx: &Context, scroll_id: Id, target_y: f32) {
+    write_offset(ctx, scroll_id, target_y, true);
+    request_pass(ctx, "chat_scroll_bottom_sync");
+}
+
+/// Culled-list state of the open conversation, kept by the app between frames.
+#[derive(Debug, Default)]
+pub struct ChatCullView {
+    account: String,
+    thread: String,
+    pub layout: RowLayout,
+    pub scroll: ChatScroll,
+    /// Key of the inputs the layout was last built from.
+    pub build_key: Option<u64>,
+    /// Conversations whose anchor oscillated: culling stays off for them this session.
+    disabled: std::collections::HashSet<(String, String)>,
+    /// Stable key of the newest message while the view was last at the bottom.
+    pub seen_newest: Option<String>,
+}
+
+impl ChatCullView {
+    /// Points the view at `(account, thread)`; another conversation starts from scratch.
+    pub fn open(&mut self, account: &str, thread: &str) {
+        if self.account == account && self.thread == thread {
+            return;
+        }
+        self.account = account.to_owned();
+        self.thread = thread.to_owned();
+        self.layout = RowLayout::default();
+        self.scroll = ChatScroll::default();
+        self.build_key = None;
+        self.seen_newest = None;
+    }
+
+    /// Culling was turned off for the open conversation.
+    pub fn disabled(&self) -> bool {
+        self.disabled
+            .contains(&(self.account.clone(), self.thread.clone()))
+    }
+
+    /// Turns culling off for the open conversation. Returns `true` the first time.
+    pub fn disable(&mut self) -> bool {
+        self.disabled
+            .insert((self.account.clone(), self.thread.clone()))
+    }
+}

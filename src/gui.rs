@@ -23,6 +23,7 @@ use crate::session::Session;
 
 pub mod a11y;
 pub mod appearance;
+pub mod chat_culling;
 pub mod focus;
 pub mod navigation;
 pub mod responsive;
@@ -2027,6 +2028,9 @@ pub(crate) struct AppSettings {
     excel_paste_mode: String, // "image" | "text" | "ask"
     #[serde(default = "settings_default_true")]
     render_markdown: bool,
+    /// Draw only chat rows near the viewport (wave 4b); off draws every row of the window.
+    #[serde(default = "settings_default_true")]
+    pub(crate) cull_chat_rows: bool,
     #[serde(default = "settings_default_true")]
     zalo_single_star_bold: bool,
     double_click_to_reply: bool,
@@ -2146,6 +2150,7 @@ impl Default for AppSettings {
             feed_enabled_by_uin: HashMap::new(),
             excel_paste_mode: "ask".into(),
             render_markdown: true,
+            cull_chat_rows: true,
             zalo_single_star_bold: true,
             double_click_to_reply: true,
             show_typing_indicator: true,
@@ -3169,6 +3174,8 @@ pub struct ZaloGuiApp {
     event_tx: Sender<GuiEvent>,
     /// (thread id, number of newest bubbles rendered) — see `CHAT_RENDER_STEP`.
     chat_render_window: (String, usize),
+    /// Row layout and reading position of the culled chat list.
+    chat_cull: chat_culling::ChatCullView,
     local_history_request: Option<LocalHistoryRequest>,
     local_history_sequence: u64,
     local_history_failed: bool,
@@ -3685,6 +3692,7 @@ impl ZaloGuiApp {
             event_rx: rx,
             event_tx: tx.clone(),
             chat_render_window: (String::new(), CHAT_RENDER_STEP),
+            chat_cull: chat_culling::ChatCullView::default(),
             local_history_request: None,
             local_history_sequence: 0,
             local_history_failed: false,
