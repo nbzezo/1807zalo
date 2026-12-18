@@ -112,7 +112,7 @@ Mockup: "Thành phần · Ngăn soạn ghi chú".
 ## 7. Hộp thoại dùng chung
 
 - [~] **HC-01** Tệp trong hội thoại (hộp 12): **một hộp hai cột**, hội thoại bên trái, tệp bên phải (loại, tên, "248 KB · Việt · 16/12 14:15"); "Tìm tiếp phần cũ hơn"; chú thích lịch sử trên máy; chân "Đã chọn 1 tệp", Hủy, Đính kèm. *Hộp hai cột, chọn rồi Đính kèm (bấm đúp để đính ngay); dòng tệp ghi "Người gửi · 16/12 14:15", **chưa có dung lượng**.*
-- [x] **HC-02** Cửa sổ nhắc lịch hệ điều hành (hộp 13): "Bạn có công việc / ghi chú đến hạn", tiêu đề, dòng hạn "Hạn 17:00 hôm nay · còn 15 phút"; nút Mở công việc / Mở ghi chú, **Để sau 15 phút**, Đóng. *"Để sau 15 phút" nhắc lại khi ứng dụng còn chạy (không ghi vào cơ sở dữ liệu).*
+- [x] **HC-02** Cửa sổ nhắc lịch hệ điều hành (hộp 13): "Bạn có công việc / ghi chú đến hạn", tiêu đề, dòng hạn "Hạn 17:00 hôm nay · còn 15 phút"; nút Mở công việc / Mở ghi chú, Đóng, và hàng **Để sau: 10 phút · 30 phút · 1 giờ · Sáng mai** (09:00 hôm sau). *Hoãn nhắc lại khi ứng dụng còn chạy (không ghi vào cơ sở dữ liệu).*
 - [x] **HC-03** Quản lý phân loại (hộp 14): dòng có tay kéo ⋮⋮, chấm màu, tên, **số mục**; **sửa ngay trên dòng** (ô tên + dải màu + Hủy / Lưu); cuối "Thêm phân loại"; nút Xong.
 - [x] **HC-04** Xóa phân loại (hộp 15): "Xóa phân loại “…”?", nêu số mục bị gỡ; Hủy, Xóa phân loại (đỏ).
 

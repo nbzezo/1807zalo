@@ -34,8 +34,9 @@ pub const NAVIGATION_SHORTCUTS: [Shortcut; 5] = [
 ];
 
 /// Every shortcut listed in the Ctrl+/ cheat sheet.
-pub const CHEAT_SHEET: [Shortcut; 13] = [
+pub const CHEAT_SHEET: [Shortcut; 14] = [
     Shortcut { keys: "Ctrl+K", action: "Chuyển nhanh tới hội thoại" },
+    Shortcut { keys: "Ctrl+J", action: "Thêm công việc nhanh (gắn hội thoại đang mở)" },
     Shortcut { keys: "Alt+↑ / Alt+↓", action: "Hội thoại trước / sau" },
     Shortcut { keys: "Alt+Shift+↑ / Alt+Shift+↓", action: "Hội thoại chưa đọc trước / sau" },
     Shortcut { keys: "Ctrl+F", action: "Tìm trong hội thoại" },

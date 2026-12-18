@@ -3,7 +3,7 @@ use anyhow::{bail, Context, Result};
 
 use crate::{
     note_image_work::{ImagePermit, ImageWork},
-    personal_tasks::{PersonalTask, PersonalTasks, TaskState},
+    personal_tasks::{PersonalTask, PersonalTasks, TaskKind, TaskPriority, TaskRepeat, TaskState},
     store::MessageStore,
 };
 
@@ -103,6 +103,123 @@ pub fn visible_indices<T: chrono::TimeZone>(
     indices
 }
 
+/// "Nhân bản": a new unsaved task with the same content, labels and related people. It starts
+/// over (not done, checklist unticked, no per-period states) and leaves the attachments behind,
+/// since their files belong to the original.
+pub fn duplicate_task(task: &PersonalTask) -> PersonalTask {
+    let mut copy = task.clone();
+    copy.id = None;
+    copy.revision = 0;
+    copy.created_at_ms = 0;
+    copy.updated_at_ms = 0;
+    copy.attachments.clear();
+    copy.content.state = TaskState::Todo;
+    copy.content.periods.clear();
+    for item in &mut copy.content.checklist {
+        item.checked = false;
+    }
+    let title = task.content.title.trim();
+    copy.content.title = if title.is_empty() { "Bản sao".into() } else { format!("{title} (bản sao)") };
+    copy
+}
+
+/// "Sao chép nội dung": title, description and checklist as plain text for the clipboard.
+pub fn task_as_text(task: &PersonalTask) -> String {
+    let mut lines = vec![task.content.title.trim().to_owned()];
+    let description = task.content.description.trim();
+    if !description.is_empty() {
+        lines.push(String::new());
+        lines.push(description.to_owned());
+    }
+    let items: Vec<String> = task
+        .content
+        .checklist
+        .iter()
+        .filter(|item| !item.text.trim().is_empty())
+        .map(|item| format!("{} {}", if item.checked { "[x]" } else { "[ ]" }, item.text.trim()))
+        .collect();
+    if !items.is_empty() {
+        lines.push(String::new());
+        lines.extend(items);
+    }
+    lines.join("\n")
+}
+
+/// One change applied from a row menu, the board or the bulk bar, to one or many tasks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskPatch {
+    Complete(bool),
+    State(TaskState),
+    Priority(TaskPriority),
+    /// New deadline day (the time of day is kept); `None` removes the deadline.
+    Due(Option<chrono::NaiveDate>),
+    AddLabel(i64),
+}
+
+/// Apply `patch` to `task` in `zone`. Refuses what the detail window must do instead: closing
+/// or moving a repeating series, and a deadline-free appointment.
+pub fn apply_patch<T: chrono::TimeZone>(task: &mut PersonalTask, patch: &TaskPatch, zone: &T) -> Result<()> {
+    let repeating = task.content.repeat != TaskRepeat::Once;
+    match patch {
+        TaskPatch::Complete(done) => {
+            if repeating {
+                bail!("Việc lặp lại: đánh dấu từng kỳ ngay trên dòng của kỳ đó.");
+            }
+            if task.content.state == TaskState::Cancelled {
+                bail!("Công việc đã hủy không thể đánh dấu hoàn thành.");
+            }
+            task.content.state = if *done { TaskState::Completed } else { TaskState::Todo };
+        }
+        TaskPatch::State(state) => {
+            if repeating && state.terminal() {
+                bail!("Việc lặp lại: hoàn thành hoặc hủy từng kỳ ngay trên dòng của kỳ đó.");
+            }
+            task.content.state = *state;
+        }
+        TaskPatch::Priority(priority) => task.content.priority = *priority,
+        TaskPatch::AddLabel(label) => {
+            if !task.label_ids.contains(label) {
+                task.label_ids.push(*label);
+            }
+        }
+        TaskPatch::Due(day) => {
+            if repeating {
+                bail!("Việc lặp lại: đổi lịch trong cửa sổ chi tiết.");
+            }
+            let local = |at: i64| zone.timestamp_millis_opt(at).single().map(|t| t.naive_local());
+            let to_ms = |at: chrono::NaiveDateTime| {
+                zone.from_local_datetime(&at).earliest().map(|t| t.timestamp_millis()).context("Ngày giờ không hợp lệ")
+            };
+            match (task.content.kind, day) {
+                (TaskKind::Appointment, None) => bail!("Lịch hẹn cần có thời gian, không bỏ hạn được."),
+                (TaskKind::Appointment, Some(day)) => {
+                    let start = task.content.start_at_ms.and_then(local).context("Lịch hẹn chưa có giờ bắt đầu.")?;
+                    let shift = *day - start.date();
+                    task.content.start_at_ms = Some(to_ms(start + shift)?);
+                    if let Some(end) = task.content.due_at_ms.and_then(local) {
+                        task.content.due_at_ms = Some(to_ms(end + shift)?);
+                    }
+                }
+                (TaskKind::Work, None) => task.content.due_at_ms = None,
+                (TaskKind::Work, Some(day)) => {
+                    let time = task
+                        .content
+                        .due_at_ms
+                        .and_then(local)
+                        .map(|due| due.time())
+                        .unwrap_or_else(|| chrono::NaiveTime::from_hms_opt(17, 0, 0).unwrap_or(chrono::NaiveTime::MIN));
+                    let due = to_ms(day.and_time(time))?;
+                    if task.content.start_at_ms.is_some_and(|start| start > due) {
+                        task.content.start_at_ms = None;
+                    }
+                    task.content.due_at_ms = Some(due);
+                }
+            }
+        }
+    }
+    task.validate()
+}
+
 #[derive(Default)]
 pub struct TaskWork {
     work: ImageWork,
@@ -142,10 +259,19 @@ pub enum TaskJob {
         at_ms: i64,
         state: Option<TaskState>,
     },
+    /// One change to every listed `(id, revision)`; a task that cannot take it is skipped.
+    Patch {
+        targets: Vec<(i64, i64)>,
+        patch: TaskPatch,
+    },
     /// Undo of a quick add: remove the task just created.
     Delete {
         id: i64,
         revision: i64,
+    },
+    /// "Xóa công việc": remove every listed `(id, revision)`; a task that changed is skipped.
+    Remove {
+        targets: Vec<(i64, i64)>,
     },
 }
 
@@ -155,8 +281,20 @@ pub enum TaskReply {
     Opened(PersonalTask),
     SaveRejected(String),
     Saved(PersonalTask),
+    /// Tasks a [`TaskJob::Patch`] stored, and why the others were left as they were.
+    Patched {
+        saved: Vec<PersonalTask>,
+        skipped: Vec<String>,
+    },
     /// The task with this id was removed; its attachments may need cleanup.
     Deleted(i64, Vec<crate::personal_notes::NoteAttachment>),
+    /// Tasks a [`TaskJob::Remove`] deleted, their attachments to clean up, and why the others
+    /// were kept.
+    Removed {
+        deleted: Vec<i64>,
+        files: Vec<crate::personal_notes::NoteAttachment>,
+        skipped: Vec<String>,
+    },
 }
 
 impl TaskWork {
@@ -288,11 +426,63 @@ impl TaskJob {
                     Ok(TaskReply::SaveRejected(error.to_string()))
                 }
             },
+            Self::Patch { targets, patch } => {
+                let mut saved = Vec::new();
+                let mut skipped = Vec::new();
+                for (id, revision) in targets {
+                    if request.permit.is_cancelled() {
+                        bail!("Đã dừng lưu công việc.");
+                    }
+                    let outcome = (|| -> Result<PersonalTask> {
+                        let mut task = tasks.load(*id)?.context("Công việc không còn khả dụng.")?;
+                        if task.revision != *revision {
+                            bail!("“{}” đã thay đổi. Hãy tải lại.", task.content.title);
+                        }
+                        let before = task.clone();
+                        apply_patch(&mut task, patch, &chrono::Local)
+                            .with_context(|| format!("“{}”", task.content.title))?;
+                        if task == before {
+                            return Ok(task);
+                        }
+                        tasks.save(&task, now_ms)
+                    })();
+                    match outcome {
+                        Ok(task) => saved.push(task),
+                        Err(error) => skipped.push(format!("{error:#}")),
+                    }
+                }
+                Ok(TaskReply::Patched { saved, skipped })
+            }
             Self::Delete { id, revision } => {
                 if request.permit.is_cancelled() {
                     bail!("Đã dừng hoàn tác.");
                 }
                 Ok(TaskReply::Deleted(*id, tasks.delete(*id, *revision)?))
+            }
+            Self::Remove { targets } => {
+                let mut deleted = Vec::new();
+                let mut files = Vec::new();
+                let mut skipped = Vec::new();
+                for (id, revision) in targets {
+                    if request.permit.is_cancelled() {
+                        bail!("Đã dừng xóa công việc.");
+                    }
+                    let outcome = (|| -> Result<Vec<crate::personal_notes::NoteAttachment>> {
+                        let task = tasks.load(*id)?.context("Công việc không còn khả dụng.")?;
+                        if task.revision != *revision {
+                            bail!("“{}” đã thay đổi. Hãy tải lại.", task.content.title);
+                        }
+                        tasks.delete(*id, *revision).with_context(|| format!("“{}”", task.content.title))
+                    })();
+                    match outcome {
+                        Ok(removed) => {
+                            deleted.push(*id);
+                            files.extend(removed);
+                        }
+                        Err(error) => skipped.push(format!("{error:#}")),
+                    }
+                }
+                Ok(TaskReply::Removed { deleted, files, skipped })
             }
             Self::List => {
                 let tasks = tasks.list()?;

@@ -216,8 +216,8 @@ impl ZaloGuiApp {
             .title_bar(false).collapsible(false).resizable(false)
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .fixed_size(egui::vec2(width, 0.0))
-            .frame(egui::Frame::none().fill(pal.bg_popover).stroke(egui::Stroke::new(1.0_f32, pal.border)).rounding(egui::Rounding::same(14.0))
+            .min_width(width).max_width(width)
+            .frame(egui::Frame::none().fill(pal.bg_elevated).stroke(egui::Stroke::new(1.0_f32, pal.border)).rounding(egui::Rounding::same(12.0))
                 .inner_margin(egui::Margin::same(16.0)).shadow(ctx.style().visuals.popup_shadow))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
@@ -228,14 +228,14 @@ impl ZaloGuiApp {
                     });
                 });
                 if !self.shared_labels.ready {
-                    ui.label(&self.shared_labels.error);
+                    ui.label(RichText::new(&self.shared_labels.error).role(TextRole::Label).color(pal.danger_text));
                     if controls::secondary_button(ui, pal, "Thử lại", true).clicked() {
                         self.shared_labels.account.clear(); self.load_shared_labels();
                         self.shared_labels.manager_open = true;
                     }
                     return;
                 }
-                ui.label(RichText::new("Dùng chung cho hội thoại, Ghi chú và Công việc. Kéo ⋮⋮ để sắp xếp.")
+                ui.label(RichText::new("Dùng chung cho hội thoại, Ghi chú và Công việc. Kéo tay nắm ở đầu dòng để sắp xếp.")
                     .role(TextRole::Label).color(pal.text_secondary));
                 let catalog = self.shared_labels.catalog.clone();
                 egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 260.0).max(80.0))

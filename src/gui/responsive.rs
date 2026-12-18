@@ -7,7 +7,7 @@
 
 use super::theme::ResponseA11yExt;
 use eframe::egui::{
-    self, Color32, CursorIcon, FontId, Rounding, Sense, Stroke, Ui, Vec2,
+    self, Color32, CursorIcon, FontId, Pos2, Rect, Rounding, Sense, Stroke, Ui, Vec2,
 };
 
 /// Minimum width the detail pane keeps while the list stays docked beside it.
@@ -130,6 +130,46 @@ pub fn conversation_list_max_width(screen_w: f32, rail_w: f32, list_min_w: f32) 
         return min_w;
     }
     room.min(MAX_CONVERSATION_LIST_WIDTH).max(min_w)
+}
+
+/// Smallest floating detail window (task or note editor).
+pub const MIN_FLOATING_PANE: Vec2 = Vec2::new(380.0, 320.0);
+
+/// Where a floating detail window sits inside the page area (the window minus the navigation
+/// rail), `pad` away from its edges.
+///
+/// `saved` is the window's last rect: it keeps its place and size, shrunk to `max_width` and
+/// moved back inside the page, so a window dragged wide or across the rail comes back in
+/// bounds. Without a usable `saved` rect the window takes `preferred` size, centered.
+pub fn floating_pane_rect(page: Rect, pad: f32, saved: Option<Rect>, preferred: Vec2, max_width: f32) -> Rect {
+    let bounds = page.shrink(pad.max(0.0));
+    if !(bounds.width() > 0.0 && bounds.height() > 0.0) {
+        return page;
+    }
+    let max = Vec2::new(if max_width.is_finite() { max_width.min(bounds.width()) } else { bounds.width() }, bounds.height());
+    let fit = |size: Vec2| size.min(max).max(MIN_FLOATING_PANE.min(max));
+    let usable = saved.filter(|rect| rect.is_finite() && rect.width() > 0.0 && rect.height() > 0.0);
+    match usable {
+        Some(rect) => {
+            let size = fit(rect.size());
+            let x = rect.min.x.min(bounds.max.x - size.x).max(bounds.min.x);
+            let y = rect.min.y.min(bounds.max.y - size.y).max(bounds.min.y);
+            Rect::from_min_size(Pos2::new(x, y), size)
+        }
+        None => {
+            let size = fit(if preferred.is_finite() { preferred } else { MIN_FLOATING_PANE });
+            Rect::from_center_size(bounds.center(), size)
+        }
+    }
+}
+
+/// Side margin that keeps a detail window's contents at most `max_content` wide, centered.
+pub fn readable_margin(width: f32, pad: f32, max_content: f32) -> f32 {
+    let pad = pad.max(0.0);
+    if !(width.is_finite() && max_content.is_finite()) {
+        return pad;
+    }
+    ((width - max_content) * 0.5).max(pad)
 }
 
 /// A button of the composer toolbar (the row above the message input).
