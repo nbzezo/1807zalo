@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-18
+
 ### Giao diện Công việc và Ghi chú
 
 - **Trang Công việc mới**: Đầu trang gọn với Danh sách | Lịch, Tải lại và nút Tạo mới. Bộ lọc thành chip có menu và số giá trị đang chọn. Dải tuần chọn ngày bằng chip; chip xem nhanh Quá hạn / Hôm nay / Sắp tới / Chưa có hạn kèm số đếm. Mỗi công việc là một thẻ: ô tích tròn, hạn (đỏ khi quá hạn), ưu tiên, tiến độ checklist, lặp và nhãn; bấm vào thẻ để mở.
