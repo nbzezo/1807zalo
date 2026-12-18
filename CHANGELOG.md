@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-18
+
 ### Công việc và Ghi chú theo đúng thiết kế đã duyệt
 
 - **Danh sách công việc**: Nút tách đôi "Tạo ▾" (Công việc Ctrl+N, Lịch hẹn, Tải lại). Ô tìm có một nút "Bộ lọc" gom Trạng thái, Ưu tiên, Nhãn, Hội thoại, kèm "Bỏ lọc" và số kết quả. Dòng công việc gọn, một dòng phụ "giờ · tiến độ · số tệp". Mỗi nhóm có dòng "Thêm công việc" điền sẵn ngày của nhóm. Enter thêm và giữ ô mở; Shift+Enter hoặc "Mở chi tiết" thêm rồi mở. Thêm nhanh dùng được cả khi ngăn chi tiết đang mở. Sau khi thêm có thông báo kèm nút "Hoàn tác".
