@@ -13,6 +13,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Gộp hội thoại trùng chỉ khi cần**: Sau khi nhận tin, ứng dụng chỉ kiểm tra hội thoại vừa đổi; lượt gộp toàn bộ chỉ chạy khi thật sự có trùng. Hội thoại đang mở không còn bị sao chép cả nội dung mỗi lần cập nhật.
 - **Tìm kiếm không còn làm khựng khi gõ**: Danh sách hội thoại lọc theo tên ngay khi gõ; phần tìm trong tin nhắn chờ ngừng gõ 0,25 giây rồi mới chạy, phần tra SQLite chạy ở luồng nền (`src/message_search.rs`). Kết quả được giữ lại thay vì tính lại mỗi khung hình, và việc sắp xếp danh sách chỉ đọc thời điểm tin cuối một lần cho mỗi hội thoại.
 - **Nhật ký khung hình chậm** (`ui_slow.log`): Ghi tên công đoạn và thời gian khi một khung hình quá 50 ms, không ghi nội dung chat.
+- **Đo độ mượt chi tiết hơn** (`ui_slow.log`): Tách riêng thời gian gộp tin, lọc tìm kiếm, chuẩn bị và vẽ danh sách tin; đếm số tin đang giữ, số hàng được vẽ, số lượt vẽ lại và độ trễ của hàng đợi sự kiện. Cứ 10 giây ghi một dòng tóm tắt (p95, lớn nhất) nếu có khung hình quá 16,7 ms, và ghi một dòng thông tin máy (GPU, tỉ lệ màn hình, cỡ cửa sổ, mã commit) khi mở app. Vẫn chỉ ghi số và tên công đoạn, không ghi nội dung chat.
 
 ## [0.6.0] - 2026-12-18
 

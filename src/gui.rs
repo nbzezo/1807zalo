@@ -2406,6 +2406,19 @@ impl QuoteJump {
 /// Bubbles rendered per step in the chat view; "Tải thêm tin nhắn cũ" adds another step.
 const CHAT_RENDER_STEP: usize = 150;
 
+/// Events that merge message data into `threads`; their handling is timed as `merge`.
+fn is_thread_merge_event(event: &GuiEvent) -> bool {
+    matches!(
+        event,
+        GuiEvent::ThreadsUpdated { .. }
+            | GuiEvent::LiveThreadsUpdated { .. }
+            | GuiEvent::HistoryThreadsLoaded { .. }
+            | GuiEvent::StartupThreadsLoaded { .. }
+            | GuiEvent::SyncThreadsUpdated { .. }
+            | GuiEvent::LocalHistoryLoaded { .. }
+    )
+}
+
 /// Worker → GUI channel that wakes the UI on every send. The GUI no longer repaints on a
 /// 1.2 s timer, so an event sent without a repaint would sit unseen until the next mouse move.
 #[derive(Clone)]
@@ -2422,6 +2435,7 @@ impl GuiTx {
     /// Same contract as `Sender::send` (callers already `let _ =` it), plus the wake-up.
     #[allow(clippy::result_large_err)]
     pub fn send(&self, ev: GuiEvent) -> Result<(), std::sync::mpsc::SendError<GuiEvent>> {
+        crate::ui_perf::mark_event_sent();
         let res = self.tx.send(ev);
         self.ctx.request_repaint();
         res
@@ -5544,7 +5558,25 @@ impl ZaloGuiApp {
             &self.failed_stickers,
             |last_fail| last_fail.elapsed(),
         );
-        while let Ok(event) = self.event_rx.try_recv() {
+        if let Some(age) = crate::ui_perf::take_oldest_event_age(crate::ui_perf::start()) {
+            self.frame_log
+                .counter("event_age_us", u64::try_from(age.as_micros()).unwrap_or(u64::MAX));
+        }
+        let mut handled: u64 = 0;
+        let mut merge_started: Option<std::time::Instant> = None;
+        loop {
+            if let Some(started) = merge_started.take() {
+                self.frame_log.stage("merge", started.elapsed());
+            }
+            let Ok(event) = self.event_rx.try_recv() else {
+                break;
+            };
+            handled += 1;
+            if is_thread_merge_event(&event) {
+                let received = crate::ui_perf::start();
+                self.frame_log.mark_received(received);
+                merge_started = Some(received);
+            }
             #[cfg(windows)]
             if self.windows_quit_deadline_secs.is_some()
                 && !matches!(&event, GuiEvent::SettingsSaveFailed | GuiEvent::SettingsFlushed)
@@ -8738,6 +8770,10 @@ impl ZaloGuiApp {
                 }
             }
         }
+        if let Some(started) = merge_started {
+            self.frame_log.stage("merge", started.elapsed());
+        }
+        self.frame_log.counter("events", handled);
     }
 }
 
@@ -8830,13 +8866,26 @@ impl eframe::App for ZaloGuiApp {
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let started = crate::ui_perf::start();
+        if !self.frame_log.startup_logged() {
+            self.log_frame_startup(ctx, frame);
+        }
         note_input_modality(ctx);
         self.update_frame(ctx, frame);
         paint_keyboard_focus_ring(ctx, &self.cached_palette);
         if !ctx.will_discard() && !self.is_parked_in_windows_tray() {
             self.color_emoji.paint(ctx);
         }
-        self.frame_log.finish_frame(started);
+        let input = crate::ui_perf::FrameInput {
+            cpu_usage: frame.info().cpu_usage,
+            unstable_dt: ctx.input(|i| i.unstable_dt),
+            active: ctx.input(|i| {
+                i.smooth_scroll_delta != Vec2::ZERO
+                    || i.raw_scroll_delta != Vec2::ZERO
+                    || i.pointer.is_decidedly_dragging()
+            }) || ctx.requested_repaint_last_pass(),
+        };
+        self.frame_log
+            .finish_frame(started, ctx.will_discard(), input);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -8868,6 +8917,23 @@ impl eframe::App for ZaloGuiApp {
 }
 
 impl ZaloGuiApp {
+    /// Write the machine line of `ui_slow.log` (GPU, scale, window size, commit) once.
+    fn log_frame_startup(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        let (renderer, gl_version) = frame
+            .gl()
+            .map(|gl| crate::ui_perf::gl_strings(gl))
+            .unwrap_or_default();
+        let window = ctx.screen_rect().size();
+        self.frame_log.log_startup(&crate::ui_perf::StartupInfo {
+            renderer: &renderer,
+            gl_version: &gl_version,
+            vsync: eframe::NativeOptions::default().vsync,
+            pixels_per_point: ctx.pixels_per_point(),
+            window: [window.x, window.y],
+            commit: crate::ui_perf::BUILD_COMMIT,
+        });
+    }
+
     fn update_frame(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.tick_personal_notes(ctx);
         self.tick_personal_tasks();

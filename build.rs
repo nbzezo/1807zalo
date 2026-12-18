@@ -4,12 +4,42 @@
 fn main() {
     println!("cargo:rerun-if-changed=src/assets/app_icon.ico");
     println!("cargo:rerun-if-changed=src/assets/app_icon.png");
+    emit_build_commit();
 
     #[cfg(target_os = "windows")]
     {
         if let Err(e) = embed_windows_icon() {
             println!("cargo:warning=Could not embed Windows icon resource: {e}");
         }
+    }
+}
+
+/// Expose the short git commit as `CTDOZLITE_COMMIT` for the startup line of `ui_slow.log`.
+/// Reruns when HEAD moves; a build outside git (or with the variable already set) skips it.
+fn emit_build_commit() {
+    println!("cargo:rerun-if-env-changed=CTDOZLITE_COMMIT");
+    if std::env::var_os("CTDOZLITE_COMMIT").is_some() {
+        return;
+    }
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    let mut watched = vec!["HEAD".to_string(), "packed-refs".to_string()];
+    watched.extend(git(&["symbolic-ref", "-q", "HEAD"]));
+    for name in watched {
+        if let Some(path) = git(&["rev-parse", "--git-path", &name]) {
+            if std::path::Path::new(&path).exists() {
+                println!("cargo:rerun-if-changed={path}");
+            }
+        }
+    }
+    if let Some(commit) = git(&["rev-parse", "--short=9", "HEAD"]) {
+        println!("cargo:rustc-env=CTDOZLITE_COMMIT={commit}");
     }
 }
 

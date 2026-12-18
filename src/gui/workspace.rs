@@ -7475,6 +7475,7 @@ impl ZaloGuiApp {
                         }
                     }
                     if self.in_chat_search_open {
+                        let count_started = crate::ui_perf::start();
                         let q_low = self.in_chat_search_query.trim().to_lowercase();
                         let q_folded = fold_vn_search(&q_low);
                         let match_cnt = if q_low.is_empty() {
@@ -7493,6 +7494,7 @@ impl ZaloGuiApp {
                                 })
                                 .unwrap_or(0)
                         };
+                        self.frame_log.stage("filter", count_started.elapsed());
                         egui::Frame::none()
                             .fill(pal.bg_sidebar)
                             .stroke(Stroke::new(1.0_f32, pal.border))
@@ -7879,6 +7881,7 @@ impl ZaloGuiApp {
                         self.force_scroll_to_bottom = false;
                     }
                     let force_snap = self.force_scroll_to_bottom && jump_index.is_none();
+                    let mut list_perf = ChatListPerf::default();
                     let chat_scroll_out = egui::ScrollArea::vertical()
                         .id_salt(("chat_scroll", &thread_id))
                         .max_width(chat_host_w)
@@ -7970,6 +7973,7 @@ impl ZaloGuiApp {
                                                     });
                                                 }
                                             }
+                                            let filter_started = crate::ui_perf::start();
                                             let only_starred = self.filter_starred_only;
                                             let in_chat_q = if self.in_chat_search_open {
                                                 self.in_chat_search_query.trim().to_lowercase()
@@ -8007,6 +8011,10 @@ impl ZaloGuiApp {
                                                         .saturating_sub(render_limit);
                                                     visible_indices[skip..].to_vec()
                                                 };
+                                            list_perf.filter = filter_started.elapsed();
+                                            if only_starred || !in_chat_q.is_empty() {
+                                                list_perf.filtered = Some(visible_indices.len());
+                                            }
                                             if visible_indices.is_empty() && !in_chat_q.is_empty() {
                                                 ui.vertical_centered(|ui| {
                                                     ui.add_space(56.0);
@@ -8020,6 +8028,7 @@ impl ZaloGuiApp {
                                                     );
                                                 });
                                             }
+                                            let rows_started = crate::ui_perf::start();
                                             let last_outgoing_idx = thread
                                                 .messages
                                                 .iter()
@@ -8067,6 +8076,7 @@ impl ZaloGuiApp {
                                                 }
                                             }
 
+                                            list_perf.rows = rows_started.elapsed();
                                             let vanish_now_ms =
                                                 crate::login::unix_now().saturating_mul(1000);
                                             let any_chat_modal_open = self.settings_modal_open
@@ -8095,12 +8105,14 @@ impl ZaloGuiApp {
                                                     any_chat_modal_open,
                                                 );
                                             });
+                                            let list_started = crate::ui_perf::start();
                                             for (pos, &idx) in visible_indices.iter().enumerate() {
                                                 // Later photos of an album are drawn inside the first one's grid.
                                                 let run_len = album_runs[pos];
                                                 if run_len == 0 {
                                                     continue;
                                                 }
+                                                list_perf.rows_drawn += 1;
                                                 let album: Vec<(usize, &crate::chat::ChatMessage)> = if run_len >= 2 {
                                                     visible_indices[pos..pos + run_len]
                                                         .iter()
@@ -8257,12 +8269,14 @@ impl ZaloGuiApp {
                                                     jump_scrolled |= jump_scroll_pending;
                                                 }
                                             }
+                                            list_perf.chat_list = Some(list_started.elapsed());
                                             let _ = ui.allocate_exact_size(Vec2::new(1.0, 1.0), Sense::hover());
                                         }
                                     }
                                 });
                         });
 
+                    self.record_chat_list_perf(&list_perf);
                     let max_scroll_offset = (chat_scroll_out.content_size.y
                         - chat_scroll_out.inner_rect.height())
                     .max(0.0);
@@ -11285,6 +11299,38 @@ impl ZaloGuiApp {
         }
     }
 
+}
+
+/// Timings and counts gathered while the chat list is laid out, logged after the scroll area.
+#[derive(Default)]
+struct ChatListPerf {
+    filter: std::time::Duration,
+    rows: std::time::Duration,
+    chat_list: Option<std::time::Duration>,
+    filtered: Option<usize>,
+    rows_drawn: usize,
+}
+
+impl ZaloGuiApp {
+    /// Hand the chat list's stages and counters to the frame log (`ui_slow.log`).
+    fn record_chat_list_perf(&mut self, perf: &ChatListPerf) {
+        let messages = self
+            .threads
+            .get(self.selected_thread_index)
+            .map_or(0, |thread| thread.messages.len());
+        self.frame_log.counter("messages", messages as u64);
+        let Some(chat_list) = perf.chat_list else {
+            return;
+        };
+        self.frame_log.stage("filter", perf.filter);
+        self.frame_log.stage("rows", perf.rows);
+        self.frame_log.stage("chat_list", chat_list);
+        self.frame_log.counter("rows", perf.rows_drawn as u64);
+        if let Some(filtered) = perf.filtered {
+            self.frame_log.counter("filtered", filtered as u64);
+        }
+        self.frame_log.mark_drawn(crate::ui_perf::start());
+    }
 }
 
 /// Highlight the exact resolved row and optionally center it in the message viewport.
