@@ -18,6 +18,7 @@ pub mod gui;
 pub mod history_coverage;
 pub mod history_jump;
 pub mod history_sync;
+pub mod in_chat_db_search;
 pub mod in_chat_filter;
 /// Location parsing, Web Mercator tile math, stitching, and cookieless tile fetching.
 pub mod location;

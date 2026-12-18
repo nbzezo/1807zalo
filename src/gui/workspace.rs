@@ -7468,6 +7468,10 @@ impl ZaloGuiApp {
                     }
 
                     let data_version = self.observe_open_thread_version();
+                    let db_search_ctx = ui.ctx().clone();
+                    let stored_only_hits =
+                        self.in_chat_db_search_frame(&db_search_ctx, &thread_id, data_version);
+                    let mut ram_match_cnt = 0;
                     // 1d. In-Conversation Message Search Bar (`self.in_chat_search_open`)
                     if self.in_chat_search_open {
                         // Consume Escape so it does not also clear the attachment queue below.
@@ -7497,6 +7501,8 @@ impl ZaloGuiApp {
                                 )
                                 .len()
                         };
+                        ram_match_cnt = match_cnt;
+                        let match_cnt = match_cnt + stored_only_hits;
                         self.frame_log.stage("filter", count_started.elapsed());
                         egui::Frame::none()
                             .fill(pal.bg_sidebar)
@@ -7644,6 +7650,7 @@ impl ZaloGuiApp {
                             });
                     }
 
+                    self.show_in_chat_db_results(ui, &thread_id, data_version, ram_match_cnt);
                     self.show_jump_return_bar(ui, &thread_id);
                     let posting_restricted = self.threads.get(self.selected_thread_index)
                         .is_some_and(|thread| thread.is_group && thread.presentation.posting_restricted == Some(true));

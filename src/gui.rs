@@ -53,6 +53,7 @@ mod personal_tasks;
 mod release_updates;
 mod note_board;
 mod history_jump;
+mod in_chat_db_search;
 
 pub use workspace::{animated_left_nav_width, left_nav_width, sanitize_sidebar_preview_text};
 pub use appearance::{ConversationDensity, DEFAULT_FONT_CHOICE};
@@ -1417,6 +1418,11 @@ pub enum GuiEvent {
     },
     /// Kết quả chạy thử script Rhai off-UI-thread (`INV-3`).
     /// SQLite results of a thread-list message search.
+    /// One batch of the in-chat search over stored history (wave 4c.3); `None` on failure.
+    InChatDbSearchDone {
+        request: crate::in_chat_db_search::DbSearchRequest,
+        batch: Option<crate::in_chat_db_search::ScanBatch>,
+    },
     MessageSearchDone {
         uin: String,
         query: String,
@@ -3218,6 +3224,8 @@ pub struct ZaloGuiApp {
     /// Frames with an active filter, for the debug re-check every 120 of them.
     filter_check_frames: u32,
     message_search: crate::message_search::MessageSearch,
+    /// In-chat search over the open conversation's stored history (wave 4c.3).
+    in_chat_db_search: crate::in_chat_db_search::InChatDbSearch,
     /// Account and epoch of the last full persist; changed-only batches need one first.
     persist_baseline: Option<(String, u64)>,
     persist_changed_since_full: u32,
@@ -3725,6 +3733,7 @@ impl ZaloGuiApp {
             member_lookup: crate::member_lookup::MemberLookup::default(),
             filter_check_frames: 0,
             message_search: crate::message_search::MessageSearch::default(),
+            in_chat_db_search: crate::in_chat_db_search::InChatDbSearch::default(),
             persist_baseline: None,
             persist_changed_since_full: 0,
             #[cfg(target_os = "windows")]
@@ -8747,6 +8756,9 @@ impl ZaloGuiApp {
                     if let Some(msg) = toast {
                         self.show_toast(msg);
                     }
+                }
+                GuiEvent::InChatDbSearchDone { request, batch } => {
+                    self.in_chat_db_search.accept(&request, batch);
                 }
                 GuiEvent::MessageSearchDone { uin, query, hits } => {
                     if uin == self.user_uin && self.message_search.accept(query, hits) {
