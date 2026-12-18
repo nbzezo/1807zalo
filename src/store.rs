@@ -20,6 +20,55 @@ pub struct StoredMessage {
     pub is_outgoing: bool,
     pub raw_json: String,
 }
+
+/// Position in one thread's stored history: the `(ts, rowid)` of the oldest dated row a
+/// [`MessageStore::history_page`] read. The next page starts strictly below it, so rows that
+/// share a timestamp across a page boundary are neither skipped nor read twice.
+///
+/// `rowid` breaks `ts` ties because `idx_thread_ts (thread_id, ts)` already orders entries by
+/// it: the page needs no sort and no extra index. Message rows keep their `rowid` (they are
+/// written with `INSERT OR IGNORE` + `UPDATE`, and `messages` is never `VACUUM`ed, which the
+/// FTS index relies on too).
+///
+/// Take it only from a page result or [`MessageStore::history_cursor_at`], never from a
+/// message in RAM: RAM timestamps may be normalized or merged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct HistoryCursor {
+    pub ts: i64,
+    pub rowid: i64,
+}
+
+impl HistoryCursor {
+    /// The lower (older) of two cursors.
+    pub fn older(self, other: Self) -> Self {
+        self.min(other)
+    }
+}
+
+/// One keyset page of stored history, returned by [`MessageStore::history_page`].
+#[derive(Debug, Clone, Default)]
+pub struct HistoryPage {
+    /// Rows oldest-first: undated rows (`ts` NULL or `<= 0`, first page only) and then dated
+    /// rows ordered by `(ts, msg_id)`.
+    pub rows: Vec<StoredMessage>,
+    /// Number of dated rows in `rows`; compare it with the requested limit, not `rows.len()`.
+    pub dated_rows: usize,
+    /// Start of the next older page, or `None` when this page read no dated row.
+    pub next_cursor: Option<HistoryCursor>,
+    /// No dated row is stored below this page (`dated_rows < limit`).
+    pub reached_start: bool,
+}
+
+/// Result of [`MessageStore::hydrate_history_page`]: the page's bookkeeping without its rows,
+/// which were hydrated into the thread.
+#[derive(Debug, Clone, Default)]
+pub struct HydratedHistoryPage {
+    /// Dated SQLite rows read, before in-memory deduplication.
+    pub dated_rows: usize,
+    pub next_cursor: Option<HistoryCursor>,
+    pub reached_start: bool,
+}
+
 /// 1 tin trong hộp "Đã lưu" toàn cục (WaveA2). `due_at` epoch giây, 0 = không hẹn.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct SavedItem {
@@ -196,6 +245,58 @@ pub struct UnreadThreadSummary {
 
 /// FTS5 index over `messages.text` / `messages.sender_name`, keyed by `messages.rowid`.
 const FTS_TABLE: &str = "messages_fts";
+
+/// Columns every history read hydrates, in `StoredMessage` field order.
+macro_rules! history_columns {
+    () => {
+        "msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json"
+    };
+}
+
+/// Newest dated page of a thread (see [`MessageStore::history_page`]); last column is `rowid`.
+pub const HISTORY_PAGE_NEWEST_SQL: &str = concat!(
+    "SELECT ",
+    history_columns!(),
+    ", rowid FROM messages WHERE thread_id = ?1 AND ts > 0 ORDER BY ts DESC, rowid DESC LIMIT ?2"
+);
+
+/// Dated page strictly below the cursor `(ts, rowid) = (?2, ?3)`; last column is `rowid`.
+pub const HISTORY_PAGE_BEFORE_SQL: &str = concat!(
+    "SELECT ",
+    history_columns!(),
+    ", rowid FROM messages WHERE thread_id = ?1 AND ts > 0 AND (ts, rowid) < (?2, ?3)",
+    " ORDER BY ts DESC, rowid DESC LIMIT ?4"
+);
+
+/// Alias lookup when an incoming row carries a client id `?2`; `?3` is its target `msg_id`.
+/// Each `cli_msg_id` arm also states `<> ''` so the partial index `idx_messages_thread_cli`
+/// is usable and an empty parameter never matches rows that have no client id.
+/// `thread_id` sits inside every arm so SQLite answers each arm from an index (`MULTI-INDEX
+/// OR`) instead of walking every row of the thread.
+pub const CLI_ALIAS_LOOKUP_SQL: &str = "SELECT msg_id, COALESCE(text, ''), COALESCE(ts, 0), COALESCE(raw_json, '')
+     FROM messages
+     WHERE (thread_id = ?1 AND cli_msg_id = ?2 AND cli_msg_id <> '')
+        OR (thread_id = ?1 AND msg_id = ?2)
+        OR (thread_id = ?1 AND msg_id = ('out_' || ?2))
+        OR (thread_id = ?1 AND cli_msg_id = ?3 AND cli_msg_id <> '')
+     LIMIT 1";
+
+/// Lookup of a row whose `cli_msg_id` equals the target id `?2` (see [`CLI_ALIAS_LOOKUP_SQL`]).
+pub const CLI_EXACT_LOOKUP_SQL: &str = "SELECT msg_id, COALESCE(text, ''), COALESCE(ts, 0), COALESCE(raw_json, '')
+     FROM messages
+     WHERE thread_id = ?1 AND cli_msg_id = ?2 AND cli_msg_id <> ''
+     LIMIT 1";
+
+/// Rows of old data without a usable time; read once, with the newest page. Two arms so each
+/// is an index range instead of a walk over the whole thread.
+pub const HISTORY_UNDATED_SQL: &str = concat!(
+    "SELECT ",
+    history_columns!(),
+    " FROM messages WHERE thread_id = ?1 AND ts IS NULL",
+    " UNION ALL SELECT ",
+    history_columns!(),
+    " FROM messages WHERE thread_id = ?1 AND ts <= 0"
+);
 
 /// SQL expression folding `đ`/`Đ` to `d` (the FTS5 `unicode61` tokenizer strips every other
 /// Vietnamese diacritic itself but treats `đ` as a distinct letter).
@@ -2747,21 +2848,14 @@ impl MessageStore {
         if same_thread_exact.is_none() && !is_incoming_undo && !is_tombstone {
             let alias_id: Option<(String, String, i64, String)> = if !incoming_cli.is_empty() {
                 conn.query_row(
-                    "SELECT msg_id, COALESCE(text, ''), COALESCE(ts, 0), COALESCE(raw_json, '')
-                     FROM messages
-                     WHERE thread_id = ?1
-                       AND (cli_msg_id = ?2 OR msg_id = ?2 OR msg_id = ('out_' || ?2) OR cli_msg_id = ?3)
-                     LIMIT 1",
+                    CLI_ALIAS_LOOKUP_SQL,
                     params![thread_id, &incoming_cli, &target_msg_id],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .optional()?
             } else {
                 conn.query_row(
-                    "SELECT msg_id, COALESCE(text, ''), COALESCE(ts, 0), COALESCE(raw_json, '')
-                     FROM messages
-                     WHERE thread_id = ?1 AND cli_msg_id = ?2
-                     LIMIT 1",
+                    CLI_EXACT_LOOKUP_SQL,
                     params![thread_id, &target_msg_id],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
@@ -4004,6 +4098,158 @@ impl MessageStore {
     /// # Errors
     /// Returns an error if SQLite queries or the read transaction fail.
     pub fn hydrate_single_thread(&self, thread: &mut Thread, limit: usize) -> Result<usize> {
+        self.restore_thread_metadata(thread)?;
+        self.hydrate_one_thread_with(thread, |store, tid| Ok((store.messages_for(tid, limit)?, ())))
+            .map(|(raw_rows, ())| raw_rows)
+    }
+
+    /// Hydrate one keyset page of a thread's stored history into `thread`.
+    ///
+    /// Restores the same thread metadata as [`Self::hydrate_single_thread`] and turns rows into
+    /// messages with the same code, so a page looks exactly like the old window read. `before`
+    /// is `None` for the newest page (which also carries every undated row) or the cursor a
+    /// previous page returned. Safe to call from any background thread that owns the store.
+    ///
+    /// # Errors
+    /// Returns an error if SQLite queries or the read transaction fail.
+    pub fn hydrate_history_page(
+        &self,
+        thread: &mut Thread,
+        before: Option<&HistoryCursor>,
+        limit: usize,
+    ) -> Result<HydratedHistoryPage> {
+        self.restore_thread_metadata(thread)?;
+        self.hydrate_one_thread_with(thread, |store, tid| {
+            let page = store.history_page(tid, before, limit)?;
+            let info = HydratedHistoryPage {
+                dated_rows: page.dated_rows,
+                next_cursor: page.next_cursor,
+                reached_start: page.reached_start,
+            };
+            Ok((page.rows, info))
+        })
+        .map(|(_, info)| info)
+    }
+
+    /// Read one keyset page of `thread_id`'s stored rows, oldest-first.
+    ///
+    /// Dated rows (`ts > 0`) are ordered by `(ts, rowid)`; with `before = Some(c)` only rows
+    /// strictly below `c` are read, newest `limit` of them. Rows without a usable time (`ts`
+    /// NULL or `<= 0`, found in old data) cannot be ordered against a cursor, so the first page
+    /// (`before = None`) returns all of them ahead of its dated rows and later pages never do.
+    /// Callers own the cursor; pass back [`HistoryPage::next_cursor`] to walk further back.
+    ///
+    /// # Errors
+    /// Returns an error if the SQLite query fails.
+    pub fn history_page(
+        &self,
+        thread_id: &str,
+        before: Option<&HistoryCursor>,
+        limit: usize,
+    ) -> Result<HistoryPage> {
+        let limit_sql = i64::try_from(limit).unwrap_or(i64::MAX);
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<StoredMessage> {
+            let is_outgoing_num: i64 = row.get::<_, Option<i64>>(7)?.unwrap_or(0);
+            Ok(StoredMessage {
+                msg_id: row.get(0)?,
+                thread_id: row.get(1)?,
+                sender_id: row.get(2).unwrap_or_default(),
+                sender_name: row.get(3).unwrap_or_default(),
+                text: row.get(4).unwrap_or_default(),
+                msg_type: row.get(5).unwrap_or_default(),
+                ts: row.get::<_, Option<i64>>(6)?.unwrap_or(0),
+                is_outgoing: is_outgoing_num != 0,
+                raw_json: row.get(8).unwrap_or_default(),
+            })
+        };
+        let map_dated = |row: &rusqlite::Row<'_>| -> rusqlite::Result<(StoredMessage, i64)> {
+            Ok((map_row(row)?, row.get(9)?))
+        };
+        let mut dated: Vec<(StoredMessage, i64)> = match before {
+            Some(c) => {
+                let mut stmt = self.conn.prepare_cached(HISTORY_PAGE_BEFORE_SQL)?;
+                let rows = stmt
+                    .query_map(params![thread_id, c.ts, c.rowid, limit_sql], map_dated)?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                rows
+            }
+            None => {
+                let mut stmt = self.conn.prepare_cached(HISTORY_PAGE_NEWEST_SQL)?;
+                let rows = stmt
+                    .query_map(params![thread_id, limit_sql], map_dated)?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                rows
+            }
+        };
+        let dated_rows = dated.len();
+        dated.reverse();
+        let next_cursor = dated
+            .first()
+            .map(|(m, rowid)| HistoryCursor { ts: m.ts, rowid: *rowid });
+        let mut rows = if before.is_none() {
+            let mut stmt = self.conn.prepare_cached(HISTORY_UNDATED_SQL)?;
+            let undated = stmt
+                .query_map(params![thread_id], map_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            undated
+        } else {
+            Vec::new()
+        };
+        rows.extend(dated.into_iter().map(|(m, _)| m));
+        Ok(HistoryPage {
+            rows,
+            dated_rows,
+            next_cursor,
+            reached_start: dated_rows < limit,
+        })
+    }
+
+    /// Cursor at the oldest dated row of a thread, or `None` when it has no dated row.
+    ///
+    /// # Errors
+    /// Returns an error if the SQLite query fails.
+    pub fn oldest_history_cursor(&self, thread_id: &str) -> Result<Option<HistoryCursor>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT ts, rowid FROM messages
+                 WHERE thread_id = ?1 AND ts > 0
+                 ORDER BY ts ASC, rowid ASC LIMIT 1",
+                params![thread_id],
+                |r| {
+                    Ok(HistoryCursor {
+                        ts: r.get(0)?,
+                        rowid: r.get(1)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Cursor at one stored dated message of `thread_id`, so a page can start just below it
+    /// (for example to open history around a quoted message). `None` when the row is missing,
+    /// belongs to another thread, or has no usable time.
+    ///
+    /// # Errors
+    /// Returns an error if the SQLite query fails.
+    pub fn history_cursor_at(&self, thread_id: &str, msg_id: &str) -> Result<Option<HistoryCursor>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT ts, rowid FROM messages WHERE msg_id = ?1 AND thread_id = ?2 AND ts > 0",
+                params![msg_id, thread_id],
+                |r| {
+                    Ok(HistoryCursor {
+                        ts: r.get(0)?,
+                        rowid: r.get(1)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Restore persisted thread metadata (name, group flag, vanish timer, read-point).
+    fn restore_thread_metadata(&self, thread: &mut Thread) -> Result<()> {
         if let Some((st, st_contact_name)) = self.thread_with_contact_flag(&thread.id)? {
             if !st.name.trim().is_empty() {
                 if st_contact_name {
@@ -4021,7 +4267,16 @@ impl MessageStore {
             apply_stored_vanish(thread, &st, self);
             merge_stored_read_point(&mut thread.unread, &st.last_read_msg_id);
         }
+        Ok(())
+    }
 
+    /// Hydrate one thread inside a read transaction from the rows `read_rows` returns.
+    /// Yields the raw row count (before RAM deduplication) and `read_rows`' extra value.
+    fn hydrate_one_thread_with<X>(
+        &self,
+        thread: &mut Thread,
+        read_rows: impl FnOnce(&Self, &str) -> Result<(Vec<StoredMessage>, X)>,
+    ) -> Result<(usize, X)> {
         let tx = self
             .conn
             .is_autocommit()
@@ -4034,18 +4289,24 @@ impl MessageStore {
             .conn
             .prepare("SELECT startup_snapshot_json FROM messages WHERE msg_id = ?1")
             .ok();
-        let (raw_rows, _) = self.hydrate_thread_messages(
+        let mut extra = None;
+        let (raw_rows, _) = self.hydrate_thread_rows(
             thread,
-            limit,
             &mut owner_of,
             snapshot_query.as_mut(),
+            |store, tid| {
+                let (rows, x) = read_rows(store, tid)?;
+                extra = Some(x);
+                Ok(rows)
+            },
         )?;
         drop(snapshot_query);
         drop(owner_of);
         if let Some(tx) = tx {
             tx.commit()?;
         }
-        Ok(raw_rows)
+        let extra = extra.ok_or_else(|| anyhow::anyhow!("history rows were not read"))?;
+        Ok((raw_rows, extra))
     }
 
     fn hydrate_thread_messages(
@@ -4053,7 +4314,19 @@ impl MessageStore {
         t: &mut Thread,
         limit_per_thread: usize,
         owner_of: &mut rusqlite::Statement<'_>,
+        snapshot_query: Option<&mut rusqlite::Statement<'_>>,
+    ) -> Result<(usize, usize)> {
+        self.hydrate_thread_rows(t, owner_of, snapshot_query, |store, tid| {
+            store.messages_for(tid, limit_per_thread)
+        })
+    }
+
+    fn hydrate_thread_rows(
+        &self,
+        t: &mut Thread,
+        owner_of: &mut rusqlite::Statement<'_>,
         mut snapshot_query: Option<&mut rusqlite::Statement<'_>>,
+        read_rows: impl FnOnce(&Self, &str) -> Result<Vec<StoredMessage>>,
     ) -> Result<(usize, usize)> {
         let mut loaded_count = 0;
         let before = t.messages.len();
@@ -4071,7 +4344,7 @@ impl MessageStore {
                 params![t.id],
             );
         }
-        let saved_msgs = self.messages_for(&t.id, limit_per_thread)?;
+        let saved_msgs = read_rows(self, &t.id)?;
         let raw_rows = saved_msgs.len();
         for sm in saved_msgs {
                 let time = if sm.ts > 0 {
