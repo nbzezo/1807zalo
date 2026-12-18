@@ -5,6 +5,34 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-18
+
+### Tính năng mới
+
+- **Ghi chú**: Mục Ghi chú nằm dưới Tường nhà / Nhật ký trên thanh điều hướng. Ghi chú văn bản hoặc checklist, có màu, ghim, nhãn, lưu trữ, thùng rác, tìm kiếm, xem dạng lưới hoặc danh sách. Tự lưu khi ngừng gõ; lưu lỗi thì giữ bản nháp để thử lại.
+- **Ảnh, tệp và tin nhắn trong ghi chú**: Thêm ảnh bằng hộp chọn, kéo thả hoặc `Ctrl+V`; đính kèm tệp trên máy (được sao chép vào thư mục riêng của tài khoản) hoặc tệp trong hội thoại. Menu chuột phải trên tin nhắn có "Thêm vào ghi chú"; nút "Mở tin nhắn" đưa về đúng tin gốc.
+- **Task – Công việc và lịch hẹn**: Mục Task nằm dưới Ghi chú, hiện số việc quá hạn. Xem dạng danh sách theo ngày hoặc lịch ngày/tuần/tháng; lọc theo trạng thái, ưu tiên, nhãn và hội thoại. Popup tạo/sửa có checklist, ảnh, tệp, người và nhóm liên quan, `Ctrl+S` để lưu và hỏi lại trước khi bỏ thay đổi. Tạo nhanh từ tin nhắn bằng "Tạo công việc" hoặc "Tạo lịch hẹn".
+- **Nhắc lịch**: Ghi chú và Task đặt được lời nhắc một lần hoặc lặp hằng ngày, hằng tuần (Task thêm hằng tháng). Bấm thông báo mở đúng mục. Lời nhắc lỡ khi app đã tắt được báo bù một lần khi mở lại đúng tài khoản.
+- **Phân loại dùng chung**: Hội thoại, Ghi chú và Task dùng chung danh sách nhãn của từng tài khoản. Menu Phân loại có "+ Thêm phân loại" và "Quản lý phân loại" (đổi tên, đổi màu, kéo thả sắp xếp, xoá). Một mục gắn được nhiều nhãn. Phân loại cũ và bộ lọc thư mục cũ được chuyển sang tự động.
+- **Khởi động cùng Windows**: Công tắc trong Cài đặt nay thật sự thêm hoặc gỡ app khỏi danh sách khởi động của Windows, và luôn hiện đúng trạng thái, kể cả khi đã tắt trong Task Manager. Gỡ cài đặt sẽ xoá mục khởi động. Thiết lập cũ chưa từng có tác dụng nên bị bỏ qua: ai muốn dùng cần bật lại. Công tắc không còn hiện trên macOS/Linux.
+- **Có gì mới**: Hộp thoại cập nhật hiện ghi chú phát hành của bản mới. Sau khi nâng cấp, app hiện "Có gì mới" của bản đang dùng một lần, xem lại được trong Cài đặt kể cả khi ngoại tuyến.
+
+### Cải tiến
+
+- **Tắt Tường nhà / Nhật ký**: Công tắc mới trong Cài đặt → Giao diện (mặc định bật, lưu theo tài khoản). Khi tắt, app ẩn mọi lối vào Nhật ký và không tải bài viết, ảnh hay dữ liệu Nhật ký ngầm.
+- **Ẩn dòng Cloud của tôi** khỏi danh sách hội thoại; mở Cloud từ thanh bên. Tin nhắn Cloud vẫn tìm kiếm được.
+- **Biểu tượng mới** cho app: bong bóng chat với chữ "1807" dạng sóng âm.
+- **Gọi nhóm** đổi nhãn "Họp Zavi" thành "Video Call".
+- **Chuyển dữ liệu khi thêm tài khoản an toàn hơn**: Lịch sử cũ được sao chép bằng cơ chế sao lưu của SQLite và tệp gốc được giữ lại làm bản dự phòng.
+
+### Sửa lỗi
+
+- **Enter không gửi sau khi gắn thẻ @**: Chọn tên bằng chuột, `Tab` hoặc `Enter` giờ chốt thẻ một lần; `Enter` tiếp theo gửi tin như bình thường.
+- **Popup tin nhắn cướp bàn phím**: Popup thông báo đầy đủ không còn lấy tiêu điểm khi bạn đang gõ.
+- **App thoát khi đóng trình xem ảnh** lúc đang dùng trình đọc màn hình.
+- **Toast, lời nhắc và cuộc gọi đến** vẫn hiện khi đang mở popup Task.
+- **Tin nhắn hẹn giờ**: Không huỷ được tin đang gửi; app báo rõ khi không tìm thấy tin để huỷ hoặc gửi, và từ chối thời gian hẹn vượt giới hạn.
+
 ## [0.5.0] - 2026-12-16
 
 ### Giao diện
