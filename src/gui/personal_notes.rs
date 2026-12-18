@@ -9,7 +9,7 @@ use crate::personal_notes::{
 pub(super) struct NotesUi {
     pub open: bool,
     account: String,
-    loaded: bool,
+    pub(super) loaded: bool,
     notes: Vec<PersonalNote>,
     view: Option<NoteView>,
     query: String,
@@ -17,7 +17,7 @@ pub(super) struct NotesUi {
     list: bool,
     page: usize,
     // Keep failed drafts under their original owner even after forced session expiry.
-    drafts: HashMap<String, NoteDraft>,
+    pub(super) drafts: HashMap<String, NoteDraft>,
     pub(super) editor_open: bool,
     focus_editor: bool,
     menu_open: bool,
@@ -65,6 +65,12 @@ pub(super) struct NotesUi {
     /// The open note was started with Ctrl+Shift+N away from the board: its window floats
     /// over whatever screen is showing.
     pub(super) floating: bool,
+    /// Text of the "+ Thêm nhãn" field in the editor's label popover.
+    new_label: String,
+    /// Name typed there and confirmed with Enter; created (or reused) on the next frame.
+    pending_label: Option<String>,
+    /// Notes pinned to the desktop as their own windows.
+    pub(super) stickies: super::note_stickies::StickiesUi,
 }
 
 /// What a "Ghi chú mới" control asked for.
@@ -914,7 +920,7 @@ impl ZaloGuiApp {
         }
     }
 
-    fn edit_personal_note(&mut self, ctx: &egui::Context, note: PersonalNote) -> bool {
+    pub(super) fn edit_personal_note(&mut self, ctx: &egui::Context, note: PersonalNote) -> bool {
         if !self.flush_personal_note() {
             return false;
         }
@@ -1113,6 +1119,7 @@ impl ZaloGuiApp {
                 }
             }
         }
+        self.render_note_stickies(ctx, pal);
         if self.notes_ui.open || !self.notes_ui.editor_open {
             self.notes_ui.floating = false;
             return;
@@ -1515,6 +1522,27 @@ impl ZaloGuiApp {
         match result {
             Ok(()) => self.show_toast("Đã hoàn tác."),
             Err(error) => self.show_error_toast(format!("Chưa hoàn tác được: {error}"), None),
+        }
+    }
+
+    /// "+ Thêm nhãn" in the editor: reuse a label of that name (any case) or create it in the
+    /// shared catalog, then attach it to the open note.
+    fn attach_new_label(&mut self, account: &str, name: &str, now_ms: u64) {
+        let key = name.trim().to_lowercase();
+        let existing = |catalog: &[crate::labels::Label]| catalog.iter().find(|label| label.name.trim().to_lowercase() == key).map(|label| label.id);
+        let mut id = existing(&self.shared_labels.catalog);
+        if id.is_none() {
+            let color = crate::labels::DEFAULT_LABELS[self.shared_labels.catalog.len() % crate::labels::DEFAULT_LABELS.len()].1;
+            let name = name.trim().to_owned();
+            if self.change_labels(move |labels| labels.create(&name, color).map(|_| ())) {
+                id = existing(&self.shared_labels.catalog);
+            }
+        }
+        if let (Some(id), Some(draft)) = (id, self.notes_ui.drafts.get_mut(account)) {
+            if !draft.note.label_ids.contains(&id) {
+                draft.note.label_ids.push(id);
+                draft.changed(now_ms);
+            }
         }
     }
 
@@ -1978,6 +2006,9 @@ impl ZaloGuiApp {
         }
         self.handle_note_file_input(ctx);
         let account = self.user_uin.clone();
+        if let Some(name) = self.notes_ui.pending_label.take() {
+            self.attach_new_label(&account, &name, ui_now_ms(ctx));
+        }
         let Some(mut draft) = self.notes_ui.drafts.remove(&account) else {
             return;
         };
@@ -2026,6 +2057,7 @@ impl ZaloGuiApp {
         let mut source_to_open = None;
         let mut choose_conversation_file = None;
         let mut make_task = false;
+        let mut pin_desktop = false;
         let title_id = Id::new(("note_title", &account, self.notes_ui.editor_nonce));
         let nonce = self.notes_ui.editor_nonce;
         let tint = note_paper(pal, draft.note.color).map(|(paper, _)| with_alpha(paper, 235));
@@ -2386,16 +2418,25 @@ impl ZaloGuiApp {
                 menu_open |= reminder.open;
                 let catalog = &self.shared_labels.catalog;
                 let label_ids = &mut draft.note.label_ids;
+                let new_label = &mut self.notes_ui.new_label;
+                let pending_label = &mut self.notes_ui.pending_label;
                 let labels = controls::icon_popover(ui, pal, lucide::TAG, "Nhãn", !label_ids.is_empty(), live, |ui| {
-                    if catalog.is_empty() {
-                        ui.label(RichText::new("Chưa có nhãn. Tạo nhãn trong Quản lý phân loại.").role(TextRole::Label).color(pal.text_secondary));
-                    }
                     for label in catalog {
                         let mut active = label_ids.contains(&label.id);
                         if shared_labels::label_checkbox(ui, label, &mut active) {
                             label_ids.retain(|id| *id != label.id);
                             if active { label_ids.push(label.id); }
                         }
+                    }
+                    let field = ui.add(
+                        egui::TextEdit::singleline(new_label)
+                            .hint_text("+ Thêm nhãn")
+                            .desired_width(f32::INFINITY),
+                    ).named("Tên nhãn mới, nhấn Enter để tạo và gắn");
+                    if field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) && !new_label.trim().is_empty() {
+                        *pending_label = Some(new_label.trim().to_owned());
+                        new_label.clear();
+                        field.request_focus();
                     }
                 });
                 menu_open |= labels.open;
@@ -2439,6 +2480,10 @@ impl ZaloGuiApp {
                     }
                     if controls::menu_item(ui, pal, Some(lucide::SQUARE_CHECK), "Tạo công việc từ ghi chú", None, true, false).clicked() {
                         make_task = true;
+                        close(ui);
+                    }
+                    if controls::menu_item(ui, pal, Some(lucide::PIN), "Dán lên màn hình", None, true, false).clicked() {
+                        pin_desktop = true;
                         close(ui);
                     }
                     let choose = controls::menu_item(ui, pal, Some(lucide::FOLDER_OPEN), "Tệp trong hội thoại…", None, files_enabled, false);
@@ -2543,6 +2588,12 @@ impl ZaloGuiApp {
         if make_task {
             self.note_to_task(&account);
             return;
+        }
+        if pin_desktop && self.flush_personal_note() {
+            match self.notes_ui.drafts.get(&account).and_then(|draft| draft.note.id) {
+                Some(id) => self.pin_note_to_desktop(ctx, id),
+                None => self.show_toast("Hãy nhập nội dung rồi dán ghi chú lên màn hình."),
+            }
         }
         if discard && self.discard_note_files(&account) { close = true; }
         if delete {
@@ -2787,7 +2838,7 @@ pub(super) fn draw_icon_note(painter: &egui::Painter, center: Pos2, size: f32, c
 }
 
 /// Paper (background, ink) of a colored note in the current theme; `None` for the default.
-fn note_paper(pal: &ThemePalette, color: NoteColor) -> Option<(Color32, Color32)> {
+pub(super) fn note_paper(pal: &ThemePalette, color: NoteColor) -> Option<(Color32, Color32)> {
     super::tokens::fixed::note_paper(color).map(|paper| {
         if pal.is_dark {
             (rgb(paper.dark_bg), rgb(paper.dark_text))
@@ -2962,19 +3013,19 @@ impl NoteCard<'_> {
                         if !reveal {
                             ui.multiply_opacity(0.0);
                         }
-                        let trash = card_tool(ui, lucide::TRASH_2, "Chuyển vào thùng rác (Delete)", ink_soft, fill);
+                        let trash = card_tool(ui, lucide::TRASH_2, "Chuyển vào thùng rác (Delete)", ink_soft);
                         if trash.clicked() {
                             action = Some(CardAction::Trash);
                         }
-                        let archive = card_tool(ui, lucide::ARCHIVE, "Lưu trữ (E)", ink_soft, fill);
+                        let archive = card_tool(ui, lucide::ARCHIVE, "Lưu trữ (E)", ink_soft);
                         if archive.clicked() {
                             action = Some(CardAction::Archive);
                         }
-                        let pin = card_tool(ui, if note.pinned { lucide::PIN_OFF } else { lucide::PIN }, if note.pinned { "Bỏ ghim (P)" } else { "Ghim (P)" }, ink_soft, fill);
+                        let pin = card_tool(ui, if note.pinned { lucide::PIN_OFF } else { lucide::PIN }, if note.pinned { "Bỏ ghim (P)" } else { "Ghim (P)" }, ink_soft);
                         if pin.clicked() {
                             action = Some(CardAction::Pin);
                         }
-                        let palette = card_tool(ui, lucide::PALETTE, "Đổi màu", ink_soft, fill);
+                        let palette = card_tool(ui, lucide::PALETTE, "Đổi màu", ink_soft);
                         let popup_id = card_id.with("colors");
                         if palette.clicked() {
                             ui.memory_mut(|memory| memory.toggle_popup(popup_id));
@@ -3079,7 +3130,7 @@ impl NoteCard<'_> {
 }
 
 /// 26px icon button for the card toolbar, painted in the card's ink.
-fn card_tool(ui: &mut egui::Ui, icon: &str, tooltip: &str, ink: Color32, paper: Color32) -> egui::Response {
+pub(super) fn card_tool(ui: &mut egui::Ui, icon: &str, tooltip: &str, ink: Color32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
     if ui.is_rect_visible(rect) {
         if response.hovered() || response.has_focus() {
@@ -3089,7 +3140,6 @@ fn card_tool(ui: &mut egui::Ui, icon: &str, tooltip: &str, ink: Color32, paper: 
         if response.has_focus() {
             ui.painter().rect_stroke(rect, Rounding::same(13.0), Stroke::new(1.5_f32, ink));
         }
-        let _ = paper;
         ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon, icon_font(14.0), ink);
     }
     response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text_named(tooltip)

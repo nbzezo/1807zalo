@@ -50,6 +50,7 @@ mod thread_visibility;
 mod feed_lifecycle;
 mod shared_labels;
 mod personal_notes;
+mod note_stickies;
 mod personal_tasks;
 mod release_updates;
 mod note_board;
@@ -9180,6 +9181,7 @@ impl ZaloGuiApp {
             if parked && !self.allow_quit {
                 let pal = self.cached_palette;
                 self.render_note_reminder_popup(ctx, &pal);
+                self.render_note_stickies(ctx, &pal);
             }
             return;
         }

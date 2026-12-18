@@ -129,3 +129,20 @@ tôn trọng "ẩn nội dung khi khóa" (nội dung che đi khi ứng dụng kh
   nhớ đúng sau khởi động lại.
 - Chạy `python -B scripts/check_invariants.py`, `cargo clippy --all-targets -- -D warnings`,
   `cargo test --locked`; kiểm tra sáng/tối và khi thu hẹp cửa sổ.
+
+## 6. Trạng thái triển khai
+
+| Mục | Trạng thái | Ghi chú |
+| :--- | :--- | :--- |
+| N1 | Xong | Hàng dưới thẻ luôn giữ chỗ (kiểu Keep) nên rê chuột không làm bảng nhảy; bên trái là giờ sửa, bên phải Màu · Ghim · Lưu trữ · Xóa. Phím P / E / Delete khi thẻ có tiêu điểm. |
+| N2 | Xong | Lưu trữ và chuyển vào thùng rác từ thẻ có "Hoàn tác"; hoàn tác trả lại nguyên ghi chú, kể cả lịch nhắc, nếu ghi chú chưa bị đổi tiếp. |
+| N3 | Xong | Nút "Lọc · n" cạnh ô tìm. |
+| N4 | Xong | "Sửa 14:20" / "Sửa 12/12" / "Sửa 12/12/2025". |
+| N5 | Xong | Ctrl+Shift+N ở mọi màn hình; có trong bảng phím tắt Ctrl+/. |
+| N6 | Xong | Kéo thả hoặc Alt+mũi tên khi không có tìm kiếm/bộ lọc; cột `sort_key` không đổi `revision` nên bản nháp đang mở không bị xung đột. Ghi chú mới vẫn lên đầu. |
+| N7 | Xong | 12 màu giấy trong `tokens.rs`, test tương phản ≥ 4,5:1 cho cả hai theme. |
+| N8 | Xong | Ô "+ Thêm nhãn" trong popover Nhãn của cửa sổ ghi chú. |
+| N9 | Làm theo cách khác | Cửa sổ soạn trong ứng dụng vẫn một ghi chú một lúc (đổi kiến trúc bản nháp quá rủi ro). Nhu cầu "nhiều ghi chú trên màn hình, nhớ vị trí" được đáp ứng bằng N10: tối đa 8 ghi chú dán màn hình, mỗi cái nhớ vị trí, cỡ và chế độ luôn ở trên theo tài khoản, mở lại sau khi khởi động. Thu nhỏ dùng nút của hệ điều hành thay cho chồng bong bóng. |
+| N10 | Xong | Menu ⋮ của ghi chú → "Dán lên màn hình". Sửa nội dung và đánh dấu checklist ngay trên cửa sổ; chỉ đọc khi cùng ghi chú đang mở trong ứng dụng; ẩn khi khóa ứng dụng hoặc đổi tài khoản; tự gỡ khi ghi chú vào thùng rác. |
+
+Kiểm thử tự động: `tests/note_board_quick_notes.rs`. Chưa kiểm tra bằng mắt trên máy thật (môi trường build không có màn hình và tài khoản Zalo): cần thử sáng/tối, thu hẹp cửa sổ, kéo thả, và cửa sổ dán màn hình trên Windows.
