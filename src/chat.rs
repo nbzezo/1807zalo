@@ -1932,6 +1932,119 @@ pub fn merge_thread_into(
 
 /// Deduplicate `threads` in-place, merging entries that represent the same contact/group
 /// (by `id`, avatar hash, or non-generic display name) and preserving the authoritative/newer `id`.
+/// Copy of a thread without its messages, e.g. to remember which thread was selected.
+pub fn without_messages(thread: &mut Thread) -> Thread {
+    let messages = std::mem::take(&mut thread.messages);
+    let copy = thread.clone();
+    thread.messages = messages;
+    copy
+}
+
+fn dedupe_authoritative(auth: &std::collections::HashSet<String>, id: &str, is_group: bool) -> bool {
+    auth.contains(id) || (is_group && auth.contains(&group_wire_id(id)))
+}
+
+/// True when `a` and `b` would be merged by [`deduplicate_threads`].
+fn dedupe_pair_matches(
+    a: &Thread,
+    b: &Thread,
+    authoritative_ids: Option<&std::collections::HashSet<String>>,
+) -> bool {
+    if a.id == b.id {
+        return true;
+    }
+    if let Some(auth) = authoritative_ids {
+        if dedupe_authoritative(auth, &a.id, a.is_group)
+            && dedupe_authoritative(auth, &b.id, b.is_group)
+        {
+            return false;
+        }
+    }
+    threads_represent_same_contact(a, b)
+}
+
+fn is_dedupe_cloud_thread(thread: &Thread) -> bool {
+    thread.name.contains("Cloud của tôi")
+}
+
+fn is_server_message_id(id: &str) -> bool {
+    !id.is_empty() && !id.starts_with("out_") && !id.starts_with("local_")
+}
+
+/// Whether merging or adding `touched` threads into a list that was deduplicated before needs
+/// a full [`deduplicate_threads`] pass. Pairs of untouched threads are not compared again.
+fn needs_full_dedupe(
+    threads: &[Thread],
+    touched: &std::collections::HashSet<String>,
+    authoritative_ids: Option<&std::collections::HashSet<String>>,
+) -> bool {
+    let mut ids = std::collections::HashSet::with_capacity(threads.len());
+    for t in threads {
+        if t.id.is_empty() || t.id == "0" || !ids.insert(t.id.as_str()) {
+            return true;
+        }
+        if t.is_group && canonical_group_id(&t.id) != t.id {
+            return true;
+        }
+    }
+    let cloud_ids: std::collections::HashSet<&str> = threads
+        .iter()
+        .filter(|t| is_dedupe_cloud_thread(t))
+        .flat_map(|t| t.messages.iter())
+        .map(|m| m.id.as_str())
+        .filter(|id| is_server_message_id(id))
+        .collect();
+    for (row, t) in threads.iter().enumerate() {
+        if !touched.contains(&t.id) {
+            continue;
+        }
+        if is_dedupe_cloud_thread(t) && !cloud_ids.is_empty() {
+            return true;
+        }
+        if !is_dedupe_cloud_thread(t) && t.messages.iter().any(|m| cloud_ids.contains(m.id.as_str())) {
+            return true;
+        }
+        let collides = threads
+            .iter()
+            .enumerate()
+            .any(|(other, e)| other != row && dedupe_pair_matches(e, t, authoritative_ids));
+        if collides {
+            return true;
+        }
+    }
+    false
+}
+
+/// The per-thread clean-up [`deduplicate_threads`] applies to every thread.
+fn normalize_deduplicated_thread(t: &mut Thread) {
+    t.messages.retain(|m| m.text != "sendBubbleMessage");
+    if let Some(newest) = t.messages.last() {
+        if !newest.text.is_empty() && (t.preview.is_empty() || t.preview == "sendBubbleMessage") {
+            t.preview = newest.text.replace('\n', " ");
+            t.time = newest.time.clone();
+        }
+    }
+    repair_thread_quote_replies(&mut t.messages);
+}
+
+/// [`deduplicate_threads`] for a list that was deduplicated before and has since had `touched`
+/// threads merged or added. Returns `true` when a full pass ran (threads may have been merged,
+/// renamed or dropped); otherwise only the touched threads were cleaned up.
+pub fn deduplicate_touched(
+    threads: &mut Vec<Thread>,
+    touched: &std::collections::HashSet<String>,
+    authoritative_ids: Option<&std::collections::HashSet<String>>,
+) -> bool {
+    if needs_full_dedupe(threads, touched, authoritative_ids) {
+        deduplicate_threads(threads, authoritative_ids);
+        return true;
+    }
+    for t in threads.iter_mut().filter(|t| touched.contains(&t.id)) {
+        normalize_deduplicated_thread(t);
+    }
+    false
+}
+
 pub fn deduplicate_threads(
     threads: &mut Vec<Thread>,
     authoritative_ids: Option<&std::collections::HashSet<String>>,
@@ -1956,20 +2069,11 @@ pub fn deduplicate_threads(
                 t.time = newest.time.clone();
             }
         }
-        let is_auth = |auth: &std::collections::HashSet<String>, tid: &str, is_grp: bool| {
-            auth.contains(tid) || (is_grp && auth.contains(&group_wire_id(tid)))
-        };
-        if let Some(existing) = merged.iter_mut().find(|e| {
-            if e.id == t.id {
-                return true;
-            }
-            if let Some(auth) = authoritative_ids {
-                if is_auth(auth, &e.id, e.is_group) && is_auth(auth, &t.id, t.is_group) {
-                    return false;
-                }
-            }
-            threads_represent_same_contact(e, &t)
-        }) {
+        let is_auth = dedupe_authoritative;
+        if let Some(existing) = merged
+            .iter_mut()
+            .find(|e| dedupe_pair_matches(e, &t, authoritative_ids))
+        {
             let incoming_auth = if let Some(auth) = authoritative_ids {
                 is_auth(auth, &t.id, t.is_group) && !is_auth(auth, &existing.id, existing.is_group)
             } else {
@@ -1989,15 +2093,10 @@ pub fn deduplicate_threads(
     }
     let cloud_msg_ids: std::collections::HashSet<String> = merged
         .iter()
-        .filter(|t| t.name.contains("Cloud của tôi"))
+        .filter(|t| is_dedupe_cloud_thread(t))
         .flat_map(|t| t.messages.iter())
-        .filter_map(|m| {
-            if !m.id.is_empty() && !m.id.starts_with("out_") && !m.id.starts_with("local_") {
-                Some(m.id.clone())
-            } else {
-                None
-            }
-        })
+        .filter(|m| is_server_message_id(&m.id))
+        .map(|m| m.id.clone())
         .collect();
     if !cloud_msg_ids.is_empty() {
         for t in merged.iter_mut() {
@@ -2243,28 +2342,38 @@ pub fn save_threads_cache_for(uin: &str, threads: &[Thread]) {
     let slim: Vec<Thread> = threads
         .iter()
         .filter(|t| !t.id.trim().is_empty() && t.id.trim() != "0")
-        .map(|t| {
-            let mut summary = t.clone();
-            summary.refresh_sidebar_presentation();
-            if let Some(newest) = summary
-                .messages
-                .iter()
-                .max_by_key(|m| crate::clock::normalize_ts_ms(m.ts))
-            {
-                if summary.preview.trim().is_empty() && !newest.text.trim().is_empty() {
-                    summary.preview =
-                        resolve_thread_preview_source(&newest.text, Some(newest)).replace('\n', " ");
-                }
-                if summary.time.trim().is_empty() && !newest.time.trim().is_empty() {
-                    summary.time = newest.time.clone();
-                }
-            }
-            summary.messages.clear();
-            summary
-        })
+        .map(|t| thread_summary(t.clone()))
         .collect();
+    write_threads_cache_for(uin, &slim);
+}
+
+/// The thread-list entry of `summary`: sidebar fields filled from its newest message, no messages.
+pub fn thread_summary(mut summary: Thread) -> Thread {
+    summary.refresh_sidebar_presentation();
+    if let Some(newest) = summary
+        .messages
+        .iter()
+        .max_by_key(|m| crate::clock::normalize_ts_ms(m.ts))
+    {
+        if summary.preview.trim().is_empty() && !newest.text.trim().is_empty() {
+            summary.preview =
+                resolve_thread_preview_source(&newest.text, Some(newest)).replace('\n', " ");
+        }
+        if summary.time.trim().is_empty() && !newest.time.trim().is_empty() {
+            summary.time = newest.time.clone();
+        }
+    }
+    summary.messages = Vec::new();
+    summary
+}
+
+/// Write thread-list entries already made by [`thread_summary`].
+pub fn write_threads_cache_for(uin: &str, slim: &[Thread]) {
+    if !crate::account_manager::is_safe_uin(uin) {
+        return;
+    }
     with_account_storage_lock(|| {
-        if let Ok(text) = serde_json::to_string(&slim) {
+        if let Ok(text) = serde_json::to_string(slim) {
             let _ = std::fs::create_dir_all("accounts");
             let path = crate::account_manager::threads_snapshot_path(uin);
             let _ = crate::data_dir::write_private_atomic(&path, text.as_bytes());

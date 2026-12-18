@@ -9,6 +9,9 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 - **Tin gửi đi hiện ngay**: Bong bóng xuất hiện lúc bấm gửi với trạng thái "Đang gửi…", không chờ máy chủ trả lời. Tin bị từ chối ghi "Lỗi gửi"; tin mất kết nối giữa chừng ghi "Chưa rõ đã gửi". Cả hai có nút "Gửi lại" và "Xoá"; ứng dụng không tự gửi lại để tránh gửi trùng.
 - **Bớt khựng khi đang dùng**: Không còn trả RAM cho hệ điều hành lúc cửa sổ đang mở, chỉ làm khi thu nhỏ, ẩn xuống khay hoặc khoá. Lưu nháp, lưu bản cũ của tin đã sửa và kiểm tra script chạy ở luồng nền (`src/store_jobs.rs`).
+- **Nhận tin không còn sao chép cả danh sách hội thoại**: Mỗi tin đến hoặc tin gửi đi chỉ chuyển các hội thoại vừa đổi sang luồng lưu (`src/persist_queue.rs`); SQLite cũng chỉ ghi những hội thoại đó. Danh sách đầy đủ vẫn được lưu định kỳ và sau các thao tác hàng loạt.
+- **Gộp hội thoại trùng chỉ khi cần**: Sau khi nhận tin, ứng dụng chỉ kiểm tra hội thoại vừa đổi; lượt gộp toàn bộ chỉ chạy khi thật sự có trùng. Hội thoại đang mở không còn bị sao chép cả nội dung mỗi lần cập nhật.
+- **Tìm kiếm không còn làm khựng khi gõ**: Danh sách hội thoại lọc theo tên ngay khi gõ; phần tìm trong tin nhắn chờ ngừng gõ 0,25 giây rồi mới chạy, phần tra SQLite chạy ở luồng nền (`src/message_search.rs`). Kết quả được giữ lại thay vì tính lại mỗi khung hình, và việc sắp xếp danh sách chỉ đọc thời điểm tin cuối một lần cho mỗi hội thoại.
 - **Nhật ký khung hình chậm** (`ui_slow.log`): Ghi tên công đoạn và thời gian khi một khung hình quá 50 ms, không ghi nội dung chat.
 
 ## [0.6.0] - 2026-12-18

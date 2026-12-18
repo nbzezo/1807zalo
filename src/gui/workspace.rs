@@ -294,7 +294,8 @@ fn sanitize_sidebar_preview(raw: &str) -> (Option<bool>, String) {
 }
 
 /// Cached sidebar filter+sort result (query, filter, len, fingerprint, selected, indices, at).
-pub(crate) type ThreadListCache = Option<(String, String, usize, u64, usize, Vec<usize>, std::time::Instant)>;
+pub(crate) type ThreadListCache =
+    Option<(String, String, usize, u64, usize, Vec<usize>, crate::gui::MsgHits, std::time::Instant)>;
 
 impl ZaloGuiApp {
     fn confirm_composer_mention(&mut self, ctx: &egui::Context, id: Id, cursor: Option<usize>, name: &str) {
@@ -1812,6 +1813,19 @@ impl ZaloGuiApp {
                     });
                 }
 
+                let searching_messages = query.chars().count() >= 2;
+                let now = ui.input(|i| i.time);
+                let raw_query = if searching_messages { self.search_query.trim() } else { "" };
+                let search_settled = self.message_search.settle(raw_query, now) && searching_messages;
+                if searching_messages && !search_settled {
+                    let wait = self.message_search.wait_left(now);
+                    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(wait));
+                }
+                if search_settled {
+                    if let Some(q) = self.message_search.take_request() {
+                        self.start_message_search(ctx, q);
+                    }
+                }
                 // Sidebar cache (#135): skip re-filter+sort every frame unless
                 // query/filter/threads/selected changed or 500ms passed.
                 let cache_key_fingerprint: u64 = {
@@ -1838,6 +1852,8 @@ impl ZaloGuiApp {
                     self.archived_state.archived_threads.len().hash(&mut h);
                     self.archived_state.version.hash(&mut h);
                     self.archived_ui_rev.hash(&mut h);
+                    search_settled.hash(&mut h);
+                    self.message_search.version().hash(&mut h);
                     h.finish()
                 };
                 let pin_query_matched = self.check_search_query_matches_hidden_pin(&query);
@@ -1848,27 +1864,22 @@ impl ZaloGuiApp {
                     cache_key_fingerprint,
                     self.selected_thread_index,
                 );
-                let cached_indices: Option<Vec<usize>> = if query.chars().count() < 2 {
-                    match &self.thread_list_cache {
-                        Some((q, f, len, fp, sel, idx, at))
-                            if q == &cache_key.0
-                                && f == &cache_key.1
-                                && *len == cache_key.2
-                                && *fp == cache_key.3
-                                && *sel == cache_key.4
-                                && at.elapsed() < std::time::Duration::from_millis(500) =>
-                        {
-                            Some(idx.clone())
-                        }
-                        _ => None,
+                let cached: Option<(Vec<usize>, crate::gui::MsgHits)> = match &self.thread_list_cache {
+                    Some((q, f, len, fp, sel, idx, hits, at))
+                        if q == &cache_key.0
+                            && f == &cache_key.1
+                            && *len == cache_key.2
+                            && *fp == cache_key.3
+                            && *sel == cache_key.4
+                            && at.elapsed() < std::time::Duration::from_millis(500) =>
+                    {
+                        Some((idx.clone(), hits.clone()))
                     }
-                } else {
-                    None
+                    _ => None,
                 };
                 let (filtered_indices, msg_hits): (Vec<usize>, crate::gui::MsgHits) =
-                    if let Some(idx) = cached_indices {
-                        // msg_hits depend only on query; recompute cheaply only when querying
-                        (idx, Vec::new())
+                    if let Some(pair) = cached {
+                        pair
                     } else {
                 let search_outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let mut filtered_indices: Vec<usize> = self
@@ -1947,43 +1958,25 @@ impl ZaloGuiApp {
                         .map(|(i, _)| i)
                         .collect();
 
-                    filtered_indices.sort_by(|&a, &b| {
-                        let ta = &self.threads[a];
-                        let tb = &self.threads[b];
-                        let a_pinned = ta.presentation.pinned
-                            || self.settings.pinned_threads.contains(&ta.id)
-                            || crate::chat::is_pinned_in_list(
-                                &ta.id,
-                                ta.is_group,
-                                &self.settings.pinned_threads,
-                            );
-                        let b_pinned = tb.presentation.pinned
-                            || self.settings.pinned_threads.contains(&tb.id)
-                            || crate::chat::is_pinned_in_list(
-                                &tb.id,
-                                tb.is_group,
-                                &self.settings.pinned_threads,
-                            );
-                        if a_pinned != b_pinned {
-                            return b_pinned.cmp(&a_pinned);
-                        }
-                        let ts_a = ta
-                            .messages
-                            .iter()
-                            .map(|m| normalize_ts_ms(m.ts))
-                            .max()
-                            .unwrap_or(0);
-                        let ts_b = tb
-                            .messages
-                            .iter()
-                            .map(|m| normalize_ts_ms(m.ts))
-                            .max()
-                            .unwrap_or(0);
-                        ts_b.cmp(&ts_a)
-                    });
+                    let is_pinned = |t: &crate::chat::Thread| {
+                        t.presentation.pinned
+                            || self.settings.pinned_threads.contains(&t.id)
+                            || crate::chat::is_pinned_in_list(&t.id, t.is_group, &self.settings.pinned_threads)
+                    };
+                    let mut keyed: Vec<(usize, bool, i64)> = filtered_indices
+                        .iter()
+                        .map(|&i| {
+                            let t = &self.threads[i];
+                            let last_ts =
+                                t.messages.iter().map(|m| normalize_ts_ms(m.ts)).max().unwrap_or(0);
+                            (i, is_pinned(t), last_ts)
+                        })
+                        .collect();
+                    keyed.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.2.cmp(&a.2)));
+                    filtered_indices = keyed.into_iter().map(|(i, _, _)| i).collect();
 
                     let msg_hits: crate::gui::MsgHits =
-                        if query.chars().count() >= 2 && !pin_query_matched {
+                        if search_settled && !pin_query_matched {
                             let mut hits = Vec::new();
                             // RAM scan trước (nhanh, giữ hành vi cũ).
                             for (t_idx, t) in self.threads.iter().enumerate() {
@@ -2014,23 +2007,21 @@ impl ZaloGuiApp {
                             let use_db = pq.from.is_some() || pq.in_thread.is_some() || !pq.has.is_empty()
                                 || pq.before_ms.is_some() || pq.after_ms.is_some()
                                 || pq.is_starred || pq.is_pinned || !pq.phrases.is_empty() || !pq.hashtags.is_empty();
-                            if use_db || hits.len() < 25 {
-                                let db = crate::store::db_path_for_account(&self.user_uin);
-                                if let Ok(st) = crate::store::MessageStore::open_no_migrate(&db) {
-                                    if let Ok(db_hits) = st.search_messages_advanced(&pq, 25) {
-                                        for sm in db_hits {
-                                            if hits.len() >= 25 { break; }
-                                            if hits.iter().any(|(_, _, txt, _, _)| *txt == sm.text) { continue; }
-                                            let t_idx = self.threads.iter().position(|t| t.id == sm.thread_id).unwrap_or(usize::MAX);
-                                            if t_idx == usize::MAX { continue; }
-                                            let t = &self.threads[t_idx];
-                                            if self.is_thread_hidden_locked(&t.id, t.presentation.hidden) {
-                                                continue;
-                                            }
-                                            hits.push((t_idx, t.name.clone(), sm.text.clone(), crate::clock::message_time(sm.ts), t.is_group));
+                            if use_db || hits.len() < crate::message_search::MAX_HITS {
+                                crate::message_search::append_db_hits(
+                                    &mut hits,
+                                    self.message_search.db_hits(),
+                                    |(_, _, text, _, _)| text.as_str(),
+                                    |hit| {
+                                        let t_idx = self.threads.iter().position(|t| t.id == hit.thread_id)?;
+                                        let t = &self.threads[t_idx];
+                                        if self.is_thread_hidden_locked(&t.id, t.presentation.hidden) {
+                                            return None;
                                         }
-                                    }
-                                }
+                                        let time = crate::clock::message_time(hit.ts);
+                                        Some((t_idx, t.name.clone(), hit.text.clone(), time, t.is_group))
+                                    },
+                                );
                             }
                             hits
                         } else {
@@ -2053,6 +2044,7 @@ impl ZaloGuiApp {
                     cache_key.3,
                     cache_key.4,
                     filtered_indices.clone(),
+                    msg_hits.clone(),
                     std::time::Instant::now(),
                 ));
                 (filtered_indices, msg_hits)

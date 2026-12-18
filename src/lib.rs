@@ -33,11 +33,15 @@ pub mod note_draft;
 pub mod login;
 pub mod media;
 pub mod message_model;
+/// Debounced message search for the thread list.
+pub mod message_search;
 /// Exact quoted-message references in loaded conversations.
 pub mod message_navigation;
 /// Local echo of outgoing messages and its delivery states.
 pub mod outgoing;
 pub mod param_cipher;
+/// Batched thread persistence: only changed threads leave the UI thread.
+pub mod persist_queue;
 /// Group poll detail, vote state and request params.
 pub mod poll;
 pub mod qr;

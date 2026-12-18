@@ -630,6 +630,13 @@ pub(super) async fn handle_mobile_sync_controls(
     }
 }
 
+/// A batch is written only while its account is still the active one.
+fn persist_batch_is_active(batch: &crate::persist_queue::PersistBatch) -> bool {
+    crate::account_manager::is_safe_uin(&batch.uin)
+        && batch.uin == crate::account_manager::active_uin()
+        && batch.epoch == crate::account_manager::account_epoch()
+}
+
 pub enum WorkerCmd {
     /// Select a Desktop backup without blocking the GUI.
     PickDesktopBackup {
@@ -894,11 +901,7 @@ pub enum WorkerCmd {
         user_id: String,
         user_name: String,
     },
-    PersistThreads {
-        uin: String,
-        epoch: u64,
-        threads: Vec<Thread>,
-    },
+    PersistThreads(crate::persist_queue::PersistBatch),
     CheckForUpdates {
         silent: bool,
     },
@@ -3380,42 +3383,27 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                 ));
                 let backup_image_sem = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
                 let (persist_tx, persist_rx) =
-                    std::sync::mpsc::channel::<(String, u64, Vec<Thread>)>();
+                    std::sync::mpsc::channel::<crate::persist_queue::PersistBatch>();
                 let _ = std::thread::Builder::new()
                     .name("persist-threads".into())
                     .spawn(move || {
-                        while let Ok((mut uin, mut epoch, mut snapshot)) = persist_rx.recv() {
-                            while let Ok((next_uin, next_epoch, next_snapshot)) =
-                                persist_rx.try_recv()
-                            {
-                                if next_uin == uin && next_epoch == epoch {
-                                    snapshot = next_snapshot;
-                                } else {
-                                    if crate::account_manager::is_safe_uin(&uin)
-                                        && uin == crate::account_manager::active_uin()
-                                        && epoch == crate::account_manager::account_epoch()
-                                    {
-                                        let _ = crate::chat::persist_account_threads_and_summary(
-                                            &uin,
-                                            &snapshot,
-                                            true,
-                                        );
-                                    }
-                                    uin = next_uin;
-                                    epoch = next_epoch;
-                                    snapshot = next_snapshot;
+                        let mut summaries = crate::persist_queue::SummaryCache::default();
+                        let mut write = |batch: crate::persist_queue::PersistBatch| {
+                            if persist_batch_is_active(&batch) {
+                                if let Err(e) = crate::persist_queue::write(batch, &mut summaries) {
+                                    crate::logger::log_error("persist_threads", &e.to_string());
                                 }
                             }
-                            if crate::account_manager::is_safe_uin(&uin)
-                                && uin == crate::account_manager::active_uin()
-                                && epoch == crate::account_manager::account_epoch()
-                            {
-                                let _ = crate::chat::persist_account_threads_and_summary(
-                                    &uin,
-                                    &snapshot,
-                                    true,
-                                );
+                        };
+                        while let Ok(mut batch) = persist_rx.recv() {
+                            while let Ok(next) = persist_rx.try_recv() {
+                                if next.same_account(&batch) {
+                                    batch.absorb(next);
+                                } else {
+                                    write(std::mem::replace(&mut batch, next));
+                                }
                             }
+                            write(batch);
                         }
                     });
                 while let Some(cmd) = cmd_rx.recv().await {
@@ -3520,18 +3508,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 });
                             });
                         }
-                        WorkerCmd::PersistThreads {
-                            uin,
-                            epoch,
-                            threads: threads_snapshot,
-                        } => {
-                            if !crate::account_manager::is_safe_uin(&uin)
-                                || uin != crate::account_manager::active_uin()
-                                || epoch != crate::account_manager::account_epoch()
-                            {
+                        WorkerCmd::PersistThreads(batch) => {
+                            if !persist_batch_is_active(&batch) {
                                 continue;
                             }
-                            let _ = persist_tx.send((uin, epoch, threads_snapshot));
+                            let _ = persist_tx.send(batch);
                         }
                         WorkerCmd::Logout => {
                             if let Some(operation) = backup_operation.take() {
