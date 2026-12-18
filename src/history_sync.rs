@@ -612,6 +612,107 @@ pub fn next_cloud_page_action(
     }
 }
 
+/// Rollback switch for keyset history pages: `false` restores the old behaviour where every
+/// "Tải thêm" re-reads the newest `have + 300` rows ([`compute_local_db_window`]).
+pub const HISTORY_CURSOR_PAGES: bool = true;
+
+/// Rows per keyset page when "Tải thêm" continues below a known cursor.
+pub const HISTORY_PAGE_ROWS: usize = 300;
+
+/// Worker-side cursor for one thread's history walk.
+///
+/// `cursor` is the oldest stored row already delivered to the GUI, so every stored dated row
+/// at or above it is in the GUI's RAM. `gui_have` is the GUI's message count when that was
+/// last true; a later request with fewer messages means the GUI dropped rows and the cursor
+/// can no longer be trusted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryCursorState {
+    pub cursor: crate::store::HistoryCursor,
+    pub gui_have: usize,
+}
+
+/// How a `LoadGroupHistory` request reads SQLite.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HistoryDbRead {
+    /// Newest `limit` rows (the old window read). The GUI may be trimmed below it.
+    Window { limit: usize },
+    /// One page strictly below `before`; only the page is delivered, nothing is trimmed.
+    Page {
+        before: crate::store::HistoryCursor,
+        limit: usize,
+    },
+}
+
+impl HistoryDbRead {
+    /// Row limit the read used, for exhaustion checks (`dated rows < limit`).
+    pub fn limit(&self) -> usize {
+        match self {
+            Self::Window { limit } | Self::Page { limit, .. } => *limit,
+        }
+    }
+
+    pub fn is_page(&self) -> bool {
+        matches!(self, Self::Page { .. })
+    }
+}
+
+/// Choose the SQLite read for a request. Only an explicit "Tải thêm" with a trusted cursor
+/// reads a page; opening a thread and the first "Tải thêm" keep the window read.
+pub fn plan_history_db_read(
+    cursor_pages: bool,
+    user_initiated: bool,
+    have: usize,
+    min_window: usize,
+    state: Option<&HistoryCursorState>,
+) -> HistoryDbRead {
+    match state {
+        Some(st) if cursor_pages && user_initiated && have >= st.gui_have => HistoryDbRead::Page {
+            before: st.cursor,
+            limit: HISTORY_PAGE_ROWS,
+        },
+        _ => HistoryDbRead::Window {
+            limit: compute_local_db_window(have, min_window),
+        },
+    }
+}
+
+/// What one finished read delivered, for [`next_history_cursor_state`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryReadDelivery {
+    pub read: HistoryDbRead,
+    /// GUI message count the request carried.
+    pub have: usize,
+    /// Oldest dated row the read returned (`HydratedHistoryPage::next_cursor`).
+    pub read_oldest: Option<crate::store::HistoryCursor>,
+    /// No stored dated row lies below the read.
+    pub reached_start: bool,
+    /// Oldest dated stored row after a cloud walk persisted older messages, if one ran.
+    pub walked_oldest: Option<crate::store::HistoryCursor>,
+}
+
+/// Cursor to keep after a delivery, or `None` to forget it (the next "Tải thêm" then reads a
+/// window again).
+///
+/// A page moves the cursor to its oldest row (an empty page keeps it). A window read restarts
+/// it at the window's oldest row, whatever came before: every row above that was just
+/// delivered, so nothing can be skipped, and the GUI may have been trimmed or have dropped
+/// older rows since the last page. At worst a later page repeats a few rows the GUI has.
+pub fn next_history_cursor_state(delivery: HistoryReadDelivery) -> Option<HistoryCursorState> {
+    let base = match &delivery.read {
+        HistoryDbRead::Page { before, .. } => delivery.read_oldest.or(Some(*before)),
+        HistoryDbRead::Window { .. } => delivery.read_oldest,
+    };
+    let cursor = match (base, delivery.walked_oldest) {
+        (Some(c), Some(w)) if delivery.reached_start => Some(c.older(w)),
+        (None, Some(w)) if delivery.reached_start => Some(w),
+        (c, _) => c,
+    }?;
+    Some(HistoryCursorState {
+        cursor,
+        gui_have: delivery.have,
+    })
+}
+
 /// Compute the SQLite read window for a `LoadGroupHistory` request, respecting any prior
 /// window escalation (`min_window`) when earlier clicks hit a full raw window of duplicate rows.
 pub fn compute_local_db_window(have: usize, min_window: usize) -> usize {

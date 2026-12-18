@@ -3378,6 +3378,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                 let history_cloud_resume = std::sync::Arc::new(std::sync::Mutex::new(
                     std::collections::HashMap::<(u64, u64, String), (String, bool)>::new(),
                 ));
+                let history_db_cursor = std::sync::Arc::new(std::sync::Mutex::new(
+                    std::collections::HashMap::<
+                        (u64, u64, String),
+                        crate::history_sync::HistoryCursorState,
+                    >::new(),
+                ));
                 let history_pending_persist = std::sync::Arc::new(std::sync::Mutex::new(
                     std::collections::HashMap::<(u64, u64, String), Thread>::new(),
                 ));
@@ -3701,6 +3707,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     .unwrap_or_else(|e| e.into_inner())
                                     .clear();
                                 history_db_min_window
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .clear();
+                                history_db_cursor
                                     .lock()
                                     .unwrap_or_else(|e| e.into_inner())
                                     .clear();
@@ -5240,6 +5250,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             };
                             let inflight_map_clone = std::sync::Arc::clone(&history_load_inflight);
                             let db_window_map_clone = std::sync::Arc::clone(&history_db_min_window);
+                            let db_cursor_map_clone = std::sync::Arc::clone(&history_db_cursor);
                             let cloud_resume_map_clone =
                                 std::sync::Arc::clone(&history_cloud_resume);
                             let pending_persist_map_clone =
@@ -5282,11 +5293,22 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             .get(&inflight_key)
                                             .copied()
                                             .unwrap_or(0);
-                                        let load_limit =
-                                            crate::history_sync::compute_local_db_window(
-                                                current_req.have,
-                                                min_window,
-                                            );
+                                        let prev_cursor = db_cursor_map_clone
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner())
+                                            .get(&inflight_key)
+                                            .cloned();
+                                        let db_read = crate::history_sync::plan_history_db_read(
+                                            crate::history_sync::HISTORY_CURSOR_PAGES,
+                                            current_req.user_initiated,
+                                            current_req.have,
+                                            min_window,
+                                            prev_cursor.as_ref(),
+                                        );
+                                        let load_limit = db_read.limit();
+                                        let page_mode = db_read.is_page();
+                                        let have_eff = if page_mode { 0 } else { current_req.have };
+                                        let db_read_task = db_read.clone();
                                         let gid_db = group_id.clone();
                                         let db_path_read = db_path.clone();
                                         let req_is_group = current_req.is_group;
@@ -5306,20 +5328,53 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             let store =
                                                 crate::store::MessageStore::open(&db_path_read)
                                                     .map_err(|e| e.to_string())?;
-                                            let raw_rows = store
-                                                .hydrate_single_thread(&mut thread, load_limit)
-                                                .map_err(|e| e.to_string())?;
+                                            let page = if crate::history_sync::HISTORY_CURSOR_PAGES {
+                                                let before = match &db_read_task {
+                                                    crate::history_sync::HistoryDbRead::Page {
+                                                        before,
+                                                        ..
+                                                    } => Some(before),
+                                                    crate::history_sync::HistoryDbRead::Window {
+                                                        ..
+                                                    } => None,
+                                                };
+                                                store
+                                                    .hydrate_history_page(
+                                                        &mut thread,
+                                                        before,
+                                                        load_limit,
+                                                    )
+                                                    .map_err(|e| e.to_string())?
+                                            } else {
+                                                crate::store::HydratedHistoryPage {
+                                                    dated_rows: store
+                                                        .hydrate_single_thread(
+                                                            &mut thread,
+                                                            load_limit,
+                                                        )
+                                                        .map_err(|e| e.to_string())?,
+                                                    ..Default::default()
+                                                }
+                                            };
                                             let oldest = store.oldest_msg_id(&gid_db);
-                                            Ok::<(Thread, usize, Option<String>), String>((
-                                                thread, raw_rows, oldest,
-                                            ))
+                                            Ok::<
+                                                (
+                                                    Thread,
+                                                    crate::store::HydratedHistoryPage,
+                                                    Option<String>,
+                                                ),
+                                                String,
+                                            >((thread, page, oldest))
                                         })
                                         .await;
 
                                         let mut join_failed = false;
+                                        let mut read_page = crate::store::HydratedHistoryPage::default();
                                         let (mut t, raw_db_rows, db_oldest, db_read_ok, local_db_err) =
                                             match db_join {
-                                                Ok(Ok((thread, raw_rows, oldest))) => {
+                                                Ok(Ok((thread, page, oldest))) => {
+                                                    let raw_rows = page.dated_rows;
+                                                    read_page = page;
                                                     (thread, raw_rows, oldest, true, None)
                                                 }
                                                 Ok(Err(db_err)) => (
@@ -5425,12 +5480,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 performed_open_refresh = true;
                                             }
 
-                                            if loaded_from_db <= current_req.have
+                                            if loaded_from_db <= have_eff
                                                 || cloud_open_refresh
                                             {
                                                 if !is_cloud_backed
                                                     && current_req.user_initiated
-                                                    && loaded_from_db <= current_req.have
+                                                    && loaded_from_db <= have_eff
                                                 {
                                                     let mut one_list = vec![t.clone()];
                                                     let mut any_ok = false;
@@ -5510,7 +5565,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                         };
                                                     let had_local_cursor = cursor_id.is_some();
                                                     let mut can_walk_back = had_local_cursor
-                                                        && loaded_from_db <= current_req.have;
+                                                        && loaded_from_db <= have_eff;
 
                                                     if cursor_id.is_none() || cloud_open_refresh {
                                                         remaining_pages =
@@ -5563,7 +5618,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                                     server_exhausted = true;
                                                                     can_walk_back = false;
                                                                 } else if t.messages.len()
-                                                                    > current_req.have
+                                                                    > have_eff
                                                                 {
                                                                     can_walk_back = false;
                                                                 }
@@ -5754,6 +5809,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                     || t.avatar != before_avatar;
                                             }
                                             let cnt = t.messages.len();
+                                            let cnt_outcome = if page_mode && !is_cloud_backed {
+                                                loaded_from_db
+                                            } else {
+                                                cnt
+                                            };
                                             let has_thread_payload =
                                                 !t.messages.is_empty() || !t.name.is_empty();
                                             let remote_msgs_changed =
@@ -5762,11 +5822,16 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 && (remote_msgs_changed
                                                     || metadata_resolved
                                                     || has_pending_unsaved);
-                                            if !db_read_ok && cnt <= current_req.have {
+                                            if !db_read_ok && cnt_outcome <= have_eff {
                                                 api_error = api_error.or(local_db_err);
                                             }
                                             let mut persist_err: Option<String> = None;
+                                            let mut walked_oldest: Option<crate::store::HistoryCursor> =
+                                                None;
                                             if needs_persist {
+                                                let want_walked_oldest = ran_older_walk
+                                                    && older_walk_changed
+                                                    && crate::history_sync::HISTORY_CURSOR_PAGES;
                                                 let snapshot = t.clone();
                                                 let db_path_write = db_path.clone();
                                                 let wipe_gate_write =
@@ -5781,7 +5846,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                         .load(std::sync::atomic::Ordering::SeqCst)
                                                         != admission_wipe_gen
                                                     {
-                                                        return Ok::<(), String>(());
+                                                        return Ok::<_, String>(None);
                                                     }
                                                     let mut store =
                                                         crate::store::MessageStore::open(
@@ -5793,11 +5858,19 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                         std::slice::from_ref(&snapshot),
                                                     )
                                                     .map_err(|e| e.to_string())?;
-                                                    Ok::<(), String>(())
+                                                    let oldest = if want_walked_oldest {
+                                                        store
+                                                            .oldest_history_cursor(&snapshot.id)
+                                                            .ok()
+                                                            .flatten()
+                                                    } else {
+                                                        None
+                                                    };
+                                                    Ok::<_, String>(oldest)
                                                 })
                                                 .await
                                                 {
-                                                    Ok(Ok(())) => {}
+                                                    Ok(Ok(oldest)) => walked_oldest = oldest,
                                                     Ok(Err(e)) => persist_err = Some(e),
                                                     Err(e) => persist_err = Some(e.to_string()),
                                                 }
@@ -5824,7 +5897,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                         let mut win_map = db_window_map_clone
                                                             .lock()
                                                             .unwrap_or_else(|e| e.into_inner());
-                                                        if db_read_ok {
+                                                        if db_read_ok && !page_mode {
                                                             if let Some(next_win) =
                                                                 crate::history_sync::next_escalated_db_window(
                                                                     load_limit,
@@ -5863,8 +5936,18 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                         == poll_epoch
                                                 {
                                                     if has_thread_payload {
-                                                        delivered_count = delivered_count.max(cnt);
-                                                        let window_edge_ts =
+                                                        delivered_count = delivered_count.max(
+                                                            if page_mode {
+                                                                current_req
+                                                                    .have
+                                                                    .saturating_add(cnt_outcome)
+                                                            } else {
+                                                                cnt
+                                                            },
+                                                        );
+                                                        let window_edge_ts = if page_mode {
+                                                            None
+                                                        } else {
                                                             crate::history_sync::history_window_edge(
                                                                 // 1-1 rows have no cloud copy: never trim them.
                                                                 db_read_ok
@@ -5873,7 +5956,37 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                                 raw_db_rows,
                                                                 load_limit,
                                                                 &t.messages,
-                                                            );
+                                                            )
+                                                        };
+                                                        if db_read_ok
+                                                            && crate::history_sync::HISTORY_CURSOR_PAGES
+                                                        {
+                                                            let mut cursor_map = db_cursor_map_clone
+                                                                .lock()
+                                                                .unwrap_or_else(|e| e.into_inner());
+                                                            let delivery =
+                                                                crate::history_sync::HistoryReadDelivery {
+                                                                    read: db_read.clone(),
+                                                                    have: current_req.have,
+                                                                    read_oldest: read_page.next_cursor,
+                                                                    reached_start: read_page
+                                                                        .reached_start,
+                                                                    walked_oldest,
+                                                                };
+                                                            match crate::history_sync::next_history_cursor_state(
+                                                                delivery,
+                                                            ) {
+                                                                Some(next) => {
+                                                                    cursor_map.insert(
+                                                                        inflight_key.clone(),
+                                                                        next,
+                                                                    );
+                                                                }
+                                                                None => {
+                                                                    cursor_map.remove(&inflight_key);
+                                                                }
+                                                            }
+                                                        }
                                                         let _ = gui_tx_clone.send(
                                                             GuiEvent::HistoryThreadsLoaded {
                                                                 threads: vec![t],
@@ -5894,7 +6007,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                         && persist_err.is_none()
                                                         && db_read_ok
                                                         && !(hit_page_cap_with_more
-                                                            && cnt <= current_req.have);
+                                                            && cnt_outcome <= have_eff);
                                                     if let Some(err) = persist_err {
                                                         let _ = gui_tx_clone.send(
                                                             GuiEvent::HistoryStatusUpdate {
@@ -5905,7 +6018,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                             },
                                                         );
                                                     } else if hit_page_cap_with_more
-                                                        && cnt <= current_req.have
+                                                        && cnt_outcome <= have_eff
                                                         && api_error.is_none()
                                                     {
                                                         let _ = gui_tx_clone.send(
@@ -5919,8 +6032,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                         match crate::history_sync::decide_history_load_outcome(
                                                             is_cloud_backed,
                                                             current_req.user_initiated,
-                                                            current_req.have,
-                                                            cnt,
+                                                            have_eff,
+                                                            cnt_outcome,
                                                             effective_raw_rows,
                                                             load_limit,
                                                             server_exhausted,
@@ -5929,10 +6042,15 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                             crate::history_sync::HistoryLoadOutcome::LoadedMore {
                                                                 added,
                                                             } => {
+                                                                let total = if page_mode {
+                                                                    current_req.have.saturating_add(added)
+                                                                } else {
+                                                                    cnt
+                                                                };
                                                                 let _ = gui_tx_clone.send(
                                                                     GuiEvent::HistoryStatusUpdate {
                                                                         text: format!(
-                                                                            "✅ Đã tải thêm {added} tin nhắn cũ ({cnt} tin trong hội thoại)"
+                                                                            "✅ Đã tải thêm {added} tin nhắn cũ ({total} tin trong hội thoại)"
                                                                         ),
                                                                         account_uin: uin.clone(),
                                                                     },
