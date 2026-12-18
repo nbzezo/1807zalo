@@ -5,6 +5,19 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-18
+
+### Ghi chú nhanh hơn, kiểu Sticky Notes
+
+- **Thao tác ngay trên thẻ**: Ở tab Tất cả, rê chuột hoặc dùng Tab tới một thẻ để hiện Màu · Ghim · Lưu trữ · Xóa ở hàng dưới thẻ; phím P (ghim), E (lưu trữ), Delete (xóa) khi thẻ đang có tiêu điểm. Hàng này luôn giữ chỗ nên bảng không nhảy khi rê chuột, và bên trái ghi giờ sửa ("Sửa 14:20", "Sửa 12/12").
+- **Hoàn tác**: Lưu trữ hoặc chuyển ghi chú vào thùng rác từ thẻ không còn phải mở ghi chú; thông báo có nút "Hoàn tác" trả lại ghi chú như cũ, kể cả lịch nhắc.
+- **Lọc**: Nút "Lọc" cạnh ô tìm với Đã ghim, Có nhắc, Có tệp, Có checklist, Từ tin nhắn; nút hiện số bộ lọc đang bật.
+- **Ctrl+Shift+N ở mọi màn hình**: Mở ghi chú mới trong cửa sổ nổi ngay trên màn đang dùng (Tin nhắn, Công việc…), không phải chuyển trang. Có trong bảng phím tắt Ctrl+/.
+- **Sắp xếp tay**: Kéo thả thẻ hoặc Alt+mũi tên khi thẻ có tiêu điểm để đổi thứ tự trong nhóm Đã ghim / Ghi chú khác (khi không tìm kiếm hay lọc). Thứ tự được giữ khi sửa ghi chú; ghi chú mới vẫn lên đầu.
+- **12 màu giấy**: Bảng màu pastel mới (Vàng, Xanh chanh, Xanh lá, Xanh ngọc, Xanh dương, Chàm, Tím, Hồng, Đỏ, Cam, Nâu, Xám) có màu nền và màu chữ riêng cho giao diện sáng và tối; màu đã chọn trước đây giữ nguyên.
+- **Thêm nhãn tại chỗ**: Ô "+ Thêm nhãn" trong popover Nhãn của ghi chú tạo nhãn mới (hoặc dùng nhãn trùng tên) và gắn luôn.
+- **Dán lên màn hình**: Menu ⋮ của ghi chú → "Dán lên màn hình" mở ghi chú thành cửa sổ riêng, mặc định luôn ở trên cùng, tối đa 8 cái. Mỗi cửa sổ nhớ vị trí, cỡ và chế độ luôn ở trên, mở lại khi khởi động. Sửa nội dung và đánh dấu checklist ngay trên cửa sổ; chỉ đọc khi cùng ghi chú đang mở trong ứng dụng. Ẩn khi khóa ứng dụng, tự gỡ khi ghi chú vào thùng rác.
+
 ## [0.11.0] - 2026-12-18
 
 ### Chat mượt hơn khi hội thoại có nhiều tin
