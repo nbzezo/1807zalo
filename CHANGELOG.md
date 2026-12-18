@@ -13,6 +13,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Gộp hội thoại trùng chỉ khi cần**: Sau khi nhận tin, ứng dụng chỉ kiểm tra hội thoại vừa đổi; lượt gộp toàn bộ chỉ chạy khi thật sự có trùng. Hội thoại đang mở không còn bị sao chép cả nội dung mỗi lần cập nhật.
 - **Tìm kiếm không còn làm khựng khi gõ**: Danh sách hội thoại lọc theo tên ngay khi gõ; phần tìm trong tin nhắn chờ ngừng gõ 0,25 giây rồi mới chạy, phần tra SQLite chạy ở luồng nền (`src/message_search.rs`). Kết quả được giữ lại thay vì tính lại mỗi khung hình, và việc sắp xếp danh sách chỉ đọc thời điểm tin cuối một lần cho mỗi hội thoại.
 - **"Tải thêm" đọc tin cũ theo trang** (`src/store.rs`, `src/gui/worker.rs`): Từ lần bấm thứ hai, mỗi lần chỉ đọc 300 tin ngay dưới tin cũ nhất đã đọc từ SQLite, thay vì đọc lại toàn bộ `số tin đang có + 300` tin mới nhất; giao diện chỉ nhận trang mới. Tin cũ không có thời gian vẫn được nạp cùng lần đọc đầu. Hai câu tra mã tin phía máy (`cli_msg_id`) nay dùng chỉ mục thay vì quét cả cuộc trò chuyện.
+- **Đọc lịch sử từ máy nhanh hơn nhiều** (`src/hydrate_match.rs`): Khi dựng tin từ SQLite, mỗi tin không còn phải so với mọi tin đã dựng để tìm bản trùng; ứng dụng tra bảng theo mã và nội dung rồi mới áp đúng quy tắc khớp cũ. Mở lại 10.300 tin giảm từ vài giây xuống dưới 1 giây (đo trên dữ liệu giả).
 - **Nhật ký khung hình chậm** (`ui_slow.log`): Ghi tên công đoạn và thời gian khi một khung hình quá 50 ms, không ghi nội dung chat.
 
 ## [0.6.0] - 2026-12-18
