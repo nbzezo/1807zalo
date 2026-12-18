@@ -35,6 +35,11 @@ pub(super) struct TasksUi {
     related_query: String,
     pending_source: Option<crate::personal_notes::MessageSource>,
     files: files::TaskFilesUi,
+    /// Text of the one-line composer above the list.
+    quick_text: String,
+    /// A composer save is in flight; its text is cleared only once it is stored.
+    quick_pending: bool,
+    quick_refocus: bool,
 }
 
 impl Default for TasksUi {
@@ -67,6 +72,9 @@ impl Default for TasksUi {
             related_query: String::new(),
             pending_source: None,
             files: files::TaskFilesUi::default(),
+            quick_text: String::new(),
+            quick_pending: false,
+            quick_refocus: false,
         }
     }
 }
@@ -90,6 +98,8 @@ impl ZaloGuiApp {
         self.tasks_ui.opener = None;
         self.tasks_ui.return_focus = false;
         self.tasks_ui.work.cancel();
+        self.tasks_ui.quick_pending = false;
+        self.tasks_ui.quick_text.clear();
         self.tasks_ui.identity = None;
         self.tasks_ui.open = false;
         self.tasks_ui.loading = false;
@@ -107,6 +117,7 @@ impl ZaloGuiApp {
 
     pub(super) fn invalidate_tasks(&mut self) {
         self.tasks_ui.work.cancel();
+        self.tasks_ui.quick_pending = false;
         self.tasks_ui.loading = false;
         self.tasks_ui.loaded = false;
     }
@@ -149,6 +160,7 @@ impl ZaloGuiApp {
         {
             return;
         }
+        self.tasks_ui.quick_pending = false;
         if matches!(job, TaskJob::Save { .. } | TaskJob::Complete { .. } | TaskJob::Period { .. }) { self.invalidate_note_reminder_reads(); }
         let request = self
             .tasks_ui
@@ -208,6 +220,7 @@ impl ZaloGuiApp {
         }
         self.tasks_ui.loading = false;
         self.tasks_ui.work.cancel();
+        let quick = std::mem::take(&mut self.tasks_ui.quick_pending);
         match result {
             Ok(TaskReply::Cleaned(candidates, errors)) => {
                 if errors.is_empty() {
@@ -222,9 +235,12 @@ impl ZaloGuiApp {
                 self.tasks_ui.retry = None;
             }
             Ok(TaskReply::SaveRejected(error)) => {
-                if let Some(editor) = self.tasks_ui.editor.as_mut() {
-                    editor.error = error;
-                    editor.operation = None;
+                match self.tasks_ui.editor.as_mut() {
+                    Some(editor) if !quick => {
+                        editor.error = error;
+                        editor.operation = None;
+                    }
+                    _ => self.tasks_ui.error = error,
                 }
                 self.tasks_ui.retry = None;
             }
@@ -249,7 +265,11 @@ impl ZaloGuiApp {
                 self.tasks_ui.error.clear();
             }
             Ok(TaskReply::Saved(task)) => {
-                let editor_save = matches!(self.tasks_ui.retry, Some(TaskJob::Save { .. }));
+                let editor_save = matches!(self.tasks_ui.retry, Some(TaskJob::Save { .. })) && !quick;
+                if quick {
+                    self.tasks_ui.quick_text.clear();
+                    self.tasks_ui.quick_refocus = true;
+                }
                 if let Some(current) = self.tasks_ui.tasks.iter_mut().find(|t| t.id == task.id) {
                     *current = task;
                 } else {
@@ -272,7 +292,7 @@ impl ZaloGuiApp {
                     self.tasks_ui.retry = None;
                     return;
                 }
-                if matches!(self.tasks_ui.retry, Some(TaskJob::Save { .. })) {
+                if matches!(self.tasks_ui.retry, Some(TaskJob::Save { .. })) && !quick {
                     if let Some(editor) = self.tasks_ui.editor.as_mut() {
                         editor.error = error.clone();
                     }
@@ -296,6 +316,8 @@ impl ZaloGuiApp {
     pub(super) fn render_personal_tasks(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         let mut actions = TaskActions::default();
         let now = chrono::Utc::now().timestamp_millis();
+        self.render_task_editor(ctx, pal);
+        let list_enabled = self.tasks_ui.editor.is_none() || controls::pane_docked(ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(pal.bg_app).inner_margin(Margin::symmetric(20.0, 16.0)))
             .show(ctx, |ui| {
@@ -304,7 +326,7 @@ impl ZaloGuiApp {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                     ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
                     ui.add_enabled_ui(
-                        !self.account_switch_in_flight && self.tasks_ui.editor.is_none(),
+                        !self.account_switch_in_flight && list_enabled,
                         |ui| {
                             self.tasks_header(ui, pal, &mut actions);
                             self.tasks_notices(ui, pal, &mut actions);
@@ -320,6 +342,16 @@ impl ZaloGuiApp {
                     );
                 });
             });
+        if (actions.create.is_some() || actions.edit.is_some()) && self.tasks_ui.editor.is_some() && !self.guard_task_editor(false) {
+            actions.create = None;
+            actions.edit = None;
+        }
+        if let (Some(TaskJob::Complete { id, .. } | TaskJob::Period { id, .. }), Some(editor)) = (&actions.completion, &self.tasks_ui.editor) {
+            if editor.task.id == Some(*id) {
+                actions.completion = None;
+                self.show_toast("Công việc này đang mở. Hãy đổi trạng thái trong ngăn chi tiết rồi bấm Lưu.");
+            }
+        }
         if actions.cleanup {
             self.start_task_file_cleanup();
         } else if let Some(kind) = actions.create {
@@ -334,15 +366,110 @@ impl ZaloGuiApp {
             self.invalidate_tasks();
             self.tasks_ui.error.clear();
             self.tasks_ui.retry = None;
+        } else if let Some(text) = actions.quick {
+            self.save_quick_task(&text);
         } else if let Some(job) = actions.retry.or(actions.completion) {
             self.send_task_job(job);
         }
-        self.render_task_editor(ctx, pal);
         if self.tasks_ui.return_focus {
             self.tasks_ui.return_focus = false;
             if let Some(opener) = self.tasks_ui.opener.take() {
                 ctx.memory_mut(|m| m.request_focus(opener));
             }
+        }
+    }
+
+    /// Store a task typed in the one-line composer; the text stays until the save succeeds.
+    fn save_quick_task(&mut self, text: &str) {
+        let today = chrono::Local::now().date_naive();
+        let labels: Vec<(i64, &str)> = self.shared_labels.catalog.iter().map(|label| (label.id, label.name.as_str())).collect();
+        let parsed = super::task_quick_add::parse(text, today, &labels);
+        if parsed.title.is_empty() {
+            self.tasks_ui.error = "Nhập tiêu đề công việc, rồi thêm ngày giờ, #nhãn hoặc !ưu tiên nếu cần.".into();
+            return;
+        }
+        let mut task = match PersonalTask::new(&self.user_uin, TaskKind::Work) {
+            Ok(task) => task,
+            Err(error) => {
+                self.tasks_ui.error = error.to_string();
+                return;
+            }
+        };
+        task.content.title = parsed.title.clone();
+        task.label_ids = parsed.label_ids.clone();
+        if let Some(priority) = parsed.priority {
+            task.content.priority = priority;
+        }
+        let mut editor = crate::task_editor::TaskEditor::new(task);
+        if let Some(due) = parsed.due(today, super::date_pick::default_time()) {
+            editor.due = super::date_pick::format_field(due);
+        }
+        match editor.prepare_save() {
+            Ok((token, task)) => {
+                self.tasks_ui.error.clear();
+                self.send_task_job(TaskJob::Save { task: Box::new(task), token });
+                self.tasks_ui.quick_pending = self.tasks_ui.loading;
+            }
+            Err(error) => self.tasks_ui.error = error.to_string(),
+        }
+    }
+
+    /// One-line composer: "Gọi khách mai 9h #khách !cao". Shows what it understood while typing;
+    /// Enter saves. Disabled while a task is open in the detail pane.
+    fn task_quick_add(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, actions: &mut TaskActions) {
+        let enabled = self.tasks_ui.editor.is_none() && !self.tasks_ui.loading;
+        let id = ui.make_persistent_id("task_quick_add");
+        let focused = ui.memory(|memory| memory.has_focus(id));
+        let mut submit = false;
+        styled_input_frame(pal, focused)
+            .inner_margin(Margin::symmetric(10.0, 4.0))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(lucide::PLUS).font(icon_font(14.0)).color(pal.primary_text));
+                    let hint = if self.tasks_ui.editor.is_some() {
+                        "Đóng công việc đang mở để thêm nhanh"
+                    } else {
+                        "Thêm công việc… vd: Gọi khách mai 9h #khách !cao"
+                    };
+                    let response = ui
+                        .add_enabled(
+                            enabled,
+                            egui::TextEdit::singleline(&mut self.tasks_ui.quick_text)
+                                .id(id)
+                                .frame(false)
+                                .hint_text(hint)
+                                .desired_width(ui.available_width()),
+                        )
+                        .named("Thêm nhanh công việc");
+                    if self.tasks_ui.quick_refocus && enabled {
+                        self.tasks_ui.quick_refocus = false;
+                        response.request_focus();
+                    }
+                    submit = response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                });
+            });
+        let text = self.tasks_ui.quick_text.trim();
+        if focused && !text.is_empty() {
+            let today = chrono::Local::now().date_naive();
+            let labels: Vec<(i64, &str)> = self.shared_labels.catalog.iter().map(|label| (label.id, label.name.as_str())).collect();
+            let parsed = super::task_quick_add::parse(text, today, &labels);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(10.0, 4.0);
+                if let Some(due) = parsed.due(today, super::date_pick::default_time()) {
+                    controls::meta(ui, lucide::CLOCK, &format!("Hạn {}", due.format("%d/%m %H:%M")), pal.text_secondary);
+                }
+                for label in self.shared_labels.catalog.iter().filter(|label| parsed.label_ids.contains(&label.id)) {
+                    controls::meta(ui, lucide::TAG, &label.name, rgb(label.color));
+                }
+                if let Some(priority) = parsed.priority {
+                    controls::meta(ui, lucide::FLAG, priority_name(priority), pal.text_secondary);
+                }
+                ui.label(RichText::new("Enter để thêm").role(TextRole::Caption).color(pal.text_muted));
+            });
+        }
+        if submit && !text.is_empty() {
+            actions.quick = Some(text.to_owned());
         }
     }
 
@@ -545,6 +672,7 @@ impl ZaloGuiApp {
                 }
             }
         });
+        self.task_quick_add(ui, pal, actions);
         let quick = self.tasks_ui.quick;
         let rows: Vec<TaskRowRef> = rows.into_iter().filter(|row| quick.matches(row.bucket)).collect();
         let range = note_board::page_range(&mut self.tasks_ui.page, rows.len());
@@ -711,6 +839,8 @@ struct TaskActions {
     retry: Option<TaskJob>,
     reload: bool,
     cleanup: bool,
+    /// Text submitted from the one-line composer.
+    quick: Option<String>,
 }
 
 /// Shared inputs of every task row.

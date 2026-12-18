@@ -1381,6 +1381,16 @@ pub mod lucide {
     pub const LIST: &str = "\u{e106}";
     pub const MAP_PIN: &str = "\u{e111}";
     pub const STICKY_NOTE: &str = "\u{e303}";
+    pub const ARCHIVE: &str = "\u{e041}";
+    pub const TAG: &str = "\u{e17f}";
+    pub const PALETTE: &str = "\u{e1dd}";
+    pub const ELLIPSIS_VERTICAL: &str = "\u{e0b7}";
+    pub const SQUARE_CHECK: &str = "\u{e16a}";
+    pub const PIN_OFF: &str = "\u{e2b6}";
+    pub const CIRCLE_DOT: &str = "\u{e345}";
+    pub const CHEVRON_UP: &str = "\u{e070}";
+    pub const GRIP_VERTICAL: &str = "\u{e0eb}";
+    pub const PENCIL: &str = "\u{e1f9}";
     pub const LOG_OUT: &str = "\u{e10e}";
     pub const FILE_TEXT: &str = "\u{e0cc}";
     pub const FILM: &str = "\u{e0d0}";

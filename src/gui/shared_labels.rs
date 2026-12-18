@@ -1,4 +1,5 @@
 use super::*;
+use super::controls;
 use crate::labels::{Label, LabelTarget, Labels};
 
 pub(super) fn label_checkbox(ui: &mut egui::Ui, label: &Label, active: &mut bool) -> bool {
@@ -196,14 +197,20 @@ impl ZaloGuiApp {
                 ui.label(RichText::new("Dùng chung cho hội thoại, Ghi chú và Task.")
                     .role(TextRole::Label).color(pal.text_secondary));
                 let catalog = self.shared_labels.catalog.clone();
-                egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 280.0).max(80.0))
+                egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 300.0).max(80.0))
                     .show(ui, |ui| {
                         for (index, label) in catalog.iter().enumerate() {
                             ui.push_id(label.id, |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    let (swatch, _) = ui.allocate_exact_size(egui::vec2(12.0, 18.0), egui::Sense::hover());
-                                    ui.painter().circle_filled(swatch.center(), 4.0, rgb(label.color));
-                                    let name = ui.add(egui::Label::new(&label.name).sense(egui::Sense::click_and_drag()));
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    let editing = self.shared_labels.editing == Some(label.id);
+                                    let (handle, _) = ui.allocate_exact_size(egui::vec2(12.0, 30.0), egui::Sense::hover());
+                                    ui.painter().text(handle.center(), egui::Align2::CENTER_CENTER, lucide::GRIP_VERTICAL, icon_font(13.0), pal.text_muted);
+                                    let (swatch, _) = ui.allocate_exact_size(egui::vec2(14.0, 18.0), egui::Sense::hover());
+                                    ui.painter().circle_filled(swatch.center(), 5.0, rgb(label.color));
+                                    let text = RichText::new(&label.name).role(TextRole::Body);
+                                    let text = if editing { text.color(pal.primary_text).strong() } else { text.color(pal.text_primary) };
+                                    let name = ui.add(egui::Label::new(text).sense(egui::Sense::click_and_drag()));
                                     let name = name.on_hover_text("Kéo để sắp xếp hoặc dùng nút Lên và Xuống");
                                     if name.drag_started() { name.dnd_set_drag_payload(label.id); }
                                     if let Some(from) = name.dnd_release_payload::<i64>() {
@@ -213,74 +220,92 @@ impl ZaloGuiApp {
                                             self.change_labels(|labels| labels.reorder(&order));
                                         }
                                     }
-                                    if ui.button("Sửa").named(&format!("Sửa phân loại {}", label.name)).clicked() {
-                                        self.shared_labels.editing = Some(label.id);
-                                        self.shared_labels.name = label.name.clone();
-                                        self.shared_labels.color = label.color;
-                                        self.shared_labels.error.clear();
-                                    }
-                                    for (text, destination) in [("Lên", index.checked_sub(1)),
-                                        ("Xuống", (index + 1 < catalog.len()).then_some(index + 1))] {
-                                        if ui.add_enabled(destination.is_some(), egui::Button::new(text))
-                                            .named(&format!("{text}: {}", label.name)).clicked() {
-                                            if let Some(destination) = destination {
-                                                let mut order: Vec<_> = catalog.iter().map(|l| l.id).collect();
-                                                order.swap(index, destination);
-                                                self.change_labels(|labels| labels.reorder(&order));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.spacing_mut().item_spacing.x = 0.0;
+                                        if controls::icon_button(ui, pal, lucide::TRASH_2, &format!("Xóa phân loại {}", label.name), true).clicked() {
+                                            self.shared_labels.confirm_delete = Some(label.id);
+                                        }
+                                        if controls::icon_button(ui, pal, lucide::PENCIL, &format!("Sửa phân loại {}", label.name), true).clicked() {
+                                            self.shared_labels.editing = Some(label.id);
+                                            self.shared_labels.name = label.name.clone();
+                                            self.shared_labels.color = label.color;
+                                            self.shared_labels.error.clear();
+                                        }
+                                        for (icon, text, destination) in [(lucide::CHEVRON_DOWN, "Xuống", (index + 1 < catalog.len()).then_some(index + 1)),
+                                            (lucide::CHEVRON_UP, "Lên", index.checked_sub(1))] {
+                                            if controls::icon_button(ui, pal, icon, &format!("{text}: {}", label.name), destination.is_some()).clicked() {
+                                                if let Some(destination) = destination {
+                                                    let mut order: Vec<_> = catalog.iter().map(|l| l.id).collect();
+                                                    order.swap(index, destination);
+                                                    self.change_labels(|labels| labels.reorder(&order));
+                                                }
                                             }
                                         }
-                                    }
-                                    if ui.button("Xóa").named(&format!("Xóa phân loại {}", label.name)).clicked() { self.shared_labels.confirm_delete = Some(label.id); }
+                                    });
                                 });
                             });
                         }
                     });
                 ui.separator();
-                if self.shared_labels.editing.is_some() {
-                    ui.label("Sửa phân loại");
-                    if ui.button("Tạo phân loại khác").clicked() {
+                ui.horizontal(|ui| {
+                    let heading = if self.shared_labels.editing.is_some() { "Sửa phân loại" } else { "Thêm phân loại" };
+                    ui.label(RichText::new(heading).font(role_font_weighted(TextRole::Label, Weight::SemiBold)).color(pal.text_primary));
+                    if self.shared_labels.editing.is_some() && controls::text_button(ui, pal, Some(lucide::PLUS), "Tạo phân loại khác", true).clicked() {
                         self.shared_labels.editing = None; self.shared_labels.name.clear();
                     }
-                } else { ui.label("Thêm phân loại"); }
-                ui.label("Tên phân loại");
-                ui.add(egui::TextEdit::singleline(&mut self.shared_labels.name).desired_width(ui.available_width())).named("Tên phân loại");
+                });
+                ui.add(egui::TextEdit::singleline(&mut self.shared_labels.name).hint_text("Tên phân loại").desired_width(ui.available_width())).named("Tên phân loại");
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Màu");
-                    ui.color_edit_button_srgb(&mut self.shared_labels.color);
-                    for (index, channel) in ["R", "G", "B"].iter().enumerate() {
-                        ui.add(egui::DragValue::new(&mut self.shared_labels.color[index]).range(0..=255)
-                            .prefix(format!("{channel}: "))).named(&format!("Màu {channel}"));
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.label(RichText::new("Màu").role(TextRole::Label).color(pal.text_muted));
+                    for (name, color) in crate::labels::DEFAULT_LABELS {
+                        let selected = self.shared_labels.color == color;
+                        let (rect, response) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
+                        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, format!("Màu như {name}")));
+                        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        ui.painter().circle_filled(rect.center(), 9.0, rgb(color));
+                        if selected {
+                            ui.painter().circle_stroke(rect.center(), 11.5, egui::Stroke::new(2.0_f32, pal.primary));
+                        }
+                        if response.clicked() { self.shared_labels.color = color; }
                     }
+                    ui.color_edit_button_srgb(&mut self.shared_labels.color).on_hover_text("Màu khác");
                 });
                 if !self.shared_labels.error.is_empty() {
-                    ui.label(RichText::new(&self.shared_labels.error).role(TextRole::Label).color(pal.text_primary));
+                    ui.label(RichText::new(&self.shared_labels.error).role(TextRole::Label).color(pal.danger_text));
                 }
-                if ui.button("Lưu").clicked() {
-                    let name = self.shared_labels.name.clone();
-                    let color = self.shared_labels.color;
-                    let editing = self.shared_labels.editing;
-                    if self.change_labels(|labels| match editing {
-                        Some(id) => labels.edit(id, &name, color),
-                        None => labels.create(&name, color).map(|_| ()),
-                    }) {
-                        self.shared_labels.name.clear(); self.shared_labels.editing = None;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let label = if self.shared_labels.editing.is_some() { "Lưu" } else { "Thêm phân loại" };
+                    if controls::primary_button(ui, pal, label, !self.shared_labels.name.trim().is_empty()).clicked() {
+                        let name = self.shared_labels.name.clone();
+                        let color = self.shared_labels.color;
+                        let editing = self.shared_labels.editing;
+                        if self.change_labels(|labels| match editing {
+                            Some(id) => labels.edit(id, &name, color),
+                            None => labels.create(&name, color).map(|_| ()),
+                        }) {
+                            self.shared_labels.name.clear(); self.shared_labels.editing = None;
+                        }
+                    }
+                });
+            });
+        if let Some(id) = self.shared_labels.confirm_delete {
+            let name = self.shared_labels.catalog.iter().find(|l| l.id == id).map(|l| l.name.clone()).unwrap_or_default();
+            let body = format!("Xóa phân loại “{name}” khỏi hội thoại, Ghi chú, Task và bộ lọc thư mục? Nội dung và nhãn khác được giữ lại.");
+            let spec = controls::Confirm { title: "Xóa phân loại?", body: &body, confirm: "Xác nhận xóa", cancel: "Hủy", danger: true, enabled: true };
+            match controls::confirm_dialog(ctx, pal, egui::Id::new(("shared_label_delete", id)), &spec) {
+                Some(true) => {
+                    if self.change_labels(|labels| labels.delete(id)) {
+                        self.shared_labels.confirm_delete = None;
+                        if self.shared_labels.editing == Some(id) {
+                            self.shared_labels.editing = None; self.shared_labels.name.clear();
+                        }
                     }
                 }
-                if let Some(id) = self.shared_labels.confirm_delete {
-                    ui.separator();
-                    let name = catalog.iter().find(|l| l.id == id).map(|l| l.name.as_str()).unwrap_or("");
-                    ui.label(format!("Xóa phân loại “{name}” khỏi hội thoại, Ghi chú, Task và bộ lọc thư mục? Nội dung và nhãn khác được giữ lại."));
-                    ui.horizontal(|ui| {
-                        if ui.button("Hủy").clicked() { self.shared_labels.confirm_delete = None; }
-                        if ui.button("Xác nhận xóa").clicked() && self.change_labels(|labels| labels.delete(id)) {
-                            self.shared_labels.confirm_delete = None;
-                            if self.shared_labels.editing == Some(id) {
-                                self.shared_labels.editing = None; self.shared_labels.name.clear();
-                            }
-                        }
-                    });
-                }
-            });
+                Some(false) => self.shared_labels.confirm_delete = None,
+                None => {}
+            }
+        }
         self.shared_labels.manager_open = open;
         if !open {
             self.shared_labels.opened = false;

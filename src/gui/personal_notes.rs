@@ -1004,6 +1004,8 @@ impl ZaloGuiApp {
         let mut create = None;
         let mut manage_labels = false;
         let mut selected = None;
+        self.render_note_editor(ctx, pal);
+        let board_enabled = !self.notes_ui.editor_open || controls::pane_docked(ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(pal.bg_app).inner_margin(Margin::symmetric(20.0, 16.0)))
             .show(ctx, |ui| {
@@ -1011,7 +1013,7 @@ impl ZaloGuiApp {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                     ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
                     ui.add_enabled_ui(
-                        !self.notes_ui.editor_open && self.notes_ui.message_import.is_none() && !self.account_switch_in_flight,
+                        board_enabled && self.notes_ui.message_import.is_none() && !self.account_switch_in_flight,
                         |ui| {
                             let filters_before = (
                                 self.notes_ui.view,
@@ -1201,7 +1203,6 @@ impl ZaloGuiApp {
         } else if let Some(note) = selected {
             self.edit_personal_note(ctx, note);
         }
-        self.render_note_editor(ctx, pal);
         self.render_note_import(ctx);
         self.render_note_file_chooser(ctx);
     }
@@ -1543,7 +1544,6 @@ impl ZaloGuiApp {
         let before = draft.note.clone();
         let menu_was_open = std::mem::take(&mut self.notes_ui.menu_open);
         let mut menu_open = false;
-        let mut open = true;
         let mut close = false;
         let mut retry = false;
         let mut delete = false;
@@ -1551,328 +1551,415 @@ impl ZaloGuiApp {
         let mut source_to_open = None;
         let mut choose_conversation_file = None;
         let title_id = Id::new(("note_title", &account, self.notes_ui.editor_nonce));
-        let heading = if draft.note.id.is_none() { "Ghi chú mới" } else { "Chỉnh sửa ghi chú" };
-        controls::drawer(heading, Id::new(("note_editor", &account, self.notes_ui.editor_nonce)), ctx.screen_rect())
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-                ui.horizontal_wrapped(|ui| {
-                    let files_enabled = draft.note.deleted_at_ms.is_none() && self.notes_ui.picking.is_none();
-                    for (icon, label, mode) in [(lucide::IMAGE, "Thêm ảnh", attachments::PickMode::Images), (lucide::PAPERCLIP, "Đính kèm tệp", attachments::PickMode::Files)] {
-                        if controls::icon_button(ui, pal, icon, label, files_enabled).clicked() {
-                            let nonce = self.notes_ui.editor_nonce;
-                            if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::PickNoteAttachments { task: false, account: account.clone(), nonce, mode, paths: None, clipboard_image: false }).is_ok()) {
-                                self.notes_ui.picking = Some((account.clone(), nonce));
-                                self.notes_ui.file_error.clear();
-                            } else {
-                                self.notes_ui.file_error = "Không thể mở hộp chọn tệp. Hãy thử lại.".into();
-                            }
-                        }
+        let nonce = self.notes_ui.editor_nonce;
+        let tint = (draft.note.color != NoteColor::Default)
+            .then(|| with_alpha(note_accent(pal, draft.note.color), if pal.is_dark { 46 } else { 38 }));
+        let pane = controls::detail_pane(ctx, pal, Id::new(("note_editor", &account, nonce)), tint, |ui| {
+            let trashed = draft.note.deleted_at_ms.is_some();
+            let live = !trashed;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                let reminder = controls::icon_popover(ui, pal, lucide::BELL, "Nhắc lịch", draft.note.reminder.is_some(), live, |ui| {
+                    use crate::personal_notes::NoteRepeat;
+                    if self.notes_ui.reminder_form.as_ref().map(|form| form.0) != Some(nonce) {
+                        let input = draft.note.reminder.as_ref().and_then(|r| chrono::DateTime::from_timestamp_millis(r.due_at_ms))
+                            .map(|date| date.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
+                            .unwrap_or_else(|| "+15m".into());
+                        let repeat = draft.note.reminder.as_ref().map(|r| r.repeat).unwrap_or(NoteRepeat::Once);
+                        self.notes_ui.reminder_form = Some((nonce, input, repeat, String::new()));
                     }
-                    let choose = controls::icon_button(ui, pal, lucide::FOLDER_OPEN, "Tệp trong hội thoại", files_enabled);
-                    if choose.clicked() { choose_conversation_file = Some(choose.id); }
-                    ui.add_enabled_ui(draft.note.deleted_at_ms.is_none(), |ui| {
-                            ui.menu_button("Nhãn", |ui| {
-                                menu_open = true;
-                                for label in &self.shared_labels.catalog {
-                                    let mut active = draft.note.label_ids.contains(&label.id);
-                                    if shared_labels::label_checkbox(ui, label, &mut active) {
-                                        if active {
-                                            draft.note.label_ids.push(label.id);
-                                        } else {
-                                            draft.note.label_ids.retain(|id| *id != label.id);
-                                        }
-                                    }
-                                }
-                            });
-                    });
-                    ui.add_enabled_ui(draft.note.deleted_at_ms.is_none(), |ui| {
-                        ui.menu_button("Nhắc lịch", |ui| {
-                            menu_open = true;
-                            use crate::personal_notes::NoteRepeat;
-                            let nonce = self.notes_ui.editor_nonce;
-                            if self.notes_ui.reminder_form.as_ref().map(|form| form.0) != Some(nonce) {
-                                let input = draft.note.reminder.as_ref().and_then(|r| chrono::DateTime::from_timestamp_millis(r.due_at_ms))
-                                    .map(|date| date.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
-                                    .unwrap_or_else(|| "+15m".into());
-                                let repeat = draft.note.reminder.as_ref().map(|r| r.repeat).unwrap_or(NoteRepeat::Once);
-                                self.notes_ui.reminder_form = Some((nonce, input, repeat, String::new()));
-                            }
-                            let Some((_, input, repeat, error)) = self.notes_ui.reminder_form.as_mut() else { return; };
-                            ui.set_max_width(320.0_f32.min(ui.available_width()));
-                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                            ui.label("Giờ địa phương");
-                            if ui.add(egui::TextEdit::singleline(input).desired_width(ui.available_width())
-                                .hint_text("+30m, 18:30, 25/12/2026 09:00")).named("Thời gian nhắc ghi chú").changed() {
+                    let Some((_, input, repeat, error)) = self.notes_ui.reminder_form.as_mut() else { return; };
+                    ui.set_max_width(320.0_f32.min(ui.available_width()));
+                    ui.label(RichText::new("Nhắc lúc (giờ địa phương)").role(TextRole::Label).color(pal.text_muted));
+                    if ui.add(egui::TextEdit::singleline(input).desired_width(ui.available_width())
+                        .hint_text("+30m, 18:30, 25/12/2026 09:00")).named("Thời gian nhắc ghi chú").changed() {
+                        error.clear();
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                        for (label, value) in [("Sau 15 phút", "+15m"), ("Sau 1 giờ", "+1h"), ("18:00", "18:00")] {
+                            if controls::filter_chip(ui, pal, input.trim() == value, label, None).clicked() {
+                                *input = value.into();
                                 error.clear();
                             }
-                            ui.label("Lặp lại");
-                            ui.horizontal_wrapped(|ui| {
-                                for (value, label) in [(NoteRepeat::Once, "Một lần"), (NoteRepeat::Daily, "Hằng ngày"), (NoteRepeat::Weekly, "Hằng tuần")] {
-                                    ui.radio_value(repeat, value, label);
-                                }
-                            });
-                            ui.label("Chọn Áp dụng để đổi lịch; lịch được tự lưu cùng ghi chú.");
-                            ui.label(if cfg!(windows) {
-                                "Nhắc trên máy khi ứng dụng đang chạy và đã đăng nhập đúng tài khoản. Khi khóa hoặc tắt thông báo, nhắc sẽ chờ."
-                            } else {
-                                "Chưa có thông báo nhắc ghi chú trên hệ điều hành này. Lịch hiện chỉ được lưu trên máy."
-                            });
-                            if !self.notes_ui.reminder_error.is_empty() {
-                                ui.label(RichText::new(&self.notes_ui.reminder_error).role(TextRole::Label).color(pal.danger_text));
-                            }
-                            if !error.is_empty() { ui.label(RichText::new(error.as_str()).role(TextRole::Label).color(pal.danger_text)); }
-                            ui.horizontal_wrapped(|ui| {
-                                for (label, custom) in [("Áp dụng", None), ("Nhắc lại sau 15 phút", Some("+15m"))] {
-                                    if ui.button(label).clicked() {
-                                        match crate::note_reminders::parse_reminder_input(custom.unwrap_or(input.as_str()), *repeat, chrono::Utc::now().timestamp_millis()) {
-                                            Ok(reminder) => {
-                                                draft.note.reminder = Some(reminder);
-                                                error.clear();
-                                                if let Some(custom) = custom { *input = custom.into(); }
-                                                ui.close_menu();
-                                            }
-                                            Err(problem) => *error = problem.to_string(),
-                                        }
-                                    }
-                                }
-                                if ui.add_enabled(draft.note.reminder.is_some(), egui::Button::new("Hủy lịch")).clicked() {
-                                    draft.note.reminder = None;
-                                    error.clear();
-                                    ui.close_menu();
-                                }
-                            });
-                        });
+                        }
                     });
-                    if ui.button("Đóng").clicked() {
-                        close = true;
-                    }
-                    let (status, color) = if draft.error.is_some() {
-                        ("Chưa lưu được ghi chú", pal.danger_text)
-                    } else if draft.dirty {
-                        ("Đang chờ tự lưu…", pal.text_muted)
-                    } else if draft.note.id.is_none() {
-                        ("Bản nháp mới", pal.text_muted)
+                    ui.label(RichText::new("Lặp lại").role(TextRole::Label).color(pal.text_muted));
+                    controls::segmented(ui, pal, repeat, &[(NoteRepeat::Once, "Một lần"), (NoteRepeat::Daily, "Hằng ngày"), (NoteRepeat::Weekly, "Hằng tuần")]);
+                    ui.label(RichText::new(if cfg!(windows) {
+                        "Nhắc trên máy khi ứng dụng đang chạy và đã đăng nhập đúng tài khoản. Khi khóa hoặc tắt thông báo, nhắc sẽ chờ."
                     } else {
-                        ("Đã lưu", pal.text_muted)
-                    };
-                    ui.label(RichText::new(status).role(TextRole::Caption).color(color));
-                    if draft.error.is_some() && ui.button("Thử lưu lại").clicked() {
-                        retry = true;
+                        "Chưa có thông báo nhắc ghi chú trên hệ điều hành này. Lịch hiện chỉ được lưu trên máy."
+                    }).role(TextRole::Caption).color(pal.text_muted));
+                    if !self.notes_ui.reminder_error.is_empty() {
+                        ui.label(RichText::new(&self.notes_ui.reminder_error).role(TextRole::Label).color(pal.danger_text));
+                    }
+                    if !error.is_empty() { ui.label(RichText::new(error.as_str()).role(TextRole::Label).color(pal.danger_text)); }
+                    ui.horizontal(|ui| {
+                        if controls::primary_button(ui, pal, "Áp dụng", true).clicked() {
+                            match crate::note_reminders::parse_reminder_input(input.as_str(), *repeat, chrono::Utc::now().timestamp_millis()) {
+                                Ok(reminder) => {
+                                    draft.note.reminder = Some(reminder);
+                                    error.clear();
+                                    ui.memory_mut(|memory| memory.close_popup());
+                                }
+                                Err(problem) => *error = problem.to_string(),
+                            }
+                        }
+                        if controls::secondary_button(ui, pal, "Hủy lịch", draft.note.reminder.is_some()).clicked() {
+                            draft.note.reminder = None;
+                            error.clear();
+                            ui.memory_mut(|memory| memory.close_popup());
+                        }
+                    });
+                });
+                menu_open |= reminder.open;
+                let catalog = &self.shared_labels.catalog;
+                let label_ids = &mut draft.note.label_ids;
+                let labels = controls::icon_popover(ui, pal, lucide::TAG, "Nhãn", !label_ids.is_empty(), live, |ui| {
+                    if catalog.is_empty() {
+                        ui.label(RichText::new("Chưa có nhãn. Tạo nhãn trong Quản lý phân loại.").role(TextRole::Label).color(pal.text_secondary));
+                    }
+                    for label in catalog {
+                        let mut active = label_ids.contains(&label.id);
+                        if shared_labels::label_checkbox(ui, label, &mut active) {
+                            label_ids.retain(|id| *id != label.id);
+                            if active { label_ids.push(label.id); }
+                        }
                     }
                 });
-                if let Some(reminder) = &draft.note.reminder {
-                    let text = format!("Nhắc {} · {}", note_reminder_time(reminder.due_at_ms), note_repeat_name(reminder.repeat));
-                    controls::meta(ui, lucide::BELL, &text, pal.text_secondary);
+                menu_open |= labels.open;
+                if controls::icon_button(ui, pal, lucide::SQUARE_CHECK, "Thêm mục checklist", live).clicked() {
+                    draft.note.checklist.push(ChecklistItem::default());
                 }
-                if self.notes_ui.picking.as_ref().is_some_and(|(owner, nonce)| owner == &account && *nonce == self.notes_ui.editor_nonce) {
-                    ui.label("Đang chọn hoặc sao chép tệp…");
-                }
-                if self.notes_ui.previews_loading {
-                    ui.label("Đang tải ảnh xem trước…");
-                }
-                if draft.note.attachments.iter().filter(|a| matches!(a, NoteAttachment::LocalCopy { is_image: true, .. })).count() > crate::note_image::MAX_PREVIEWS {
-                    ui.label("Chỉ hiện tối đa 24 ảnh xem trước. Dùng Xem ảnh lớn để mở từng ảnh.");
-                }
-                if !self.notes_ui.file_error.is_empty() {
-                    ui.label(&self.notes_ui.file_error);
-                }
-                if !self.notes_ui.preview_error.is_empty() {
-                    ui.label(&self.notes_ui.preview_error);
-                }
-                let missing_preview = self.notes_ui.previews.len() < crate::note_image::MAX_PREVIEWS
-                    && draft.note.attachments.iter().any(|attachment| matches!(attachment,
-                        NoteAttachment::LocalCopy { relative_path, is_image: true, .. }
-                            if !self.notes_ui.previews.contains_key(relative_path)));
-                if missing_preview && ui.add_enabled(!self.notes_ui.previews_loading, egui::Button::new("Tải lại ảnh xem trước")).clicked() {
-                    self.notes_ui.previews_requested = false;
-                }
-
-                if let Some(warning) = draft.cleanup_warning.clone() {
-                    ui.label(warning);
-                    if ui.button("Thử dọn tệp lại").clicked() {
-                        match crate::store::MessageStore::open(&crate::store::db_path_for_account(&account)).and_then(|store| {
-                            let notes = PersonalNotes::new(&store.conn, &account)?;
-                            draft.cleanup_files(&notes, &crate::account_manager::accounts_dir());
-                            Ok(())
-                        }) {
-                            Ok(()) => {},
-                            Err(_) => self.notes_ui.file_error = "Chưa mở được dữ liệu để dọn tệp. Hãy thử lại.".into(),
+                let colors = controls::icon_popover(ui, pal, lucide::PALETTE, "Màu nền", draft.note.color != NoteColor::Default, live, |ui| {
+                    note_color_swatches(ui, pal, &mut draft.note.color);
+                });
+                menu_open |= colors.open;
+                let files_enabled = live && self.notes_ui.picking.is_none();
+                for (icon, label, mode) in [(lucide::IMAGE, "Thêm ảnh", attachments::PickMode::Images), (lucide::PAPERCLIP, "Đính kèm tệp", attachments::PickMode::Files)] {
+                    if controls::icon_button(ui, pal, icon, label, files_enabled).clicked() {
+                        if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::PickNoteAttachments { task: false, account: account.clone(), nonce, mode, paths: None, clipboard_image: false }).is_ok()) {
+                            self.notes_ui.picking = Some((account.clone(), nonce));
+                            self.notes_ui.file_error.clear();
+                        } else {
+                            self.notes_ui.file_error = "Không thể mở hộp chọn tệp. Hãy thử lại.".into();
                         }
                     }
                 }
-                ui.separator();
-                if self.notes_ui.image_loading.is_some() {
-                    ui.label("Đang mở ảnh…");
+                let choose = controls::icon_button(ui, pal, lucide::FOLDER_OPEN, "Tệp trong hội thoại", files_enabled);
+                if choose.clicked() { choose_conversation_file = Some(choose.id); }
+                let archived = draft.note.archived;
+                if controls::icon_toggle(ui, pal, lucide::ARCHIVE, if archived { "Bỏ lưu trữ" } else { "Lưu trữ" }, archived, live).clicked() {
+                    draft.note.archived = !archived;
                 }
-                egui::ScrollArea::vertical()
-                    .id_salt(("note_editor_scroll", &account))
-                    .show(ui, |ui| {
-                        let trashed = draft.note.deleted_at_ms.is_some();
-                        ui.add_enabled_ui(!trashed, |ui| {
+                let has_error = draft.error.is_some();
+                let more = controls::icon_popover(ui, pal, lucide::ELLIPSIS_VERTICAL, "Thêm thao tác", false, true, |ui| {
+                    let item = |ui: &mut egui::Ui, icon: &str, text: &str, color: Color32| {
+                        ui.add(egui::Button::new(RichText::new(format!("{icon}  {text}")).role(TextRole::Body).color(color)).frame(false))
+                    };
+                    if trashed {
+                        if item(ui, lucide::UNDO_2, "Khôi phục", pal.text_primary).clicked() {
+                            draft.note.deleted_at_ms = None;
+                            ui.memory_mut(|memory| memory.close_popup());
+                        }
+                        if item(ui, lucide::TRASH_2, "Xóa vĩnh viễn…", pal.danger_text).clicked() {
+                            self.notes_ui.confirm_delete = true;
+                            ui.memory_mut(|memory| memory.close_popup());
+                        }
+                    } else if item(ui, lucide::TRASH_2, "Chuyển vào thùng rác", pal.text_primary).clicked() {
+                        draft.note.deleted_at_ms = Some(chrono::Utc::now().timestamp_millis());
+                        ui.memory_mut(|memory| memory.close_popup());
+                    }
+                    if has_error && item(ui, lucide::UNDO_2, "Bỏ thay đổi…", pal.danger_text).clicked() {
+                        self.notes_ui.confirm_discard = true;
+                        ui.memory_mut(|memory| memory.close_popup());
+                    }
+                });
+                menu_open |= more.open;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if controls::icon_button(ui, pal, lucide::X, "Đóng (Esc)", true).clicked() {
+                        close = true;
+                    }
+                });
+            });
+            ui.horizontal(|ui| {
+                let (status, color) = if draft.error.is_some() {
+                    ("Chưa lưu được ghi chú", pal.danger_text)
+                } else if draft.dirty {
+                    ("Đang chờ tự lưu…", pal.text_muted)
+                } else if draft.note.id.is_none() {
+                    ("Bản nháp mới · tự lưu khi nhập", pal.text_muted)
+                } else {
+                    ("Đã lưu · tự lưu", pal.text_muted)
+                };
+                ui.label(RichText::new(status).role(TextRole::Caption).color(color));
+                if draft.error.is_some() && controls::text_button(ui, pal, None, "Thử lưu lại", true).clicked() {
+                    retry = true;
+                }
+            });
+            if trashed {
+                controls::notice(ui, pal, controls::Tone::Info, "Ghi chú đang ở thùng rác. Khôi phục để sửa tiếp.", None);
+            }
+            if self.notes_ui.picking.as_ref().is_some_and(|(owner, picked)| owner == &account && *picked == nonce) {
+                ui.horizontal(|ui| { ui.spinner(); ui.label(RichText::new("Đang chọn hoặc sao chép tệp…").role(TextRole::Label).color(pal.text_secondary)); });
+            }
+            if self.notes_ui.previews_loading {
+                ui.horizontal(|ui| { ui.spinner(); ui.label(RichText::new("Đang tải ảnh xem trước…").role(TextRole::Label).color(pal.text_secondary)); });
+            }
+            if self.notes_ui.image_loading.is_some() {
+                ui.horizontal(|ui| { ui.spinner(); ui.label(RichText::new("Đang mở ảnh…").role(TextRole::Label).color(pal.text_secondary)); });
+            }
+            if !self.notes_ui.file_error.is_empty() {
+                controls::notice(ui, pal, controls::Tone::Danger, &self.notes_ui.file_error, None);
+            }
+            if !self.notes_ui.preview_error.is_empty() {
+                controls::notice(ui, pal, controls::Tone::Danger, &self.notes_ui.preview_error, None);
+            }
+            if let Some(warning) = draft.cleanup_warning.clone() {
+                if controls::notice(ui, pal, controls::Tone::Warning, &warning, Some("Thử dọn tệp lại")) {
+                    match crate::store::MessageStore::open(&crate::store::db_path_for_account(&account)).and_then(|store| {
+                        let notes = PersonalNotes::new(&store.conn, &account)?;
+                        draft.cleanup_files(&notes, &crate::account_manager::accounts_dir());
+                        Ok(())
+                    }) {
+                        Ok(()) => {},
+                        Err(_) => self.notes_ui.file_error = "Chưa mở được dữ liệu để dọn tệp. Hãy thử lại.".into(),
+                    }
+                }
+            }
+            if let Some(error) = &draft.error {
+                controls::notice(ui, pal, controls::Tone::Danger, error, None);
+            }
+            let footer = 32.0;
+            let body_height = (ui.available_height() - footer).max(48.0);
+            egui::ScrollArea::vertical()
+                .id_salt(("note_editor_scroll", &account))
+                .max_height(body_height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add_enabled_ui(live, |ui| {
+                        ui.horizontal(|ui| {
                             let response = ui
                                 .add(
                                     egui::TextEdit::singleline(&mut draft.note.title)
                                         .id(title_id)
+                                        .frame(false)
                                         .font(role_font_weighted(TextRole::Title, Weight::SemiBold))
                                         .hint_text("Tiêu đề")
-                                        .desired_width(ui.available_width()),
+                                        .desired_width((ui.available_width() - 36.0).max(80.0)),
                                 )
                                 .named("Tiêu đề ghi chú");
                             if self.notes_ui.focus_editor {
                                 response.request_focus();
                                 self.notes_ui.focus_editor = false;
                             }
-                            ui.add(
-                                egui::TextEdit::multiline(&mut draft.note.body)
-                                    .hint_text("Ghi chú…")
-                                    .desired_rows(8)
-                                    .desired_width(ui.available_width()),
-                            )
-                            .named("Nội dung ghi chú");
-                            let mut remove = None;
-                            for (index, item) in draft.note.checklist.iter_mut().enumerate() {
-                                ui.push_id(index, |ui| {
-                                    ui.horizontal(|ui| {
-                                        outlined_checkbox(ui, &mut item.checked, "").named("Hoàn thành mục");
-                                        ui.add(
-                                            egui::TextEdit::singleline(&mut item.text)
-                                                .desired_width(
-                                                    (ui.available_width() - 64.0).max(40.0),
-                                                ),
-                                        )
-                                        .named("Nội dung mục");
-                                        if controls::icon_button(ui, pal, lucide::X, "Gỡ mục checklist", true).clicked() {
-                                            remove = Some(index);
-                                        }
-                                    });
-                                });
-                            }
-                            if let Some(index) = remove {
-                                draft.note.checklist.remove(index);
-                            }
-                            if ui.button("Thêm mục checklist").clicked() {
-                                draft.note.checklist.push(ChecklistItem::default());
-                            }
-                            if let Some(source) = draft.note.source.clone() {
-                                if render_note_source(ui, &self.threads, &source) {
-                                    source_to_open = Some(source);
-                                }
-                                if ui.button("Gỡ nguồn tin nhắn").clicked() {
-                                    draft.note.source = None;
-                                }
-                            }
-                            let mut remove_attachment = None;
-                            for (index, attachment) in draft.note.attachments.iter().enumerate() {
-                                ui.push_id(("note_attachment", index), |ui| {
-                                    if let NoteAttachment::Conversation { source } = attachment {
-                                        if render_note_source(ui, &self.threads, source) {
-                                            source_to_open = Some(source.clone());
-                                        }
-                                        if ui.button("Gỡ tệp").clicked() { remove_attachment = Some(index); }
-                                        return;
-                                    }
-                                    ui.horizontal_wrapped(|ui| {
-                                        if let NoteAttachment::LocalCopy { relative_path, display_name, is_image } = attachment {
-                                            if let Some(texture) = self.notes_ui.previews.get(relative_path) {
-                                                ui.add(egui::Image::new(texture).max_size(Vec2::splat(128.0))).on_hover_text(display_name);
-                                            }
-                                            ui.label(display_name);
-                                            if *is_image {
-                                                ui.push_id(("note_open_image", &account, self.notes_ui.editor_nonce, index), |ui| {
-                                                    let response = ui.add_enabled(self.notes_ui.image_loading.is_none(), egui::Button::new("Xem ảnh lớn"));
-                                                    if response.clicked() {
-                                                        if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::LoadNoteImage { task: false, permit: self.notes_ui.image_work.permit(), account: account.clone(), nonce: self.notes_ui.editor_nonce, relative: relative_path.clone() }).is_ok()) {
-                                                            self.notes_ui.image_loading = Some(relative_path.clone());
-                                                            self.notes_ui.image_opener = Some(response.id);
-                                                            self.notes_ui.file_error.clear();
-                                                        } else {
-                                                            self.notes_ui.file_error = "Chưa mở được ảnh. Hãy thử lại.".into();
-                                                        }
-                                                    }
-                                                });
-                                            }
-                                            if ui.add_enabled(self.notes_ui.file_loading.is_none(), egui::Button::new("Mở tệp")).clicked() {
-                                                if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::ResolveNoteFile { task: false, permit: self.notes_ui.image_work.permit(), account: account.clone(), nonce: self.notes_ui.editor_nonce, relative: relative_path.clone() }).is_ok()) {
-                                                    self.notes_ui.file_loading = Some(relative_path.clone());
-                                                } else { self.notes_ui.file_error = "Chưa gửi được yêu cầu mở tệp. Hãy thử lại.".into(); }
-                                            }
-                                        }
-                                        if ui.button("Gỡ tệp").clicked() {
-                                            remove_attachment = Some(index);
-                                        }
-                                    });
-                                });
-                            }
-                            if let Some(index) = remove_attachment {
-                                if let NoteAttachment::LocalCopy { relative_path, .. } = draft.note.attachments.remove(index) {
-                                    self.notes_ui.previews.remove(&relative_path);
-                                }
-                            }
-                            ui.separator();
-                            controls::property_row(ui, pal, "Màu", |ui| note_color_swatches(ui, pal, &mut draft.note.color));
-                            controls::property_row(ui, pal, "Hiển thị", |ui| {
-                                outlined_checkbox(ui, &mut draft.note.pinned, "Ghim lên đầu");
-                                outlined_checkbox(ui, &mut draft.note.archived, "Lưu trữ");
-                            });
-
-                        });
-                        let missing = draft
-                            .note
-                            .label_ids
-                            .iter()
-                            .any(|id| !self.shared_labels.catalog.iter().any(|l| l.id == *id));
-                        if missing && self.shared_labels.ready {
-                            ui.label("Có nhãn đã bị xóa. Nội dung bản nháp vẫn được giữ.");
-                            if ui.button("Gỡ nhãn không còn tồn tại").clicked() {
-                                draft.note.label_ids.retain(|id| {
-                                    self.shared_labels.catalog.iter().any(|l| l.id == *id)
-                                });
-                            }
-                        }
-                        if let Some(error) = &draft.error {
-                            controls::notice(ui, pal, controls::Tone::Danger, error, None);
-                            if ui.button("Bỏ thay đổi…").clicked() {
-                                self.notes_ui.confirm_discard = true;
-                            }
-                        }
-                        ui.horizontal_wrapped(|ui| {
-                            if trashed {
-                                if ui.button("Khôi phục").clicked() {
-                                    draft.note.deleted_at_ms = None;
-                                }
-                                if ui.button("Xóa vĩnh viễn…").clicked() {
-                                    self.notes_ui.confirm_delete = true;
-                                }
-                            } else if ui.button("Chuyển vào thùng rác").clicked() {
-                                draft.note.deleted_at_ms =
-                                    Some(chrono::Utc::now().timestamp_millis());
+                            let pinned = draft.note.pinned;
+                            let (icon, tip) = if pinned { (lucide::PIN_OFF, "Bỏ ghim") } else { (lucide::PIN, "Ghim lên đầu") };
+                            if controls::icon_toggle(ui, pal, icon, tip, pinned, true).clicked() {
+                                draft.note.pinned = !pinned;
                             }
                         });
-                        if self.notes_ui.confirm_delete || self.notes_ui.confirm_discard {
-                            ui.separator();
-                            ui.label(if self.notes_ui.confirm_discard {
-                                "Bỏ mọi thay đổi chưa lưu của bản nháp này?"
-                            } else {
-                                "Xóa vĩnh viễn ghi chú này? Không thể khôi phục."
-                            });
+                        ui.add(
+                            egui::TextEdit::multiline(&mut draft.note.body)
+                                .frame(false)
+                                .hint_text("Ghi chú…")
+                                .desired_rows(6)
+                                .desired_width(ui.available_width()),
+                        )
+                        .named("Nội dung ghi chú");
+                        if !draft.note.checklist.is_empty() {
+                            let done = draft.note.checklist.iter().filter(|item| item.checked).count();
+                            let total = draft.note.checklist.len();
                             ui.horizontal(|ui| {
-                                if ui.button("Xác nhận").clicked() {
-                                    if self.notes_ui.confirm_discard {
-                                        discard = true;
-                                    } else {
-                                        delete = true;
+                                controls::section_header(ui, pal, "Checklist", None, None);
+                                ui.label(RichText::new(format!("{done}/{total}")).role(TextRole::Caption).color(pal.text_muted));
+                            });
+                            controls::progress_bar(ui, pal, done, total);
+                        }
+                        let mut remove = None;
+                        for (index, item) in draft.note.checklist.iter_mut().enumerate() {
+                            ui.push_id(index, |ui| {
+                                ui.horizontal(|ui| {
+                                    outlined_checkbox(ui, &mut item.checked, "").named("Hoàn thành mục");
+                                    let text = ui.add(
+                                        egui::TextEdit::singleline(&mut item.text)
+                                            .frame(false)
+                                            .hint_text("Mục cần làm")
+                                            .desired_width((ui.available_width() - 40.0).max(40.0)),
+                                    )
+                                    .named("Nội dung mục");
+                                    if item.checked && !text.has_focus() {
+                                        ui.painter().hline(text.rect.x_range(), text.rect.center().y, Stroke::new(1.0_f32, pal.text_muted));
+                                    }
+                                    if controls::icon_button(ui, pal, lucide::X, "Gỡ mục checklist", true).clicked() {
+                                        remove = Some(index);
+                                    }
+                                });
+                            });
+                        }
+                        if let Some(index) = remove {
+                            draft.note.checklist.remove(index);
+                        }
+                        if !draft.note.checklist.is_empty() && controls::text_button(ui, pal, Some(lucide::PLUS), "Thêm mục", true).clicked() {
+                            draft.note.checklist.push(ChecklistItem::default());
+                        }
+                        let attached: Vec<_> = self.shared_labels.catalog.iter().filter(|label| draft.note.label_ids.contains(&label.id)).collect();
+                        if !attached.is_empty() || draft.note.reminder.is_some() {
+                            let mut remove_label = None;
+                            let mut clear_reminder = false;
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                                if let Some(reminder) = &draft.note.reminder {
+                                    let text = format!("{} · {}", note_reminder_time(reminder.due_at_ms), note_repeat_name(reminder.repeat));
+                                    if controls::removable_chip(ui, pal, &text, None).on_hover_text_named("Hủy lịch nhắc").clicked() {
+                                        clear_reminder = true;
                                     }
                                 }
-                                if ui.button("Hủy").clicked() {
-                                    self.notes_ui.confirm_delete = false;
-                                    self.notes_ui.confirm_discard = false;
+                                for label in &attached {
+                                    if controls::removable_chip(ui, pal, &label.name, Some(rgb(label.color)))
+                                        .on_hover_text_named(format!("Gỡ nhãn {}", label.name)).clicked() {
+                                        remove_label = Some(label.id);
+                                    }
                                 }
                             });
+                            if let Some(id) = remove_label { draft.note.label_ids.retain(|label| *label != id); }
+                            if clear_reminder { draft.note.reminder = None; }
+                        }
+                        if let Some(source) = draft.note.source.clone() {
+                            controls::section_header(ui, pal, "Tin gốc", None, None);
+                            if render_note_source(ui, &self.threads, &source) {
+                                source_to_open = Some(source);
+                            }
+                            if controls::text_button(ui, pal, None, "Gỡ nguồn tin nhắn", true).clicked() {
+                                draft.note.source = None;
+                            }
+                        }
+                        if !draft.note.attachments.is_empty() {
+                            controls::section_header(ui, pal, "Tệp", Some(draft.note.attachments.len()), None);
+                            if draft.note.attachments.iter().filter(|a| matches!(a, NoteAttachment::LocalCopy { is_image: true, .. })).count() > crate::note_image::MAX_PREVIEWS {
+                                ui.label(RichText::new("Chỉ hiện tối đa 24 ảnh xem trước. Dùng Xem ảnh lớn để mở từng ảnh.").role(TextRole::Caption).color(pal.text_muted));
+                            }
+                            let missing_preview = self.notes_ui.previews.len() < crate::note_image::MAX_PREVIEWS
+                                && draft.note.attachments.iter().any(|attachment| matches!(attachment,
+                                    NoteAttachment::LocalCopy { relative_path, is_image: true, .. }
+                                        if !self.notes_ui.previews.contains_key(relative_path)));
+                            if missing_preview && controls::text_button(ui, pal, Some(lucide::REFRESH), "Tải lại ảnh xem trước", !self.notes_ui.previews_loading).clicked() {
+                                self.notes_ui.previews_requested = false;
+                            }
+                        }
+                        let mut remove_attachment = None;
+                        for (index, attachment) in draft.note.attachments.iter().enumerate() {
+                            ui.push_id(("note_attachment", index), |ui| {
+                                if let NoteAttachment::Conversation { source } = attachment {
+                                    if render_note_source(ui, &self.threads, source) {
+                                        source_to_open = Some(source.clone());
+                                    }
+                                    if controls::text_button(ui, pal, None, "Gỡ tệp", true).clicked() { remove_attachment = Some(index); }
+                                    return;
+                                }
+                                ui.horizontal_wrapped(|ui| {
+                                    if let NoteAttachment::LocalCopy { relative_path, display_name, is_image } = attachment {
+                                        if let Some(texture) = self.notes_ui.previews.get(relative_path) {
+                                            ui.add(egui::Image::new(texture).max_size(Vec2::splat(96.0)).rounding(Rounding::same(8.0))).on_hover_text(display_name);
+                                        } else {
+                                            ui.label(RichText::new(lucide::PAPERCLIP).font(icon_font(14.0)).color(pal.text_secondary));
+                                        }
+                                        ui.label(RichText::new(display_name).role(TextRole::Label).color(pal.text_primary));
+                                        if *is_image {
+                                            ui.push_id(("note_open_image", &account, nonce, index), |ui| {
+                                                let response = controls::text_button(ui, pal, None, "Xem ảnh lớn", self.notes_ui.image_loading.is_none());
+                                                if response.clicked() {
+                                                    if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::LoadNoteImage { task: false, permit: self.notes_ui.image_work.permit(), account: account.clone(), nonce, relative: relative_path.clone() }).is_ok()) {
+                                                        self.notes_ui.image_loading = Some(relative_path.clone());
+                                                        self.notes_ui.image_opener = Some(response.id);
+                                                        self.notes_ui.file_error.clear();
+                                                    } else {
+                                                        self.notes_ui.file_error = "Chưa mở được ảnh. Hãy thử lại.".into();
+                                                    }
+                                                }
+                                            });
+                                        }
+                                        if controls::text_button(ui, pal, None, "Mở tệp", self.notes_ui.file_loading.is_none()).clicked() {
+                                            if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::ResolveNoteFile { task: false, permit: self.notes_ui.image_work.permit(), account: account.clone(), nonce, relative: relative_path.clone() }).is_ok()) {
+                                                self.notes_ui.file_loading = Some(relative_path.clone());
+                                            } else { self.notes_ui.file_error = "Chưa gửi được yêu cầu mở tệp. Hãy thử lại.".into(); }
+                                        }
+                                    }
+                                    if controls::text_button(ui, pal, None, "Gỡ tệp", true).clicked() {
+                                        remove_attachment = Some(index);
+                                    }
+                                });
+                            });
+                        }
+                        if let Some(index) = remove_attachment {
+                            if let NoteAttachment::LocalCopy { relative_path, .. } = draft.note.attachments.remove(index) {
+                                self.notes_ui.previews.remove(&relative_path);
+                            }
                         }
                     });
-            });
-        let escape = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) && !menu_was_open;
+                    let missing = draft
+                        .note
+                        .label_ids
+                        .iter()
+                        .any(|id| !self.shared_labels.catalog.iter().any(|l| l.id == *id));
+                    if missing && self.shared_labels.ready
+                        && controls::notice(ui, pal, controls::Tone::Warning, "Có nhãn đã bị xóa. Nội dung bản nháp vẫn được giữ.", Some("Gỡ nhãn không còn tồn tại"))
+                    {
+                        draft.note.label_ids.retain(|id| {
+                            self.shared_labels.catalog.iter().any(|l| l.id == *id)
+                        });
+                    }
+                });
+            ui.separator();
+            let stamp = |ms: i64| {
+                chrono::DateTime::from_timestamp_millis(ms)
+                    .map(|date| date.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
+                    .unwrap_or_default()
+            };
+            let footer_text = if draft.note.id.is_some() {
+                format!("Tạo {} · Sửa {}", stamp(draft.note.created_at_ms), stamp(draft.note.updated_at_ms))
+            } else {
+                "Ghi chú mới · Ctrl+S để lưu ngay".to_owned()
+            };
+            ui.label(RichText::new(footer_text).role(TextRole::Caption).color(pal.text_muted));
+        });
+        let open = !pane.scrim_clicked;
+        if self.notes_ui.confirm_delete || self.notes_ui.confirm_discard {
+            let spec = if self.notes_ui.confirm_discard {
+                controls::Confirm {
+                    title: "Bỏ thay đổi chưa lưu?",
+                    body: "Mọi thay đổi chưa lưu của bản nháp này sẽ mất.",
+                    confirm: "Bỏ thay đổi",
+                    cancel: "Tiếp tục chỉnh sửa",
+                    danger: true,
+                    enabled: true,
+                }
+            } else {
+                controls::Confirm {
+                    title: "Xóa vĩnh viễn ghi chú?",
+                    body: "Ghi chú, tệp đính kèm và lịch nhắc sẽ bị xóa. Không thể khôi phục.",
+                    confirm: "Xóa vĩnh viễn",
+                    cancel: "Hủy",
+                    danger: true,
+                    enabled: true,
+                }
+            };
+            match controls::confirm_dialog(ctx, pal, Id::new(("note_confirm", nonce)), &spec) {
+                Some(true) if self.notes_ui.confirm_discard => discard = true,
+                Some(true) => delete = true,
+                Some(false) => {
+                    self.notes_ui.confirm_delete = false;
+                    self.notes_ui.confirm_discard = false;
+                }
+                None => {}
+            }
+        }
+        let pressed = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+        if pressed && menu_was_open {
+            ctx.memory_mut(|memory| memory.close_popup());
+        }
+        let escape = pressed && !menu_was_open;
         self.notes_ui.menu_open = menu_open;
         if draft.note != before {
             draft.changed(ui_now_ms(ctx));

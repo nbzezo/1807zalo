@@ -5,6 +5,15 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Ngăn chi tiết Công việc và Ghi chú
+
+- **Ngăn chi tiết gắn cạnh danh sách**: Trên cửa sổ rộng từ 1100px, chi tiết công việc và trình soạn ghi chú nằm cạnh danh sách, danh sách vẫn bấm được. Cửa sổ hẹp hơn thì ngăn phủ lên danh sách như trước. Đổi sang công việc khác khi còn thay đổi chưa lưu sẽ hỏi trước.
+- **Chi tiết công việc**: Ô tích hoàn thành cạnh tiêu đề. Trạng thái, Ưu tiên, Nhãn, Nhắc & lặp và Liên quan thành hàng huy hiệu, mỗi huy hiệu mở bảng chọn riêng. Checklist có thanh tiến độ. Lưu (Ctrl+S) và Hủy nằm ở chân ngăn, kèm dòng "Có thay đổi chưa lưu".
+- **Thêm nhanh công việc**: Gõ một dòng như "Gọi khách mai 9h #khách !cao" phía trên danh sách rồi nhấn Enter. Hiểu hôm nay, mai, ngày kia, T2–CN, thứ sáu, ngày dạng 20/12, giờ dạng 9h30, #nhãn và !khẩn / !cao / !tb / !thấp; hiện trước những gì đã hiểu trong lúc gõ.
+- **Trình soạn ghi chú**: Ngăn tô theo màu ghi chú. Thanh công cụ toàn biểu tượng: nhắc, nhãn, checklist, màu, ảnh, tệp, tệp hội thoại, lưu trữ, menu ⋮ (thùng rác, khôi phục, xóa vĩnh viễn) và đóng. Ghim là biểu tượng cạnh tiêu đề; nhãn và lịch nhắc hiện thành chip bấm để gỡ; chân ngăn ghi ngày tạo và ngày sửa.
+- **Hộp xác nhận**: Bỏ thay đổi, xóa vĩnh viễn ghi chú và xóa phân loại dùng hộp xác nhận ở giữa màn hình với nút đỏ.
+- **Quản lý phân loại**: Chọn màu bằng sáu ô màu (kèm "Màu khác") thay cho ô nhập R G B; mỗi dòng có tay kéo và nút biểu tượng Lên, Xuống, Sửa, Xóa.
+
 ## [0.8.0] - 2026-12-18
 
 ### Giao diện Công việc và Ghi chú

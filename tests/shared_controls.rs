@@ -107,14 +107,15 @@ fn controls_follow_the_design_system() {
     // Palette and text roles only (R13/R14 cover the rest of src/gui).
     assert!(!source.contains("from_rgb"));
     assert!(!source.contains("FontId::proportional"));
-    // Radius ladder: 6 (icon/segment), 8 (button/track), 11 (chip), plus the circular day cell.
+    // Radius ladder: 6 (icon/segment), 8 (button/track), 11 (chip), 12 (dialog), plus pills
+    // (day cell, progress track).
     for radius in ["Rounding::same(6.0)", "Rounding::same(8.0)", "Rounding::same(11.0)"] {
         assert!(source.contains(radius), "{radius}");
     }
     for rounding in source.match_indices("Rounding::same(").map(|(at, _)| &source[at..]) {
         let value = rounding["Rounding::same(".len()..].split(')').next().unwrap_or_default();
         assert!(
-            ["6.0", "8.0", "11.0", "COMPACT_HEIGHT * 0.5", "rounding"].contains(&value),
+            ["6.0", "8.0", "11.0", "12.0", "COMPACT_HEIGHT * 0.5", "PROGRESS_HEIGHT * 0.5", "rounding"].contains(&value),
             "radius off the ladder: {value}"
         );
     }
@@ -133,7 +134,7 @@ fn task_editor_uses_the_shared_controls_and_keeps_escape_order() {
         "controls::primary_button(",
         "controls::secondary_button(ui, pal, \"Hủy\", true)",
         "controls::segmented(ui, pal, &mut editor.task.content.kind",
-        "controls::segmented(ui, pal, &mut editor.task.content.repeat",
+        "controls::segmented(ui, pal, &mut content.repeat",
         "controls::date_time_field(ui, pal, &mut editor.start",
         "controls::date_time_field(ui, pal, &mut editor.due",
     ] {
@@ -168,12 +169,20 @@ fn tasks_page_uses_the_redesigned_layout() {
     assert!(!tasks.contains("ui.group("));
     assert!(!tasks.contains("ui.columns("));
     let editor = include_str!("../src/gui/personal_task_editor.rs");
-    assert!(editor.contains("controls::drawer(heading"));
+    assert!(editor.contains("controls::detail_pane(ctx, pal, pane_id, None,"));
     assert!(!editor.contains("egui::Window::new("));
+    // The pane is drawn before the list's CentralPanel so a docked pane takes its width first,
+    // and the list stays usable beside a docked pane.
+    let page = tasks.split("pub(super) fn render_personal_tasks(").nth(1).unwrap_or_default();
+    let pane = page.find("self.render_task_editor(ctx, pal);");
+    let central = page.find("egui::CentralPanel::default()");
+    assert!(pane.is_some_and(|pane| central.is_some_and(|central| pane < central)));
+    assert!(page.contains("self.tasks_ui.editor.is_none() || controls::pane_docked(ctx)"));
+    assert!(page.contains("!self.guard_task_editor(false)"));
 }
 
 #[test]
-fn notes_board_uses_cards_quick_capture_and_a_drawer() {
+fn notes_board_uses_cards_quick_capture_and_a_detail_pane() {
     let notes = include_str!("../src/gui/personal_notes.rs").replace("\r\n", "\n");
     let board = notes
         .split("pub(super) fn render_personal_notes(")
@@ -193,8 +202,13 @@ fn notes_board_uses_cards_quick_capture_and_a_drawer() {
         assert!(board.contains(call), "{call}");
     }
     assert!(!board.contains("\"Màu: {}\""), "color shows as the card tint, not as text");
+    let pane = board.find("self.render_note_editor(ctx, pal);");
+    let central = board.find("egui::CentralPanel::default()");
+    assert!(pane.is_some_and(|pane| central.is_some_and(|central| pane < central)));
+    assert!(board.contains("!self.notes_ui.editor_open || controls::pane_docked(ctx)"));
     let editor = notes.split("fn render_note_editor(").nth(1).unwrap_or_default();
-    assert!(editor.contains("controls::drawer(heading"));
+    assert!(editor.contains("controls::detail_pane(ctx, pal, Id::new((\"note_editor\""));
+    assert!(editor.contains("controls::confirm_dialog("));
     assert!(editor.contains("note_color_swatches(ui, pal, &mut draft.note.color)"));
     assert!(!editor.contains("egui::ComboBox"));
     // Errors in the editor read as errors, not as body text.

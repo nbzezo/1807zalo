@@ -34,12 +34,13 @@ fn previews_bound_long_unicode_without_changing_original() {
 #[test]
 fn board_switch_guard_and_close_control_precede_scroll_content() {
     let source = include_str!("../src/gui/personal_notes.rs").replace("\r\n", "\n");
-    assert!(source.contains("!self.notes_ui.editor_open && self.notes_ui.message_import.is_none() && !self.account_switch_in_flight"));
+    assert!(source.contains("let board_enabled = !self.notes_ui.editor_open || controls::pane_docked(ctx);"));
+    assert!(source.contains("board_enabled && self.notes_ui.message_import.is_none() && !self.account_switch_in_flight"));
     let editor = source
         .split("fn render_note_editor(")
         .nth(1)
         .unwrap_or_default();
-    let close = editor.find("ui.button(\"Đóng\")");
+    let close = editor.find("\"Đóng (Esc)\"");
     let scroll = editor.find("egui::ScrollArea::vertical()");
     assert!(close.is_some_and(|close| scroll.is_some_and(|scroll| close < scroll)));
 }
@@ -83,7 +84,7 @@ fn reopened_previews_use_worker_and_check_owner_nonce_and_live_attachment() {
     assert!(load.contains("permit.run"));
     assert!(load.contains("crate::note_image::thumbnail"));
     assert!(load.contains("ctx_clone.request_repaint()"));
-    let labels = editor.find("ui.menu_button(\"Nhãn\"");
+    let labels = editor.find("controls::icon_popover(ui, pal, lucide::TAG, \"Nhãn\"");
     let scroll = editor.find("egui::ScrollArea::vertical()");
     assert!(labels.is_some_and(|labels| scroll.is_some_and(|scroll| labels < scroll)));
 }
@@ -138,8 +139,7 @@ fn bitmap_paste_decodes_on_worker_and_only_cleans_generated_temporary() {
 fn preview_requests_and_retained_textures_are_bounded() {
     let ui = include_str!("../src/gui/personal_notes.rs");
     assert!(ui.contains("!self.notes_ui.previews_requested && !self.notes_ui.previews_loading"));
-    assert!(ui.contains("egui::Button::new(\"Tải lại ảnh xem trước\")"));
-    assert!(ui.contains("ui.add_enabled(!self.notes_ui.previews_loading"));
+    assert!(ui.contains("\"Tải lại ảnh xem trước\", !self.notes_ui.previews_loading)"));
     assert!(ui.contains("MAX_PREVIEWS.saturating_sub(self.notes_ui.previews.len())"));
     assert!(ui.contains("self.notes_ui.previews.len() < crate::note_image::MAX_PREVIEWS"));
     let worker = include_str!("../src/gui/worker.rs");
@@ -156,6 +156,6 @@ fn preview_retry_errors_do_not_replace_attachment_errors() {
     assert!(accept.contains("self.notes_ui.preview_error = if failed"));
     assert!(accept.contains("String::new()"));
     assert!(!accept.contains("file_error"));
-    assert!(ui.contains("ui.label(&self.notes_ui.preview_error)"));
+    assert!(ui.contains("controls::notice(ui, pal, controls::Tone::Danger, &self.notes_ui.preview_error, None)"));
     assert!(ui.contains("self.notes_ui.preview_error.clear()"));
 }

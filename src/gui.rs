@@ -54,6 +54,7 @@ mod release_updates;
 mod note_board;
 mod controls;
 pub mod date_pick;
+pub mod task_quick_add;
 
 pub use workspace::{animated_left_nav_width, left_nav_width, sanitize_sidebar_preview_text};
 pub use appearance::{ConversationDensity, DEFAULT_FONT_CHOICE};

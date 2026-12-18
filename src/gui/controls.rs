@@ -25,6 +25,7 @@ const ICON_SIZE: f32 = 16.0;
 enum ButtonKind {
     Primary,
     Secondary,
+    Danger,
 }
 
 /// The one main action of a page or panel (Tạo, Lưu): accent fill, white semibold text.
@@ -37,10 +38,15 @@ pub(super) fn secondary_button(ui: &mut egui::Ui, pal: &ThemePalette, text: &str
     action_button(ui, pal, text, enabled, ButtonKind::Secondary)
 }
 
+/// Destructive confirmation (Xóa vĩnh viễn, Bỏ thay đổi): danger fill, white semibold text.
+pub(super) fn danger_button(ui: &mut egui::Ui, pal: &ThemePalette, text: &str, enabled: bool) -> egui::Response {
+    action_button(ui, pal, text, enabled, ButtonKind::Danger)
+}
+
 fn action_button(ui: &mut egui::Ui, pal: &ThemePalette, text: &str, enabled: bool, kind: ButtonKind) -> egui::Response {
     ui.add_enabled_ui(enabled, |ui| {
         let (weight, color) = match kind {
-            ButtonKind::Primary => (Weight::SemiBold, pal.primary_fg),
+            ButtonKind::Primary | ButtonKind::Danger => (Weight::SemiBold, pal.primary_fg),
             ButtonKind::Secondary if enabled => (Weight::Regular, pal.text_primary),
             ButtonKind::Secondary => (Weight::Regular, pal.text_muted),
         };
@@ -57,6 +63,13 @@ fn action_button(ui: &mut egui::Ui, pal: &ThemePalette, text: &str, enabled: boo
             match kind {
                 ButtonKind::Primary => {
                     let fill = if enabled { pal.primary } else { pal.primary.gamma_multiply(0.45) };
+                    painter.rect_filled(rect, rounding, fill);
+                    if hovered {
+                        painter.rect_filled(rect, rounding, hover_overlay(pal));
+                    }
+                }
+                ButtonKind::Danger => {
+                    let fill = if enabled { pal.danger } else { pal.danger.gamma_multiply(0.45) };
                     painter.rect_filled(rect, rounding, fill);
                     if hovered {
                         painter.rect_filled(rect, rounding, hover_overlay(pal));
@@ -395,27 +408,10 @@ fn day_cell(
     response
 }
 
-/// Width of the right-hand detail drawers (task details, note editor).
+/// Width of the right-hand detail panes (task details, note editor).
 const DRAWER_WIDTH: f32 = 460.0;
 const DRAWER_MARGIN: f32 = 12.0;
-/// Room the window title bar and frame take around a drawer's content.
-const DRAWER_CHROME: f32 = 56.0;
 const ROUND_CHECK: f32 = 18.0;
-
-/// Right-hand drawer for a detail editor: full window height, `DRAWER_WIDTH` wide (the whole
-/// window when narrower). Callers add `.open(..)` and keep their own scrim and Escape handling.
-pub(super) fn drawer(title: impl Into<egui::WidgetText>, id: Id, screen: Rect) -> egui::Window<'static> {
-    let width = DRAWER_WIDTH.min((screen.width() - 2.0 * DRAWER_MARGIN).max(200.0));
-    let height = (screen.height() - 2.0 * DRAWER_MARGIN - DRAWER_CHROME).max(160.0);
-    egui::Window::new(title)
-        .id(id)
-        .order(egui::Order::Foreground)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::RIGHT_TOP, Vec2::new(-DRAWER_MARGIN, DRAWER_MARGIN))
-        .fixed_size(Vec2::new(width - 2.0 * DRAWER_MARGIN, height))
-        .constrain_to(screen)
-}
 
 /// Search box: the standard input frame with a leading search icon.
 pub(super) fn search_field(
@@ -665,4 +661,310 @@ pub(super) fn card_shape(rect: Rect, rounding: f32, fill: Color32, stroke: Color
 /// Selected chip with a trailing ✕ icon; clicking it removes the filter it stands for.
 pub(super) fn removable_chip(ui: &mut egui::Ui, pal: &ThemePalette, label: &str, dot: Option<Color32>) -> egui::Response {
     chip(ui, pal, true, label, dot, Some(lucide::X))
+}
+
+/// Icon button that stays highlighted while its state is on (Ghim, Lưu trữ).
+pub(super) fn icon_toggle(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    icon: &str,
+    tooltip: &str,
+    active: bool,
+    enabled: bool,
+) -> egui::Response {
+    ui.add_enabled_ui(enabled, |ui| {
+        let (rect, response) = ui.allocate_exact_size(Vec2::splat(CONTROL_HEIGHT), Sense::click());
+        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, active, tooltip));
+        if ui.is_rect_visible(rect) {
+            if active {
+                ui.painter().rect_filled(rect, Rounding::same(6.0), pal.bg_selected);
+            } else if enabled && response.hovered() {
+                ui.painter().rect_filled(rect, Rounding::same(6.0), pal.bg_hover);
+            }
+            let color = match (enabled, active) {
+                (false, _) => pal.text_muted,
+                (true, true) => pal.primary_text,
+                (true, false) => pal.text_secondary,
+            };
+            draw_lucide_icon(ui.painter(), rect.center(), icon, ICON_SIZE, color);
+        }
+        response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tooltip)
+    })
+    .inner
+}
+
+/// Result of a control that owns a popover this frame.
+pub(super) struct Popover {
+    /// The popover was open at the start or the end of this frame; editors treat it like an
+    /// open menu so Escape closes it before the editor.
+    pub(super) open: bool,
+}
+
+fn popover_below(
+    ui: &mut egui::Ui,
+    popup_id: Id,
+    anchor: &egui::Response,
+    min_width: f32,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) -> Popover {
+    let was_open = ui.memory(|memory| memory.is_popup_open(popup_id));
+    if anchor.clicked() {
+        ui.memory_mut(|memory| memory.toggle_popup(popup_id));
+    }
+    egui::popup::popup_below_widget(
+        ui,
+        popup_id,
+        anchor,
+        egui::PopupCloseBehavior::CloseOnClickOutside,
+        |ui| {
+            ui.set_min_width(min_width);
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            add_contents(ui)
+        },
+    );
+    Popover { open: was_open || ui.memory(|memory| memory.is_popup_open(popup_id)) }
+}
+
+/// Icon button that opens a popover below it (Nhắc, Nhãn, Màu, ⋮ in the note toolbar).
+pub(super) fn icon_popover(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    icon: &str,
+    tooltip: &str,
+    active: bool,
+    enabled: bool,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) -> Popover {
+    let popup_id = ui.make_persistent_id(("icon_popover", tooltip));
+    let open = ui.memory(|memory| memory.is_popup_open(popup_id));
+    let anchor = icon_toggle(ui, pal, icon, tooltip, active || open, enabled);
+    popover_below(ui, popup_id, &anchor, 220.0, add_contents)
+}
+
+/// Property badge of a detail pane ("Trạng thái: Đang làm", "Nhãn", "Nhắc & lặp"): a pill
+/// with a leading icon that opens its editor in a popover. `set` draws it filled, an unset
+/// property is outlined so the row reads as "add this".
+pub(super) fn badge_popover(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    icon: &str,
+    text: &str,
+    set: bool,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) -> Popover {
+    let popup_id = ui.make_persistent_id(("badge_popover", icon));
+    let anchor = badge(ui, pal, icon, text, set, None);
+    popover_below(ui, popup_id, &anchor, 240.0, add_contents)
+}
+
+/// Badge body shared by `badge_popover` and read-only badges; `dot` leads with a label color.
+pub(super) fn badge(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    icon: &str,
+    text: &str,
+    set: bool,
+    dot: Option<Color32>,
+) -> egui::Response {
+    let font = role_font(TextRole::Label);
+    let color = if set { pal.text_primary } else { pal.text_secondary };
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
+    let lead = if dot.is_some() { CHIP_DOT + 6.0 } else { ICON_SIZE };
+    let size = Vec2::new(galley.size().x + lead + 6.0 + 2.0 * CHIP_PAD_X, COMPACT_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), text));
+    if ui.is_rect_visible(rect) {
+        let rounding = Rounding::same(11.0);
+        let painter = ui.painter();
+        let fill = match (set, response.hovered()) {
+            (_, true) => pal.bg_hover,
+            (true, false) => pal.bg_input_track,
+            (false, false) => Color32::TRANSPARENT,
+        };
+        let stroke = if set { Stroke::NONE } else { Stroke::new(1.0_f32, pal.border) };
+        painter.rect(rect, rounding, fill, stroke);
+        let x = rect.left() + CHIP_PAD_X;
+        match dot {
+            Some(dot) => {
+                painter.circle_filled(Pos2::new(x + CHIP_DOT * 0.5, rect.center().y), CHIP_DOT * 0.5, dot);
+            }
+            None => {
+                painter.text(Pos2::new(x + 6.0, rect.center().y), egui::Align2::CENTER_CENTER, icon, icon_font(13.0), pal.text_secondary);
+            }
+        }
+        painter.galley(Pos2::new(x + lead + 6.0, rect.center().y - galley.size().y * 0.5), galley, color);
+    }
+    response
+}
+
+/// Frameless accent action inside a pane ("+ Thêm mục", "Gỡ nguồn").
+pub(super) fn text_button(ui: &mut egui::Ui, pal: &ThemePalette, icon: Option<&str>, text: &str, enabled: bool) -> egui::Response {
+    let label = match icon {
+        Some(icon) => RichText::new(format!("{icon} {text}")),
+        None => RichText::new(text),
+    };
+    let color = if enabled { pal.primary_text } else { pal.text_muted };
+    ui.add_enabled(enabled, egui::Button::new(label.role(TextRole::Label).color(color)).frame(false))
+        .on_hover_cursor(CursorIcon::PointingHand)
+}
+
+const PROGRESS_HEIGHT: f32 = 4.0;
+
+/// Thin progress track for checklists.
+pub(super) fn progress_bar(ui: &mut egui::Ui, pal: &ThemePalette, done: usize, total: usize) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, PROGRESS_HEIGHT), Sense::hover());
+    let rounding = Rounding::same(PROGRESS_HEIGHT * 0.5);
+    ui.painter().rect_filled(rect, rounding, pal.bg_input_track);
+    if total > 0 && done > 0 {
+        let fraction = (done.min(total) as f32) / (total as f32);
+        let filled = Rect::from_min_size(rect.min, Vec2::new(rect.width() * fraction, rect.height()));
+        ui.painter().rect_filled(filled, rounding, pal.primary);
+    }
+}
+
+/// Screen width from which a detail pane docks beside its list instead of covering it:
+/// navigation rail, a list of at least ~560px and the pane.
+const DOCK_MIN_SCREEN: f32 = 1100.0;
+const PANE_PAD: f32 = 16.0;
+
+/// How a detail pane was shown this frame.
+pub(super) struct Pane {
+    /// The scrim behind an overlay pane was clicked; docked panes have none.
+    pub(super) scrim_clicked: bool,
+}
+
+/// Whether detail panes dock beside the list at this window size.
+pub(super) fn pane_docked(ctx: &egui::Context) -> bool {
+    ctx.screen_rect().width() >= DOCK_MIN_SCREEN
+}
+
+/// Right-hand detail pane for the task and note editors. Wide windows dock it as a side panel
+/// so the list stays usable; narrow ones show it over a scrim. Call it before the page's
+/// `CentralPanel` so the docked panel takes its width first. `tint` washes the pane with a
+/// note color over `bg_elevated`.
+pub(super) fn detail_pane(
+    ctx: &egui::Context,
+    pal: &ThemePalette,
+    id: Id,
+    tint: Option<Color32>,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) -> Pane {
+    let body = |ui: &mut egui::Ui| {
+        if let Some(tint) = tint {
+            let rect = ui.max_rect().expand(PANE_PAD);
+            ui.painter().with_clip_rect(rect).rect_filled(rect, Rounding::ZERO, tint);
+        }
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+        ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+        add_contents(ui)
+    };
+    if pane_docked(ctx) {
+        egui::SidePanel::right(id)
+            .exact_width(DRAWER_WIDTH)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::none()
+                    .fill(pal.bg_elevated)
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .inner_margin(Margin::same(PANE_PAD)),
+            )
+            .show(ctx, body);
+        return Pane { scrim_clicked: false };
+    }
+    let screen = ctx.screen_rect();
+    let mut scrim_clicked = false;
+    egui::Area::new(id.with("scrim"))
+        .order(egui::Order::Middle)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            let (rect, response) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+            ui.painter().rect_filled(rect, Rounding::ZERO, pal.scrim);
+            scrim_clicked = response.clicked();
+        });
+    let width = DRAWER_WIDTH.min(screen.width() - DRAWER_MARGIN).max(200.0);
+    egui::Area::new(id)
+        .order(egui::Order::Foreground)
+        .fixed_pos(Pos2::new(screen.right() - width, screen.top()))
+        .show(ctx, |ui| {
+            egui::Frame::none()
+                .fill(pal.bg_elevated)
+                .stroke(Stroke::new(1.0_f32, pal.border))
+                .shadow(ui.visuals().popup_shadow)
+                .inner_margin(Margin::same(PANE_PAD))
+                .show(ui, |ui| {
+                    let size = Vec2::new(width - 2.0 * PANE_PAD, screen.height() - 2.0 * PANE_PAD);
+                    ui.set_min_size(size);
+                    ui.set_max_size(size);
+                    body(ui);
+                });
+        });
+    Pane { scrim_clicked }
+}
+
+/// Text and state of a `confirm_dialog`.
+pub(super) struct Confirm<'a> {
+    pub(super) title: &'a str,
+    pub(super) body: &'a str,
+    pub(super) confirm: &'a str,
+    pub(super) cancel: &'a str,
+    pub(super) danger: bool,
+    pub(super) enabled: bool,
+}
+
+/// Centered confirmation over a scrim: title, body, a cancel button and the confirming one
+/// (danger-filled when `danger`). Escape cancels. Returns `Some(true)` on confirm and
+/// `Some(false)` on cancel.
+pub(super) fn confirm_dialog(ctx: &egui::Context, pal: &ThemePalette, id: Id, spec: &Confirm) -> Option<bool> {
+    let screen = ctx.screen_rect();
+    let width = 380.0_f32.min(screen.width() - 32.0).max(200.0);
+    let height = ctx.data(|data| data.get_temp::<f32>(id)).unwrap_or(160.0);
+    let mut answer = None;
+    egui::Area::new(id)
+        .order(egui::Order::Tooltip)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+            ui.painter().rect_filled(rect, Rounding::ZERO, pal.scrim);
+            let card = Rect::from_center_size(screen.center(), Vec2::new(width, height));
+            let mut card_ui = ui.new_child(egui::UiBuilder::new().max_rect(card).layout(egui::Layout::top_down(egui::Align::Min)));
+            let frame = egui::Frame::none()
+                .fill(pal.bg_elevated)
+                .stroke(Stroke::new(1.0_f32, pal.border))
+                .rounding(Rounding::same(12.0))
+                .shadow(card_ui.visuals().popup_shadow)
+                .inner_margin(Margin::same(20.0))
+                .show(&mut card_ui, |ui| {
+                    ui.set_width(width - 40.0);
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 10.0);
+                    ui.label(RichText::new(spec.title).font(role_font_weighted(TextRole::Title, Weight::SemiBold)).color(pal.text_primary));
+                    ui.label(RichText::new(spec.body).role(TextRole::Body).color(pal.text_secondary));
+                    ui.add_space(4.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let confirm = if spec.danger {
+                            danger_button(ui, pal, spec.confirm, spec.enabled)
+                        } else {
+                            primary_button(ui, pal, spec.confirm, spec.enabled)
+                        };
+                        if confirm.clicked() {
+                            answer = Some(true);
+                        }
+                        if secondary_button(ui, pal, spec.cancel, true).clicked() {
+                            answer = Some(false);
+                        }
+                    });
+                });
+            let measured = frame.response.rect.height();
+            if (measured - height).abs() > 0.5 {
+                ui.ctx().data_mut(|data| data.insert_temp(id, measured));
+                ui.ctx().request_repaint();
+            }
+        });
+    if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        answer = Some(false);
+    }
+    answer
 }
