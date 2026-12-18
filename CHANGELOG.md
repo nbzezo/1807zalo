@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-18
+
 ### Ngăn chi tiết Công việc và Ghi chú
 
 - **Ngăn chi tiết gắn cạnh danh sách**: Trên cửa sổ rộng từ 1100px, chi tiết công việc và trình soạn ghi chú nằm cạnh danh sách, danh sách vẫn bấm được. Cửa sổ hẹp hơn thì ngăn phủ lên danh sách như trước. Đổi sang công việc khác khi còn thay đổi chưa lưu sẽ hỏi trước.
