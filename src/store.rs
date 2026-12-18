@@ -411,6 +411,37 @@ fn is_canonical_server_msg_id(id: &str) -> bool {
         && !is_epoch_ms_client_id(id)
 }
 
+/// Hydration rule: the stored row `cm` is the message `existing` already in the thread.
+///
+/// Same storage id, a client-id link (`cli == cli`, `id == cli`, `id == "out_" + cli`,
+/// `cli == id`), or the same trimmed text, direction and send time when
+/// [`can_hydrate_match_by_content`] allows a content match.
+pub fn hydrate_row_matches(existing: &ChatMessage, cm: &ChatMessage) -> bool {
+    let same_storage_id = !cm.id.is_empty() && existing.storage_message_id() == cm.id;
+    let cli = cm.client_message_id.as_str();
+    let match_cli = (!cli.is_empty()
+        && (existing.client_message_id == cli
+            || existing.id == cli
+            || existing.id.strip_prefix("out_") == Some(cli)))
+        || (!existing.client_message_id.is_empty() && existing.client_message_id == cm.id);
+    same_storage_id
+        || match_cli
+        || (existing.is_outgoing == cm.is_outgoing
+            && crate::hydrate_match::hydrate_ts_close(existing.ts, cm.ts)
+            && existing.text.trim() == cm.text.trim()
+            && can_hydrate_match_by_content(existing, cm))
+}
+
+/// Hydration rule for an expiry tombstone row: same storage id, or the same text, direction
+/// and send time when [`can_hydrate_match_by_content`] allows a content match.
+pub fn hydrate_tombstone_matches(existing: &ChatMessage, cm: &ChatMessage) -> bool {
+    (!cm.id.is_empty() && existing.storage_message_id() == cm.id)
+        || (existing.is_outgoing == cm.is_outgoing
+            && crate::hydrate_match::hydrate_ts_close(existing.ts, cm.ts)
+            && existing.text == cm.text
+            && can_hydrate_match_by_content(existing, cm))
+}
+
 /// Returns `true` when two messages can safely match by content + 5s window during hydration.
 fn can_hydrate_match_by_content(existing: &ChatMessage, cm: &ChatMessage) -> bool {
     let both_have_id = !existing.id.is_empty() && !cm.id.is_empty();
@@ -4346,6 +4377,7 @@ impl MessageStore {
         }
         let saved_msgs = read_rows(self, &t.id)?;
         let raw_rows = saved_msgs.len();
+        let mut match_index = crate::hydrate_match::HydrateMatchIndex::new(&t.messages);
         for sm in saved_msgs {
                 let time = if sm.ts > 0 {
                     crate::clock::message_time(sm.ts)
@@ -4416,16 +4448,12 @@ impl MessageStore {
                             ts: sm.ts,
                             ..Default::default()
                         };
-                        if let Some(existing) = t.messages.iter_mut().find(|existing| {
-                            (!cm.id.is_empty() && existing.storage_message_id() == cm.id)
-                                || (can_hydrate_match_by_content(existing, &cm)
-                                    && existing.text == cm.text
-                                    && existing.is_outgoing == cm.is_outgoing
-                                    && (existing.ts == cm.ts
-                                        || (existing.ts != 0
-                                            && cm.ts != 0
-                                            && (existing.ts - cm.ts).abs() < 5000)))
-                        }) {
+                        let found = match_index.first_match(&t.messages, &cm, |existing| {
+                            hydrate_tombstone_matches(existing, &cm)
+                        });
+                        if let Some((pos, existing)) =
+                            found.and_then(|pos| t.messages.get_mut(pos).map(|m| (pos, m)))
+                        {
                             existing.text = cm.text.clone();
                             existing.translation = None;
                             existing.link_url = None;
@@ -4442,7 +4470,9 @@ impl MessageStore {
                             existing.sticker_id = None;
                             existing.sticker_cate_id = None;
                             existing.sticker_type = None;
+                            match_index.insert(pos, existing);
                         } else {
+                            match_index.insert(t.messages.len(), &cm);
                             t.messages.push(cm);
                             loaded_count += 1;
                         }
@@ -4694,24 +4724,11 @@ impl MessageStore {
                 )? {
                     cm.backup_media_ref = Some(format!("backup-media:{}", cm.id));
                 }
-                if let Some(existing) = t.messages.iter_mut().find(|existing| {
-                    let can_match_by_content = can_hydrate_match_by_content(existing, &cm);
-                    let match_cli = (!cm.client_message_id.is_empty()
-                        && (existing.client_message_id == cm.client_message_id
-                            || existing.id == cm.client_message_id
-                            || existing.id == format!("out_{}", cm.client_message_id)))
-                        || (!existing.client_message_id.is_empty()
-                            && existing.client_message_id == cm.id);
-                    (!cm.id.is_empty() && existing.storage_message_id() == cm.id)
-                        || match_cli
-                        || (can_match_by_content
-                            && existing.text.trim() == cm.text.trim()
-                            && existing.is_outgoing == cm.is_outgoing
-                            && (existing.ts == cm.ts
-                                || (existing.ts != 0
-                                    && cm.ts != 0
-                                    && (existing.ts - cm.ts).abs() < 5000)))
-                }) {
+                let found = match_index
+                    .first_match(&t.messages, &cm, |existing| hydrate_row_matches(existing, &cm));
+                if let Some((pos, existing)) =
+                    found.and_then(|pos| t.messages.get_mut(pos).map(|m| (pos, m)))
+                {
                     if !cm.client_message_id.is_empty() && existing.client_message_id.is_empty() {
                         existing.client_message_id = cm.client_message_id.clone();
                     }
@@ -4835,7 +4852,9 @@ impl MessageStore {
                     if existing.media_group.is_none() {
                         existing.media_group = cm.media_group;
                     }
+                    match_index.insert(pos, existing);
                 } else {
+                    match_index.insert(t.messages.len(), &cm);
                     t.messages.push(cm);
                     loaded_count += 1;
                 }
