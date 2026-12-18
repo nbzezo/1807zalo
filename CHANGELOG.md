@@ -5,6 +5,21 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Công việc: sắp xếp, thao tác nhanh và chế độ Bảng
+
+- **Thêm nhanh hiểu thêm cách viết**: "30 phút nữa", "sau 2 tiếng", "3 ngày nữa", "mốt", "chủ nhật", "thứ 6 tuần sau", "9 giờ 30", "lúc 14h", "chiều 3h", "3h chiều", "tối nay", "sáng mai". Gõ không dấu vẫn hiểu; chữ dễ nhầm khi bỏ dấu (mot, thu, toi…) chỉ được tính khi cả dòng không dấu. Giờ đã qua hôm nay thì hiểu là ngày mai. Chip xem trước ghi "· tự hiểu"; nút "Không phải ngày giờ" giữ nguyên các chữ đó trong tiêu đề.
+- **Hạn ghi kiểu tương đối**: "Quá hạn 2 ngày" (đỏ), "17:00 · còn 2 giờ" và "Ngày mai, 09:00" (vàng), "T2, 21/12, 09:00 · còn 3 ngày".
+- **Nhóm và sắp xếp**: Thêm nhóm "Sau 7 ngày"; việc đã xong và đã hủy dồn vào nhóm "Đã xong" ở cuối, thu gọn sẵn. Chọn "Nhóm: Hạn / Trạng thái / Ưu tiên / Nhãn / Hội thoại / Không nhóm" và "Sắp xếp: Hạn gần nhất / Ưu tiên cao trước / Mới tạo / Tên A–Z".
+- **Menu chuột phải trên dòng**: Mở, Hoàn thành, Trạng thái, Ưu tiên, Hạn (Hôm nay, Ngày mai, Thứ 2 tới, Bỏ hạn), Mở tin gốc, Hủy công việc.
+- **Bàn phím**: ↑/↓ chuyển dòng (cửa sổ chi tiết đang mở đi theo nếu chưa có thay đổi), Enter mở, Ctrl+Enter hoàn thành, "/" vào ô tìm, Esc bỏ chọn.
+- **Chọn nhiều**: Ô vuông hiện khi rê chuột lên dòng (ô tròn vẫn là hoàn thành). Thanh "Đã chọn N" có Chọn cả trang, Hoàn thành, Ưu tiên, Hạn, Gắn nhãn, Hủy công việc. Việc nào không đổi được (việc lặp lại, đã đổi ở nơi khác) được bỏ qua và nêu lý do.
+- **Chế độ Bảng**: Danh sách | Bảng | Lịch. Bảng có bốn cột Chưa làm, Đang làm, Chờ xử lý, Đã xong; kéo thẻ sang cột khác để đổi trạng thái.
+- **Ctrl+J ở mọi màn hình**: Mở ô "Thêm công việc nhanh". Nếu đang mở một hội thoại thì có sẵn lựa chọn gắn hội thoại đó vào công việc. Enter thêm rồi đóng, Shift+Enter thêm và giữ ô mở.
+- **Nhắc việc**: Cửa sổ nhắc có "Để sau: 10 phút · 30 phút · 1 giờ · Sáng mai" thay cho một nút "Để sau 15 phút".
+- **Xóa công việc**: Công việc giờ xóa được từ menu "⋯" trong cửa sổ chi tiết, menu chuột phải trên dòng và nút "Xóa…" trên thanh chọn nhiều. Luôn có hộp xác nhận nêu số tệp đính kèm sẽ bị xóa theo; việc đã đổi ở nơi khác được giữ lại và nêu lý do.
+- **Menu "⋯" gọn hơn**: Chỉ còn các thao tác trên cả công việc: Mở tin gốc, Gỡ liên kết tin gốc, Nhân bản công việc (Ctrl+D), Sao chép nội dung, Tệp trong hội thoại, Đánh dấu đã hủy, Xóa công việc. Bản sao mở ra chưa lưu, chưa hoàn thành và không mang tệp đính kèm. Bỏ mục "Thao tác" lặp lại ở cột phải. Menu chuột phải cũng có Nhân bản và Sao chép nội dung.
+- **Sửa lỗi cửa sổ chi tiết**: Cửa sổ Công việc và Ghi chú không còn đè lên thanh điều hướng bên trái, kể cả khi Phóng to. "Thu về cỡ cũ" trả cửa sổ về đúng chỗ và cỡ trước khi phóng to; cửa sổ không nở rộng quá 792px (ghi chú) hay 1132px (công việc). Khi phóng to, nội dung nằm trong một cột giữa dễ đọc (ghi chú 760px, công việc 1100px).
+
 ## [0.10.0] - 2026-12-18
 
 ### Chi tiết Công việc và Ghi chú mở thành cửa sổ nổi

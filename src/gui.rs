@@ -58,6 +58,7 @@ mod in_chat_db_search;
 mod controls;
 pub mod date_pick;
 pub mod task_quick_add;
+pub mod task_board;
 
 pub use workspace::{animated_left_nav_width, left_nav_width, sanitize_sidebar_preview_text};
 pub use appearance::{ConversationDensity, DEFAULT_FONT_CHOICE};
@@ -9384,12 +9385,14 @@ impl ZaloGuiApp {
             self.handle_label_manager_escape(ctx);
             self.render_app_lock_setup_modal(ctx, &pal);
             self.handle_navigation_shortcuts(ctx);
+            self.handle_task_capture_shortcut(ctx);
             self.announce_incoming_message(ctx);
             let started = crate::ui_perf::start();
             self.render_chat_workspace(ctx, &pal);
             self.frame_log.stage("workspace", started.elapsed());
             self.render_label_manager(ctx, &pal);
             self.render_quick_switch(ctx, &pal);
+            self.render_task_capture(ctx, &pal);
             self.render_shortcut_sheet(ctx, &pal);
             self.pending_thread_step = None;
         }

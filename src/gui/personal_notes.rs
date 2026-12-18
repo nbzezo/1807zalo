@@ -51,7 +51,7 @@ pub(super) struct NotesUi {
     reminder_suspended: bool,
     /// Put the cursor in the body (not the title) of the note just opened.
     focus_body: bool,
-    /// Reminders put off with "Để sau 15 phút": shown again at the stored time while the app runs.
+    /// Reminders put off with "Để sau …": shown again at the stored time while the app runs.
     snoozed: Vec<(i64, crate::note_reminder_work::ReminderPreview)>,
     board_delete: Option<PersonalNote>,
     /// Relative path of the image open in the viewer, for ←/→ stepping.
@@ -302,11 +302,11 @@ impl ZaloGuiApp {
         const TITLE: &str = "1807zalo — Nhắc lịch";
         let builder = egui::ViewportBuilder::default().with_title(TITLE).with_decorations(false)
             .with_always_on_top().with_taskbar(false).with_resizable(false).with_active(false)
-            .with_position(position).with_inner_size([376.0, 176.0]);
+            .with_position(position).with_inner_size([376.0, 204.0]);
         let mut rendered = false;
         let mut close = false;
         let mut open = false;
-        let mut snooze = false;
+        let mut snooze: Option<super::task_board::Snooze> = None;
         let now = ctx.input(|i| i.time);
         ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("note_reminder_popup"), builder, |vp_ctx, class| {
             #[cfg(windows)]
@@ -329,11 +329,19 @@ impl ZaloGuiApp {
                     if !simple && !popup.preview.body.trim().is_empty() { ui.label(RichText::new(&popup.preview.body).role(TextRole::Label).color(pal.text_muted)); }
                 });
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    let opening = self.notes_ui.reminder_work.opening;
                     ui.horizontal(|ui| {
-                        let opening = self.notes_ui.reminder_work.opening;
                         open = controls::primary_button(ui, pal, if opening { "Đang mở…" } else { open_label }, !opening).clicked();
-                        snooze = controls::secondary_button(ui, pal, "Để sau 15 phút", !opening).clicked();
                         close = controls::secondary_button(ui, pal, "Đóng", true).clicked();
+                    });
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.label(RichText::new("Để sau:").role(TextRole::Label).color(pal.text_secondary));
+                        for (choice, name) in super::task_board::Snooze::ALL {
+                            if controls::text_button(ui, pal, None, name, !opening).clicked() {
+                                snooze = Some(choice);
+                            }
+                        }
                     });
                 });
                 rendered = class == egui::ViewportClass::Immediate && !vp_ctx.will_discard();
@@ -367,12 +375,19 @@ impl ZaloGuiApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
-        if snooze && !open {
-            let at = chrono::Utc::now().timestamp_millis().saturating_add(15 * 60 * 1000);
+        if let Some(choice) = snooze.filter(|_| !open) {
+            use chrono::TimeZone;
+            let now_local = chrono::Local::now().naive_local();
+            let until = choice.until(now_local);
+            let at = chrono::Local.from_local_datetime(&until).earliest().map_or_else(
+                || chrono::Utc::now().timestamp_millis().saturating_add(15 * 60 * 1000),
+                |moment| moment.timestamp_millis(),
+            );
             self.notes_ui.snoozed.push((at, popup.preview.clone()));
             self.notes_ui.reminder_work.cancel_activation();
             self.invalidate_note_reminder_reads();
-            self.show_toast("Sẽ nhắc lại sau 15 phút khi ứng dụng còn chạy.");
+            let day = if until.date() == now_local.date() { String::new() } else { format!(" {}", super::date_pick::day_word(until.date(), now_local.date()).to_lowercase()) };
+            self.show_toast(format!("Sẽ nhắc lại lúc {}{day} khi ứng dụng còn chạy.", until.format("%H:%M")));
         } else if close {
             self.notes_ui.reminder_work.cancel_activation();
             self.invalidate_note_reminder_reads();
@@ -985,7 +1000,7 @@ impl ZaloGuiApp {
         });
     }
 
-    fn render_note_import(&mut self, ctx: &egui::Context) {
+    fn render_note_import(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         let Some(mut pending) = self.notes_ui.message_import.take() else { return; };
         if !self.is_logged_in || self.account_switch_in_flight || pending.import.account != self.user_uin {
             self.notes_ui.import_recovery.retain(pending.import, pending.initial_text);
@@ -995,51 +1010,69 @@ impl ZaloGuiApp {
         let mut cancel = false;
         let mut target = None;
         let mut discard = false;
+        let screen = ctx.screen_rect();
         egui::Window::new("Thêm vào ghi chú")
             .id(Id::new(("note_message_import", &self.user_uin, self.notes_ui.import_nonce)))
-            .open(&mut open).collapsible(false)
+            .title_bar(false).collapsible(false).resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .default_width(520.0_f32.min((ctx.screen_rect().width() - 32.0).max(120.0)))
-            .max_height((ctx.screen_rect().height() - 64.0).max(120.0))
+            .min_width(520.0_f32.min((screen.width() - 32.0).max(120.0))).max_width(520.0_f32.min((screen.width() - 32.0).max(120.0)))
+            .max_height((screen.height() - 64.0).max(120.0))
+            .frame(egui::Frame::none().fill(pal.bg_elevated).stroke(Stroke::new(1.0_f32, pal.border)).rounding(Rounding::same(12.0))
+                .inner_margin(Margin::same(16.0)).shadow(ctx.style().visuals.popup_shadow))
             .show(ctx, |ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                ui.label(format!("Nguồn: {}", pending.import.source.display_name));
-                ui.label("Sửa nội dung trước khi chọn ghi chú. Chưa lưu cho đến khi bạn chọn.");
-                ui.label("Nội dung thêm vào");
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Thêm vào ghi chú").font(role_font_weighted(TextRole::Title, Weight::SemiBold)).color(pal.text_primary));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if controls::icon_button(ui, pal, lucide::X, "Đóng (Esc)", true).clicked() { open = false; }
+                    });
+                });
+                ui.label(RichText::new(format!("Nguồn: {}", pending.import.source.display_name)).role(TextRole::Label).color(pal.text_secondary));
+                ui.label(RichText::new("Sửa nội dung trước khi chọn ghi chú. Chưa lưu cho đến khi bạn chọn.").role(TextRole::Caption).color(pal.text_muted));
                 let response = ui.add(egui::TextEdit::multiline(&mut pending.import.text)
+                    .hint_text("Nội dung thêm vào")
                     .desired_rows(4).desired_width(ui.available_width())).named("Nội dung thêm vào ghi chú");
                 if pending.focus { response.request_focus(); pending.focus = false; }
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Tạo ghi chú mới").clicked() {
-                        match PersonalNote::new(&self.user_uin) {
-                            Ok(note) => target = Some(note),
-                            Err(error) => pending.error = error.to_string(),
-                        }
-                    }
-                    if ui.button("Hủy").clicked() { cancel = true; }
-                });
-                if !pending.error.is_empty() { ui.label(&pending.error); }
+                if !pending.error.is_empty() {
+                    controls::notice(ui, pal, controls::Tone::Danger, &pending.error, None);
+                }
                 if pending.confirm_cancel {
-                    ui.label("Bỏ phần nội dung vừa sửa chưa được thêm vào ghi chú?");
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button("Bỏ thay đổi").clicked() { discard = true; }
-                        if ui.button("Tiếp tục chỉnh sửa").clicked() { pending.confirm_cancel = false; }
+                    ui.label(RichText::new("Bỏ phần nội dung vừa sửa chưa được thêm vào ghi chú?").role(TextRole::Body).color(pal.text_primary));
+                    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 30.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if controls::danger_button(ui, pal, "Bỏ thay đổi", true).clicked() { discard = true; }
+                        if controls::secondary_button(ui, pal, "Tiếp tục chỉnh sửa", true).clicked() { pending.confirm_cancel = false; }
+                    });
+                } else {
+                    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 30.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if controls::primary_button(ui, pal, "Tạo ghi chú mới", true).clicked() {
+                            match PersonalNote::new(&self.user_uin) {
+                                Ok(note) => target = Some(note),
+                                Err(error) => pending.error = error.to_string(),
+                            }
+                        }
+                        if controls::secondary_button(ui, pal, "Hủy", true).clicked() { cancel = true; }
                     });
                 }
                 ui.separator();
-                ui.label("Tìm ghi chú có sẵn");
-                ui.add(egui::TextEdit::singleline(&mut pending.query).desired_width(ui.available_width()))
-                    .named("Tìm ghi chú để thêm tin nhắn");
                 let query = pending.query.trim().to_lowercase();
                 let matches: Vec<_> = pending.notes.iter().filter(|note| query.is_empty()
                     || note.title.to_lowercase().contains(&query) || note.body.to_lowercase().contains(&query)).collect();
-                ui.label(format!("{} ghi chú — hiển thị tối đa 48 kết quả, hãy thu hẹp tìm kiếm", matches.len()));
-                egui::ScrollArea::vertical().id_salt("note_import_results").show(ui, |ui| {
+                controls::section_header(ui, pal, "Hoặc thêm vào ghi chú có sẵn", Some(matches.len()), None);
+                controls::search_field(ui, pal, &mut pending.query, "Tìm tiêu đề hoặc nội dung", "Tìm ghi chú để thêm tin nhắn", ui.available_width());
+                if matches.len() > 48 {
+                    ui.label(RichText::new("Chỉ hiện 48 kết quả đầu, hãy thu hẹp tìm kiếm.").role(TextRole::Caption).color(pal.text_muted));
+                }
+                egui::ScrollArea::vertical().id_salt("note_import_results").max_height(260.0).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     for note in matches.into_iter().take(48) {
                         ui.push_id(note.id, |ui| {
                             let title = if note.title.trim().is_empty() { "Ghi chú không tiêu đề" } else { &note.title };
                             let title = format!("{}{}", super::note_board::preview(title, 100), if note.archived { " (Lưu trữ)" } else { "" });
-                            if ui.button(title).on_hover_text(&note.title).clicked() { target = Some(note.clone()); }
+                            let icon = if note.archived { lucide::ARCHIVE } else { lucide::STICKY_NOTE };
+                            if controls::menu_item(ui, pal, Some(icon), &title, None, true, false).on_hover_text(&note.title).clicked() {
+                                target = Some(note.clone());
+                            }
                         });
                     }
                 });
@@ -1331,7 +1364,7 @@ impl ZaloGuiApp {
                 }
             }
         }
-        self.render_note_import(ctx);
+        self.render_note_import(ctx, pal);
         self.render_note_file_chooser(ctx);
     }
 
@@ -1608,7 +1641,7 @@ impl ZaloGuiApp {
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .fixed_size(Vec2::new(width, height))
-            .frame(egui::Frame::none().fill(pal.bg_popover).stroke(Stroke::new(1.0_f32, pal.border)).rounding(Rounding::same(14.0))
+            .frame(egui::Frame::none().fill(pal.bg_elevated).stroke(Stroke::new(1.0_f32, pal.border)).rounding(Rounding::same(12.0))
                 .inner_margin(Margin::same(16.0)).shadow(ctx.style().visuals.popup_shadow))
             .show(ctx, |ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
@@ -1647,7 +1680,7 @@ impl ZaloGuiApp {
                                 if matches.is_empty() && !chooser.loading {
                                     ui.label(RichText::new("Chưa có hội thoại phù hợp. Hãy đồng bộ hoặc đổi từ tìm kiếm.").role(TextRole::Label).color(pal.text_muted));
                                 }
-                                let range = note_file_chooser_page(ui, &mut chooser.page, matches.len());
+                                let range = note_file_chooser_page(ui, pal, &mut chooser.page, matches.len());
                                 egui::ScrollArea::vertical().id_salt("note_conversation_results").auto_shrink([false, false]).show(ui, |ui| {
                                     for (id, name) in &matches[range] {
                                         ui.push_id(id, |ui| {
@@ -1831,7 +1864,7 @@ impl ZaloGuiApp {
         let tint = (draft.note.color != NoteColor::Default)
             .then(|| with_alpha(note_accent(pal, draft.note.color), if pal.is_dark { 46 } else { 38 }));
         let window_title = if draft.note.title.trim().is_empty() { "Ghi chú không tiêu đề".to_owned() } else { draft.note.title.trim().to_owned() };
-        let spec = controls::PaneSpec { kind: "note", icon: lucide::STICKY_NOTE, title: &window_title, width: 600.0, tint };
+        let spec = controls::PaneSpec { kind: "note", icon: lucide::STICKY_NOTE, title: &window_title, width: 600.0, max_content: 760.0, tint };
         let pane = controls::detail_pane(ctx, pal, Id::new(("note_editor", &account, nonce)), &spec, |ui| {
             let trashed = draft.note.deleted_at_ms.is_some();
             let live = !trashed;
@@ -1894,7 +1927,14 @@ impl ZaloGuiApp {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.add_enabled_ui(live, |ui| {
-                        ui.horizontal(|ui| {
+                        // Right-to-left rows: a guessed width reserve would widen the window each frame.
+                        let row = Vec2::new(ui.available_width(), 30.0);
+                        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let pinned = draft.note.pinned;
+                            let (icon, tip) = if pinned { (lucide::PIN_OFF, "Bỏ ghim") } else { (lucide::PIN, "Ghim lên đầu") };
+                            if controls::icon_toggle(ui, pal, icon, tip, pinned, true).clicked() {
+                                draft.note.pinned = !pinned;
+                            }
                             let response = ui
                                 .add(
                                     egui::TextEdit::singleline(&mut draft.note.title)
@@ -1902,17 +1942,12 @@ impl ZaloGuiApp {
                                         .frame(false)
                                         .font(role_font_weighted(TextRole::Title, Weight::SemiBold))
                                         .hint_text("Tiêu đề")
-                                        .desired_width((ui.available_width() - 36.0).max(80.0)),
+                                        .desired_width(ui.available_width()),
                                 )
                                 .named("Tiêu đề ghi chú");
                             if self.notes_ui.focus_editor {
                                 response.request_focus();
                                 self.notes_ui.focus_editor = false;
-                            }
-                            let pinned = draft.note.pinned;
-                            let (icon, tip) = if pinned { (lucide::PIN_OFF, "Bỏ ghim") } else { (lucide::PIN, "Ghim lên đầu") };
-                            if controls::icon_toggle(ui, pal, icon, tip, pinned, true).clicked() {
-                                draft.note.pinned = !pinned;
                             }
                         });
                         let body = ui.add(
@@ -1943,26 +1978,29 @@ impl ZaloGuiApp {
                             ui.push_id(index, |ui| {
                                 ui.horizontal(|ui| {
                                     outlined_checkbox(ui, &mut item.checked, "").named("Hoàn thành mục");
-                                    let text = ui.add(
-                                        egui::TextEdit::singleline(&mut item.text)
-                                            .id(Id::new(("note_check_item", nonce, index)))
-                                            .frame(false)
-                                            .hint_text("Mục cần làm")
-                                            .desired_width((ui.available_width() - 40.0).max(40.0)),
-                                    )
-                                    .named("Nội dung mục");
-                                    if focus == Some(index) {
-                                        text.request_focus();
-                                    }
-                                    if text.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
-                                        insert_after = Some(index);
-                                    }
-                                    if item.checked && !text.has_focus() {
-                                        ui.painter().hline(text.rect.x_range(), text.rect.center().y, Stroke::new(1.0_f32, pal.text_muted));
-                                    }
-                                    if controls::icon_button(ui, pal, lucide::X, "Gỡ mục checklist", true).clicked() {
-                                        remove = Some(index);
-                                    }
+                                    let row = Vec2::new(ui.available_width(), 30.0);
+                                    ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if controls::icon_button(ui, pal, lucide::X, "Gỡ mục checklist", true).clicked() {
+                                            remove = Some(index);
+                                        }
+                                        let text = ui.add(
+                                            egui::TextEdit::singleline(&mut item.text)
+                                                .id(Id::new(("note_check_item", nonce, index)))
+                                                .frame(false)
+                                                .hint_text("Mục cần làm")
+                                                .desired_width(ui.available_width()),
+                                        )
+                                        .named("Nội dung mục");
+                                        if focus == Some(index) {
+                                            text.request_focus();
+                                        }
+                                        if text.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
+                                            insert_after = Some(index);
+                                        }
+                                        if item.checked && !text.has_focus() {
+                                            ui.painter().hline(text.rect.x_range(), text.rect.center().y, Stroke::new(1.0_f32, pal.text_muted));
+                                        }
+                                    });
                                 });
                             });
                         }
@@ -2491,18 +2529,14 @@ fn chooser_row(ui: &mut egui::Ui, pal: &ThemePalette, avatar: Option<&str>, name
     response
 }
 
-fn note_file_chooser_page(ui: &mut egui::Ui, page: &mut usize, count: usize) -> std::ops::Range<usize> {
+fn note_file_chooser_page(ui: &mut egui::Ui, pal: &ThemePalette, page: &mut usize, count: usize) -> std::ops::Range<usize> {
     let range = super::note_board::page_range(page, count);
     if count > super::note_board::PAGE_SIZE {
-        ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(*page > 0, egui::Button::new("Trang trước")).clicked() {
-                *page = page.saturating_sub(1);
-            }
-            ui.label(format!("{}–{} / {}", range.start + 1, range.end, count));
-            if ui.add_enabled(range.end < count, egui::Button::new("Trang sau")).clicked() {
-                *page = page.saturating_add(1);
-            }
-        });
+        match controls::pager(ui, pal, range.start, range.end, count) {
+            -1 => *page = page.saturating_sub(1),
+            1 => *page = page.saturating_add(1),
+            _ => {}
+        }
     }
     super::note_board::page_range(page, count)
 }

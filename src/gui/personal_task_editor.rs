@@ -149,8 +149,8 @@ impl ZaloGuiApp {
         let context_line = if editor.task.id.is_none() {
             format!("{kind_name} mới · chưa lưu")
         } else {
-            let bucket = crate::task_calendar::bucket(&editor.task, chrono::Utc::now().timestamp_millis(), &chrono::Local).ok();
-            let mut line = format!("trong nhóm {}", bucket_name(bucket));
+            let group = super::task_board::deadline_group(&editor.task, chrono::Utc::now().timestamp_millis(), &chrono::Local);
+            let mut line = format!("trong nhóm {}", group.name());
             if editor.task.content.source.is_some() {
                 if let Some(created) = chrono::DateTime::from_timestamp_millis(editor.task.created_at_ms) {
                     line.push_str(&format!(" · tạo từ tin nhắn {}", created.with_timezone(&chrono::Local).format("%d/%m")));
@@ -164,7 +164,7 @@ impl ZaloGuiApp {
         } else {
             editor.task.content.title.trim().to_owned()
         };
-        let spec = controls::PaneSpec { kind: "task", icon: if appointment { lucide::CALENDAR } else { lucide::SQUARE_CHECK }, title: &window_title, width: 760.0, tint: None };
+        let spec = controls::PaneSpec { kind: "task", icon: if appointment { lucide::CALENDAR } else { lucide::SQUARE_CHECK }, title: &window_title, width: 760.0, max_content: 1100.0, tint: None };
         if self.tasks_ui.focus_editor {
             controls::pane_restore(ctx, "task");
         }
@@ -180,7 +180,9 @@ impl ZaloGuiApp {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     let once = editor.task.content.repeat == crate::personal_tasks::TaskRepeat::Once;
                     let state = &mut editor.task.content.state;
+                    let saved = editor.task.id.is_some();
                     let more = controls::icon_popover(ui, pal, lucide::ELLIPSIS, "Thêm thao tác", false, true, |ui| {
+                        ui.set_min_width(220.0);
                         if let Some(source) = &source {
                             if controls::menu_item(ui, pal, Some(lucide::EXTERNAL_LINK), "Mở tin gốc", None, true, false).clicked() {
                                 source_jump = Some(source.clone());
@@ -190,12 +192,20 @@ impl ZaloGuiApp {
                                 requests.unlink_source = true;
                                 ui.memory_mut(|memory| memory.close_popup());
                             }
+                            ui.separator();
                         }
-                        let history = controls::menu_item(ui, pal, Some(lucide::FOLDER_OPEN), "Tệp trong hội thoại…", None, files_enabled, false);
-                        if history.clicked() {
-                            requests.history = Some(history.id);
+                        if controls::menu_item(ui, pal, Some(lucide::PLUS), "Nhân bản công việc", Some("Ctrl+D"), editable && saved, false)
+                            .on_disabled_hover_text("Lưu công việc trước khi nhân bản.")
+                            .clicked()
+                        {
+                            requests.duplicate = true;
                             ui.memory_mut(|memory| memory.close_popup());
                         }
+                        if controls::menu_item(ui, pal, Some(lucide::COPY), "Sao chép nội dung", None, true, false).clicked() {
+                            requests.copy = true;
+                            ui.memory_mut(|memory| memory.close_popup());
+                        }
+                        ui.separator();
                         if *state == TaskState::Cancelled {
                             if controls::menu_item(ui, pal, Some(lucide::CIRCLE_DOT), "Bỏ đánh dấu đã hủy", None, editable, false).clicked() {
                                 *state = TaskState::Todo;
@@ -206,6 +216,10 @@ impl ZaloGuiApp {
                             .clicked()
                         {
                             *state = TaskState::Cancelled;
+                            ui.memory_mut(|memory| memory.close_popup());
+                        }
+                        if controls::menu_item(ui, pal, Some(lucide::TRASH_2), "Xóa công việc…", None, editable && saved, true).clicked() {
+                            requests.delete = true;
                             ui.memory_mut(|memory| memory.close_popup());
                         }
                     });
@@ -290,24 +304,6 @@ impl ZaloGuiApp {
                             ui.set_width(side_width);
                             ui.add_enabled_ui(editable, |ui| {
                                 menu_open |= self.task_adds_column(ui, pal, &mut editor, files_enabled, &mut requests);
-                                ui.add_space(12.0);
-                                ui.label(RichText::new("Thao tác").font(role_font_weighted(TextRole::Caption, Weight::SemiBold)).color(pal.text_muted));
-                                if let Some(source) = editor.task.content.source.clone() {
-                                    if controls::menu_item(ui, pal, Some(lucide::EXTERNAL_LINK), "Mở tin gốc", None, true, false).clicked() {
-                                        source_jump = Some(source);
-                                    }
-                                }
-                                let once = editor.task.content.repeat == crate::personal_tasks::TaskRepeat::Once;
-                                if editor.task.content.state == TaskState::Cancelled {
-                                    if controls::menu_item(ui, pal, Some(lucide::CIRCLE_DOT), "Bỏ đánh dấu đã hủy", None, true, false).clicked() {
-                                        editor.task.content.state = TaskState::Todo;
-                                    }
-                                } else if controls::menu_item(ui, pal, Some(lucide::BAN), "Đánh dấu đã hủy", None, once, true)
-                                    .on_disabled_hover_text("Mục lặp: hủy từng kỳ trong danh sách hoặc lịch.")
-                                    .clicked()
-                                {
-                                    editor.task.content.state = TaskState::Cancelled;
-                                }
                             });
                         });
                     }
@@ -356,6 +352,23 @@ impl ZaloGuiApp {
         }
         if requests.manage_labels {
             self.open_label_manager(false);
+        }
+        let duplicate_key = pane.shown && editor.task.id.is_some() && !self.tasks_ui.loading
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::D));
+        let mut duplicate = None;
+        if requests.duplicate || duplicate_key {
+            if editor.dirty() {
+                self.show_toast("Hãy lưu thay đổi trước khi nhân bản.");
+            } else {
+                duplicate = Some(crate::task_work::duplicate_task(&editor.task));
+            }
+        }
+        if requests.copy {
+            ctx.copy_text(crate::task_work::task_as_text(&editor.task));
+            self.show_toast("Đã sao chép nội dung công việc.");
+        }
+        if requests.delete {
+            self.tasks_ui.confirm_delete = super::personal_tasks::DeleteAsk::new(&[&editor.task]);
         }
         if let Some(mode) = requests.pick {
             self.pick_task_files(mode, None, false);
@@ -451,31 +464,39 @@ impl ZaloGuiApp {
                 ctx.memory_mut(|m| m.request_focus(opener));
             }
             if let Some(source) = source_jump.or_else(|| self.tasks_ui.pending_source.take()) {
-                let thread = self.threads.iter().find(|t| t.id == source.thread_id);
-                let unavailable = self.threads.iter().filter(|thread| thread.id == source.thread_id).take(2).count() > 1 || thread.is_none_or(|thread| {
-                    let mut matches = thread.messages.iter().filter(|message| {
-                        crate::message_navigation::message_matches_reference(
-                            message,
-                            &source.message_id,
-                        )
-                    });
-                    let first = matches.next();
-                    matches.next().is_some() || first.is_some_and(crate::note_message::unavailable)
-                });
-                if unavailable {
-                    self.show_toast("Tin gốc chưa khả dụng. Hãy đồng bộ và thử lại.");
-                } else {
-                    self.tasks_ui.open = false;
-                    self.jump_to_reminder(&source.thread_id, &source.message_id);
-                }
+                self.jump_to_task_source(&source);
             }
         } else {
             self.tasks_ui.editor = Some(editor);
         }
         if let Some(job) = job {
             self.send_task_job(job);
+        } else if let Some(copy) = duplicate.filter(|_| self.tasks_ui.editor.is_some()) {
+            self.install_task_editor(crate::task_editor::TaskEditor::new(copy));
+            self.show_toast("Đã tạo bản sao. Bấm Lưu để giữ.");
         } else if let Some(opener) = requests.history {
             if self.tasks_ui.editor.is_some() { self.open_task_history(self.tasks_ui.editor_nonce, opener); }
+        }
+    }
+
+    /// Leave the Tasks page for the message a task was made from, when it is loaded once.
+    pub(in crate::gui) fn jump_to_task_source(&mut self, source: &crate::personal_notes::MessageSource) {
+        let thread = self.threads.iter().find(|t| t.id == source.thread_id);
+        let unavailable = self.threads.iter().filter(|thread| thread.id == source.thread_id).take(2).count() > 1 || thread.is_none_or(|thread| {
+            let mut matches = thread.messages.iter().filter(|message| {
+                crate::message_navigation::message_matches_reference(
+                    message,
+                    &source.message_id,
+                )
+            });
+            let first = matches.next();
+            matches.next().is_some() || first.is_some_and(crate::note_message::unavailable)
+        });
+        if unavailable {
+            self.show_toast("Tin gốc chưa khả dụng. Hãy đồng bộ và thử lại.");
+        } else {
+            self.tasks_ui.open = false;
+            self.jump_to_reminder(&source.thread_id, &source.message_id);
         }
     }
 
@@ -686,6 +707,10 @@ struct PaneRequests {
     create_label: Option<String>,
     manage_labels: bool,
     unlink_source: bool,
+    /// "⋯" menu: whole-task actions.
+    duplicate: bool,
+    copy: bool,
+    delete: bool,
 }
 
 /// One property of the detail pane, shown as a tile when set and as a "+" chip otherwise.
@@ -967,7 +992,7 @@ fn schedule_body(ui: &mut egui::Ui, pal: &ThemePalette, content: &mut crate::per
 /// Label picker: search, checkboxes, "Tạo nhãn “…”" and "Quản lý phân loại…".
 fn labels_body(ui: &mut egui::Ui, pal: &ThemePalette, env: &mut PropEnv, label_ids: &mut Vec<i64>) {
     ui.set_width(260.0);
-    ui.add(egui::TextEdit::singleline(env.label_query).hint_text("Tìm nhãn").desired_width(ui.available_width())).named("Tìm nhãn");
+    controls::search_field(ui, pal, env.label_query, "Tìm nhãn", "Tìm nhãn", ui.available_width());
     let query = env.label_query.trim().to_lowercase();
     egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
         for label in env.catalog.iter().filter(|label| label.name.to_lowercase().contains(&query)) {
@@ -997,7 +1022,7 @@ fn labels_body(ui: &mut egui::Ui, pal: &ThemePalette, env: &mut PropEnv, label_i
 /// Related people and groups: search, "Đã chọn · N", then recent chats or search results.
 fn related_body(ui: &mut egui::Ui, pal: &ThemePalette, env: &mut PropEnv, related: &mut Vec<RelatedParty>) {
     ui.set_width(300.0);
-    ui.add(egui::TextEdit::singleline(env.related_query).hint_text("Tìm tên trong danh bạ và nhóm").desired_width(ui.available_width())).named("Tìm cá nhân và nhóm liên quan");
+    controls::search_field(ui, pal, env.related_query, "Tìm tên trong danh bạ và nhóm", "Tìm cá nhân và nhóm liên quan", ui.available_width());
     let query = env.related_query.trim().to_lowercase();
     let mut remove = None;
     let mut add = None;

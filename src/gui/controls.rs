@@ -675,6 +675,8 @@ pub(super) struct PaneSpec<'a> {
     pub(super) icon: &'a str,
     pub(super) title: &'a str,
     pub(super) width: f32,
+    /// Widest the contents may read: caps the floating window and centers them when maximized.
+    pub(super) max_content: f32,
     /// Note color washed over `bg_elevated`.
     pub(super) tint: Option<Color32>,
 }
@@ -685,6 +687,11 @@ struct PaneState {
     pinned: bool,
     minimized: bool,
     maximized: bool,
+    /// Last rect of the floating (not maximized) window, restored after "Thu về cỡ cũ".
+    normal: Option<Rect>,
+    /// Bumped when the window leaves the maximized state, so egui forgets its stored rect and
+    /// opens the floating window at `normal`.
+    generation: u32,
 }
 
 fn pane_state_id(kind: &str) -> Id {
@@ -776,14 +783,20 @@ pub(super) fn detail_pane(
 ) -> Pane {
     let state_id = pane_state_id(spec.kind);
     let mut state: PaneState = ctx.data(|data| data.get_temp(state_id)).unwrap_or_default();
+    let was_maximized = state.maximized;
     let screen = ctx.screen_rect();
+    // Side panels drawn before this call (the navigation rail) are already taken out.
+    let page = ctx.available_rect();
     let sheet = screen.width() < SHEET_BELOW;
     let dock_ok = screen.width() >= DOCK_MIN_SCREEN;
     let mut closed = false;
     let mut shown = true;
     let mut contents = Some(add_contents);
+    let max_content = spec.max_content;
     let mut body = |ui: &mut egui::Ui| {
-        egui::Frame::none().inner_margin(Margin::same(PANE_PAD)).show(ui, |ui| {
+        let side = responsive::readable_margin(ui.available_width(), PANE_PAD, max_content);
+        let margin = Margin { left: side, right: side, top: PANE_PAD, bottom: PANE_PAD };
+        egui::Frame::none().inner_margin(margin).show(ui, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
             if let Some(contents) = contents.take() {
@@ -873,26 +886,36 @@ pub(super) fn detail_pane(
             .rounding(Rounding::same(PANE_ROUNDING))
             .shadow(ctx.style().visuals.popup_shadow);
         let window_id = Id::new(("detail_pane_window", spec.kind));
-        let window = egui::Window::new(spec.title).title_bar(false).collapsible(false).constrain(true).frame(frame);
+        let window = egui::Window::new(spec.title).title_bar(false).collapsible(false).constrain_to(page).frame(frame);
         let window = if state.maximized {
-            window.id(window_id.with("maximized")).fixed_rect(screen.shrink(PANE_PAD)).resizable(false).movable(false)
+            window.id(window_id.with("maximized")).fixed_rect(page.shrink(PANE_PAD)).resizable(false).movable(false)
         } else {
-            let height = (screen.height() * 0.85).min(860.0);
+            let preferred = Vec2::new(spec.width, (page.height() * 0.85).min(860.0));
+            let max_width = spec.max_content + 2.0 * PANE_PAD;
+            let rect = responsive::floating_pane_rect(page, PANE_PAD, state.normal, preferred, max_width);
             window
-                .id(window_id)
+                .id(window_id.with(state.generation))
                 .resizable(true)
-                .min_size(Vec2::new(380.0, 320.0))
-                .default_size(Vec2::new(spec.width.min(screen.width() - 48.0), height))
-                .pivot(egui::Align2::CENTER_CENTER)
-                .default_pos(screen.center())
+                .min_size(responsive::MIN_FLOATING_PANE.min(rect.size()))
+                .max_size(Vec2::new(max_width, page.height() - 2.0 * PANE_PAD))
+                .default_rect(rect)
         };
-        window.show(ctx, |ui| {
+        let floating = !state.maximized;
+        let shown_window = window.show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             paint_pane_tint(ui, spec.tint, PANE_ROUNDING);
             closed |= pane_title_bar(ui, pal, spec, &mut state, true, dock_ok);
             separator(ui);
             body(ui);
         });
+        if floating {
+            if let Some(shown_window) = shown_window {
+                state.normal = Some(shown_window.response.rect);
+            }
+        }
+    }
+    if was_maximized && !state.maximized {
+        state.generation = state.generation.wrapping_add(1);
     }
     ctx.data_mut(|data| data.insert_temp(state_id, state));
     Pane { closed, shown }
