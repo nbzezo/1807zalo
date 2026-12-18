@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-18
+
 ### Chi tiết Công việc và Ghi chú mở thành cửa sổ nổi
 
 - **Cửa sổ nổi**: Mở hoặc tạo công việc, ghi chú thì hiện cửa sổ nổi giữa màn hình thay cho ngăn bên phải. Trang phía sau không bị phủ mờ và vẫn bấm được. Kéo để di chuyển, kéo góc để đổi cỡ. Thanh tiêu đề có tên mục và các nút Ghim, Thu nhỏ, Phóng to, Đóng.
