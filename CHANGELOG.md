@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-18
+
 ### Công việc
 
 - **Chọn ngày giờ bằng lịch**: Trong popup Công việc, ô Bắt đầu và Hạn / Kết thúc có thêm nút lịch. Chọn nhanh Hôm nay, Ngày mai hoặc Thứ 2 tới; chọn ngày trên lịch tháng (tuần bắt đầu từ thứ Hai); nhập giờ dạng "17:00" hoặc "9h30". Vẫn gõ tay `DD/MM/YYYY HH:MM` như cũ. `Esc` đóng lịch trước rồi mới đóng popup.
