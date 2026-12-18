@@ -1,0 +1,145 @@
+//! Shared Tasks/Notes controls: the date picker's calendar math and text round-trip, plus the
+//! source-level contract that keeps the controls on palette colors, text roles and a11y names.
+
+use chrono::{Datelike, NaiveDate, NaiveTime, Weekday};
+use zalo_rust::gui::date_pick;
+
+fn date(y: i32, m: u32, d: u32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(y, m, d).unwrap_or_default()
+}
+
+fn time(h: u32, m: u32) -> NaiveTime {
+    NaiveTime::from_hms_opt(h, m, 0).unwrap_or_default()
+}
+
+#[test]
+fn month_grid_is_six_monday_first_weeks_covering_the_month() {
+    // December 2026 starts on a Tuesday and has 31 days.
+    let grid = date_pick::month_grid(date(2026, 12, 18));
+    assert_eq!(grid.len(), date_pick::GRID_DAYS);
+    assert_eq!(grid[0], date(2026, 11, 30));
+    assert_eq!(grid[0].weekday(), Weekday::Mon);
+    assert!(grid.contains(&date(2026, 12, 1)) && grid.contains(&date(2026, 12, 31)));
+    assert!(grid.windows(2).all(|pair| pair[0].succ_opt() == Some(pair[1])));
+}
+
+#[test]
+fn month_starting_on_monday_has_no_leading_days() {
+    // June 2026 starts on a Monday.
+    let grid = date_pick::month_grid(date(2026, 6, 30));
+    assert_eq!(grid[0], date(2026, 6, 1));
+    assert_eq!(grid[41], date(2026, 7, 12));
+}
+
+#[test]
+fn month_navigation_wraps_years_and_clamps_to_the_first() {
+    assert_eq!(date_pick::shift_month(date(2026, 12, 31), 1), Some(date(2027, 1, 1)));
+    assert_eq!(date_pick::shift_month(date(2026, 1, 31), -1), Some(date(2025, 12, 1)));
+    assert_eq!(date_pick::shift_month(date(2026, 3, 15), 0), Some(date(2026, 3, 1)));
+    assert_eq!(date_pick::shift_month(NaiveDate::MAX, 1), None);
+    assert_eq!(date_pick::month_title(date(2026, 12, 1)), "Tháng 12, 2026");
+}
+
+#[test]
+fn weekday_titles_start_on_monday() {
+    assert_eq!(date_pick::WEEKDAYS, ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]);
+}
+
+#[test]
+fn quick_picks_name_today_tomorrow_and_the_next_monday() {
+    // 2026-12-18 is a Friday.
+    let picks = date_pick::quick_picks(date(2026, 12, 18));
+    assert_eq!(
+        picks,
+        vec![
+            ("Hôm nay", date(2026, 12, 18)),
+            ("Ngày mai", date(2026, 12, 19)),
+            ("Thứ 2 tới", date(2026, 12, 21)),
+        ]
+    );
+    // On a Monday the next Monday is a week away, never today.
+    let monday = date_pick::quick_picks(date(2026, 12, 21));
+    assert_eq!(monday[2], ("Thứ 2 tới", date(2026, 12, 28)));
+}
+
+#[test]
+fn typed_times_accept_common_vietnamese_forms() {
+    assert_eq!(date_pick::parse_time("17:00"), Some(time(17, 0)));
+    assert_eq!(date_pick::parse_time(" 9h30 "), Some(time(9, 30)));
+    assert_eq!(date_pick::parse_time("9H"), Some(time(9, 0)));
+    assert_eq!(date_pick::parse_time("8"), Some(time(8, 0)));
+    assert_eq!(date_pick::parse_time("7:5"), Some(time(7, 5)));
+    for bad in ["", "24:00", "12:60", "mai", "9h3x", "-1"] {
+        assert_eq!(date_pick::parse_time(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn field_text_round_trips_in_the_task_editor_format() {
+    let moment = date(2026, 12, 20).and_time(time(17, 0));
+    let text = date_pick::format_field(moment);
+    assert_eq!(text, "20/12/2026 17:00");
+    assert_eq!(date_pick::parse_field(&text), Some(moment));
+    assert_eq!(date_pick::FIELD_FORMAT, "%d/%m/%Y %H:%M");
+    // The editor parses the same text, so a picked date always saves.
+    assert!(zalo_rust::task_editor::parse_time(&text, &chrono::Utc).is_ok_and(|ms| ms.is_some()));
+    assert_eq!(
+        date_pick::parse_field("20/12/2026"),
+        Some(date(2026, 12, 20).and_time(NaiveTime::MIN))
+    );
+    assert_eq!(date_pick::parse_field("2026-12-20"), None);
+}
+
+#[test]
+fn picking_a_day_keeps_the_typed_time_or_falls_back() {
+    let day = date(2026, 12, 21);
+    assert_eq!(date_pick::compose(day, "14:30", time(9, 0)), "21/12/2026 14:30");
+    assert_eq!(date_pick::compose(day, "", time(9, 0)), "21/12/2026 09:00");
+    assert_eq!(date_pick::compose(day, "sai", time(9, 0)), "21/12/2026 09:00");
+    assert_eq!(date_pick::initial_time("20/12/2026 17:45"), time(17, 45));
+    assert_eq!(date_pick::initial_time(""), date_pick::default_time());
+    assert_eq!(date_pick::default_time(), time(9, 0));
+}
+
+#[test]
+fn controls_follow_the_design_system() {
+    let source = include_str!("../src/gui/controls.rs").replace("\r\n", "\n");
+    // Palette and text roles only (R13/R14 cover the rest of src/gui).
+    assert!(!source.contains("from_rgb"));
+    assert!(!source.contains("FontId::proportional"));
+    // Radius ladder: 6 (icon/segment), 8 (button/track), 11 (chip), plus the circular day cell.
+    for radius in ["Rounding::same(6.0)", "Rounding::same(8.0)", "Rounding::same(11.0)"] {
+        assert!(source.contains(radius), "{radius}");
+    }
+    for rounding in source.match_indices("Rounding::same(").map(|(at, _)| &source[at..]) {
+        let value = rounding["Rounding::same(".len()..].split(')').next().unwrap_or_default();
+        assert!(
+            ["6.0", "8.0", "11.0", "COMPACT_HEIGHT * 0.5"].contains(&value),
+            "radius off the ladder: {value}"
+        );
+    }
+    // Icon-only buttons are named for screen readers; custom widgets report their role.
+    assert!(source.contains(".on_hover_text_named(tooltip)"));
+    assert!(source.matches("widget_info(").count() >= 4);
+    // Accent text on tinted surfaces uses primary_text, white text only on the accent fill.
+    assert!(source.contains("pal.primary_text"));
+    assert!(source.contains("pal.primary_fg"));
+}
+
+#[test]
+fn task_editor_uses_the_shared_controls_and_keeps_escape_order() {
+    let editor = include_str!("../src/gui/personal_task_editor.rs").replace("\r\n", "\n");
+    for call in [
+        "controls::primary_button(",
+        "controls::secondary_button(ui, pal, \"Hủy\", true)",
+        "controls::segmented(ui, pal, &mut editor.task.content.kind",
+        "controls::segmented(ui, pal, &mut editor.task.content.repeat",
+        "controls::date_time_field(ui, pal, &mut editor.start",
+        "controls::date_time_field(ui, pal, &mut editor.due",
+    ] {
+        assert!(editor.contains(call), "{call}");
+    }
+    // An open calendar counts as an open menu, so Escape closes it before the editor.
+    assert!(editor.contains("menu_open |= start.popup_open || due.popup_open;"));
+    assert!(!editor.contains("DD/MM/YYYY HH:MM (bắt buộc)"));
+}

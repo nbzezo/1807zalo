@@ -1,4 +1,5 @@
 use super::*;
+use super::controls;
 use crate::personal_tasks::{RelatedKind, RelatedParty};
 use crate::task_editor::TaskEditor;
 
@@ -160,8 +161,8 @@ impl ZaloGuiApp {
             .constrain_to(screen).show(ctx, |ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 ui.horizontal_wrapped(|ui| {
-                    if ui.add_enabled(!self.tasks_ui.loading && !self.task_files_busy(), egui::Button::new(if editor.operation.is_some() { "Thử lưu lại" } else { "Lưu" })).clicked() { save = true; }
-                    if ui.button("Hủy").clicked() { close = true; }
+                    if controls::primary_button(ui, pal, if editor.operation.is_some() { "Thử lưu lại" } else { "Lưu" }, !self.tasks_ui.loading && !self.task_files_busy()).clicked() { save = true; }
+                    if controls::secondary_button(ui, pal, "Hủy", true).clicked() { close = true; }
                     if self.tasks_ui.loading { ui.spinner(); ui.label("Đang lưu…"); }
                     ui.add_enabled_ui(editor.operation.is_none() && !self.tasks_ui.loading && !self.task_files_busy(), |ui| {
                         for (label, mode) in [("Thêm ảnh", attachments::PickMode::Images), ("Đính kèm", attachments::PickMode::Files)] {
@@ -197,10 +198,8 @@ impl ZaloGuiApp {
                             ui.label("Tiêu đề (bắt buộc)");
                             let title = ui.add(egui::TextEdit::singleline(&mut editor.task.content.title).id(title_id).desired_width(ui.available_width())).named("Tiêu đề công việc");
                             if self.tasks_ui.focus_editor { title.request_focus(); self.tasks_ui.focus_editor = false; }
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label("Loại");
-                                ui.selectable_value(&mut editor.task.content.kind, TaskKind::Work, "Công việc");
-                                ui.selectable_value(&mut editor.task.content.kind, TaskKind::Appointment, "Lịch hẹn");
+                            controls::property_row(ui, pal, "Loại", |ui| {
+                                controls::segmented(ui, pal, &mut editor.task.content.kind, &[(TaskKind::Work, "Công việc"), (TaskKind::Appointment, "Lịch hẹn")]);
                             });
                             ui.label("Mô tả");
                             ui.add(egui::TextEdit::multiline(&mut editor.task.content.description).desired_rows(4).desired_width(ui.available_width())).named("Mô tả công việc");
@@ -235,18 +234,16 @@ impl ZaloGuiApp {
                                 ui.label("Một số nhãn không còn trong danh sách.");
                                 if ui.button("Gỡ nhãn không còn tồn tại").clicked() { editor.task.label_ids.retain(|id| !missing.contains(id)); }
                             }
-                            ui.label("Bắt đầu · DD/MM/YYYY HH:MM (công việc có thể để trống)");
-                            ui.add(egui::TextEdit::singleline(&mut editor.start).desired_width(ui.available_width())).named("Ngày giờ bắt đầu");
-                            ui.label(if editor.task.content.kind == TaskKind::Appointment { "Kết thúc · DD/MM/YYYY HH:MM (bắt buộc)" } else { "Hạn hoàn thành · DD/MM/YYYY HH:MM (tùy chọn)" });
-                            ui.add(egui::TextEdit::singleline(&mut editor.due).desired_width(ui.available_width())).named("Ngày giờ kết thúc hoặc hạn hoàn thành");
+                            let appointment = editor.task.content.kind == TaskKind::Appointment;
+                            let start_label = if appointment { "Bắt đầu" } else { "Bắt đầu (tùy chọn)" };
+                            let start = controls::property_row(ui, pal, start_label, |ui| controls::date_time_field(ui, pal, &mut editor.start, "Ngày giờ bắt đầu"));
+                            let due_label = if appointment { "Kết thúc (bắt buộc)" } else { "Hạn (tùy chọn)" };
+                            let due = controls::property_row(ui, pal, due_label, |ui| controls::date_time_field(ui, pal, &mut editor.due, "Ngày giờ kết thúc hoặc hạn hoàn thành"));
+                            menu_open |= start.popup_open || due.popup_open;
                             ui.group(|ui| {
                                 ui.label("Lặp và nhắc lịch");
                                 ui.label("Đổi mốc hoặc quy tắc lặp sẽ bắt đầu lịch mới và bỏ trạng thái các kỳ cũ.");
-                                ui.horizontal_wrapped(|ui| {
-                                    for (repeat, label) in [(crate::personal_tasks::TaskRepeat::Once, "Một lần"), (crate::personal_tasks::TaskRepeat::Daily, "Hằng ngày"), (crate::personal_tasks::TaskRepeat::Weekly, "Hằng tuần"), (crate::personal_tasks::TaskRepeat::Monthly, "Hằng tháng")] {
-                                        ui.selectable_value(&mut editor.task.content.repeat, repeat, label);
-                                    }
-                                });
+                                controls::segmented(ui, pal, &mut editor.task.content.repeat, &[(crate::personal_tasks::TaskRepeat::Once, "Một lần"), (crate::personal_tasks::TaskRepeat::Daily, "Hằng ngày"), (crate::personal_tasks::TaskRepeat::Weekly, "Hằng tuần"), (crate::personal_tasks::TaskRepeat::Monthly, "Hằng tháng")]);
                                 let mut enabled = editor.task.content.remind_before_ms.is_some();
                                 if outlined_checkbox(ui, &mut enabled, "Nhắc trước mốc tính lịch").changed() { editor.task.content.remind_before_ms = enabled.then_some(900_000); }
                                 if let Some(offset) = editor.task.content.remind_before_ms {

@@ -1372,6 +1372,7 @@ pub mod lucide {
     pub const MIC: &str = "\u{e118}";
     pub const MIC_OFF: &str = "\u{e119}";
     pub const CLOCK: &str = "\u{e087}";
+    pub const CALENDAR: &str = "\u{e063}";
     pub const LOG_OUT: &str = "\u{e10e}";
     pub const FILE_TEXT: &str = "\u{e0cc}";
     pub const FILM: &str = "\u{e0d0}";

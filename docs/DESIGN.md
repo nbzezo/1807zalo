@@ -306,6 +306,16 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **6px** (nút nhỏ, n
 ### Hộp thoại và popover
 - Nền `bg-elevated`, viền 1px, bo 12px. Dùng `egui::Window` neo giữa, không đổi kích thước. Đóng được bằng nút X của cửa sổ.
 
+### Thành phần dùng chung cho Công việc và Ghi chú (`gui::controls`)
+Trang mới hoặc trang đang làm lại dùng các hàm này thay cho `ui.button` / `selectable_value` trần, để mọi màn hình cùng một giọng.
+- **Nút chính (`primary_button`):** một hành động chính mỗi vùng (Tạo, Lưu). Cao 30px, đệm ngang 12px, bo 8px, nền `primary`, chữ `primary-fg` 13.5px đậm. Hover phủ đen 10% (bản tối: trắng 9%), không thêm màu nhấn thứ hai. Tắt = nền `primary` mờ 45%.
+- **Nút phụ (`secondary_button`):** mọi hành động chữ khác (Hủy, Tải lại). Cao 30px, bo 8px, nền `bg-elevated`, viền 1px `border`, hover `bg-hover`.
+- **Nút icon (`icon_button`):** 30×30px, bo 6px, nền trong suốt, icon Lucide 16px `text-secondary`, hover `bg-hover`. Tooltip đồng thời là tên đọc (`on_hover_text_named`), nên không bao giờ thiếu.
+- **Segmented control (`segmented`):** lựa chọn loại trừ nhau (Danh sách | Lịch, Ngày | Tuần | Tháng, Một lần | Hằng ngày…). Rãnh `bg-input-track` đệm 2px bo 8px; ô đang chọn bo 6px, nền `bg-elevated` (bản tối `bg-hover`) viền 1px, chữ 12px đậm `text-primary`; ô khác chữ `text-secondary`. Cao 26px. Màu nhấn không dùng ở đây (One Voice Rule).
+- **Chip lọc (`filter_chip`):** chế độ xem nhanh và bộ lọc. Cao 26px, bo 11px, đệm ngang 10px, chữ 12px. Đang chọn: nền `bg-selected`, chữ `primary-text` đậm. Chưa chọn: trong suốt, viền 1px `border`, chữ `text-secondary`. Chấm màu nhãn 8px tùy chọn ở đầu.
+- **Hàng thuộc tính (`property_row`):** cột nhãn 136px (12px `text-muted`) rồi tới giá trị, cao tối thiểu 30px. Vùng hẹp hơn 360px thì nhãn nằm trên giá trị.
+- **Ô ngày giờ (`date_time_field`):** ô nhập `DD/MM/YYYY HH:MM` (vẫn gõ tay được) kèm nút icon lịch. Popup neo dưới nút: chip nhanh Hôm nay / Ngày mai / Thứ 2 tới, tiêu đề "Tháng 12, 2026" với nút tháng trước/sau, lưới 6 tuần bắt đầu từ T2, ô ngày 36×28px (popup rộng 252px); ngày chọn là hình tròn `primary` chữ `primary-fg`, hôm nay viền tròn `primary-text`, ngày ngoài tháng `text-muted`; ô giờ nhận "17:00", "9h30", "9h". Chọn ngày giữ giờ đang gõ (mặc định 09:00). Esc đóng popup trước khi đóng trình soạn (trả về `popup_open` để trang coi như menu đang mở). Logic lịch nằm ở `gui::date_pick`, kiểm tra trong `tests/shared_controls.rs`.
+
 ### Toast
 - Thông báo ngắn, tiếng Việt, hiển thị qua `show_toast`; không dùng hộp thoại chặn cho thông tin không cần xác nhận.
 - **Thời gian (`gui::toast::toast_lifetime_ms`):** Info/Success tự tắt sau 3,2 giây, 4,8 giây nếu dài hơn 70 ký tự, 6 giây nếu có nút hành động; rê chuột vào thì tạm dừng.

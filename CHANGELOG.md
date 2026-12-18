@@ -5,6 +5,11 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Công việc
+
+- **Chọn ngày giờ bằng lịch**: Trong popup Công việc, ô Bắt đầu và Hạn / Kết thúc có thêm nút lịch. Chọn nhanh Hôm nay, Ngày mai hoặc Thứ 2 tới; chọn ngày trên lịch tháng (tuần bắt đầu từ thứ Hai); nhập giờ dạng "17:00" hoặc "9h30". Vẫn gõ tay `DD/MM/YYYY HH:MM` như cũ. `Esc` đóng lịch trước rồi mới đóng popup.
+- **Popup gọn và rõ hơn**: Loại (Công việc / Lịch hẹn) và kiểu lặp chuyển sang nút gộp một hàng; nút Lưu là nút chính nổi bật. Các nút, chip lọc và hàng thuộc tính dùng chung (`src/gui/controls.rs`) sẽ được áp dụng tiếp cho trang Công việc và Ghi chú.
+
 ### Trải nghiệm chat
 
 - **Tin gửi đi hiện ngay**: Bong bóng xuất hiện lúc bấm gửi với trạng thái "Đang gửi…", không chờ máy chủ trả lời. Tin bị từ chối ghi "Lỗi gửi"; tin mất kết nối giữa chừng ghi "Chưa rõ đã gửi". Cả hai có nút "Gửi lại" và "Xoá"; ứng dụng không tự gửi lại để tránh gửi trùng.

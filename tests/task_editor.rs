@@ -184,7 +184,7 @@ fn popup_wiring_has_real_actions_owner_recovery_and_fixed_controls() {
     assert!(popup.contains("egui::Modifiers::COMMAND, egui::Key::S"));
     assert!(popup.contains("egui::Key::Escape"));
     assert!(popup.contains("pal.scrim"));
-    let cancel = popup.find("ui.button(\"Hủy\")").unwrap_or(usize::MAX);
+    let cancel = popup.find("controls::secondary_button(ui, pal, \"Hủy\", true)").unwrap_or(usize::MAX);
     let scroll = popup
         .find(".max_height((screen.height() - 260.0)")
         .unwrap_or(0);
