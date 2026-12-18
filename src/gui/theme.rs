@@ -1385,6 +1385,9 @@ pub mod lucide {
     pub const TAG: &str = "\u{e17f}";
     pub const PALETTE: &str = "\u{e1dd}";
     pub const ELLIPSIS_VERTICAL: &str = "\u{e0b7}";
+    pub const ELLIPSIS: &str = "\u{e0b6}";
+    pub const UNLINK: &str = "\u{e19c}";
+    pub const LIST_FILTER: &str = "\u{e460}";
     pub const SQUARE_CHECK: &str = "\u{e16a}";
     pub const PIN_OFF: &str = "\u{e2b6}";
     pub const CIRCLE_DOT: &str = "\u{e345}";

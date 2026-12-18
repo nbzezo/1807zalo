@@ -19,7 +19,7 @@ pub const TOAST_MASKED_TEXT: &str = "Thông báo mới";
 
 /// Auto-dismiss delay in milliseconds, or `None` when the toast must stay until dismissed.
 /// Errors never time out; other toasts keep the previous timings: 6 s with an action button,
-/// 4.8 s for long text (> 70 characters), 3.2 s otherwise.
+/// 4.8 s for long text (> 70 characters), 4 s otherwise.
 pub fn toast_lifetime_ms(kind: ToastKind, text_chars: usize, has_action: bool) -> Option<u64> {
     match kind {
         ToastKind::Error => None,
@@ -28,7 +28,7 @@ pub fn toast_lifetime_ms(kind: ToastKind, text_chars: usize, has_action: bool) -
         } else if text_chars > 70 {
             4800
         } else {
-            3200
+            4000
         }),
     }
 }

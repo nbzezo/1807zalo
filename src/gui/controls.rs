@@ -15,9 +15,6 @@ const SEGMENT_PAD_X: f32 = 10.0;
 const SEGMENT_TRACK_PAD: f32 = 2.0;
 const CHIP_PAD_X: f32 = 10.0;
 const CHIP_DOT: f32 = 8.0;
-/// Label column of a property row, and the width below which rows stack instead.
-const PROPERTY_LABEL_WIDTH: f32 = 136.0;
-const PROPERTY_STACK_BELOW: f32 = 360.0;
 const DAY_CELL: f32 = 36.0;
 const ICON_SIZE: f32 = 16.0;
 
@@ -30,20 +27,25 @@ enum ButtonKind {
 
 /// The one main action of a page or panel (Tạo, Lưu): accent fill, white semibold text.
 pub(super) fn primary_button(ui: &mut egui::Ui, pal: &ThemePalette, text: &str, enabled: bool) -> egui::Response {
-    action_button(ui, pal, text, enabled, ButtonKind::Primary)
+    action_button(ui, pal, text, enabled, ButtonKind::Primary, None)
+}
+
+/// Primary button with its keyboard shortcut drawn faintly after the text ("Lưu  Ctrl+S").
+pub(super) fn primary_button_hint(ui: &mut egui::Ui, pal: &ThemePalette, text: &str, hint: &str, enabled: bool) -> egui::Response {
+    action_button(ui, pal, text, enabled, ButtonKind::Primary, Some(hint))
 }
 
 /// Any other text action (Hủy, Tải lại…): elevated surface with a 1px border.
 pub(super) fn secondary_button(ui: &mut egui::Ui, pal: &ThemePalette, text: &str, enabled: bool) -> egui::Response {
-    action_button(ui, pal, text, enabled, ButtonKind::Secondary)
+    action_button(ui, pal, text, enabled, ButtonKind::Secondary, None)
 }
 
 /// Destructive confirmation (Xóa vĩnh viễn, Bỏ thay đổi): danger fill, white semibold text.
 pub(super) fn danger_button(ui: &mut egui::Ui, pal: &ThemePalette, text: &str, enabled: bool) -> egui::Response {
-    action_button(ui, pal, text, enabled, ButtonKind::Danger)
+    action_button(ui, pal, text, enabled, ButtonKind::Danger, None)
 }
 
-fn action_button(ui: &mut egui::Ui, pal: &ThemePalette, text: &str, enabled: bool, kind: ButtonKind) -> egui::Response {
+fn action_button(ui: &mut egui::Ui, pal: &ThemePalette, text: &str, enabled: bool, kind: ButtonKind, hint: Option<&str>) -> egui::Response {
     ui.add_enabled_ui(enabled, |ui| {
         let (weight, color) = match kind {
             ButtonKind::Primary | ButtonKind::Danger => (Weight::SemiBold, pal.primary_fg),
@@ -53,7 +55,9 @@ fn action_button(ui: &mut egui::Ui, pal: &ThemePalette, text: &str, enabled: boo
         let galley = ui
             .painter()
             .layout_no_wrap(text.to_owned(), role_font_weighted(TextRole::Body, weight), color);
-        let size = Vec2::new(galley.size().x + 2.0 * BUTTON_PAD_X, CONTROL_HEIGHT);
+        let hint = hint.map(|hint| ui.painter().layout_no_wrap(hint.to_owned(), role_font(TextRole::Caption), with_alpha(color, 170)));
+        let hint_width = hint.as_ref().map_or(0.0, |hint| hint.size().x + 8.0);
+        let size = Vec2::new(galley.size().x + hint_width + 2.0 * BUTTON_PAD_X, CONTROL_HEIGHT);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
         let hovered = enabled && response.hovered();
@@ -80,7 +84,12 @@ fn action_button(ui: &mut egui::Ui, pal: &ThemePalette, text: &str, enabled: boo
                     painter.rect(rect, rounding, fill, Stroke::new(1.0_f32, pal.border));
                 }
             }
-            painter.galley(rect.center() - galley.size() * 0.5, galley, color);
+            let text_pos = Pos2::new(rect.left() + BUTTON_PAD_X, rect.center().y - galley.size().y * 0.5);
+            if let Some(hint) = hint {
+                let hint_pos = Pos2::new(text_pos.x + galley.size().x + 8.0, rect.center().y - hint.size().y * 0.5);
+                painter.galley(hint_pos, hint, color);
+            }
+            painter.galley(text_pos, galley, color);
         }
         if enabled {
             response.on_hover_cursor(CursorIcon::PointingHand)
@@ -195,171 +204,6 @@ pub(super) fn filter_chip(
     dot: Option<Color32>,
 ) -> egui::Response {
     chip(ui, pal, selected, label, dot, None)
-}
-
-/// One labelled line of a detail form: a muted label column, then the value. Below
-/// `PROPERTY_STACK_BELOW` the label sits above the value instead.
-pub(super) fn property_row<R>(
-    ui: &mut egui::Ui,
-    pal: &ThemePalette,
-    label: &str,
-    add_contents: impl FnOnce(&mut egui::Ui) -> R,
-) -> R {
-    let text = RichText::new(label).role(TextRole::Label).color(pal.text_muted);
-    if ui.available_width() < PROPERTY_STACK_BELOW {
-        ui.label(text);
-        return add_contents(ui);
-    }
-    ui.horizontal(|ui| {
-        ui.allocate_ui_with_layout(
-            Vec2::new(PROPERTY_LABEL_WIDTH, CONTROL_HEIGHT),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.set_min_size(Vec2::new(PROPERTY_LABEL_WIDTH, CONTROL_HEIGHT));
-                ui.label(text);
-            },
-        );
-        add_contents(ui)
-    })
-    .inner
-}
-
-/// State of a date-time field this frame. `popup_open` lets the caller treat the calendar like
-/// an open menu, so Escape closes the popup before the surrounding editor. Edits land in the
-/// caller's string; editors detect them by comparing their content.
-pub(super) struct DateField {
-    pub(super) popup_open: bool,
-}
-
-/// Month shown and time typed in an open popup, kept between frames.
-#[derive(Clone)]
-struct PickerState {
-    month: chrono::NaiveDate,
-    time: String,
-}
-
-/// Text field in `date_pick::FIELD_FORMAT` with a calendar button. Typing still works; the
-/// popup adds quick picks, a six-week month grid and a time box, and writes back the same text.
-pub(super) fn date_time_field(ui: &mut egui::Ui, pal: &ThemePalette, text: &mut String, name: &str) -> DateField {
-    let popup_id = ui.make_persistent_id(("date_time_popup", name));
-    let was_open = ui.memory(|memory| memory.is_popup_open(popup_id));
-    let row = ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let spacing = ui.spacing().item_spacing.x;
-        ui.add(
-            egui::TextEdit::singleline(text)
-                .hint_text("DD/MM/YYYY HH:MM")
-                .desired_width((ui.available_width() - CONTROL_HEIGHT - spacing).max(80.0)),
-        )
-        .named(name);
-        let button = icon_button(ui, pal, lucide::CALENDAR, &format!("Chọn ngày giờ: {name}"), ui.is_enabled());
-        if button.clicked() {
-            let today = chrono::Local::now().date_naive();
-            let state = PickerState {
-                month: date_pick::month_start(date_pick::parse_field(text).map_or(today, |moment| moment.date())),
-                time: date_pick::initial_time(text).format("%H:%M").to_string(),
-            };
-            ui.data_mut(|data| data.insert_temp(popup_id, state));
-            ui.memory_mut(|memory| memory.toggle_popup(popup_id));
-        }
-        button
-    });
-    // Anchored to the calendar button so the popup keeps the grid's width, not the field's.
-    let anchor = row.inner;
-    let picked = egui::popup::popup_below_widget(
-        ui,
-        popup_id,
-        &anchor,
-        egui::PopupCloseBehavior::CloseOnClickOutside,
-        |ui| picker_body(ui, pal, popup_id, text),
-    );
-    if let Some(Some(value)) = picked {
-        *text = value;
-    }
-    DateField {
-        popup_open: was_open || ui.memory(|memory| memory.is_popup_open(popup_id)),
-    }
-}
-
-/// Popup contents; returns the new field text when the user picked a day or edited the time.
-fn picker_body(ui: &mut egui::Ui, pal: &ThemePalette, popup_id: Id, text: &str) -> Option<String> {
-    let today = chrono::Local::now().date_naive();
-    let mut state = ui.data(|data| data.get_temp::<PickerState>(popup_id)).unwrap_or_else(|| PickerState {
-        month: date_pick::month_start(today),
-        time: date_pick::default_time().format("%H:%M").to_string(),
-    });
-    let selected = date_pick::parse_field(text).map(|moment| moment.date());
-    let mut picked_day = None;
-    let mut close = false;
-    ui.set_width(7.0 * DAY_CELL);
-    ui.spacing_mut().item_spacing = Vec2::new(4.0, 8.0);
-    ui.horizontal_wrapped(|ui| {
-        for (label, date) in date_pick::quick_picks(today) {
-            if filter_chip(ui, pal, selected == Some(date), label, None).clicked() {
-                picked_day = Some(date);
-            }
-        }
-    });
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(date_pick::month_title(state.month)).role(TextRole::Body).strong());
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if icon_button(ui, pal, lucide::CHEVRON_RIGHT, "Tháng sau", true).clicked() {
-                state.month = date_pick::shift_month(state.month, 1).unwrap_or(state.month);
-            }
-            if icon_button(ui, pal, lucide::CHEVRON_LEFT, "Tháng trước", true).clicked() {
-                state.month = date_pick::shift_month(state.month, -1).unwrap_or(state.month);
-            }
-        });
-    });
-    egui::Grid::new(popup_id.with("days"))
-        .spacing(Vec2::ZERO)
-        .min_col_width(DAY_CELL)
-        .show(ui, |ui| {
-            for title in date_pick::WEEKDAYS {
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(DAY_CELL, 20.0), Sense::hover());
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    title,
-                    role_font(TextRole::Caption),
-                    pal.text_muted,
-                );
-            }
-            ui.end_row();
-            for week in date_pick::month_grid(state.month).chunks(7) {
-                for day in week {
-                    if day_cell(ui, pal, *day, state.month, selected == Some(*day), *day == today).clicked() {
-                        picked_day = Some(*day);
-                    }
-                }
-                ui.end_row();
-            }
-        });
-    let mut time_edited = false;
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Giờ").role(TextRole::Label).color(pal.text_secondary));
-        time_edited = ui
-            .add(egui::TextEdit::singleline(&mut state.time).desired_width(64.0).hint_text("HH:MM"))
-            .named("Giờ")
-            .changed();
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            close = secondary_button(ui, pal, "Xong", true).clicked();
-        });
-    });
-    if date_pick::parse_time(&state.time).is_none() && !state.time.trim().is_empty() {
-        ui.label(RichText::new("Giờ chưa đúng dạng, ví dụ 17:00 hoặc 9h30.").role(TextRole::Caption).color(pal.danger_text));
-    }
-    let value = picked_day
-        .or_else(|| selected.filter(|_| time_edited && date_pick::parse_time(&state.time).is_some()))
-        .map(|date| date_pick::compose(date, &state.time, date_pick::default_time()));
-    if let Some(date) = picked_day {
-        state.month = date_pick::month_start(date);
-    }
-    ui.data_mut(|data| data.insert_temp(popup_id, state));
-    if close {
-        ui.memory_mut(|memory| memory.close_popup());
-    }
-    value
 }
 
 fn day_cell(
@@ -741,23 +585,7 @@ pub(super) fn icon_popover(
     popover_below(ui, popup_id, &anchor, 220.0, add_contents)
 }
 
-/// Property badge of a detail pane ("Trạng thái: Đang làm", "Nhãn", "Nhắc & lặp"): a pill
-/// with a leading icon that opens its editor in a popover. `set` draws it filled, an unset
-/// property is outlined so the row reads as "add this".
-pub(super) fn badge_popover(
-    ui: &mut egui::Ui,
-    pal: &ThemePalette,
-    icon: &str,
-    text: &str,
-    set: bool,
-    add_contents: impl FnOnce(&mut egui::Ui),
-) -> Popover {
-    let popup_id = ui.make_persistent_id(("badge_popover", icon));
-    let anchor = badge(ui, pal, icon, text, set, None);
-    popover_below(ui, popup_id, &anchor, 240.0, add_contents)
-}
-
-/// Badge body shared by `badge_popover` and read-only badges; `dot` leads with a label color.
+/// Read-only pill with a leading icon, or a label color `dot` (quick-add preview chips).
 pub(super) fn badge(
     ui: &mut egui::Ui,
     pal: &ThemePalette,
@@ -912,14 +740,29 @@ pub(super) struct Confirm<'a> {
     pub(super) cancel: &'a str,
     pub(super) danger: bool,
     pub(super) enabled: bool,
+    /// Third button, drawn as the primary action at the right ("Lưu" next to "Bỏ thay đổi").
+    pub(super) alternate: Option<&'a str>,
+}
+
+/// Button a `dialog` was closed with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum DialogChoice {
+    Confirm,
+    Cancel,
+    Alternate,
 }
 
 /// Centered confirmation over a scrim: title, body, a cancel button and the confirming one
 /// (danger-filled when `danger`). Escape cancels. Returns `Some(true)` on confirm and
 /// `Some(false)` on cancel.
 pub(super) fn confirm_dialog(ctx: &egui::Context, pal: &ThemePalette, id: Id, spec: &Confirm) -> Option<bool> {
+    dialog(ctx, pal, id, spec).map(|choice| choice == DialogChoice::Confirm)
+}
+
+/// `confirm_dialog` with the optional third button; the alternate is the primary action.
+pub(super) fn dialog(ctx: &egui::Context, pal: &ThemePalette, id: Id, spec: &Confirm) -> Option<DialogChoice> {
     let screen = ctx.screen_rect();
-    let width = 380.0_f32.min(screen.width() - 32.0).max(200.0);
+    let width = 400.0_f32.min(screen.width() - 32.0).max(200.0);
     let height = ctx.data(|data| data.get_temp::<f32>(id)).unwrap_or(160.0);
     let mut answer = None;
     egui::Area::new(id)
@@ -944,16 +787,33 @@ pub(super) fn confirm_dialog(ctx: &egui::Context, pal: &ThemePalette, id: Id, sp
                     ui.label(RichText::new(spec.body).role(TextRole::Body).color(pal.text_secondary));
                     ui.add_space(4.0);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if let Some(alternate) = spec.alternate {
+                            if primary_button(ui, pal, alternate, spec.enabled).clicked() {
+                                answer = Some(DialogChoice::Alternate);
+                            }
+                            if secondary_button(ui, pal, spec.cancel, true).clicked() {
+                                answer = Some(DialogChoice::Cancel);
+                            }
+                            let confirm = if spec.danger {
+                                danger_button(ui, pal, spec.confirm, spec.enabled)
+                            } else {
+                                secondary_button(ui, pal, spec.confirm, spec.enabled)
+                            };
+                            if confirm.clicked() {
+                                answer = Some(DialogChoice::Confirm);
+                            }
+                            return;
+                        }
                         let confirm = if spec.danger {
                             danger_button(ui, pal, spec.confirm, spec.enabled)
                         } else {
                             primary_button(ui, pal, spec.confirm, spec.enabled)
                         };
                         if confirm.clicked() {
-                            answer = Some(true);
+                            answer = Some(DialogChoice::Confirm);
                         }
                         if secondary_button(ui, pal, spec.cancel, true).clicked() {
-                            answer = Some(false);
+                            answer = Some(DialogChoice::Cancel);
                         }
                     });
                 });
@@ -964,7 +824,482 @@ pub(super) fn confirm_dialog(ctx: &egui::Context, pal: &ThemePalette, id: Id, sp
             }
         });
     if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-        answer = Some(false);
+        answer = Some(DialogChoice::Cancel);
     }
     answer
+}
+
+/// One value inside a property tile: a label color dot, a person's initials, or plain text.
+pub(super) struct TilePart {
+    pub(super) dot: Option<Color32>,
+    pub(super) avatar: Option<String>,
+    pub(super) text: String,
+}
+
+impl TilePart {
+    pub(super) fn text(text: impl Into<String>) -> Self {
+        Self { dot: None, avatar: None, text: text.into() }
+    }
+
+    pub(super) fn dot(color: Color32, text: impl Into<String>) -> Self {
+        Self { dot: Some(color), avatar: None, text: text.into() }
+    }
+
+    pub(super) fn avatar(name: &str) -> Self {
+        Self { dot: None, avatar: Some(name.to_owned()), text: String::new() }
+    }
+}
+
+const TILE_HEIGHT: f32 = 30.0;
+const TILE_PAD_X: f32 = 10.0;
+const TILE_TEXT_MAX: f32 = 220.0;
+const AVATAR_SMALL: f32 = 20.0;
+const ADD_CHIP_HEIGHT: f32 = 28.0;
+
+/// Property tile of a detail pane: a small caption above a filled pill with the value
+/// ("Hạn" over "Hôm nay 17:00 · còn 2 giờ"). Clicking the pill opens its editor in a popover.
+/// `key` names the popover; the matching `add_popover` chip of the "Thêm" row shares it.
+pub(super) fn tile_popover(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    key: &str,
+    caption: &str,
+    parts: &[TilePart],
+    add_contents: impl FnOnce(&mut egui::Ui),
+) -> Popover {
+    let popup_id = Id::new(("property_popover", key));
+    let anchor = ui
+        .vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.label(RichText::new(caption).font(role_font_weighted(TextRole::Caption, Weight::SemiBold)).color(pal.text_muted));
+            tile(ui, pal, caption, parts)
+        })
+        .inner;
+    popover_below(ui, popup_id, &anchor, 240.0, add_contents)
+}
+
+/// Lay out `text` on one line, cut with "…" past `max_width`.
+pub(super) fn one_line(ui: &egui::Ui, text: &str, font: egui::FontId, color: Color32, max_width: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping {
+        max_width: max_width.max(8.0),
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    ui.fonts(|fonts| fonts.layout_job(job))
+}
+
+fn tile(ui: &mut egui::Ui, pal: &ThemePalette, caption: &str, parts: &[TilePart]) -> egui::Response {
+    let font = role_font(TextRole::Label);
+    let galleys: Vec<_> = parts
+        .iter()
+        .map(|part| (!part.text.is_empty()).then(|| one_line(ui, &part.text, font.clone(), pal.text_primary, TILE_TEXT_MAX)))
+        .collect();
+    let mut width = 2.0 * TILE_PAD_X;
+    for (index, (part, galley)) in parts.iter().zip(&galleys).enumerate() {
+        if index > 0 {
+            width += if part.avatar.is_some() && parts[index - 1].avatar.is_some() { -4.0 } else { 8.0 };
+        }
+        if part.dot.is_some() {
+            width += CHIP_DOT + 6.0;
+        }
+        if part.avatar.is_some() {
+            width += AVATAR_SMALL;
+        }
+        if let Some(galley) = galley {
+            width += galley.size().x;
+        }
+    }
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width.min(ui.available_width().max(60.0)), TILE_HEIGHT), Sense::click());
+    let value: Vec<&str> = parts.iter().map(|part| part.avatar.as_deref().unwrap_or(part.text.as_str())).collect();
+    let name = format!("{caption}: {}", value.join(", "));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &name));
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter().with_clip_rect(rect);
+        let fill = if response.hovered() { pal.bg_hover } else { pal.bg_input_track };
+        painter.rect_filled(rect, Rounding::same(8.0), fill);
+        let mut x = rect.left() + TILE_PAD_X;
+        let y = rect.center().y;
+        for (index, (part, galley)) in parts.iter().zip(galleys).enumerate() {
+            if index > 0 {
+                x += if part.avatar.is_some() && parts[index - 1].avatar.is_some() { -4.0 } else { 8.0 };
+            }
+            if let Some(dot) = part.dot {
+                painter.circle_filled(Pos2::new(x + CHIP_DOT * 0.5, y), CHIP_DOT * 0.5, dot);
+                x += CHIP_DOT + 6.0;
+            }
+            if let Some(name) = &part.avatar {
+                paint_avatar(&painter, pal, Pos2::new(x + AVATAR_SMALL * 0.5, y), AVATAR_SMALL, name, fill);
+                x += AVATAR_SMALL;
+            }
+            if let Some(galley) = galley {
+                let size = galley.size();
+                painter.galley(Pos2::new(x, y - size.y * 0.5), galley, pal.text_primary);
+                x += size.x;
+            }
+        }
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(name)
+}
+
+/// "+ Ngày bắt đầu" chip of a pane's "Thêm" row; opens the same popover as the tile it adds.
+pub(super) fn add_popover(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    key: &str,
+    text: &str,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) -> Popover {
+    let popup_id = Id::new(("property_popover", key));
+    let anchor = add_chip(ui, pal, text);
+    popover_below(ui, popup_id, &anchor, 240.0, add_contents)
+}
+
+/// Dashed "+ text" chip for adding a property that is not set yet.
+pub(super) fn add_chip(ui: &mut egui::Ui, pal: &ThemePalette, text: &str) -> egui::Response {
+    let label = format!("+ {text}");
+    let galley = ui.painter().layout_no_wrap(label.clone(), role_font(TextRole::Label), pal.text_secondary);
+    let size = Vec2::new(galley.size().x + 2.0 * CHIP_PAD_X, ADD_CHIP_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &label));
+    if ui.is_rect_visible(rect) {
+        if response.hovered() {
+            ui.painter().rect_filled(rect, Rounding::same(11.0), pal.bg_hover);
+        }
+        dashed_outline(ui.painter(), rect, 11.0, Stroke::new(1.0_f32, with_alpha(pal.text_muted, 150)));
+        ui.painter().galley(rect.center() - galley.size() * 0.5, galley, pal.text_secondary);
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// Dashed outline of a rounded rectangle (add chips, the "Thêm tệp" tile).
+fn dashed_outline(painter: &egui::Painter, rect: Rect, radius: f32, stroke: Stroke) {
+    let r = radius.min(rect.height() * 0.5).min(rect.width() * 0.5);
+    let corners = [
+        (rect.right_top() + Vec2::new(-r, r), -90.0_f32),
+        (rect.right_bottom() + Vec2::new(-r, -r), 0.0),
+        (rect.left_bottom() + Vec2::new(r, -r), 90.0),
+        (rect.left_top() + Vec2::new(r, r), 180.0),
+    ];
+    let mut points = Vec::with_capacity(4 * 7 + 1);
+    for (center, start) in corners {
+        for step in 0..=6 {
+            let angle = (start + 15.0 * step as f32).to_radians();
+            points.push(center + r * Vec2::new(angle.cos(), angle.sin()));
+        }
+    }
+    if let Some(first) = points.first().copied() {
+        points.push(first);
+    }
+    painter.extend(egui::Shape::dashed_line(&points, stroke, 4.0, 3.0));
+}
+
+/// Initials of `name` in a colored circle (related people, source cards).
+pub(super) fn avatar(ui: &mut egui::Ui, pal: &ThemePalette, name: &str, size: f32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    paint_avatar(ui.painter(), pal, rect.center(), size, name, pal.bg_elevated);
+    response.on_hover_text(name)
+}
+
+/// `ring` separates overlapping avatars with the surface color behind them.
+pub(super) fn paint_avatar(painter: &egui::Painter, pal: &ThemePalette, center: Pos2, size: f32, name: &str, ring: Color32) {
+    painter.circle(center, size * 0.5, avatar_color_for(name, false), Stroke::new(1.5_f32, ring));
+    let font = if size >= 28.0 { role_font_weighted(TextRole::Label, Weight::SemiBold) } else { role_font_weighted(TextRole::Caption, Weight::SemiBold) };
+    painter.text(center, egui::Align2::CENTER_CENTER, avatar_initials(name), font, pal.primary_fg);
+}
+
+/// Body of a date popover (Hạn, Bắt đầu, Thời gian): quick picks, an optional clear chip, the
+/// month grid and a "Giờ" box that also reads "mai 9h" or "20/12 17:00". Edits `text` (in
+/// `date_pick::FIELD_FORMAT`, empty once cleared) in place; returns true when it changed.
+pub(super) fn date_editor(ui: &mut egui::Ui, pal: &ThemePalette, key: &str, text: &mut String, clear: Option<&str>) -> bool {
+    #[derive(Clone)]
+    struct EditorState {
+        month: chrono::NaiveDate,
+        time: String,
+        source: String,
+    }
+    let id = ui.make_persistent_id(("date_editor", key));
+    let today = chrono::Local::now().date_naive();
+    let current = date_pick::parse_field(text);
+    let mut state = ui
+        .data(|data| data.get_temp::<EditorState>(id))
+        .filter(|state| state.source == *text)
+        .unwrap_or_else(|| EditorState {
+            month: date_pick::month_start(current.map_or(today, |moment| moment.date())),
+            time: current.map(|moment| moment.format("%H:%M").to_string()).unwrap_or_default(),
+            source: text.clone(),
+        });
+    let selected = current.map(|moment| moment.date());
+    let fallback = current.map_or_else(date_pick::default_time, |moment| moment.time());
+    let mut value = None;
+    ui.set_width(7.0 * DAY_CELL);
+    ui.spacing_mut().item_spacing = Vec2::new(4.0, 8.0);
+    ui.horizontal_wrapped(|ui| {
+        for (label, date) in date_pick::quick_picks(today) {
+            if filter_chip(ui, pal, selected == Some(date), label, None).clicked() {
+                value = Some(date_pick::format_field(date.and_time(fallback)));
+            }
+        }
+        if let Some(clear) = clear {
+            if current.is_some() && filter_chip(ui, pal, false, clear, None).clicked() {
+                value = Some(String::new());
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(date_pick::month_title(state.month)).role(TextRole::Body).strong());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if icon_button(ui, pal, lucide::CHEVRON_RIGHT, "Tháng sau", true).clicked() {
+                state.month = date_pick::shift_month(state.month, 1).unwrap_or(state.month);
+            }
+            if icon_button(ui, pal, lucide::CHEVRON_LEFT, "Tháng trước", true).clicked() {
+                state.month = date_pick::shift_month(state.month, -1).unwrap_or(state.month);
+            }
+        });
+    });
+    egui::Grid::new(id.with("days")).spacing(Vec2::ZERO).min_col_width(DAY_CELL).show(ui, |ui| {
+        for title in date_pick::WEEKDAYS {
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(DAY_CELL, 20.0), Sense::hover());
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, title, role_font(TextRole::Caption), pal.text_muted);
+        }
+        ui.end_row();
+        for week in date_pick::month_grid(state.month).chunks(7) {
+            for day in week {
+                if day_cell(ui, pal, *day, state.month, selected == Some(*day), *day == today).clicked() {
+                    let time = date_pick::parse_time(&state.time).unwrap_or(fallback);
+                    value = Some(date_pick::format_field(day.and_time(time)));
+                }
+            }
+            ui.end_row();
+        }
+    });
+    let mut typed = false;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Giờ").role(TextRole::Label).color(pal.text_secondary));
+        typed = ui
+            .add(egui::TextEdit::singleline(&mut state.time).hint_text("17:00").desired_width(ui.available_width()))
+            .named("Giờ hoặc ngày giờ")
+            .changed();
+    });
+    let understood = if state.time.trim().is_empty() {
+        None
+    } else if let Some(time) = date_pick::parse_time(&state.time) {
+        Some(selected.unwrap_or(today).and_time(time))
+    } else {
+        let parsed = super::task_quick_add::parse(&state.time, today, &[]);
+        if parsed.title.is_empty() { parsed.due(today, fallback) } else { None }
+    };
+    if typed {
+        if let Some(moment) = understood {
+            value = Some(date_pick::format_field(moment));
+        }
+    }
+    let hint = if understood.is_none() && !state.time.trim().is_empty() { "Chưa hiểu. Gõ được: mai 9h, 20/12 17:00" } else { "Gõ được: mai 9h, 20/12 17:00" };
+    ui.label(RichText::new(hint).role(TextRole::Caption).color(pal.text_muted));
+    let changed = value.as_ref().is_some_and(|value| value != text);
+    if let Some(value) = value {
+        if !typed {
+            state.time = date_pick::parse_field(&value).map(|moment| moment.format("%H:%M").to_string()).unwrap_or_default();
+        }
+        if let Some(moment) = date_pick::parse_field(&value) {
+            state.month = date_pick::month_start(moment.date());
+        }
+        *text = value;
+    }
+    state.source = text.clone();
+    ui.data_mut(|data| data.insert_temp(id, state));
+    changed
+}
+
+/// Split primary button ("Tạo ▾"): the text runs the main action, the arrow opens `menu`.
+pub(super) fn split_button(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    text: &str,
+    enabled: bool,
+    menu: impl FnOnce(&mut egui::Ui),
+) -> (egui::Response, Popover) {
+    ui.add_enabled_ui(enabled, |ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let fill = if enabled { pal.primary } else { pal.primary.gamma_multiply(0.45) };
+        let galley = ui.painter().layout_no_wrap(text.to_owned(), role_font_weighted(TextRole::Body, Weight::SemiBold), pal.primary_fg);
+        let (main_rect, main) = ui.allocate_exact_size(Vec2::new(galley.size().x + 2.0 * BUTTON_PAD_X, CONTROL_HEIGHT), Sense::click());
+        main.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
+        let (arrow_rect, arrow) = ui.allocate_exact_size(Vec2::new(26.0, CONTROL_HEIGHT), Sense::click());
+        let menu_name = format!("Chọn loại để {}", text.to_lowercase());
+        arrow.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, &menu_name));
+        if ui.is_rect_visible(main_rect.union(arrow_rect)) {
+            let painter = ui.painter();
+            let left = Rounding { nw: 8.0, sw: 8.0, ne: 0.0, se: 0.0 };
+            let right = Rounding { nw: 0.0, sw: 0.0, ne: 8.0, se: 8.0 };
+            painter.rect_filled(main_rect, left, fill);
+            painter.rect_filled(arrow_rect, right, fill);
+            if enabled && main.hovered() {
+                painter.rect_filled(main_rect, left, hover_overlay(pal));
+            }
+            if enabled && arrow.hovered() {
+                painter.rect_filled(arrow_rect, right, hover_overlay(pal));
+            }
+            painter.vline(arrow_rect.left(), arrow_rect.y_range().shrink(7.0), Stroke::new(1.0_f32, with_alpha(pal.primary_fg, 110)));
+            painter.galley(main_rect.center() - galley.size() * 0.5, galley, pal.primary_fg);
+            draw_lucide_icon(painter, arrow_rect.center(), lucide::CHEVRON_DOWN, 14.0, pal.primary_fg);
+        }
+        let arrow = arrow.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(&menu_name);
+        let popup_id = ui.make_persistent_id(("split_button", text));
+        let popover = popover_below(ui, popup_id, &arrow, 200.0, menu);
+        (main.on_hover_cursor(CursorIcon::PointingHand), popover)
+    })
+    .inner
+}
+
+/// Row of a popover menu: optional icon, text and a right-aligned shortcut hint. `danger`
+/// paints destructive items in the danger color.
+pub(super) fn menu_item(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    icon: Option<&str>,
+    text: &str,
+    shortcut: Option<&str>,
+    enabled: bool,
+    danger: bool,
+) -> egui::Response {
+    let width = ui.available_width().max(180.0);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, CONTROL_HEIGHT), if enabled { Sense::click() } else { Sense::hover() });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        if enabled && response.hovered() {
+            painter.rect_filled(rect, Rounding::same(6.0), pal.bg_hover);
+        }
+        let color = match (enabled, danger) {
+            (false, _) => pal.text_muted,
+            (true, true) => pal.danger_text,
+            (true, false) => pal.text_primary,
+        };
+        let mut x = rect.left() + 8.0;
+        if let Some(icon) = icon {
+            draw_lucide_icon(painter, Pos2::new(x + 8.0, rect.center().y), icon, 15.0, if danger { color } else { pal.text_secondary });
+            x += 24.0;
+        }
+        painter.text(Pos2::new(x, rect.center().y), egui::Align2::LEFT_CENTER, text, role_font(TextRole::Body), color);
+        if let Some(shortcut) = shortcut {
+            painter.text(Pos2::new(rect.right() - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER, shortcut, role_font(TextRole::Caption), pal.text_muted);
+        }
+    }
+    if enabled {
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+/// What a file tile shows: a kind badge ("DOC", "XLS") or a thumbnail, the name and a detail
+/// line ("248 KB · Mở tệp").
+pub(super) struct FileTile<'a> {
+    pub(super) kind: &'a str,
+    pub(super) name: &'a str,
+    pub(super) detail: &'a str,
+    pub(super) texture: Option<&'a egui::TextureHandle>,
+}
+
+/// Clicks on a file tile this frame.
+pub(super) struct FileTileResponse {
+    pub(super) open: bool,
+    pub(super) remove: bool,
+    pub(super) id: Id,
+}
+
+const FILE_TILE_HEIGHT: f32 = 52.0;
+
+/// Attachment tile of the pane's file grid; the body opens the file, ✕ removes it.
+pub(super) fn file_tile(ui: &mut egui::Ui, pal: &ThemePalette, width: f32, tile: &FileTile, removable: bool) -> FileTileResponse {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, FILE_TILE_HEIGHT), Sense::click());
+    let name = format!("Mở tệp {}", tile.name);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &name));
+    let remove_rect = Rect::from_center_size(Pos2::new(rect.right() - 18.0, rect.center().y), Vec2::splat(24.0));
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let fill = if response.hovered() { pal.bg_hover } else { pal.bg_elevated };
+        painter.rect(rect, Rounding::same(8.0), fill, Stroke::new(1.0_f32, pal.border));
+        let badge = Rect::from_min_size(rect.left_top() + Vec2::new(8.0, 8.0), Vec2::splat(36.0));
+        match tile.texture {
+            Some(texture) => {
+                let image = egui::Image::new(texture).rounding(Rounding::same(6.0)).fit_to_exact_size(badge.size());
+                image.paint_at(ui, badge);
+            }
+            None => {
+                painter.rect_filled(badge, Rounding::same(6.0), pal.bg_input_track);
+                painter.text(badge.center(), egui::Align2::CENTER_CENTER, tile.kind, role_font_weighted(TextRole::Caption, Weight::SemiBold), pal.text_secondary);
+            }
+        }
+        let text_left = badge.right() + 10.0;
+        let text_width = (remove_rect.left() - text_left - 4.0).max(16.0);
+        let title = one_line(ui, tile.name, role_font(TextRole::Label), pal.text_primary, text_width);
+        let detail = one_line(ui, tile.detail, role_font(TextRole::Caption), pal.text_muted, text_width);
+        painter.galley(Pos2::new(text_left, rect.center().y - title.size().y), title, pal.text_primary);
+        painter.galley(Pos2::new(text_left, rect.center().y + 1.0), detail, pal.text_muted);
+    }
+    let remove = removable
+        && ui
+            .put(remove_rect, egui::Button::new(RichText::new(lucide::X).font(icon_font(13.0)).color(pal.text_muted)).frame(false))
+            .on_hover_text_named(format!("Gỡ tệp {}", tile.name))
+            .clicked();
+    let response = response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tile.name);
+    FileTileResponse { open: response.clicked() && !remove, remove, id: response.id }
+}
+
+/// Last tile of the file grid: dashed, "Thêm hoặc kéo thả tệp".
+pub(super) fn add_file_tile(ui: &mut egui::Ui, pal: &ThemePalette, width: f32, text: &str, enabled: bool) -> egui::Response {
+    ui.add_enabled_ui(enabled, |ui| {
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, FILE_TILE_HEIGHT), Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
+        if ui.is_rect_visible(rect) {
+            if enabled && response.hovered() {
+                ui.painter().rect_filled(rect, Rounding::same(8.0), pal.bg_hover);
+            }
+            dashed_outline(ui.painter(), rect, 8.0, Stroke::new(1.0_f32, with_alpha(pal.text_muted, 150)));
+            let color = if enabled { pal.text_secondary } else { pal.text_muted };
+            let galley = one_line(ui, &format!("{} {text}", lucide::PLUS), role_font(TextRole::Label), color, rect.width() - 16.0);
+            ui.painter().galley(rect.center() - galley.size() * 0.5, galley, color);
+        }
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    })
+    .inner
+}
+
+/// Short kind badge for a file name: "DOC", "XLS", "PDF", "ẢNH" or the extension itself.
+pub(super) fn file_kind(name: &str, is_image: bool) -> String {
+    if is_image {
+        return "ẢNH".into();
+    }
+    let extension = name.rsplit_once('.').map(|(_, ext)| ext.to_lowercase()).unwrap_or_default();
+    match extension.as_str() {
+        "doc" | "docx" | "odt" | "rtf" => "DOC".into(),
+        "xls" | "xlsx" | "ods" | "csv" => "XLS".into(),
+        "ppt" | "pptx" | "odp" => "PPT".into(),
+        "pdf" => "PDF".into(),
+        "zip" | "rar" | "7z" => "ZIP".into(),
+        "" => "TỆP".into(),
+        other => other.chars().take(4).collect::<String>().to_uppercase(),
+    }
+}
+
+/// Lay out equal-width tiles two to a row; `add` gets each slot's width.
+pub(super) fn tile_grid(ui: &mut egui::Ui, count: usize, mut add: impl FnMut(&mut egui::Ui, usize, f32)) {
+    const GAP: f32 = 8.0;
+    let columns = if ui.available_width() >= 300.0 { 2 } else { 1 };
+    let width = ((ui.available_width() - GAP * (columns as f32 - 1.0)) / columns as f32).floor();
+    let mut index = 0;
+    while index < count {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for _ in 0..columns {
+                if index < count {
+                    add(ui, index, width);
+                    index += 1;
+                }
+            }
+        });
+    }
 }

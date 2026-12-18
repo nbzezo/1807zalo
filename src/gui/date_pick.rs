@@ -1,4 +1,4 @@
-//! Calendar math and text handling for the shared date-time picker (`controls::date_time_field`).
+//! Calendar math and text handling for the shared date-time picker (`controls::date_editor`).
 //! Pure chrono code with no egui dependency, so the regression suite can check it directly.
 
 use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
@@ -102,4 +102,75 @@ pub fn initial_time(field: &str) -> NaiveTime {
 /// Time used when a day is picked without a readable time.
 pub fn default_time() -> NaiveTime {
     NaiveTime::from_hms_opt(9, 0, 0).unwrap_or(NaiveTime::MIN)
+}
+
+/// Day word for property tiles and list rows: "Hôm nay", "Ngày mai", "Hôm qua", else
+/// "T6, 19/12" (with the year when it is not this year's).
+pub fn day_word(date: NaiveDate, today: NaiveDate) -> String {
+    if date == today {
+        return "Hôm nay".into();
+    }
+    if today.succ_opt() == Some(date) {
+        return "Ngày mai".into();
+    }
+    if today.pred_opt() == Some(date) {
+        return "Hôm qua".into();
+    }
+    let weekday = WEEKDAYS[date.weekday().num_days_from_monday() as usize];
+    if date.year() == today.year() {
+        format!("{weekday}, {}", date.format("%d/%m"))
+    } else {
+        format!("{weekday}, {}", date.format("%d/%m/%Y"))
+    }
+}
+
+/// Length of a span in words: "45 phút", "1 giờ", "1 giờ 30 phút", "2 ngày".
+pub fn span_text(minutes: i64) -> String {
+    let minutes = minutes.max(0);
+    if minutes < 60 {
+        return format!("{minutes} phút");
+    }
+    if minutes < 24 * 60 {
+        let (hours, rest) = (minutes / 60, minutes % 60);
+        return if rest == 0 { format!("{hours} giờ") } else { format!("{hours} giờ {rest} phút") };
+    }
+    let days = minutes / (24 * 60);
+    format!("{days} ngày")
+}
+
+/// What is left until `target`: "còn 2 giờ", "còn 3 ngày", "quá hạn 1 ngày". Spans of an hour
+/// or more are rounded down to whole hours, a day or more to whole days.
+pub fn time_left(target: NaiveDateTime, now: NaiveDateTime) -> String {
+    let minutes = (target - now).num_minutes();
+    let round = |minutes: i64| -> i64 {
+        if minutes >= 24 * 60 {
+            minutes - minutes % (24 * 60)
+        } else if minutes >= 60 {
+            minutes - minutes % 60
+        } else {
+            minutes
+        }
+    };
+    if minutes >= 0 {
+        format!("còn {}", span_text(round(minutes)))
+    } else {
+        format!("quá hạn {}", span_text(round(-minutes)))
+    }
+}
+
+/// Deadline tile text: "Hôm nay 17:00 · còn 2 giờ".
+pub fn deadline_text(target: NaiveDateTime, now: NaiveDateTime) -> String {
+    format!("{} {} · {}", day_word(target.date(), now.date()), target.format("%H:%M"), time_left(target, now))
+}
+
+/// Appointment time pair: "T6, 19/12 · 09:30 → 10:30 · 1 giờ"; an end on another day keeps
+/// its date ("→ T7, 20/12 10:30").
+pub fn span_pair(start: NaiveDateTime, end: NaiveDateTime, today: NaiveDate) -> String {
+    let end_text = if end.date() == start.date() {
+        end.format("%H:%M").to_string()
+    } else {
+        format!("{} {}", day_word(end.date(), today), end.format("%H:%M"))
+    };
+    let length = span_text((end - start).num_minutes());
+    format!("{} · {} → {end_text} · {length}", day_word(start.date(), today), start.format("%H:%M"))
 }

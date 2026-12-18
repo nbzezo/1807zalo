@@ -5,6 +5,15 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Công việc và Ghi chú theo đúng thiết kế đã duyệt
+
+- **Danh sách công việc**: Nút tách đôi "Tạo ▾" (Công việc Ctrl+N, Lịch hẹn, Tải lại). Ô tìm có một nút "Bộ lọc" gom Trạng thái, Ưu tiên, Nhãn, Hội thoại, kèm "Bỏ lọc" và số kết quả. Dòng công việc gọn, một dòng phụ "giờ · tiến độ · số tệp". Mỗi nhóm có dòng "Thêm công việc" điền sẵn ngày của nhóm. Enter thêm và giữ ô mở; Shift+Enter hoặc "Mở chi tiết" thêm rồi mở. Thêm nhanh dùng được cả khi ngăn chi tiết đang mở. Sau khi thêm có thông báo kèm nút "Hoàn tác".
+- **Ngăn chi tiết công việc**: Công việc | Lịch hẹn ở đầu ngăn, dòng phụ nguồn tạo, menu ⋯ (Mở tin gốc, Gỡ liên kết tin gốc, Tệp trong hội thoại…, Đánh dấu đã hủy). Thuộc tính thành ô có nhãn nhỏ phía trên; thuộc tính chưa đặt nằm ở hàng "Thêm" dạng chip viền đứt. Chọn ngày bằng lịch tháng có chip nhanh và ô gõ "mai 9h", "20/12 17:00". Lịch hẹn ghi thời gian thành một cặp "09:30 → 10:30 · 1 giờ". Popover Nhãn tạo được nhãn mới; popover Liên quan có "Đã chọn" và "Gần đây". Checklist có "Ẩn mục đã xong", Enter thêm dòng mới. Tệp đính kèm thành lưới ô. Nút Lưu ghi kèm "Ctrl+S". Hộp "Bỏ thay đổi chưa lưu?" nêu tên công việc và có thêm nút Lưu.
+- **Bảng ghi chú**: Nút tách đôi "Ghi chú mới ▾" (Ghi chú, Checklist, Ghi chú có ảnh). Kiểu xem Lưới | Danh sách. Lọc nhãn bằng chip "Mọi nhãn" và từng nhãn. Bấm ô "Ghi nhanh một ý…" để soạn ngay trên bảng: Esc hoặc bấm ra ngoài thì lưu, để trống thì bỏ. Thẻ có nguồn tin nhắn ghi "Từ tin nhắn của …". Thùng rác và Lưu trữ có dòng giải thích và nút Khôi phục, Xóa vĩnh viễn…, Bỏ lưu trữ ngay trên thẻ.
+- **Ngăn soạn ghi chú**: Dòng trạng thái "Đã lưu lúc 14:32". Menu ⋮ có Tạo công việc từ ghi chú, Tệp trong hội thoại…, Gỡ nguồn tin nhắn, Bỏ thay đổi…. Popover nhắc có Sau 15 phút, Sau 30 phút, Hôm nay 18:30, Mai 08:00. Enter trong checklist thêm dòng. Tệp thành lưới ô. Tin gốc thành thẻ có "Mở trong hội thoại ↗". Hộp xóa và bỏ thay đổi nêu tên, số tệp và giờ đã lưu. Tự lưu lỗi thì có thông báo kèm "Thử lưu lại". Xem ảnh lớn chuyển ảnh bằng ←/→.
+- **Hộp dùng chung**: "Chọn tệp hội thoại" thành một hộp hai cột (hội thoại | tệp), chọn rồi bấm Đính kèm. Cửa sổ nhắc ghi "Bạn có công việc đến hạn", dòng "Hạn 17:00 hôm nay · còn 15 phút" và nút "Để sau 15 phút". Quản lý phân loại hiện số mục của mỗi nhãn, sửa ngay trên dòng; hộp xóa phân loại nêu số mục bị gỡ.
+- **Tài liệu**: Toàn bộ thiết kế và bảng đối chiếu nằm trong `docs/design/cong-viec-ghi-chu.md`.
+
 ## [0.9.0] - 2026-12-18
 
 ### Ngăn chi tiết Công việc và Ghi chú

@@ -481,3 +481,32 @@ fn task_and_note_storage_labels_and_source_remain_independent() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn delete_removes_task_links_and_tokens_but_refuses_a_changed_revision() -> Result<()> {
+    let db = MessageStore::open(":memory:")?;
+    let tasks = PersonalTasks::new(&db.conn, "1001")?;
+    let labels = Labels::new(&db.conn, "1001")?;
+    let label = labels.create("Khách hàng", [1, 2, 3])?;
+    let mut task = work()?;
+    task.label_ids = vec![label];
+    task.related = vec![RelatedParty {
+        kind: RelatedKind::Person,
+        id: "p1".into(),
+        display_name: "Lan".into(),
+    }];
+    let saved = tasks.save_once(&task, 1_000, "0123456789abcdef0123456789abcdef")?;
+    let task_id = id(&saved)?;
+    let mut edited = saved.clone();
+    edited.content.title = "Đổi tên".into();
+    let edited = tasks.save(&edited, 2_000)?;
+    assert!(tasks.delete(task_id, saved.revision).is_err());
+    assert!(tasks.load(task_id)?.is_some());
+    let files = tasks.delete(task_id, edited.revision)?;
+    assert!(files.is_empty());
+    assert!(tasks.load(task_id)?.is_none());
+    assert!(!labels.links(LabelTarget::Task)?.contains_key(&task_id.to_string()));
+    assert!(!tasks.operation_committed("0123456789abcdef0123456789abcdef")?);
+    assert!(tasks.delete(task_id, edited.revision).is_err());
+    Ok(())
+}

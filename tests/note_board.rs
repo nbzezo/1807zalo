@@ -40,7 +40,7 @@ fn board_switch_guard_and_close_control_precede_scroll_content() {
         .split("fn render_note_editor(")
         .nth(1)
         .unwrap_or_default();
-    let close = editor.find("\"Đóng (Esc)\"");
+    let close = editor.find("\"Đóng ngăn soạn (Esc)\"");
     let scroll = editor.find("egui::ScrollArea::vertical()");
     assert!(close.is_some_and(|close| scroll.is_some_and(|scroll| close < scroll)));
 }

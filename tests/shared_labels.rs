@@ -211,3 +211,24 @@ fn delete_failure_rolls_back_associations() -> anyhow::Result<()> {
     assert_eq!(store.list()?.len(), 1);
     Ok(())
 }
+
+#[test]
+fn usage_counts_links_per_label_for_this_account_only() -> anyhow::Result<()> {
+    let conn = database()?;
+    let store = Labels::new(&conn, "1001")?;
+    let other = Labels::new(&conn, "1002")?;
+    let first = store.create("Khách hàng", [1, 2, 3])?;
+    let second = store.create("Trả lời sau", [4, 5, 6])?;
+    let foreign = other.create("Khách hàng", [1, 2, 3])?;
+    store.set_link(LabelTarget::Thread, "t1", first, true)?;
+    store.set_link(LabelTarget::Folder, "f1", first, true)?;
+    store.set_link(LabelTarget::Thread, "t2", second, true)?;
+    other.set_link(LabelTarget::Thread, "t1", foreign, true)?;
+    let usage = store.usage()?;
+    assert_eq!(usage.get(&first), Some(&2));
+    assert_eq!(usage.get(&second), Some(&1));
+    assert_eq!(usage.get(&foreign), None);
+    store.delete(first)?;
+    assert_eq!(store.usage()?.get(&first), None);
+    Ok(())
+}

@@ -305,8 +305,8 @@ fn escape_closes_an_open_menu_before_the_editor() {
     // Popovers report whether they were open at the start or end of the frame, so the Escape
     // that closes one is not also taken as closing the editor.
     assert!(include_str!("../src/gui/controls.rs").contains("open: was_open ||"));
-    assert!(task.contains("menu_open |= self.task_badges(ui, pal, &mut editor);"));
-    assert_eq!(task.matches("open |= ").count(), 7);
+    assert!(task.contains("menu_open |= self.task_properties(ui, pal, &mut editor, files_enabled, &mut requests);"));
+    assert!(task.contains("menu_open |= more.open;"));
     assert!(task.contains("if escape && menu_was_open {\n            ctx.memory_mut(|memory| memory.close_popup());\n        } else if escape {\n            close = true;"));
     for popover in ["reminder", "labels", "colors", "more"] {
         assert!(notes.contains(&format!("menu_open |= {popover}.open;")), "{popover}");

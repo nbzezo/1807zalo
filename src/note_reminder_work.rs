@@ -35,10 +35,13 @@ pub enum ReminderJob {
     OpenTask(i64),
 }
 
+#[derive(Clone)]
 pub struct ReminderPreview {
     pub claim: NoteReminderClaim,
     pub title: String,
     pub body: String,
+    /// The task's deadline or the note's reminder time, for "Hạn 17:00 hôm nay".
+    pub due_at_ms: Option<i64>,
 }
 
 pub enum ReminderReply {
@@ -77,6 +80,7 @@ impl ReminderJob {
                             claim,
                             title: note.title.chars().take(100).collect(),
                             body: note.body.chars().take(240).collect(),
+                            due_at_ms: note.reminder.as_ref().map(|reminder| reminder.due_at_ms),
                         });
                     }
                 }
@@ -90,6 +94,7 @@ impl ReminderJob {
                             claim,
                             title: task.content.title.chars().take(100).collect(),
                             body: task.content.description.chars().take(240).collect(),
+                            due_at_ms: task.content.due_at_ms.or(task.content.start_at_ms),
                         });
                     }
                 }

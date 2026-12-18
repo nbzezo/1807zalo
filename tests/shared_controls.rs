@@ -131,17 +131,17 @@ fn controls_follow_the_design_system() {
 fn task_editor_uses_the_shared_controls_and_keeps_escape_order() {
     let editor = include_str!("../src/gui/personal_task_editor.rs").replace("\r\n", "\n");
     for call in [
-        "controls::primary_button(",
+        "controls::primary_button_hint(ui, pal, label, \"Ctrl+S\"",
         "controls::secondary_button(ui, pal, \"Hủy\", true)",
         "controls::segmented(ui, pal, &mut editor.task.content.kind",
         "controls::segmented(ui, pal, &mut content.repeat",
-        "controls::date_time_field(ui, pal, &mut editor.start",
-        "controls::date_time_field(ui, pal, &mut editor.due",
+        "controls::date_editor(ui, pal, \"task_due\", &mut editor.due",
+        "controls::date_editor(ui, pal, \"task_start\", &mut editor.start",
     ] {
         assert!(editor.contains(call), "{call}");
     }
-    // An open calendar counts as an open menu, so Escape closes it before the editor.
-    assert!(editor.contains("menu_open |= start.popup_open || due.popup_open;"));
+    // Property tiles report their open popovers, so Escape closes one before the editor.
+    assert!(editor.contains("menu_open |= self.task_properties(ui, pal, &mut editor, files_enabled, &mut requests);"));
     assert!(!editor.contains("DD/MM/YYYY HH:MM (bắt buộc)"));
 }
 
@@ -150,12 +150,13 @@ fn tasks_page_uses_the_redesigned_layout() {
     let tasks = include_str!("../src/gui/personal_tasks.rs").replace("\r\n", "\n");
     for call in [
         "controls::segmented(ui, pal, &mut self.tasks_ui.calendar",
-        "controls::primary_button(ui, pal, \"Tạo mới\"",
+        "controls::split_button(ui, pal, \"Tạo\"",
         "controls::search_field(",
-        "controls::chip_menu(ui, pal, \"Trạng thái\"",
-        "controls::chip_menu(ui, pal, \"Ưu tiên\"",
-        "controls::chip_menu(ui, pal, \"Nhãn\"",
-        "controls::chip_menu(ui, pal, \"Hội thoại\"",
+        "controls::chip_menu(ui, pal, \"Bộ lọc\"",
+        "filter_heading(ui, pal, \"Trạng thái\")",
+        "filter_heading(ui, pal, \"Ưu tiên\")",
+        "filter_heading(ui, pal, \"Nhãn\")",
+        "filter_heading(ui, pal, \"Hội thoại\")",
         "controls::notice(ui, pal, controls::Tone::Danger, &self.tasks_ui.error",
         "controls::round_check(",
         "fn calendar_grid(",
@@ -192,9 +193,10 @@ fn notes_board_uses_cards_quick_capture_and_a_detail_pane() {
     for call in [
         "controls::segmented(ui, pal, &mut view",
         "controls::search_field(",
-        "controls::chip_menu(ui, pal, \"Nhãn\"",
-        "controls::removable_chip(",
+        "controls::split_button(ui, pal, \"Ghi chú mới\"",
+        "controls::filter_chip(ui, pal, labels.is_empty(), \"Mọi nhãn\"",
         "quick_capture(ui, pal)",
+        "self.note_capture(ui, pal)",
         "NoteCard {",
         ".step_by(columns)",
         "controls::notice(ui, pal, controls::Tone::Danger, &self.notes_ui.error",

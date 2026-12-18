@@ -2656,6 +2656,13 @@ pub(super) fn toast_overlay_allows_standard_toast(app_locked: bool) -> bool {
 }
 
 
+/// Action behind a toast's "Hoàn tác" button.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum UndoAction {
+    /// Remove a task that a quick add just created.
+    DeleteTask { account: String, id: i64, revision: i64 },
+}
+
 /// Action an error toast can retry (PR-8).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RetryAction {
@@ -2664,6 +2671,8 @@ pub(crate) enum RetryAction {
     SaveSettings,
     /// Ask the worker to save a photo/video/file again.
     SaveMedia { url: String, file_name: String },
+    /// Store the open note draft again after an autosave failed.
+    NoteDraft,
 }
 
 /// Return true only when an active call overlay represents a live call (not a closed error dialog).
@@ -2891,6 +2900,7 @@ pub struct ZaloGuiApp {
     toast_kind: ToastKind,
     /// Action behind the error toast's "Thử lại" button.
     toast_retry: Option<RetryAction>,
+    toast_undo: Option<UndoAction>,
     /// Saved file shown by the current toast's "Mở thư mục" button, if any.
     toast_reveal_path: Option<String>,
     /// Rich corner notification popup for incoming messages
@@ -3441,6 +3451,7 @@ impl ZaloGuiApp {
             toast_notice: None,
             toast_kind: ToastKind::Info,
             toast_retry: None,
+            toast_undo: None,
             toast_reveal_path: None,
             incoming_popup: None,
             phone_modal_open: false,
@@ -11383,6 +11394,26 @@ impl ZaloGuiApp {
         self.toast_reveal_path = None;
         self.toast_kind = ToastKind::Info;
         self.toast_retry = None;
+        self.toast_undo = None;
+    }
+
+    /// Info toast with a "Hoàn tác" button that runs `undo`.
+    fn show_toast_with_undo(&mut self, msg: impl Into<String>, undo: UndoAction) {
+        let (_, undo) = prepare_toast_payload(
+            self.app_locked,
+            self.app_lock_config.hide_notifications_when_locked,
+            String::new(),
+            Some(undo),
+        );
+        self.show_toast(msg);
+        self.toast_undo = undo;
+    }
+
+    /// Run the action behind a toast's "Hoàn tác" button.
+    fn run_undo_action(&mut self, action: UndoAction) {
+        match action {
+            UndoAction::DeleteTask { account, id, revision } => self.undo_task_create(&account, id, revision),
+        }
     }
 
     /// Expose the newest incoming message to screen readers as a polite live region for a few
@@ -11415,6 +11446,7 @@ impl ZaloGuiApp {
         self.toast_reveal_path = None;
         self.toast_kind = ToastKind::Info;
         self.toast_retry = None;
+        self.toast_undo = None;
     }
 
     /// Error toast: stays until dismissed, painted in `danger`, with a "Thử lại" button when
@@ -11437,6 +11469,11 @@ impl ZaloGuiApp {
             #[cfg(windows)]
             RetryAction::SaveSettings => self.settings.save(),
             RetryAction::SaveMedia { url, file_name } => self.save_media(url, file_name),
+            RetryAction::NoteDraft => {
+                if self.flush_personal_note() {
+                    self.show_toast("Đã lưu ghi chú.");
+                }
+            }
         }
     }
 

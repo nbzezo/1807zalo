@@ -4,7 +4,7 @@ use crate::personal_tasks::{RelatedKind, RelatedParty};
 use crate::task_editor::TaskEditor;
 
 impl ZaloGuiApp {
-    pub(super) fn install_task_editor(&mut self, editor: TaskEditor) {
+    pub(in crate::gui) fn install_task_editor(&mut self, editor: TaskEditor) {
         self.suspend_note_editor_for_task();
         self.clear_task_images();
         self.tasks_ui.files.error.clear();
@@ -13,6 +13,9 @@ impl ZaloGuiApp {
         self.tasks_ui.confirm_discard = false;
         self.tasks_ui.focus_editor = true;
         self.tasks_ui.related_query.clear();
+        self.tasks_ui.label_query.clear();
+        self.tasks_ui.focus_check = None;
+        self.tasks_ui.pending_dismissed = false;
         self.tasks_ui.pending_source = None;
         self.tasks_ui.open = true;
         self.notes_ui.open = false;
@@ -110,6 +113,7 @@ impl ZaloGuiApp {
         }
     }
 
+
     pub(super) fn render_task_editor(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         if self.app_locked || !self.is_logged_in || self.account_switch_in_flight {
             return;
@@ -137,44 +141,85 @@ impl ZaloGuiApp {
         let mut discard = false;
         let mut save = false;
         let mut source_jump = None;
-        let mut history_opener = None;
+        let mut requests = PaneRequests::default();
         let nonce = self.tasks_ui.editor_nonce;
         let title_id = Id::new(("task_title", &self.user_uin, nonce));
-        let heading = match (editor.task.id.is_some(), editor.task.content.kind) {
-            (true, TaskKind::Appointment) => "Chi tiết lịch hẹn",
-            (true, TaskKind::Work) => "Chi tiết công việc",
-            (false, TaskKind::Appointment) => "Lịch hẹn mới",
-            (false, TaskKind::Work) => "Công việc mới",
+        let appointment = editor.task.content.kind == TaskKind::Appointment;
+        let kind_name = if appointment { "Lịch hẹn" } else { "Công việc" };
+        let context_line = if editor.task.id.is_none() {
+            format!("{kind_name} mới · chưa lưu")
+        } else {
+            let bucket = crate::task_calendar::bucket(&editor.task, chrono::Utc::now().timestamp_millis(), &chrono::Local).ok();
+            let mut line = format!("trong nhóm {}", bucket_name(bucket));
+            if editor.task.content.source.is_some() {
+                if let Some(created) = chrono::DateTime::from_timestamp_millis(editor.task.created_at_ms) {
+                    line.push_str(&format!(" · tạo từ tin nhắn {}", created.with_timezone(&chrono::Local).format("%d/%m")));
+                }
+            }
+            line
         };
         let pane_id = Id::new(("task_editor", &self.user_uin, nonce));
         let pane = controls::detail_pane(ctx, pal, pane_id, None, |ui| {
             let editable = editor.operation.is_none() && !self.tasks_ui.loading;
             let files_enabled = editable && !self.task_files_busy();
+            let source = editor.task.content.source.clone();
             ui.horizontal(|ui| {
-                ui.label(RichText::new(heading).font(role_font_weighted(TextRole::Title, Weight::SemiBold)).color(pal.text_primary));
+                ui.add_enabled_ui(editable, |ui| {
+                    controls::segmented(ui, pal, &mut editor.task.content.kind, &[(TaskKind::Work, "Công việc"), (TaskKind::Appointment, "Lịch hẹn")]);
+                });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    if controls::icon_button(ui, pal, lucide::X, "Đóng (Esc)", true).clicked() { close = true; }
-                    let history = controls::icon_button(ui, pal, lucide::FOLDER_OPEN, "Tệp trong hội thoại", files_enabled);
-                    if history.clicked() { history_opener = Some(history.id); }
-                    for (icon, label, mode) in [(lucide::PAPERCLIP, "Đính kèm tệp", attachments::PickMode::Files), (lucide::IMAGE, "Thêm ảnh", attachments::PickMode::Images)] {
-                        if controls::icon_button(ui, pal, icon, label, files_enabled).clicked() { self.pick_task_files(mode, None, false); }
+                    if controls::icon_button(ui, pal, lucide::X, "Đóng ngăn chi tiết (Esc)", true).clicked() { close = true; }
+                    let once = editor.task.content.repeat == crate::personal_tasks::TaskRepeat::Once;
+                    let state = &mut editor.task.content.state;
+                    let more = controls::icon_popover(ui, pal, lucide::ELLIPSIS, "Thêm thao tác", false, true, |ui| {
+                        if let Some(source) = &source {
+                            if controls::menu_item(ui, pal, Some(lucide::EXTERNAL_LINK), "Mở tin gốc", None, true, false).clicked() {
+                                source_jump = Some(source.clone());
+                                ui.memory_mut(|memory| memory.close_popup());
+                            }
+                            if controls::menu_item(ui, pal, Some(lucide::UNLINK), "Gỡ liên kết tin gốc", None, editable, false).clicked() {
+                                requests.unlink_source = true;
+                                ui.memory_mut(|memory| memory.close_popup());
+                            }
+                        }
+                        let history = controls::menu_item(ui, pal, Some(lucide::FOLDER_OPEN), "Tệp trong hội thoại…", None, files_enabled, false);
+                        if history.clicked() {
+                            requests.history = Some(history.id);
+                            ui.memory_mut(|memory| memory.close_popup());
+                        }
+                        if *state == TaskState::Cancelled {
+                            if controls::menu_item(ui, pal, Some(lucide::CIRCLE_DOT), "Bỏ đánh dấu đã hủy", None, editable, false).clicked() {
+                                *state = TaskState::Todo;
+                                ui.memory_mut(|memory| memory.close_popup());
+                            }
+                        } else if controls::menu_item(ui, pal, Some(lucide::BAN), "Đánh dấu đã hủy", None, editable && once, true)
+                            .on_disabled_hover_text("Mục lặp: hủy từng kỳ trong danh sách hoặc lịch.")
+                            .clicked()
+                        {
+                            *state = TaskState::Cancelled;
+                            ui.memory_mut(|memory| memory.close_popup());
+                        }
+                    });
+                    menu_open |= more.open;
+                    if let Some(source) = &source {
+                        if controls::icon_button(ui, pal, lucide::EXTERNAL_LINK, "Mở tin gốc", true).clicked() {
+                            source_jump = Some(source.clone());
+                        }
                     }
                 });
             });
-            ui.add_enabled_ui(editable, |ui| {
-                controls::segmented(ui, pal, &mut editor.task.content.kind, &[(TaskKind::Work, "Công việc"), (TaskKind::Appointment, "Lịch hẹn")]);
-            });
+            ui.label(RichText::new(&context_line).role(TextRole::Caption).color(pal.text_muted));
             if self.task_files_busy() { ui.horizontal(|ui| { ui.spinner(); ui.label(RichText::new("Đang chọn hoặc sao chép tệp…").role(TextRole::Label).color(pal.text_secondary)); }); }
             if self.tasks_ui.files.previews_loading { ui.horizontal(|ui| { ui.spinner(); ui.label(RichText::new("Đang tải ảnh xem trước…").role(TextRole::Label).color(pal.text_secondary)); }); }
             if self.tasks_ui.files.file_loading.is_some() { ui.horizontal(|ui| { ui.spinner(); ui.label(RichText::new("Đang mở tệp…").role(TextRole::Label).color(pal.text_secondary)); }); }
             if self.tasks_ui.files.image_loading.is_some() { ui.horizontal(|ui| { ui.spinner(); ui.label(RichText::new("Đang mở ảnh…").role(TextRole::Label).color(pal.text_secondary)); }); }
-            if !self.tasks_ui.files.preview_error.is_empty() { controls::notice(ui, pal, controls::Tone::Danger, &self.tasks_ui.files.preview_error, None); }
+            if !self.tasks_ui.files.preview_error.is_empty()
+                && controls::notice(ui, pal, controls::Tone::Danger, &self.tasks_ui.files.preview_error, Some("Tải lại ảnh xem trước")) {
+                self.tasks_ui.files.previews_requested = false;
+            }
             if !self.tasks_ui.files.error.is_empty() { controls::notice(ui, pal, controls::Tone::Danger, &self.tasks_ui.files.error, None); }
             if !editor.error.is_empty() { controls::notice(ui, pal, controls::Tone::Danger, &editor.error, None); }
-            if editor.operation.is_some() {
-                controls::notice(ui, pal, controls::Tone::Warning, "Đã gửi thao tác lưu. Bấm Thử lưu lại để kiểm tra kết quả trước khi sửa tiếp.", None);
-            }
             let footer = 48.0;
             let body_height = (ui.available_height() - footer).max(48.0);
             egui::ScrollArea::vertical()
@@ -186,7 +231,8 @@ impl ZaloGuiApp {
                         ui.horizontal(|ui| {
                             let once = editor.task.content.repeat == crate::personal_tasks::TaskRepeat::Once;
                             let mut done = editor.task.content.state == TaskState::Completed;
-                            let check = controls::round_check(ui, pal, &mut done, once, "Đánh dấu hoàn thành");
+                            let label = format!("Hoàn thành {}", kind_name.to_lowercase());
+                            let check = controls::round_check(ui, pal, &mut done, once, &label);
                             let check = if once { check } else { check.on_hover_text("Mục lặp: hoàn thành từng kỳ trong danh sách hoặc lịch.") };
                             if check.changed() {
                                 editor.task.content.state = if done { TaskState::Completed } else { TaskState::Todo };
@@ -195,128 +241,33 @@ impl ZaloGuiApp {
                                 .frame(false)
                                 .font(role_font_weighted(TextRole::Title, Weight::SemiBold))
                                 .hint_text("Tiêu đề (bắt buộc)")
-                                .desired_width(ui.available_width())).named("Tiêu đề công việc");
+                                .desired_width(ui.available_width())).named(&format!("Tiêu đề {}", kind_name.to_lowercase()));
                             if self.tasks_ui.focus_editor { title.request_focus(); self.tasks_ui.focus_editor = false; }
                         });
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                            menu_open |= self.task_badges(ui, pal, &mut editor);
-                        });
-                        let related_count = editor.task.related.len();
-                        if related_count > 0 {
-                            let mut remove_party = None;
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                                for (index, party) in editor.task.related.iter().enumerate() {
-                                    ui.push_id(("related", index), |ui| {
-                                        if controls::removable_chip(ui, pal, &party.display_name, None)
-                                            .on_hover_text_named(format!("Gỡ {}", party.display_name)).clicked() {
-                                            remove_party = Some(index);
-                                        }
-                                    });
-                                }
-                            });
-                            if let Some(index) = remove_party { editor.task.related.remove(index); }
-                        }
+                        menu_open |= self.task_properties(ui, pal, &mut editor, files_enabled, &mut requests);
                         let missing: Vec<_> = editor.task.label_ids.iter().copied().filter(|id| !self.shared_labels.catalog.iter().any(|label| label.id == *id)).collect();
                         if !missing.is_empty() && controls::notice(ui, pal, controls::Tone::Warning, "Một số nhãn không còn trong danh sách.", Some("Gỡ nhãn không còn tồn tại")) {
                             editor.task.label_ids.retain(|id| !missing.contains(id));
                         }
                         ui.add_space(4.0);
-                        let appointment = editor.task.content.kind == TaskKind::Appointment;
-                        let start_label = if appointment { "Bắt đầu" } else { "Bắt đầu (tùy chọn)" };
-                        let start = controls::property_row(ui, pal, start_label, |ui| controls::date_time_field(ui, pal, &mut editor.start, "Ngày giờ bắt đầu"));
-                        let due_label = if appointment { "Kết thúc (bắt buộc)" } else { "Hạn (tùy chọn)" };
-                        let due = controls::property_row(ui, pal, due_label, |ui| controls::date_time_field(ui, pal, &mut editor.due, "Ngày giờ kết thúc hoặc hạn hoàn thành"));
-                        menu_open |= start.popup_open || due.popup_open;
-                        if appointment {
-                            controls::property_row(ui, pal, "Địa điểm", |ui| {
-                                ui.add(egui::TextEdit::singleline(&mut editor.task.content.location).hint_text("Thêm địa điểm").desired_width(ui.available_width())).named("Địa điểm lịch hẹn");
-                            });
-                        }
                         controls::section_header(ui, pal, "Mô tả", None, None);
-                        ui.add(egui::TextEdit::multiline(&mut editor.task.content.description).hint_text("Thêm ghi chú cho công việc").desired_rows(4).desired_width(ui.available_width())).named("Mô tả công việc");
-                        let progress = editor.task.progress();
-                        ui.horizontal(|ui| {
-                            controls::section_header(ui, pal, "Checklist", None, None);
-                            if let Some((done, total)) = progress {
-                                ui.label(RichText::new(format!("{done}/{total}")).role(TextRole::Caption).color(pal.text_muted));
-                            }
-                        });
-                        if let Some((done, total)) = progress { controls::progress_bar(ui, pal, done, total); }
-                        let mut remove = None;
-                        for (index, item) in editor.task.content.checklist.iter_mut().enumerate() {
-                            ui.push_id(index, |ui| { ui.horizontal(|ui| {
-                                controls::round_check(ui, pal, &mut item.checked, true, "Xong mục checklist");
-                                let text = ui.add(egui::TextEdit::singleline(&mut item.text).frame(false).hint_text("Việc cần làm").desired_width((ui.available_width() - 40.0).max(48.0))).named("Nội dung checklist");
-                                if item.checked && !text.has_focus() {
-                                    ui.painter().hline(text.rect.x_range(), text.rect.center().y, Stroke::new(1.0_f32, pal.text_muted));
-                                }
-                                if controls::icon_button(ui, pal, lucide::X, "Gỡ mục checklist", true).clicked() { remove = Some(index); }
-                            }); });
-                        }
-                        if let Some(index) = remove { editor.task.content.checklist.remove(index); }
-                        if controls::text_button(ui, pal, Some(lucide::PLUS), "Thêm mục", true).clicked() {
-                            editor.task.content.checklist.push(crate::personal_notes::ChecklistItem { text: String::new(), checked: false });
+                        let hint = if appointment { "Thêm ghi chú cho lịch hẹn" } else { "Thêm ghi chú cho công việc" };
+                        ui.add(egui::TextEdit::multiline(&mut editor.task.content.description).frame(false).hint_text(hint).desired_rows(3).desired_width(ui.available_width()))
+                            .named(&format!("Mô tả {}", kind_name.to_lowercase()));
+                        if !editor.task.content.checklist.is_empty() {
+                            self.task_checklist(ui, pal, &mut editor, nonce);
                         }
                         if !editor.task.attachments.is_empty() {
-                            controls::section_header(ui, pal, "Tệp", Some(editor.task.attachments.len()), None);
-                            let has_images = editor.task.attachments.iter().any(|file| matches!(file, crate::personal_notes::NoteAttachment::LocalCopy { is_image: true, .. }));
-                            if has_images && controls::text_button(ui, pal, Some(lucide::REFRESH), "Tải lại ảnh xem trước", !self.tasks_ui.files.previews_loading).clicked() { self.tasks_ui.files.previews_requested = false; }
-                        }
-                        let mut remove_file = None;
-                        for (index, file) in editor.task.attachments.iter().enumerate() {
-                            ui.push_id(("task_attachment", index), |ui| {
-                                if let crate::personal_notes::NoteAttachment::Conversation { source } = file {
-                                    if super::super::personal_notes::render_note_source(ui, &self.threads, source) { source_jump = Some(source.clone()); }
-                                    if controls::text_button(ui, pal, None, "Gỡ tệp", true).clicked() { remove_file = Some(index); }
-                                    return;
-                                }
-                                ui.horizontal_wrapped(|ui| {
-                                    if let crate::personal_notes::NoteAttachment::LocalCopy { relative_path, display_name, is_image } = file {
-                                        if let Some(texture) = self.tasks_ui.files.previews.get(relative_path) {
-                                            ui.add(egui::Image::new(texture).max_size(Vec2::splat(96.0)).rounding(Rounding::same(8.0))).on_hover_text(display_name);
-                                        } else {
-                                            ui.label(RichText::new(lucide::PAPERCLIP).font(icon_font(14.0)).color(pal.text_secondary));
-                                        }
-                                        ui.label(RichText::new(display_name).role(TextRole::Label).color(pal.text_primary));
-                                        if controls::text_button(ui, pal, None, "Mở tệp", self.tasks_ui.files.file_loading.is_none()).clicked() {
-                                            if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::ResolveNoteFile { task: true, permit: self.notes_ui.image_work.permit(), account: self.user_uin.clone(), nonce, relative: relative_path.clone() }).is_ok()) {
-                                                self.tasks_ui.files.file_loading = Some(relative_path.clone());
-                                            } else { self.tasks_ui.files.error = "Chưa gửi được yêu cầu mở tệp. Hãy thử lại.".into(); }
-                                        }
-                                        if *is_image {
-                                            let response = controls::text_button(ui, pal, None, "Xem ảnh lớn", self.tasks_ui.files.image_loading.is_none());
-                                            if response.clicked() {
-                                                if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::LoadNoteImage { task: true, permit: self.notes_ui.image_work.permit(), account: self.user_uin.clone(), nonce, relative: relative_path.clone() }).is_ok()) {
-                                                    self.tasks_ui.files.image_loading = Some(relative_path.clone());
-                                                    self.tasks_ui.files.image_opener = Some(response.id);
-                                                } else { self.tasks_ui.files.error = "Chưa gửi được yêu cầu mở ảnh. Hãy thử lại.".into(); }
-                                            }
-                                        }
-                                    }
-                                    if controls::text_button(ui, pal, None, "Gỡ tệp", true).clicked() { remove_file = Some(index); }
-                                });
-                            });
-                        }
-                        if let Some(index) = remove_file {
-                            if let crate::personal_notes::NoteAttachment::LocalCopy { relative_path, .. } = &editor.task.attachments[index] {
-                                self.tasks_ui.files.previews.remove(relative_path);
+                            if let Some(jump) = self.task_file_grid(ui, pal, &mut editor, nonce, files_enabled, &mut requests) {
+                                source_jump = Some(jump);
                             }
-                            editor.task.attachments.remove(index);
                         }
                         if let Some(source) = editor.task.content.source.clone() {
                             controls::section_header(ui, pal, "Tin gốc", None, None);
-                            if let Some(quote) = &editor.task.content.source_quote {
-                                egui::Frame::none().fill(pal.bg_input_track).rounding(Rounding::same(8.0)).inner_margin(Margin::symmetric(10.0, 8.0)).show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.label(RichText::new(quote).role(TextRole::Body).color(pal.text_secondary));
-                                });
+                            if super::super::personal_notes::source_card(ui, pal, &self.threads, &source, editor.task.content.source_quote.as_deref()) {
+                                source_jump = Some(source);
                             }
-                            if super::super::personal_notes::render_note_source(ui, &self.threads, &source) { source_jump = Some(source); }
-                            if controls::text_button(ui, pal, None, "Gỡ nguồn tin nhắn", true).clicked() { editor.task.content.source = None; editor.task.content.source_quote = None; }
                         }
-                        ui.label(RichText::new("Có thể kéo tệp vào đây hoặc dán ảnh/tệp bằng Ctrl+V. Xem trước tối đa 24 ảnh; các ảnh khác vẫn mở lớn từng ảnh.").role(TextRole::Caption).color(pal.text_muted));
                     });
                 });
             ui.separator();
@@ -329,32 +280,86 @@ impl ZaloGuiApp {
                 } else if editor.dirty() {
                     "Có thay đổi chưa lưu"
                 } else {
-                    ""
+                    "Ctrl+S để lưu · Esc để đóng"
                 };
                 ui.label(RichText::new(status).role(TextRole::Caption).color(pal.text_muted));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let label = if editor.operation.is_some() { "Thử lưu lại" } else { "Lưu" };
-                    if controls::primary_button(ui, pal, label, !self.tasks_ui.loading && !self.task_files_busy()).on_hover_text("Ctrl+S").clicked() { save = true; }
+                    let label = match (editor.operation.is_some(), editor.task.id.is_none(), appointment) {
+                        (true, _, _) => "Thử lưu lại",
+                        (false, true, true) => "Tạo lịch hẹn",
+                        (false, true, false) => "Tạo công việc",
+                        (false, false, _) => "Lưu",
+                    };
+                    if controls::primary_button_hint(ui, pal, label, "Ctrl+S", !self.tasks_ui.loading && !self.task_files_busy()).clicked() { save = true; }
                     if controls::secondary_button(ui, pal, "Hủy", true).clicked() { close = true; }
                 });
             });
         });
         close |= pane.scrim_clicked;
+        if requests.unlink_source {
+            editor.task.content.source = None;
+            editor.task.content.source_quote = None;
+        }
+        if let Some(name) = requests.create_label.take() {
+            let color = crate::labels::DEFAULT_LABELS[self.shared_labels.catalog.len() % crate::labels::DEFAULT_LABELS.len()].1;
+            let mut created = None;
+            if self.change_labels(|labels| {
+                created = Some(labels.create(&name, color)?);
+                Ok(())
+            }) {
+                if let Some(id) = created { editor.task.label_ids.push(id); }
+                self.tasks_ui.label_query.clear();
+            }
+        }
+        if requests.manage_labels {
+            self.open_label_manager(false);
+        }
+        if let Some(mode) = requests.pick {
+            self.pick_task_files(mode, None, false);
+        }
+        let blocking = !self.tasks_ui.loading && !self.task_files_busy();
         if self.tasks_ui.confirm_discard {
+            let title = editor.task.content.title.trim();
+            let body = if title.is_empty() {
+                format!("{kind_name} này có thay đổi chưa lưu. Lần lưu đã gửi vẫn có thể hoàn tất.")
+            } else {
+                format!("“{}” có thay đổi chưa lưu. Lần lưu đã gửi vẫn có thể hoàn tất.", note_board::preview(title, 60))
+            };
             let spec = controls::Confirm {
                 title: "Bỏ thay đổi chưa lưu?",
-                body: "Các thay đổi chưa lưu sẽ mất. Lần lưu đã gửi có thể vẫn hoàn tất; đóng công việc không hoàn tác dữ liệu đã lưu.",
+                body: &body,
                 confirm: "Bỏ thay đổi",
-                cancel: "Tiếp tục chỉnh sửa",
+                cancel: "Tiếp tục sửa",
                 danger: true,
-                enabled: !self.tasks_ui.loading && !self.task_files_busy(),
+                enabled: blocking,
+                alternate: Some("Lưu"),
             };
-            match controls::confirm_dialog(ctx, pal, Id::new(("task_discard", nonce)), &spec) {
-                Some(true) => discard = true,
-                Some(false) => {
+            match controls::dialog(ctx, pal, Id::new(("task_discard", nonce)), &spec) {
+                Some(controls::DialogChoice::Confirm) => discard = true,
+                Some(controls::DialogChoice::Alternate) => {
+                    self.tasks_ui.confirm_discard = false;
+                    self.tasks_ui.pending_source = None;
+                    save = true;
+                }
+                Some(controls::DialogChoice::Cancel) => {
                     self.tasks_ui.confirm_discard = false;
                     self.tasks_ui.pending_source = None;
                 }
+                None => {}
+            }
+        } else if editor.operation.is_some() && !self.tasks_ui.loading && !self.tasks_ui.pending_dismissed {
+            let spec = controls::Confirm {
+                title: "Lần lưu trước chưa có kết quả",
+                body: "Chưa rõ lần lưu vừa rồi đã hoàn tất hay chưa. Bấm Thử lưu lại để kiểm tra; ứng dụng không tạo bản trùng.",
+                confirm: "Thử lưu lại",
+                cancel: "Đóng",
+                danger: false,
+                enabled: blocking,
+                alternate: None,
+            };
+            match controls::dialog(ctx, pal, Id::new(("task_pending_save", nonce)), &spec) {
+                Some(controls::DialogChoice::Confirm) => save = true,
+                Some(_) => self.tasks_ui.pending_dismissed = true,
                 None => {}
             }
         }
@@ -371,6 +376,7 @@ impl ZaloGuiApp {
             match editor.prepare_save() {
                 Ok((token, task)) => {
                     editor.error.clear();
+                    self.tasks_ui.pending_dismissed = false;
                     Some(TaskJob::Save { task: Box::new(task), token })
                 }
                 Err(error) => {
@@ -425,132 +431,578 @@ impl ZaloGuiApp {
         }
         if let Some(job) = job {
             self.send_task_job(job);
-        } else if let Some(opener) = history_opener {
+        } else if let Some(opener) = requests.history {
             if self.tasks_ui.editor.is_some() { self.open_task_history(self.tasks_ui.editor_nonce, opener); }
         }
     }
 
-    /// Property badges under the title: state, priority, labels, reminder and repeat, related
-    /// people. Each opens its editor in a popover. Returns true while one is open.
-    fn task_badges(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, editor: &mut TaskEditor) -> bool {
+    /// Property tiles under the title ("Nhãn", "Hạn", "Trạng thái"…), then the dashed "Thêm"
+    /// row for what is not set yet. Returns true while one of their popovers is open.
+    fn task_properties(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, editor: &mut TaskEditor, files_enabled: bool, requests: &mut PaneRequests) -> bool {
         use crate::personal_tasks::TaskRepeat;
+        let appointment = editor.task.content.kind == TaskKind::Appointment;
+        let shown = |prop: Prop, editor: &TaskEditor| -> bool {
+            let content = &editor.task.content;
+            match prop {
+                Prop::Labels => !editor.task.label_ids.is_empty(),
+                Prop::Due => !editor.due.trim().is_empty(),
+                Prop::Start => !editor.start.trim().is_empty(),
+                Prop::Time | Prop::State => true,
+                Prop::Priority => !appointment || content.priority != TaskPriority::Medium,
+                Prop::Remind => content.remind_before_ms.is_some(),
+                Prop::Repeat => content.repeat != TaskRepeat::Once,
+                Prop::Location => !content.location.trim().is_empty(),
+                Prop::Related => !editor.task.related.is_empty(),
+                Prop::Checklist => !content.checklist.is_empty(),
+                Prop::Files => false,
+            }
+        };
+        let tiles: &[Prop] = if appointment {
+            &[Prop::Time, Prop::State, Prop::Location, Prop::Remind, Prop::Related, Prop::Labels, Prop::Priority, Prop::Repeat]
+        } else {
+            &[Prop::Labels, Prop::Due, Prop::Start, Prop::State, Prop::Priority, Prop::Remind, Prop::Repeat, Prop::Location, Prop::Related]
+        };
+        let adds: &[Prop] = if appointment {
+            &[Prop::Labels, Prop::Priority, Prop::Repeat, Prop::Location, Prop::Remind, Prop::Related, Prop::Checklist, Prop::Files]
+        } else {
+            &[Prop::Labels, Prop::Due, Prop::Start, Prop::Remind, Prop::Repeat, Prop::Location, Prop::Related, Prop::Checklist, Prop::Files]
+        };
+        let today = chrono::Local::now().date_naive();
+        let now = chrono::Local::now().naive_local();
         let mut open = false;
-        let content = &mut editor.task.content;
-        let once = content.repeat == TaskRepeat::Once;
-        let state = controls::badge_popover(ui, pal, lucide::CIRCLE_DOT, state_name(content.state), true, |ui| {
+        let mut env = PropEnv {
+            catalog: &self.shared_labels.catalog,
+            threads: &self.threads,
+            send2me: &self.send2me_id,
+            label_query: &mut self.tasks_ui.label_query,
+            related_query: &mut self.tasks_ui.related_query,
+            requests,
+            files_enabled,
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+            let visible: Vec<Prop> = tiles.iter().copied().filter(|prop| shown(*prop, editor)).collect();
+            for prop in visible {
+                let parts = tile_parts(prop, editor, env.catalog, pal, today, now);
+                let popover = controls::tile_popover(ui, pal, prop.key(), prop.caption(appointment), &parts, |ui| prop_body(ui, pal, prop, editor, &mut env));
+                open |= popover.open;
+            }
+        });
+        let missing: Vec<Prop> = adds.iter().copied().filter(|prop| !shown(*prop, editor)).collect();
+        if !missing.is_empty() {
+            ui.label(RichText::new("Thêm").font(role_font_weighted(TextRole::Caption, Weight::SemiBold)).color(pal.text_muted));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                for prop in missing {
+                    if prop == Prop::Checklist {
+                        if controls::add_chip(ui, pal, prop.add_name()).clicked() {
+                            editor.task.content.checklist.push(crate::personal_notes::ChecklistItem { text: String::new(), checked: false });
+                            self.tasks_ui.focus_check = Some(editor.task.content.checklist.len() - 1);
+                        }
+                        continue;
+                    }
+                    let popover = controls::add_popover(ui, pal, prop.key(), prop.add_name(), |ui| prop_body(ui, pal, prop, editor, &mut env));
+                    open |= popover.open;
+                }
+            });
+        }
+        open
+    }
+
+    /// Checklist section: progress, "Ẩn mục đã xong", items that add a line on Enter.
+    fn task_checklist(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, editor: &mut TaskEditor, nonce: u64) {
+        let progress = editor.task.progress();
+        ui.horizontal(|ui| {
+            controls::section_header(ui, pal, "Checklist", None, None);
+            if let Some((done, total)) = progress {
+                ui.label(RichText::new(format!("{done}/{total}")).role(TextRole::Caption).color(pal.text_muted));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let hide = self.tasks_ui.hide_done;
+                let any_done = progress.is_some_and(|(done, _)| done > 0);
+                let text = if hide { "Hiện mục đã xong" } else { "Ẩn mục đã xong" };
+                if controls::text_button(ui, pal, None, text, hide || any_done).clicked() {
+                    self.tasks_ui.hide_done = !hide;
+                }
+            });
+        });
+        if let Some((done, total)) = progress { controls::progress_bar(ui, pal, done, total); }
+        let focus = self.tasks_ui.focus_check.take();
+        let hide = self.tasks_ui.hide_done;
+        let mut remove = None;
+        let mut insert_after = None;
+        for (index, item) in editor.task.content.checklist.iter_mut().enumerate() {
+            if hide && item.checked && focus != Some(index) {
+                continue;
+            }
+            ui.push_id(index, |ui| { ui.horizontal(|ui| {
+                controls::round_check(ui, pal, &mut item.checked, true, "Xong mục checklist");
+                let id = Id::new(("task_check_item", nonce, index));
+                let text = ui.add(egui::TextEdit::singleline(&mut item.text).id(id).frame(false).hint_text("Việc cần làm").desired_width((ui.available_width() - 40.0).max(48.0))).named("Nội dung checklist");
+                if focus == Some(index) { text.request_focus(); }
+                if text.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) { insert_after = Some(index); }
+                if item.checked && !text.has_focus() {
+                    ui.painter().hline(text.rect.x_range(), text.rect.center().y, Stroke::new(1.0_f32, pal.text_muted));
+                }
+                if controls::icon_button(ui, pal, lucide::X, "Gỡ mục checklist", true).clicked() { remove = Some(index); }
+            }); });
+        }
+        if let Some(index) = remove {
+            editor.task.content.checklist.remove(index);
+        } else if let Some(index) = insert_after {
+            editor.task.content.checklist.insert(index + 1, crate::personal_notes::ChecklistItem { text: String::new(), checked: false });
+            self.tasks_ui.focus_check = Some(index + 1);
+        }
+        if controls::text_button(ui, pal, Some(lucide::PLUS), "Thêm mục · Enter thêm dòng tiếp", true).clicked() {
+            editor.task.content.checklist.push(crate::personal_notes::ChecklistItem { text: String::new(), checked: false });
+            self.tasks_ui.focus_check = Some(editor.task.content.checklist.len() - 1);
+        }
+    }
+
+    /// "Tệp đính kèm · N" as a two-column grid ending in the dashed "Thêm hoặc kéo thả tệp"
+    /// tile. Returns a conversation file the user asked to open in its chat.
+    fn task_file_grid(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, editor: &mut TaskEditor, nonce: u64, files_enabled: bool, requests: &mut PaneRequests) -> Option<crate::personal_notes::MessageSource> {
+        use crate::personal_notes::NoteAttachment;
+        let count = editor.task.attachments.len();
+        controls::section_header(ui, pal, "Tệp đính kèm", Some(count), None);
+        let mut remove = None;
+        let mut open_file = None;
+        let mut view_image = None;
+        let mut jump = None;
+        let previews = &self.tasks_ui.files.previews;
+        let files = &editor.task.attachments;
+        controls::tile_grid(ui, count + 1, |ui, index, width| {
+            let Some(file) = files.get(index) else {
+                let add = controls::add_file_tile(ui, pal, width, "Thêm hoặc kéo thả tệp", files_enabled)
+                    .on_hover_text("Chọn tệp, kéo tệp vào ngăn này hoặc dán ảnh bằng Ctrl+V.");
+                if add.clicked() { requests.pick = Some(attachments::PickMode::Files); }
+                return;
+            };
+            ui.push_id(("task_attachment", index), |ui| {
+                let response = match file {
+                    NoteAttachment::Conversation { source } => {
+                        let kind = controls::file_kind(&source.display_name, false);
+                        let tile = controls::FileTile { kind: &kind, name: &source.display_name, detail: "Tệp trong hội thoại", texture: None };
+                        let response = controls::file_tile(ui, pal, width, &tile, true);
+                        if response.open { jump = Some(source.clone()); }
+                        response
+                    }
+                    NoteAttachment::LocalCopy { relative_path, display_name, is_image } => {
+                        let kind = controls::file_kind(display_name, *is_image);
+                        let detail = if *is_image { "Ảnh · Xem lớn" } else { "Mở tệp" };
+                        let tile = controls::FileTile { kind: &kind, name: display_name, detail, texture: previews.get(relative_path) };
+                        let response = controls::file_tile(ui, pal, width, &tile, true);
+                        if response.open {
+                            if *is_image { view_image = Some((relative_path.clone(), response.id)); } else { open_file = Some(relative_path.clone()); }
+                        }
+                        response
+                    }
+                };
+                if response.remove { remove = Some(index); }
+            });
+        });
+        if let Some(relative) = open_file.filter(|_| self.tasks_ui.files.file_loading.is_none()) {
+            if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::ResolveNoteFile { task: true, permit: self.notes_ui.image_work.permit(), account: self.user_uin.clone(), nonce, relative: relative.clone() }).is_ok()) {
+                self.tasks_ui.files.file_loading = Some(relative);
+            } else { self.tasks_ui.files.error = "Chưa gửi được yêu cầu mở tệp. Hãy thử lại.".into(); }
+        }
+        if let Some((relative, opener)) = view_image.filter(|_| self.tasks_ui.files.image_loading.is_none()) {
+            if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::LoadNoteImage { task: true, permit: self.notes_ui.image_work.permit(), account: self.user_uin.clone(), nonce, relative: relative.clone() }).is_ok()) {
+                self.tasks_ui.files.image_loading = Some(relative);
+                self.tasks_ui.files.image_opener = Some(opener);
+            } else { self.tasks_ui.files.error = "Chưa gửi được yêu cầu mở ảnh. Hãy thử lại.".into(); }
+        }
+        if let Some(index) = remove {
+            if let NoteAttachment::LocalCopy { relative_path, .. } = &editor.task.attachments[index] {
+                self.tasks_ui.files.previews.remove(relative_path);
+            }
+            editor.task.attachments.remove(index);
+        }
+        jump
+    }
+}
+
+/// What the pane asked for this frame; applied once it is drawn.
+#[derive(Default)]
+struct PaneRequests {
+    pick: Option<attachments::PickMode>,
+    history: Option<Id>,
+    create_label: Option<String>,
+    manage_labels: bool,
+    unlink_source: bool,
+}
+
+/// One property of the detail pane, shown as a tile when set and as a "+" chip otherwise.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Prop {
+    Labels,
+    Due,
+    Start,
+    Time,
+    State,
+    Priority,
+    Remind,
+    Repeat,
+    Location,
+    Related,
+    Checklist,
+    Files,
+}
+
+impl Prop {
+    /// Popover key, shared by the tile and its "+" chip.
+    fn key(self) -> &'static str {
+        match self {
+            Prop::Labels => "task_labels",
+            Prop::Due => "task_due",
+            Prop::Start => "task_start",
+            Prop::Time => "task_time",
+            Prop::State => "task_state",
+            Prop::Priority => "task_priority",
+            Prop::Remind | Prop::Repeat => "task_schedule",
+            Prop::Location => "task_location",
+            Prop::Related => "task_related",
+            Prop::Checklist => "task_checklist",
+            Prop::Files => "task_files",
+        }
+    }
+
+    fn caption(self, appointment: bool) -> &'static str {
+        match self {
+            Prop::Labels => "Nhãn",
+            Prop::Due if appointment => "Kết thúc",
+            Prop::Due => "Hạn",
+            Prop::Start => "Bắt đầu",
+            Prop::Time => "Thời gian · bắt buộc",
+            Prop::State => "Trạng thái",
+            Prop::Priority => "Ưu tiên",
+            Prop::Remind => "Nhắc",
+            Prop::Repeat => "Lặp lại",
+            Prop::Location => "Địa điểm",
+            Prop::Related => "Liên quan",
+            Prop::Checklist => "Checklist",
+            Prop::Files => "Tệp",
+        }
+    }
+
+    fn add_name(self) -> &'static str {
+        match self {
+            Prop::Start => "Ngày bắt đầu",
+            Prop::Time => "Thời gian",
+            other => other.caption(false),
+        }
+    }
+}
+
+/// Borrowed state the property popovers edit besides the task itself.
+struct PropEnv<'a> {
+    catalog: &'a [crate::labels::Label],
+    threads: &'a [crate::chat::Thread],
+    send2me: &'a str,
+    label_query: &'a mut String,
+    related_query: &'a mut String,
+    requests: &'a mut PaneRequests,
+    files_enabled: bool,
+}
+
+fn priority_color(pal: &ThemePalette, priority: TaskPriority) -> Color32 {
+    match priority {
+        TaskPriority::Urgent => pal.danger,
+        TaskPriority::High => pal.warning,
+        TaskPriority::Medium => pal.primary,
+        TaskPriority::Low => pal.text_muted,
+    }
+}
+
+fn remind_text(offset_ms: i64) -> String {
+    match offset_ms {
+        0 => "Đúng giờ".to_owned(),
+        ms if ms % 3_600_000 == 0 => format!("{} giờ trước", ms / 3_600_000),
+        ms => format!("{} phút trước", ms / 60_000),
+    }
+}
+
+/// Value shown inside a property tile.
+fn tile_parts(prop: Prop, editor: &TaskEditor, catalog: &[crate::labels::Label], pal: &ThemePalette, today: chrono::NaiveDate, now: chrono::NaiveDateTime) -> Vec<controls::TilePart> {
+    use super::super::date_pick;
+    use controls::TilePart;
+    let content = &editor.task.content;
+    match prop {
+        Prop::Labels => {
+            let attached: Vec<_> = catalog.iter().filter(|label| editor.task.label_ids.contains(&label.id)).collect();
+            let mut parts: Vec<TilePart> = attached.iter().take(2).map(|label| TilePart::dot(rgb(label.color), note_board::preview(&label.name, 24))).collect();
+            if attached.len() > 2 {
+                parts.push(TilePart::text(format!("+{}", attached.len() - 2)));
+            }
+            if parts.is_empty() {
+                parts.push(TilePart::text("Nhãn đã xóa"));
+            }
+            parts
+        }
+        Prop::Due => vec![TilePart::text(match date_pick::parse_field(&editor.due) {
+            Some(moment) if content.kind == TaskKind::Work => date_pick::deadline_text(moment, now),
+            Some(moment) => format!("{} {}", date_pick::day_word(moment.date(), today), moment.format("%H:%M")),
+            None => editor.due.clone(),
+        })],
+        Prop::Start => vec![TilePart::text(match date_pick::parse_field(&editor.start) {
+            Some(moment) => format!("{} {}", date_pick::day_word(moment.date(), today), moment.format("%H:%M")),
+            None => editor.start.clone(),
+        })],
+        Prop::Time => vec![TilePart::text(match (date_pick::parse_field(&editor.start), date_pick::parse_field(&editor.due)) {
+            (Some(start), Some(end)) if end >= start => date_pick::span_pair(start, end, today),
+            (Some(start), _) => format!("{} {} → chọn giờ kết thúc", date_pick::day_word(start.date(), today), start.format("%H:%M")),
+            _ => "Chọn giờ bắt đầu và kết thúc".to_owned(),
+        })],
+        Prop::State => vec![TilePart::text(state_name(content.state))],
+        Prop::Priority => vec![TilePart::dot(priority_color(pal, content.priority), priority_name(content.priority))],
+        Prop::Remind => vec![TilePart::text(content.remind_before_ms.map(remind_text).unwrap_or_default())],
+        Prop::Repeat => vec![TilePart::text(repeat_name(content.repeat))],
+        Prop::Location => vec![TilePart::text(note_board::preview(&content.location, 40))],
+        Prop::Related => {
+            let mut parts: Vec<TilePart> = editor.task.related.iter().take(3).map(|party| TilePart::avatar(&party.display_name)).collect();
+            match editor.task.related.as_slice() {
+                [only] => parts.push(TilePart::text(note_board::preview(&only.display_name, 28))),
+                all if all.len() > 3 => parts.push(TilePart::text(format!("+{}", all.len() - 3))),
+                _ => {}
+            }
+            parts
+        }
+        Prop::Checklist | Prop::Files => Vec::new(),
+    }
+}
+
+/// Popover contents of one property.
+fn prop_body(ui: &mut egui::Ui, pal: &ThemePalette, prop: Prop, editor: &mut TaskEditor, env: &mut PropEnv) {
+    use crate::personal_tasks::TaskRepeat;
+    let close = |ui: &mut egui::Ui| ui.memory_mut(|memory| memory.close_popup());
+    match prop {
+        Prop::Labels => labels_body(ui, pal, env, &mut editor.task.label_ids),
+        Prop::Due => {
+            let clear = if editor.task.content.kind == TaskKind::Work { Some("Bỏ hạn") } else { None };
+            controls::date_editor(ui, pal, "task_due", &mut editor.due, clear);
+        }
+        Prop::Start => {
+            controls::date_editor(ui, pal, "task_start", &mut editor.start, Some("Bỏ ngày bắt đầu"));
+        }
+        Prop::Time => time_body(ui, pal, editor),
+        Prop::State => {
+            let once = editor.task.content.repeat == TaskRepeat::Once;
             for state in [TaskState::Todo, TaskState::Doing, TaskState::Waiting, TaskState::Completed, TaskState::Cancelled] {
                 let allowed = !state.terminal() || once;
-                let item = ui.add_enabled(allowed, egui::SelectableLabel::new(content.state == state, state_name(state)));
-                if item.clicked() {
-                    content.state = state;
-                    ui.memory_mut(|memory| memory.close_popup());
+                let icon = (editor.task.content.state == state).then_some(lucide::CHECK);
+                if controls::menu_item(ui, pal, icon.or(Some(" ")), state_name(state), None, allowed, false).clicked() {
+                    editor.task.content.state = state;
+                    close(ui);
                 }
             }
             if !once {
-                ui.label(RichText::new("Mục lặp: hoàn thành hoặc hủy từng kỳ trong danh sách hoặc lịch.").role(TextRole::Caption).color(pal.text_muted));
+                ui.label(RichText::new("Hoàn thành / Đã hủy chỉ áp dụng kỳ đang xem: đổi trong danh sách hoặc lịch.").role(TextRole::Caption).color(pal.text_muted));
             }
-        });
-        open |= state.open;
-        let priority = controls::badge_popover(ui, pal, lucide::FLAG, &format!("Ưu tiên {}", priority_name(content.priority).to_lowercase()), true, |ui| {
+        }
+        Prop::Priority => {
             for priority in [TaskPriority::Urgent, TaskPriority::High, TaskPriority::Medium, TaskPriority::Low] {
-                if ui.selectable_label(content.priority == priority, priority_name(priority)).clicked() {
-                    content.priority = priority;
-                    ui.memory_mut(|memory| memory.close_popup());
+                let icon = if editor.task.content.priority == priority { lucide::CHECK } else { " " };
+                if controls::menu_item(ui, pal, Some(icon), priority_name(priority), None, true, false).clicked() {
+                    editor.task.content.priority = priority;
+                    close(ui);
                 }
             }
-        });
-        open |= priority.open;
-        let label_names: Vec<&str> = self.shared_labels.catalog.iter().filter(|label| editor.task.label_ids.contains(&label.id)).map(|label| label.name.as_str()).collect();
-        let label_text = match label_names.len() {
-            0 => "Nhãn".to_owned(),
-            1 | 2 => label_names.join(", "),
-            count => format!("{}, +{}", label_names[..2].join(", "), count - 2),
-        };
-        let catalog = &self.shared_labels.catalog;
-        let label_ids = &mut editor.task.label_ids;
-        let labels = controls::badge_popover(ui, pal, lucide::TAG, &label_text, !label_ids.is_empty(), |ui| {
-            if catalog.is_empty() {
-                ui.label(RichText::new("Chưa có nhãn. Tạo nhãn trong Quản lý phân loại.").role(TextRole::Label).color(pal.text_secondary));
+            ui.label(RichText::new("Cờ màu cũng hiện ở dòng trong danh sách.").role(TextRole::Caption).color(pal.text_muted));
+        }
+        Prop::Remind | Prop::Repeat => schedule_body(ui, pal, &mut editor.task.content),
+        Prop::Location => {
+            ui.set_width(280.0);
+            let response = ui.add(egui::TextEdit::singleline(&mut editor.task.content.location).hint_text("Thêm địa điểm").desired_width(ui.available_width())).named("Địa điểm");
+            if !response.has_focus() && !response.lost_focus() && ui.memory(|memory| memory.focused().is_none()) {
+                response.request_focus();
             }
-            for label in catalog {
-                let mut selected = label_ids.contains(&label.id);
-                if shared_labels::label_checkbox(ui, label, &mut selected) {
-                    label_ids.retain(|id| *id != label.id);
-                    if selected { label_ids.push(label.id); }
-                }
+            if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                close(ui);
             }
-        });
-        open |= labels.open;
-        let content = &mut editor.task.content;
-        let remind = match content.remind_before_ms {
-            None => None,
-            Some(0) => Some("Nhắc đúng giờ".to_owned()),
-            Some(ms) if ms % 3_600_000 == 0 => Some(format!("Nhắc trước {} giờ", ms / 3_600_000)),
-            Some(ms) => Some(format!("Nhắc trước {} phút", ms / 60_000)),
-        };
-        let repeat_set = content.repeat != TaskRepeat::Once;
-        let schedule_text = match (&remind, repeat_set) {
-            (None, false) => "Nhắc & lặp".to_owned(),
-            (Some(remind), false) => remind.clone(),
-            (None, true) => repeat_name(content.repeat).to_owned(),
-            (Some(remind), true) => format!("{remind} · {}", repeat_name(content.repeat).to_lowercase()),
-        };
-        let schedule = controls::badge_popover(ui, pal, lucide::BELL, &schedule_text, remind.is_some() || repeat_set, |ui| {
-            ui.set_max_width(320.0);
-            ui.label(RichText::new("Lặp lại").role(TextRole::Label).color(pal.text_muted));
-            controls::segmented(ui, pal, &mut content.repeat, &[(TaskRepeat::Once, "Một lần"), (TaskRepeat::Daily, "Hằng ngày"), (TaskRepeat::Weekly, "Hằng tuần"), (TaskRepeat::Monthly, "Hằng tháng")]);
-            ui.label(RichText::new("Đổi mốc hoặc quy tắc lặp sẽ bắt đầu lịch mới và bỏ trạng thái các kỳ cũ.").role(TextRole::Caption).color(pal.text_muted));
-            ui.label(RichText::new("Nhắc trước").role(TextRole::Label).color(pal.text_muted));
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                if controls::filter_chip(ui, pal, content.remind_before_ms.is_none(), "Không nhắc", None).clicked() {
-                    content.remind_before_ms = None;
-                }
-                for (minutes, label) in [(5_i64, "5 phút"), (15, "15 phút"), (30, "30 phút"), (60, "1 giờ")] {
-                    let value = Some(minutes * 60_000);
-                    if controls::filter_chip(ui, pal, content.remind_before_ms == value, label, None).clicked() {
-                        content.remind_before_ms = value;
-                    }
-                }
-            });
-            if let Some(offset) = content.remind_before_ms {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Tùy chỉnh").role(TextRole::Label).color(pal.text_secondary));
-                    let mut minutes = offset / 60_000;
-                    if ui.add(egui::DragValue::new(&mut minutes).range(0..=i64::MAX / 60_000).suffix(" phút")).named("Số phút nhắc trước").changed() { content.remind_before_ms = minutes.checked_mul(60_000); }
-                });
+            if !editor.task.content.location.is_empty() && controls::text_button(ui, pal, None, "Xóa địa điểm", true).clicked() {
+                editor.task.content.location.clear();
+                close(ui);
             }
-            ui.label(RichText::new("Công việc tính theo hạn (hoặc bắt đầu nếu chưa có hạn); lịch hẹn tính theo giờ bắt đầu. Cần bật thông báo và để ứng dụng chạy để nhận nhắc.").role(TextRole::Caption).color(pal.text_muted));
-        });
-        open |= schedule.open;
-        let related_text = match editor.task.related.len() {
-            0 => "Liên quan".to_owned(),
-            count => format!("Liên quan · {count}"),
-        };
-        let threads = &self.threads;
-        let send2me = &self.send2me_id;
-        let query_text = &mut self.tasks_ui.related_query;
-        let related = &mut editor.task.related;
-        let people = controls::badge_popover(ui, pal, lucide::USERS, &related_text, !related.is_empty(), |ui| {
-            ui.set_max_width(320.0);
-            ui.add(egui::TextEdit::singleline(query_text).hint_text("Tìm tên trong danh bạ và nhóm").desired_width(ui.available_width())).named("Tìm cá nhân và nhóm liên quan");
-            let query = query_text.trim().to_lowercase();
-            egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                let mut seen = std::collections::HashSet::new();
-                for thread in threads.iter().filter(|t| t.id != *send2me && t.name.to_lowercase().contains(&query))
-                    .filter(|t| seen.insert((t.is_group, t.id.clone()))).take(48) {
-                    let kind = if thread.is_group { RelatedKind::Group } else { RelatedKind::Person };
-                    let mut selected = related.iter().any(|p| p.kind == kind && p.id == thread.id);
-                    let text = format!("{} · {}", if thread.is_group { "Nhóm" } else { "Cá nhân" }, thread.name);
-                    if outlined_checkbox(ui, &mut selected, text).on_hover_text(&thread.id).changed() {
-                        related.retain(|p| !(p.kind == kind && p.id == thread.id));
-                        if selected { related.push(RelatedParty { kind, id: thread.id.clone(), display_name: thread.name.clone() }); }
-                    }
-                }
-            });
-            ui.label(RichText::new("Tối đa 48 kết quả từ danh bạ và nhóm đã tải. Nhập tên để thu hẹp.").role(TextRole::Caption).color(pal.text_muted));
-        });
-        open |= people.open;
-        open
+        }
+        Prop::Related => related_body(ui, pal, env, &mut editor.task.related),
+        Prop::Files => {
+            let enabled = env.files_enabled;
+            if controls::menu_item(ui, pal, Some(lucide::PAPERCLIP), "Tệp trên máy…", None, enabled, false).clicked() {
+                env.requests.pick = Some(attachments::PickMode::Files);
+                close(ui);
+            }
+            if controls::menu_item(ui, pal, Some(lucide::IMAGE), "Ảnh…", None, enabled, false).clicked() {
+                env.requests.pick = Some(attachments::PickMode::Images);
+                close(ui);
+            }
+            let history = controls::menu_item(ui, pal, Some(lucide::FOLDER_OPEN), "Tệp trong hội thoại…", None, enabled, false);
+            if history.clicked() {
+                env.requests.history = Some(history.id);
+                close(ui);
+            }
+            ui.label(RichText::new("Có thể kéo tệp vào ngăn hoặc dán ảnh bằng Ctrl+V.").role(TextRole::Caption).color(pal.text_muted));
+        }
+        Prop::Checklist => {}
     }
+}
+
+/// Appointment time: pick the start or the end in one calendar, plus length shortcuts.
+fn time_body(ui: &mut egui::Ui, pal: &ThemePalette, editor: &mut TaskEditor) {
+    use super::super::date_pick;
+    let side_id = Id::new("task_time_side");
+    let mut end = ui.data(|data| data.get_temp::<bool>(side_id)).unwrap_or(false);
+    controls::segmented(ui, pal, &mut end, &[(false, "Bắt đầu"), (true, "Kết thúc")]);
+    ui.data_mut(|data| data.insert_temp(side_id, end));
+    if end {
+        controls::date_editor(ui, pal, "task_time_end", &mut editor.due, None);
+    } else {
+        let before = date_pick::parse_field(&editor.start);
+        if controls::date_editor(ui, pal, "task_time_start", &mut editor.start, None) {
+            if let (Some(before), Some(after), Some(old_end)) = (before, date_pick::parse_field(&editor.start), date_pick::parse_field(&editor.due)) {
+                editor.due = date_pick::format_field(old_end + (after - before));
+            }
+        }
+    }
+    if let Some(start) = date_pick::parse_field(&editor.start) {
+        ui.label(RichText::new("Thời lượng").role(TextRole::Label).color(pal.text_secondary));
+        ui.horizontal_wrapped(|ui| {
+            for minutes in [30_i64, 60, 90, 120] {
+                let target = start + chrono::Duration::minutes(minutes);
+                let selected = date_pick::parse_field(&editor.due) == Some(target);
+                if controls::filter_chip(ui, pal, selected, &date_pick::span_text(minutes), None).clicked() {
+                    editor.due = date_pick::format_field(target);
+                }
+            }
+        });
+    }
+    ui.label(RichText::new("Lịch hẹn cần cả giờ bắt đầu và giờ kết thúc.").role(TextRole::Caption).color(pal.text_muted));
+}
+
+/// Repeat and reminder offset in one popover.
+fn schedule_body(ui: &mut egui::Ui, pal: &ThemePalette, content: &mut crate::personal_tasks::TaskContent) {
+    use crate::personal_tasks::TaskRepeat;
+    ui.set_max_width(320.0);
+    ui.label(RichText::new("Lặp lại").role(TextRole::Label).color(pal.text_muted));
+    controls::segmented(ui, pal, &mut content.repeat, &[(TaskRepeat::Once, "Một lần"), (TaskRepeat::Daily, "Hằng ngày"), (TaskRepeat::Weekly, "Hằng tuần"), (TaskRepeat::Monthly, "Hằng tháng")]);
+    ui.label(RichText::new("Đổi mốc hoặc quy tắc lặp sẽ bắt đầu lịch mới và bỏ trạng thái các kỳ cũ.").role(TextRole::Caption).color(pal.text_muted));
+    ui.label(RichText::new("Nhắc trước hạn").role(TextRole::Label).color(pal.text_muted));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+        if controls::filter_chip(ui, pal, content.remind_before_ms.is_none(), "Không nhắc", None).clicked() {
+            content.remind_before_ms = None;
+        }
+        for (minutes, label) in [(5_i64, "5 phút"), (15, "15 phút"), (30, "30 phút"), (60, "1 giờ")] {
+            let value = Some(minutes * 60_000);
+            if controls::filter_chip(ui, pal, content.remind_before_ms == value, label, None).clicked() {
+                content.remind_before_ms = value;
+            }
+        }
+    });
+    if let Some(offset) = content.remind_before_ms {
+        ui.horizontal(|ui| {
+            let mut minutes = offset / 60_000;
+            if ui.add(egui::DragValue::new(&mut minutes).range(0..=i64::MAX / 60_000)).named("Số phút nhắc trước").changed() { content.remind_before_ms = minutes.checked_mul(60_000); }
+            ui.label(RichText::new("phút").role(TextRole::Label).color(pal.text_secondary));
+        });
+    }
+    ui.label(RichText::new("Công việc tính theo hạn (hoặc bắt đầu nếu chưa có hạn); lịch hẹn tính theo giờ bắt đầu. Cần bật thông báo và để ứng dụng chạy để nhận nhắc.").role(TextRole::Caption).color(pal.text_muted));
+}
+
+/// Label picker: search, checkboxes, "Tạo nhãn “…”" and "Quản lý phân loại…".
+fn labels_body(ui: &mut egui::Ui, pal: &ThemePalette, env: &mut PropEnv, label_ids: &mut Vec<i64>) {
+    ui.set_width(260.0);
+    ui.add(egui::TextEdit::singleline(env.label_query).hint_text("Tìm nhãn").desired_width(ui.available_width())).named("Tìm nhãn");
+    let query = env.label_query.trim().to_lowercase();
+    egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+        for label in env.catalog.iter().filter(|label| label.name.to_lowercase().contains(&query)) {
+            let mut selected = label_ids.contains(&label.id);
+            if shared_labels::label_checkbox(ui, label, &mut selected) {
+                label_ids.retain(|id| *id != label.id);
+                if selected { label_ids.push(label.id); }
+            }
+        }
+    });
+    let exact = env.catalog.iter().any(|label| label.name.trim().to_lowercase() == query);
+    if !query.is_empty() && !exact {
+        let text = format!("Tạo nhãn “{}”", env.label_query.trim());
+        if controls::menu_item(ui, pal, Some(lucide::PLUS), &text, None, true, false).clicked() {
+            env.requests.create_label = Some(env.label_query.trim().to_owned());
+        }
+    } else if env.catalog.is_empty() {
+        ui.label(RichText::new("Chưa có nhãn. Gõ tên để tạo nhãn mới.").role(TextRole::Caption).color(pal.text_muted));
+    }
+    ui.separator();
+    if controls::menu_item(ui, pal, Some(lucide::TAG), "Quản lý phân loại…", None, true, false).clicked() {
+        env.requests.manage_labels = true;
+        ui.memory_mut(|memory| memory.close_popup());
+    }
+}
+
+/// Related people and groups: search, "Đã chọn · N", then recent chats or search results.
+fn related_body(ui: &mut egui::Ui, pal: &ThemePalette, env: &mut PropEnv, related: &mut Vec<RelatedParty>) {
+    ui.set_width(300.0);
+    ui.add(egui::TextEdit::singleline(env.related_query).hint_text("Tìm tên trong danh bạ và nhóm").desired_width(ui.available_width())).named("Tìm cá nhân và nhóm liên quan");
+    let query = env.related_query.trim().to_lowercase();
+    let mut remove = None;
+    let mut add = None;
+    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+        if query.is_empty() && !related.is_empty() {
+            ui.label(RichText::new(format!("Đã chọn · {}", related.len())).font(role_font_weighted(TextRole::Caption, Weight::SemiBold)).color(pal.text_muted));
+            for (index, party) in related.iter().enumerate() {
+                let kind = if party.kind == RelatedKind::Group { "Nhóm" } else { "Cá nhân" };
+                if party_row(ui, pal, &party.display_name, kind, true).clicked() { remove = Some(index); }
+            }
+        }
+        ui.label(RichText::new(if query.is_empty() { "Gần đây" } else { "Kết quả" }).font(role_font_weighted(TextRole::Caption, Weight::SemiBold)).color(pal.text_muted));
+        let mut seen = std::collections::HashSet::new();
+        for thread in env.threads.iter()
+            .filter(|thread| thread.id != env.send2me && thread.name.to_lowercase().contains(&query))
+            .filter(|thread| seen.insert((thread.is_group, thread.id.clone())))
+            .take(48)
+        {
+            let kind = if thread.is_group { RelatedKind::Group } else { RelatedKind::Person };
+            let selected = related.iter().any(|party| party.kind == kind && party.id == thread.id);
+            if query.is_empty() && selected {
+                continue;
+            }
+            let kind_name = if thread.is_group { "Nhóm" } else { "Cá nhân" };
+            if party_row(ui, pal, &thread.name, kind_name, selected).clicked() {
+                add = Some((kind, thread.id.clone(), thread.name.clone(), selected));
+            }
+        }
+    });
+    if let Some(index) = remove {
+        related.remove(index);
+    }
+    if let Some((kind, id, name, selected)) = add {
+        related.retain(|party| !(party.kind == kind && party.id == id));
+        if !selected {
+            related.push(RelatedParty { kind, id, display_name: name });
+        }
+    }
+    ui.label(RichText::new("Tối đa 48 kết quả từ danh bạ và nhóm đã tải. Nhập tên để thu hẹp.").role(TextRole::Caption).color(pal.text_muted));
+}
+
+/// One person or group in the related picker: initials, name, kind and a check when chosen.
+fn party_row(ui: &mut egui::Ui, pal: &ThemePalette, name: &str, kind: &str, selected: bool) -> egui::Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, selected, format!("{kind} · {name}")));
+    if ui.is_rect_visible(rect) {
+        if response.hovered() {
+            ui.painter().rect_filled(rect, Rounding::same(6.0), pal.bg_hover);
+        }
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(6.0, 5.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        child.spacing_mut().item_spacing.x = 8.0;
+        child.style_mut().interaction.selectable_labels = false;
+        controls::avatar(&mut child, pal, name, 24.0);
+        child.label(RichText::new(note_board::preview(name, 40)).role(TextRole::Label).color(pal.text_primary));
+        child.label(RichText::new(kind).role(TextRole::Caption).color(pal.text_muted));
+        if selected {
+            child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(lucide::CHECK).font(icon_font(15.0)).color(pal.primary_text));
+            });
+        }
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand)
 }
