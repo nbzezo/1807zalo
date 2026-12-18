@@ -828,6 +828,7 @@ impl ZaloGuiApp {
                 }
             });
 
+        self.render_floating_note(ctx, pal);
         if self.tasks_ui.open {
             self.render_personal_tasks(ctx, pal);
             self.render_image_viewer_modal(ctx, pal);
@@ -13320,7 +13321,7 @@ impl ZaloGuiApp {
     /// IME composition is in flight so committing a Vietnamese/CJK word never jumps threads.
     pub(super) fn handle_navigation_shortcuts(&mut self, ctx: &egui::Context) {
         if self.tasks_ui.open { return; }
-        if self.notes_ui.open && self.notes_ui.editor_open { return; }
+        if (self.notes_ui.open || self.notes_ui.floating) && self.notes_ui.editor_open { return; }
         if self.quick_switch_open {
             self.quick_switch_keys = ctx.input_mut(|i| {
                 [

@@ -22,6 +22,50 @@ pub enum NoteColor {
     Green,
     Blue,
     Purple,
+    Lime,
+    Teal,
+    Indigo,
+    Pink,
+    Brown,
+    Gray,
+}
+
+impl NoteColor {
+    /// Picker order: neutral first, then the paper colors around the hue wheel.
+    pub const PICKER: [NoteColor; 13] = [
+        NoteColor::Default,
+        NoteColor::Yellow,
+        NoteColor::Lime,
+        NoteColor::Green,
+        NoteColor::Teal,
+        NoteColor::Blue,
+        NoteColor::Indigo,
+        NoteColor::Purple,
+        NoteColor::Pink,
+        NoteColor::Red,
+        NoteColor::Orange,
+        NoteColor::Brown,
+        NoteColor::Gray,
+    ];
+
+    /// Vietnamese name for tooltips and screen readers.
+    pub fn name(self) -> &'static str {
+        match self {
+            NoteColor::Default => "Mặc định",
+            NoteColor::Yellow => "Vàng",
+            NoteColor::Lime => "Xanh chanh",
+            NoteColor::Green => "Xanh lá",
+            NoteColor::Teal => "Xanh ngọc",
+            NoteColor::Blue => "Xanh dương",
+            NoteColor::Indigo => "Chàm",
+            NoteColor::Purple => "Tím",
+            NoteColor::Pink => "Hồng",
+            NoteColor::Red => "Đỏ",
+            NoteColor::Orange => "Cam",
+            NoteColor::Brown => "Nâu",
+            NoteColor::Gray => "Xám",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +158,9 @@ pub enum NoteView {
     Trash,
 }
 
+/// `sort_key` holds the manual board order (drag or Alt+arrow). NULL means "not sorted yet":
+/// such notes fall back to their edit time, in the same millisecond range as written keys.
+/// New colors were appended to `NoteColor`; serde keeps the old names, so stored notes load.
 pub fn ensure_schema(conn: &Connection) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
     tx.execute_batch(
@@ -148,10 +195,52 @@ pub fn ensure_schema(conn: &Connection) -> Result<()> {
             UNIQUE(account_id,note_id),
             FOREIGN KEY(account_id,note_id) REFERENCES personal_notes(account_id,id)
                 ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS personal_note_stickies (
+            account_id TEXT NOT NULL, note_id INTEGER NOT NULL,
+            x REAL NOT NULL, y REAL NOT NULL, width REAL NOT NULL, height REAL NOT NULL,
+            on_top INTEGER NOT NULL CHECK(on_top IN (0,1)),
+            PRIMARY KEY(account_id,note_id),
+            FOREIGN KEY(account_id,note_id) REFERENCES personal_notes(account_id,id)
+                ON DELETE CASCADE
         );",
     )?;
+    let has_sort_key = tx
+        .prepare("SELECT 1 FROM pragma_table_info('personal_notes') WHERE name='sort_key'")?
+        .exists([])?;
+    if !has_sort_key {
+        tx.execute_batch("ALTER TABLE personal_notes ADD COLUMN sort_key REAL;")?;
+    }
     tx.commit()?;
     Ok(())
+}
+
+/// Where a note pinned to the desktop sits, in logical points of the whole desktop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StickyPlacement {
+    pub note_id: i64,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub on_top: bool,
+}
+
+impl StickyPlacement {
+    pub const DEFAULT_WIDTH: f32 = 280.0;
+    pub const DEFAULT_HEIGHT: f32 = 300.0;
+    pub const MIN_WIDTH: f32 = 200.0;
+    pub const MIN_HEIGHT: f32 = 160.0;
+
+    /// Drop non-finite numbers and keep the size within sane bounds.
+    pub fn sanitized(mut self) -> Self {
+        let finite = |value: f32, fallback: f32| if value.is_finite() { value } else { fallback };
+        self.x = finite(self.x, 80.0);
+        self.y = finite(self.y, 80.0);
+        self.width = finite(self.width, Self::DEFAULT_WIDTH).clamp(Self::MIN_WIDTH, 1200.0);
+        self.height = finite(self.height, Self::DEFAULT_HEIGHT).clamp(Self::MIN_HEIGHT, 1200.0);
+        self
+    }
 }
 
 pub struct PersonalNotes<'a> {
@@ -644,7 +733,7 @@ impl<'a> PersonalNotes<'a> {
             "SELECT id FROM personal_notes WHERE account_id=?1
             AND ((?2=2 AND deleted_at_ms IS NOT NULL) OR
                 (?2!=2 AND deleted_at_ms IS NULL AND archived=?2))
-            ORDER BY pinned DESC,updated_at_ms DESC,id DESC",
+            ORDER BY pinned DESC,COALESCE(sort_key,updated_at_ms) DESC,id DESC",
         )?;
         let view = match view {
             NoteView::All => 0,
@@ -670,6 +759,95 @@ impl<'a> PersonalNotes<'a> {
         Ok(notes)
     }
 
+    /// Store a manual order for one board group, top first. Keys start at the highest key
+    /// already in the group so the group keeps its place relative to unsorted notes. The
+    /// content revision is untouched: an open draft of one of these notes stays valid.
+    pub fn set_order(&self, ids_top_first: &[i64]) -> Result<()> {
+        if ids_top_first.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        let mut base = f64::MIN;
+        for id in ids_top_first {
+            let key: Option<f64> = tx
+                .query_row(
+                    "SELECT COALESCE(sort_key,CAST(updated_at_ms AS REAL)) FROM personal_notes
+                     WHERE account_id=?1 AND id=?2",
+                    params![self.account, id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(key) = key else {
+                bail!("Ghi chú đã thay đổi hoặc không còn tồn tại. Hãy tải lại rồi sắp xếp");
+            };
+            base = base.max(key);
+        }
+        for (id, key) in ids_top_first
+            .iter()
+            .zip(crate::note_filter::renumbered(base, ids_top_first.len()))
+        {
+            tx.execute(
+                "UPDATE personal_notes SET sort_key=?3 WHERE account_id=?1 AND id=?2",
+                params![self.account, id, key],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Notes pinned to the desktop, oldest first; trashed notes are left out.
+    pub fn stickies(&self) -> Result<Vec<StickyPlacement>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT s.note_id,s.x,s.y,s.width,s.height,s.on_top FROM personal_note_stickies s
+             JOIN personal_notes n ON n.account_id=s.account_id AND n.id=s.note_id
+             WHERE s.account_id=?1 AND n.deleted_at_ms IS NULL ORDER BY s.rowid",
+        )?;
+        let rows = stmt
+            .query_map(params![self.account], |r| {
+                Ok(StickyPlacement {
+                    note_id: r.get(0)?,
+                    x: r.get::<_, f64>(1)? as f32,
+                    y: r.get::<_, f64>(2)? as f32,
+                    width: r.get::<_, f64>(3)? as f32,
+                    height: r.get::<_, f64>(4)? as f32,
+                    on_top: r.get(5)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows.into_iter().map(StickyPlacement::sanitized).collect())
+    }
+
+    /// Pin a note to the desktop or move/resize it.
+    pub fn save_sticky(&self, placement: StickyPlacement) -> Result<()> {
+        let p = placement.sanitized();
+        self.conn.execute(
+            "INSERT INTO personal_note_stickies(account_id,note_id,x,y,width,height,on_top)
+             SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE EXISTS(
+                SELECT 1 FROM personal_notes WHERE account_id=?1 AND id=?2 AND deleted_at_ms IS NULL)
+             ON CONFLICT(account_id,note_id) DO UPDATE SET
+                x=excluded.x,y=excluded.y,width=excluded.width,height=excluded.height,
+                on_top=excluded.on_top",
+            params![
+                self.account,
+                p.note_id,
+                p.x as f64,
+                p.y as f64,
+                p.width as f64,
+                p.height as f64,
+                p.on_top
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_sticky(&self, note_id: i64) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM personal_note_stickies WHERE account_id=?1 AND note_id=?2",
+            params![self.account, note_id],
+        )?;
+        Ok(())
+    }
+
     /// The UI must confirm first. Only a trashed, unchanged note can be removed.
     pub fn delete_permanently(&self, id: i64, revision: i64) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
@@ -687,6 +865,10 @@ impl<'a> PersonalNotes<'a> {
         )?;
         tx.execute(
             "DELETE FROM personal_note_attachments WHERE account_id=?1 AND note_id=?2",
+            params![self.account, id],
+        )?;
+        tx.execute(
+            "DELETE FROM personal_note_stickies WHERE account_id=?1 AND note_id=?2",
             params![self.account, id],
         )?;
         Labels::new(&tx, self.account)?.clear_links(LabelTarget::Note, &id.to_string())?;

@@ -26,6 +26,7 @@ pub mod location;
 pub mod logger;
 pub mod labels;
 pub mod personal_notes;
+pub mod note_filter;
 pub mod personal_tasks;
 pub mod task_calendar;
 pub mod task_reminders;

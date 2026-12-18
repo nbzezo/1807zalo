@@ -7325,7 +7325,7 @@ dependencies = [
 
 [[package]]
 name = "zalo1807"
-version = "0.10.0"
+version = "0.12.0"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
