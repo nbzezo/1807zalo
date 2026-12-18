@@ -2117,6 +2117,7 @@ impl ZaloGuiApp {
                 self.unread_counts.remove(&tid);
                 if let Some(tx) = WORKER_TX.get() {
                     let _ = tx.send(WorkerCmd::SendMessage {
+                        client_id: None,
                         to_id: tid,
                         text,
                         is_group,
@@ -7827,6 +7828,7 @@ impl ZaloGuiApp {
             self.refresh_scheduled_items();
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::SendMessage {
+                    client_id: None,
                     to_id: item.thread_id,
                     text: item.text,
                     is_group: item.is_group,
@@ -9548,6 +9550,7 @@ impl ZaloGuiApp {
                             cam_start_off: false,
                         });
                         let _ = tx.send(WorkerCmd::SendMessage {
+                            client_id: None,
                             to_id: call.partner_id.clone(),
                             text: tpl,
                             is_group: false,
@@ -10306,7 +10309,6 @@ impl ZaloGuiApp {
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.doc_viewer = None;
             self.doc_viewer_textures = None;
-            crate::mem_compact::trim_process_memory(false);
             return;
         }
         let ext = crate::chat::attachment_file_extension(&file_name);
@@ -10826,7 +10828,6 @@ impl ZaloGuiApp {
         if !open || close {
             self.doc_viewer = None;
             self.doc_viewer_textures = None;
-            crate::mem_compact::trim_process_memory(false);
         }
     }
 
@@ -11815,6 +11816,7 @@ impl ZaloGuiApp {
                     });
                     if !note_text.is_empty() {
                         let _ = tx.send(WorkerCmd::SendMessage {
+                            client_id: None,
                             to_id: target_id,
                             text: note_text.clone(),
                             is_group: target_is_group,

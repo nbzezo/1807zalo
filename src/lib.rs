@@ -35,6 +35,8 @@ pub mod media;
 pub mod message_model;
 /// Exact quoted-message references in loaded conversations.
 pub mod message_navigation;
+/// Local echo of outgoing messages and its delivery states.
+pub mod outgoing;
 pub mod param_cipher;
 /// Group poll detail, vote state and request params.
 pub mod poll;
@@ -48,6 +50,8 @@ pub mod single_instance;
 pub mod socket;
 pub mod storage_manager;
 pub mod store;
+/// Ordered background SQLite writes requested by the UI thread.
+pub mod store_jobs;
 /// Pure Sync V2 protobuf decoder, message/conversation normalizer, and bounded decompression.
 pub mod sync_proto;
 /// Typed, `sync_id`-keyed Sync V2 session state machine and Idle/Active timer engine.
@@ -64,6 +68,8 @@ pub mod group_stats;
 pub mod group_watch;
 pub mod tui;
 pub mod ui;
+/// Log of slow UI frames.
+pub mod ui_perf;
 pub mod unread;
 pub mod voip_log;
 pub mod zproto_host;

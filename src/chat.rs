@@ -1904,7 +1904,11 @@ pub fn merge_thread_into(
     }
     if latest_incoming_ts > 0 {
         for m in target.messages.iter_mut() {
-            if m.is_outgoing && m.ts > 0 && m.ts <= latest_incoming_ts {
+            if m.is_outgoing
+                && m.ts > 0
+                && m.ts <= latest_incoming_ts
+                && !crate::outgoing::is_unconfirmed(m)
+            {
                 m.delivery = crate::message_model::DeliveryState::Read;
             }
         }
@@ -10838,7 +10842,11 @@ pub fn merge_previews_for_account(
                 }
                 if is_incoming {
                     for em in t.messages.iter_mut() {
-                        if em.is_outgoing && em.ts > 0 && (em.ts <= parsed_ts || parsed_ts == 0) {
+                        if em.is_outgoing
+                            && em.ts > 0
+                            && (em.ts <= parsed_ts || parsed_ts == 0)
+                            && !crate::outgoing::is_unconfirmed(em)
+                        {
                             em.delivery = crate::message_model::DeliveryState::Read;
                         }
                     }

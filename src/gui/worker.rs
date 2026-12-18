@@ -682,11 +682,14 @@ pub enum WorkerCmd {
         threads: Vec<(String, String, bool)>,
     },
     SendMessage {
+        /// Client ID of the local echo, `None` when the sender shows none.
+        client_id: Option<u64>,
         to_id: String,
         text: String,
         is_group: bool,
     },
     SendQuote {
+        client_id: u64,
         to_id: String,
         text: String,
         quoted: ChatMessage,
@@ -2840,6 +2843,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                         .unwrap_or(false);
                                                     // Drain outbox qua SendMessage có sẵn.
                                                     let _ = wtx.send(WorkerCmd::SendMessage {
+                                                        client_id: None,
                                                         to_id: o.thread_id.clone(),
                                                         text: o.text.clone(),
                                                         is_group,
@@ -6042,6 +6046,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::SendMessage {
+                            client_id,
                             to_id,
                             text,
                             is_group,
@@ -6051,7 +6056,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
-                                let client_id = crate::chat::next_client_message_id();
+                                let client_id =
+                                    client_id.unwrap_or_else(crate::chat::next_client_message_id);
                                 if let Some(found_url) = crate::chat::extract_first_url(&text) {
                                     let meta = crate::chat::parse_link_metadata(&s, &found_url)
                                         .await
@@ -6119,6 +6125,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             let err_s = e.to_string();
                                             crate::logger::log_error("gui::send_link", &err_s);
                                             let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                                client_message_id: client_id.to_string(),
+                                                delivery: crate::outgoing::failure_state(&e),
                                                 thread_id: to_id,
                                                 text,
                                                 error: err_s,
@@ -6149,6 +6157,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         let err_s = e.to_string();
                                         crate::logger::log_error("gui::send_message", &err_s);
                                         let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                            client_message_id: client_id.to_string(),
+                                            delivery: crate::outgoing::failure_state(&e),
                                             thread_id: to_id,
                                             text,
                                             error: err_s.clone(),
@@ -6186,6 +6196,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::SendQuote {
+                            client_id,
                             to_id,
                             text,
                             quoted,
@@ -6196,7 +6207,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
-                                let client_id = crate::chat::next_client_message_id();
                                 match crate::chat::send_quote_message_with_client_id(
                                     &s, &to_id, &text, &quoted, is_group, client_id)
                                 .await
@@ -6214,6 +6224,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         let err_s = e.to_string();
                                         crate::logger::log_error("gui::send_quote", &err_s);
                                         let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                            client_message_id: client_id.to_string(),
+                                            delivery: crate::outgoing::failure_state(&e),
                                             thread_id: to_id,
                                             text,
                                             error: err_s,
@@ -6694,6 +6706,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         let err_s = e.to_string();
                                         crate::logger::log_error("gui::send_sticker", &err_s);
                                         let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                            client_message_id: String::new(),
+                                            delivery: crate::message_model::DeliveryState::Failed,
                                             thread_id: to_id,
                                             text: String::new(),
                                             error: err_s.clone(),
@@ -7569,6 +7583,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             let err_s = e.to_string();
                                             crate::logger::log_error("gui::send_attachment", &err_s);
                                             let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                                client_message_id: String::new(),
+                                                delivery: crate::message_model::DeliveryState::Failed,
                                                 thread_id: to_id.clone(),
                                                 text: item_caption.to_string(),
                                                 error: format!("Lỗi gửi '{fname}': {err_s}"),
@@ -7604,6 +7620,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             let err_s = e.to_string();
                                             crate::logger::log_error("gui::send_caption", &err_s);
                                             let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                                client_message_id: String::new(),
+                                                delivery: crate::message_model::DeliveryState::Failed,
                                                 thread_id: to_id,
                                                 text: caption,
                                                 error: err_s,
@@ -7670,6 +7688,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         crate::logger::log_error("gui::send_voice", &err_s);
                                         cleanup();
                                         let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                            client_message_id: String::new(),
+                                            delivery: crate::message_model::DeliveryState::Failed,
                                             thread_id: to_id,
                                             text: String::new(),
                                             error: format!("Lỗi gửi thoại: {err_s}"),

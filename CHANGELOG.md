@@ -5,6 +5,12 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Trải nghiệm chat
+
+- **Tin gửi đi hiện ngay**: Bong bóng xuất hiện lúc bấm gửi với trạng thái "Đang gửi…", không chờ máy chủ trả lời. Tin bị từ chối ghi "Lỗi gửi"; tin mất kết nối giữa chừng ghi "Chưa rõ đã gửi". Cả hai có nút "Gửi lại" và "Xoá"; ứng dụng không tự gửi lại để tránh gửi trùng.
+- **Bớt khựng khi đang dùng**: Không còn trả RAM cho hệ điều hành lúc cửa sổ đang mở, chỉ làm khi thu nhỏ, ẩn xuống khay hoặc khoá. Lưu nháp, lưu bản cũ của tin đã sửa và kiểm tra script chạy ở luồng nền (`src/store_jobs.rs`).
+- **Nhật ký khung hình chậm** (`ui_slow.log`): Ghi tên công đoạn và thời gian khi một khung hình quá 50 ms, không ghi nội dung chat.
+
 ## [0.6.0] - 2026-12-18
 
 ### Tính năng mới

@@ -8584,6 +8584,12 @@ impl ZaloGuiApp {
                                         },
                                     );
                                 }
+                                BubbleAction::ResendUnsent => self.resend_unsent(&thread_id, &m.id),
+                                BubbleAction::DiscardUnsent => {
+                                    if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
+                                        crate::outgoing::take_unsent(t, &m.id);
+                                    }
+                                }
                                 BubbleAction::DeleteForMe => {
                                     if let Some(tx) = WORKER_TX.get() {
                                         let _ = tx.send(WorkerCmd::DeleteForMe {
@@ -10256,54 +10262,39 @@ impl ZaloGuiApp {
                                         // Hết hạn/khác text rỗng → hủy sửa, gửi như thường.
                                         let editing = self.editing_message.take();
                                         let quoted = self.replying_to.take();
-                                        if let Some(tx) = WORKER_TX.get() {
-                                            if let Some(em) = editing {
-                                                if em.thread_id == thread_id && text != em.old_text && !text.is_empty() {
-                                                    let old_msg = self
-                                                        .threads
-                                                        .iter()
-                                                        .find(|t| t.id == em.thread_id)
-                                                        .and_then(|t| {
-                                                            t.messages.iter().find(|m| {
-                                                                m.id == em.msg_id
-                                                            })
+                                        if let Some(em) = editing {
+                                            if em.thread_id == thread_id && text != em.old_text && !text.is_empty() {
+                                                let old_msg = self
+                                                    .threads
+                                                    .iter()
+                                                    .find(|t| t.id == em.thread_id)
+                                                    .and_then(|t| {
+                                                        t.messages.iter().find(|m| {
+                                                            m.id == em.msg_id
                                                         })
-                                                        .cloned()
-                                                        .unwrap_or(crate::chat::ChatMessage {
-                                                            id: em.msg_id.clone(),
-                                                            text: em.old_text.clone(),
-                                                            ts: em.msg_ts,
-                                                            is_outgoing: true,
-                                                            ..Default::default()
-                                                        });
+                                                    })
+                                                    .cloned()
+                                                    .unwrap_or(crate::chat::ChatMessage {
+                                                        id: em.msg_id.clone(),
+                                                        text: em.old_text.clone(),
+                                                        ts: em.msg_ts,
+                                                        is_outgoing: true,
+                                                        ..Default::default()
+                                                    });
+                                                if let Some(tx) = WORKER_TX.get() {
                                                     let _ = tx.send(WorkerCmd::EditMessageCommit {
                                                         to_id: thread_id.clone(),
                                                         is_group: em.is_group,
                                                         old_msg,
                                                         new_text: text,
                                                     });
-                                                    self.show_toast("⏳ Đang lưu sửa đổi… (bên kia thấy thu hồi + tin mới)");
-                                                } else if !text.is_empty() {
-                                                    let _ = tx.send(WorkerCmd::SendMessage {
-                                                        to_id: thread_id.clone(),
-                                                        text,
-                                                        is_group,
-                                                    });
                                                 }
-                                            } else if let Some(quoted) = quoted {
-                                                let _ = tx.send(WorkerCmd::SendQuote {
-                                                    to_id: thread_id.clone(),
-                                                    text,
-                                                    quoted,
-                                                    is_group,
-                                                });
-                                            } else {
-                                                let _ = tx.send(WorkerCmd::SendMessage {
-                                                    to_id: thread_id.clone(),
-                                                    text,
-                                                    is_group,
-                                                });
+                                                self.show_toast("⏳ Đang lưu sửa đổi… (bên kia thấy thu hồi + tin mới)");
+                                            } else if !text.is_empty() {
+                                                self.send_with_echo(&thread_id, is_group, text, None);
                                             }
+                                        } else {
+                                            self.send_with_echo(&thread_id, is_group, text, quoted);
                                         }
                                     } else if enter_pressed {
                                         response.request_focus();

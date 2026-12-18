@@ -350,23 +350,10 @@ pub fn cap_hash_set<K: Eq + Hash + Clone>(set: &mut HashSet<K>, max_entries: usi
 
 /// Ask the OS allocator / virtual memory manager to reclaim cold working-set pages
 /// (e.g. idle GPU shader compiler DLLs and freed heap arenas) without losing data.
-/// Rate-limited to at most once every 15 seconds unless `force` is `true`.
-pub fn trim_process_memory(force: bool) {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static LAST_TRIM_SECS: AtomicU64 = AtomicU64::new(0);
-
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    if !force {
-        let prev = LAST_TRIM_SECS.load(Ordering::Relaxed);
-        if now.saturating_sub(prev) < 15 {
-            return;
-        }
-    }
-    LAST_TRIM_SECS.store(now, Ordering::Relaxed);
-
+///
+/// Call it only while the window is hidden or locked: every page given back has to be faulted
+/// in again on the next frame, which the user sees as a hitch.
+pub fn trim_process_memory() {
     #[cfg(target_os = "windows")]
     {
         use windows_sys::Win32::System::Threading::{

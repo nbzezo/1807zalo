@@ -4839,7 +4839,11 @@ fn persist_threads_inner(
             },
         };
         store.upsert_thread_inner(&st, with_user_state, t.presentation.contact_name)?;
-        for m in t.messages.iter().filter(|m| m.text != "sendBubbleMessage") {
+        for m in t
+            .messages
+            .iter()
+            .filter(|m| m.text != "sendBubbleMessage" && !crate::outgoing::is_unconfirmed(m))
+        {
             let mut sm = StoredMessage::from(m);
             sm.thread_id = t.id.clone();
             if sm.msg_id.is_empty() {

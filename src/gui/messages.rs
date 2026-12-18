@@ -5984,12 +5984,42 @@ fn check_bubble_double_click_reply(
         .is_none_or(|layer| layer == ui.layer_id())
 }
 
+/// Buttons under an outgoing message the server has not confirmed.
+fn render_unsent_actions(ui: &mut egui::Ui, pal: &ThemePalette) -> Option<BubbleAction> {
+    let mut action = None;
+    ui.horizontal(|ui| {
+        let mut link = |text: &str, hint: &str| {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(text)
+                        .role(TextRole::Label)
+                        .color(pal.text_primary)
+                        .underline(),
+                )
+                .selectable(false)
+                .sense(Sense::click()),
+            )
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text_named(hint)
+            .clicked()
+        };
+        if link("Gửi lại", "Gửi lại tin nhắn này") {
+            action = Some(BubbleAction::ResendUnsent);
+        }
+        if link("Xoá", "Bỏ tin nhắn chưa gửi được") {
+            action = Some(BubbleAction::DiscardUnsent);
+        }
+    });
+    action
+}
+
 /// Screen-reader label of a bubble: sender, time, text (capped) and delivery status.
 fn bubble_a11y_label(msg: &ChatMessage, is_group: bool, thread_name: &str, is_latest_outgoing: bool) -> String {
     use crate::message_model::DeliveryState;
     let status = match msg.delivery {
         DeliveryState::Pending => Some("Đang gửi"),
         DeliveryState::Failed => Some("Lỗi gửi"),
+        DeliveryState::DeliveryUnknown => Some("Chưa rõ đã gửi"),
         DeliveryState::Read if msg.is_outgoing && is_latest_outgoing => Some("Đã xem"),
         _ if msg.is_outgoing && is_latest_outgoing => Some("Đã nhận"),
         _ => None,
@@ -6494,6 +6524,7 @@ pub(super) fn render_chat_bubble(
                                 msg.delivery,
                                 crate::message_model::DeliveryState::Pending
                                     | crate::message_model::DeliveryState::Failed
+                                    | crate::message_model::DeliveryState::DeliveryUnknown
                             );
                             if (show_timestamp || is_pending_or_failed)
                                 && !has_sticker
@@ -6513,6 +6544,10 @@ pub(super) fn render_chat_bubble(
                                         ),
                                         crate::message_model::DeliveryState::Failed => (
                                             format!("{} · Lỗi gửi", msg.time),
+                                            pal.danger_text,
+                                        ),
+                                        crate::message_model::DeliveryState::DeliveryUnknown => (
+                                            format!("{} · Chưa rõ đã gửi", msg.time),
                                             pal.danger_text,
                                         ),
                                         crate::message_model::DeliveryState::Read if is_latest_outgoing => {
@@ -6540,6 +6575,11 @@ pub(super) fn render_chat_bubble(
                                     ""
                                 });
                             }
+                            if crate::outgoing::can_retry(msg) {
+                                if let Some(act) = render_unsent_actions(ui, pal) {
+                                    reaction_action = Some(act);
+                                }
+                            }
                             if !vanished {
                                 if let Some(badge) = vanish_badge_label(vanish_remain) {
                                     if show_timestamp && !has_sticker && !is_frameless_photo {
@@ -6555,6 +6595,9 @@ pub(super) fn render_chat_bubble(
                 fr.response
                     .clone()
                     .named(&bubble_a11y_label(msg, is_group, thread_name, is_latest_outgoing));
+                if crate::outgoing::is_unconfirmed(msg) {
+                    return reaction_action.or(quote_action);
+                }
                 if check_bubble_double_click_reply(
                     ui,
                     fr.response.rect,
@@ -6808,6 +6851,10 @@ pub(super) fn render_chat_bubble(
 #[derive(Clone, PartialEq)]
 pub(super) enum BubbleAction {
     Reply,
+    /// Send a failed message again.
+    ResendUnsent,
+    /// Drop a failed message from the conversation.
+    DiscardUnsent,
     JumpToQuoted(String),
     Forward,
     /// Open the "who reacted" dialog for this message.
