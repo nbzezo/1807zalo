@@ -3209,28 +3209,15 @@ fn dragging_pinned(notes: &[PersonalNote], id: Option<i64>) -> Option<bool> {
     notes.iter().find(|note| note.id == Some(id)).map(|note| note.pinned)
 }
 
-/// "Lọc" button with the number of toggles on, opening the secondary filters.
+/// "Lọc" chip with the number of toggles on, opening the secondary filters (same `chip_menu`
+/// as the Tasks page "Bộ lọc").
 fn note_filter_button(ui: &mut egui::Ui, pal: &ThemePalette, filter: &mut NoteFilter) {
     let count = filter.active_count();
-    let text = if count > 0 { format!("{} Lọc · {count}", lucide::LIST_FILTER) } else { format!("{} Lọc", lucide::LIST_FILTER) };
-    let color = if count > 0 { pal.primary_text } else { pal.text_secondary };
-    let button = egui::Button::new(RichText::new(text).role(TextRole::Label).color(color))
-        .stroke(Stroke::new(1.0_f32, if count > 0 { pal.primary } else { pal.border }))
-        .fill(egui::Color32::TRANSPARENT)
-        .rounding(Rounding::same(14.0))
-        .min_size(Vec2::new(0.0, 28.0));
-    let name = if count > 0 { format!("Lọc ghi chú, đang bật {count} bộ lọc") } else { "Lọc ghi chú".to_owned() };
-    let anchor = ui.add(button).on_hover_cursor(CursorIcon::PointingHand).on_hover_text_named(name);
-    let popup_id = ui.make_persistent_id("note_filter_popover");
-    if anchor.clicked() {
-        ui.memory_mut(|memory| memory.toggle_popup(popup_id));
-    }
-    egui::popup::popup_below_widget(ui, popup_id, &anchor, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
-        ui.set_min_width(200.0);
+    controls::chip_menu(ui, pal, "Lọc", count, |ui| {
         ui.label(RichText::new("Chỉ hiện ghi chú").role(TextRole::Caption).color(pal.text_muted));
         for flag in NoteFlag::ALL {
             let mut on = filter.is_on(flag);
-            if ui.checkbox(&mut on, RichText::new(flag.label()).role(TextRole::Label)).changed() {
+            if outlined_checkbox(ui, &mut on, RichText::new(flag.label()).role(TextRole::Label)).changed() {
                 filter.set(flag, on);
             }
         }

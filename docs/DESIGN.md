@@ -332,7 +332,7 @@ Trang mới hoặc trang đang làm lại dùng các hàm này thay cho `ui.butt
 
 ### Trang Ghi chú
 - **Đầu trang:** tiêu đề và số ghi chú; bên phải segmented Tất cả | Lưu trữ | Thùng rác, nút đổi lưới/danh sách, Tải lại và nút chính **Tạo ghi chú**.
-- **Thanh lọc:** ô tìm kiếm, chip "Nhãn" (menu có "Quản lý phân loại…") và chip nhãn đang lọc có ✕ để bỏ.
+- **Thanh lọc:** ô tìm kiếm, chip "Nhãn" (menu có "Quản lý phân loại…") và chip nhãn đang lọc có ✕ để bỏ. Chip "Lọc · n" (`chip_menu`, cùng kiểu "Bộ lọc" của trang Công việc) mở danh sách ô tích (`outlined_checkbox`) Đã ghim, Có nhắc, Có tệp, Có checklist, Từ tin nhắn, và "Bỏ lọc" khi có lọc.
 - **Ô ghi nhanh:** khung `bg-elevated` bo 12px, rộng tối đa 560px, căn giữa; bấm để tạo ghi chú, icon checklist để tạo danh sách việc.
 - **Bảng:** cột so le (masonry), mỗi cột rộng tối thiểu 240px, cách 12px; chế độ danh sách là một cột tối đa 720px. Thẻ bo 12px, đệm 14×12, phủ màu ghi chú 15% (bản tối 18%) với viền cùng màu; ghim hiện icon ở góc. Thẻ hiện tiêu đề 15px đậm, nội dung, tối đa 5 mục checklist, lời nhắc, số tệp và tối đa 3 nhãn. Nhóm "Đã ghim" / "Khác" chỉ hiện khi có ghi chú ghim.
 - **Soạn:** ngăn kéo bên phải 460px: hàng icon Thêm ảnh / Đính kèm / Tệp hội thoại, Nhãn, Nhắc lịch, Đóng và trạng thái lưu; tiêu đề và nội dung lên đầu, rồi checklist, tệp, Màu (ô tròn 18px, màu chọn có vòng `primary`) và Ghim / Lưu trữ.
