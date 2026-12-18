@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-18
+
 ### Công việc: sắp xếp, thao tác nhanh và chế độ Bảng
 
 - **Thêm nhanh hiểu thêm cách viết**: "30 phút nữa", "sau 2 tiếng", "3 ngày nữa", "mốt", "chủ nhật", "thứ 6 tuần sau", "9 giờ 30", "lúc 14h", "chiều 3h", "3h chiều", "tối nay", "sáng mai". Gõ không dấu vẫn hiểu; chữ dễ nhầm khi bỏ dấu (mot, thu, toi…) chỉ được tính khi cả dòng không dấu. Giờ đã qua hôm nay thì hiểu là ngày mai. Chip xem trước ghi "· tự hiểu"; nút "Không phải ngày giờ" giữ nguyên các chữ đó trong tiêu đề.
@@ -19,6 +21,12 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Xóa công việc**: Công việc giờ xóa được từ menu "⋯" trong cửa sổ chi tiết, menu chuột phải trên dòng và nút "Xóa…" trên thanh chọn nhiều. Luôn có hộp xác nhận nêu số tệp đính kèm sẽ bị xóa theo; việc đã đổi ở nơi khác được giữ lại và nêu lý do.
 - **Menu "⋯" gọn hơn**: Chỉ còn các thao tác trên cả công việc: Mở tin gốc, Gỡ liên kết tin gốc, Nhân bản công việc (Ctrl+D), Sao chép nội dung, Tệp trong hội thoại, Đánh dấu đã hủy, Xóa công việc. Bản sao mở ra chưa lưu, chưa hoàn thành và không mang tệp đính kèm. Bỏ mục "Thao tác" lặp lại ở cột phải. Menu chuột phải cũng có Nhân bản và Sao chép nội dung.
 - **Sửa lỗi cửa sổ chi tiết**: Cửa sổ Công việc và Ghi chú không còn đè lên thanh điều hướng bên trái, kể cả khi Phóng to. "Thu về cỡ cũ" trả cửa sổ về đúng chỗ và cỡ trước khi phóng to; cửa sổ không nở rộng quá 792px (ghi chú) hay 1132px (công việc). Khi phóng to, nội dung nằm trong một cột giữa dễ đọc (ghi chú 760px, công việc 1100px).
+
+### Ghi chú và Công việc dùng chung một kiểu điều khiển
+
+- **Nút "Lọc" của Ghi chú**: Thành chip "Lọc · n" giống chip "Bộ lọc" của trang Công việc; các ô tích trong bảng lọc dùng cùng kiểu viền.
+- **Ô tìm và mục menu**: Bộ lọc Hội thoại của Công việc, ô chọn Nhãn và Người liên quan trong cửa sổ chi tiết dùng chung ô tìm và mục menu với phần còn lại của ứng dụng.
+- **Sửa lỗi hiển thị**: Danh sách trong "Quản lý nhãn" không còn bị ép còn 2 dòng; dòng hướng dẫn kéo để sắp xếp không còn hiện ô vuông; hàng nút của hộp nhập ghi chú không còn kéo dài hết chiều cao.
 
 ## [0.12.0] - 2026-12-18
 
