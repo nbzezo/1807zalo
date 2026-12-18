@@ -1373,6 +1373,14 @@ pub mod lucide {
     pub const MIC_OFF: &str = "\u{e119}";
     pub const CLOCK: &str = "\u{e087}";
     pub const CALENDAR: &str = "\u{e063}";
+    pub const CALENDAR_CLOCK: &str = "\u{e304}";
+    pub const REPEAT: &str = "\u{e146}";
+    pub const FLAG: &str = "\u{e0d1}";
+    pub const LIST_CHECKS: &str = "\u{e1d0}";
+    pub const LAYOUT_GRID: &str = "\u{e0ff}";
+    pub const LIST: &str = "\u{e106}";
+    pub const MAP_PIN: &str = "\u{e111}";
+    pub const STICKY_NOTE: &str = "\u{e303}";
     pub const LOG_OUT: &str = "\u{e10e}";
     pub const FILE_TEXT: &str = "\u{e0cc}";
     pub const FILM: &str = "\u{e0d0}";

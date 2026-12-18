@@ -181,33 +181,7 @@ pub(super) fn filter_chip(
     label: &str,
     dot: Option<Color32>,
 ) -> egui::Response {
-    let font = role_font_weighted(TextRole::Label, if selected { Weight::SemiBold } else { Weight::Regular });
-    let color = if selected { pal.primary_text } else { pal.text_secondary };
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
-    let lead = if dot.is_some() { CHIP_DOT + 6.0 } else { 0.0 };
-    let size = Vec2::new(galley.size().x + lead + 2.0 * CHIP_PAD_X, COMPACT_HEIGHT);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let response = response.on_hover_cursor(CursorIcon::PointingHand);
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), selected, label)
-    });
-    if ui.is_rect_visible(rect) {
-        let rounding = Rounding::same(11.0);
-        let painter = ui.painter();
-        if selected {
-            painter.rect_filled(rect, rounding, pal.bg_selected);
-        } else {
-            let fill = if response.hovered() { pal.bg_hover } else { Color32::TRANSPARENT };
-            painter.rect(rect, rounding, fill, Stroke::new(1.0_f32, pal.border));
-        }
-        let mut x = rect.left() + CHIP_PAD_X;
-        if let Some(dot) = dot {
-            painter.circle_filled(Pos2::new(x + CHIP_DOT * 0.5, rect.center().y), CHIP_DOT * 0.5, dot);
-            x += lead;
-        }
-        painter.galley(Pos2::new(x, rect.center().y - galley.size().y * 0.5), galley, color);
-    }
-    response
+    chip(ui, pal, selected, label, dot, None)
 }
 
 /// One labelled line of a detail form: a muted label column, then the value. Below
@@ -419,4 +393,276 @@ fn day_cell(
         painter.text(rect.center(), egui::Align2::CENTER_CENTER, label, role_font_weighted(TextRole::Label, weight), color);
     }
     response
+}
+
+/// Width of the right-hand detail drawers (task details, note editor).
+const DRAWER_WIDTH: f32 = 460.0;
+const DRAWER_MARGIN: f32 = 12.0;
+/// Room the window title bar and frame take around a drawer's content.
+const DRAWER_CHROME: f32 = 56.0;
+const ROUND_CHECK: f32 = 18.0;
+
+/// Right-hand drawer for a detail editor: full window height, `DRAWER_WIDTH` wide (the whole
+/// window when narrower). Callers add `.open(..)` and keep their own scrim and Escape handling.
+pub(super) fn drawer(title: impl Into<egui::WidgetText>, id: Id, screen: Rect) -> egui::Window<'static> {
+    let width = DRAWER_WIDTH.min((screen.width() - 2.0 * DRAWER_MARGIN).max(200.0));
+    let height = (screen.height() - 2.0 * DRAWER_MARGIN - DRAWER_CHROME).max(160.0);
+    egui::Window::new(title)
+        .id(id)
+        .order(egui::Order::Foreground)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::RIGHT_TOP, Vec2::new(-DRAWER_MARGIN, DRAWER_MARGIN))
+        .fixed_size(Vec2::new(width - 2.0 * DRAWER_MARGIN, height))
+        .constrain_to(screen)
+}
+
+/// Search box: the standard input frame with a leading search icon.
+pub(super) fn search_field(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    text: &mut String,
+    hint: &str,
+    name: &str,
+    width: f32,
+) -> egui::Response {
+    let id = ui.make_persistent_id(("search_field", name));
+    let focused = ui.memory(|memory| memory.has_focus(id));
+    styled_input_frame(pal, focused)
+        .inner_margin(Margin::symmetric(8.0, 3.0))
+        .show(ui, |ui| {
+            ui.set_width((width - 18.0).max(80.0));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(RichText::new(lucide::SEARCH).font(icon_font(14.0)).color(pal.text_muted));
+                ui.add(
+                    egui::TextEdit::singleline(text)
+                        .id(id)
+                        .frame(false)
+                        .hint_text(hint)
+                        .desired_width(ui.available_width()),
+                )
+                .named(name)
+            })
+            .inner
+        })
+        .inner
+}
+
+/// Filter chip that opens a dropdown below it; `active` counts the chosen values and is shown
+/// in the chip ("Trạng thái · 2"). Returns the dropdown's result while it is open.
+pub(super) fn chip_menu<R>(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    label: &str,
+    active: usize,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    let popup_id = ui.make_persistent_id(("chip_menu", label));
+    let text = if active > 0 { format!("{label} · {active}") } else { label.to_owned() };
+    let response = chip(ui, pal, active > 0, &text, None, Some(lucide::CHEVRON_DOWN));
+    if response.clicked() {
+        ui.memory_mut(|memory| memory.toggle_popup(popup_id));
+    }
+    egui::popup::popup_below_widget(
+        ui,
+        popup_id,
+        &response,
+        egui::PopupCloseBehavior::CloseOnClickOutside,
+        |ui| {
+            ui.set_min_width(200.0);
+            add_contents(ui)
+        },
+    )
+}
+
+/// Chip body shared by `filter_chip` and `chip_menu`.
+fn chip(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    selected: bool,
+    label: &str,
+    dot: Option<Color32>,
+    trailing: Option<&str>,
+) -> egui::Response {
+    let font = role_font_weighted(TextRole::Label, if selected { Weight::SemiBold } else { Weight::Regular });
+    let color = if selected { pal.primary_text } else { pal.text_secondary };
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
+    let lead = if dot.is_some() { CHIP_DOT + 6.0 } else { 0.0 };
+    let tail = if trailing.is_some() { 16.0 } else { 0.0 };
+    let size = Vec2::new(galley.size().x + lead + tail + 2.0 * CHIP_PAD_X, COMPACT_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), selected, label)
+    });
+    if ui.is_rect_visible(rect) {
+        let rounding = Rounding::same(11.0);
+        let painter = ui.painter();
+        if selected {
+            painter.rect_filled(rect, rounding, pal.bg_selected);
+        } else {
+            let fill = if response.hovered() { pal.bg_hover } else { Color32::TRANSPARENT };
+            painter.rect(rect, rounding, fill, Stroke::new(1.0_f32, pal.border));
+        }
+        let mut x = rect.left() + CHIP_PAD_X;
+        if let Some(dot) = dot {
+            painter.circle_filled(Pos2::new(x + CHIP_DOT * 0.5, rect.center().y), CHIP_DOT * 0.5, dot);
+            x += lead;
+        }
+        let text_width = galley.size().x;
+        painter.galley(Pos2::new(x, rect.center().y - galley.size().y * 0.5), galley, color);
+        if let Some(icon) = trailing {
+            let center = Pos2::new(x + text_width + 4.0 + 6.0, rect.center().y);
+            painter.text(center, egui::Align2::CENTER_CENTER, icon, icon_font(12.0), color);
+        }
+    }
+    response
+}
+
+/// Round completion toggle for task rows; 18px painted, 24px clickable.
+pub(super) fn round_check(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    checked: &mut bool,
+    enabled: bool,
+    name: &str,
+) -> egui::Response {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(ROUND_CHECK), sense);
+    let mut response = if enabled { response.widen_hit(ui) } else { response };
+    if enabled && response.clicked() {
+        *checked = !*checked;
+        response.mark_changed();
+    }
+    let value = *checked;
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, value, name));
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let radius = ROUND_CHECK * 0.5;
+        if value {
+            let fill = if enabled { pal.primary } else { pal.text_muted };
+            painter.circle_filled(rect.center(), radius, fill);
+            painter.text(rect.center(), egui::Align2::CENTER_CENTER, lucide::CHECK, icon_font(12.0), pal.primary_fg);
+        } else {
+            let stroke = match (enabled, response.hovered()) {
+                (true, true) => pal.primary_text,
+                (true, false) => pal.text_secondary,
+                (false, _) => pal.border,
+            };
+            painter.circle_stroke(rect.center(), radius - 0.75, Stroke::new(1.5_f32, stroke));
+        }
+    }
+    if enabled {
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+/// Icon plus caption, for row and card metadata ("Hạn 18/12 17:00", "2/5").
+pub(super) fn meta(ui: &mut egui::Ui, icon: &str, text: &str, color: Color32) -> egui::Response {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.0;
+        ui.label(RichText::new(icon).font(icon_font(12.0)).color(color));
+        ui.label(RichText::new(text).role(TextRole::Caption).color(color));
+    })
+    .response
+}
+
+/// Group heading inside a list ("Quá hạn 3"); `color` overrides the muted default.
+pub(super) fn section_header(ui: &mut egui::Ui, pal: &ThemePalette, text: &str, count: Option<usize>, color: Option<Color32>) {
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(text)
+                .font(role_font_weighted(TextRole::Label, Weight::SemiBold))
+                .color(color.unwrap_or(pal.text_secondary)),
+        );
+        if let Some(count) = count {
+            ui.label(RichText::new(count.to_string()).role(TextRole::Caption).color(pal.text_muted));
+        }
+    });
+}
+
+/// Tone of an inline notice.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Tone {
+    Danger,
+    Warning,
+    Info,
+}
+
+/// Inline banner for errors, pending work and resumable drafts, with an optional action.
+/// Returns true when the action was clicked.
+pub(super) fn notice(ui: &mut egui::Ui, pal: &ThemePalette, tone: Tone, text: &str, action: Option<&str>) -> bool {
+    let (fill, stroke, fg, icon) = match tone {
+        Tone::Danger => (with_alpha(pal.danger, 20), with_alpha(pal.danger, 90), pal.danger_text, lucide::BAN),
+        Tone::Warning => (pal.warning_bg, pal.warning_border, pal.warning_fg, lucide::INFO),
+        Tone::Info => (pal.bg_elevated, pal.border, pal.text_primary, lucide::INFO),
+    };
+    let mut clicked = false;
+    egui::Frame::none()
+        .fill(fill)
+        .stroke(Stroke::new(1.0_f32, stroke))
+        .rounding(Rounding::same(8.0))
+        .inner_margin(Margin::symmetric(12.0, 6.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(action) = action {
+                    clicked = secondary_button(ui, pal, action, ui.is_enabled()).clicked();
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true), |ui| {
+                    ui.label(RichText::new(icon).font(icon_font(14.0)).color(fg));
+                    ui.label(RichText::new(text).role(TextRole::Body).color(fg));
+                });
+            });
+        });
+    if tone == Tone::Danger {
+        announce_live(ui.ctx(), ui.id().with(("notice", text)), text, true);
+    }
+    clicked
+}
+
+/// Centered empty-state block: icon, title, hint.
+pub(super) fn empty_state(ui: &mut egui::Ui, pal: &ThemePalette, icon: &str, title: &str, hint: &str) {
+    ui.add_space(32.0);
+    ui.vertical_centered(|ui| {
+        ui.label(RichText::new(icon).font(icon_font(28.0)).color(pal.text_muted));
+        ui.label(RichText::new(title).font(role_font_weighted(TextRole::Title, Weight::SemiBold)).color(pal.text_primary));
+        ui.label(RichText::new(hint).role(TextRole::Body).color(pal.text_secondary));
+    });
+}
+
+/// Previous/next pager ("1–50 / 120"); returns -1, 0 or 1.
+pub(super) fn pager(ui: &mut egui::Ui, pal: &ThemePalette, start: usize, end: usize, total: usize) -> i32 {
+    let mut step = 0;
+    ui.horizontal(|ui| {
+        if icon_button(ui, pal, lucide::CHEVRON_LEFT, "Trang trước", start > 0).clicked() {
+            step = -1;
+        }
+        let first = if total == 0 { 0 } else { start + 1 };
+        ui.label(RichText::new(format!("{first}–{end} / {total}")).role(TextRole::Label).color(pal.text_secondary));
+        if icon_button(ui, pal, lucide::CHEVRON_RIGHT, "Trang sau", end < total).clicked() {
+            step = 1;
+        }
+    });
+    step
+}
+
+/// Background shape for a card or row painted after its contents were laid out: fill, 1px
+/// border, rounding 10 (rows) or 12 (cards).
+pub(super) fn card_shape(rect: Rect, rounding: f32, fill: Color32, stroke: Color32) -> egui::Shape {
+    egui::Shape::Rect(egui::epaint::RectShape::new(
+        rect,
+        Rounding::same(rounding),
+        fill,
+        Stroke::new(1.0_f32, stroke),
+    ))
+}
+
+/// Selected chip with a trailing ✕ icon; clicking it removes the filter it stands for.
+pub(super) fn removable_chip(ui: &mut egui::Ui, pal: &ThemePalette, label: &str, dot: Option<Color32>) -> egui::Response {
+    chip(ui, pal, true, label, dot, Some(lucide::X))
 }

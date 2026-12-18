@@ -5,6 +5,13 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Giao diện Công việc và Ghi chú
+
+- **Trang Công việc mới**: Đầu trang gọn với Danh sách | Lịch, Tải lại và nút Tạo mới. Bộ lọc thành chip có menu và số giá trị đang chọn. Dải tuần chọn ngày bằng chip; chip xem nhanh Quá hạn / Hôm nay / Sắp tới / Chưa có hạn kèm số đếm. Mỗi công việc là một thẻ: ô tích tròn, hạn (đỏ khi quá hạn), ưu tiên, tiến độ checklist, lặp và nhãn; bấm vào thẻ để mở.
+- **Lịch tháng và tuần dễ đọc hơn**: Ô ngày có pill giờ + tiêu đề, hôm nay được khoanh, ngày chọn có viền. Màn hình rộng có cột "trong ngày" bên phải liệt kê đủ các mục của ngày đang chọn.
+- **Chi tiết mở bên phải**: Công việc và ghi chú mở trong ngăn kéo bên phải thay cho hộp thoại giữa màn hình. Các trường xếp theo hàng (Loại, Trạng thái, Ưu tiên, Nhãn, Bắt đầu, Hạn, Lặp lại, Nhắc trước); nhắc trước chọn bằng chip.
+- **Bảng Ghi chú dạng thẻ**: Thẻ xếp so le, phủ màu theo màu ghi chú, hiện checklist, lời nhắc, số tệp và nhãn. Thêm ô "Ghi nhanh một ý…" phía trên, nút đổi lưới/danh sách, chip lọc nhãn bỏ được từng nhãn. Màu ghi chú chọn bằng ô tròn; lỗi lưu hiện bằng banner đỏ.
+
 ## [0.7.0] - 2026-12-18
 
 ### Công việc

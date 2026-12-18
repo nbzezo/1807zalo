@@ -1001,10 +1001,15 @@ impl ZaloGuiApp {
 
     pub(super) fn render_personal_notes(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         self.load_personal_notes();
+        let mut create = None;
+        let mut manage_labels = false;
+        let mut selected = None;
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(pal.bg_app).inner_margin(16.0))
+            .frame(egui::Frame::none().fill(pal.bg_app).inner_margin(Margin::symmetric(20.0, 16.0)))
             .show(ctx, |ui| {
                 ui.push_id(("notes_board", self.user_uin.clone()), |ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
                     ui.add_enabled_ui(
                         !self.notes_ui.editor_open && self.notes_ui.message_import.is_none() && !self.account_switch_in_flight,
                         |ui| {
@@ -1013,114 +1018,107 @@ impl ZaloGuiApp {
                                 self.notes_ui.query.clone(),
                                 self.notes_ui.labels.clone(),
                             );
-                            ui.label(RichText::new("Ghi chú").role(TextRole::Heading));
-                            ui.horizontal_wrapped(|ui| {
-                                for (view, title) in [
-                                    (NoteView::All, "Tất cả"),
-                                    (NoteView::Archive, "Lưu trữ"),
-                                    (NoteView::Trash, "Thùng rác"),
-                                ] {
-                                    if ui
-                                        .selectable_label(
-                                            self.notes_ui.view.unwrap_or(NoteView::All) == view,
-                                            title,
-                                        )
-                                        .clicked()
-                                    {
+                            let mut view = self.notes_ui.view.unwrap_or(NoteView::All);
+                            let wide = ui.available_width() >= 640.0;
+                            let mut header_controls = |ui: &mut egui::Ui| {
+                                {
+                                    if view == NoteView::All && controls::primary_button(ui, pal, "Tạo ghi chú", true).clicked() {
+                                        create = Some(false);
+                                    }
+                                    if controls::icon_button(ui, pal, lucide::REFRESH, "Tải lại", true).clicked() {
+                                        self.notes_ui.loaded = false;
+                                    }
+                                    let (icon, tip) = if self.notes_ui.list {
+                                        (lucide::LAYOUT_GRID, "Xem dạng lưới")
+                                    } else {
+                                        (lucide::LIST, "Xem dạng danh sách")
+                                    };
+                                    if controls::icon_button(ui, pal, icon, tip, true).clicked() {
+                                        self.notes_ui.list = !self.notes_ui.list;
+                                    }
+                                    if controls::segmented(ui, pal, &mut view, &[(NoteView::All, "Tất cả"), (NoteView::Archive, "Lưu trữ"), (NoteView::Trash, "Thùng rác")]) {
                                         self.notes_ui.view = Some(view);
                                         self.notes_ui.loaded = false;
                                     }
                                 }
-                                outlined_checkbox(ui, &mut self.notes_ui.list, "Danh sách");
+                            };
+                            let count = self.notes_ui.notes.len();
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Ghi chú").font(role_font_weighted(TextRole::Heading, Weight::SemiBold)));
+                                ui.label(RichText::new(format!("{count} ghi chú")).role(TextRole::Label).color(pal.text_muted));
+                                if wide {
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), &mut header_controls);
+                                }
                             });
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.notes_ui.query)
-                                    .hint_text("Tìm tiêu đề hoặc nội dung")
-                                    .desired_width(ui.available_width()),
-                            )
-                            .named("Tìm ghi chú");
+                            if !wide {
+                                ui.horizontal_wrapped(&mut header_controls);
+                            }
                             ui.horizontal_wrapped(|ui| {
-                                ui.menu_button("Lọc nhãn", |ui| {
-                                    for label in &self.shared_labels.catalog {
-                                        let mut active = self.notes_ui.labels.contains(&label.id);
+                                let width = ui.available_width().min(360.0);
+                                controls::search_field(ui, pal, &mut self.notes_ui.query, "Tìm tiêu đề hoặc nội dung", "Tìm ghi chú", width);
+                                let catalog = &self.shared_labels.catalog;
+                                let labels = &mut self.notes_ui.labels;
+                                controls::chip_menu(ui, pal, "Nhãn", labels.len(), |ui| {
+                                    if catalog.is_empty() {
+                                        ui.label("Chưa có nhãn.");
+                                    }
+                                    for label in catalog {
+                                        let mut active = labels.contains(&label.id);
                                         if shared_labels::label_checkbox(ui, label, &mut active) {
                                             if active {
-                                                self.notes_ui.labels.push(label.id);
+                                                labels.push(label.id);
                                             } else {
-                                                self.notes_ui.labels.retain(|id| *id != label.id);
+                                                labels.retain(|id| *id != label.id);
                                             }
                                         }
                                     }
+                                    ui.separator();
                                     if ui.button("Bỏ bộ lọc nhãn").clicked() {
-                                        self.notes_ui.labels.clear();
+                                        labels.clear();
+                                    }
+                                    if ui.button("Quản lý phân loại…").clicked() {
+                                        manage_labels = true;
                                     }
                                 });
-                                if ui.button("Quản lý phân loại").clicked() {
-                                    self.open_label_manager(false);
-                                }
-                                if ui.button("Tải lại").clicked() {
-                                    self.notes_ui.loaded = false;
+                                let active: Vec<_> = catalog.iter().filter(|label| labels.contains(&label.id)).collect();
+                                for label in active {
+                                    let chip = controls::removable_chip(ui, pal, &label.name, Some(rgb(label.color)))
+                                        .on_hover_text_named(format!("Bỏ lọc nhãn {}", label.name));
+                                    if chip.clicked() {
+                                        labels.retain(|id| *id != label.id);
+                                    }
                                 }
                             });
                             if !self.notes_ui.error.is_empty() {
-                                ui.label(&self.notes_ui.error);
+                                controls::notice(ui, pal, controls::Tone::Danger, &self.notes_ui.error, None);
                             }
-                            if !self.notes_ui.cleanup_pending.is_empty() {
-                                ui.label(
-                                    "Còn bản sao tệp chưa dọn được. Nội dung đã lưu vẫn được giữ.",
-                                );
-                                if ui.button("Thử dọn tệp lại").clicked() {
-                                    self.notes_ui.cleanup_pending.retain_mut(|draft| {
-                                        let owner = draft.note.account_id.clone();
-                                        let Ok(store) = crate::store::MessageStore::open(
-                                            &crate::store::db_path_for_account(&owner),
-                                        ) else {
-                                            return true;
-                                        };
-                                        let Ok(notes) = PersonalNotes::new(&store.conn, &owner)
-                                        else {
-                                            return true;
-                                        };
-                                        draft.cleanup_files(
-                                            &notes,
-                                            &crate::account_manager::accounts_dir(),
-                                        );
-                                        draft.cleanup_warning.is_some()
-                                    });
-                                }
-                            }
-                            if let Some(draft) = self.notes_ui.drafts.get(&self.user_uin) {
-                                if draft.dirty && ui.button("Tiếp tục bản nháp chưa lưu").clicked()
-                                {
-                                    self.notes_ui.editor_open = true;
-                                    self.notes_ui.focus_editor = true;
-                                }
-                            }
-                            if self.notes_ui.view.unwrap_or(NoteView::All) == NoteView::All {
-                                ui.horizontal_wrapped(|ui| {
-                                    for (checklist, title) in
-                                        [(false, "Tạo ghi chú"), (true, "Tạo danh sách việc")]
-                                    {
-                                        if ui.button(title).clicked() {
-                                            if let Ok(mut note) = PersonalNote::new(&self.user_uin)
-                                            {
-                                                if checklist {
-                                                    note.checklist.push(ChecklistItem::default());
-                                                }
-                                                self.edit_personal_note(ctx, note);
-                                            }
-                                        }
-                                    }
+                            if !self.notes_ui.cleanup_pending.is_empty()
+                                && controls::notice(ui, pal, controls::Tone::Warning, "Còn bản sao tệp chưa dọn được. Nội dung đã lưu vẫn được giữ.", Some("Thử dọn tệp lại"))
+                            {
+                                self.notes_ui.cleanup_pending.retain_mut(|draft| {
+                                    let owner = draft.note.account_id.clone();
+                                    let Ok(store) = crate::store::MessageStore::open(&crate::store::db_path_for_account(&owner)) else {
+                                        return true;
+                                    };
+                                    let Ok(notes) = PersonalNotes::new(&store.conn, &owner) else {
+                                        return true;
+                                    };
+                                    draft.cleanup_files(&notes, &crate::account_manager::accounts_dir());
+                                    draft.cleanup_warning.is_some()
                                 });
                             }
-                            ui.separator();
-                            if filters_before
-                                != (
-                                    self.notes_ui.view,
-                                    self.notes_ui.query.clone(),
-                                    self.notes_ui.labels.clone(),
-                                )
+                            if self.notes_ui.drafts.get(&self.user_uin).is_some_and(|draft| draft.dirty)
+                                && controls::notice(ui, pal, controls::Tone::Info, "Bạn có một bản nháp chưa lưu.", Some("Tiếp tục bản nháp chưa lưu"))
                             {
+                                self.notes_ui.editor_open = true;
+                                self.notes_ui.focus_editor = true;
+                            }
+                            if view == NoteView::All {
+                                if let Some(checklist) = quick_capture(ui, pal) {
+                                    create = Some(checklist);
+                                }
+                            }
+                            if filters_before != (self.notes_ui.view, self.notes_ui.query.clone(), self.notes_ui.labels.clone()) {
                                 self.notes_ui.page = 0;
                             }
                             let query = self.notes_ui.query.trim().to_lowercase();
@@ -1135,207 +1133,74 @@ impl ZaloGuiApp {
                                             || n.body.to_lowercase().contains(&query))
                                 })
                                 .collect();
-                            if visible.is_empty() {
-                                ui.label("Chưa có ghi chú phù hợp.");
-                            }
-                            let columns = if self.notes_ui.list {
-                                1
-                            } else {
-                                ((ui.available_width() / 260.0) as usize).max(1)
-                            };
-                            let range = super::note_board::page_range(
-                                &mut self.notes_ui.page,
-                                visible.len(),
-                            );
+                            let range = super::note_board::page_range(&mut self.notes_ui.page, visible.len());
                             if visible.len() > super::note_board::PAGE_SIZE {
-                                ui.horizontal_wrapped(|ui| {
-                                    if ui
-                                        .add_enabled(
-                                            self.notes_ui.page > 0,
-                                            egui::Button::new("Trang trước"),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.notes_ui.page = self.notes_ui.page.saturating_sub(1);
-                                    }
-                                    ui.label(format!(
-                                        "{}–{} / {} ghi chú",
-                                        range.start + 1,
-                                        range.end,
-                                        visible.len()
-                                    ));
-                                    if ui
-                                        .add_enabled(
-                                            range.end < visible.len(),
-                                            egui::Button::new("Trang sau"),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.notes_ui.page = self.notes_ui.page.saturating_add(1);
-                                    }
-                                });
+                                match controls::pager(ui, pal, range.start, range.end, visible.len()) {
+                                    -1 => self.notes_ui.page = self.notes_ui.page.saturating_sub(1),
+                                    1 => self.notes_ui.page = self.notes_ui.page.saturating_add(1),
+                                    _ => {}
+                                }
                             }
-                            let range = super::note_board::page_range(
-                                &mut self.notes_ui.page,
-                                visible.len(),
-                            );
+                            let range = super::note_board::page_range(&mut self.notes_ui.page, visible.len());
                             let visible = &visible[range];
-                            let mut selected = None;
+                            let list = self.notes_ui.list;
                             egui::ScrollArea::vertical()
-                                .id_salt((
-                                    "notes_scroll",
-                                    &self.user_uin,
-                                    self.notes_ui.page,
-                                    &query,
-                                    &self.notes_ui.labels,
-                                ))
+                                .id_salt(("notes_scroll", &self.user_uin, self.notes_ui.page, &query, &self.notes_ui.labels))
+                                .auto_shrink([false, false])
                                 .show(ui, |ui| {
-                                    for (pinned, heading) in
-                                        [(true, "Đã ghim"), (false, "Ghi chú khác")]
-                                    {
-                                        let group: Vec<_> = visible
-                                            .iter()
-                                            .copied()
-                                            .filter(|n| n.pinned == pinned)
-                                            .collect();
+                                    if visible.is_empty() {
+                                        let (title, hint) = match view {
+                                            NoteView::Trash => ("Thùng rác trống", "Ghi chú đã xóa sẽ nằm ở đây."),
+                                            NoteView::Archive => ("Chưa có ghi chú lưu trữ", "Lưu trữ ghi chú để cất khỏi bảng chính mà không xóa."),
+                                            NoteView::All => ("Chưa có ghi chú phù hợp", "Ghi nhanh một ý ở ô phía trên hoặc bỏ bộ lọc."),
+                                        };
+                                        controls::empty_state(ui, pal, lucide::STICKY_NOTE, title, hint);
+                                    }
+                                    let width = if list { ui.available_width().min(720.0) } else { ui.available_width() };
+                                    let columns = if list { 1 } else { (((width + 12.0) / (NOTE_CARD_MIN + 12.0)) as usize).max(1) };
+                                    let pinned_any = visible.iter().any(|note| note.pinned);
+                                    for (pinned, heading) in [(true, "Đã ghim"), (false, "Khác")] {
+                                        let group: Vec<_> = visible.iter().copied().filter(|n| n.pinned == pinned).collect();
                                         if group.is_empty() {
                                             continue;
                                         }
-                                        ui.label(RichText::new(heading).role(TextRole::Title));
-                                        for row in group.chunks(columns) {
+                                        if pinned_any {
+                                            controls::section_header(ui, pal, heading, Some(group.len()), None);
+                                        }
+                                        ui.allocate_ui(Vec2::new(width, 0.0), |ui| {
+                                            ui.spacing_mut().item_spacing = Vec2::splat(12.0);
                                             ui.columns(columns, |uis| {
-                                                for (index, note) in row.iter().enumerate() {
-                                                    let ui = &mut uis[index];
-                                                    let card = egui::Frame::none()
-                                                        .fill(pal.bg_elevated)
-                                                        .stroke(Stroke::new(
-                                                            1.0_f32,
-                                                            note_accent(pal, note.color),
-                                                        ))
-                                                        .rounding(8.0)
-                                                        .inner_margin(12.0)
-                                                        .show(ui, |ui| {
-                                                            ui.set_min_width(ui.available_width());
-                                                            ui.style_mut().wrap_mode =
-                                                                Some(egui::TextWrapMode::Wrap);
-                                                            let title =
-                                                                if note.title.trim().is_empty() {
-                                                                    "Ghi chú không tiêu đề"
-                                                                } else {
-                                                                    &note.title
-                                                                };
-                                                            ui.label(
-                                                                RichText::new(
-                                                                    super::note_board::preview(
-                                                                        title, 100,
-                                                                    ),
-                                                                )
-                                                                .role(TextRole::Title),
-                                                            );
-                                                            let preview =
-                                                                super::note_board::preview(
-                                                                    &note.body, 240,
-                                                                );
-                                                            ui.label(
-                                                                RichText::new(preview)
-                                                                    .role(TextRole::Body),
-                                                            );
-                                                            if let Some(status) = note.id.and_then(|id| self.notes_ui.reminder_statuses.get(&id)) {
-                                                                ui.label(RichText::new(note_reminder_status_text(*status)).role(TextRole::Caption));
-                                                            }
-                                                            for item in
-                                                                note.checklist.iter().take(4)
-                                                            {
-                                                                ui.label(format!(
-                                                                    "{} {}",
-                                                                    if item.checked {
-                                                                        "[x]"
-                                                                    } else {
-                                                                        "[ ]"
-                                                                    },
-                                                                    super::note_board::preview(
-                                                                        &item.text, 80
-                                                                    )
-                                                                ));
-                                                            }
-                                                            if note.checklist.len() > 4 {
-                                                                ui.label(format!(
-                                                                    "Còn {} mục",
-                                                                    note.checklist.len() - 4
-                                                                ));
-                                                            }
-                                                            ui.label(
-                                                                RichText::new(format!(
-                                                                    "Màu: {}",
-                                                                    note_color_name(note.color)
-                                                                ))
-                                                                .role(TextRole::Caption),
-                                                            );
-                                                            ui.horizontal_wrapped(|ui| {
-                                                                let attached: Vec<_> = self
-                                                                    .shared_labels
-                                                                    .catalog
-                                                                    .iter()
-                                                                    .filter(|label| {
-                                                                        note.label_ids
-                                                                            .contains(&label.id)
-                                                                    })
-                                                                    .collect();
-                                                                for label in attached.iter().take(3)
-                                                                {
-                                                                    ui.label(
-                                                                        super::note_board::preview(
-                                                                            &label.name,
-                                                                            32,
-                                                                        ),
-                                                                    );
-                                                                }
-                                                                if attached.len() > 3 {
-                                                                    ui.label(format!(
-                                                                        "Còn {} nhãn",
-                                                                        attached.len() - 3
-                                                                    ));
-                                                                }
-                                                            });
-                                                        });
-                                                    let response = ui
-                                                        .interact(
-                                                            card.response.rect,
-                                                            Id::new((
-                                                                "note_card",
-                                                                &self.user_uin,
-                                                                note.id,
-                                                            )),
-                                                            Sense::click(),
-                                                        )
-                                                        .named(&format!(
-                                                            "Mở ghi chú {}",
-                                                            note.title
-                                                        ))
-                                                        .on_hover_cursor(CursorIcon::PointingHand);
-                                                    if response.hovered() || response.has_focus() {
-                                                        ui.painter().rect_stroke(
-                                                            response.rect,
-                                                            Rounding::same(8.0),
-                                                            Stroke::new(2.0_f32, pal.primary),
-                                                        );
-                                                    }
-                                                    if response.clicked() {
-                                                        selected = Some((*note).clone());
+                                                for (column, ui) in uis.iter_mut().enumerate() {
+                                                    for note in group.iter().skip(column).step_by(columns) {
+                                                        let reminder = note.id.and_then(|id| self.notes_ui.reminder_statuses.get(&id)).map(|status| note_reminder_status_text(*status));
+                                                        let card = NoteCard { note, labels: &self.shared_labels.catalog, reminder, account: &self.user_uin };
+                                                        if card.show(ui, pal).clicked() {
+                                                            selected = Some((*note).clone());
+                                                        }
                                                     }
                                                 }
                                             });
-                                            ui.add_space(8.0);
-                                        }
+                                        });
+                                        ui.add_space(8.0);
                                     }
                                 });
-                            if let Some(note) = selected {
-                                self.edit_personal_note(ctx, note);
-                            }
                         },
                     );
                 });
             });
+        if manage_labels {
+            self.open_label_manager(false);
+        }
+        if let Some(checklist) = create {
+            if let Ok(mut note) = PersonalNote::new(&self.user_uin) {
+                if checklist {
+                    note.checklist.push(ChecklistItem::default());
+                }
+                self.edit_personal_note(ctx, note);
+            }
+        } else if let Some(note) = selected {
+            self.edit_personal_note(ctx, note);
+        }
         self.render_note_editor(ctx, pal);
         self.render_note_import(ctx);
         self.render_note_file_chooser(ctx);
@@ -1686,23 +1551,15 @@ impl ZaloGuiApp {
         let mut source_to_open = None;
         let mut choose_conversation_file = None;
         let title_id = Id::new(("note_title", &account, self.notes_ui.editor_nonce));
-        egui::Window::new("Chỉnh sửa ghi chú")
-            .id(Id::new((
-                "note_editor",
-                &account,
-                self.notes_ui.editor_nonce,
-            )))
+        let heading = if draft.note.id.is_none() { "Ghi chú mới" } else { "Chỉnh sửa ghi chú" };
+        controls::drawer(heading, Id::new(("note_editor", &account, self.notes_ui.editor_nonce)), ctx.screen_rect())
             .open(&mut open)
-            .collapsible(false)
-            .resizable(true)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .default_width(560.0_f32.min((ctx.screen_rect().width() - 32.0).max(120.0)))
-            .max_width((ctx.screen_rect().width() - 32.0).max(120.0))
-            .max_height((ctx.screen_rect().height() - 64.0).max(120.0))
             .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
                 ui.horizontal_wrapped(|ui| {
-                    for (label, mode) in [("Thêm ảnh", attachments::PickMode::Images), ("Đính kèm", attachments::PickMode::Files)] {
-                        if ui.add_enabled(draft.note.deleted_at_ms.is_none() && self.notes_ui.picking.is_none(), egui::Button::new(label)).clicked() {
+                    let files_enabled = draft.note.deleted_at_ms.is_none() && self.notes_ui.picking.is_none();
+                    for (icon, label, mode) in [(lucide::IMAGE, "Thêm ảnh", attachments::PickMode::Images), (lucide::PAPERCLIP, "Đính kèm tệp", attachments::PickMode::Files)] {
+                        if controls::icon_button(ui, pal, icon, label, files_enabled).clicked() {
                             let nonce = self.notes_ui.editor_nonce;
                             if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::PickNoteAttachments { task: false, account: account.clone(), nonce, mode, paths: None, clipboard_image: false }).is_ok()) {
                                 self.notes_ui.picking = Some((account.clone(), nonce));
@@ -1712,7 +1569,7 @@ impl ZaloGuiApp {
                             }
                         }
                     }
-                    let choose = ui.add_enabled(draft.note.deleted_at_ms.is_none() && self.notes_ui.picking.is_none(), egui::Button::new("Tệp hội thoại"));
+                    let choose = controls::icon_button(ui, pal, lucide::FOLDER_OPEN, "Tệp trong hội thoại", files_enabled);
                     if choose.clicked() { choose_conversation_file = Some(choose.id); }
                     ui.add_enabled_ui(draft.note.deleted_at_ms.is_none(), |ui| {
                             ui.menu_button("Nhãn", |ui| {
@@ -1790,21 +1647,23 @@ impl ZaloGuiApp {
                     if ui.button("Đóng").clicked() {
                         close = true;
                     }
-                    ui.label(if draft.error.is_some() {
-                        "Chưa lưu được ghi chú"
+                    let (status, color) = if draft.error.is_some() {
+                        ("Chưa lưu được ghi chú", pal.danger_text)
                     } else if draft.dirty {
-                        "Đang chờ tự lưu…"
+                        ("Đang chờ tự lưu…", pal.text_muted)
                     } else if draft.note.id.is_none() {
-                        "Bản nháp mới"
+                        ("Bản nháp mới", pal.text_muted)
                     } else {
-                        "Đã lưu"
-                    });
+                        ("Đã lưu", pal.text_muted)
+                    };
+                    ui.label(RichText::new(status).role(TextRole::Caption).color(color));
                     if draft.error.is_some() && ui.button("Thử lưu lại").clicked() {
                         retry = true;
                     }
                 });
                 if let Some(reminder) = &draft.note.reminder {
-                    ui.label(RichText::new(format!("Lịch đã đặt: {} · {}", note_reminder_time(reminder.due_at_ms), note_repeat_name(reminder.repeat))).role(TextRole::Caption));
+                    let text = format!("Nhắc {} · {}", note_reminder_time(reminder.due_at_ms), note_repeat_name(reminder.repeat));
+                    controls::meta(ui, lucide::BELL, &text, pal.text_secondary);
                 }
                 if self.notes_ui.picking.as_ref().is_some_and(|(owner, nonce)| owner == &account && *nonce == self.notes_ui.editor_nonce) {
                     ui.label("Đang chọn hoặc sao chép tệp…");
@@ -1851,6 +1710,50 @@ impl ZaloGuiApp {
                     .show(ui, |ui| {
                         let trashed = draft.note.deleted_at_ms.is_some();
                         ui.add_enabled_ui(!trashed, |ui| {
+                            let response = ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut draft.note.title)
+                                        .id(title_id)
+                                        .font(role_font_weighted(TextRole::Title, Weight::SemiBold))
+                                        .hint_text("Tiêu đề")
+                                        .desired_width(ui.available_width()),
+                                )
+                                .named("Tiêu đề ghi chú");
+                            if self.notes_ui.focus_editor {
+                                response.request_focus();
+                                self.notes_ui.focus_editor = false;
+                            }
+                            ui.add(
+                                egui::TextEdit::multiline(&mut draft.note.body)
+                                    .hint_text("Ghi chú…")
+                                    .desired_rows(8)
+                                    .desired_width(ui.available_width()),
+                            )
+                            .named("Nội dung ghi chú");
+                            let mut remove = None;
+                            for (index, item) in draft.note.checklist.iter_mut().enumerate() {
+                                ui.push_id(index, |ui| {
+                                    ui.horizontal(|ui| {
+                                        outlined_checkbox(ui, &mut item.checked, "").named("Hoàn thành mục");
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut item.text)
+                                                .desired_width(
+                                                    (ui.available_width() - 64.0).max(40.0),
+                                                ),
+                                        )
+                                        .named("Nội dung mục");
+                                        if controls::icon_button(ui, pal, lucide::X, "Gỡ mục checklist", true).clicked() {
+                                            remove = Some(index);
+                                        }
+                                    });
+                                });
+                            }
+                            if let Some(index) = remove {
+                                draft.note.checklist.remove(index);
+                            }
+                            if ui.button("Thêm mục checklist").clicked() {
+                                draft.note.checklist.push(ChecklistItem::default());
+                            }
                             if let Some(source) = draft.note.source.clone() {
                                 if render_note_source(ui, &self.threads, &source) {
                                     source_to_open = Some(source);
@@ -1906,72 +1809,11 @@ impl ZaloGuiApp {
                                     self.notes_ui.previews.remove(&relative_path);
                                 }
                             }
-                            ui.label("Tiêu đề");
-                            let response = ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut draft.note.title)
-                                        .id(title_id)
-                                        .desired_width(ui.available_width()),
-                                )
-                                .named("Tiêu đề ghi chú");
-                            if self.notes_ui.focus_editor {
-                                response.request_focus();
-                                self.notes_ui.focus_editor = false;
-                            }
-                            ui.label("Nội dung");
-                            ui.add(
-                                egui::TextEdit::multiline(&mut draft.note.body)
-                                    .desired_rows(6)
-                                    .desired_width(ui.available_width()),
-                            )
-                            .named("Nội dung ghi chú");
-                            let mut remove = None;
-                            for (index, item) in draft.note.checklist.iter_mut().enumerate() {
-                                ui.push_id(index, |ui| {
-                                    ui.horizontal(|ui| {
-                                        outlined_checkbox(ui, &mut item.checked, "").named("Hoàn thành mục");
-                                        ui.add(
-                                            egui::TextEdit::singleline(&mut item.text)
-                                                .desired_width(
-                                                    (ui.available_width() - 64.0).max(40.0),
-                                                ),
-                                        )
-                                        .named("Nội dung mục");
-                                        if ui.button("Gỡ").named("Gỡ mục checklist").clicked()
-                                        {
-                                            remove = Some(index);
-                                        }
-                                    });
-                                });
-                            }
-                            if let Some(index) = remove {
-                                draft.note.checklist.remove(index);
-                            }
-                            if ui.button("Thêm mục checklist").clicked() {
-                                draft.note.checklist.push(ChecklistItem::default());
-                            }
-                            ui.horizontal_wrapped(|ui| {
-                                outlined_checkbox(ui, &mut draft.note.pinned, "Ghim");
+                            ui.separator();
+                            controls::property_row(ui, pal, "Màu", |ui| note_color_swatches(ui, pal, &mut draft.note.color));
+                            controls::property_row(ui, pal, "Hiển thị", |ui| {
+                                outlined_checkbox(ui, &mut draft.note.pinned, "Ghim lên đầu");
                                 outlined_checkbox(ui, &mut draft.note.archived, "Lưu trữ");
-                                egui::ComboBox::from_id_salt(("note_color", &account))
-                                    .selected_text(note_color_name(draft.note.color))
-                                    .show_ui(ui, |ui| {
-                                        for color in [
-                                            NoteColor::Default,
-                                            NoteColor::Red,
-                                            NoteColor::Orange,
-                                            NoteColor::Yellow,
-                                            NoteColor::Green,
-                                            NoteColor::Blue,
-                                            NoteColor::Purple,
-                                        ] {
-                                            ui.selectable_value(
-                                                &mut draft.note.color,
-                                                color,
-                                                note_color_name(color),
-                                            );
-                                        }
-                                    });
                             });
 
                         });
@@ -1989,11 +1831,7 @@ impl ZaloGuiApp {
                             }
                         }
                         if let Some(error) = &draft.error {
-                            ui.label(
-                                RichText::new(error)
-                                    .role(TextRole::Body)
-                                    .color(pal.text_primary),
-                            );
+                            controls::notice(ui, pal, controls::Tone::Danger, error, None);
                             if ui.button("Bỏ thay đổi…").clicked() {
                                 self.notes_ui.confirm_discard = true;
                             }
@@ -2228,4 +2066,173 @@ fn note_accent(pal: &ThemePalette, color: NoteColor) -> Color32 {
         NoteColor::Blue => 5,
     };
     rgb(crate::labels::DEFAULT_LABELS[index].1)
+}
+
+/// Narrowest masonry column on the notes board.
+const NOTE_CARD_MIN: f32 = 240.0;
+
+/// "Ghi nhanh" bar above the board: click to start a note, or the checklist icon for a list.
+fn quick_capture(ui: &mut egui::Ui, pal: &ThemePalette) -> Option<bool> {
+    let mut create = None;
+    let width = ui.available_width().min(560.0);
+    ui.horizontal(|ui| {
+        ui.add_space(((ui.available_width() - width) * 0.5).max(0.0));
+        egui::Frame::none()
+            .fill(pal.bg_elevated)
+            .stroke(Stroke::new(1.0_f32, pal.border))
+            .rounding(Rounding::same(12.0))
+            .inner_margin(Margin::symmetric(14.0, 4.0))
+            .show(ui, |ui| {
+                ui.set_width(width - 28.0);
+                ui.horizontal(|ui| {
+                    let size = Vec2::new((ui.available_width() - 38.0).max(80.0), 32.0);
+                    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+                    let response = response.on_hover_cursor(CursorIcon::Text).named("Ghi nhanh một ghi chú mới");
+                    ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, "Ghi nhanh một ý…", role_font(TextRole::Body), pal.text_muted);
+                    if response.clicked() {
+                        create = Some(false);
+                    }
+                    if controls::icon_button(ui, pal, lucide::LIST_CHECKS, "Tạo danh sách việc", true).clicked() {
+                        create = Some(true);
+                    }
+                });
+            });
+    });
+    create
+}
+
+/// One note on the board: tinted by its color, title, body, checklist preview, reminder,
+/// attachments and labels. The whole card opens the editor.
+struct NoteCard<'a> {
+    note: &'a PersonalNote,
+    labels: &'a [crate::labels::Label],
+    reminder: Option<String>,
+    account: &'a str,
+}
+
+impl NoteCard<'_> {
+    fn show(&self, ui: &mut egui::Ui, pal: &ThemePalette) -> egui::Response {
+        let note = self.note;
+        let accent = note_accent(pal, note.color);
+        let tinted = note.color != NoteColor::Default;
+        let background = ui.painter().add(egui::Shape::Noop);
+        let tint = ui.painter().add(egui::Shape::Noop);
+        let frame = egui::Frame::none().inner_margin(Margin::symmetric(14.0, 12.0)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.style_mut().interaction.selectable_labels = false;
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+            let title = note.title.trim();
+            if !title.is_empty() {
+                let room = if note.pinned { 18.0 } else { 0.0 };
+                ui.scope(|ui| {
+                    ui.set_max_width(ui.available_width() - room);
+                    let text = RichText::new(super::note_board::preview(title, 100))
+                        .font(role_font_weighted(TextRole::Title, Weight::SemiBold))
+                        .color(pal.text_primary);
+                    ui.add(egui::Label::new(text).wrap());
+                });
+            }
+            let body = super::note_board::preview(note.body.trim(), 280);
+            if !body.is_empty() {
+                ui.add(egui::Label::new(RichText::new(body).role(TextRole::Body).color(pal.text_primary)).wrap());
+            }
+            if title.is_empty() && note.body.trim().is_empty() && note.checklist.is_empty() {
+                ui.label(RichText::new("Ghi chú trống").role(TextRole::Body).color(pal.text_muted));
+            }
+            for item in note.checklist.iter().take(5) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+                    if item.checked {
+                        ui.painter().rect_filled(rect, Rounding::same(4.0), pal.text_muted);
+                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, lucide::CHECK, icon_font(10.0), pal.bg_elevated);
+                    } else {
+                        ui.painter().rect_stroke(rect, Rounding::same(4.0), Stroke::new(1.2_f32, pal.text_secondary));
+                    }
+                    let text = RichText::new(super::note_board::preview(&item.text, 80)).role(TextRole::Label);
+                    let text = if item.checked { text.strikethrough().color(pal.text_muted) } else { text.color(pal.text_primary) };
+                    ui.add(egui::Label::new(text).truncate());
+                });
+            }
+            if note.checklist.len() > 5 {
+                ui.label(RichText::new(format!("+{} mục", note.checklist.len() - 5)).role(TextRole::Caption).color(pal.text_muted));
+            }
+            let attached: Vec<_> = self.labels.iter().filter(|label| note.label_ids.contains(&label.id)).collect();
+            if self.reminder.is_some() || !note.attachments.is_empty() || !attached.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    if let Some(reminder) = &self.reminder {
+                        controls::meta(ui, lucide::BELL, reminder, pal.text_secondary);
+                    }
+                    if !note.attachments.is_empty() {
+                        controls::meta(ui, lucide::PAPERCLIP, &note.attachments.len().to_string(), pal.text_secondary);
+                    }
+                    for label in attached.iter().take(3) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let (rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                            ui.painter().circle_filled(rect.center(), 4.0, rgb(label.color));
+                            ui.label(RichText::new(super::note_board::preview(&label.name, 24)).role(TextRole::Caption).color(pal.text_secondary));
+                        });
+                    }
+                    if attached.len() > 3 {
+                        ui.label(RichText::new(format!("+{}", attached.len() - 3)).role(TextRole::Caption).color(pal.text_muted));
+                    }
+                });
+            }
+        });
+        let rect = frame.response.rect;
+        let response = ui
+            .interact(rect, Id::new(("note_card", self.account, note.id)), Sense::click())
+            .named(&format!("Mở ghi chú {}", note.title))
+            .on_hover_cursor(CursorIcon::PointingHand);
+        let stroke = if response.hovered() {
+            pal.text_muted
+        } else if tinted {
+            with_alpha(accent, 140)
+        } else {
+            pal.border
+        };
+        ui.painter().set(background, controls::card_shape(rect, 12.0, pal.bg_elevated, stroke));
+        if tinted {
+            let alpha = if pal.is_dark { 46 } else { 38 };
+            ui.painter().set(tint, egui::Shape::rect_filled(rect.shrink(1.0), Rounding::same(11.0), with_alpha(accent, alpha)));
+        }
+        if note.pinned {
+            let corner = rect.right_top() + Vec2::new(-16.0, 16.0);
+            ui.painter().text(corner, egui::Align2::CENTER_CENTER, lucide::PIN, icon_font(13.0), pal.text_secondary);
+        }
+        response
+    }
+}
+
+/// Color picker for a note: one swatch per color, the chosen one ringed.
+fn note_color_swatches(ui: &mut egui::Ui, pal: &ThemePalette, value: &mut NoteColor) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        for color in [
+            NoteColor::Default,
+            NoteColor::Red,
+            NoteColor::Orange,
+            NoteColor::Yellow,
+            NoteColor::Green,
+            NoteColor::Blue,
+            NoteColor::Purple,
+        ] {
+            let selected = *value == color;
+            let (rect, response) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+            response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, note_color_name(color)));
+            let response = response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(note_color_name(color));
+            let fill = if color == NoteColor::Default { pal.bg_elevated } else { note_accent(pal, color) };
+            ui.painter().circle(rect.center(), 9.0, fill, Stroke::new(1.0_f32, pal.border));
+            if selected {
+                ui.painter().circle_stroke(rect.center(), 11.5, Stroke::new(2.0_f32, pal.primary));
+            } else if response.hovered() {
+                ui.painter().circle_stroke(rect.center(), 11.5, Stroke::new(1.0_f32, pal.text_muted));
+            }
+            if response.clicked() {
+                *value = color;
+            }
+        }
+    });
 }

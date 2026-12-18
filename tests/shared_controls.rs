@@ -114,7 +114,7 @@ fn controls_follow_the_design_system() {
     for rounding in source.match_indices("Rounding::same(").map(|(at, _)| &source[at..]) {
         let value = rounding["Rounding::same(".len()..].split(')').next().unwrap_or_default();
         assert!(
-            ["6.0", "8.0", "11.0", "COMPACT_HEIGHT * 0.5"].contains(&value),
+            ["6.0", "8.0", "11.0", "COMPACT_HEIGHT * 0.5", "rounding"].contains(&value),
             "radius off the ladder: {value}"
         );
     }
@@ -142,4 +142,61 @@ fn task_editor_uses_the_shared_controls_and_keeps_escape_order() {
     // An open calendar counts as an open menu, so Escape closes it before the editor.
     assert!(editor.contains("menu_open |= start.popup_open || due.popup_open;"));
     assert!(!editor.contains("DD/MM/YYYY HH:MM (bắt buộc)"));
+}
+
+#[test]
+fn tasks_page_uses_the_redesigned_layout() {
+    let tasks = include_str!("../src/gui/personal_tasks.rs").replace("\r\n", "\n");
+    for call in [
+        "controls::segmented(ui, pal, &mut self.tasks_ui.calendar",
+        "controls::primary_button(ui, pal, \"Tạo mới\"",
+        "controls::search_field(",
+        "controls::chip_menu(ui, pal, \"Trạng thái\"",
+        "controls::chip_menu(ui, pal, \"Ưu tiên\"",
+        "controls::chip_menu(ui, pal, \"Nhãn\"",
+        "controls::chip_menu(ui, pal, \"Hội thoại\"",
+        "controls::notice(ui, pal, controls::Tone::Danger, &self.tasks_ui.error",
+        "controls::round_check(",
+        "fn calendar_grid(",
+        "fn agenda(",
+        "QuickView::Overdue",
+    ] {
+        assert!(tasks.contains(call), "{call}");
+    }
+    // Rows and cells are whole-surface click targets with children on top, not bare buttons.
+    assert!(tasks.contains("egui::UiBuilder::new().sense(Sense::click())"));
+    assert!(!tasks.contains("ui.group("));
+    assert!(!tasks.contains("ui.columns("));
+    let editor = include_str!("../src/gui/personal_task_editor.rs");
+    assert!(editor.contains("controls::drawer(heading"));
+    assert!(!editor.contains("egui::Window::new("));
+}
+
+#[test]
+fn notes_board_uses_cards_quick_capture_and_a_drawer() {
+    let notes = include_str!("../src/gui/personal_notes.rs").replace("\r\n", "\n");
+    let board = notes
+        .split("pub(super) fn render_personal_notes(")
+        .nth(1)
+        .and_then(|rest| rest.split("fn handle_note_file_input(").next())
+        .unwrap_or_default();
+    for call in [
+        "controls::segmented(ui, pal, &mut view",
+        "controls::search_field(",
+        "controls::chip_menu(ui, pal, \"Nhãn\"",
+        "controls::removable_chip(",
+        "quick_capture(ui, pal)",
+        "NoteCard {",
+        ".step_by(columns)",
+        "controls::notice(ui, pal, controls::Tone::Danger, &self.notes_ui.error",
+    ] {
+        assert!(board.contains(call), "{call}");
+    }
+    assert!(!board.contains("\"Màu: {}\""), "color shows as the card tint, not as text");
+    let editor = notes.split("fn render_note_editor(").nth(1).unwrap_or_default();
+    assert!(editor.contains("controls::drawer(heading"));
+    assert!(editor.contains("note_color_swatches(ui, pal, &mut draft.note.color)"));
+    assert!(!editor.contains("egui::ComboBox"));
+    // Errors in the editor read as errors, not as body text.
+    assert!(editor.contains("controls::notice(ui, pal, controls::Tone::Danger, error, None)"));
 }
