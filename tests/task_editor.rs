@@ -183,12 +183,12 @@ fn popup_wiring_has_real_actions_owner_recovery_and_fixed_controls() {
     assert!(popup.contains("TaskJob::Save { task: Box::new(task), token }"));
     assert!(popup.contains("egui::Modifiers::COMMAND, egui::Key::S"));
     assert!(popup.contains("egui::Key::Escape"));
-    assert!(popup.contains("pal.scrim"));
-    let cancel = popup.find("ui.button(\"Hủy\")").unwrap_or(usize::MAX);
-    let scroll = popup
-        .find(".max_height((screen.height() - 260.0)")
-        .unwrap_or(0);
-    assert!(cancel < scroll);
+    assert!(popup.contains("close |= pane.closed;"));
+    assert!(include_str!("../src/gui/controls.rs").contains("pal.scrim"));
+    // Lưu and Hủy sit in a footer under the scrolling body, as in the approved design.
+    let scroll = popup.find("egui::ScrollArea::vertical()").unwrap_or(usize::MAX);
+    let cancel = popup.find("controls::secondary_button(ui, pal, \"Hủy\", true)").unwrap_or(0);
+    assert!(scroll < cancel);
     assert!(!popup.contains("MessageStore::"));
     assert!(notes.contains("guard_task_editor(false)"));
     assert!(notes.contains("guard_task_editor(true)"));
@@ -300,13 +300,16 @@ fn task_modal_boundaries_cancel_late_open_and_preserve_note_drafts() {
 
 #[test]
 fn escape_closes_an_open_menu_before_the_editor() {
-    for (source, menus) in [
-        (include_str!("../src/gui/personal_task_editor.rs"), 4),
-        (include_str!("../src/gui/personal_notes.rs"), 2),
-    ] {
-        // The flag is set while the menu body is drawn: egui returns the menu response only in
-        // the frame that closes it.
-        assert_eq!(source.matches("menu_open = true;").count(), menus);
-        assert!(source.contains("&& !menu_was_open"));
+    let task = include_str!("../src/gui/personal_task_editor.rs").replace("\r\n", "\n");
+    let notes = include_str!("../src/gui/personal_notes.rs").replace("\r\n", "\n");
+    // Popovers report whether they were open at the start or end of the frame, so the Escape
+    // that closes one is not also taken as closing the editor.
+    assert!(include_str!("../src/gui/controls.rs").contains("open: was_open ||"));
+    assert!(task.contains("menu_open |= self.task_properties(ui, pal, &mut editor, files_enabled, &mut requests, !wide);"));
+    assert!(task.contains("menu_open |= more.open;"));
+    assert!(task.contains("if escape && menu_was_open {\n            ctx.memory_mut(|memory| memory.close_popup());\n        } else if escape {\n            close = true;"));
+    for popover in ["reminder", "labels", "colors", "more"] {
+        assert!(notes.contains(&format!("menu_open |= {popover}.open;")), "{popover}");
     }
+    assert!(notes.contains("let escape = pressed && !menu_was_open;"));
 }

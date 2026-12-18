@@ -142,6 +142,11 @@ pub enum TaskJob {
         at_ms: i64,
         state: Option<TaskState>,
     },
+    /// Undo of a quick add: remove the task just created.
+    Delete {
+        id: i64,
+        revision: i64,
+    },
 }
 
 pub enum TaskReply {
@@ -150,6 +155,8 @@ pub enum TaskReply {
     Opened(PersonalTask),
     SaveRejected(String),
     Saved(PersonalTask),
+    /// The task with this id was removed; its attachments may need cleanup.
+    Deleted(i64, Vec<crate::personal_notes::NoteAttachment>),
 }
 
 impl TaskWork {
@@ -281,6 +288,12 @@ impl TaskJob {
                     Ok(TaskReply::SaveRejected(error.to_string()))
                 }
             },
+            Self::Delete { id, revision } => {
+                if request.permit.is_cancelled() {
+                    bail!("Đã dừng hoàn tác.");
+                }
+                Ok(TaskReply::Deleted(*id, tasks.delete(*id, *revision)?))
+            }
             Self::List => {
                 let tasks = tasks.list()?;
                 if request.permit.is_cancelled() {

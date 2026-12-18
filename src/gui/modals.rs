@@ -2153,7 +2153,8 @@ impl ZaloGuiApp {
         };
         let kind = self.toast_kind;
         let retry = if allow_interact { self.toast_retry.clone() } else { None };
-        let lifetime = super::toast::toast_lifetime_ms(kind, text.chars().count(), reveal_path.is_some());
+        let undo = if allow_interact { self.toast_undo.clone() } else { None };
+        let lifetime = super::toast::toast_lifetime_ms(kind, text.chars().count(), reveal_path.is_some() || undo.is_some());
         let elapsed_ms = ts.elapsed().as_millis() as u64;
         if lifetime.is_some_and(|l| elapsed_ms > l) {
             self.clear_toast();
@@ -2227,10 +2228,16 @@ impl ZaloGuiApp {
         let remaining_frac = lifetime.map(|l| (1.0 - (elapsed_ms as f32 / l.max(1) as f32)).clamp(0.0, 1.0));
         let mut reveal_clicked = false;
         let mut retry_clicked = false;
+        let mut undo_clicked = false;
         let mut dismiss_clicked = false;
+        let (toast_align, toast_offset) = if self.tasks_ui.open || self.notes_ui.open {
+            (egui::Align2::RIGHT_BOTTOM, Vec2::new(-16.0, -16.0 + slide_y))
+        } else {
+            (egui::Align2::RIGHT_TOP, Vec2::new(-16.0, top_gap - slide_y))
+        };
         let area = egui::Area::new(Id::new("floating_toast_notice"))
             .order(egui::Order::Tooltip)
-            .anchor(egui::Align2::RIGHT_TOP, Vec2::new(-16.0, top_gap - slide_y))
+            .anchor(toast_align, toast_offset)
             .interactable(true)
             .show(ctx, |ui| {
                 let frame_resp = egui::Frame::none()
@@ -2326,13 +2333,29 @@ impl ZaloGuiApp {
                                             .on_hover_text_named("Mở thư mục chứa tập tin vừa lưu")
                                             .clicked();
                                     }
+                                    if undo.is_some() {
+                                        ui.add_space(5.0);
+                                        let btn = egui::Button::new(
+                                            RichText::new(format!("{} Hoàn tác", lucide::UNDO_2))
+                                                .role(TextRole::Label)
+                                                .color(pal.primary_text),
+                                        )
+                                        .fill(pal.bg_elevated)
+                                        .stroke(Stroke::new(1.0_f32, pal.border))
+                                        .rounding(Rounding::same(6.0))
+                                        .min_size(Vec2::new(88.0, 26.0));
+                                        undo_clicked = ui
+                                            .add(btn)
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .clicked();
+                                    }
                                     if retry.is_some() {
                                         ui.add_space(5.0);
                                         let btn = egui::Button::new(
                                             RichText::new(format!(
                                                 "{} {}",
                                                 lucide::REFRESH,
-                                                super::toast::TOAST_RETRY_LABEL
+                                                if retry == Some(super::RetryAction::NoteDraft) { "Thử lưu lại" } else { super::toast::TOAST_RETRY_LABEL }
                                             ))
                                             .role(TextRole::Label)
                                             .color(pal.primary_fg),
@@ -2414,6 +2437,13 @@ impl ZaloGuiApp {
             self.clear_toast();
             if let Some(action) = retry {
                 self.run_retry_action(action);
+            }
+            return;
+        }
+        if undo_clicked {
+            self.clear_toast();
+            if let Some(action) = undo {
+                self.run_undo_action(action);
             }
             return;
         }

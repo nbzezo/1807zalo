@@ -279,6 +279,22 @@ impl<'a> Labels<'a> {
     }
 
     /// Called only after the UI confirms removal across all target kinds.
+    /// How many conversations, notes, tasks and folders carry each label.
+    pub fn usage(&self) -> Result<HashMap<i64, usize>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT label_id, COUNT(*) FROM shared_label_links WHERE account_id=?1 GROUP BY label_id",
+        )?;
+        let rows = stmt.query_map(params![self.account], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        let mut usage = HashMap::new();
+        for row in rows {
+            let (id, count) = row?;
+            usage.insert(id, usize::try_from(count).unwrap_or(0));
+        }
+        Ok(usage)
+    }
+
     pub fn delete(&self, id: i64) -> Result<()> {
         self.require_label(id)?;
         let tx = self.conn.unchecked_transaction()?;

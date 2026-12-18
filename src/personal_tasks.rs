@@ -412,6 +412,38 @@ impl<'a> PersonalTasks<'a> {
         Ok(task)
     }
 
+    /// Remove a task with its related people, files, label links, reminder record and save
+    /// tokens (Hoàn tác right after a quick add). `revision` refuses a task changed since it
+    /// was shown. Returns its attachments so owned copies can be cleaned up.
+    pub fn delete(&self, id: i64, revision: i64) -> Result<Vec<NoteAttachment>> {
+        let task = self.load(id)?.context("Công việc không còn khả dụng.")?;
+        if task.revision != revision {
+            bail!("Công việc đã thay đổi nên không hoàn tác được.");
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        for table in [
+            "personal_task_reminder_deliveries",
+            "personal_task_save_operations",
+            "personal_task_related",
+            "personal_task_attachments",
+        ] {
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE account_id=?1 AND task_id=?2"),
+                params![self.account, id],
+            )?;
+        }
+        Labels::new(&tx, self.account)?.clear_links(LabelTarget::Task, &id.to_string())?;
+        let changed = tx.execute(
+            "DELETE FROM personal_tasks WHERE account_id=?1 AND id=?2 AND revision=?3",
+            params![self.account, id, revision],
+        )?;
+        if changed != 1 {
+            bail!("Công việc đã thay đổi nên không hoàn tác được.");
+        }
+        tx.commit()?;
+        Ok(task.attachments)
+    }
+
     pub fn load(&self, id: i64) -> Result<Option<PersonalTask>> {
         if !self.conn.is_autocommit() {
             bail!("Hãy hoàn tất giao dịch trước khi đọc công việc");

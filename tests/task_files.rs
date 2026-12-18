@@ -217,8 +217,8 @@ fn task_file_ui_reuses_worker_and_freezes_pending_payload() {
     assert!(!files.contains("std::fs::"));
     assert!(editor.contains("save && !self.tasks_ui.loading && !self.task_files_busy()"));
     assert!(editor.contains("queue_task_file_cleanup"));
-    assert!(editor.contains("Gỡ nguồn tin nhắn"));
-    assert!(editor.contains("Gỡ tệp"));
+    assert!(editor.contains("Gỡ liên kết tin gốc"));
+    assert!(editor.contains("if response.remove { remove = Some(index); }"));
     assert!(worker.contains("WorkerCmd::PickNoteAttachments { task, account, nonce"));
     assert!(worker.contains("GuiEvent::NoteAttachmentsPicked { task, account, nonce"));
 }

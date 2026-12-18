@@ -5,6 +5,55 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-18
+
+### Chi tiết Công việc và Ghi chú mở thành cửa sổ nổi
+
+- **Cửa sổ nổi**: Mở hoặc tạo công việc, ghi chú thì hiện cửa sổ nổi giữa màn hình thay cho ngăn bên phải. Trang phía sau không bị phủ mờ và vẫn bấm được. Kéo để di chuyển, kéo góc để đổi cỡ. Thanh tiêu đề có tên mục và các nút Ghim, Thu nhỏ, Phóng to, Đóng.
+- **Ghim thành cột phải**: Bấm Ghim trên thanh tiêu đề để chuyển cửa sổ thành cột bên phải như trước (cửa sổ rộng từ 1100px); bấm lại để trả về cửa sổ nổi. Thu nhỏ thành thanh nhỏ ở góc dưới phải; Phóng to phủ kín cửa sổ. Cửa sổ ứng dụng hẹp hơn 800px thì chi tiết phủ gần kín trên nền mờ.
+- **Ghi chú**: "Ghi chú mới", Ctrl+N và ô "Ghi nhanh một ý…" mở cửa sổ ghi chú mới (con trỏ ở ô nội dung, checklist thì ở dòng đầu); đóng khi chưa gõ gì thì không tạo ghi chú. Bỏ ô soạn ngay trên bảng. Thanh công cụ chuyển xuống đáy cửa sổ, kèm "Sửa lần cuối …" và nút Đóng.
+- **Công việc**: Cửa sổ rộng chia hai cột; cột phải có "Thêm vào công việc" và "Thao tác" (Mở tin gốc, Đánh dấu đã hủy).
+- **Sửa lỗi**: Nút "Tạo ▾" và "Ghi chú mới ▾" không còn bị đảo mũi tên sang trái và cắt ở mép phải. Ô Ghi nhanh không còn xếp ngang làm chữ "Tự lưu" bị bóp dọc.
+- **Tài liệu**: Hướng dẫn và checklist triển khai trong `docs/design/cua-so-noi-chi-tiet.md`.
+
+## [0.9.1] - 2026-12-18
+
+### Công việc và Ghi chú theo đúng thiết kế đã duyệt
+
+- **Danh sách công việc**: Nút tách đôi "Tạo ▾" (Công việc Ctrl+N, Lịch hẹn, Tải lại). Ô tìm có một nút "Bộ lọc" gom Trạng thái, Ưu tiên, Nhãn, Hội thoại, kèm "Bỏ lọc" và số kết quả. Dòng công việc gọn, một dòng phụ "giờ · tiến độ · số tệp". Mỗi nhóm có dòng "Thêm công việc" điền sẵn ngày của nhóm. Enter thêm và giữ ô mở; Shift+Enter hoặc "Mở chi tiết" thêm rồi mở. Thêm nhanh dùng được cả khi ngăn chi tiết đang mở. Sau khi thêm có thông báo kèm nút "Hoàn tác".
+- **Ngăn chi tiết công việc**: Công việc | Lịch hẹn ở đầu ngăn, dòng phụ nguồn tạo, menu ⋯ (Mở tin gốc, Gỡ liên kết tin gốc, Tệp trong hội thoại…, Đánh dấu đã hủy). Thuộc tính thành ô có nhãn nhỏ phía trên; thuộc tính chưa đặt nằm ở hàng "Thêm" dạng chip viền đứt. Chọn ngày bằng lịch tháng có chip nhanh và ô gõ "mai 9h", "20/12 17:00". Lịch hẹn ghi thời gian thành một cặp "09:30 → 10:30 · 1 giờ". Popover Nhãn tạo được nhãn mới; popover Liên quan có "Đã chọn" và "Gần đây". Checklist có "Ẩn mục đã xong", Enter thêm dòng mới. Tệp đính kèm thành lưới ô. Nút Lưu ghi kèm "Ctrl+S". Hộp "Bỏ thay đổi chưa lưu?" nêu tên công việc và có thêm nút Lưu.
+- **Bảng ghi chú**: Nút tách đôi "Ghi chú mới ▾" (Ghi chú, Checklist, Ghi chú có ảnh). Kiểu xem Lưới | Danh sách. Lọc nhãn bằng chip "Mọi nhãn" và từng nhãn. Bấm ô "Ghi nhanh một ý…" để soạn ngay trên bảng: Esc hoặc bấm ra ngoài thì lưu, để trống thì bỏ. Thẻ có nguồn tin nhắn ghi "Từ tin nhắn của …". Thùng rác và Lưu trữ có dòng giải thích và nút Khôi phục, Xóa vĩnh viễn…, Bỏ lưu trữ ngay trên thẻ.
+- **Ngăn soạn ghi chú**: Dòng trạng thái "Đã lưu lúc 14:32". Menu ⋮ có Tạo công việc từ ghi chú, Tệp trong hội thoại…, Gỡ nguồn tin nhắn, Bỏ thay đổi…. Popover nhắc có Sau 15 phút, Sau 30 phút, Hôm nay 18:30, Mai 08:00. Enter trong checklist thêm dòng. Tệp thành lưới ô. Tin gốc thành thẻ có "Mở trong hội thoại ↗". Hộp xóa và bỏ thay đổi nêu tên, số tệp và giờ đã lưu. Tự lưu lỗi thì có thông báo kèm "Thử lưu lại". Xem ảnh lớn chuyển ảnh bằng ←/→.
+- **Hộp dùng chung**: "Chọn tệp hội thoại" thành một hộp hai cột (hội thoại | tệp), chọn rồi bấm Đính kèm. Cửa sổ nhắc ghi "Bạn có công việc đến hạn", dòng "Hạn 17:00 hôm nay · còn 15 phút" và nút "Để sau 15 phút". Quản lý phân loại hiện số mục của mỗi nhãn, sửa ngay trên dòng; hộp xóa phân loại nêu số mục bị gỡ.
+- **Tài liệu**: Toàn bộ thiết kế và bảng đối chiếu nằm trong `docs/design/cong-viec-ghi-chu.md`.
+
+## [0.9.0] - 2026-12-18
+
+### Ngăn chi tiết Công việc và Ghi chú
+
+- **Ngăn chi tiết gắn cạnh danh sách**: Trên cửa sổ rộng từ 1100px, chi tiết công việc và trình soạn ghi chú nằm cạnh danh sách, danh sách vẫn bấm được. Cửa sổ hẹp hơn thì ngăn phủ lên danh sách như trước. Đổi sang công việc khác khi còn thay đổi chưa lưu sẽ hỏi trước.
+- **Chi tiết công việc**: Ô tích hoàn thành cạnh tiêu đề. Trạng thái, Ưu tiên, Nhãn, Nhắc & lặp và Liên quan thành hàng huy hiệu, mỗi huy hiệu mở bảng chọn riêng. Checklist có thanh tiến độ. Lưu (Ctrl+S) và Hủy nằm ở chân ngăn, kèm dòng "Có thay đổi chưa lưu".
+- **Thêm nhanh công việc**: Gõ một dòng như "Gọi khách mai 9h #khách !cao" phía trên danh sách rồi nhấn Enter. Hiểu hôm nay, mai, ngày kia, T2–CN, thứ sáu, ngày dạng 20/12, giờ dạng 9h30, #nhãn và !khẩn / !cao / !tb / !thấp; hiện trước những gì đã hiểu trong lúc gõ.
+- **Trình soạn ghi chú**: Ngăn tô theo màu ghi chú. Thanh công cụ toàn biểu tượng: nhắc, nhãn, checklist, màu, ảnh, tệp, tệp hội thoại, lưu trữ, menu ⋮ (thùng rác, khôi phục, xóa vĩnh viễn) và đóng. Ghim là biểu tượng cạnh tiêu đề; nhãn và lịch nhắc hiện thành chip bấm để gỡ; chân ngăn ghi ngày tạo và ngày sửa.
+- **Hộp xác nhận**: Bỏ thay đổi, xóa vĩnh viễn ghi chú và xóa phân loại dùng hộp xác nhận ở giữa màn hình với nút đỏ.
+- **Quản lý phân loại**: Chọn màu bằng sáu ô màu (kèm "Màu khác") thay cho ô nhập R G B; mỗi dòng có tay kéo và nút biểu tượng Lên, Xuống, Sửa, Xóa.
+
+## [0.8.0] - 2026-12-18
+
+### Giao diện Công việc và Ghi chú
+
+- **Trang Công việc mới**: Đầu trang gọn với Danh sách | Lịch, Tải lại và nút Tạo mới. Bộ lọc thành chip có menu và số giá trị đang chọn. Dải tuần chọn ngày bằng chip; chip xem nhanh Quá hạn / Hôm nay / Sắp tới / Chưa có hạn kèm số đếm. Mỗi công việc là một thẻ: ô tích tròn, hạn (đỏ khi quá hạn), ưu tiên, tiến độ checklist, lặp và nhãn; bấm vào thẻ để mở.
+- **Lịch tháng và tuần dễ đọc hơn**: Ô ngày có pill giờ + tiêu đề, hôm nay được khoanh, ngày chọn có viền. Màn hình rộng có cột "trong ngày" bên phải liệt kê đủ các mục của ngày đang chọn.
+- **Chi tiết mở bên phải**: Công việc và ghi chú mở trong ngăn kéo bên phải thay cho hộp thoại giữa màn hình. Các trường xếp theo hàng (Loại, Trạng thái, Ưu tiên, Nhãn, Bắt đầu, Hạn, Lặp lại, Nhắc trước); nhắc trước chọn bằng chip.
+- **Bảng Ghi chú dạng thẻ**: Thẻ xếp so le, phủ màu theo màu ghi chú, hiện checklist, lời nhắc, số tệp và nhãn. Thêm ô "Ghi nhanh một ý…" phía trên, nút đổi lưới/danh sách, chip lọc nhãn bỏ được từng nhãn. Màu ghi chú chọn bằng ô tròn; lỗi lưu hiện bằng banner đỏ.
+
+## [0.7.0] - 2026-12-18
+
+### Công việc
+
+- **Chọn ngày giờ bằng lịch**: Trong popup Công việc, ô Bắt đầu và Hạn / Kết thúc có thêm nút lịch. Chọn nhanh Hôm nay, Ngày mai hoặc Thứ 2 tới; chọn ngày trên lịch tháng (tuần bắt đầu từ thứ Hai); nhập giờ dạng "17:00" hoặc "9h30". Vẫn gõ tay `DD/MM/YYYY HH:MM` như cũ. `Esc` đóng lịch trước rồi mới đóng popup.
+- **Popup gọn và rõ hơn**: Loại (Công việc / Lịch hẹn) và kiểu lặp chuyển sang nút gộp một hàng; nút Lưu là nút chính nổi bật. Các nút, chip lọc và hàng thuộc tính dùng chung (`src/gui/controls.rs`) sẽ được áp dụng tiếp cho trang Công việc và Ghi chú.
+
 ### Trải nghiệm chat
 
 - **Tin gửi đi hiện ngay**: Bong bóng xuất hiện lúc bấm gửi với trạng thái "Đang gửi…", không chờ máy chủ trả lời. Tin bị từ chối ghi "Lỗi gửi"; tin mất kết nối giữa chừng ghi "Chưa rõ đã gửi". Cả hai có nút "Gửi lại" và "Xoá"; ứng dụng không tự gửi lại để tránh gửi trùng.

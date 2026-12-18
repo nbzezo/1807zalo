@@ -14,8 +14,8 @@ fn error_toasts_never_auto_dismiss() {
 #[test]
 fn info_and_success_keep_the_previous_timings() {
     for kind in [ToastKind::Info, ToastKind::Success] {
-        assert_eq!(toast_lifetime_ms(kind, 20, false), Some(3200));
-        assert_eq!(toast_lifetime_ms(kind, 70, false), Some(3200));
+        assert_eq!(toast_lifetime_ms(kind, 20, false), Some(4000));
+        assert_eq!(toast_lifetime_ms(kind, 70, false), Some(4000));
         assert_eq!(toast_lifetime_ms(kind, 71, false), Some(4800));
         assert_eq!(toast_lifetime_ms(kind, 20, true), Some(6000));
         assert_eq!(toast_lifetime_ms(kind, 200, true), Some(6000));

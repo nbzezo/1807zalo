@@ -306,6 +306,30 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **6px** (nút nhỏ, n
 ### Hộp thoại và popover
 - Nền `bg-elevated`, viền 1px, bo 12px. Dùng `egui::Window` neo giữa, không đổi kích thước. Đóng được bằng nút X của cửa sổ.
 
+### Thành phần dùng chung cho Công việc và Ghi chú (`gui::controls`)
+Trang mới hoặc trang đang làm lại dùng các hàm này thay cho `ui.button` / `selectable_value` trần, để mọi màn hình cùng một giọng.
+- **Nút chính (`primary_button`):** một hành động chính mỗi vùng (Tạo, Lưu). Cao 30px, đệm ngang 12px, bo 8px, nền `primary`, chữ `primary-fg` 13.5px đậm. Hover phủ đen 10% (bản tối: trắng 9%), không thêm màu nhấn thứ hai. Tắt = nền `primary` mờ 45%.
+- **Nút phụ (`secondary_button`):** mọi hành động chữ khác (Hủy, Tải lại). Cao 30px, bo 8px, nền `bg-elevated`, viền 1px `border`, hover `bg-hover`.
+- **Nút icon (`icon_button`):** 30×30px, bo 6px, nền trong suốt, icon Lucide 16px `text-secondary`, hover `bg-hover`. Tooltip đồng thời là tên đọc (`on_hover_text_named`), nên không bao giờ thiếu.
+- **Segmented control (`segmented`):** lựa chọn loại trừ nhau (Danh sách | Lịch, Ngày | Tuần | Tháng, Một lần | Hằng ngày…). Rãnh `bg-input-track` đệm 2px bo 8px; ô đang chọn bo 6px, nền `bg-elevated` (bản tối `bg-hover`) viền 1px, chữ 12px đậm `text-primary`; ô khác chữ `text-secondary`. Cao 26px. Màu nhấn không dùng ở đây (One Voice Rule).
+- **Chip lọc (`filter_chip`):** chế độ xem nhanh và bộ lọc. Cao 26px, bo 11px, đệm ngang 10px, chữ 12px. Đang chọn: nền `bg-selected`, chữ `primary-text` đậm. Chưa chọn: trong suốt, viền 1px `border`, chữ `text-secondary`. Chấm màu nhãn 8px tùy chọn ở đầu.
+- **Hàng thuộc tính (`property_row`):** cột nhãn 136px (12px `text-muted`) rồi tới giá trị, cao tối thiểu 30px. Vùng hẹp hơn 360px thì nhãn nằm trên giá trị.
+- **Ô ngày giờ (`date_time_field`):** ô nhập `DD/MM/YYYY HH:MM` (vẫn gõ tay được) kèm nút icon lịch. Popup neo dưới nút: chip nhanh Hôm nay / Ngày mai / Thứ 2 tới, tiêu đề "Tháng 12, 2026" với nút tháng trước/sau, lưới 6 tuần bắt đầu từ T2, ô ngày 36×28px (popup rộng 252px); ngày chọn là hình tròn `primary` chữ `primary-fg`, hôm nay viền tròn `primary-text`, ngày ngoài tháng `text-muted`; ô giờ nhận "17:00", "9h30", "9h". Chọn ngày giữ giờ đang gõ (mặc định 09:00). Esc đóng popup trước khi đóng trình soạn (trả về `popup_open` để trang coi như menu đang mở). Logic lịch nằm ở `gui::date_pick`, kiểm tra trong `tests/shared_controls.rs`.
+
+### Trang Công việc
+- **Đầu trang:** tiêu đề 18px đậm và số mục; bên phải là segmented Danh sách | Lịch, nút icon Tải lại và nút chính **Tạo mới** (menu Công việc / Lịch hẹn).
+- **Thanh lọc:** ô tìm kiếm có icon, rồi chip mở menu Trạng thái / Ưu tiên / Nhãn / Hội thoại (`chip_menu`, hiện số giá trị đang chọn); "Bỏ lọc" chỉ hiện khi có lọc.
+- **Danh sách:** dải tuần bằng chip ngày (chấm `primary` đánh dấu hôm nay, chip "Mọi ngày"), chip xem nhanh Tất cả / Quá hạn / Hôm nay / Sắp tới / Chưa có hạn kèm số đếm. Hàng là thẻ `bg-elevated` viền 1px bo 10px, đệm 12×10, cả hàng bấm để mở; ô tích tròn 18px ở đầu; dòng phụ gồm hạn (đỏ `danger-text` khi quá hạn), loại, trạng thái, ưu tiên Khẩn cấp/Cao (cờ), tiến độ checklist, lặp và tối đa 2 nhãn. Nhóm theo hạn với tiêu đề nhóm 12px đậm và số mục.
+- **Lịch:** lưới tháng (ô cao 104px, 3 mục) hoặc tuần (ô cao 240px, 8 mục), T2 đầu tuần; ô bo 8px, ngày chọn viền `primary`, hôm nay là hình tròn `primary`. Mỗi mục là pill bo 6px (lịch hẹn nền `primary` 13%, chữ `primary-text`). Từ 900px có cột lịch trong ngày rộng 300px bên phải; hẹp hơn thì cột này nằm dưới lưới; vùng dưới 448px thì mỗi ngày một dòng.
+- **Chi tiết:** mở dạng ngăn kéo bên phải rộng 460px (`controls::drawer`), có lớp phủ mờ; trường theo hàng thuộc tính (Loại, Trạng thái, Ưu tiên, Nhãn, Bắt đầu, Hạn, Lặp lại, Nhắc trước).
+
+### Trang Ghi chú
+- **Đầu trang:** tiêu đề và số ghi chú; bên phải segmented Tất cả | Lưu trữ | Thùng rác, nút đổi lưới/danh sách, Tải lại và nút chính **Tạo ghi chú**.
+- **Thanh lọc:** ô tìm kiếm, chip "Nhãn" (menu có "Quản lý phân loại…") và chip nhãn đang lọc có ✕ để bỏ.
+- **Ô ghi nhanh:** khung `bg-elevated` bo 12px, rộng tối đa 560px, căn giữa; bấm để tạo ghi chú, icon checklist để tạo danh sách việc.
+- **Bảng:** cột so le (masonry), mỗi cột rộng tối thiểu 240px, cách 12px; chế độ danh sách là một cột tối đa 720px. Thẻ bo 12px, đệm 14×12, phủ màu ghi chú 15% (bản tối 18%) với viền cùng màu; ghim hiện icon ở góc. Thẻ hiện tiêu đề 15px đậm, nội dung, tối đa 5 mục checklist, lời nhắc, số tệp và tối đa 3 nhãn. Nhóm "Đã ghim" / "Khác" chỉ hiện khi có ghi chú ghim.
+- **Soạn:** ngăn kéo bên phải 460px: hàng icon Thêm ảnh / Đính kèm / Tệp hội thoại, Nhãn, Nhắc lịch, Đóng và trạng thái lưu; tiêu đề và nội dung lên đầu, rồi checklist, tệp, Màu (ô tròn 18px, màu chọn có vòng `primary`) và Ghim / Lưu trữ.
+
 ### Toast
 - Thông báo ngắn, tiếng Việt, hiển thị qua `show_toast`; không dùng hộp thoại chặn cho thông tin không cần xác nhận.
 - **Thời gian (`gui::toast::toast_lifetime_ms`):** Info/Success tự tắt sau 3,2 giây, 4,8 giây nếu dài hơn 70 ký tự, 6 giây nếu có nút hành động; rê chuột vào thì tạm dừng.
