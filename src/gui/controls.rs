@@ -652,84 +652,250 @@ pub(super) fn progress_bar(ui: &mut egui::Ui, pal: &ThemePalette, done: usize, t
     }
 }
 
-/// Screen width from which a detail pane docks beside its list instead of covering it:
-/// navigation rail, a list of at least ~560px and the pane.
+/// Screen width from which a pinned detail window may dock as a right-hand column.
 const DOCK_MIN_SCREEN: f32 = 1100.0;
+/// Below this width the detail window becomes a sheet over a scrim.
+const SHEET_BELOW: f32 = 800.0;
 const PANE_PAD: f32 = 16.0;
+const PANE_TITLE_HEIGHT: f32 = 40.0;
+const PANE_ROUNDING: f32 = 12.0;
 
 /// How a detail pane was shown this frame.
 pub(super) struct Pane {
-    /// The scrim behind an overlay pane was clicked; docked panes have none.
-    pub(super) scrim_clicked: bool,
+    /// The pane asked to close: its ✕ button, the minimized bar's ✕, or the sheet's scrim.
+    pub(super) closed: bool,
+    /// The pane's contents were drawn (false while minimized). Keys such as Esc apply only then.
+    pub(super) shown: bool,
 }
 
-/// Whether detail panes dock beside the list at this window size.
-pub(super) fn pane_docked(ctx: &egui::Context) -> bool {
-    ctx.screen_rect().width() >= DOCK_MIN_SCREEN
+/// What a detail pane shows in its title bar and how wide its floating window starts.
+pub(super) struct PaneSpec<'a> {
+    /// Separates the remembered window state of task and note details.
+    pub(super) kind: &'static str,
+    pub(super) icon: &'a str,
+    pub(super) title: &'a str,
+    pub(super) width: f32,
+    /// Note color washed over `bg_elevated`.
+    pub(super) tint: Option<Color32>,
 }
 
-/// Right-hand detail pane for the task and note editors. Wide windows dock it as a side panel
-/// so the list stays usable; narrow ones show it over a scrim. Call it before the page's
-/// `CentralPanel` so the docked panel takes its width first. `tint` washes the pane with a
-/// note color over `bg_elevated`.
+/// Pinned / minimized / maximized choice of one kind of detail window, kept for the session.
+#[derive(Clone, Copy, Default)]
+struct PaneState {
+    pinned: bool,
+    minimized: bool,
+    maximized: bool,
+}
+
+fn pane_state_id(kind: &str) -> Id {
+    Id::new(("detail_pane_state", kind))
+}
+
+/// Whether the detail pane covers its list (narrow sheet), so the list must not take input.
+pub(super) fn pane_modal(ctx: &egui::Context) -> bool {
+    ctx.screen_rect().width() < SHEET_BELOW
+}
+
+/// Bring a minimized detail window back, e.g. when another item is opened.
+pub(super) fn pane_restore(ctx: &egui::Context, kind: &str) {
+    let id = pane_state_id(kind);
+    ctx.data_mut(|data| {
+        let mut state: PaneState = data.get_temp(id).unwrap_or_default();
+        state.minimized = false;
+        data.insert_temp(id, state);
+    });
+}
+
+fn paint_pane_tint(ui: &egui::Ui, tint: Option<Color32>, rounding: f32) {
+    if let Some(tint) = tint {
+        let rect = ui.max_rect();
+        ui.painter().with_clip_rect(rect).rect_filled(rect, Rounding::same(rounding), tint);
+    }
+}
+
+/// Title bar of a detail window: icon, title, then Ghim · Thu nhỏ · Phóng to · Đóng. `window`
+/// false leaves only Đóng (narrow sheet). Returns true when Đóng was clicked.
+fn pane_title_bar(ui: &mut egui::Ui, pal: &ThemePalette, spec: &PaneSpec, state: &mut PaneState, window: bool, dock_ok: bool) -> bool {
+    let mut close = false;
+    let width = ui.available_width();
+    ui.allocate_ui_with_layout(Vec2::new(width, PANE_TITLE_HEIGHT), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_size(Vec2::new(width, PANE_TITLE_HEIGHT));
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.add_space(10.0);
+        let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(ICON_SIZE + 4.0), Sense::hover());
+        draw_lucide_icon(ui.painter(), icon_rect.center(), spec.icon, ICON_SIZE, pal.text_secondary);
+        ui.add_space(6.0);
+        let buttons = if window { 4.0 } else { 1.0 } * (CONTROL_HEIGHT + 2.0) + 12.0;
+        let galley = one_line(ui, spec.title, role_font_weighted(TextRole::Label, Weight::SemiBold), pal.text_primary, ui.available_width() - buttons);
+        ui.label(galley);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(6.0);
+            if icon_button(ui, pal, lucide::X, "Đóng (Esc)", true).clicked() {
+                close = true;
+            }
+            if !window {
+                return;
+            }
+            let (icon, name) = if state.maximized { (lucide::MINIMIZE_2, "Thu về cỡ cũ") } else { (lucide::MAXIMIZE_2, "Phóng to") };
+            if icon_button(ui, pal, icon, name, !state.pinned).clicked() {
+                state.maximized = !state.maximized;
+            }
+            if icon_button(ui, pal, lucide::MINUS, "Thu nhỏ", true).clicked() {
+                state.minimized = true;
+            }
+            let (name, hint) = if state.pinned {
+                ("Bỏ ghim, trả về cửa sổ nổi", "Bỏ ghim, trả về cửa sổ nổi")
+            } else if dock_ok {
+                ("Ghim thành cột bên phải", "Ghim thành cột bên phải")
+            } else {
+                ("Ghim thành cột bên phải", "Cửa sổ hẹp, chưa ghim được")
+            };
+            let pin = icon_toggle(ui, pal, lucide::PIN, name, state.pinned, state.pinned || dock_ok);
+            if pin.clicked() {
+                state.pinned = !state.pinned;
+                state.maximized = false;
+            }
+            if !dock_ok && !state.pinned {
+                pin.on_disabled_hover_text(hint);
+            }
+        });
+    });
+    close
+}
+
+/// Detail window for the task and note editors. By default it floats over the page (movable,
+/// resizable, no scrim, the list stays usable); the title bar pins it as a right-hand column,
+/// minimizes it to a small bar or maximizes it. Narrow windows get a sheet over a scrim. Call it
+/// before the page's `CentralPanel` so a pinned column takes its width first.
 pub(super) fn detail_pane(
     ctx: &egui::Context,
     pal: &ThemePalette,
     id: Id,
-    tint: Option<Color32>,
+    spec: &PaneSpec,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) -> Pane {
-    let body = |ui: &mut egui::Ui| {
-        if let Some(tint) = tint {
-            let rect = ui.max_rect().expand(PANE_PAD);
-            ui.painter().with_clip_rect(rect).rect_filled(rect, Rounding::ZERO, tint);
-        }
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-        ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-        add_contents(ui)
+    let state_id = pane_state_id(spec.kind);
+    let mut state: PaneState = ctx.data(|data| data.get_temp(state_id)).unwrap_or_default();
+    let screen = ctx.screen_rect();
+    let sheet = screen.width() < SHEET_BELOW;
+    let dock_ok = screen.width() >= DOCK_MIN_SCREEN;
+    let mut closed = false;
+    let mut shown = true;
+    let mut contents = Some(add_contents);
+    let mut body = |ui: &mut egui::Ui| {
+        egui::Frame::none().inner_margin(Margin::same(PANE_PAD)).show(ui, |ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+            if let Some(contents) = contents.take() {
+                contents(ui);
+            }
+        });
     };
-    if pane_docked(ctx) {
-        egui::SidePanel::right(id)
-            .exact_width(DRAWER_WIDTH)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(
+    let separator = |ui: &mut egui::Ui| {
+        let rect = ui.available_rect_before_wrap();
+        ui.painter().hline(rect.x_range(), rect.top(), Stroke::new(1.0_f32, pal.border));
+    };
+    if sheet {
+        egui::Area::new(id.with("scrim"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (rect, response) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+                ui.painter().rect_filled(rect, Rounding::ZERO, pal.scrim);
+                closed |= response.clicked();
+            });
+        let size = (screen.size() - Vec2::splat(2.0 * DRAWER_MARGIN)).max(Vec2::splat(200.0));
+        egui::Area::new(id)
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min + Vec2::splat(DRAWER_MARGIN))
+            .show(ctx, |ui| {
                 egui::Frame::none()
                     .fill(pal.bg_elevated)
                     .stroke(Stroke::new(1.0_f32, pal.border))
-                    .inner_margin(Margin::same(PANE_PAD)),
-            )
-            .show(ctx, body);
-        return Pane { scrim_clicked: false };
+                    .rounding(Rounding::same(PANE_ROUNDING))
+                    .shadow(ui.visuals().popup_shadow)
+                    .show(ui, |ui| {
+                        ui.set_min_size(size);
+                        ui.set_max_size(size);
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        paint_pane_tint(ui, spec.tint, PANE_ROUNDING);
+                        closed |= pane_title_bar(ui, pal, spec, &mut state, false, false);
+                        separator(ui);
+                        body(ui);
+                    });
+            });
+    } else if state.pinned && dock_ok {
+        egui::SidePanel::right(Id::new(("detail_pane_dock", spec.kind)))
+            .exact_width(DRAWER_WIDTH)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::none().fill(pal.bg_elevated).stroke(Stroke::new(1.0_f32, pal.border)))
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                paint_pane_tint(ui, spec.tint, 0.0);
+                closed |= pane_title_bar(ui, pal, spec, &mut state, true, dock_ok);
+                separator(ui);
+                body(ui);
+            });
+    } else if state.minimized {
+        shown = false;
+        egui::Area::new(id.with("minimized"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::RIGHT_BOTTOM)
+            .fixed_pos(screen.right_bottom() - Vec2::splat(PANE_PAD))
+            .show(ctx, |ui| {
+                egui::Frame::none()
+                    .fill(pal.bg_elevated)
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .rounding(Rounding::same(10.0))
+                    .shadow(ui.visuals().popup_shadow)
+                    .inner_margin(Margin::symmetric(10.0, 2.0))
+                    .show(ui, |ui| {
+                        paint_pane_tint(ui, spec.tint, 10.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(ICON_SIZE + 4.0), Sense::hover());
+                            draw_lucide_icon(ui.painter(), icon_rect.center(), spec.icon, ICON_SIZE, pal.text_secondary);
+                            ui.label(one_line(ui, spec.title, role_font_weighted(TextRole::Label, Weight::SemiBold), pal.text_primary, 240.0));
+                            if icon_button(ui, pal, lucide::CHEVRON_UP, "Mở lại cửa sổ", true).clicked() {
+                                state.minimized = false;
+                            }
+                            if icon_button(ui, pal, lucide::X, "Đóng", true).clicked() {
+                                closed = true;
+                            }
+                        });
+                    });
+            });
+    } else {
+        let frame = egui::Frame::none()
+            .fill(pal.bg_elevated)
+            .stroke(Stroke::new(1.0_f32, pal.border))
+            .rounding(Rounding::same(PANE_ROUNDING))
+            .shadow(ctx.style().visuals.popup_shadow);
+        let window_id = Id::new(("detail_pane_window", spec.kind));
+        let window = egui::Window::new(spec.title).title_bar(false).collapsible(false).constrain(true).frame(frame);
+        let window = if state.maximized {
+            window.id(window_id.with("maximized")).fixed_rect(screen.shrink(PANE_PAD)).resizable(false).movable(false)
+        } else {
+            let height = (screen.height() * 0.85).min(860.0);
+            window
+                .id(window_id)
+                .resizable(true)
+                .min_size(Vec2::new(380.0, 320.0))
+                .default_size(Vec2::new(spec.width.min(screen.width() - 48.0), height))
+                .pivot(egui::Align2::CENTER_CENTER)
+                .default_pos(screen.center())
+        };
+        window.show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            paint_pane_tint(ui, spec.tint, PANE_ROUNDING);
+            closed |= pane_title_bar(ui, pal, spec, &mut state, true, dock_ok);
+            separator(ui);
+            body(ui);
+        });
     }
-    let screen = ctx.screen_rect();
-    let mut scrim_clicked = false;
-    egui::Area::new(id.with("scrim"))
-        .order(egui::Order::Middle)
-        .fixed_pos(screen.min)
-        .show(ctx, |ui| {
-            let (rect, response) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
-            ui.painter().rect_filled(rect, Rounding::ZERO, pal.scrim);
-            scrim_clicked = response.clicked();
-        });
-    let width = DRAWER_WIDTH.min(screen.width() - DRAWER_MARGIN).max(200.0);
-    egui::Area::new(id)
-        .order(egui::Order::Foreground)
-        .fixed_pos(Pos2::new(screen.right() - width, screen.top()))
-        .show(ctx, |ui| {
-            egui::Frame::none()
-                .fill(pal.bg_elevated)
-                .stroke(Stroke::new(1.0_f32, pal.border))
-                .shadow(ui.visuals().popup_shadow)
-                .inner_margin(Margin::same(PANE_PAD))
-                .show(ui, |ui| {
-                    let size = Vec2::new(width - 2.0 * PANE_PAD, screen.height() - 2.0 * PANE_PAD);
-                    ui.set_min_size(size);
-                    ui.set_max_size(size);
-                    body(ui);
-                });
-        });
-    Pane { scrim_clicked }
+    ctx.data_mut(|data| data.insert_temp(state_id, state));
+    Pane { closed, shown }
 }
 
 /// Text and state of a `confirm_dialog`.
@@ -1124,9 +1290,13 @@ pub(super) fn split_button(
         ui.spacing_mut().item_spacing.x = 0.0;
         let fill = if enabled { pal.primary } else { pal.primary.gamma_multiply(0.45) };
         let galley = ui.painter().layout_no_wrap(text.to_owned(), role_font_weighted(TextRole::Body, Weight::SemiBold), pal.primary_fg);
-        let (main_rect, main) = ui.allocate_exact_size(Vec2::new(galley.size().x + 2.0 * BUTTON_PAD_X, CONTROL_HEIGHT), Sense::click());
+        let main_width = galley.size().x + 2.0 * BUTTON_PAD_X;
+        let (whole, _) = ui.allocate_exact_size(Vec2::new(main_width + 26.0, CONTROL_HEIGHT), Sense::hover());
+        let main_rect = Rect::from_min_size(whole.min, Vec2::new(main_width, CONTROL_HEIGHT));
+        let arrow_rect = Rect::from_min_max(Pos2::new(main_rect.right(), whole.top()), whole.max);
+        let main = ui.interact(main_rect, ui.id().with(("split_main", text)), Sense::click());
         main.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
-        let (arrow_rect, arrow) = ui.allocate_exact_size(Vec2::new(26.0, CONTROL_HEIGHT), Sense::click());
+        let arrow = ui.interact(arrow_rect, ui.id().with(("split_arrow", text)), Sense::click());
         let menu_name = format!("Chọn loại để {}", text.to_lowercase());
         arrow.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, &menu_name));
         if ui.is_rect_visible(main_rect.union(arrow_rect)) {

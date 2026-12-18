@@ -159,7 +159,16 @@ impl ZaloGuiApp {
             line
         };
         let pane_id = Id::new(("task_editor", &self.user_uin, nonce));
-        let pane = controls::detail_pane(ctx, pal, pane_id, None, |ui| {
+        let window_title = if editor.task.content.title.trim().is_empty() {
+            if editor.task.id.is_none() { format!("{kind_name} mới") } else { format!("{kind_name} chưa đặt tên") }
+        } else {
+            editor.task.content.title.trim().to_owned()
+        };
+        let spec = controls::PaneSpec { kind: "task", icon: if appointment { lucide::CALENDAR } else { lucide::SQUARE_CHECK }, title: &window_title, width: 760.0, tint: None };
+        if self.tasks_ui.focus_editor {
+            controls::pane_restore(ctx, "task");
+        }
+        let pane = controls::detail_pane(ctx, pal, pane_id, &spec, |ui| {
             let editable = editor.operation.is_none() && !self.tasks_ui.loading;
             let files_enabled = editable && !self.task_files_busy();
             let source = editor.task.content.source.clone();
@@ -169,7 +178,6 @@ impl ZaloGuiApp {
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    if controls::icon_button(ui, pal, lucide::X, "Đóng ngăn chi tiết (Esc)", true).clicked() { close = true; }
                     let once = editor.task.content.repeat == crate::personal_tasks::TaskRepeat::Once;
                     let state = &mut editor.task.content.state;
                     let more = controls::icon_popover(ui, pal, lucide::ELLIPSIS, "Thêm thao tác", false, true, |ui| {
@@ -227,6 +235,12 @@ impl ZaloGuiApp {
                 .max_height(body_height)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    let wide = ui.available_width() >= 680.0;
+                    let side_width = 200.0;
+                    let main_width = if wide { ui.available_width() - side_width - 16.0 } else { ui.available_width() };
+                    ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                    ui.set_width(main_width);
                     ui.add_enabled_ui(editable, |ui| {
                         ui.horizontal(|ui| {
                             let once = editor.task.content.repeat == crate::personal_tasks::TaskRepeat::Once;
@@ -244,7 +258,7 @@ impl ZaloGuiApp {
                                 .desired_width(ui.available_width())).named(&format!("Tiêu đề {}", kind_name.to_lowercase()));
                             if self.tasks_ui.focus_editor { title.request_focus(); self.tasks_ui.focus_editor = false; }
                         });
-                        menu_open |= self.task_properties(ui, pal, &mut editor, files_enabled, &mut requests);
+                        menu_open |= self.task_properties(ui, pal, &mut editor, files_enabled, &mut requests, !wide);
                         let missing: Vec<_> = editor.task.label_ids.iter().copied().filter(|id| !self.shared_labels.catalog.iter().any(|label| label.id == *id)).collect();
                         if !missing.is_empty() && controls::notice(ui, pal, controls::Tone::Warning, "Một số nhãn không còn trong danh sách.", Some("Gỡ nhãn không còn tồn tại")) {
                             editor.task.label_ids.retain(|id| !missing.contains(id));
@@ -268,6 +282,35 @@ impl ZaloGuiApp {
                                 source_jump = Some(source);
                             }
                         }
+                    });
+                    });
+                    if wide {
+                        ui.add_space(8.0);
+                        ui.vertical(|ui| {
+                            ui.set_width(side_width);
+                            ui.add_enabled_ui(editable, |ui| {
+                                menu_open |= self.task_adds_column(ui, pal, &mut editor, files_enabled, &mut requests);
+                                ui.add_space(12.0);
+                                ui.label(RichText::new("Thao tác").font(role_font_weighted(TextRole::Caption, Weight::SemiBold)).color(pal.text_muted));
+                                if let Some(source) = editor.task.content.source.clone() {
+                                    if controls::menu_item(ui, pal, Some(lucide::EXTERNAL_LINK), "Mở tin gốc", None, true, false).clicked() {
+                                        source_jump = Some(source);
+                                    }
+                                }
+                                let once = editor.task.content.repeat == crate::personal_tasks::TaskRepeat::Once;
+                                if editor.task.content.state == TaskState::Cancelled {
+                                    if controls::menu_item(ui, pal, Some(lucide::CIRCLE_DOT), "Bỏ đánh dấu đã hủy", None, true, false).clicked() {
+                                        editor.task.content.state = TaskState::Todo;
+                                    }
+                                } else if controls::menu_item(ui, pal, Some(lucide::BAN), "Đánh dấu đã hủy", None, once, true)
+                                    .on_disabled_hover_text("Mục lặp: hủy từng kỳ trong danh sách hoặc lịch.")
+                                    .clicked()
+                                {
+                                    editor.task.content.state = TaskState::Cancelled;
+                                }
+                            });
+                        });
+                    }
                     });
                 });
             ui.separator();
@@ -295,7 +338,7 @@ impl ZaloGuiApp {
                 });
             });
         });
-        close |= pane.scrim_clicked;
+        close |= pane.closed;
         if requests.unlink_source {
             editor.task.content.source = None;
             editor.task.content.source_quote = None;
@@ -363,8 +406,8 @@ impl ZaloGuiApp {
                 None => {}
             }
         }
-        let escape =
-            ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        let escape = pane.shown
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         self.tasks_ui.menu_open = menu_open;
         if escape && menu_was_open {
             ctx.memory_mut(|memory| memory.close_popup());
@@ -438,35 +481,15 @@ impl ZaloGuiApp {
 
     /// Property tiles under the title ("Nhãn", "Hạn", "Trạng thái"…), then the dashed "Thêm"
     /// row for what is not set yet. Returns true while one of their popovers is open.
-    fn task_properties(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, editor: &mut TaskEditor, files_enabled: bool, requests: &mut PaneRequests) -> bool {
-        use crate::personal_tasks::TaskRepeat;
+    fn task_properties(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, editor: &mut TaskEditor, files_enabled: bool, requests: &mut PaneRequests, adds_inline: bool) -> bool {
         let appointment = editor.task.content.kind == TaskKind::Appointment;
-        let shown = |prop: Prop, editor: &TaskEditor| -> bool {
-            let content = &editor.task.content;
-            match prop {
-                Prop::Labels => !editor.task.label_ids.is_empty(),
-                Prop::Due => !editor.due.trim().is_empty(),
-                Prop::Start => !editor.start.trim().is_empty(),
-                Prop::Time | Prop::State => true,
-                Prop::Priority => !appointment || content.priority != TaskPriority::Medium,
-                Prop::Remind => content.remind_before_ms.is_some(),
-                Prop::Repeat => content.repeat != TaskRepeat::Once,
-                Prop::Location => !content.location.trim().is_empty(),
-                Prop::Related => !editor.task.related.is_empty(),
-                Prop::Checklist => !content.checklist.is_empty(),
-                Prop::Files => false,
-            }
-        };
+        let shown = prop_shown;
         let tiles: &[Prop] = if appointment {
             &[Prop::Time, Prop::State, Prop::Location, Prop::Remind, Prop::Related, Prop::Labels, Prop::Priority, Prop::Repeat]
         } else {
             &[Prop::Labels, Prop::Due, Prop::Start, Prop::State, Prop::Priority, Prop::Remind, Prop::Repeat, Prop::Location, Prop::Related]
         };
-        let adds: &[Prop] = if appointment {
-            &[Prop::Labels, Prop::Priority, Prop::Repeat, Prop::Location, Prop::Remind, Prop::Related, Prop::Checklist, Prop::Files]
-        } else {
-            &[Prop::Labels, Prop::Due, Prop::Start, Prop::Remind, Prop::Repeat, Prop::Location, Prop::Related, Prop::Checklist, Prop::Files]
-        };
+        let adds = add_list(appointment);
         let today = chrono::Local::now().date_naive();
         let now = chrono::Local::now().naive_local();
         let mut open = false;
@@ -488,23 +511,56 @@ impl ZaloGuiApp {
                 open |= popover.open;
             }
         });
-        let missing: Vec<Prop> = adds.iter().copied().filter(|prop| !shown(*prop, editor)).collect();
-        if !missing.is_empty() {
-            ui.label(RichText::new("Thêm").font(role_font_weighted(TextRole::Caption, Weight::SemiBold)).color(pal.text_muted));
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                for prop in missing {
-                    if prop == Prop::Checklist {
-                        if controls::add_chip(ui, pal, prop.add_name()).clicked() {
-                            editor.task.content.checklist.push(crate::personal_notes::ChecklistItem { text: String::new(), checked: false });
-                            self.tasks_ui.focus_check = Some(editor.task.content.checklist.len() - 1);
-                        }
-                        continue;
-                    }
-                    let popover = controls::add_popover(ui, pal, prop.key(), prop.add_name(), |ui| prop_body(ui, pal, prop, editor, &mut env));
-                    open |= popover.open;
+        if adds_inline {
+            let missing: Vec<Prop> = adds.iter().copied().filter(|prop| !shown(*prop, editor)).collect();
+            if !missing.is_empty() {
+                ui.label(RichText::new("Thêm").font(role_font_weighted(TextRole::Caption, Weight::SemiBold)).color(pal.text_muted));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                    open |= Self::add_props(ui, pal, &missing, editor, &mut env, &mut self.tasks_ui.focus_check);
+                });
+            }
+        }
+        open
+    }
+
+    /// The "Thêm vào công việc" column of a wide task window: one dashed add control per
+    /// property that is not set yet. Returns true while one of their popovers is open.
+    fn task_adds_column(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, editor: &mut TaskEditor, files_enabled: bool, requests: &mut PaneRequests) -> bool {
+        let appointment = editor.task.content.kind == TaskKind::Appointment;
+        let adds = add_list(appointment);
+        let missing: Vec<Prop> = adds.iter().copied().filter(|prop| !prop_shown(*prop, editor)).collect();
+        if missing.is_empty() {
+            return false;
+        }
+        let mut env = PropEnv {
+            catalog: &self.shared_labels.catalog,
+            threads: &self.threads,
+            send2me: &self.send2me_id,
+            label_query: &mut self.tasks_ui.label_query,
+            related_query: &mut self.tasks_ui.related_query,
+            requests,
+            files_enabled,
+        };
+        let heading = if appointment { "Thêm vào lịch hẹn" } else { "Thêm vào công việc" };
+        ui.label(RichText::new(heading).font(role_font_weighted(TextRole::Caption, Weight::SemiBold)).color(pal.text_muted));
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+        Self::add_props(ui, pal, &missing, editor, &mut env, &mut self.tasks_ui.focus_check)
+    }
+
+    /// Dashed add controls for `missing` properties; Checklist adds a line at once.
+    fn add_props(ui: &mut egui::Ui, pal: &ThemePalette, missing: &[Prop], editor: &mut TaskEditor, env: &mut PropEnv, focus_check: &mut Option<usize>) -> bool {
+        let mut open = false;
+        for &prop in missing {
+            if prop == Prop::Checklist {
+                if controls::add_chip(ui, pal, prop.add_name()).clicked() {
+                    editor.task.content.checklist.push(crate::personal_notes::ChecklistItem { text: String::new(), checked: false });
+                    *focus_check = Some(editor.task.content.checklist.len() - 1);
                 }
-            });
+                continue;
+            }
+            let popover = controls::add_popover(ui, pal, prop.key(), prop.add_name(), |ui| prop_body(ui, pal, prop, editor, env));
+            open |= popover.open;
         }
         open
     }
@@ -1005,4 +1061,33 @@ fn party_row(ui: &mut egui::Ui, pal: &ThemePalette, name: &str, kind: &str, sele
         }
     }
     response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// Whether a task property already has a value, so it shows as a tile instead of an add control.
+fn prop_shown(prop: Prop, editor: &TaskEditor) -> bool {
+    use crate::personal_tasks::TaskRepeat;
+    let content = &editor.task.content;
+    let appointment = content.kind == TaskKind::Appointment;
+    match prop {
+        Prop::Labels => !editor.task.label_ids.is_empty(),
+        Prop::Due => !editor.due.trim().is_empty(),
+        Prop::Start => !editor.start.trim().is_empty(),
+        Prop::Time | Prop::State => true,
+        Prop::Priority => !appointment || content.priority != TaskPriority::Medium,
+        Prop::Remind => content.remind_before_ms.is_some(),
+        Prop::Repeat => content.repeat != TaskRepeat::Once,
+        Prop::Location => !content.location.trim().is_empty(),
+        Prop::Related => !editor.task.related.is_empty(),
+        Prop::Checklist => !content.checklist.is_empty(),
+        Prop::Files => false,
+    }
+}
+
+/// Properties offered as "Thêm" controls, in order.
+fn add_list(appointment: bool) -> &'static [Prop] {
+    if appointment {
+        &[Prop::Labels, Prop::Priority, Prop::Repeat, Prop::Location, Prop::Remind, Prop::Related, Prop::Checklist, Prop::Files]
+    } else {
+        &[Prop::Labels, Prop::Due, Prop::Start, Prop::Remind, Prop::Repeat, Prop::Location, Prop::Related, Prop::Checklist, Prop::Files]
+    }
 }

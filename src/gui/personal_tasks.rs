@@ -355,7 +355,7 @@ impl ZaloGuiApp {
         let mut actions = TaskActions::default();
         let now = chrono::Utc::now().timestamp_millis();
         self.render_task_editor(ctx, pal);
-        let list_enabled = self.tasks_ui.editor.is_none() || controls::pane_docked(ctx);
+        let list_enabled = self.tasks_ui.editor.is_none() || !controls::pane_modal(ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(pal.bg_app).inner_margin(Margin::symmetric(20.0, 16.0)))
             .show(ctx, |ui| {

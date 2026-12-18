@@ -5,6 +5,15 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Chi tiết Công việc và Ghi chú mở thành cửa sổ nổi
+
+- **Cửa sổ nổi**: Mở hoặc tạo công việc, ghi chú thì hiện cửa sổ nổi giữa màn hình thay cho ngăn bên phải. Trang phía sau không bị phủ mờ và vẫn bấm được. Kéo để di chuyển, kéo góc để đổi cỡ. Thanh tiêu đề có tên mục và các nút Ghim, Thu nhỏ, Phóng to, Đóng.
+- **Ghim thành cột phải**: Bấm Ghim trên thanh tiêu đề để chuyển cửa sổ thành cột bên phải như trước (cửa sổ rộng từ 1100px); bấm lại để trả về cửa sổ nổi. Thu nhỏ thành thanh nhỏ ở góc dưới phải; Phóng to phủ kín cửa sổ. Cửa sổ ứng dụng hẹp hơn 800px thì chi tiết phủ gần kín trên nền mờ.
+- **Ghi chú**: "Ghi chú mới", Ctrl+N và ô "Ghi nhanh một ý…" mở cửa sổ ghi chú mới (con trỏ ở ô nội dung, checklist thì ở dòng đầu); đóng khi chưa gõ gì thì không tạo ghi chú. Bỏ ô soạn ngay trên bảng. Thanh công cụ chuyển xuống đáy cửa sổ, kèm "Sửa lần cuối …" và nút Đóng.
+- **Công việc**: Cửa sổ rộng chia hai cột; cột phải có "Thêm vào công việc" và "Thao tác" (Mở tin gốc, Đánh dấu đã hủy).
+- **Sửa lỗi**: Nút "Tạo ▾" và "Ghi chú mới ▾" không còn bị đảo mũi tên sang trái và cắt ở mép phải. Ô Ghi nhanh không còn xếp ngang làm chữ "Tự lưu" bị bóp dọc.
+- **Tài liệu**: Hướng dẫn và checklist triển khai trong `docs/design/cua-so-noi-chi-tiet.md`.
+
 ## [0.9.1] - 2026-12-18
 
 ### Công việc và Ghi chú theo đúng thiết kế đã duyệt
