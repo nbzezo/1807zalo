@@ -624,11 +624,14 @@ pub const HISTORY_PAGE_ROWS: usize = 300;
 /// `cursor` is the oldest stored row already delivered to the GUI, so every stored dated row
 /// at or above it is in the GUI's RAM. `gui_have` is the GUI's message count when that was
 /// last true; a later request with fewer messages means the GUI dropped rows and the cursor
-/// can no longer be trusted.
+/// can no longer be trusted. `coverage` is [`crate::history_coverage::generation`] when the
+/// cursor was set: the GUI changes it whenever it drops rows the worker did not account for,
+/// which a count alone misses once new messages lift the count back above `gui_have`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryCursorState {
     pub cursor: crate::store::HistoryCursor,
     pub gui_have: usize,
+    pub coverage: u64,
 }
 
 /// How a `LoadGroupHistory` request reads SQLite.
@@ -657,19 +660,26 @@ impl HistoryDbRead {
 }
 
 /// Choose the SQLite read for a request. Only an explicit "Tải thêm" with a trusted cursor
-/// reads a page; opening a thread and the first "Tải thêm" keep the window read.
+/// reads a page; opening a thread and the first "Tải thêm" keep the window read. A cursor is
+/// trusted while the GUI holds at least as many messages as when it was set and its
+/// `coverage` generation is unchanged.
 pub fn plan_history_db_read(
     cursor_pages: bool,
     user_initiated: bool,
     have: usize,
+    coverage: u64,
     min_window: usize,
     state: Option<&HistoryCursorState>,
 ) -> HistoryDbRead {
     match state {
-        Some(st) if cursor_pages && user_initiated && have >= st.gui_have => HistoryDbRead::Page {
-            before: st.cursor,
-            limit: HISTORY_PAGE_ROWS,
-        },
+        Some(st)
+            if cursor_pages && user_initiated && have >= st.gui_have && coverage == st.coverage =>
+        {
+            HistoryDbRead::Page {
+                before: st.cursor,
+                limit: HISTORY_PAGE_ROWS,
+            }
+        }
         _ => HistoryDbRead::Window {
             limit: compute_local_db_window(have, min_window),
         },
@@ -682,6 +692,8 @@ pub struct HistoryReadDelivery {
     pub read: HistoryDbRead,
     /// GUI message count the request carried.
     pub have: usize,
+    /// Coverage generation read when the request was planned.
+    pub coverage: u64,
     /// Oldest dated row the read returned (`HydratedHistoryPage::next_cursor`).
     pub read_oldest: Option<crate::store::HistoryCursor>,
     /// No stored dated row lies below the read.
@@ -710,6 +722,7 @@ pub fn next_history_cursor_state(delivery: HistoryReadDelivery) -> Option<Histor
     Some(HistoryCursorState {
         cursor,
         gui_have: delivery.have,
+        coverage: delivery.coverage,
     })
 }
 
@@ -743,8 +756,11 @@ pub fn history_window_edge(
 }
 
 /// Drop rows older than `edge_ts` (from [`history_window_edge`]); rows without a time stay.
-pub fn trim_below_window(messages: &mut Vec<chat::ChatMessage>, edge_ts: i64) {
+/// Returns how many rows were dropped.
+pub fn trim_below_window(messages: &mut Vec<chat::ChatMessage>, edge_ts: i64) -> usize {
+    let before = messages.len();
     messages.retain(|m| m.ts <= 0 || crate::clock::normalize_ts_ms(m.ts) >= edge_ts);
+    before - messages.len()
 }
 
 /// Compute the escalated minimum SQLite window for the next click when a full raw window

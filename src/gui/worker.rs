@@ -674,6 +674,12 @@ pub enum WorkerCmd {
         known_threads: Vec<(String, String, bool)>,
     },
     LoadLocalHistory(LocalHistoryRequest),
+    /// Load the stored block joining a message that is not in RAM to the GUI's rows (4c.2).
+    LoadAroundMessage {
+        request: crate::history_jump::JumpRequest,
+        /// Storage ids of the GUI's oldest dated messages, oldest first.
+        anchors: Vec<String>,
+    },
     LoadGroupHistory {
         group_id: String,
         is_group: bool,
@@ -5184,6 +5190,51 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 ctx_clone.request_repaint();
                             });
                         }
+                        WorkerCmd::LoadAroundMessage { request, anchors } => {
+                            let gui_tx_clone = gui_tx.clone();
+                            let wipe_gen_clone = std::sync::Arc::clone(&history_wipe_gen);
+                            let admission_wipe_gen =
+                                wipe_gen_clone.load(std::sync::atomic::Ordering::SeqCst);
+                            let wipe_gate_clone = std::sync::Arc::clone(&history_wipe_gate);
+                            tokio::spawn(async move {
+                                let req_clone = request.clone();
+                                let outcome = tokio::task::spawn_blocking(move || {
+                                    let _wipe_guard = wipe_gate_clone
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner());
+                                    if wipe_gen_clone.load(std::sync::atomic::Ordering::SeqCst)
+                                        != admission_wipe_gen
+                                        || crate::account_manager::account_epoch()
+                                            != req_clone.epoch
+                                    {
+                                        return None;
+                                    }
+                                    let db_path =
+                                        crate::store::db_path_for_account(&req_clone.account);
+                                    Some(match crate::store::MessageStore::open(&db_path) {
+                                        Ok(store) => crate::history_jump::load_around(
+                                            &store,
+                                            &req_clone.thread_id,
+                                            &req_clone.reference,
+                                            &anchors,
+                                        ),
+                                        Err(e) => {
+                                            crate::logger::log_error(
+                                                "history_jump",
+                                                &format!("open store failed: {e}"),
+                                            );
+                                            crate::history_jump::JumpOutcome::Failed
+                                        }
+                                    })
+                                })
+                                .await
+                                .unwrap_or(Some(crate::history_jump::JumpOutcome::Failed));
+                                if let Some(outcome) = outcome {
+                                    let _ = gui_tx_clone
+                                        .send(GuiEvent::AroundMessageLoaded { request, outcome });
+                                }
+                            });
+                        }
                         WorkerCmd::LoadGroupHistory {
                             group_id,
                             is_group,
@@ -5298,10 +5349,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             .unwrap_or_else(|e| e.into_inner())
                                             .get(&inflight_key)
                                             .cloned();
+                                        let coverage =
+                                            crate::history_coverage::generation(&group_id);
                                         let db_read = crate::history_sync::plan_history_db_read(
                                             crate::history_sync::HISTORY_CURSOR_PAGES,
                                             current_req.user_initiated,
                                             current_req.have,
+                                            coverage,
                                             min_window,
                                             prev_cursor.as_ref(),
                                         );
@@ -5968,6 +6022,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                                 crate::history_sync::HistoryReadDelivery {
                                                                     read: db_read.clone(),
                                                                     have: current_req.have,
+                                                                    coverage,
                                                                     read_oldest: read_page.next_cursor,
                                                                     reached_start: read_page
                                                                         .reached_start,

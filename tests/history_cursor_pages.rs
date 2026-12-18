@@ -325,6 +325,7 @@ fn delivery(read: HistoryDbRead, have: usize) -> HistoryReadDelivery {
     HistoryReadDelivery {
         read,
         have,
+        coverage: 0,
         read_oldest: None,
         reached_start: false,
         walked_oldest: None,
@@ -336,31 +337,32 @@ fn only_explicit_load_more_with_a_trusted_cursor_reads_a_page() {
     let st = HistoryCursorState {
         cursor: cursor(50, 10),
         gui_have: 400,
+        coverage: 0,
     };
     assert_eq!(
-        plan_history_db_read(true, true, 420, 0, Some(&st)),
+        plan_history_db_read(true, true, 420, 0, 0, Some(&st)),
         HistoryDbRead::Page {
             before: cursor(50, 10),
             limit: HISTORY_PAGE_ROWS
         }
     );
     assert_eq!(
-        plan_history_db_read(true, false, 420, 0, Some(&st)),
+        plan_history_db_read(true, false, 420, 0, 0, Some(&st)),
         HistoryDbRead::Window { limit: 720 },
         "opening a thread keeps the window read"
     );
     assert_eq!(
-        plan_history_db_read(true, true, 399, 0, Some(&st)),
+        plan_history_db_read(true, true, 399, 0, 0, Some(&st)),
         HistoryDbRead::Window { limit: 699 },
         "the GUI dropped rows: the cursor is not trusted"
     );
     assert_eq!(
-        plan_history_db_read(false, true, 420, 0, Some(&st)),
+        plan_history_db_read(false, true, 420, 0, 0, Some(&st)),
         HistoryDbRead::Window { limit: 720 },
         "rollback switch restores the window read"
     );
     assert_eq!(
-        plan_history_db_read(true, true, 420, 0, None),
+        plan_history_db_read(true, true, 420, 0, 0, None),
         HistoryDbRead::Window { limit: 720 }
     );
 }
@@ -378,7 +380,8 @@ fn cursor_follows_the_last_row_read_not_ram() {
         next,
         HistoryCursorState {
             cursor: cursor(20, 3),
-            gui_have: 400
+            gui_have: 400,
+            coverage: 0
         },
         "advances to the oldest row read, even if merging added fewer messages"
     );
@@ -427,4 +430,78 @@ fn cursor_follows_the_last_row_read_not_ram() {
 
     assert!(cursor(50, 5) < cursor(50, 10), "same ts compares by rowid");
     assert_eq!(cursor(50, 10).older(cursor(50, 5)), cursor(50, 5));
+}
+
+/// GUI rows as a set of stored ids, fed by the same plan/read/cursor steps as the worker.
+struct SimGui {
+    held: std::collections::BTreeSet<String>,
+    state: Option<HistoryCursorState>,
+}
+
+impl SimGui {
+    fn load(&mut self, store: &MessageStore, thread: &str, user_initiated: bool) -> HistoryDbRead {
+        let have = self.held.len();
+        let coverage = zalo_rust::history_coverage::generation(thread);
+        let read = plan_history_db_read(true, user_initiated, have, coverage, 0, self.state.as_ref());
+        let page = match &read {
+            HistoryDbRead::Window { limit } => store.history_page(thread, None, *limit).unwrap(),
+            HistoryDbRead::Page { before, limit } => {
+                store.history_page(thread, Some(before), *limit).unwrap()
+            }
+        };
+        self.held.extend(page.rows.iter().map(|r| r.msg_id.clone()));
+        self.state = next_history_cursor_state(HistoryReadDelivery {
+            read: read.clone(),
+            have,
+            coverage,
+            read_oldest: page.next_cursor,
+            reached_start: page.reached_start,
+            walked_oldest: None,
+        });
+        read
+    }
+}
+
+#[test]
+fn a_gui_trim_stops_the_cursor_even_after_new_messages_lift_the_count() {
+    let thread = "coverage-gap-g1";
+    let store = MessageStore::open(":memory:").unwrap();
+    let row = |i: i64| (format!("{}", 5_000_000 + i), thread, Some(BASE_TS + i * 1000));
+    insert_rows(&store, &(0..3_000).map(row).collect::<Vec<_>>());
+    let mut gui = SimGui {
+        held: Default::default(),
+        state: None,
+    };
+    assert!(!gui.load(&store, thread, false).is_page(), "opening reads a window");
+    assert!(gui.load(&store, thread, true).is_page());
+    assert!(gui.load(&store, thread, true).is_page());
+    assert_eq!(gui.held.len(), 1_100);
+
+    let newest_600: std::collections::BTreeSet<String> =
+        (2_400..3_000).map(|i| row(i).0).collect();
+    gui.held = newest_600;
+    zalo_rust::history_coverage::note_changed(thread);
+
+    insert_rows(&store, &(3_000..3_600).map(row).collect::<Vec<_>>());
+    gui.held.extend((3_000..3_600).map(|i| row(i).0));
+    assert!(gui.held.len() >= gui.state.as_ref().unwrap().gui_have, "the count alone looks safe");
+    let stale = plan_history_db_read(
+        true,
+        true,
+        gui.held.len(),
+        gui.state.as_ref().unwrap().coverage,
+        0,
+        gui.state.as_ref(),
+    );
+    assert!(stale.is_page(), "without the generation the old cursor would be used");
+
+    assert!(!gui.load(&store, thread, true).is_page(), "the trim forces a window read");
+    let oldest = (0..3_600)
+        .find(|&i| gui.held.contains(&row(i).0))
+        .unwrap();
+    assert!(
+        (oldest..3_600).all(|i| gui.held.contains(&row(i).0)),
+        "every stored row from the GUI's oldest to its newest is held"
+    );
+    assert!(gui.load(&store, thread, true).is_page(), "paging resumes after the window");
 }

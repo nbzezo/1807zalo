@@ -6034,6 +6034,7 @@ impl ZaloGuiApp {
                                         self.threads.iter_mut().find(|t| &t.id == d_id)
                                     {
                                         th.messages.clear();
+                                        crate::history_coverage::note_changed(&th.id);
                                         th.preview = "Đã xoá lịch sử trò chuyện".to_string();
                                     }
                                     self.persist_threads_async();
@@ -7428,6 +7429,10 @@ impl ZaloGuiApp {
                     }
 
                     let data_version = self.observe_open_thread_version();
+                    let db_search_ctx = ui.ctx().clone();
+                    let stored_only_hits =
+                        self.in_chat_db_search_frame(&db_search_ctx, &thread_id, data_version);
+                    let mut ram_match_cnt = 0;
                     // 1d. In-Conversation Message Search Bar (`self.in_chat_search_open`)
                     if self.in_chat_search_open {
                         // Consume Escape so it does not also clear the attachment queue below.
@@ -7457,6 +7462,8 @@ impl ZaloGuiApp {
                                 )
                                 .len()
                         };
+                        ram_match_cnt = match_cnt;
+                        let match_cnt = match_cnt + stored_only_hits;
                         self.frame_log.stage("filter", count_started.elapsed());
                         egui::Frame::none()
                             .fill(pal.bg_sidebar)
@@ -7604,6 +7611,8 @@ impl ZaloGuiApp {
                             });
                     }
 
+                    self.show_in_chat_db_results(ui, &thread_id, data_version, ram_match_cnt);
+                    self.show_jump_return_bar(ui, &thread_id);
                     let posting_restricted = self.threads.get(self.selected_thread_index)
                         .is_some_and(|thread| thread.is_group && thread.presentation.posting_restricted == Some(true));
 
@@ -8427,23 +8436,8 @@ impl ZaloGuiApp {
                                     self.composer_focus_pending = true;
                                 }
                                 BubbleAction::JumpToQuoted(reference) => {
-                                    let found = self.resolve_quote(&thread_id, &reference);
-                                    if found == crate::quote_index::QuoteLookup::Duplicate {
-                                        self.show_toast("Có nhiều tin nhắn trùng mã với tin gốc nên không xác định được tin nào là tin gốc.");
-                                    } else if found.unique().is_some() {
-                                        self.filter_starred_only = false;
-                                        self.in_chat_search_open = false;
-                                        self.in_chat_search_query.clear();
-                                        self.quote_jump = Some(QuoteJump {
-                                            thread_id: thread_id.clone(),
-                                            reference,
-                                            highlight_until: std::time::Instant::now() + std::time::Duration::from_secs(3),
-                                            scroll_pending: true,
-                                        });
-                                        ctx.request_repaint();
-                                    } else {
-                                        self.show_toast("Chưa có tin nhắn gốc đã tải với ID duy nhất. Hãy tải thêm lịch sử rồi thử lại.");
-                                    }
+                                    self.open_message(&thread_id, reference, Some(m.id.clone()), 3);
+                                    ctx.request_repaint();
                                 }
                                 BubbleAction::Forward => {
                                     self.forward_msg = Some(m);
@@ -11526,7 +11520,7 @@ impl ZaloGuiApp {
 
     /// Resolve a quote reference in the open conversation, by index or by the old scan when
     /// `quote_index::USE_QUOTE_INDEX` is off.
-    fn resolve_quote(&mut self, thread_id: &str, reference: &str) -> crate::quote_index::QuoteLookup {
+    pub(super) fn resolve_quote(&mut self, thread_id: &str, reference: &str) -> crate::quote_index::QuoteLookup {
         let messages = self
             .threads
             .get(self.selected_thread_index)

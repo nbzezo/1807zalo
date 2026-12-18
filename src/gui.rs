@@ -53,6 +53,8 @@ mod personal_notes;
 mod personal_tasks;
 mod release_updates;
 mod note_board;
+mod history_jump;
+mod in_chat_db_search;
 
 pub use workspace::{animated_left_nav_width, left_nav_width, sanitize_sidebar_preview_text};
 pub use appearance::{ConversationDensity, DEFAULT_FONT_CHOICE};
@@ -918,6 +920,11 @@ pub enum GuiEvent {
         request: LocalHistoryRequest,
         thread: Option<Thread>,
     },
+    /// Stored block around a message that was not in RAM (wave 4c.2).
+    AroundMessageLoaded {
+        request: crate::history_jump::JumpRequest,
+        outcome: crate::history_jump::JumpOutcome,
+    },
     /// A batch received directly from a live message transport.
     LiveThreadsUpdated {
         account: String,
@@ -1412,6 +1419,11 @@ pub enum GuiEvent {
     },
     /// Kết quả chạy thử script Rhai off-UI-thread (`INV-3`).
     /// SQLite results of a thread-list message search.
+    /// One batch of the in-chat search over stored history (wave 4c.3); `None` on failure.
+    InChatDbSearchDone {
+        request: crate::in_chat_db_search::DbSearchRequest,
+        batch: Option<crate::in_chat_db_search::ScanBatch>,
+    },
     MessageSearchDone {
         uin: String,
         query: String,
@@ -2400,6 +2412,16 @@ struct QuoteJump {
 }
 
 impl QuoteJump {
+    /// Scroll to `reference` in `thread_id` and highlight it for `secs` seconds.
+    fn new(thread_id: &str, reference: String, secs: u64) -> Self {
+        Self {
+            thread_id: thread_id.to_string(),
+            reference,
+            highlight_until: crate::history_jump::highlight_deadline(secs),
+            scroll_pending: true,
+        }
+    }
+
     fn target_index(&self, thread_id: &str, messages: &[ChatMessage]) -> Option<usize> {
         if self.thread_id != thread_id || std::time::Instant::now() >= self.highlight_until {
             return None;
@@ -2421,6 +2443,7 @@ fn is_thread_merge_event(event: &GuiEvent) -> bool {
             | GuiEvent::StartupThreadsLoaded { .. }
             | GuiEvent::SyncThreadsUpdated { .. }
             | GuiEvent::LocalHistoryLoaded { .. }
+            | GuiEvent::AroundMessageLoaded { .. }
     )
 }
 
@@ -3180,6 +3203,8 @@ pub struct ZaloGuiApp {
     local_history_sequence: u64,
     local_history_failed: bool,
     quote_jump: Option<QuoteJump>,
+    /// Jumps to stored messages that are not in RAM (wave 4c.2), and the way back.
+    history_jump: crate::history_jump::JumpState,
     /// Twemoji textures painted over emoji glyphs at the end of each frame.
     color_emoji: color_emoji::ColorEmoji,
     ime_active: bool,
@@ -3206,6 +3231,8 @@ pub struct ZaloGuiApp {
     /// Frames with an active filter, for the debug re-check every 120 of them.
     filter_check_frames: u32,
     message_search: crate::message_search::MessageSearch,
+    /// In-chat search over the open conversation's stored history (wave 4c.3).
+    in_chat_db_search: crate::in_chat_db_search::InChatDbSearch,
     /// Account and epoch of the last full persist; changed-only batches need one first.
     persist_baseline: Option<(String, u64)>,
     persist_changed_since_full: u32,
@@ -3697,6 +3724,7 @@ impl ZaloGuiApp {
             local_history_sequence: 0,
             local_history_failed: false,
             quote_jump: None,
+            history_jump: crate::history_jump::JumpState::default(),
             color_emoji: Default::default(),
             ime_active: false,
             ime_just_committed: false,
@@ -3713,6 +3741,7 @@ impl ZaloGuiApp {
             member_lookup: crate::member_lookup::MemberLookup::default(),
             filter_check_frames: 0,
             message_search: crate::message_search::MessageSearch::default(),
+            in_chat_db_search: crate::in_chat_db_search::InChatDbSearch::default(),
             persist_baseline: None,
             persist_changed_since_full: 0,
             #[cfg(target_os = "windows")]
@@ -4905,27 +4934,10 @@ impl ZaloGuiApp {
                 return;
             }
         };
-        let reference = msg_id.to_string();
-        let has_msg = self.threads[idx]
-            .messages
-            .iter()
-            .any(|m| crate::message_navigation::message_matches_reference(m, &reference));
         self.switch_thread_with_draft(idx);
         self.reminder_due_pending
             .retain(|r| !(r.thread_id == thread_id && r.msg_id == msg_id));
-        if has_msg {
-            self.filter_starred_only = false;
-            self.in_chat_search_open = false;
-            self.in_chat_search_query.clear();
-            self.quote_jump = Some(QuoteJump {
-                thread_id: thread_id.to_string(),
-                reference,
-                highlight_until: std::time::Instant::now() + std::time::Duration::from_secs(5),
-                scroll_pending: true,
-            });
-        } else {
-            self.show_toast("Chưa tải tin nhắn gốc — hãy tải thêm lịch sử rồi thử lại.");
-        }
+        self.open_message(thread_id, msg_id.to_string(), None, 5);
     }
 
     /// Hand the worker's poll timer the thread ids/names it maps incoming messages onto.
@@ -6043,6 +6055,9 @@ impl ZaloGuiApp {
                     break;
                 }
                 GuiEvent::StartupThreadsLoaded { .. } | GuiEvent::SyncThreadsUpdated { .. } => {}
+                GuiEvent::AroundMessageLoaded { request, outcome } => {
+                    self.on_around_message_loaded(ctx, request, outcome);
+                }
                 GuiEvent::LocalHistoryLoaded { request, thread } => {
                     let Some(selected) = self.threads.get_mut(self.selected_thread_index) else {
                         continue;
@@ -6183,10 +6198,13 @@ impl ZaloGuiApp {
                                 crate::chat::merge_thread_into(existing, nt, true);
                                 touched.insert(existing.id.clone());
                                 if let Some(edge) = history_window_edge {
-                                    crate::history_sync::trim_below_window(
+                                    if crate::history_sync::trim_below_window(
                                         &mut existing.messages,
                                         edge,
-                                    );
+                                    ) > 0
+                                    {
+                                        crate::history_coverage::note_changed(&existing.id);
+                                    }
                                 }
                                 if let Some(until) = settings_muted_until {
                                     existing.presentation.muted = true;
@@ -6723,6 +6741,7 @@ impl ZaloGuiApp {
                     self.refresh_vanish_watch();
                     self.selected_thread_index = 0;
                     self.local_history_request = None;
+                    self.history_jump.cancel();
                     self.local_history_failed = false;
                     self.status_msg = format!("Đã chuyển sang tài khoản {name}");
                     self.history_reached_start.clear();
@@ -8745,6 +8764,9 @@ impl ZaloGuiApp {
                     if let Some(msg) = toast {
                         self.show_toast(msg);
                     }
+                }
+                GuiEvent::InChatDbSearchDone { request, batch } => {
+                    self.in_chat_db_search.accept(&request, batch);
                 }
                 GuiEvent::MessageSearchDone { uin, query, hits } => {
                     if uin == self.user_uin && self.message_search.accept(query, hits) {
