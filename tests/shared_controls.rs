@@ -115,7 +115,7 @@ fn controls_follow_the_design_system() {
     for rounding in source.match_indices("Rounding::same(").map(|(at, _)| &source[at..]) {
         let value = rounding["Rounding::same(".len()..].split(')').next().unwrap_or_default();
         assert!(
-            ["6.0", "8.0", "11.0", "12.0", "COMPACT_HEIGHT * 0.5", "PROGRESS_HEIGHT * 0.5", "rounding"].contains(&value),
+            ["6.0", "8.0", "11.0", "12.0", "COMPACT_HEIGHT * 0.5", "PROGRESS_HEIGHT * 0.5", "rounding", "PANE_ROUNDING"].contains(&value),
             "radius off the ladder: {value}"
         );
     }
@@ -141,7 +141,8 @@ fn task_editor_uses_the_shared_controls_and_keeps_escape_order() {
         assert!(editor.contains(call), "{call}");
     }
     // Property tiles report their open popovers, so Escape closes one before the editor.
-    assert!(editor.contains("menu_open |= self.task_properties(ui, pal, &mut editor, files_enabled, &mut requests);"));
+    assert!(editor.contains("menu_open |= self.task_properties(ui, pal, &mut editor, files_enabled, &mut requests, !wide);"));
+    assert!(editor.contains("menu_open |= self.task_adds_column(ui, pal, &mut editor, files_enabled, &mut requests);"));
     assert!(!editor.contains("DD/MM/YYYY HH:MM (bắt buộc)"));
 }
 
@@ -170,15 +171,21 @@ fn tasks_page_uses_the_redesigned_layout() {
     assert!(!tasks.contains("ui.group("));
     assert!(!tasks.contains("ui.columns("));
     let editor = include_str!("../src/gui/personal_task_editor.rs");
-    assert!(editor.contains("controls::detail_pane(ctx, pal, pane_id, None,"));
+    assert!(editor.contains("controls::detail_pane(ctx, pal, pane_id, &spec,"));
+    assert!(editor.contains("kind: \"task\""));
     assert!(!editor.contains("egui::Window::new("));
-    // The pane is drawn before the list's CentralPanel so a docked pane takes its width first,
-    // and the list stays usable beside a docked pane.
+    // The detail window floats; its title bar pins, minimizes, maximizes and closes it.
+    let controls = include_str!("../src/gui/controls.rs");
+    for marker in ["egui::Window::new(spec.title)", "egui::SidePanel::right(", "\"Ghim thành cột bên phải\"", "\"Thu nhỏ\"", "\"Phóng to\"", "\"Mở lại cửa sổ\""] {
+        assert!(controls.contains(marker), "{marker}");
+    }
+    // The pane is drawn before the list's CentralPanel so a pinned column takes its width first,
+    // and the list stays usable beside a floating window.
     let page = tasks.split("pub(super) fn render_personal_tasks(").nth(1).unwrap_or_default();
     let pane = page.find("self.render_task_editor(ctx, pal);");
     let central = page.find("egui::CentralPanel::default()");
     assert!(pane.is_some_and(|pane| central.is_some_and(|central| pane < central)));
-    assert!(page.contains("self.tasks_ui.editor.is_none() || controls::pane_docked(ctx)"));
+    assert!(page.contains("self.tasks_ui.editor.is_none() || !controls::pane_modal(ctx)"));
     assert!(page.contains("!self.guard_task_editor(false)"));
 }
 
@@ -196,7 +203,6 @@ fn notes_board_uses_cards_quick_capture_and_a_detail_pane() {
         "controls::split_button(ui, pal, \"Ghi chú mới\"",
         "controls::filter_chip(ui, pal, labels.is_empty(), \"Mọi nhãn\"",
         "quick_capture(ui, pal)",
-        "self.note_capture(ui, pal)",
         "NoteCard {",
         ".step_by(columns)",
         "controls::notice(ui, pal, controls::Tone::Danger, &self.notes_ui.error",
@@ -207,9 +213,12 @@ fn notes_board_uses_cards_quick_capture_and_a_detail_pane() {
     let pane = board.find("self.render_note_editor(ctx, pal);");
     let central = board.find("egui::CentralPanel::default()");
     assert!(pane.is_some_and(|pane| central.is_some_and(|central| pane < central)));
-    assert!(board.contains("!self.notes_ui.editor_open || controls::pane_docked(ctx)"));
+    assert!(board.contains("!self.notes_ui.editor_open || !controls::pane_modal(ctx)"));
+    // New notes open in the detail window instead of an inline capture box.
+    assert!(!notes.contains("fn note_capture("));
+    assert!(board.contains("if self.edit_personal_note(ctx, note) {"));
     let editor = notes.split("fn render_note_editor(").nth(1).unwrap_or_default();
-    assert!(editor.contains("controls::detail_pane(ctx, pal, Id::new((\"note_editor\""));
+    assert!(editor.contains("controls::detail_pane(ctx, pal, Id::new((\"note_editor\", &account, nonce)), &spec,"));
     assert!(editor.contains("controls::confirm_dialog("));
     assert!(editor.contains("note_color_swatches(ui, pal, &mut draft.note.color)"));
     assert!(!editor.contains("egui::ComboBox"));

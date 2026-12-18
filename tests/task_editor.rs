@@ -183,7 +183,7 @@ fn popup_wiring_has_real_actions_owner_recovery_and_fixed_controls() {
     assert!(popup.contains("TaskJob::Save { task: Box::new(task), token }"));
     assert!(popup.contains("egui::Modifiers::COMMAND, egui::Key::S"));
     assert!(popup.contains("egui::Key::Escape"));
-    assert!(popup.contains("close |= pane.scrim_clicked;"));
+    assert!(popup.contains("close |= pane.closed;"));
     assert!(include_str!("../src/gui/controls.rs").contains("pal.scrim"));
     // Lưu and Hủy sit in a footer under the scrolling body, as in the approved design.
     let scroll = popup.find("egui::ScrollArea::vertical()").unwrap_or(usize::MAX);
@@ -305,7 +305,7 @@ fn escape_closes_an_open_menu_before_the_editor() {
     // Popovers report whether they were open at the start or end of the frame, so the Escape
     // that closes one is not also taken as closing the editor.
     assert!(include_str!("../src/gui/controls.rs").contains("open: was_open ||"));
-    assert!(task.contains("menu_open |= self.task_properties(ui, pal, &mut editor, files_enabled, &mut requests);"));
+    assert!(task.contains("menu_open |= self.task_properties(ui, pal, &mut editor, files_enabled, &mut requests, !wide);"));
     assert!(task.contains("menu_open |= more.open;"));
     assert!(task.contains("if escape && menu_was_open {\n            ctx.memory_mut(|memory| memory.close_popup());\n        } else if escape {\n            close = true;"));
     for popover in ["reminder", "labels", "colors", "more"] {

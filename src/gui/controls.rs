@@ -847,11 +847,11 @@ pub(super) fn detail_pane(
                 egui::Frame::none()
                     .fill(pal.bg_elevated)
                     .stroke(Stroke::new(1.0_f32, pal.border))
-                    .rounding(Rounding::same(10.0))
+                    .rounding(Rounding::same(PANE_ROUNDING))
                     .shadow(ui.visuals().popup_shadow)
                     .inner_margin(Margin::symmetric(10.0, 2.0))
                     .show(ui, |ui| {
-                        paint_pane_tint(ui, spec.tint, 10.0);
+                        paint_pane_tint(ui, spec.tint, PANE_ROUNDING);
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
                             let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(ICON_SIZE + 4.0), Sense::hover());

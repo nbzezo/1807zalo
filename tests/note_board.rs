@@ -32,17 +32,20 @@ fn previews_bound_long_unicode_without_changing_original() {
 }
 
 #[test]
-fn board_switch_guard_and_close_control_precede_scroll_content() {
+fn board_switch_guard_and_close_control_follow_scroll_content() {
     let source = include_str!("../src/gui/personal_notes.rs").replace("\r\n", "\n");
-    assert!(source.contains("let board_enabled = !self.notes_ui.editor_open || controls::pane_docked(ctx);"));
+    assert!(source.contains("let board_enabled = !self.notes_ui.editor_open || !controls::pane_modal(ctx);"));
     assert!(source.contains("board_enabled && self.notes_ui.message_import.is_none() && !self.account_switch_in_flight"));
     let editor = source
         .split("fn render_note_editor(")
         .nth(1)
         .unwrap_or_default();
-    let close = editor.find("\"Đóng ngăn soạn (Esc)\"");
+    // The floating window's toolbar and Đóng button sit under the scrolling body.
+    let close = editor.find("controls::secondary_button(ui, pal, \"Đóng\", true)");
     let scroll = editor.find("egui::ScrollArea::vertical()");
-    assert!(close.is_some_and(|close| scroll.is_some_and(|scroll| close < scroll)));
+    assert!(close.is_some_and(|close| scroll.is_some_and(|scroll| scroll < close)));
+    assert!(editor.contains("let open = !pane.closed;"));
+    assert!(editor.contains("let pressed = pane.shown &&"));
 }
 
 #[test]
@@ -86,7 +89,7 @@ fn reopened_previews_use_worker_and_check_owner_nonce_and_live_attachment() {
     assert!(load.contains("ctx_clone.request_repaint()"));
     let labels = editor.find("controls::icon_popover(ui, pal, lucide::TAG, \"Nhãn\"");
     let scroll = editor.find("egui::ScrollArea::vertical()");
-    assert!(labels.is_some_and(|labels| scroll.is_some_and(|scroll| labels < scroll)));
+    assert!(labels.is_some_and(|labels| scroll.is_some_and(|scroll| scroll < labels)));
 }
 
 #[test]
