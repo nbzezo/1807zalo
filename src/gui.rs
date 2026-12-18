@@ -2419,6 +2419,30 @@ fn is_thread_merge_event(event: &GuiEvent) -> bool {
     )
 }
 
+/// Events that change loaded messages; each bumps the open conversation's data version.
+fn changes_message_data(event: &GuiEvent) -> bool {
+    is_thread_merge_event(event)
+        || matches!(
+            event,
+            GuiEvent::MessageSent { .. }
+                | GuiEvent::AttachmentSent { .. }
+                | GuiEvent::StickerSent { .. }
+                | GuiEvent::QuoteSent { .. }
+                | GuiEvent::SendFailed { .. }
+                | GuiEvent::MessageDeleted { .. }
+                | GuiEvent::MessageRecalled { .. }
+                | GuiEvent::MessageEdited { .. }
+                | GuiEvent::MessageTranslated { .. }
+                | GuiEvent::MessagePinResult { .. }
+                | GuiEvent::Reacted { .. }
+                | GuiEvent::ReactionEventsReceived(..)
+                | GuiEvent::VanishExpired { .. }
+                | GuiEvent::BackupImportFinished { .. }
+                | GuiEvent::LocalDataWiped
+                | GuiEvent::AccountSwitched { .. }
+        )
+}
+
 /// Worker → GUI channel that wakes the UI on every send. The GUI no longer repaints on a
 /// 1.2 s timer, so an event sent without a repaint would sit unseen until the next mouse move.
 #[derive(Clone)]
@@ -3164,6 +3188,16 @@ pub struct ZaloGuiApp {
     vanish_user_disabled: HashSet<String>,
     force_scroll_to_bottom: bool,
     frame_log: crate::ui_perf::FrameLog,
+    /// Data version of the open conversation; keys the caches below.
+    chat_data_version: crate::thread_version::ThreadVersion,
+    /// In-chat search / starred filter result, shared by the list and the result count.
+    in_chat_filter: crate::in_chat_filter::FilterCache,
+    /// Quoted-message lookup for the open conversation (bubble and jump).
+    quote_index: crate::quote_index::QuoteIndex,
+    /// Group sender avatars and names for the open group.
+    member_lookup: crate::member_lookup::MemberLookup,
+    /// Frames with an active filter, for the debug re-check every 120 of them.
+    filter_check_frames: u32,
     message_search: crate::message_search::MessageSearch,
     /// Account and epoch of the last full persist; changed-only batches need one first.
     persist_baseline: Option<(String, u64)>,
@@ -3665,6 +3699,11 @@ impl ZaloGuiApp {
             vanish_user_disabled: HashSet::new(),
             force_scroll_to_bottom: false,
             frame_log: crate::ui_perf::FrameLog::default(),
+            chat_data_version: crate::thread_version::ThreadVersion::default(),
+            in_chat_filter: crate::in_chat_filter::FilterCache::default(),
+            quote_index: crate::quote_index::QuoteIndex::default(),
+            member_lookup: crate::member_lookup::MemberLookup::default(),
+            filter_check_frames: 0,
             message_search: crate::message_search::MessageSearch::default(),
             persist_baseline: None,
             persist_changed_since_full: 0,
@@ -5374,7 +5413,16 @@ impl ZaloGuiApp {
     }
 
     /// Reset UI session state shared across normal logout and forgot-passcode sign-out.
+    /// Drop the open conversation's caches (filter, quotes, members) for an identity change.
+    fn clear_chat_view_caches(&mut self) {
+        self.chat_data_version.bump();
+        self.in_chat_filter.clear();
+        self.quote_index.clear();
+        self.member_lookup.clear();
+    }
+
     fn reset_session_ui_after_logout(&mut self) {
+        self.clear_chat_view_caches();
         self.flush_personal_note();
         self.close_notes_for_identity_change();
         let prev_uin = self.user_uin.clone();
@@ -5572,6 +5620,9 @@ impl ZaloGuiApp {
                 break;
             };
             handled += 1;
+            if changes_message_data(&event) {
+                self.chat_data_version.bump();
+            }
             if is_thread_merge_event(&event) {
                 let received = crate::ui_perf::start();
                 self.frame_log.mark_received(received);
@@ -11343,6 +11394,7 @@ impl ZaloGuiApp {
         }
         if !self.flush_personal_note() { return; }
         self.account_switch_in_flight = true;
+        self.clear_chat_view_caches();
         self.clear_feed_state();
         self.shared_labels = shared_labels::SharedLabelsUi::default();
         self.forward_category.clear();

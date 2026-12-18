@@ -16,6 +16,7 @@ pub mod endpoints;
 pub mod feed;
 pub mod gui;
 pub mod history_sync;
+pub mod in_chat_filter;
 /// Location parsing, Web Mercator tile math, stitching, and cookieless tile fetching.
 pub mod location;
 pub mod logger;
@@ -36,6 +37,7 @@ pub mod message_model;
 /// Debounced message search for the thread list.
 pub mod message_search;
 /// Exact quoted-message references in loaded conversations.
+pub mod member_lookup;
 pub mod message_navigation;
 /// Local echo of outgoing messages and its delivery states.
 pub mod outgoing;
@@ -45,6 +47,7 @@ pub mod persist_queue;
 /// Group poll detail, vote state and request params.
 pub mod poll;
 pub mod qr;
+pub mod quote_index;
 pub mod reactions;
 pub mod session;
 /// Machine- and OS-user-bound encrypted envelope storage for session credentials.
@@ -67,6 +70,7 @@ pub mod system_font;
 pub mod system_motion;
 /// Display-side Unicode normalization (NFC) for text rendered without a shaper.
 pub mod text_norm;
+pub mod thread_version;
 pub mod group_llm;
 pub mod group_stats;
 pub mod group_watch;
@@ -75,6 +79,7 @@ pub mod ui;
 /// Log of slow UI frames.
 pub mod ui_perf;
 pub mod unread;
+pub mod vn_search;
 pub mod voip_log;
 pub mod zproto_host;
 

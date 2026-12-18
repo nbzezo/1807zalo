@@ -14,6 +14,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Tìm kiếm không còn làm khựng khi gõ**: Danh sách hội thoại lọc theo tên ngay khi gõ; phần tìm trong tin nhắn chờ ngừng gõ 0,25 giây rồi mới chạy, phần tra SQLite chạy ở luồng nền (`src/message_search.rs`). Kết quả được giữ lại thay vì tính lại mỗi khung hình, và việc sắp xếp danh sách chỉ đọc thời điểm tin cuối một lần cho mỗi hội thoại.
 - **Nhật ký khung hình chậm** (`ui_slow.log`): Ghi tên công đoạn và thời gian khi một khung hình quá 50 ms, không ghi nội dung chat.
 - **Đo độ mượt chi tiết hơn** (`ui_slow.log`): Tách riêng thời gian gộp tin, lọc tìm kiếm, chuẩn bị và vẽ danh sách tin; đếm số tin đang giữ, số hàng được vẽ, số lượt vẽ lại và độ trễ của hàng đợi sự kiện. Cứ 10 giây ghi một dòng tóm tắt (p95, lớn nhất) nếu có khung hình quá 16,7 ms, và ghi một dòng thông tin máy (GPU, tỉ lệ màn hình, cỡ cửa sổ, mã commit) khi mở app. Vẫn chỉ ghi số và tên công đoạn, không ghi nội dung chat.
+- **Cuộn chat nhẹ hơn khi có nhiều tin**: Kết quả tìm trong hội thoại và lọc tin gắn sao được tính một lần mỗi khi dữ liệu đổi, không tính lại mỗi khung hình; số kết quả trên thanh tìm lấy từ chính danh sách đó (nên khớp với danh sách đang hiện khi bật cả lọc sao). Tra tin được trích dẫn dùng bảng tra theo mã thay vì quét cả hội thoại cho từng bong bóng. Tên và ảnh thành viên nhóm chỉ dựng lại khi danh bạ hoặc thành viên đổi.
+- **Trích dẫn trỏ tới mã trùng**: Khi nhiều tin cùng mang mã của tin gốc, bong bóng hiện nội dung trích đã lưu thay vì lấy bừa tin đầu tiên, và bấm vào sẽ báo không xác định được tin gốc.
 
 ## [0.6.0] - 2026-12-18
 

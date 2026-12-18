@@ -7,10 +7,15 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use serde_json::Value;
-use zalo_rust::chat::{merge_thread_into, ChatMessage, Thread};
+use zalo_rust::chat::{merge_thread_into, ChatMessage, SidebarMember, Thread};
 use zalo_rust::gui::navigation::fold_vn_search;
+use zalo_rust::in_chat_filter::{filter_indices, FilterCache, VisibleRows};
+use zalo_rust::member_lookup::{build_member_maps, MemberLookup};
 use zalo_rust::message_navigation::{message_matches_reference, unique_reference_index};
+use zalo_rust::quote_index::QuoteIndex;
 use zalo_rust::store::{MessageStore, StoredMessage};
+use zalo_rust::thread_version::{fingerprint, ThreadVersion, FULL_CHECK_EVERY};
+use zalo_rust::vn_search::VnQuery;
 
 const SIZES: [usize; 4] = [150, 1_000, 10_000, 50_000];
 const WINDOW: usize = 150;
@@ -112,6 +117,37 @@ fn filter_numbers(n: usize, t: &Thread) {
         hits = all[skip..].to_vec().len();
     });
     println!("filter_none_tail_{n}_us={us}");
+
+    let us = median_us(runs, || {
+        hits = filter_indices(&t.messages, &mut VnQuery::new(QUERY), false).len()
+    });
+    println!("filter_search_scan_new_{n}_us={us}");
+    let mut cache = FilterCache::default();
+    cache.indices("acc", &t.id, QUERY, false, 1, &t.messages);
+    let us = median_us(runs, || {
+        hits = cache.indices("acc", &t.id, QUERY, false, 1, &t.messages).len()
+            + cache.indices("acc", &t.id, QUERY, false, 1, &t.messages).len();
+    });
+    println!("filter_search_frame_cached_{n}_us={us}");
+    let us = median_us(runs, || hits = VisibleRows::tail(t.messages.len(), WINDOW).iter().count());
+    println!("filter_none_tail_new_{n}_us={us}");
+    let mut print = 0;
+    let us = median_us(runs, || print = fingerprint(&t.messages));
+    assert_ne!(print, 0);
+    println!("thread_fingerprint_full_{n}_us={us}");
+    let mut version = ThreadVersion::default();
+    let first = version.observe(&t.messages);
+    let mut times: Vec<u128> = (0..FULL_CHECK_EVERY * 2)
+        .map(|_| {
+            let started = Instant::now();
+            assert_eq!(version.observe(&t.messages), first);
+            started.elapsed().as_nanos()
+        })
+        .collect();
+    let mean = times.iter().sum::<u128>() / times.len() as u128;
+    times.sort_unstable();
+    println!("thread_version_frame_median_{n}_ns={}", times[times.len() / 2]);
+    println!("thread_version_frame_mean_{n}_ns={mean}");
 }
 
 fn quote_numbers(n: usize, t: &Thread) {
@@ -136,6 +172,19 @@ fn quote_numbers(n: usize, t: &Thread) {
     let us = median_us(runs, || index = unique_reference_index(&t.messages, &reference));
     assert_eq!(index, Some(n / 3));
     println!("quote_click_{n}_us={us}");
+
+    let mut index = QuoteIndex::default();
+    let us = median_us(runs, || index = QuoteIndex::build(&t.messages));
+    println!("quote_index_build_{n}_us={us}");
+    let us = median_us(runs, || {
+        found = tail
+            .iter()
+            .filter_map(|m| m.reply_to_id.as_deref())
+            .filter(|rid| index.lookup(&t.messages, rid).unique().is_some())
+            .count();
+    });
+    println!("quote_draw_window_index_{n}_us={us}");
+    println!("quote_draw_window_index_found_{n}={found}");
 }
 
 fn merge_numbers(n: usize, t: &Thread) {
@@ -204,9 +253,39 @@ fn sqlite_numbers(n: usize, t: &Thread) {
     }
 }
 
+/// Group sender maps: rebuilt every frame before 4a.2, a fingerprint check after.
+fn member_numbers() {
+    let threads: Vec<Thread> = (0..2_000)
+        .map(|i| Thread {
+            id: format!("u{i}"),
+            name: format!("Liên hệ {i}"),
+            avatar: Some(format!("https://example.invalid/avatar/{i}.jpg")),
+            ..Default::default()
+        })
+        .collect();
+    let members: Vec<SidebarMember> = (0..300)
+        .map(|i| SidebarMember {
+            id: format!("u{}", i * 3),
+            name: format!("Thành viên {i}"),
+            avatar: Some(format!("https://example.invalid/member/{i}.jpg")),
+            role: String::new(),
+        })
+        .collect();
+    let mut size = 0;
+    let us = median_us(21, || size = build_member_maps(&threads, &members).names.len());
+    println!("member_maps_rebuild_2000_contacts_us={us}");
+    let mut lookup = MemberLookup::default();
+    lookup.ensure("acc", "g", &threads, &members);
+    let us = median_us(21, || lookup.ensure("acc", "g", &threads, &members));
+    assert_eq!(lookup.builds(), 1);
+    assert!(size > 0);
+    println!("member_lookup_frame_2000_contacts_us={us}");
+}
+
 #[test]
 #[ignore = "Run explicitly in release mode to measure the synthetic chat-list baseline"]
 fn chat_list_baseline() {
+    member_numbers();
     for n in SIZES {
         let t = thread(n);
         filter_numbers(n, &t);

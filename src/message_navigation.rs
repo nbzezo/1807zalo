@@ -2,7 +2,8 @@
 use crate::chat::ChatMessage;
 use serde_json::Value;
 
-fn exact_id(value: &Value) -> Option<String> {
+/// An id as stored on the wire: a non-empty string as is, an integer as its decimal text.
+pub fn exact_id(value: &Value) -> Option<String> {
     match value {
         Value::String(id) if !id.is_empty() => Some(id.clone()),
         Value::Number(id) if id.is_u64() || id.is_i64() => Some(id.to_string()),
@@ -43,7 +44,8 @@ pub fn message_matches_reference(message: &ChatMessage, reference: &str) -> bool
         .any(|id| exact_id(id).as_deref() == Some(reference))
 }
 
-fn valid_reference(reference: &str) -> bool {
+/// A reference that can name a message: not blank and not all zeros.
+pub fn valid_reference(reference: &str) -> bool {
     !reference.trim().is_empty() && !reference.bytes().all(|byte| byte == b'0')
 }
 

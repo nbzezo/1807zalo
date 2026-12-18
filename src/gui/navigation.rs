@@ -109,29 +109,4 @@ pub fn quick_switch_matches(query: &str, names: &[&str], limit: usize) -> Vec<us
     scored.into_iter().take(limit).map(|(_, idx)| idx).collect()
 }
 
-/// Lower-case `s` and strip Vietnamese diacritics (`đ` → `d`), as the sidebar search does.
-pub fn fold_vn_search(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for raw in s.chars() {
-        for c in raw.to_lowercase() {
-            let mapped = match c {
-                'à' | 'á' | 'ạ' | 'ả' | 'ã' | 'â' | 'ầ' | 'ấ' | 'ậ' | 'ẩ' | 'ẫ' | 'ă' | 'ằ'
-                | 'ắ' | 'ặ' | 'ẳ' | 'ẵ' => 'a',
-                'è' | 'é' | 'ẹ' | 'ẻ' | 'ẽ' | 'ê' | 'ề' | 'ế' | 'ệ' | 'ể' | 'ễ' => {
-                    'e'
-                }
-                'ì' | 'í' | 'ị' | 'ỉ' | 'ĩ' => 'i',
-                'ò' | 'ó' | 'ọ' | 'ỏ' | 'õ' | 'ô' | 'ồ' | 'ố' | 'ộ' | 'ổ' | 'ỗ' | 'ơ' | 'ờ'
-                | 'ớ' | 'ợ' | 'ở' | 'ỡ' => 'o',
-                'ù' | 'ú' | 'ụ' | 'ủ' | 'ũ' | 'ư' | 'ừ' | 'ứ' | 'ự' | 'ử' | 'ữ' => {
-                    'u'
-                }
-                'ỳ' | 'ý' | 'ỵ' | 'ỷ' | 'ỹ' => 'y',
-                'đ' => 'd',
-                other => other,
-            };
-            out.push(mapped);
-        }
-    }
-    out
-}
+pub use crate::vn_search::fold_vn_search;

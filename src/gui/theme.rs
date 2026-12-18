@@ -992,22 +992,7 @@ pub(super) fn avatar_initials(name: &str) -> String {
     }
 }
 
-/// Fold Vietnamese text to lowercase ASCII for diacritic-insensitive search
-/// (e.g. `"Nguyễn Văn An"` -> `"nguyen van an"`).
-pub(super) fn fold_vn_search(s: &str) -> String {
-    super::navigation::fold_vn_search(s)
-}
-
-/// Check whether `haystack` matches `query_lower` (or `query_folded` without Vietnamese accents).
-pub(super) fn matches_vn_query(haystack: &str, query_lower: &str, query_folded: &str) -> bool {
-    if query_lower.is_empty() {
-        return true;
-    }
-    if haystack.to_lowercase().contains(query_lower) {
-        return true;
-    }
-    !query_folded.is_empty() && fold_vn_search(haystack).contains(query_folded)
-}
+pub(super) use crate::vn_search::{fold_vn_search, matches_vn_query};
 
 fn paint_circular_image(
     painter: &egui::Painter,
