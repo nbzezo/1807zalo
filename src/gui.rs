@@ -2727,6 +2727,8 @@ pub(super) fn toast_overlay_allows_standard_toast(app_locked: bool) -> bool {
 pub(crate) enum UndoAction {
     /// Remove a task that a quick add just created.
     DeleteTask { account: String, id: i64, revision: i64 },
+    /// Put a note back as it was before a card action (archive, trash) moved it.
+    RevertNote { before: Box<crate::personal_notes::PersonalNote>, after_revision: i64 },
 }
 
 /// Action an error toast can retry (PR-8).
@@ -11561,6 +11563,7 @@ impl ZaloGuiApp {
     fn run_undo_action(&mut self, action: UndoAction) {
         match action {
             UndoAction::DeleteTask { account, id, revision } => self.undo_task_create(&account, id, revision),
+            UndoAction::RevertNote { before, after_revision } => self.undo_note_change(*before, after_revision),
         }
     }
 

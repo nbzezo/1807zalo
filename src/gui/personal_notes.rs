@@ -1,5 +1,6 @@
 use super::*;
 use crate::note_draft::NoteDraft;
+use crate::note_filter::{KeyStep, NoteFilter, NoteFlag};
 use crate::personal_notes::{
     ChecklistItem, NoteAttachment, NoteColor, NoteView, PersonalNote, PersonalNotes,
 };
@@ -57,6 +58,13 @@ pub(super) struct NotesUi {
     /// Relative path of the image open in the viewer, for ←/→ stepping.
     image_current: Option<String>,
     focus_check: Option<usize>,
+    /// Toggles of the "Lọc" popover.
+    filter: NoteFilter,
+    /// Card being dragged to a new place on the board.
+    dragging: Option<i64>,
+    /// The open note was started with Ctrl+Shift+N away from the board: its window floats
+    /// over whatever screen is showing.
+    pub(super) floating: bool,
 }
 
 /// What a "Ghi chú mới" control asked for.
@@ -72,6 +80,13 @@ enum CardAction {
     Restore,
     Unarchive,
     Delete,
+    Pin,
+    Archive,
+    /// Move to the trash; undone from the toast.
+    Trash,
+    Color(NoteColor),
+    /// Alt+arrow reorder within the card's group.
+    Move(KeyStep),
 }
 
 struct NoteReminderPopup {
@@ -1078,12 +1093,47 @@ impl ZaloGuiApp {
         self.notes_ui.message_import = Some(pending);
     }
 
+    /// Ctrl+Shift+N on any screen: a new note in a floating window over the current screen,
+    /// without leaving it. Closing the window returns to exactly where the user was.
+    pub(super) fn render_floating_note(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        if !self.is_logged_in || self.account_switch_in_flight || self.app_locked {
+            return;
+        }
+        let shortcut = self.notes_ui.message_import.is_none()
+            && self.notes_ui.file_chooser.is_none()
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::N));
+        if shortcut {
+            if let Ok(note) = PersonalNote::new(&self.user_uin) {
+                if self.edit_personal_note(ctx, note) {
+                    self.notes_ui.floating = !self.notes_ui.open;
+                    self.notes_ui.focus_editor = false;
+                    self.notes_ui.focus_body = true;
+                } else {
+                    self.show_toast("Hãy lưu hoặc hoàn tất ghi chú đang mở trước khi ghi nhanh ghi chú mới.");
+                }
+            }
+        }
+        if self.notes_ui.open || !self.notes_ui.editor_open {
+            self.notes_ui.floating = false;
+            return;
+        }
+        if self.notes_ui.floating {
+            self.render_note_editor(ctx, pal);
+            self.render_note_file_chooser(ctx);
+        }
+    }
+
     pub(super) fn render_personal_notes(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         self.load_personal_notes();
         let mut create: Option<NewNote> = None;
         let mut manage_labels = false;
         let mut selected = None;
         let mut card_action: Option<(CardAction, PersonalNote)> = None;
+        let mut note_drop: Option<(i64, i64)> = None;
+        let mut columns_seen: Option<usize> = None;
+        if ctx.input(|input| input.pointer.any_released() || !input.pointer.any_down()) && self.notes_ui.dragging.is_some() {
+            self.notes_ui.dragging = self.notes_ui.dragging.filter(|_| ctx.input(|input| input.pointer.any_released()));
+        }
         self.render_note_editor(ctx, pal);
         let board_enabled = !self.notes_ui.editor_open || !controls::pane_modal(ctx);
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::N)) && board_enabled {
@@ -1102,6 +1152,7 @@ impl ZaloGuiApp {
                                 self.notes_ui.view,
                                 self.notes_ui.query.clone(),
                                 self.notes_ui.labels.clone(),
+                                self.notes_ui.filter.clone(),
                             );
                             let mut view = self.notes_ui.view.unwrap_or(NoteView::All);
                             let wide = ui.available_width() >= 640.0;
@@ -1126,7 +1177,7 @@ impl ZaloGuiApp {
                                         close(ui);
                                     }
                                 });
-                                if main.on_hover_text("Ghi nhanh một ghi chú (Ctrl+N)").clicked() {
+                                if main.on_hover_text("Ghi nhanh một ghi chú (Ctrl+N, hoặc Ctrl+Shift+N ở mọi màn hình)").clicked() {
                                     create = Some(NewNote::Capture { checklist: false });
                                 }
                                 controls::segmented(ui, pal, &mut self.notes_ui.list, &[(false, "Lưới"), (true, "Danh sách")]);
@@ -1153,8 +1204,9 @@ impl ZaloGuiApp {
                                     self.notes_ui.loaded = false;
                                 }
                                 let (hint, name) = if view == NoteView::Trash { ("Tìm trong thùng rác", "Tìm trong thùng rác") } else { ("Tìm tiêu đề hoặc nội dung", "Tìm ghi chú") };
-                                let width = (ui.available_width() - 40.0).clamp(160.0, 360.0);
+                                let width = (ui.available_width() - 120.0).clamp(160.0, 360.0);
                                 controls::search_field(ui, pal, &mut self.notes_ui.query, hint, name, width);
+                                note_filter_button(ui, pal, &mut self.notes_ui.filter);
                                 if controls::icon_button(ui, pal, lucide::TAG, "Quản lý phân loại", true).clicked() {
                                     manage_labels = true;
                                 }
@@ -1217,7 +1269,7 @@ impl ZaloGuiApp {
                                     ui.label(RichText::new("Ghi chú lưu trữ không hiện trên bảng chính. Bỏ lưu trữ để đưa trở lại.").role(TextRole::Label).color(pal.text_secondary));
                                 }
                             }
-                            if filters_before != (self.notes_ui.view, self.notes_ui.query.clone(), self.notes_ui.labels.clone()) {
+                            if filters_before != (self.notes_ui.view, self.notes_ui.query.clone(), self.notes_ui.labels.clone(), self.notes_ui.filter.clone()) {
                                 self.notes_ui.page = 0;
                             }
                             let query = self.notes_ui.query.trim().to_lowercase();
@@ -1227,6 +1279,7 @@ impl ZaloGuiApp {
                                 .iter()
                                 .filter(|n| {
                                     crate::labels::matches_any(&n.label_ids, &self.notes_ui.labels)
+                                        && self.notes_ui.filter.matches(n)
                                         && (query.is_empty()
                                             || n.title.to_lowercase().contains(&query)
                                             || n.body.to_lowercase().contains(&query))
@@ -1243,6 +1296,15 @@ impl ZaloGuiApp {
                             let range = super::note_board::page_range(&mut self.notes_ui.page, visible.len());
                             let visible = &visible[range];
                             let list = self.notes_ui.list;
+                            let sortable = view == NoteView::All
+                                && query.is_empty()
+                                && self.notes_ui.labels.is_empty()
+                                && self.notes_ui.filter.active_count() == 0;
+                            let now = chrono::Local::now();
+                            let dragging = self.notes_ui.dragging.filter(|_| sortable);
+                            let pointer = ui.input(|input| input.pointer.interact_pos());
+                            let released = ui.input(|input| input.pointer.any_released());
+                            let mut card_rects: Vec<(i64, Rect)> = Vec::new();
                             egui::ScrollArea::vertical()
                                 .id_salt(("notes_scroll", &self.user_uin, self.notes_ui.page, &query, &self.notes_ui.labels))
                                 .auto_shrink([false, false])
@@ -1272,8 +1334,32 @@ impl ZaloGuiApp {
                                                 for (column, ui) in uis.iter_mut().enumerate() {
                                                     for note in group.iter().skip(column).step_by(columns) {
                                                         let reminder = note.id.and_then(|id| self.notes_ui.reminder_statuses.get(&id)).map(|status| note_reminder_status_text(*status));
-                                                        let card = NoteCard { note, labels: &self.shared_labels.catalog, threads: &self.threads, reminder, account: &self.user_uin, view };
-                                                        match card.show(ui, pal) {
+                                                        let is_dragged = dragging.is_some() && dragging == note.id;
+                                                        let last_rect = note.id.and_then(|id| ui.data(|data| data.get_temp::<Rect>(Id::new(("note_card_rect", id)))));
+                                                        let drop_target = dragging.is_some() && !is_dragged
+                                                            && dragging_pinned(&self.notes_ui.notes, dragging) == Some(note.pinned)
+                                                            && pointer.zip(last_rect).is_some_and(|(at, rect)| rect.contains(at));
+                                                        let card = NoteCard {
+                                                            note,
+                                                            labels: &self.shared_labels.catalog,
+                                                            threads: &self.threads,
+                                                            reminder,
+                                                            account: &self.user_uin,
+                                                            view,
+                                                            edited: crate::note_filter::edited_caption(note.updated_at_ms, now),
+                                                            sortable,
+                                                            dragging: is_dragged,
+                                                            drop_target,
+                                                        };
+                                                        let outcome = card.show(ui, pal);
+                                                        if let Some(id) = note.id {
+                                                            ui.data_mut(|data| data.insert_temp(Id::new(("note_card_rect", id)), outcome.rect));
+                                                            card_rects.push((id, outcome.rect));
+                                                            if outcome.drag_started && sortable {
+                                                                self.notes_ui.dragging = Some(id);
+                                                            }
+                                                        }
+                                                        match outcome.action {
                                                             Some(CardAction::Open) => selected = Some((*note).clone()),
                                                             Some(action) => card_action = Some((action, (*note).clone())),
                                                             None => {}
@@ -1284,6 +1370,18 @@ impl ZaloGuiApp {
                                         });
                                         ui.add_space(8.0);
                                     }
+                                    if let Some(dragged) = dragging {
+                                        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                                        if released {
+                                            let target = pointer.and_then(|at| card_rects.iter().find(|(id, rect)| *id != dragged && rect.contains(at)).map(|(id, _)| *id));
+                                            if let Some(target) = target {
+                                                note_drop = Some((dragged, target));
+                                            }
+                                        }
+                                    }
+                                    if columns_seen.is_none() {
+                                        columns_seen = Some(columns);
+                                    }
                                 });
                         },
                     );
@@ -1292,8 +1390,17 @@ impl ZaloGuiApp {
         if manage_labels {
             self.open_label_manager(false);
         }
+        if let Some((dragged, target)) = note_drop {
+            self.move_note_to(dragged, target);
+        }
+        if ctx.input(|input| input.pointer.any_released()) {
+            self.notes_ui.dragging = None;
+        }
         if let Some((action, note)) = card_action {
-            self.note_card_action(action, note);
+            match action {
+                CardAction::Move(step) => self.move_note_by_key(note, step, columns_seen.unwrap_or(1)),
+                action => self.note_card_action(action, note),
+            }
         }
         self.render_board_delete(ctx, pal);
         match create {
@@ -1343,27 +1450,120 @@ impl ZaloGuiApp {
         }
         let account = self.user_uin.clone();
         let mut changed = note.clone();
+        let now_ms = chrono::Utc::now().timestamp_millis();
         match action {
-            CardAction::Open => return,
+            CardAction::Open | CardAction::Move(_) => return,
             CardAction::Delete => {
                 self.notes_ui.board_delete = Some(note);
                 return;
             }
             CardAction::Restore => changed.deleted_at_ms = None,
             CardAction::Unarchive => changed.archived = false,
+            CardAction::Pin => changed.pinned = !note.pinned,
+            CardAction::Archive => changed.archived = true,
+            CardAction::Trash => changed.deleted_at_ms = Some(now_ms),
+            CardAction::Color(color) => changed.color = color,
+        }
+        self.invalidate_note_reminder_reads();
+        let result = (|| -> anyhow::Result<PersonalNote> {
+            let store = crate::store::MessageStore::open(&crate::store::db_path_for_account(&account))?;
+            PersonalNotes::new(&store.conn, &account)?.save(&changed, now_ms)
+        })();
+        match result {
+            Ok(saved) => {
+                self.notes_ui.loaded = false;
+                let undo = super::UndoAction::RevertNote { before: Box::new(note), after_revision: saved.revision };
+                match action {
+                    CardAction::Restore => self.show_toast("Đã khôi phục ghi chú."),
+                    CardAction::Unarchive => self.show_toast("Đã bỏ lưu trữ ghi chú."),
+                    CardAction::Archive => self.show_toast_with_undo("Đã lưu trữ ghi chú.", undo),
+                    CardAction::Trash => self.show_toast_with_undo("Đã chuyển ghi chú vào thùng rác.", undo),
+                    _ => {}
+                }
+            }
+            Err(error) => self.show_error_toast(format!("Chưa cập nhật được ghi chú: {error}"), None),
+        }
+    }
+
+    /// "Hoàn tác" of a card action: put the note back exactly as it was, reminder included,
+    /// unless it changed again since.
+    pub(super) fn undo_note_change(&mut self, before: PersonalNote, after_revision: i64) {
+        let account = before.account_id.clone();
+        let Some(id) = before.id else { return; };
+        if account != self.user_uin || self.account_switch_in_flight {
+            self.show_toast("Không thể hoàn tác sau khi đổi tài khoản.");
+            return;
+        }
+        if self.notes_ui.drafts.get(&account).is_some_and(|draft| draft.note.id == Some(id)) {
+            self.show_toast("Ghi chú này đang mở trong ngăn soạn. Hãy thao tác ở đó.");
+            return;
         }
         self.invalidate_note_reminder_reads();
         let result = (|| -> anyhow::Result<()> {
             let store = crate::store::MessageStore::open(&crate::store::db_path_for_account(&account))?;
-            PersonalNotes::new(&store.conn, &account)?.save(&changed, chrono::Utc::now().timestamp_millis())?;
+            let notes = PersonalNotes::new(&store.conn, &account)?;
+            let current = notes.load(id)?.ok_or_else(|| anyhow::anyhow!("Ghi chú không còn tồn tại"))?;
+            if current.revision != after_revision {
+                anyhow::bail!("Ghi chú đã thay đổi sau thao tác này");
+            }
+            let mut restored = before;
+            restored.revision = current.revision;
+            notes.save(&restored, chrono::Utc::now().timestamp_millis())?;
             Ok(())
+        })();
+        self.notes_ui.loaded = false;
+        match result {
+            Ok(()) => self.show_toast("Đã hoàn tác."),
+            Err(error) => self.show_error_toast(format!("Chưa hoàn tác được: {error}"), None),
+        }
+    }
+
+    /// Board group (pinned or not) of a note in the loaded list, top first.
+    fn note_group_ids(&self, pinned: bool) -> Vec<i64> {
+        self.notes_ui.notes.iter().filter(|note| note.pinned == pinned).filter_map(|note| note.id).collect()
+    }
+
+    /// Store a new order for one group and show it right away.
+    fn store_note_order(&mut self, pinned: bool, order: Vec<i64>) -> bool {
+        let account = self.user_uin.clone();
+        let result = (|| -> anyhow::Result<()> {
+            let store = crate::store::MessageStore::open(&crate::store::db_path_for_account(&account))?;
+            PersonalNotes::new(&store.conn, &account)?.set_order(&order)
         })();
         match result {
             Ok(()) => {
-                self.notes_ui.loaded = false;
-                self.show_toast(if action == CardAction::Restore { "Đã khôi phục ghi chú." } else { "Đã bỏ lưu trữ ghi chú." });
+                let (mut group, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.notes_ui.notes).into_iter().partition(|note| note.pinned == pinned);
+                group.sort_by_key(|note| order.iter().position(|id| Some(*id) == note.id).unwrap_or(usize::MAX));
+                self.notes_ui.notes = if pinned { group.into_iter().chain(rest).collect() } else { rest.into_iter().chain(group).collect() };
+                true
             }
-            Err(error) => self.show_error_toast(format!("Chưa cập nhật được ghi chú: {error}"), None),
+            Err(error) => {
+                self.notes_ui.loaded = false;
+                self.show_error_toast(format!("Chưa lưu được thứ tự: {error}"), None);
+                false
+            }
+        }
+    }
+
+    /// Drop `dragged` on `target`: it takes the target's place in their shared group.
+    fn move_note_to(&mut self, dragged: i64, target: i64) {
+        let Some(pinned) = dragging_pinned(&self.notes_ui.notes, Some(dragged)) else { return; };
+        if dragging_pinned(&self.notes_ui.notes, Some(target)) != Some(pinned) {
+            return;
+        }
+        let ids = self.note_group_ids(pinned);
+        let (Some(from), Some(to)) = (ids.iter().position(|id| *id == dragged), ids.iter().position(|id| *id == target)) else { return; };
+        self.store_note_order(pinned, crate::note_filter::moved(&ids, from, to));
+    }
+
+    /// Alt+arrow on a focused card.
+    fn move_note_by_key(&mut self, note: PersonalNote, step: KeyStep, columns: usize) {
+        let Some(id) = note.id else { return; };
+        let ids = self.note_group_ids(note.pinned);
+        let Some(from) = ids.iter().position(|current| *current == id) else { return; };
+        let Some(to) = crate::note_filter::keyboard_target(from, ids.len(), columns, step) else { return; };
+        if self.store_note_order(note.pinned, crate::note_filter::moved(&ids, from, to)) {
+            self.show_toast(format!("Đã chuyển ghi chú tới vị trí {}.", to + 1));
         }
     }
 
@@ -1828,8 +2028,7 @@ impl ZaloGuiApp {
         let mut make_task = false;
         let title_id = Id::new(("note_title", &account, self.notes_ui.editor_nonce));
         let nonce = self.notes_ui.editor_nonce;
-        let tint = (draft.note.color != NoteColor::Default)
-            .then(|| with_alpha(note_accent(pal, draft.note.color), if pal.is_dark { 46 } else { 38 }));
+        let tint = note_paper(pal, draft.note.color).map(|(paper, _)| with_alpha(paper, 235));
         let window_title = if draft.note.title.trim().is_empty() { "Ghi chú không tiêu đề".to_owned() } else { draft.note.title.trim().to_owned() };
         let spec = controls::PaneSpec { kind: "note", icon: lucide::STICKY_NOTE, title: &window_title, width: 600.0, tint };
         let pane = controls::detail_pane(ctx, pal, Id::new(("note_editor", &account, nonce)), &spec, |ui| {
@@ -2576,17 +2775,6 @@ pub(super) fn source_card(
     open
 }
 
-fn note_color_name(color: NoteColor) -> &'static str {
-    match color {
-        NoteColor::Default => "Mặc định",
-        NoteColor::Red => "Đỏ",
-        NoteColor::Orange => "Cam",
-        NoteColor::Yellow => "Vàng",
-        NoteColor::Green => "Xanh lá",
-        NoteColor::Blue => "Xanh dương",
-        NoteColor::Purple => "Tím",
-    }
-}
 
 pub(super) fn draw_icon_note(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
     painter.text(
@@ -2598,17 +2786,15 @@ pub(super) fn draw_icon_note(painter: &egui::Painter, center: Pos2, size: f32, c
     );
 }
 
-fn note_accent(pal: &ThemePalette, color: NoteColor) -> Color32 {
-    let index = match color {
-        NoteColor::Default => return pal.border,
-        NoteColor::Red => 0,
-        NoteColor::Green => 1,
-        NoteColor::Orange => 2,
-        NoteColor::Purple => 3,
-        NoteColor::Yellow => 4,
-        NoteColor::Blue => 5,
-    };
-    rgb(crate::labels::DEFAULT_LABELS[index].1)
+/// Paper (background, ink) of a colored note in the current theme; `None` for the default.
+fn note_paper(pal: &ThemePalette, color: NoteColor) -> Option<(Color32, Color32)> {
+    super::tokens::fixed::note_paper(color).map(|paper| {
+        if pal.is_dark {
+            (rgb(paper.dark_bg), rgb(paper.dark_text))
+        } else {
+            (rgb(paper.light_bg), rgb(paper.light_text))
+        }
+    })
 }
 
 /// Narrowest masonry column on the notes board.
@@ -2648,8 +2834,11 @@ fn quick_capture(ui: &mut egui::Ui, pal: &ThemePalette) -> Option<NewNote> {
     create
 }
 
-/// One note on the board: tinted by its color, title, body, checklist preview, reminder,
-/// attachments and labels. The whole card opens the editor.
+/// One note on the board: on its paper color, title, body, checklist preview, reminder,
+/// attachments, labels and the edit time. The whole card opens the editor. In "Tất cả" the
+/// bottom row is always reserved, so hovering never reflows the board; its toolbar
+/// (Màu · Ghim · Lưu trữ · Xóa) stays invisible but in the Tab order until the card is
+/// hovered or a toolbar button has keyboard focus, like Keep.
 struct NoteCard<'a> {
     note: &'a PersonalNote,
     labels: &'a [crate::labels::Label],
@@ -2657,17 +2846,40 @@ struct NoteCard<'a> {
     reminder: Option<String>,
     account: &'a str,
     view: NoteView,
+    edited: Option<String>,
+    /// Drag and Alt+arrow reordering is available (no search or filter narrows the board).
+    sortable: bool,
+    /// This card is being dragged.
+    dragging: bool,
+    /// The dragged card would land here.
+    drop_target: bool,
+}
+
+/// What a card reported this frame besides its action.
+struct CardOutcome {
+    action: Option<CardAction>,
+    rect: Rect,
+    drag_started: bool,
 }
 
 impl NoteCard<'_> {
-    fn show(&self, ui: &mut egui::Ui, pal: &ThemePalette) -> Option<CardAction> {
+    fn show(&self, ui: &mut egui::Ui, pal: &ThemePalette) -> CardOutcome {
         let mut action = None;
         let mut action_top = None;
         let note = self.note;
-        let accent = note_accent(pal, note.color);
-        let tinted = note.color != NoteColor::Default;
+        let paper = note_paper(pal, note.color);
+        let (fill, ink, ink_soft, ink_faint) = match paper {
+            Some((bg, text)) => (bg, text, with_alpha(text, 215), with_alpha(text, 185)),
+            None => (pal.bg_elevated, pal.text_primary, pal.text_secondary, pal.text_muted),
+        };
+        let card_id = Id::new(("note_card", self.account, note.id));
+        let reveal_id = card_id.with("reveal");
+        let reveal = ui.data(|data| data.get_temp::<bool>(reveal_id)).unwrap_or(false);
+        let mut toolbar_focus = false;
         let background = ui.painter().add(egui::Shape::Noop);
-        let tint = ui.painter().add(egui::Shape::Noop);
+        if self.dragging {
+            ui.multiply_opacity(0.45);
+        }
         let frame = egui::Frame::none().inner_margin(Margin::symmetric(14.0, 12.0)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.style_mut().interaction.selectable_labels = false;
@@ -2679,55 +2891,55 @@ impl NoteCard<'_> {
                     ui.set_max_width(ui.available_width() - room);
                     let text = RichText::new(super::note_board::preview(title, 100))
                         .font(role_font_weighted(TextRole::Title, Weight::SemiBold))
-                        .color(pal.text_primary);
+                        .color(ink);
                     ui.add(egui::Label::new(text).wrap());
                 });
             }
             let body = super::note_board::preview(note.body.trim(), 280);
             if !body.is_empty() {
-                ui.add(egui::Label::new(RichText::new(body).role(TextRole::Body).color(pal.text_primary)).wrap());
+                ui.add(egui::Label::new(RichText::new(body).role(TextRole::Body).color(ink)).wrap());
             }
             if title.is_empty() && note.body.trim().is_empty() && note.checklist.is_empty() {
-                ui.label(RichText::new("Ghi chú trống").role(TextRole::Body).color(pal.text_muted));
+                ui.label(RichText::new("Ghi chú trống").role(TextRole::Body).color(ink_faint));
             }
             for item in note.checklist.iter().take(5) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
                     if item.checked {
-                        ui.painter().rect_filled(rect, Rounding::same(4.0), pal.text_muted);
-                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, lucide::CHECK, icon_font(10.0), pal.bg_elevated);
+                        ui.painter().rect_filled(rect, Rounding::same(4.0), ink_faint);
+                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, lucide::CHECK, icon_font(10.0), fill);
                     } else {
-                        ui.painter().rect_stroke(rect, Rounding::same(4.0), Stroke::new(1.2_f32, pal.text_secondary));
+                        ui.painter().rect_stroke(rect, Rounding::same(4.0), Stroke::new(1.2_f32, ink_soft));
                     }
                     let text = RichText::new(super::note_board::preview(&item.text, 80)).role(TextRole::Label);
-                    let text = if item.checked { text.strikethrough().color(pal.text_muted) } else { text.color(pal.text_primary) };
+                    let text = if item.checked { text.strikethrough().color(ink_faint) } else { text.color(ink) };
                     ui.add(egui::Label::new(text).truncate());
                 });
             }
             if note.checklist.len() > 5 {
-                ui.label(RichText::new(format!("+{} mục", note.checklist.len() - 5)).role(TextRole::Caption).color(pal.text_muted));
+                ui.label(RichText::new(format!("+{} mục", note.checklist.len() - 5)).role(TextRole::Caption).color(ink_faint));
             }
             let attached: Vec<_> = self.labels.iter().filter(|label| note.label_ids.contains(&label.id)).collect();
             if self.reminder.is_some() || !note.attachments.is_empty() || !attached.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     if let Some(reminder) = &self.reminder {
-                        controls::meta(ui, lucide::BELL, reminder, pal.text_secondary);
+                        controls::meta(ui, lucide::BELL, reminder, ink_soft);
                     }
                     if !note.attachments.is_empty() {
-                        controls::meta(ui, lucide::PAPERCLIP, &note.attachments.len().to_string(), pal.text_secondary);
+                        controls::meta(ui, lucide::PAPERCLIP, &note.attachments.len().to_string(), ink_soft);
                     }
                     for label in attached.iter().take(3) {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
                             let (rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
                             ui.painter().circle_filled(rect.center(), 4.0, rgb(label.color));
-                            ui.label(RichText::new(super::note_board::preview(&label.name, 24)).role(TextRole::Caption).color(pal.text_secondary));
+                            ui.label(RichText::new(super::note_board::preview(&label.name, 24)).role(TextRole::Caption).color(ink_soft));
                         });
                     }
                     if attached.len() > 3 {
-                        ui.label(RichText::new(format!("+{}", attached.len() - 3)).role(TextRole::Caption).color(pal.text_muted));
+                        ui.label(RichText::new(format!("+{}", attached.len() - 3)).role(TextRole::Caption).color(ink_faint));
                     }
                 });
             }
@@ -2738,15 +2950,55 @@ impl NoteCard<'_> {
                     .find(|thread| thread.id == source.thread_id)
                     .map(|thread| thread.name.clone())
                     .unwrap_or_else(|| "hội thoại".to_owned());
-                ui.label(RichText::new(format!("Từ tin nhắn của {}", super::note_board::preview(&sender, 40))).role(TextRole::Caption).color(pal.text_muted));
+                ui.label(RichText::new(format!("Từ tin nhắn của {}", super::note_board::preview(&sender, 40))).role(TextRole::Caption).color(ink_faint));
             }
-            if self.view != NoteView::All {
-                action_top = Some(ui.cursor().top());
+            action_top = Some(ui.cursor().top());
+            if self.view == NoteView::All {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    let caption = self.edited.as_deref().unwrap_or("");
+                    ui.label(RichText::new(caption).role(TextRole::Caption).color(ink_faint));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if !reveal {
+                            ui.multiply_opacity(0.0);
+                        }
+                        let trash = card_tool(ui, lucide::TRASH_2, "Chuyển vào thùng rác (Delete)", ink_soft, fill);
+                        if trash.clicked() {
+                            action = Some(CardAction::Trash);
+                        }
+                        let archive = card_tool(ui, lucide::ARCHIVE, "Lưu trữ (E)", ink_soft, fill);
+                        if archive.clicked() {
+                            action = Some(CardAction::Archive);
+                        }
+                        let pin = card_tool(ui, if note.pinned { lucide::PIN_OFF } else { lucide::PIN }, if note.pinned { "Bỏ ghim (P)" } else { "Ghim (P)" }, ink_soft, fill);
+                        if pin.clicked() {
+                            action = Some(CardAction::Pin);
+                        }
+                        let palette = card_tool(ui, lucide::PALETTE, "Đổi màu", ink_soft, fill);
+                        let popup_id = card_id.with("colors");
+                        if palette.clicked() {
+                            ui.memory_mut(|memory| memory.toggle_popup(popup_id));
+                        }
+                        let colors_open = ui.memory(|memory| memory.is_popup_open(popup_id));
+                        egui::popup::popup_below_widget(ui, popup_id, &palette, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+                            ui.set_min_width(220.0);
+                            let mut color = note.color;
+                            note_color_swatches(ui, pal, &mut color);
+                            if color != note.color {
+                                action = Some(CardAction::Color(color));
+                                ui.memory_mut(|memory| memory.close_popup());
+                            }
+                        });
+                        toolbar_focus = colors_open
+                            || [&trash, &archive, &pin, &palette].iter().any(|response| response.has_focus());
+                    });
+                });
+            } else {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     if self.view == NoteView::Trash {
                         if let Some(deleted) = note.deleted_at_ms.and_then(chrono::DateTime::from_timestamp_millis) {
-                            ui.label(RichText::new(format!("Xóa {}", deleted.with_timezone(&chrono::Local).format("%d/%m"))).role(TextRole::Caption).color(pal.text_muted));
+                            ui.label(RichText::new(format!("Xóa {}", deleted.with_timezone(&chrono::Local).format("%d/%m"))).role(TextRole::Caption).color(ink_faint));
                         }
                         if controls::secondary_button(ui, pal, "Khôi phục", true).clicked() {
                             action = Some(CardAction::Restore);
@@ -2766,59 +3018,142 @@ impl NoteCard<'_> {
             Some(top) => Rect::from_min_max(rect.min, egui::pos2(rect.max.x, top)),
             None => rect,
         };
+        let sense = if self.sortable { Sense::click_and_drag() } else { Sense::click() };
+        let name = if note.title.trim().is_empty() { "Mở ghi chú không tiêu đề".to_owned() } else { format!("Mở ghi chú {}", note.title.trim()) };
+        let hint = if self.sortable { format!("{name} · Alt+mũi tên hoặc kéo để sắp xếp") } else { name.clone() };
         let response = ui
-            .interact(open_rect, Id::new(("note_card", self.account, note.id)), Sense::click())
-            .named(&format!("Mở ghi chú {}", note.title))
-            .on_hover_cursor(CursorIcon::PointingHand);
-        let stroke = if response.hovered() {
+            .interact(open_rect, card_id, sense)
+            .named(&hint)
+            .on_hover_cursor(if self.sortable && ui.input(|input| input.pointer.primary_down()) { CursorIcon::Grabbing } else { CursorIcon::PointingHand });
+        let stroke = if self.drop_target {
+            pal.primary
+        } else if response.hovered() || response.has_focus() {
             pal.text_muted
-        } else if tinted {
-            with_alpha(accent, 140)
+        } else if paper.is_some() {
+            with_alpha(ink, 40)
         } else {
             pal.border
         };
-        ui.painter().set(background, controls::card_shape(rect, 12.0, pal.bg_elevated, stroke));
-        if tinted {
-            let alpha = if pal.is_dark { 46 } else { 38 };
-            ui.painter().set(tint, egui::Shape::rect_filled(rect.shrink(1.0), Rounding::same(11.0), with_alpha(accent, alpha)));
+        ui.painter().set(background, controls::card_shape(rect, 12.0, fill, stroke));
+        if self.drop_target {
+            ui.painter().rect_stroke(rect.expand(1.0), Rounding::same(13.0), Stroke::new(2.0_f32, pal.primary));
         }
         if note.pinned {
             let corner = rect.right_top() + Vec2::new(-16.0, 16.0);
-            ui.painter().text(corner, egui::Align2::CENTER_CENTER, lucide::PIN, icon_font(13.0), pal.text_secondary);
+            ui.painter().text(corner, egui::Align2::CENTER_CENTER, lucide::PIN, icon_font(13.0), ink_soft);
+        }
+        if response.has_focus() && self.view == NoteView::All {
+            let keys = ui.input_mut(|input| {
+                let step = [
+                    (Key::ArrowLeft, KeyStep::Previous),
+                    (Key::ArrowRight, KeyStep::Next),
+                    (Key::ArrowUp, KeyStep::Up),
+                    (Key::ArrowDown, KeyStep::Down),
+                ]
+                .into_iter()
+                .find(|(key, _)| input.consume_key(egui::Modifiers::ALT, *key))
+                .map(|(_, step)| step);
+                let pin = input.consume_key(egui::Modifiers::NONE, Key::P);
+                let archive = input.consume_key(egui::Modifiers::NONE, Key::E);
+                let trash = input.consume_key(egui::Modifiers::NONE, Key::Delete);
+                (step, pin, archive, trash)
+            });
+            match keys {
+                (Some(step), ..) if self.sortable => action = Some(CardAction::Move(step)),
+                (_, true, _, _) => action = Some(CardAction::Pin),
+                (_, _, true, _) => action = Some(CardAction::Archive),
+                (_, _, _, true) => action = Some(CardAction::Trash),
+                _ => {}
+            }
+        }
+        let show_toolbar = ui.rect_contains_pointer(rect) || response.has_focus() || toolbar_focus;
+        if show_toolbar != reveal {
+            ui.data_mut(|data| data.insert_temp(reveal_id, show_toolbar));
+            ui.ctx().request_repaint();
         }
         if action.is_none() && response.clicked() {
             action = Some(CardAction::Open);
         }
-        action
+        CardOutcome { action, rect, drag_started: response.drag_started() }
     }
 }
 
-/// Color picker for a note: one swatch per color, the chosen one ringed.
+/// 26px icon button for the card toolbar, painted in the card's ink.
+fn card_tool(ui: &mut egui::Ui, icon: &str, tooltip: &str, ink: Color32, paper: Color32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        if response.hovered() || response.has_focus() {
+            let hover = if ink.r() as u16 + ink.g() as u16 + ink.b() as u16 > 384 { Color32::from_white_alpha(28) } else { Color32::from_black_alpha(22) };
+            ui.painter().rect_filled(rect, Rounding::same(13.0), hover);
+        }
+        if response.has_focus() {
+            ui.painter().rect_stroke(rect, Rounding::same(13.0), Stroke::new(1.5_f32, ink));
+        }
+        let _ = paper;
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon, icon_font(14.0), ink);
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text_named(tooltip)
+}
+
+/// Color picker for a note: one swatch per paper color, the chosen one ringed.
 fn note_color_swatches(ui: &mut egui::Ui, pal: &ThemePalette, value: &mut NoteColor) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        for color in [
-            NoteColor::Default,
-            NoteColor::Red,
-            NoteColor::Orange,
-            NoteColor::Yellow,
-            NoteColor::Green,
-            NoteColor::Blue,
-            NoteColor::Purple,
-        ] {
+    ui.horizontal_wrapped(|ui| {
+        ui.set_max_width(7.0 * 30.0);
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+        for color in NoteColor::PICKER {
             let selected = *value == color;
             let (rect, response) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
-            response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, note_color_name(color)));
-            let response = response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(note_color_name(color));
-            let fill = if color == NoteColor::Default { pal.bg_elevated } else { note_accent(pal, color) };
+            response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, color.name()));
+            let response = response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(color.name());
+            let fill = note_paper(pal, color).map_or(pal.bg_elevated, |(bg, _)| bg);
             ui.painter().circle(rect.center(), 9.0, fill, Stroke::new(1.0_f32, pal.border));
             if selected {
                 ui.painter().circle_stroke(rect.center(), 11.5, Stroke::new(2.0_f32, pal.primary));
-            } else if response.hovered() {
+            } else if response.hovered() || response.has_focus() {
                 ui.painter().circle_stroke(rect.center(), 11.5, Stroke::new(1.0_f32, pal.text_muted));
             }
             if response.clicked() {
                 *value = color;
+            }
+        }
+    });
+}
+
+/// Whether the note with this id sits in the pinned group; `None` when it is not loaded.
+fn dragging_pinned(notes: &[PersonalNote], id: Option<i64>) -> Option<bool> {
+    let id = id?;
+    notes.iter().find(|note| note.id == Some(id)).map(|note| note.pinned)
+}
+
+/// "Lọc" button with the number of toggles on, opening the secondary filters.
+fn note_filter_button(ui: &mut egui::Ui, pal: &ThemePalette, filter: &mut NoteFilter) {
+    let count = filter.active_count();
+    let text = if count > 0 { format!("{} Lọc · {count}", lucide::LIST_FILTER) } else { format!("{} Lọc", lucide::LIST_FILTER) };
+    let color = if count > 0 { pal.primary_text } else { pal.text_secondary };
+    let button = egui::Button::new(RichText::new(text).role(TextRole::Label).color(color))
+        .stroke(Stroke::new(1.0_f32, if count > 0 { pal.primary } else { pal.border }))
+        .fill(egui::Color32::TRANSPARENT)
+        .rounding(Rounding::same(14.0))
+        .min_size(Vec2::new(0.0, 28.0));
+    let name = if count > 0 { format!("Lọc ghi chú, đang bật {count} bộ lọc") } else { "Lọc ghi chú".to_owned() };
+    let anchor = ui.add(button).on_hover_cursor(CursorIcon::PointingHand).on_hover_text_named(name);
+    let popup_id = ui.make_persistent_id("note_filter_popover");
+    if anchor.clicked() {
+        ui.memory_mut(|memory| memory.toggle_popup(popup_id));
+    }
+    egui::popup::popup_below_widget(ui, popup_id, &anchor, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+        ui.set_min_width(200.0);
+        ui.label(RichText::new("Chỉ hiện ghi chú").role(TextRole::Caption).color(pal.text_muted));
+        for flag in NoteFlag::ALL {
+            let mut on = filter.is_on(flag);
+            if ui.checkbox(&mut on, RichText::new(flag.label()).role(TextRole::Label)).changed() {
+                filter.set(flag, on);
+            }
+        }
+        if count > 0 {
+            ui.separator();
+            if controls::text_button(ui, pal, None, "Bỏ lọc", true).clicked() {
+                filter.clear();
             }
         }
     });

@@ -431,7 +431,7 @@ fn symlink_roots_sources_and_owned_leaves_are_rejected() -> Result<()> {
     let workspace = Workspace::new()?;
     let source = workspace.source()?;
     let link = workspace.0.join("link");
-    symlink(&workspace.0.join("accounts"), &link)?;
+    symlink(workspace.0.join("accounts"), &link)?;
     assert!(NoteFiles::new(&link, "1001").is_err());
     let files = workspace.files("1001")?;
     let source_link = workspace.0.join("source-link");
