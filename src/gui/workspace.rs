@@ -1941,14 +1941,14 @@ impl ZaloGuiApp {
                         if search_settled && !pin_query_matched {
                             let mut hits = Vec::new();
                             // RAM scan trước (nhanh, giữ hành vi cũ).
-                            for (t_idx, t) in self.threads.iter().enumerate() {
+                            for t in self.threads.iter() {
                                 if self.is_thread_hidden_locked(&t.id, t.presentation.hidden) {
                                     continue;
                                 }
                                 for m in t.messages.iter().rev() {
                                     if matches_vn_query(&m.text, &query, &query_folded) {
                                         hits.push((
-                                            t_idx,
+                                            t.id.clone(),
                                             t.name.clone(),
                                             m.text.clone(),
                                             m.time.clone(),
@@ -1975,13 +1975,12 @@ impl ZaloGuiApp {
                                     self.message_search.db_hits(),
                                     |(_, _, text, _, _)| text.as_str(),
                                     |hit| {
-                                        let t_idx = self.threads.iter().position(|t| t.id == hit.thread_id)?;
-                                        let t = &self.threads[t_idx];
+                                        let t = self.threads.iter().find(|t| t.id == hit.thread_id)?;
                                         if self.is_thread_hidden_locked(&t.id, t.presentation.hidden) {
                                             return None;
                                         }
                                         let time = crate::clock::message_time(hit.ts);
-                                        Some((t_idx, t.name.clone(), hit.text.clone(), time, t.is_group))
+                                        Some((t.id.clone(), t.name.clone(), hit.text.clone(), time, t.is_group))
                                     },
                                 );
                             }
@@ -2014,7 +2013,7 @@ impl ZaloGuiApp {
 
                 let mut clicked_thread: Option<(usize, String, bool)> =
                     self.take_keyboard_thread_target(&filtered_indices);
-                let mut clicked_msg_hit: Option<(usize, String)> = None;
+                let mut clicked_msg_hit: Option<(String, String)> = None;
                 #[derive(Clone)]
                 enum ThreadCtxAction {
                     TogglePin(String, bool, bool),
@@ -2891,7 +2890,7 @@ impl ZaloGuiApp {
                                 );
                             });
                             ui.add_space(4.0);
-                            for (t_idx, t_name, m_text, m_time, t_group) in &msg_hits {
+                            for (hit_tid, t_name, m_text, m_time, t_group) in &msg_hits {
                                 let (alloc_r, r_resp) = ui.allocate_exact_size(
                                     Vec2::new(row_target_w, 52.0),
                                     Sense::click(),
@@ -2906,7 +2905,10 @@ impl ZaloGuiApp {
                                 }
                                 let av_c = Pos2::new(r_rect.left() + 24.0, r_rect.center().y);
                                 let hit_ava =
-                                    self.threads.get(*t_idx).and_then(|th| th.avatar.as_deref());
+                                    self.threads
+                                        .iter()
+                                        .find(|th| th.id == *hit_tid)
+                                        .and_then(|th| th.avatar.as_deref());
                                 paint_user_avatar(
                                     ui.painter(),
                                     (av_c, 16.0),
@@ -2945,7 +2947,7 @@ impl ZaloGuiApp {
                                     .on_hover_text_named(m_text)
                                     .clicked()
                                 {
-                                    clicked_msg_hit = Some((*t_idx, query.clone()));
+                                    clicked_msg_hit = Some((hit_tid.clone(), query.clone()));
                                 }
                             }
                         }
@@ -2979,11 +2981,24 @@ impl ZaloGuiApp {
                         }
                     });
 
-                if let Some((idx, q_str)) = clicked_msg_hit {
-                    self.selected_thread_index = idx;
-                    self.in_chat_search_open = true;
-                    self.in_chat_search_focus_pending = true;
-                    self.in_chat_search_query = q_str;
+                if let Some((hit_tid, q_str)) = clicked_msg_hit {
+                    let target = self.threads.iter().enumerate().find(|(_, t)| t.id == hit_tid);
+                    let target = target.map(|(i, t)| (i, t.presentation.hidden, t.is_group));
+                    if let Some((resolved_idx, th_hidden, is_group)) = target {
+                        if self.is_thread_hidden_locked(&hit_tid, th_hidden) {
+                            self.open_hidden_pin_modal(HiddenPinAction::UnlockThread {
+                                idx: resolved_idx,
+                                thread_id: hit_tid,
+                                is_group,
+                            });
+                        } else {
+                            let old_tid = self.selected_thread_id();
+                            self.switch_to_thread_id(&old_tid, &hit_tid);
+                            self.in_chat_search_open = true;
+                            self.in_chat_search_focus_pending = true;
+                            self.in_chat_search_query = q_str;
+                        }
+                    }
                 }
                 if let Some((idx, tid, is_group)) = clicked_thread {
                     let resolved_idx = self.threads.iter().position(|t| t.id == tid).unwrap_or(idx);
@@ -3253,7 +3268,7 @@ impl ZaloGuiApp {
                             }
                         }
                         ThreadCtxAction::OpenSchedule(idx) => {
-                            self.selected_thread_index = idx;
+                            self.switch_thread_with_draft(idx);
                             self.schedule_modal_open = true;
                         }
                         ThreadCtxAction::DeleteConv(idx, tid, tname, is_group, last_msg_id) => {
@@ -6213,8 +6228,9 @@ impl ZaloGuiApp {
         }
 
         if let Some(m) = open_chat_member {
-            if let Some(idx) = self.threads.iter().position(|t| t.id == m.id) {
-                self.selected_thread_index = idx;
+            let old_tid = self.selected_thread_id();
+            if self.threads.iter().any(|t| t.id == m.id) {
+                self.switch_to_thread_id(&old_tid, &m.id);
             } else {
                 self.threads.insert(
                     0,
@@ -6231,7 +6247,7 @@ impl ZaloGuiApp {
                         vanish: None,
                     },
                 );
-                self.selected_thread_index = 0;
+                self.switch_to_thread_id(&old_tid, &m.id);
                 self.persist_threads_async();
             }
             self.show_toast(format!("Đã mở cuộc trò chuyện với {}", m.name));

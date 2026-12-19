@@ -2126,8 +2126,9 @@ impl ZaloGuiApp {
                 self.show_toast(format!("{} Đã gửi trả lời nhanh", lucide::CHECK));
             }
             if let Some(tid) = jump_to_tid {
-                if let Some(idx) = self.threads.iter().position(|t| t.id == tid) {
-                    self.selected_thread_index = idx;
+                if self.threads.iter().any(|t| t.id == tid) {
+                    let old_tid = self.selected_thread_id();
+                    self.switch_to_thread_id(&old_tid, &tid);
                     self.unread_counts.remove(&tid);
                 }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
@@ -2754,8 +2755,9 @@ impl ZaloGuiApp {
         }
 
         if let Some(prof) = open_chat_user {
-            if let Some(idx) = self.threads.iter().position(|t| t.id == prof.user_id) {
-                self.selected_thread_index = idx;
+            let old_tid = self.selected_thread_id();
+            if self.threads.iter().any(|t| t.id == prof.user_id) {
+                self.switch_to_thread_id(&old_tid, &prof.user_id);
             } else {
                 let opened = Thread {
                     presentation: Default::default(),
@@ -2799,8 +2801,9 @@ impl ZaloGuiApp {
                         }
                     }
                 }
+                let opened_id = opened.id.clone();
                 self.threads.insert(0, opened);
-                self.selected_thread_index = 0;
+                self.switch_to_thread_id(&old_tid, &opened_id);
                 self.persist_threads_async();
             }
             self.search_query.clear();
@@ -8221,7 +8224,7 @@ impl ZaloGuiApp {
             self.show_toast("Đã lưu ghi chú");
         }
         if let Some((idx, mid)) = jump_to {
-            self.selected_thread_index = idx;
+            self.switch_thread_with_draft(idx);
             self.filter_starred_only = false;
             self.in_chat_search_open = false;
             self.in_chat_search_query.clear();
@@ -12065,15 +12068,16 @@ impl ZaloGuiApp {
             close_sheet = true;
         } else if action_open_dm {
             let uid = sheet.uid.clone();
+            let old_tid = self.selected_thread_id();
             if let Some(idx) = self.threads.iter().position(|t| t.id == uid && !t.is_group) {
-                self.selected_thread_index = idx;
+                self.switch_thread_with_draft(idx);
             } else {
                 self.threads.insert(
                     0,
                     Thread {
                         presentation: Default::default(),
                         unread: Default::default(),
-                        id: uid,
+                        id: uid.clone(),
                         name: sheet.name.clone(),
                         preview: "Bắt đầu cuộc trò chuyện".to_string(),
                         time: crate::ui::clock(),
@@ -12083,7 +12087,7 @@ impl ZaloGuiApp {
                         vanish: None,
                     },
                 );
-                self.selected_thread_index = 0;
+                self.switch_to_thread_id(&old_tid, &uid);
                 self.persist_threads_async();
             }
             self.show_toast(format!("Đã mở cuộc trò chuyện với {}", sheet.name));
@@ -14758,7 +14762,7 @@ impl ZaloGuiApp {
                 if let Some((tid, is_grp)) = open_thread_id {
                     if let Some(idx) = self.threads.iter().position(|t| t.id == tid) {
                         let have = self.threads[idx].messages.len();
-                        self.selected_thread_index = idx;
+                        self.switch_thread_with_draft(idx);
                         self.contacts_view_open = false;
                         self.thread_filter = ThreadFilter::All;
                         if is_grp {
