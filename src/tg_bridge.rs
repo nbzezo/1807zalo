@@ -97,11 +97,26 @@ pub fn ensure_quota(
 }
 
 /// Minimal Telegram Bot API client (long-poll + send). No extra deps.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct TgClient {
     pub base: String,
     pub token: String,
     client: reqwest::Client,
+}
+
+impl std::fmt::Debug for TgClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TgClient")
+            .field("base", &self.base)
+            .field("token", &"<redacted>")
+            .finish_non_exhaustive()
+    }
+}
+
+/// Normalize a `reqwest` error for the bridge: request URLs embed the bot token
+/// (`/bot<token>/<method>`), so the URL is dropped before the error can be printed.
+pub fn bridge_http_error(e: reqwest::Error) -> anyhow::Error {
+    anyhow::Error::new(e.without_url())
 }
 
 impl TgClient {
@@ -129,11 +144,12 @@ impl TgClient {
             .get(self.url("getUpdates"))
             .query(&[("offset", offset.to_string()), ("timeout", timeout_secs.to_string())])
             .send()
-            .await?;
+            .await
+            .map_err(bridge_http_error)?;
         if !resp.status().is_success() {
             anyhow::bail!("telegram getUpdates HTTP {}", resp.status());
         }
-        let v: serde_json::Value = resp.json().await?;
+        let v: serde_json::Value = resp.json().await.map_err(bridge_http_error)?;
         if v.get("ok").and_then(|o| o.as_bool()) != Some(true) {
             anyhow::bail!("telegram getUpdates ok=false");
         }
@@ -156,8 +172,9 @@ impl TgClient {
             .post(self.url("createForumTopic"))
             .json(&serde_json::json!({"chat_id": chat, "name": name}))
             .send()
-            .await?;
-        let v: serde_json::Value = resp.json().await?;
+            .await
+            .map_err(bridge_http_error)?;
+        let v: serde_json::Value = resp.json().await.map_err(bridge_http_error)?;
         v.pointer("/result/message_thread_id")
             .and_then(|m| m.as_i64())
             .ok_or_else(|| anyhow::anyhow!("createForumTopic failed: {}", v.to_string().chars().take(200).collect::<String>()))
@@ -284,8 +301,8 @@ impl TgClient {
         if let Some(r) = reply_to {
             body["reply_parameters"] = serde_json::json!({"message_id": r});
         }
-        let resp = self.client.post(self.url("sendMessage")).json(&body).send().await?;
-        Self::msg_id(&resp.json::<serde_json::Value>().await?)
+        let resp = self.client.post(self.url("sendMessage")).json(&body).send().await.map_err(bridge_http_error)?;
+        Self::msg_id(&resp.json::<serde_json::Value>().await.map_err(bridge_http_error)?)
     }
 
     /// Guess MIME from extension (offline-safe, no extra deps).
@@ -368,8 +385,9 @@ impl TgClient {
             .header("Content-Type", format!("multipart/form-data; boundary={boundary}"))
             .body(body)
             .send()
-            .await?;
-        let v: serde_json::Value = resp.json().await?;
+            .await
+            .map_err(bridge_http_error)?;
+        let v: serde_json::Value = resp.json().await.map_err(bridge_http_error)?;
         let mid = Self::msg_id(&v)?;
         let fid = v
             .pointer("/result/photo/2/file_id")
@@ -769,7 +787,15 @@ pub async fn forward_zalo_to_tg(
         .to_string();
     let dest = dir.join(format!("{}_{fname}", msg.id.replace('/', "_")));
     let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(120)).build()?;
-    let bytes = client.get(&url).send().await?.bytes().await?.to_vec();
+    let bytes = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(bridge_http_error)?
+        .bytes()
+        .await
+        .map_err(bridge_http_error)?
+        .to_vec();
     ensure_quota(store, quota_bytes, bytes.len() as u64)?;
     std::fs::write(&dest, &bytes)?;
     let is_photo = matches!(

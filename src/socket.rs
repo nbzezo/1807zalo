@@ -703,14 +703,47 @@ fn trace(msg: impl std::fmt::Display) {
     }
 }
 
-fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        let mut out: String = s.chars().take(max).collect();
-        out.push('…');
-        out
-    }
+/// Shape-only description of a decoded frame envelope for traces and errors.
+///
+/// Carries `cmd`, `sub_cmd`, `encrypt`, `error_code` (only when numeric) and the
+/// serialized length; never the value of any other field.
+pub fn redacted_envelope_summary(envelope: &Value) -> String {
+    let num = |key: &str| {
+        envelope
+            .get(key)
+            .and_then(|v| v.as_i64())
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "-".to_string())
+    };
+    let sub = envelope
+        .get("sub_cmd")
+        .or_else(|| envelope.get("subCmd"))
+        .and_then(|v| v.as_i64())
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| "-".to_string());
+    format!(
+        "cmd={} sub_cmd={sub} encrypt={} error_code={} ({} bytes)",
+        num("cmd"),
+        num("encrypt"),
+        num("error_code"),
+        envelope.to_string().len()
+    )
+}
+
+/// Header names only, comma separated; header values are never included.
+pub fn redacted_header_names(names: impl Iterator<Item = String>) -> String {
+    names.collect::<Vec<_>>().join(", ")
+}
+
+/// Error text for a rejected socket authentication: the numeric `error_code` when the
+/// body parses, plus the body length. The body itself is never included.
+pub fn redacted_auth_rejection(body: &str) -> String {
+    let code = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v.get("error_code").and_then(|c| c.as_i64()))
+        .map(|c| c.to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    format!("auth rejected: error_code={code} ({} bytes)", body.len())
 }
 
 /// Encode one frame: `u8 version | u16 LE cmd | u8 subCmd | JSON body`.
@@ -1112,7 +1145,7 @@ async fn run_once(
 ) -> Result<String> {
     *authed_at = None;
     let url = build_url(sess, endpoint_idx);
-    trace(format!("connect {url}"));
+    trace(format!("connect {}", crate::session::url_host_and_path(&url)));
 
     let mut req = url.clone().into_client_request()?;
     {
@@ -1131,11 +1164,11 @@ async fn run_once(
     let (mut ws, resp) = match connect_async(req).await {
         Ok(pair) => pair,
         Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => {
-            let mut detail = format!("handshake status {}", resp.status());
-            for (k, v) in resp.headers() {
-                detail.push_str(&format!("\n  {k}: {}", v.to_str().unwrap_or("<bin>")));
-            }
-            bail!("{detail}");
+            bail!(
+                "handshake status {} (headers: {})",
+                resp.status(),
+                redacted_header_names(resp.headers().keys().map(|k| k.as_str().to_string()))
+            );
         }
         Err(e) => return Err(e.into()),
     };
@@ -1191,14 +1224,23 @@ async fn run_once(
                 let buf = match incoming {
                     Message::Binary(b) => b,
                     Message::Text(t) => {
-                        trace(format!("<- text {}", truncate(t.as_str(), 200)));
+                        trace(format!("<- text {} bytes", t.as_str().len()));
                         continue;
                     }
                     Message::Ping(p) => {
                         ws.send(Message::Pong(p)).await?;
                         continue;
                     }
-                    Message::Close(c) => return Ok(format!("close {c:?}")),
+                    Message::Close(c) => {
+                        return Ok(match c {
+                            Some(frame) => format!(
+                                "close code {} (reason {} bytes)",
+                                u16::from(frame.code),
+                                frame.reason.len()
+                            ),
+                            None => "close without frame".to_string(),
+                        });
+                    }
                     _ => continue,
                 };
 
@@ -1211,7 +1253,7 @@ async fn run_once(
                 let err = envelope.get("error_code").and_then(|v| v.as_i64());
                 trace(format!(
                     "<- v{version} cmd={cmd} sub={sub_cmd} enc={encrypt} err={err:?} {}",
-                    truncate(&envelope.to_string(), 300)
+                    redacted_envelope_summary(&envelope)
                 ));
 
                 if cmd == CMD_AUTHEN {
@@ -1227,10 +1269,10 @@ async fn run_once(
                     let raw = envelope.get("data").and_then(|v| v.as_str()).unwrap_or_default();
                     let plain = decrypt_payload(cipher_key.as_deref(), encrypt, raw)?;
                     let text = String::from_utf8_lossy(&plain).into_owned();
-                    trace(format!("auth body {}", truncate(&text, 1200)));
+                    trace(format!("auth body {} bytes", text.len()));
                     let auth: Value = serde_json::from_str(&text)?;
                     if auth.get("error_code").and_then(|v| v.as_i64()) != Some(0) {
-                        return Err(anyhow!("auth rejected: {text}"));
+                        return Err(anyhow!("{}", redacted_auth_rejection(&text)));
                     }
                     authed = true;
                     *authed_at = Some(std::time::Instant::now());
@@ -1316,7 +1358,7 @@ async fn run_once(
                     || cmd == CMD_SYNC_MOBILE_WAKE_UP
                 {
                     complete_sync_ack_from_payload(cmd, &payload);
-                    crate::logger::log_sync(&format!("WS về cmd={cmd}: {}", payload.to_string().chars().take(400).collect::<String>()));
+                    crate::logger::log_sync(&format!("WS về cmd={cmd}: {}", redacted_envelope_summary(&payload)));
                 }
                 if tx.send(WsEvent { cmd, sub_cmd, version, payload }).is_err() {
                     return Ok("receiver dropped".into());
