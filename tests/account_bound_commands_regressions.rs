@@ -296,7 +296,7 @@ fn failed_switch_reconciles_and_stale_switched_ends_the_switch() {
     let rec = between(&gui, "fn reconcile_after_failed_switch(", "\n    }\n");
     assert!(rec.contains("self.queue_switch(current.uin);") && rec.contains("self.switch_reconcile_tried"));
     let switched = between(&gui, "GuiEvent::AccountSwitched {\n                    uin,", "let prev_uin = self.user_uin.clone();");
-    assert!(switched.contains("self.account_switch_in_flight = false;\n                        self.switch_reconcile_tried = false;\n                        continue;"));
+    assert!(switched.contains("self.account_switch_in_flight = false;\n                        self.switch_reconcile_tried = false;\n                        self.deferred_incoming_call = None;\n                        continue;"));
     let queue = between(&gui, "fn queue_switch(", "fn reconcile_after_failed_switch(");
     let raise = queue.find("SWITCH_IN_PROGRESS.store(true").unwrap();
     let send = queue.find("WorkerCmd::SwitchAccount").unwrap();

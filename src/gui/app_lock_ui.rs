@@ -1912,6 +1912,8 @@ impl ZaloGuiApp {
                                                         if let Some(tx) = WORKER_TX.get() {
                                                             let cmd = if is_ringing {
                                                                 WorkerCmd::AnswerCall {
+                                                                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
+                                                                    call_id: self.ringing_call_id,
                                                                     accept: false,
                                                                     cam_start_off: false,
                                                                 }

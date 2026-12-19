@@ -1176,7 +1176,15 @@ pub enum GuiEvent {
     /// The worker refused to wipe local data (queued writes did not finish); nothing was deleted.
     LocalDataWipeFailed(String),
     CallStateChanged(String),
+    /// A call-history line (dialled, missed, declined, ended) for `thread_id`, owned by `origin`.
+    CallNotice {
+        origin: crate::account_manager::AccountStamp,
+        thread_id: String,
+        text: String,
+        msg_id: String,
+    },
     IncomingCall {
+        origin: crate::account_manager::AccountStamp,
         call_id: i64,
         caller_id: String,
         caller_name: String,
@@ -2930,6 +2938,10 @@ pub struct ZaloGuiApp {
     login_status_msg: String,
 
     qr_texture: Option<TextureHandle>,
+    /// Engine call id of the incoming call on screen; answers name it so they never reach another call.
+    ringing_call_id: Option<i64>,
+    /// An incoming call of the account being switched to, delivered after `AccountSwitched`.
+    deferred_incoming_call: Option<GuiEvent>,
     /// A reconcile switch after a failed switch was already tried; a second failure signs out.
     switch_reconcile_tried: bool,
     qr_blurred_texture: Option<TextureHandle>,
@@ -3524,6 +3536,8 @@ impl ZaloGuiApp {
             login_in_progress: false,
             login_status_msg: String::new(),
             switch_reconcile_tried: false,
+            ringing_call_id: None,
+            deferred_incoming_call: None,
             qr_texture: None,
             qr_blurred_texture: None,
             qr_state: QrVisualState::Loading,
@@ -4442,6 +4456,9 @@ impl ZaloGuiApp {
         is_group: bool,
         state_label: String,
     ) {
+        if self.send_gate_closed() {
+            return;
+        }
         let can_cam = if is_video {
             self.probe_local_camera_readiness(true) == CameraReadiness::Ready
         } else {
@@ -4458,6 +4475,7 @@ impl ZaloGuiApp {
         ));
         if let Some(tx) = WORKER_TX.get() {
             let _ = tx.send(WorkerCmd::StartCall {
+                origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                 partner_id,
                 partner_name,
                 partner_avatar: None,
@@ -6958,6 +6976,7 @@ impl ZaloGuiApp {
                 }
                 GuiEvent::AccountSwitchFailed { message, current } => {
                     self.account_switch_in_flight = false;
+                    self.deferred_incoming_call = None;
                     if self.login_in_progress || self.qr_texture.is_some() {
                         self.login_in_progress = false;
                         self.qr_texture = None;
@@ -6982,9 +7001,15 @@ impl ZaloGuiApp {
                     {
                         self.account_switch_in_flight = false;
                         self.switch_reconcile_tried = false;
+                        self.deferred_incoming_call = None;
                         continue;
                     }
                     self.switch_reconcile_tried = false;
+                    self.active_call = None;
+                    self.ringing_call_id = None;
+                    if let Some(call) = self.deferred_incoming_call.take() {
+                        let _ = self.event_tx.send(call);
+                    }
                     let prev_uin = self.user_uin.clone();
                     self.flush_personal_note();
                     self.flush_group_note_pending();
@@ -8042,6 +8067,7 @@ impl ZaloGuiApp {
                 }
                 GuiEvent::CallStateChanged(state) => {
                     if state == "free" {
+                        self.deferred_incoming_call = None;
                         // Keep modal open if there is a rejection reason so the user can read it
                         let has_error = self
                             .active_call
@@ -8081,6 +8107,7 @@ impl ZaloGuiApp {
                         {
                             if let Some(tx) = WORKER_TX.get() {
                                 let _ = tx.send(WorkerCmd::SetCallMediaState {
+                                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                     is_on_mic: !call.mic_muted,
                                     is_on_cam: false,
                                 });
@@ -8088,8 +8115,29 @@ impl ZaloGuiApp {
                         }
                     }
                 }
+                GuiEvent::CallNotice { origin, thread_id, text, msg_id } => {
+                    if crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch) {
+                        if let Some(t) = crate::outgoing::thread_of(&mut self.threads, &thread_id, "") {
+                            let sent = crate::outgoing::sent_message("", &msg_id, text, None);
+                            t.preview = sent.text.clone();
+                            t.time = sent.time.clone();
+                            let tid = t.id.clone();
+                            crate::outgoing::confirm(t, sent);
+                            self.persist_thread(tid);
+                        }
+                    }
+                }
+                GuiEvent::IncomingCall { ref origin, .. }
+                    if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) =>
+                {
+                    let for_switch_target = self.account_switch_in_flight && origin.uin != self.user_uin;
+                    if for_switch_target {
+                        self.deferred_incoming_call = Some(event);
+                    }
+                }
                 GuiEvent::IncomingCall {
-                    call_id: _,
+                    origin: _,
+                    call_id,
                     caller_id,
                     caller_name,
                     is_video,
@@ -8121,6 +8169,7 @@ impl ZaloGuiApp {
                         cam_enabled,
                         true,
                     ));
+                    self.ringing_call_id = Some(call_id);
                     ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
                         egui::UserAttentionType::Critical,
                     ));
@@ -11721,6 +11770,7 @@ impl ZaloGuiApp {
         if self.account_switch_in_flight {
             return;
         }
+        if self.call_blocks_switch() { return; }
         if !self.flush_personal_note() { return; }
         self.account_switch_in_flight = true;
         self.clear_chat_view_caches();
@@ -11780,8 +11830,21 @@ impl ZaloGuiApp {
         self.queue_switch(current.uin);
     }
 
+    /// True (with a hint) while a call is ringing, connecting or active: the call engine runs on
+    /// the current account, so switching or adding an account must wait until it ends.
+    fn call_blocks_switch(&mut self) -> bool {
+        let in_call = self.active_call.as_ref().is_some_and(|c| c.error_reason.is_none());
+        if in_call {
+            self.show_toast("Đang có cuộc gọi, kết thúc cuộc gọi trước khi chuyển tài khoản.");
+        } else {
+            self.active_call = None;
+        }
+        in_call
+    }
+
     /// Open the login screen to sign in one more account while keeping the current one.
     pub(crate) fn begin_add_account(&mut self) {
+        if self.call_blocks_switch() { return; }
         if !self.flush_personal_note() { return; }
         self.flush_group_note_pending();
         if let Err(e) = crate::account_manager::save_current_account_snapshot(&self.user_uin) {

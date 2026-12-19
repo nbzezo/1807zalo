@@ -8995,6 +8995,8 @@ impl ZaloGuiApp {
                             {
                                 if let Some(tx) = WORKER_TX.get() {
                                     let _ = tx.send(WorkerCmd::AnswerCall {
+                                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
+                                        call_id: self.ringing_call_id,
                                         accept: false,
                                         cam_start_off: false,
                                     });
@@ -9055,6 +9057,8 @@ impl ZaloGuiApp {
                                 call.state_label = "Đang kết nối cuộc gọi…".into();
                                 if let Some(tx) = WORKER_TX.get() {
                                     let _ = tx.send(WorkerCmd::AnswerCall {
+                                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
+                                        call_id: self.ringing_call_id,
                                         accept: true,
                                         cam_start_off: true,
                                     });
@@ -9098,6 +9102,8 @@ impl ZaloGuiApp {
                                 };
                                 if let Some(tx) = WORKER_TX.get() {
                                     let _ = tx.send(WorkerCmd::AnswerCall {
+                                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
+                                        call_id: self.ringing_call_id,
                                         accept: true,
                                         cam_start_off,
                                     });
@@ -9206,6 +9212,7 @@ impl ZaloGuiApp {
                                 call.mic_muted = !call.mic_muted;
                                 if let Some(tx) = WORKER_TX.get() {
                                     let _ = tx.send(WorkerCmd::SetCallMediaState {
+                                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                         is_on_mic: !call.mic_muted,
                                         is_on_cam: call.cam_enabled,
                                     });
@@ -9294,6 +9301,7 @@ impl ZaloGuiApp {
                                 if call.cam_enabled != prev_cam {
                                     if let Some(tx) = WORKER_TX.get() {
                                         let _ = tx.send(WorkerCmd::SetCallMediaState {
+                                            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                             is_on_mic: !call.mic_muted,
                                             is_on_cam: call.cam_enabled,
                                         });
@@ -9600,6 +9608,8 @@ impl ZaloGuiApp {
                 if let Some(tpl) = picked_tpl {
                     if let Some(tx) = WORKER_TX.get() {
                         let _ = tx.send(WorkerCmd::AnswerCall {
+                            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
+                            call_id: self.ringing_call_id,
                             accept: false,
                             cam_start_off: false,
                         });
@@ -9767,6 +9777,7 @@ impl ZaloGuiApp {
                 if let Some((uid, uname)) = invited_member {
                     if let Some(tx) = WORKER_TX.get() {
                         let _ = tx.send(WorkerCmd::InviteGroupCallMembers {
+                            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                             user_ids: vec![uid],
                         });
                     }
@@ -10316,6 +10327,7 @@ impl ZaloGuiApp {
                 });
         });
 
+        let retry_clicked = retry_clicked && crate::account_bind::send_allowed(self.account_switch_in_flight);
         if retry_clicked {
             crate::gui::clear_call_video_textures(
                 &mut self.sticker_textures,
@@ -10338,6 +10350,7 @@ impl ZaloGuiApp {
             };
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::StartCall {
+                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                     partner_id: call.partner_id.clone(),
                     partner_name: call.partner_name.clone(),
                     partner_avatar: None,

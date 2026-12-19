@@ -876,6 +876,7 @@ pub enum WorkerCmd {
         phone: String,
     },
     StartCall {
+        origin: crate::account_manager::AccountStamp,
         partner_id: String,
         partner_name: String,
         partner_avatar: Option<String>,
@@ -883,14 +884,19 @@ pub enum WorkerCmd {
         is_group: bool,
     },
     AnswerCall {
+        origin: crate::account_manager::AccountStamp,
+        /// The engine call id shown on screen; `None` answers whatever call is ringing.
+        call_id: Option<i64>,
         accept: bool,
         cam_start_off: bool,
     },
     SetCallMediaState {
+        origin: crate::account_manager::AccountStamp,
         is_on_mic: bool,
         is_on_cam: bool,
     },
     InviteGroupCallMembers {
+        origin: crate::account_manager::AccountStamp,
         user_ids: Vec<String>,
     },
     EndCall,
@@ -3081,7 +3087,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             for voip_ev in
                                                 crate::call::extract_voip_controls(data_node)
                                             {
-                                                cb.handle_control_event(voip_ev);
+                                                cb.handle_control_event(
+                                                    crate::account_manager::AccountStamp::new(ws_uin.clone(), ws_gen),
+                                                    voip_ev,
+                                                );
                                             }
                                             crate::chat::dispatch_file_done_controls(data_node);
                                             let mute_evs = crate::chat::extract_mute_controls(
@@ -3303,7 +3312,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 };
                                 if let Ok(batch) = ctrl_res {
                                     for ev in batch.voip {
-                                        cb.handle_control_event(ev);
+                                        cb.handle_control_event(
+                                            crate::account_manager::AccountStamp::new(cur_uin.clone(), poll_gen),
+                                            ev,
+                                        );
                                     }
                                     if !batch.mute.is_empty()
                                         && session_matches_activation(&s_snap, &cur_uin, poll_gen)
@@ -3669,6 +3681,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             );
                             let _ = std::fs::remove_file("session.json");
                             crate::account_manager::set_active_uin("");
+                            call_bridge.drop_stale_call();
                             reset_worker_session_state(&session, &poll_state, &ctrl_poll_state)
                                 .await;
                             let _ = gui_tx.send(GuiEvent::LoggedOut);
@@ -3752,6 +3765,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     egui_ctx.request_repaint();
                                 }
                                 Ok((login, epoch)) => {
+                                    call_bridge.drop_stale_call();
                                     crate::account_manager::remove_legacy_shared_caches();
                                     let uin = login.uin.clone();
                                     let name = login.display_name.clone();
@@ -4323,6 +4337,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             }
                             QR_LOGIN_ACTIVE.store(true, std::sync::atomic::Ordering::SeqCst);
                             crate::account_manager::set_active_uin("");
+                            call_bridge.drop_stale_call();
                             reset_archived_chat_version();
                             if let Some(task) = current_qr_task.take() {
                                 task.abort();
@@ -8008,7 +8023,16 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 ctx_clone.request_repaint();
                             });
                         }
+                        WorkerCmd::StartCall { ref origin, .. }
+                        | WorkerCmd::AnswerCall { ref origin, accept: true, .. }
+                        | WorkerCmd::SetCallMediaState { ref origin, .. }
+                        | WorkerCmd::InviteGroupCallMembers { ref origin, .. }
+                            if *origin != crate::account_manager::active_stamp() =>
+                        {
+                            crate::logger::log_error("worker::stale_account", "warning: dropped call command: account changed");
+                        }
                         WorkerCmd::StartCall {
+                            origin,
                             partner_id,
                             partner_name,
                             partner_avatar,
@@ -8017,6 +8041,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         } => {
                             let kind_label = if is_video { "Gọi video" } else { "Gọi thoại" };
                             call_bridge.make_call(
+                                origin,
                                 &partner_id,
                                 &partner_name,
                                 partner_avatar.as_deref(),
@@ -8030,21 +8055,24 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             egui_ctx.request_repaint();
                         }
                         WorkerCmd::AnswerCall {
+                            origin,
+                            call_id,
                             accept,
                             cam_start_off,
                         } => {
-                            call_bridge.answer_call(accept, cam_start_off);
+                            call_bridge.answer_call(origin, call_id, accept, cam_start_off);
                             egui_ctx.request_repaint();
                         }
                         WorkerCmd::SetCallMediaState {
+                            origin,
                             is_on_mic,
                             is_on_cam,
                         } => {
-                            call_bridge.set_media_state(is_on_mic, is_on_cam);
+                            call_bridge.set_media_state(origin, is_on_mic, is_on_cam);
                             egui_ctx.request_repaint();
                         }
-                        WorkerCmd::InviteGroupCallMembers { user_ids } => {
-                            call_bridge.invite_group_members(user_ids);
+                        WorkerCmd::InviteGroupCallMembers { origin, user_ids } => {
+                            call_bridge.invite_group_members(origin, user_ids);
                             egui_ctx.request_repaint();
                         }
                         WorkerCmd::EndCall => {
