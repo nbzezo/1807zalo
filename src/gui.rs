@@ -953,12 +953,14 @@ pub enum GuiEvent {
     #[cfg(windows)]
     SettingsFlushed,
     MessageSent {
+        origin: crate::account_manager::AccountStamp,
         client_message_id: String,
         thread_id: String,
         text: String,
         msg_id: String,
     },
     StickerSent {
+        origin: crate::account_manager::AccountStamp,
         client_message_id: String,
         thread_id: String,
         msg_id: String,
@@ -967,11 +969,15 @@ pub enum GuiEvent {
         sticker_type: u32,
     },
     AttachmentSent {
+        origin: crate::account_manager::AccountStamp,
         thread_id: String,
         msg: ChatMessage,
     },
     /// Files resolved by a picker, paste or drop, ready to join the composer queue.
-    AttachmentsPrepared(attachments::PreparedBatch),
+    AttachmentsPrepared {
+        origin: crate::account_manager::AccountStamp,
+        batch: attachments::PreparedBatch,
+    },
     NoteHistory {
         request: crate::note_history::HistoryRequest,
         result: Result<crate::note_history::HistoryReply, String>,
@@ -1063,7 +1069,10 @@ pub enum GuiEvent {
         keyword: String,
         items: Vec<crate::chat::StickerItem>,
     },
-    LinkPreviewReady(crate::chat::LinkMetadata),
+    LinkPreviewReady {
+        origin: crate::account_manager::AccountStamp,
+        meta: crate::chat::LinkMetadata,
+    },
     MessageTranslated {
         thread_id: String,
         msg_id: String,
@@ -1084,6 +1093,7 @@ pub enum GuiEvent {
         is_oa: bool,
     },
     QuoteSent {
+        origin: crate::account_manager::AccountStamp,
         client_message_id: String,
         thread_id: String,
         text: String,
@@ -1139,10 +1149,12 @@ pub enum GuiEvent {
         started_at_sec: i64,
     },
     ForwardFinished {
+        origin: crate::account_manager::AccountStamp,
         target_name: String,
         error: Option<String>,
     },
     ScreenshotCaptured {
+        origin: crate::account_manager::AccountStamp,
         path: std::path::PathBuf,
         width: u32,
         height: u32,
@@ -1151,6 +1163,7 @@ pub enum GuiEvent {
     TypingEventsReceived(Vec<crate::chat::TypingEvent>),
     SeenEventsReceived(Vec<crate::chat::SeenEvent>),
     SendFailed {
+        origin: crate::account_manager::AccountStamp,
         /// Client ID of the send, empty when it has no local echo.
         client_message_id: String,
         delivery: crate::message_model::DeliveryState,
@@ -1196,6 +1209,11 @@ pub enum GuiEvent {
         reason: String,
     },
     StatusUpdate(String),
+    /// Progress of a send, shown only to the activation that started it.
+    SendProgress {
+        origin: crate::account_manager::AccountStamp,
+        text: String,
+    },
     RefreshFinished {
         origin: crate::account_manager::AccountStamp,
         threads: usize,
@@ -1203,7 +1221,9 @@ pub enum GuiEvent {
         errors: Vec<String>,
         manual: bool,
     },
-    ScheduledListUpdated,
+    ScheduledListUpdated {
+        origin: crate::account_manager::AccountStamp,
+    },
     SyncFinished {
         added: usize,
         errors: Vec<String>,
@@ -1485,6 +1505,7 @@ pub enum GuiEvent {
     },
     /// New messages of threads that have a message script, found by the store writer.
     MessageScriptsDue {
+        epoch: u64,
         uin: String,
         pending: Vec<(String, Vec<ChatMessage>)>,
     },
@@ -4745,6 +4766,34 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Give the text of a send that never showed an echo back to its own thread, without
+    /// overwriting anything typed there: the composer if the thread is open (the edit stash
+    /// during an edit), otherwise the thread's saved draft.
+    fn restore_unsent_text(&mut self, thread_id: &str, text: String) {
+        if self.selected_thread_id() != thread_id {
+            let (saved, reply) = crate::thread_draft::load(&self.draft_map, &self.draft_reply_map, thread_id);
+            if saved.trim().is_empty() {
+                let row = crate::thread_draft::save(
+                    &mut crate::thread_draft::DraftMaps {
+                        text: &mut self.draft_map,
+                        reply: &mut self.draft_reply_map,
+                        threads: &mut self.draft_threads,
+                    },
+                    thread_id,
+                    &text,
+                    reply.as_deref().unwrap_or_default(),
+                );
+                self.persist_draft(row);
+            }
+        } else if let Some(em) = self.editing_message.as_mut() {
+            if em.draft.trim().is_empty() {
+                em.draft = text;
+            }
+        } else if self.input_message.is_empty() {
+            self.input_message = text;
+        }
+    }
+
     fn persist_draft(&self, row: crate::thread_draft::PersistDraft) {
         let db = crate::store::db_path_for_account(&self.user_uin);
         let now = crate::login::unix_now();
@@ -4827,9 +4876,10 @@ impl ZaloGuiApp {
         self.force_scroll_to_bottom = true;
         self.clear_draft(thread_id);
         let to_id = thread_id.to_string();
+        let origin = self.stamp();
         let cmd = match quoted {
-            Some(quoted) => WorkerCmd::SendQuote { client_id, to_id, text, quoted, is_group },
-            None => WorkerCmd::SendMessage { client_id: Some(client_id), to_id, text, is_group },
+            Some(quoted) => WorkerCmd::SendQuote { origin, client_id, to_id, text, quoted, is_group },
+            None => WorkerCmd::SendMessage { origin, client_id: Some(client_id), to_id, text, is_group },
         };
         let queued = WORKER_TX.get().is_some_and(|tx| tx.send(cmd).is_ok());
         if !queued {
@@ -5244,6 +5294,7 @@ impl ZaloGuiApp {
                                     .map(|t| t.is_group)
                                     .unwrap_or(false);
                                 let _ = wtx.send(WorkerCmd::SendMessage {
+                                    origin: origin.clone(),
                                     client_id: None,
                                     to_id: o.thread_id.clone(),
                                     text: o.text.clone(),
@@ -5772,6 +5823,7 @@ impl ZaloGuiApp {
             self.draft_threads.clear();
         }
         if clears(why, ResetGroup::Composer) {
+            self.loading_link_previews.clear();
             self.input_message.clear();
             self.replying_to = None;
             self.pending_attachments.clear();
@@ -6901,13 +6953,14 @@ impl ZaloGuiApp {
                         if !script_msg_pending.is_empty() {
                             let db = crate::store::db_path_for_account(&self.user_uin);
                             let uin = self.user_uin.clone();
+                            let epoch = self.active_account_epoch;
                             let tx = self.event_tx.clone();
                             let ctx = ctx.clone();
                             crate::store_jobs::shared().submit(db, "gui::script_gate", move |s| {
                                 let mut pending = script_msg_pending;
                                 pending.retain(|(tid, _)| s.thread_has_message_scripts(tid));
                                 if !pending.is_empty() {
-                                    let _ = tx.send(GuiEvent::MessageScriptsDue { uin, pending });
+                                    let _ = tx.send(GuiEvent::MessageScriptsDue { uin, epoch, pending });
                                     ctx.request_repaint();
                                 }
                                 Ok(())
@@ -6976,6 +7029,7 @@ impl ZaloGuiApp {
                 }
                 GuiEvent::AccountSwitchFailed { message, current } => {
                     self.account_switch_in_flight = false;
+                    self.loading_link_previews.clear();
                     self.deferred_incoming_call = None;
                     if self.login_in_progress || self.qr_texture.is_some() {
                         self.login_in_progress = false;
@@ -7005,6 +7059,7 @@ impl ZaloGuiApp {
                         continue;
                     }
                     self.switch_reconcile_tried = false;
+                    worker::SWITCH_IN_PROGRESS.store(false, std::sync::atomic::Ordering::SeqCst);
                     self.active_call = None;
                     self.ringing_call_id = None;
                     if let Some(call) = self.deferred_incoming_call.take() {
@@ -7066,7 +7121,9 @@ impl ZaloGuiApp {
                         self.app_lock_ui.last_activity_ui_time = ctx.input(|i| i.time);
                     }
                 }
+                GuiEvent::MessageSent { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::MessageSent {
+                    origin: _,
                     client_message_id,
                     thread_id,
                     text,
@@ -7086,7 +7143,9 @@ impl ZaloGuiApp {
                     }
                     self.status_msg = format!("Đã gửi tin nhắn lúc {}", crate::ui::clock());
                 }
+                GuiEvent::StickerSent { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::StickerSent {
+                    origin: _,
                     client_message_id,
                     thread_id,
                     msg_id,
@@ -7123,7 +7182,8 @@ impl ZaloGuiApp {
                     }
                     self.status_msg = format!("Đã gửi nhãn dán lúc {}", crate::ui::clock());
                 }
-                GuiEvent::AttachmentSent { thread_id, msg } => {
+                GuiEvent::AttachmentSent { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::AttachmentSent { origin: _, thread_id, msg } => {
                     if let Some(t) =
                         crate::outgoing::thread_of(&mut self.threads, &thread_id, &msg.client_message_id)
                     {
@@ -7135,7 +7195,9 @@ impl ZaloGuiApp {
                     }
                     self.status_msg = format!("Đã gửi đính kèm lúc {}", crate::ui::clock());
                 }
+                GuiEvent::QuoteSent { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::QuoteSent {
+                    origin: _,
                     client_message_id,
                     thread_id,
                     text,
@@ -7607,7 +7669,8 @@ impl ZaloGuiApp {
                         }
                     }
                 }
-                GuiEvent::ForwardFinished { target_name, error } => match error {
+                GuiEvent::ForwardFinished { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::ForwardFinished { origin: _, target_name, error } => match error {
                     None => {
                         self.show_toast(format!("Đã chuyển tiếp tới {target_name}"));
                         self.status_msg = format!("Đã chuyển tiếp tới {target_name}");
@@ -7617,7 +7680,9 @@ impl ZaloGuiApp {
                         self.status_msg = format!("Chuyển tiếp thất bại: {err}");
                     }
                 },
+                GuiEvent::ScreenshotCaptured { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::ScreenshotCaptured {
+                    origin: _,
                     path,
                     width,
                     height,
@@ -7626,7 +7691,8 @@ impl ZaloGuiApp {
                     self.queue_decoded_image(ctx, path, width, height, image);
                     self.status_msg = format!("Đã chụp ảnh màn hình ({width}×{height} px)");
                 }
-                GuiEvent::AttachmentsPrepared(batch) => {
+                GuiEvent::AttachmentsPrepared { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::AttachmentsPrepared { origin: _, batch } => {
                     self.queue_attachments(ctx, batch.items, batch.truncated);
                 }
                 GuiEvent::NoteHistory { request, result } => {
@@ -7881,7 +7947,8 @@ impl ZaloGuiApp {
                     self.composer_sticker_loading.remove(&keyword);
                     self.composer_sticker_cache.insert(keyword, items);
                 }
-                GuiEvent::LinkPreviewReady(meta) => {
+                GuiEvent::LinkPreviewReady { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::LinkPreviewReady { origin: _, meta } => {
                     self.loading_link_previews.remove(&meta.url);
                     if !meta.thumb.is_empty() {
                         let key = thumb_cache_key(&meta.thumb);
@@ -8031,7 +8098,9 @@ impl ZaloGuiApp {
                     self.phone_modal_open = true;
                     self.phone_lookup_error = Some(err);
                 }
+                GuiEvent::SendFailed { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::SendFailed {
+                    origin: _,
                     client_message_id,
                     delivery,
                     thread_id,
@@ -8048,11 +8117,8 @@ impl ZaloGuiApp {
                     let outcome = owner.map_or(FailureOutcome::NotShown, |t| {
                         crate::outgoing::mark_unsent(t, &client_message_id, delivery)
                     });
-                    if outcome == FailureOutcome::NotShown
-                        && self.input_message.is_empty()
-                        && !text.is_empty()
-                    {
-                        self.input_message = text;
+                    if outcome == FailureOutcome::NotShown && !text.is_empty() {
+                        self.restore_unsent_text(&thread_id, text);
                     }
                     if outcome != FailureOutcome::AlreadyConfirmed {
                         self.status_msg = format!("Không gửi được: {error}");
@@ -8181,6 +8247,10 @@ impl ZaloGuiApp {
                         call.error_code = Some(code);
                         call.error_reason = Some(reason);
                     }
+                }
+                GuiEvent::SendProgress { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::SendProgress { origin: _, text } => {
+                    self.status_msg = text;
                 }
                 GuiEvent::StatusUpdate(msg) => {
                     self.status_msg = msg;
@@ -8354,7 +8424,8 @@ impl ZaloGuiApp {
                         self.show_toast(msg);
                     }
                 }
-                GuiEvent::ScheduledListUpdated => {
+                GuiEvent::ScheduledListUpdated { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::ScheduledListUpdated { .. } => {
                     let prev_cnt = self.scheduled_items.len();
                     self.refresh_scheduled_items();
                     if self.scheduled_items.len() < prev_cnt {
@@ -9103,9 +9174,11 @@ impl ZaloGuiApp {
                         self.thread_list_cache = None;
                     }
                 }
-                GuiEvent::MessageScriptsDue { uin, pending } => {
-                    if uin == self.user_uin && !self.account_switch_in_flight {
-                        let origin = self.stamp();
+                GuiEvent::MessageScriptsDue { uin, epoch, pending } => {
+                    let origin = crate::account_manager::AccountStamp::new(uin.clone(), epoch);
+                    if crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch)
+                        && !self.account_switch_in_flight
+                    {
                         let db = crate::store::db_path_for_account(&uin);
                         let snapshot = self.threads.clone();
                         let tx = self.event_tx.clone();
@@ -9135,6 +9208,7 @@ impl ZaloGuiApp {
                     for o in &outbox {
                         if let Some(wtx) = WORKER_TX.get() {
                             let _ = wtx.send(WorkerCmd::SendMessage {
+                                origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                 client_id: None,
                                 to_id: o.thread_id.clone(),
                                 text: o.text.clone(),
@@ -12079,7 +12153,7 @@ impl ZaloGuiApp {
         let files = attachments::read_clipboard_file_list();
         if !files.is_empty() {
             if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::PrepareAttachments { paths: files });
+                let _ = tx.send(WorkerCmd::PrepareAttachments { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), paths: files });
             }
             return true;
         }

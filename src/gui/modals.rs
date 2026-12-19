@@ -2124,6 +2124,7 @@ impl ZaloGuiApp {
                 self.unread_counts.remove(&tid);
                 if let Some(tx) = WORKER_TX.get() {
                     let _ = tx.send(WorkerCmd::SendMessage {
+                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                         client_id: None,
                         to_id: tid,
                         text,
@@ -7882,6 +7883,7 @@ impl ZaloGuiApp {
             self.refresh_scheduled_items();
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::SendMessage {
+                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                     client_id: None,
                     to_id: item.thread_id,
                     text: item.text,
@@ -9615,6 +9617,7 @@ impl ZaloGuiApp {
                         });
                         if crate::account_bind::send_allowed(self.account_switch_in_flight) {
                             let _ = tx.send(WorkerCmd::SendMessage {
+                                origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                 client_id: None,
                                 to_id: call.partner_id.clone(),
                                 text: tpl,
@@ -11882,6 +11885,7 @@ impl ZaloGuiApp {
                 let single_name = selected_targets.first().map(|(_, _, n)| n.clone());
                 for (target_id, target_is_group, target_name) in selected_targets {
                     let _ = tx.send(WorkerCmd::Forward {
+                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                         target_id: target_id.clone(),
                         target_is_group,
                         msg: msg.clone(),
@@ -11889,6 +11893,7 @@ impl ZaloGuiApp {
                     });
                     if !note_text.is_empty() {
                         let _ = tx.send(WorkerCmd::SendMessage {
+                            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                             client_id: None,
                             to_id: target_id,
                             text: note_text.clone(),
@@ -14014,7 +14019,7 @@ impl ZaloGuiApp {
         }
         if self.loading_link_previews.insert(url.clone()) {
             if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::ParseLinkPreview { url: url.clone() });
+                let _ = tx.send(WorkerCmd::ParseLinkPreview { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), url: url.clone() });
             }
         }
         let domain = url

@@ -674,6 +674,18 @@ fn check_thread_bound(bound: &BoundThread, tool: &str, got: Option<&str>) -> Opt
     }
 }
 
+/// The refusal for a send through the local API with session `s`, if any.
+fn api_send_refusal_for(s: &Session, requested: &crate::account_manager::AccountStamp) -> Option<&'static str> {
+    if crate::account_manager::active_stamp() != *requested {
+        return Some("Tài khoản đã đổi, tin chưa được gửi.");
+    }
+    crate::account_bind::api_send_refusal(
+        s.login.as_ref().map(|l| l.uin.as_str()),
+        &crate::account_manager::active_uin(),
+        crate::account_bind::SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst),
+    )
+}
+
 async fn execute_tool_call(
     session: &Arc<Mutex<Session>>,
     name: &str,
@@ -824,6 +836,7 @@ async fn execute_tool_call(
             }
         }
         "zalo_send_message" => {
+            let requested = crate::account_manager::active_stamp();
             if let Some(reject) = check_thread_bound(bound, "zalo_send_message", args.get("to_id").and_then(Value::as_str)) {
                 return reject;
             }
@@ -835,6 +848,11 @@ async fn execute_tool_call(
             };
             let is_group = args.get("is_group").and_then(Value::as_bool).unwrap_or(false);
             let s = session.lock().await.clone();
+            if s.login.is_some() {
+                if let Some(reason) = api_send_refusal_for(&s, &requested) {
+                    return (409, json!({ "error": reason }));
+                }
+            }
             let res = if is_group {
                 chat::send_group_message(&s, to_id, text).await
             } else {
@@ -1015,6 +1033,7 @@ async fn execute_tool_call(
             )
         }
         "zalo_send_file" => {
+            let requested = crate::account_manager::active_stamp();
             if let Some(reject) = check_thread_bound(bound, "zalo_send_file", args.get("to_id").and_then(Value::as_str)) {
                 return reject;
             }
@@ -1035,6 +1054,9 @@ async fn execute_tool_call(
             let s = session.lock().await.clone();
             if s.login.is_none() {
                 return (400, json!({ "error": "Chưa đăng nhập phiên Zalo" }));
+            }
+            if let Some(reason) = api_send_refusal_for(&s, &requested) {
+                return (409, json!({ "error": reason }));
             }
             match chat::send_attachment(&s, to_id, is_group, &path, caption).await {
                 Ok((resp, _)) => (
@@ -1685,6 +1707,7 @@ pub async fn run_local_http_server(
                 401 => "401 Unauthorized",
                 403 => "403 Forbidden",
                 404 => "404 Not Found",
+                409 => "409 Conflict",
                 413 => "413 Payload Too Large",
                 502 => "502 Bad Gateway",
                 _ => "500 Internal Server Error",

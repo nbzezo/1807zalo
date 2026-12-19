@@ -2135,6 +2135,7 @@ impl ZaloGuiApp {
             self.composer_focus_pending = true;
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::SendSticker {
+                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                     to_id: thread_id.to_string(),
                     sticker_id: item.sticker_id,
                     cate_id: item.cate_id,
@@ -2517,6 +2518,7 @@ impl ZaloGuiApp {
             self.composer_focus_pending = true;
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::SendSticker {
+                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                     to_id: thread_id.to_string(),
                     sticker_id: chosen.sticker_id,
                     cate_id: chosen.cate_id,

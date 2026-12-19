@@ -9516,6 +9516,7 @@ impl ZaloGuiApp {
                                         (active_tid, WORKER_TX.get())
                                     {
                                         let _ = tx.send(WorkerCmd::SendAttachments {
+                                            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                             to_id: tid,
                                             is_group: is_grp,
                                             paths: dropped,
@@ -9525,7 +9526,7 @@ impl ZaloGuiApp {
                                         self.show_toast("Đang tải lên và gửi nhanh…");
                                     }
                                 } else if let (false, Some(tx)) = (switching, WORKER_TX.get()) {
-                                    let _ = tx.send(WorkerCmd::PrepareAttachments { paths: dropped });
+                                    let _ = tx.send(WorkerCmd::PrepareAttachments { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), paths: dropped });
                                 }
                             }
 
@@ -9537,7 +9538,7 @@ impl ZaloGuiApp {
                             });
                             if trigger_screenshot_hotkey {
                                 if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::TriggerScreenshot);
+                                    let _ = tx.send(WorkerCmd::TriggerScreenshot { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch) });
                                     self.show_toast("Đang bật chế độ chụp màn hình… Kéo chuột để chọn vùng cần chụp");
                                 }
                             }
@@ -9649,6 +9650,7 @@ impl ZaloGuiApp {
                                         {
                                             if let Some(tx) = WORKER_TX.get() {
                                                 let _ = tx.send(WorkerCmd::PickAttachments {
+                                                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                                     mode: super::attachments::PickMode::Images,
                                                 });
                                             }
@@ -9771,7 +9773,7 @@ impl ZaloGuiApp {
                                         );
                                         if let Some(mode) = pick_mode {
                                             if let Some(tx) = WORKER_TX.get() {
-                                                let _ = tx.send(WorkerCmd::PickAttachments { mode });
+                                                let _ = tx.send(WorkerCmd::PickAttachments { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), mode });
                                             }
                                         }
                                     }
@@ -9803,7 +9805,7 @@ impl ZaloGuiApp {
                                             .clicked()
                                         {
                                             if let Some(tx) = WORKER_TX.get() {
-                                                let _ = tx.send(WorkerCmd::TriggerScreenshot);
+                                                let _ = tx.send(WorkerCmd::TriggerScreenshot { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch) });
                                                 self.show_toast("Đang bật chế độ chụp màn hình… Kéo chuột để chọn vùng cần chụp");
                                             }
                                         }
@@ -10252,6 +10254,7 @@ impl ZaloGuiApp {
                                         response.request_focus();
                                         if let Some(tx) = WORKER_TX.get() {
                                             let _ = tx.send(WorkerCmd::SendSticker {
+                                                origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                                 to_id: thread_id.clone(),
                                                 sticker_id: chosen.sticker_id,
                                                 cate_id: chosen.cate_id,
@@ -10275,6 +10278,7 @@ impl ZaloGuiApp {
                                         response.request_focus();
                                         if let Some(tx) = WORKER_TX.get() {
                                             let _ = tx.send(WorkerCmd::SendAttachments {
+                                                origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                                 to_id: thread_id.clone(),
                                                 is_group,
                                                 paths,
@@ -11809,6 +11813,7 @@ impl ZaloGuiApp {
                             if ui.button(format!("{}  Gửi hình ảnh", lucide::IMAGE)).clicked() {
                                 if let Some(tx) = WORKER_TX.get() {
                                     let _ = tx.send(WorkerCmd::PickAttachments {
+                                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                         mode: super::attachments::PickMode::Images,
                                     });
                                 }
@@ -11840,14 +11845,14 @@ impl ZaloGuiApp {
                             }
                             if let Some(mode) = pick_mode {
                                 if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::PickAttachments { mode });
+                                    let _ = tx.send(WorkerCmd::PickAttachments { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), mode });
                                 }
                             }
                         }
                         ComposerTool::Screenshot => {
                             if ui.button(format!("{}  Chụp màn hình", lucide::CAMERA)).clicked() {
                                 if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::TriggerScreenshot);
+                                    let _ = tx.send(WorkerCmd::TriggerScreenshot { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch) });
                                     self.show_toast("Đang bật chế độ chụp màn hình… Kéo chuột để chọn vùng cần chụp");
                                 }
                             }
@@ -12072,6 +12077,7 @@ impl ZaloGuiApp {
                         // Gửi thất bại (kênh đóng) → dọn ngay, không để file mồ côi.
                         if tx
                             .send(WorkerCmd::SendVoice {
+                                origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                 to_id: thread_id.to_string(),
                                 is_group,
                                 voice_path: record.path.clone(),

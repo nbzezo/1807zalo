@@ -226,7 +226,7 @@ fn switch_commits_disk_before_replacing_the_session_and_publishing() {
     let publish = arm.find("set_active_uin(").unwrap();
     assert!(stage < commit && commit < replace && replace < publish, "{arm}");
     assert!(arm.contains("GuiEvent::AccountSwitchFailed {"));
-    assert!(arm.matches("SWITCH_IN_PROGRESS.store(false").count() >= 2, "cleared on both outcomes");
+    assert!(arm.matches("SWITCH_IN_PROGRESS.store(false").count() >= 1, "the worker clears it on failure; the GUI clears it once a success is applied");
 }
 
 #[test]
@@ -254,7 +254,7 @@ fn refresh_results_are_stamped_and_never_a_login() {
 #[test]
 fn scheduler_checks_the_stamp_before_claiming() {
     let worker = src("src/gui/worker.rs");
-    let tick = between(&worker, "let mut unreleased: Vec<(String, Vec<i64>)> = Vec::new();", "GuiEvent::ScheduledListUpdated);\n                            ctx_sched.request_repaint();\n                        }");
+    let tick = between(&worker, "let mut unreleased: Vec<(String, Vec<i64>)> = Vec::new();", "GuiEvent::ScheduledListUpdated { origin: origin.clone() });\n                            ctx_sched.request_repaint();\n                        }");
     let check = tick.find("stale_origin(&s, &origin, \"scheduled tick\")").unwrap();
     let claim = tick.find("claim_due_scheduled_messages(").unwrap();
     assert!(check < claim, "{tick}");
@@ -278,7 +278,8 @@ fn every_send_entry_point_is_gated_while_switching() {
     assert!(ws.contains("let run_req = if run_req.is_some() && self.send_gate_closed() { None } else { run_req };"));
     assert!(ws.contains("if test_req && !self.send_gate_closed() {"));
     assert_eq!(ws.matches("GuiEvent::ThreadScriptRunResult {\n                    origin,").count(), 2);
-    assert!(gui.contains("if uin == self.user_uin && !self.account_switch_in_flight {"));
+    assert!(gui.contains("let origin = crate::account_manager::AccountStamp::new(uin.clone(), epoch);"));
+    assert!(gui.contains("&& !self.account_switch_in_flight\n                    {"));
     assert!(gui.contains("if !background_send_allowed(origin) {"));
     assert!(between(&ws, "pub(super) fn finish_voice_recording(", "self.voice_recorder.take()").contains("send_gate_closed"));
     assert_eq!(stickers.matches("self.send_gate_closed()").count(), 2);

@@ -54,11 +54,19 @@ fn worker_drops_stale_call_commands() {
         assert!(gate.contains(v), "{v}");
     }
     assert!(gate.contains("*origin != crate::account_manager::active_stamp()"));
-    let stamped = ["src/gui.rs", "src/gui/modals.rs", "src/gui/app_lock_ui.rs"]
-        .iter()
-        .map(|p| src(p).matches("origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),").count())
-        .sum::<usize>();
-    assert_eq!(stamped, 11, "every StartCall/AnswerCall/SetCallMediaState/InviteGroupCallMembers site is stamped");
+    let mut sites = 0;
+    for p in ["src/gui.rs", "src/gui/modals.rs", "src/gui/app_lock_ui.rs"] {
+        let s = src(p);
+        for v in ["StartCall", "AnswerCall", "SetCallMediaState", "InviteGroupCallMembers"] {
+            let pat = format!("WorkerCmd::{v} {{");
+            for (i, _) in s.match_indices(&pat) {
+                let tail: String = s[i + pat.len()..].chars().take(120).collect();
+                assert!(tail.trim_start().starts_with("origin"), "{p}: {v} without origin");
+                sites += 1;
+            }
+        }
+    }
+    assert_eq!(sites, 11, "every StartCall/AnswerCall/SetCallMediaState/InviteGroupCallMembers site is stamped");
 }
 
 #[test]

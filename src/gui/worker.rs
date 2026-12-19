@@ -700,6 +700,7 @@ pub enum WorkerCmd {
         threads: Vec<(String, String, bool)>,
     },
     SendMessage {
+        origin: crate::account_manager::AccountStamp,
         /// Client ID of the local echo, `None` when the sender shows none.
         client_id: Option<u64>,
         to_id: String,
@@ -707,6 +708,7 @@ pub enum WorkerCmd {
         is_group: bool,
     },
     SendQuote {
+        origin: crate::account_manager::AccountStamp,
         client_id: u64,
         to_id: String,
         text: String,
@@ -714,6 +716,7 @@ pub enum WorkerCmd {
         is_group: bool,
     },
     Forward {
+        origin: crate::account_manager::AccountStamp,
         target_id: String,
         target_is_group: bool,
         msg: ChatMessage,
@@ -745,6 +748,7 @@ pub enum WorkerCmd {
         new_text: String,
     },
     SendSticker {
+        origin: crate::account_manager::AccountStamp,
         to_id: String,
         sticker_id: u64,
         cate_id: u64,
@@ -753,6 +757,7 @@ pub enum WorkerCmd {
     },
     /// Open a native picker and queue the chosen files in the composer.
     PickAttachments {
+        origin: crate::account_manager::AccountStamp,
         mode: super::attachments::PickMode,
     },
     NoteHistory {
@@ -798,6 +803,7 @@ pub enum WorkerCmd {
     },
     /// Decode previews for already-known paths (clipboard file list, drag-and-drop).
     PrepareAttachments {
+        origin: crate::account_manager::AccountStamp,
         paths: Vec<std::path::PathBuf>,
     },
     /// Upload and send queued files one after another. Still photos are moved together to
@@ -805,14 +811,18 @@ pub enum WorkerCmd {
     /// album; everything else keeps its order. `caption` goes on the first photo, or, when
     /// the queue has no photo, is sent as a text message after the files.
     SendAttachments {
+        origin: crate::account_manager::AccountStamp,
         to_id: String,
         is_group: bool,
         paths: Vec<std::path::PathBuf>,
         caption: String,
         original_hd: bool,
     },
-    TriggerScreenshot,
+    TriggerScreenshot {
+        origin: crate::account_manager::AccountStamp,
+    },
     SendVoice {
+        origin: crate::account_manager::AccountStamp,
         to_id: String,
         is_group: bool,
         voice_path: std::path::PathBuf,
@@ -860,6 +870,7 @@ pub enum WorkerCmd {
         keyword: String,
     },
     ParseLinkPreview {
+        origin: crate::account_manager::AccountStamp,
         url: String,
     },
     TranslateMessage {
@@ -1249,10 +1260,7 @@ async fn apply_recalled(s: &crate::session::Session, to_id: &str, msg: &ChatMess
     true
 }
 
-/// Set for the whole account switch; background producers skip their tick meanwhile so no
-/// result of the new account can reach the GUI before `AccountSwitched`.
-pub(super) static SWITCH_IN_PROGRESS: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+pub(super) use crate::account_bind::SWITCH_IN_PROGRESS;
 
 /// A new, independent session (own HTTP clients and cookie jar) with `cur`'s runtime options.
 /// The running proxy carries over, as it did when the old session was reloaded in place.
@@ -1272,6 +1280,45 @@ fn stage_and_load_switch(
     fresh.load_from_str(staged.raw(), None)?;
     crate::account_manager::validate_staged(&fresh, target_uin)?;
     Ok((staged, fresh))
+}
+
+/// The failure to report for a send dropped because its account is not active: it settles the
+/// local echo if that account comes back (for instance after a failed switch).
+fn dropped_send_failure(cmd: &WorkerCmd) -> Option<GuiEvent> {
+    let (origin, client_id, thread_id, text) = match cmd {
+        WorkerCmd::SendMessage { origin, client_id, to_id, text, .. } => {
+            (origin, client_id.unwrap_or_else(crate::chat::next_client_message_id), to_id, text)
+        }
+        WorkerCmd::SendQuote { origin, client_id, to_id, text, .. } => (origin, *client_id, to_id, text),
+        _ => return None,
+    };
+    Some(stale_send_failure(origin, client_id, thread_id, text))
+}
+
+/// The failure that settles the local echo of a send refused because its account is not active.
+fn stale_send_failure(origin: &crate::account_manager::AccountStamp, client_id: u64, thread_id: &str, text: &str) -> GuiEvent {
+    GuiEvent::SendFailed {
+        origin: origin.clone(),
+        client_message_id: client_id.to_string(),
+        delivery: crate::message_model::DeliveryState::Failed,
+        thread_id: thread_id.to_string(),
+        text: text.to_string(),
+        error: "Tài khoản đã đổi, tin chưa được gửi.".into(),
+    }
+}
+
+/// The account a send command was issued for, or `None` for commands that send nothing.
+fn send_origin(cmd: &WorkerCmd) -> Option<&crate::account_manager::AccountStamp> {
+    match cmd {
+        WorkerCmd::SendMessage { origin, .. }
+        | WorkerCmd::SendQuote { origin, .. }
+        | WorkerCmd::Forward { origin, .. }
+        | WorkerCmd::SendSticker { origin, .. }
+        | WorkerCmd::PrepareAttachments { origin, .. }
+        | WorkerCmd::SendAttachments { origin, .. }
+        | WorkerCmd::SendVoice { origin, .. } => Some(origin),
+        _ => None,
+    }
 }
 
 /// Mark the live session expired and log out, but only while it still belongs to `origin`, so a
@@ -1301,7 +1348,8 @@ pub(super) async fn expire_if_current(
 /// the kind of action.
 pub(super) fn stale_origin(s: &Session, origin: &crate::account_manager::AccountStamp, what: &str) -> bool {
     let session_uin = s.login.as_ref().map(|l| l.uin.as_str());
-    let ok = crate::account_bind::may_act(origin, session_uin, &crate::account_manager::active_stamp());
+    let ok = crate::account_bind::may_act(origin, session_uin, &crate::account_manager::active_stamp())
+        && !SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst);
     if !ok {
         crate::logger::log_error("worker::stale_account", &format!("warning: dropped {what}: account changed"));
     }
@@ -2617,11 +2665,27 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                         let mut recovered_dbs = std::collections::HashSet::<String>::new();
                         let mut unreleased: Vec<(String, Vec<i64>)> = Vec::new();
+                        let mut unmarked: Vec<(crate::account_manager::AccountStamp, String, i64, Option<String>)> = Vec::new();
                         loop {
                             tick.tick().await;
                             unreleased.retain(|(db, ids)| {
                                 crate::scheduler::release_claimed_in(db, ids).is_err()
                             });
+                            let mut settled = Vec::new();
+                            unmarked.retain(|(stamp, db, id, failure)| {
+                                let pending = match failure {
+                                    None => crate::scheduler::mark_scheduled_sent(db, *id).is_err(),
+                                    Some(reason) => crate::scheduler::mark_scheduled_failed(db, *id, reason).is_err(),
+                                };
+                                if !pending && !settled.contains(stamp) {
+                                    settled.push(stamp.clone());
+                                }
+                                pending
+                            });
+                            for origin in settled {
+                                let _ = gui_tx_sched.send(GuiEvent::ScheduledListUpdated { origin });
+                                ctx_sched.request_repaint();
+                            }
                             let origin = crate::account_manager::active_stamp();
                             if origin.uin.is_empty()
                                 || SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst)
@@ -2638,7 +2702,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     .unwrap_or(0)
                                     > 0
                             {
-                                let _ = gui_tx_sched.send(GuiEvent::ScheduledListUpdated);
+                                let _ = gui_tx_sched.send(GuiEvent::ScheduledListUpdated { origin: origin.clone() });
                                 ctx_sched.request_repaint();
                             }
                             let now_ts = crate::login::unix_now();
@@ -2674,18 +2738,18 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 match send_res {
                                     Ok(resp) => {
                                         if let Some(code) = resp_error_code(&resp) {
-                                            let _ = crate::scheduler::mark_scheduled_failed(
-                                                &db_path,
-                                                item.id,
-                                                &format!("Mã lỗi Zalo {code}"),
-                                            );
+                                            let reason = format!("Mã lỗi Zalo {code}");
+                                            if crate::scheduler::mark_scheduled_failed(&db_path, item.id, &reason).is_err() {
+                                                unmarked.push((origin.clone(), db_path.clone(), item.id, Some(reason)));
+                                            }
                                         } else {
                                             let msg_id = extract_msg_id(&resp);
-                                            let _ = crate::scheduler::mark_scheduled_sent(
-                                                &db_path,
-                                                item.id,
-                                            );
+                                            if crate::scheduler::mark_scheduled_sent(&db_path, item.id).is_err() {
+                                                crate::logger::log_error("worker::scheduler", "sent but not marked; retrying");
+                                                unmarked.push((origin.clone(), db_path.clone(), item.id, None));
+                                            }
                                             let _ = gui_tx_sched.send(GuiEvent::MessageSent {
+                                                origin: origin.clone(),
                                                 client_message_id: client_id.to_string(),
                                                 thread_id: item.thread_id.clone(),
                                                 text: item.text.clone(),
@@ -2694,15 +2758,14 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         }
                                     }
                                     Err(e) => {
-                                        let _ = crate::scheduler::mark_scheduled_failed(
-                                            &db_path,
-                                            item.id,
-                                            &e.to_string(),
-                                        );
+                                        let reason = e.to_string();
+                                        if crate::scheduler::mark_scheduled_failed(&db_path, item.id, &reason).is_err() {
+                                            unmarked.push((origin.clone(), db_path.clone(), item.id, Some(reason)));
+                                        }
                                     }
                                 }
                             }
-                            let _ = gui_tx_sched.send(GuiEvent::ScheduledListUpdated);
+                            let _ = gui_tx_sched.send(GuiEvent::ScheduledListUpdated { origin: origin.clone() });
                             ctx_sched.request_repaint();
                         }
                     });
@@ -2970,6 +3033,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                         .unwrap_or(false);
                                                     // Drain outbox qua SendMessage có sẵn.
                                                     let _ = wtx.send(WorkerCmd::SendMessage {
+                                                        origin: origin.clone(),
                                                         client_id: None,
                                                         to_id: o.thread_id.clone(),
                                                         text: o.text.clone(),
@@ -3555,6 +3619,24 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         }
                         other => other,
                     };
+                    if let Some(origin) = send_origin(&cmd) {
+                        if *origin != crate::account_manager::active_stamp()
+                            || SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst)
+                        {
+                            crate::logger::log_error("worker::stale_account", "warning: dropped send: account changed");
+                            if let Some(failed) = dropped_send_failure(&cmd) {
+                                let _ = gui_tx.send(failed);
+                                egui_ctx.request_repaint();
+                            }
+                            if let WorkerCmd::SendVoice { voice_path, voice_dir, .. } = &cmd {
+                                let _ = std::fs::remove_file(voice_path);
+                                if let Some(d) = voice_dir.as_ref() {
+                                    let _ = std::fs::remove_dir(d);
+                                }
+                            }
+                            continue;
+                        }
+                    }
                     match cmd {
                         WorkerCmd::ReloginAfterExpiry { .. } => {}
                         WorkerCmd::PickDesktopBackup { operation } => {
@@ -3808,7 +3890,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         send2me_id,
                                         threads,
                                     });
-                                    SWITCH_IN_PROGRESS.store(false, std::sync::atomic::Ordering::SeqCst);
                                     egui_ctx.request_repaint();
                                 }
                             }
@@ -5193,6 +5274,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                                         if resp_error_code(&resp).is_none() {
                                                                             let msg_id = extract_msg_id(&resp);
                                                                             let _ = gui_tx_clone.send(GuiEvent::MessageSent {
+                                                                                origin: crate::account_manager::AccountStamp::new(account_uin.clone(), poll_epoch),
                                                                                 client_message_id: client_id.to_string(),
                                                                                 thread_id: t.id.clone(),
                                                                                 text: reply_text,
@@ -6387,6 +6469,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::SendMessage {
+                            origin,
                             client_id,
                             to_id,
                             text,
@@ -6396,10 +6479,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
-                                let (s, origin) = {
-                                    let guard = session_clone.lock().await;
-                                    (guard.clone(), crate::account_manager::active_stamp())
-                                };
+                                let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "text send") {
+                                    let id = client_id.unwrap_or_else(crate::chat::next_client_message_id);
+                                    let _ = gui_tx_clone.send(stale_send_failure(&origin, id, &to_id, &text));
+                                    ctx_clone.request_repaint();
+                                    return;
+                                }
                                 let client_id =
                                     client_id.unwrap_or_else(crate::chat::next_client_message_id);
                                 if let Some(found_url) = crate::chat::extract_first_url(&text) {
@@ -6413,7 +6499,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             src: "Liên kết".into(),
                                         });
                                     let _ =
-                                        gui_tx_clone.send(GuiEvent::LinkPreviewReady(meta.clone()));
+                                        gui_tx_clone.send(GuiEvent::LinkPreviewReady { origin: origin.clone(), meta: meta.clone() });
                                     match crate::chat::send_link_message_with_client_id(
                                         &s, &to_id, &text, &meta, is_group, client_id)
                                     .await
@@ -6459,6 +6545,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 ..Default::default()
                                             };
                                             let _ = gui_tx_clone.send(GuiEvent::AttachmentSent {
+                                                origin: origin.clone(),
                                                 thread_id: to_id,
                                                 msg,
                                             });
@@ -6469,6 +6556,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             let err_s = e.to_string();
                                             crate::logger::log_error("gui::send_link", &err_s);
                                             let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                                origin: origin.clone(),
                                                 client_message_id: client_id.to_string(),
                                                 delivery: crate::outgoing::failure_state(&e),
                                                 thread_id: to_id,
@@ -6490,6 +6578,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     Ok(resp) => {
                                         let msg_id = extract_msg_id(&resp);
                                         let _ = gui_tx_clone.send(GuiEvent::MessageSent {
+                                            origin: origin.clone(),
                                             client_message_id: client_id.to_string(),
                                             thread_id: to_id,
                                             text,
@@ -6501,6 +6590,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         let err_s = e.to_string();
                                         crate::logger::log_error("gui::send_message", &err_s);
                                         let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                            origin: origin.clone(),
                                             client_message_id: client_id.to_string(),
                                             delivery: crate::outgoing::failure_state(&e),
                                             thread_id: to_id,
@@ -6526,6 +6616,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::SendQuote {
+                            origin,
                             client_id,
                             to_id,
                             text,
@@ -6537,12 +6628,18 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "quote send") {
+                                    let _ = gui_tx_clone.send(stale_send_failure(&origin, client_id, &to_id, &text));
+                                    ctx_clone.request_repaint();
+                                    return;
+                                }
                                 match crate::chat::send_quote_message_with_client_id(
                                     &s, &to_id, &text, &quoted, is_group, client_id)
                                 .await
                                 {
                                     Ok(resp) => {
                                         let _ = gui_tx_clone.send(GuiEvent::QuoteSent {
+                                            origin: origin.clone(),
                                             client_message_id: client_id.to_string(),
                                             thread_id: to_id,
                                             text,
@@ -6554,6 +6651,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         let err_s = e.to_string();
                                         crate::logger::log_error("gui::send_quote", &err_s);
                                         let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                            origin: origin.clone(),
                                             client_message_id: client_id.to_string(),
                                             delivery: crate::outgoing::failure_state(&e),
                                             thread_id: to_id,
@@ -6566,6 +6664,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::Forward {
+                            origin,
                             target_id,
                             target_is_group,
                             msg,
@@ -6576,6 +6675,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "forward") {
+                                    return;
+                                }
                                 let client_id = crate::chat::next_client_message_id();
                                 let res = crate::chat::forward_message_with_client_id(
                                     &s,
@@ -6588,6 +6690,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         let msg_id = extract_msg_id(&resp);
                                         if let Some(sid) = msg.sticker_id.filter(|v| *v > 0) {
                                             let _ = gui_tx_clone.send(GuiEvent::StickerSent {
+                                                origin: origin.clone(),
                                                 client_message_id: client_id.to_string(),
                                                 thread_id: target_id.clone(),
                                                 msg_id,
@@ -6616,6 +6719,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 ..Default::default()
                                             };
                                             let _ = gui_tx_clone.send(GuiEvent::AttachmentSent {
+                                                origin: origin.clone(),
                                                 thread_id: target_id.clone(),
                                                 msg: out_msg,
                                             });
@@ -6626,6 +6730,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 &msg.text
                                             };
                                             let _ = gui_tx_clone.send(GuiEvent::MessageSent {
+                                                origin: origin.clone(),
                                                 client_message_id: client_id.to_string(),
                                                 thread_id: target_id.clone(),
                                                 text: clean_text.to_string(),
@@ -6633,6 +6738,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             });
                                         }
                                         let _ = gui_tx_clone.send(GuiEvent::ForwardFinished {
+                                            origin: origin.clone(),
                                             target_name: target_name.clone(),
                                             error: None,
                                         });
@@ -6644,6 +6750,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         );
                                         crate::logger::log_error("gui::forward", &err_s);
                                         let _ = gui_tx_clone.send(GuiEvent::ForwardFinished {
+                                            origin: origin.clone(),
                                             target_name,
                                             error: Some(err_s),
                                         });
@@ -6652,6 +6759,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         let err_s = e.to_string();
                                         crate::logger::log_error("gui::forward", &err_s);
                                         let _ = gui_tx_clone.send(GuiEvent::ForwardFinished {
+                                            origin: origin.clone(),
                                             target_name,
                                             error: Some(err_s),
                                         });
@@ -6928,6 +7036,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::SendSticker {
+                            origin,
                             to_id,
                             sticker_id,
                             cate_id,
@@ -6967,6 +7076,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 });
                                         }
                                         let s = session_clone.lock().await.clone();
+                                        if stale_origin(&s, &origin, "ami sticker send") {
+                                            return;
+                                        }
                                         let client_id = crate::chat::next_client_message_id();
                                         let ami_tag = format!("#ami_fat_cat_{idx:02}");
                                         match crate::chat::send_attachment(
@@ -6976,6 +7088,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         {
                                             Ok((_resp, cm)) => {
                                                 let _ = gui_tx_clone.send(GuiEvent::StickerSent {
+                                                    origin: origin.clone(),
                                                     client_message_id: cm.client_message_id,
                                                     thread_id: to_id,
                                                     msg_id: cm.id,
@@ -6991,6 +7104,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                     &err_s,
                                                 );
                                                 let _ = gui_tx_clone.send(GuiEvent::StickerSent {
+                                                    origin: origin.clone(),
                                                     client_message_id: client_id.to_string(),
                                                     thread_id: to_id,
                                                     msg_id: format!("out_{client_id}"),
@@ -7006,10 +7120,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             }
                             tokio::spawn(async move {
-                                let (s, origin) = {
-                                    let guard = session_clone.lock().await;
-                                    (guard.clone(), crate::account_manager::active_stamp())
-                                };
+                                let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "sticker send") {
+                                    return;
+                                }
                                 let client_id = crate::chat::next_client_message_id();
                                 let res = crate::chat::send_sticker_with_client_id(
                                     &s,
@@ -7031,6 +7145,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             })
                                             .unwrap_or_default();
                                         let _ = gui_tx_clone.send(GuiEvent::StickerSent {
+                                            origin: origin.clone(),
                                             client_message_id: client_id.to_string(),
                                             thread_id: to_id,
                                             msg_id,
@@ -7044,6 +7159,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         let err_s = e.to_string();
                                         crate::logger::log_error("gui::send_sticker", &err_s);
                                         let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                            origin: origin.clone(),
                                             client_message_id: String::new(),
                                             delivery: crate::message_model::DeliveryState::Failed,
                                             thread_id: to_id,
@@ -7585,14 +7701,17 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 .await;
                             });
                         }
-                        WorkerCmd::ParseLinkPreview { url } => {
+                        WorkerCmd::ParseLinkPreview { origin, url } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "link preview") {
+                                    return;
+                                }
                                 if let Ok(meta) = crate::chat::parse_link_metadata(&s, &url).await {
-                                    let _ = gui_tx_clone.send(GuiEvent::LinkPreviewReady(meta));
+                                    let _ = gui_tx_clone.send(GuiEvent::LinkPreviewReady { origin, meta });
                                     ctx_clone.request_repaint();
                                 }
                             });
@@ -7814,7 +7933,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 ctx_clone.request_repaint();
                             });
                         }
-                        WorkerCmd::PickAttachments { mode } => {
+                        WorkerCmd::PickAttachments { origin, mode } => {
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::task::spawn_blocking(move || {
@@ -7822,20 +7941,21 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     return;
                                 };
                                 let batch = super::attachments::prepare_batch(paths);
-                                let _ = gui_tx_clone.send(GuiEvent::AttachmentsPrepared(batch));
+                                let _ = gui_tx_clone.send(GuiEvent::AttachmentsPrepared { origin: origin.clone(), batch });
                                 ctx_clone.request_repaint();
                             });
                         }
-                        WorkerCmd::PrepareAttachments { paths } => {
+                        WorkerCmd::PrepareAttachments { origin, paths } => {
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::task::spawn_blocking(move || {
                                 let batch = super::attachments::prepare_batch(paths);
-                                let _ = gui_tx_clone.send(GuiEvent::AttachmentsPrepared(batch));
+                                let _ = gui_tx_clone.send(GuiEvent::AttachmentsPrepared { origin: origin.clone(), batch });
                                 ctx_clone.request_repaint();
                             });
                         }
                         WorkerCmd::SendAttachments {
+                            origin,
                             to_id,
                             is_group,
                             paths,
@@ -7864,6 +7984,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     .to_string();
                                 // Sequential on purpose: concurrent uploads reorder the
                                 // resulting messages in the conversation.
+                                let mut stopped = false;
                                 for (idx, path) in paths.into_iter().enumerate() {
                                     let fname = path
                                         .file_name()
@@ -7875,14 +7996,18 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     } else {
                                         String::new()
                                     };
-                                    let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
-                                        "⏳ Đang tải lên và gửi '{fname}'{progress}…"
-                                    )));
-                                    ctx_clone.request_repaint();
-
                                     let item_caption =
                                         if Some(idx) == caption_idx { caption.as_str() } else { "" };
                                     let s = session_clone.lock().await.clone();
+                                    if stale_origin(&s, &origin, "attachment send") {
+                                        stopped = true;
+                                        break;
+                                    }
+                                    let _ = gui_tx_clone.send(GuiEvent::SendProgress {
+                                        origin: origin.clone(),
+                                        text: format!("⏳ Đang tải lên và gửi '{fname}'{progress}…"),
+                                    });
+                                    ctx_clone.request_repaint();
                                     let layout = album_slots[idx].map(|(slot, of)| {
                                         crate::chat::MediaGroupLayout::new(album_id.clone(), slot, of)
                                     });
@@ -7899,6 +8024,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     {
                                         Ok((_resp, cm)) => {
                                             let _ = gui_tx_clone.send(GuiEvent::AttachmentSent {
+                                                origin: origin.clone(),
                                                 thread_id: to_id.clone(),
                                                 msg: cm,
                                             });
@@ -7907,6 +8033,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             let err_s = e.to_string();
                                             crate::logger::log_error("gui::send_attachment", &err_s);
                                             let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                                origin: origin.clone(),
                                                 client_message_id: String::new(),
                                                 delivery: crate::message_model::DeliveryState::Failed,
                                                 thread_id: to_id.clone(),
@@ -7917,8 +8044,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     }
                                     ctx_clone.request_repaint();
                                 }
-                                if caption_idx.is_none() && !caption.trim().is_empty() {
+                                if !stopped && caption_idx.is_none() && !caption.trim().is_empty() {
                                     let s = session_clone.lock().await.clone();
+                                    if stale_origin(&s, &origin, "attachment caption") {
+                                        return;
+                                    }
                                     let client_id = crate::chat::next_client_message_id();
                                     let res = if is_group {
                                         crate::chat::send_group_message_with_client_id(
@@ -7934,6 +8064,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     match res {
                                         Ok(resp) => {
                                             let _ = gui_tx_clone.send(GuiEvent::MessageSent {
+                                                origin: origin.clone(),
                                                 client_message_id: client_id.to_string(),
                                                 thread_id: to_id,
                                                 text: caption,
@@ -7944,6 +8075,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             let err_s = e.to_string();
                                             crate::logger::log_error("gui::send_caption", &err_s);
                                             let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                                origin: origin.clone(),
                                                 client_message_id: String::new(),
                                                 delivery: crate::message_model::DeliveryState::Failed,
                                                 thread_id: to_id,
@@ -7956,14 +8088,15 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             });
                         }
-                        WorkerCmd::TriggerScreenshot => {
+                        WorkerCmd::TriggerScreenshot { origin } => {
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::task::spawn_blocking(move || {
-                                capture_screen_interactive(gui_tx_clone, ctx_clone);
+                                capture_screen_interactive(origin, gui_tx_clone, ctx_clone);
                             });
                         }
                         WorkerCmd::SendVoice {
+                            origin,
                             to_id,
                             is_group,
                             voice_path,
@@ -7983,12 +8116,17 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         let _ = std::fs::remove_dir(d);
                                     }
                                 };
-                                let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(
-                                    "⏳ Đang tải lên và gửi tin nhắn thoại…".into(),
-                                ));
-                                ctx_clone.request_repaint();
                                 // send_voice_message tự đọc file voice + trả (resp, ChatMessage).
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "voice send") {
+                                    cleanup();
+                                    return;
+                                }
+                                let _ = gui_tx_clone.send(GuiEvent::SendProgress {
+                                    origin: origin.clone(),
+                                    text: "⏳ Đang tải lên và gửi tin nhắn thoại…".into(),
+                                });
+                                ctx_clone.request_repaint();
                                 let path_clone = voice_path.clone();
                                 match crate::chat::send_voice_message(
                                     &s,
@@ -8002,6 +8140,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 {
                                     Ok((_resp, cm)) => {
                                         let _ = gui_tx_clone.send(GuiEvent::AttachmentSent {
+                                            origin: origin.clone(),
                                             thread_id: to_id,
                                             msg: cm,
                                         });
@@ -8012,6 +8151,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         crate::logger::log_error("gui::send_voice", &err_s);
                                         cleanup();
                                         let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                            origin: origin.clone(),
                                             client_message_id: String::new(),
                                             delivery: crate::message_model::DeliveryState::Failed,
                                             thread_id: to_id,
@@ -10093,10 +10233,11 @@ fn extract_first_video_frame_from_file(path: &std::path::Path) -> Option<Vec<u8>
 }
 
 
-pub(crate) fn capture_screen_interactive(gui_tx: crate::gui::GuiTx, ctx: egui::Context) {
+pub(crate) fn capture_screen_interactive(origin: crate::account_manager::AccountStamp, gui_tx: crate::gui::GuiTx, ctx: egui::Context) {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
+        drop(origin);
         let _ = std::process::Command::new("powershell")
             .args(["-NoProfile", "-Command", "Start-Process ms-screenclip:"])
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
@@ -10153,6 +10294,7 @@ pub(crate) fn capture_screen_interactive(gui_tx: crate::gui::GuiTx, ctx: egui::C
                                 {
                                     let _ = std::fs::remove_file(&temp_path);
                                     let _ = gui_tx.send(crate::gui::GuiEvent::ScreenshotCaptured {
+                                        origin: origin.clone(),
                                         path: final_path,
                                         width: w,
                                         height: h,

@@ -59,3 +59,20 @@ impl StepGate {
         (self.ran..self.total).collect()
     }
 }
+
+/// Set for the whole account switch (raised by the GUI when it queues the switch, cleared by
+/// the worker); background producers and the local API refuse to act meanwhile.
+pub static SWITCH_IN_PROGRESS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Why a send through the local API must be refused now, if it must: a switch is running, or
+/// the session does not belong to the active account.
+pub fn api_send_refusal(session_uin: Option<&str>, active_uin: &str, switching: bool) -> Option<&'static str> {
+    if switching {
+        return Some("Đang chuyển tài khoản, vui lòng thử lại sau.");
+    }
+    match session_uin {
+        Some(uin) if uin == active_uin => None,
+        _ => Some("Tài khoản đã đổi, tin chưa được gửi."),
+    }
+}
