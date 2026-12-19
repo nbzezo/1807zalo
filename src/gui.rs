@@ -5460,23 +5460,16 @@ impl ZaloGuiApp {
     }
 
     fn reset_session_ui_after_logout(&mut self) {
-        self.clear_chat_view_caches();
         self.flush_personal_note();
-        self.close_notes_for_identity_change();
         let prev_uin = self.user_uin.clone();
         self.reset_backup_ui();
         self.phone_sync_progress = 0.0;
         self.phone_sync_status.clear();
         self.phone_sync_last_report = None;
         set_backup_media_scope("");
-        self.image_viewer = None;
-        self.image_print_modal = None;
-        self.clear_feed_state();
+        self.reset_account_scoped_state(crate::account_reset::ResetKind::SignedOut);
         self.is_logged_in = false;
-        self.shared_labels = shared_labels::SharedLabelsUi::default();
-        self.forward_category.clear();
         self.account_switch_in_flight = false;
-        self.clear_map_cache_and_viewer();
         self.settings.switch_account_preferences(
             Some(&prev_uin),
             "",
@@ -5489,51 +5482,158 @@ impl ZaloGuiApp {
         self.active_account_epoch = crate::account_manager::account_epoch();
         self.settings.save();
         self.background_unread.clear();
-        self.threads.clear();
-        self.friend_ids.clear();
-        self.send2me_id.clear();
-        self.unread_counts.clear();
-        self.reaction_unread_counts.clear();
-        self.notified_msg_ids.clear();
         if let Ok(mut watch) = VANISH_THREADS.lock() {
             *watch = (String::new(), 0, Vec::new());
         }
-        self.selected_thread_index = 0;
-        self.local_history_request = None;
-        self.local_history_failed = false;
-        self.unlocked_hidden_threads.clear();
-        self.hidden_pin_modal = None;
-        self.hidden_pin_search_cache = (String::new(), false);
         self.reset_archived_chat_state(None);
         self.reset_qr_loading("Đang xin mã QR mới…");
         self.status_msg = "Đã đăng xuất".into();
-        // Đăng xuất → cache nhóm không còn giá trị.
-        self.group_note_drafts.clear();
-        self.group_note_loaded.clear();
-        self.group_note_edited_at.clear();
-        self.group_note_save_retry_at.clear();
-        self.group_note_saved_label.clear();
-        self.group_watch_inputs.clear();
-        self.group_watch_cache.clear();
-        self.group_stats_cache.clear();
-        self.doc_previews.clear();
-        self.doc_preview_blobs.clear();
-        self.doc_preview_thumbs.clear();
-        self.doc_viewer_textures = None;
-        self.script_list_cache.clear();
-        self.script_editing_id = None;
-        self.script_output.clear();
-        self.group_note_loading.clear();
-        self.group_note_load_error.clear();
-        self.group_stats_loading.clear();
-        self.group_summary_pending = None;
-        self.group_jump_pending = None;
-        self.saved_items.clear();
-        self.scheduled_items.clear();
-        self.clear_pending_texture_uploads();
-        self.incoming_popup = None;
-        self.reaction_inbox = crate::reactions::ReactionInbox::default();
         self.publish_known_threads();
+    }
+
+    /// Clear account-scoped state for `why`, group by group (see [`crate::account_reset`]).
+    ///
+    /// Identity fields (uin, name, avatar, epoch, login flags), settings, process-wide watch
+    /// lists, backup scope and worker commands stay with the caller so their order is unchanged.
+    /// Flush pending personal and group notes first: the notes and workspace groups discard them.
+    /// Open dialogs include the search box, which may hold a hidden-chat PIN of the old account.
+    /// A same-account refresh is never passed here by `LoginSuccess`: it keeps drafts and composer.
+    pub(super) fn reset_account_scoped_state(&mut self, why: crate::account_reset::ResetKind) {
+        use crate::account_reset::{clears, ResetGroup};
+        if clears(why, ResetGroup::ThreadData) {
+            self.threads.clear();
+            self.selected_thread_index = 0;
+            self.unread_counts.clear();
+            self.reaction_unread_counts.clear();
+            self.notified_msg_ids.clear();
+            self.reaction_inbox = crate::reactions::ReactionInbox::default();
+            self.reaction_banner_mark = (String::new(), Default::default());
+            self.incoming_popup = None;
+            self.history_reached_start.clear();
+            self.hydrated_threads.clear();
+            self.hydrating_threads.clear();
+            self.local_history_request = None;
+            self.local_history_failed = false;
+            self.history_jump.cancel();
+            self.quote_jump = None;
+            self.vanish_user_disabled.clear();
+            self.thread_list_cache = None;
+            self.typing_map.clear();
+            self.user_online_map.clear();
+            self.friend_status_map.clear();
+            self.checking_friend_status.clear();
+            self.group_members_map.clear();
+            self.fetching_group_members.clear();
+            self.polls.clear();
+            self.edit_history_cache.clear();
+            self.message_search = crate::message_search::MessageSearch::default();
+            self.clear_chat_view_caches();
+        }
+        if clears(why, ResetGroup::AccountProfile) {
+            self.friend_ids.clear();
+            self.send2me_id.clear();
+            self.shared_labels = shared_labels::SharedLabelsUi::default();
+            self.forward_category.clear();
+            self.clear_feed_state();
+        }
+        if clears(why, ResetGroup::Drafts) {
+            self.draft_map.clear();
+            self.draft_reply_map.clear();
+            self.draft_threads.clear();
+        }
+        if clears(why, ResetGroup::Composer) {
+            self.input_message.clear();
+            self.replying_to = None;
+            self.pending_attachments.clear();
+            self.editing_message = None;
+            self.confirmed_mentions = Default::default();
+            self.dismissed_mention_suggest_for = None;
+            self.composer_mention_selected = 0;
+            self.composer_sticker_selected = None;
+            self.voice_recorder = None;
+            self.last_typing_sent_at = None;
+        }
+        if clears(why, ResetGroup::OpenDialogs) {
+            self.forward_msg = None;
+            self.forward_filter.clear();
+            self.forward_selected_ids.clear();
+            self.forward_note.clear();
+            self.mention_profile_sheet = None;
+            self.reactions_dialog = None;
+            self.reactions_tab = None;
+            self.image_viewer = None;
+            self.image_print_modal = None;
+            self.video_player = None;
+            self.doc_viewer = None;
+            self.pending_delete_thread = None;
+            self.pending_leave_group = None;
+            self.edit_history_open = None;
+            self.remind_pick_msg = None;
+            self.remind_custom_open = false;
+            self.remind_custom_input.clear();
+            self.schedule_modal_open = false;
+            self.schedule_editing_id = None;
+            self.phone_modal_open = false;
+            self.phone_lookup_loading = false;
+            self.phone_lookup_result = None;
+            self.phone_lookup_error = None;
+            self.quick_switch_pick = None;
+            self.in_chat_search_open = false;
+            self.in_chat_search_query.clear();
+            self.clear_toast();
+            self.a11y_live_message = None;
+            self.wipe_confirm_open = false;
+            self.logout_confirm_open = false;
+            self.search_query.clear();
+            self.unlocked_hidden_threads.clear();
+            self.hidden_pin_modal = None;
+            self.hidden_pin_search_cache = (String::new(), false);
+        }
+        if clears(why, ResetGroup::Workspace) {
+            self.group_note_drafts.clear();
+            self.group_note_loaded.clear();
+            self.group_note_edited_at.clear();
+            self.group_note_save_retry_at.clear();
+            self.group_note_saved_label.clear();
+            self.group_note_loading.clear();
+            self.group_note_load_error.clear();
+            self.group_watch_inputs.clear();
+            self.group_watch_cache.clear();
+            self.group_stats_cache.clear();
+            self.group_stats_loading.clear();
+            self.group_summary_pending = None;
+            self.group_jump_pending = None;
+            self.script_list_cache.clear();
+            self.script_logs_cache.clear();
+            self.script_loading_threads.clear();
+            self.script_editing_id = None;
+            self.script_name_draft.clear();
+            self.script_trigger_draft.clear();
+            self.script_arg_draft.clear();
+            self.script_code_draft.clear();
+            self.script_output.clear();
+            self.doc_previews.clear();
+            self.doc_preview_blobs.clear();
+            self.doc_preview_thumbs.clear();
+            self.doc_viewer_textures = None;
+            self.doc_preview_loading.clear();
+            self.doc_preview_errors.clear();
+        }
+        if clears(why, ResetGroup::MediaCaches) {
+            self.clear_map_cache_and_viewer();
+            self.clear_pending_texture_uploads();
+        }
+        if clears(why, ResetGroup::SavedAndScheduled) {
+            self.saved_items.clear();
+            self.saved_note_drafts.clear();
+            self.saved_due_drafts.clear();
+            self.scheduled_items.clear();
+            self.reminder_items.clear();
+            self.reminder_due_pending.clear();
+        }
+        if clears(why, ResetGroup::Notes) {
+            self.close_notes_for_identity_change();
+        }
     }
 
     /// Clear active thread's unread badge and advance its read-point when focused (#146).
@@ -5949,45 +6049,19 @@ impl ZaloGuiApp {
                     self.qr_status = err;
                 }
                 GuiEvent::LoginSuccess { name, uin, avatar } => {
-                    if self.user_uin != uin {
-                        self.flush_personal_note();
-                        self.close_notes_for_identity_change();
-                    }
                     // Đổi acc: flush note pending của acc cũ TRƯỚC khi đổi identity,
                     // rồi clear cache workspace để acc mới không thấy/đè state cũ.
                     if self.user_uin != uin {
+                        self.flush_personal_note();
                         self.reset_backup_ui();
-                    self.phone_sync_progress = 0.0;
-                    self.phone_sync_status.clear();
-                    self.phone_sync_last_report = None;
+                        self.phone_sync_progress = 0.0;
+                        self.phone_sync_status.clear();
+                        self.phone_sync_last_report = None;
                         set_backup_media_scope(&uin);
-                        self.image_viewer = None;
-                        self.image_print_modal = None;
                         self.flush_group_note_pending();
-                        self.group_note_drafts.clear();
-                        self.group_note_loaded.clear();
-                        self.group_note_edited_at.clear();
-                        self.group_note_save_retry_at.clear();
-                        self.group_note_saved_label.clear();
-                        self.group_watch_inputs.clear();
-                        self.group_watch_cache.clear();
-                        self.group_stats_cache.clear();
-                        self.doc_previews.clear();
-                        self.doc_preview_blobs.clear();
-                        self.doc_preview_thumbs.clear();
-                        self.doc_viewer_textures = None;
-                        self.script_list_cache.clear();
-                        self.script_editing_id = None;
-                        self.script_output.clear();
-                        self.group_note_loading.clear();
-                        self.group_note_load_error.clear();
-                        self.group_stats_loading.clear();
-                        self.group_summary_pending = None;
-                        self.group_jump_pending = None;
-                        self.clear_map_cache_and_viewer();
-                        self.clear_pending_texture_uploads();
                         self.reset_archived_chat_state(Some(&uin));
                     } else if !self.is_logged_in {
+                        self.flush_group_note_pending();
                         self.reset_archived_chat_state(Some(&uin));
                     } else if !self.split_priority_state.has_in_flight() {
                         self.restore_split_priority_inbox_for_uin(Some(&uin));
@@ -6016,26 +6090,7 @@ impl ZaloGuiApp {
                         self.user_avatar = avatar;
                     }
                     if !is_refresh {
-                        self.threads.clear();
-                        self.friend_ids.clear();
-                        self.send2me_id.clear();
-                        self.unread_counts.clear();
-                        self.reaction_unread_counts.clear();
-                        self.notified_msg_ids.clear();
-                        self.history_reached_start.clear();
-                        self.hydrated_threads.clear();
-                        self.hydrating_threads.clear();
-                        self.local_history_request = None;
-                        self.local_history_failed = false;
-                        self.vanish_user_disabled.clear();
-                        self.draft_map.clear();
-                        self.draft_reply_map.clear();
-                        self.draft_threads.clear();
-                        self.reminder_items.clear();
-                        self.reminder_due_pending.clear();
-                        self.incoming_popup = None;
-                        self.reaction_inbox = crate::reactions::ReactionInbox::default();
-                        self.selected_thread_index = 0;
+                        self.reset_account_scoped_state(crate::account_reset::ResetKind::IdentityChanged);
                         self.refresh_scheduled_items();
                         self.refresh_saved_items();
                         self.publish_known_threads();
@@ -6641,50 +6696,15 @@ impl ZaloGuiApp {
                     self.status_msg = format!("⚠️ {reason} — đang thử lại…");
                 }
                 GuiEvent::LocalDataWiped => {
-                    self.clear_map_cache_and_viewer();
                     self.reset_backup_ui();
                     self.phone_sync_progress = 0.0;
                     self.phone_sync_status.clear();
                     self.phone_sync_last_report = None;
                     set_backup_media_scope(&self.user_uin);
-                    self.image_viewer = None;
-                    self.image_print_modal = None;
-                    self.threads.clear();
-                    self.unread_counts.clear();
-                    self.reaction_unread_counts.clear();
-                    self.notified_msg_ids.clear();
-                    self.history_reached_start.clear();
-                    self.hydrated_threads.clear();
-                    self.hydrating_threads.clear();
-                    self.local_history_request = None;
-                    self.local_history_failed = false;
-                    self.selected_thread_index = 0;
-        self.local_history_request = None;
-        self.local_history_failed = false;
+                    self.reset_account_scoped_state(crate::account_reset::ResetKind::LocalDataWiped);
                     if let Ok(mut watch) = VANISH_THREADS.lock() {
                         *watch = (String::new(), 0, Vec::new());
                     }
-                    // Group Workspace cache theo DB cũ → xoá cùng.
-                    self.group_note_drafts.clear();
-                    self.group_note_loaded.clear();
-                    self.group_note_edited_at.clear();
-                    self.group_note_save_retry_at.clear();
-                    self.group_note_saved_label.clear();
-                    self.group_watch_inputs.clear();
-                    self.group_watch_cache.clear();
-                    self.group_stats_cache.clear();
-                    self.doc_previews.clear();
-                    self.doc_preview_blobs.clear();
-                    self.doc_preview_thumbs.clear();
-                    self.doc_viewer_textures = None;
-                    self.script_list_cache.clear();
-                    self.script_editing_id = None;
-                    self.script_output.clear();
-                    self.group_note_loading.clear();
-                    self.group_note_load_error.clear();
-                    self.group_stats_loading.clear();
-                    self.group_summary_pending = None;
-                    self.group_jump_pending = None;
                 }
                 GuiEvent::BackgroundAccountActivity(activity) => {
                     self.handle_background_account_activity(activity);
@@ -6712,15 +6732,14 @@ impl ZaloGuiApp {
                         continue;
                     }
                     let prev_uin = self.user_uin.clone();
+                    self.flush_personal_note();
                     self.flush_group_note_pending();
-                    self.clear_map_cache_and_viewer();
+                    self.reset_account_scoped_state(crate::account_reset::ResetKind::IdentityChanged);
                     self.reset_backup_ui();
                     self.phone_sync_progress = 0.0;
                     self.phone_sync_status.clear();
                     self.phone_sync_last_report = None;
                     set_backup_media_scope(&uin);
-                    self.image_viewer = None;
-                    self.image_print_modal = None;
                     self.is_logged_in = true;
                     self.has_saved_credentials_cached = true;
                     self.pending_add_account_uin = None;
@@ -6750,54 +6769,12 @@ impl ZaloGuiApp {
                     self.settings.save();
                     self.thread_list_cache = None;
                     self.background_unread.remove(&self.user_uin);
-                    self.reaction_unread_counts.clear();
-                    self.notified_msg_ids.clear();
                     self.unread_counts = unread_counts_from_read_points(&threads);
                     self.user_name = name.clone();
                     self.user_avatar = avatar;
                     self.threads = threads;
                     self.refresh_vanish_watch();
-                    self.selected_thread_index = 0;
-                    self.local_history_request = None;
-                    self.history_jump.cancel();
-                    self.local_history_failed = false;
                     self.status_msg = format!("Đã chuyển sang tài khoản {name}");
-                    self.history_reached_start.clear();
-                    self.hydrated_threads.clear();
-                    self.hydrating_threads.clear();
-                    self.vanish_user_disabled.clear();
-                    self.group_note_drafts.clear();
-                    self.group_note_loaded.clear();
-                    self.group_note_edited_at.clear();
-                    self.group_note_save_retry_at.clear();
-                    self.group_note_saved_label.clear();
-                    self.group_watch_inputs.clear();
-                    self.group_watch_cache.clear();
-                    self.group_stats_cache.clear();
-                    self.doc_previews.clear();
-                    self.doc_preview_blobs.clear();
-                    self.doc_preview_thumbs.clear();
-                    self.doc_viewer_textures = None;
-                    self.script_list_cache.clear();
-                    self.script_editing_id = None;
-                    self.script_output.clear();
-                    self.group_note_loading.clear();
-                    self.group_note_load_error.clear();
-                    self.group_stats_loading.clear();
-                    self.group_summary_pending = None;
-                    self.group_jump_pending = None;
-                    self.draft_map.clear();
-                    self.draft_reply_map.clear();
-                    self.draft_threads.clear();
-                    self.reminder_items.clear();
-                    self.reminder_due_pending.clear();
-                    self.remind_pick_msg = None;
-                    self.remind_custom_open = false;
-                    self.remind_custom_input.clear();
-                    self.input_message.clear();
-                    self.replying_to = None;
-                    self.incoming_popup = None;
-                    self.reaction_inbox = crate::reactions::ReactionInbox::default();
                     let switched_uin = self.user_uin.clone();
                     self.reset_archived_chat_state(Some(&switched_uin));
                     self.refresh_scheduled_items();
@@ -11477,14 +11454,9 @@ impl ZaloGuiApp {
         }
         self.reset_backup_ui();
         set_backup_media_scope("");
-        self.image_viewer = None;
-        self.image_print_modal = None;
-        self.clear_feed_state();
+        self.reset_account_scoped_state(crate::account_reset::ResetKind::SignedOut);
         self.is_logged_in = false;
-        self.shared_labels = shared_labels::SharedLabelsUi::default();
-        self.forward_category.clear();
         self.account_switch_in_flight = false;
-        self.clear_map_cache_and_viewer();
         self.user_name.clear();
         self.user_uin.clear();
         crate::account_manager::set_active_uin("");
@@ -11497,11 +11469,6 @@ impl ZaloGuiApp {
             *watch = (String::new(), 0, Vec::new());
         }
         self.reset_archived_chat_state(None);
-        self.threads.clear();
-        self.selected_thread_index = 0;
-        self.local_history_request = None;
-        self.local_history_failed = false;
-        self.clear_pending_texture_uploads();
         self.reset_qr_loading("Đang xin mã QR mới…");
         self.login_tab = LoginTab::QrCode;
         self.login_in_progress = true;

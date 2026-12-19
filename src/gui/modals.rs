@@ -11064,7 +11064,6 @@ impl ZaloGuiApp {
             });
         if confirm {
             if !self.flush_personal_note() { return; }
-            self.close_notes_for_identity_change();
             self.logout_confirm_open = false;
             self.settings_modal_open = false;
             self.profile_menu_open = false;
@@ -11077,11 +11076,9 @@ impl ZaloGuiApp {
                 let _ = crate::account_manager::save_current_account_snapshot(&self.user_uin);
             }
             self.is_logged_in = false;
-            self.clear_map_cache_and_viewer();
+            self.reset_account_scoped_state(crate::account_reset::ResetKind::SignedOut);
             self.user_name.clear();
             self.user_uin.clear();
-            self.threads.clear();
-            self.selected_thread_index = 0;
             self.qr_texture = None;
             self.login_status_msg.clear();
             self.qr_status = "Đang xin mã QR mới…".into();
