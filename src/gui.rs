@@ -1087,6 +1087,7 @@ pub enum GuiEvent {
     PhoneLookupSuccess(crate::chat::PhoneLookupResult),
     PhoneLookupFailed(String),
     FriendStatusChecked {
+        origin: crate::account_manager::AccountStamp,
         user_id: String,
         status: crate::chat::FriendshipStatus,
         online: Option<(bool, String)>,
@@ -1147,6 +1148,7 @@ pub enum GuiEvent {
     },
     /// Worker đã persist vanish xong — apply `VanishSetting` vào thread RAM.
     VanishSettingChanged {
+        origin: crate::account_manager::AccountStamp,
         thread_id: String,
         duration_sec: i64,
         started_at_sec: i64,
@@ -5543,6 +5545,7 @@ impl ZaloGuiApp {
         self.persist_threads_async();
         if let Some(tx) = WORKER_TX.get() {
             let _ = tx.send(WorkerCmd::HideThread {
+                origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                 thread_id: tid,
                 is_group,
                 hide,
@@ -7620,7 +7623,9 @@ impl ZaloGuiApp {
                     });
                     self.status_msg = format!("Đã sửa tin nhắn lúc {}", crate::ui::clock());
                 }
+                GuiEvent::VanishSettingChanged { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::VanishSettingChanged {
+                    origin: _,
                     thread_id,
                     duration_sec,
                     started_at_sec,
@@ -8069,7 +8074,9 @@ impl ZaloGuiApp {
                     }
                     self.group_members_map.insert(group_id, members);
                 }
+                GuiEvent::FriendStatusChecked { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::FriendStatusChecked {
+                    origin: _,
                     user_id,
                     status,
                     online,

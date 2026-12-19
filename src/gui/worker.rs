@@ -186,8 +186,10 @@ pub(super) async fn handle_mobile_sync_controls(
                 crate::history_sync::set_latest_mobile_temp_key(&temp_key);
                 if trigger_sync_on_login {
                     let known = crate::chat::load_threads_cache_for(&uin);
-                    if let Some(wtx) = WORKER_TX.get() {
+                    let origin = crate::account_manager::active_stamp();
+                    if let (Some(wtx), true) = (WORKER_TX.get(), origin.uin == uin) {
                         let _ = wtx.send(WorkerCmd::SyncPhoneMessages {
+                            origin,
                             threads: known,
                             send_phone_prompt: false,
                         });
@@ -834,6 +836,7 @@ pub enum WorkerCmd {
         duration_secs: u64,
     },
     SendTyping {
+        origin: crate::account_manager::AccountStamp,
         thread_id: String,
         is_group: bool,
     },
@@ -915,21 +918,26 @@ pub enum WorkerCmd {
     },
     EndCall,
     AddFriend {
+        origin: crate::account_manager::AccountStamp,
         user_id: String,
         user_name: String,
     },
     CheckFriendStatus {
+        origin: crate::account_manager::AccountStamp,
         user_id: String,
     },
     AcceptFriend {
+        origin: crate::account_manager::AccountStamp,
         user_id: String,
         user_name: String,
     },
     RejectFriend {
+        origin: crate::account_manager::AccountStamp,
         user_id: String,
         user_name: String,
     },
     UndoFriend {
+        origin: crate::account_manager::AccountStamp,
         user_id: String,
         user_name: String,
     },
@@ -952,6 +960,7 @@ pub enum WorkerCmd {
     /// touching credentials. Separate from [`WorkerCmd::Logout`] by design (#21).
     WipeLocalData,
     PinThread {
+        origin: crate::account_manager::AccountStamp,
         thread_id: String,
         is_group: bool,
         pin: bool,
@@ -984,17 +993,20 @@ pub enum WorkerCmd {
         topic_id: String,
     },
     MarkThreadUnread {
+        origin: crate::account_manager::AccountStamp,
         thread_id: String,
         is_group: bool,
         unread: bool,
     },
     MuteThread {
+        origin: crate::account_manager::AccountStamp,
         thread_id: String,
         is_group: bool,
         duration_sec: i64,
         mute: bool,
     },
     HideThread {
+        origin: crate::account_manager::AccountStamp,
         thread_id: String,
         is_group: bool,
         hide: bool,
@@ -1020,10 +1032,12 @@ pub enum WorkerCmd {
     },
     /// Bật/tắt tin nhắn tự xoá local-only (`duration_sec <= 0` = tắt).
     SetThreadVanish {
+        origin: crate::account_manager::AccountStamp,
         thread_id: String,
         duration_sec: i64,
     },
     DeleteThread {
+        origin: crate::account_manager::AccountStamp,
         thread_id: String,
         is_group: bool,
         last_cli_msg_id: String,
@@ -1053,16 +1067,19 @@ pub enum WorkerCmd {
         shared_media_by_uid: std::collections::HashMap<String, Vec<crate::feed::FeedMedia>>,
     },
     SyncPhoneMessages {
+        origin: crate::account_manager::AccountStamp,
         threads: Vec<Thread>,
         send_phone_prompt: bool,
     },
     /// Confirm or decline a sync message session (`POST /api/syncmsg/confirm`, cmd `12111`).
     ConfirmSyncMsg {
+        origin: crate::account_manager::AccountStamp,
         sync_id: String,
         confirmed: bool,
     },
     /// Cancel any active phone sync attempt and resend a fresh Sync V2/V1 request (`RESEND_REQUEST_SYNC`).
     ResendPhoneSyncRequest {
+        origin: crate::account_manager::AccountStamp,
         threads: Vec<Thread>,
     },
     SetProxy {
@@ -1118,6 +1135,7 @@ pub enum WorkerCmd {
         url: String,
     },
     SendSeen {
+        origin: crate::account_manager::AccountStamp,
         thread_id: String,
         is_group: bool,
         last_msg_id: String,
@@ -1339,6 +1357,12 @@ fn dropped_send_failure(cmd: &WorkerCmd) -> Option<GuiEvent> {
                 reason: "account changed before the edit started".into(),
             });
         }
+        WorkerCmd::SyncPhoneMessages { origin, .. } | WorkerCmd::ResendPhoneSyncRequest { origin, .. } | WorkerCmd::ConfirmSyncMsg { origin, .. } | WorkerCmd::SetThreadVanish { origin, .. } | WorkerCmd::PinThread { origin, .. } | WorkerCmd::MarkThreadUnread { origin, .. } | WorkerCmd::MuteThread { origin, .. } | WorkerCmd::HideThread { origin, .. } | WorkerCmd::DeleteThread { origin, .. } | WorkerCmd::AddFriend { origin, .. } | WorkerCmd::AcceptFriend { origin, .. } | WorkerCmd::RejectFriend { origin, .. } | WorkerCmd::UndoFriend { origin, .. } => {
+            return Some(GuiEvent::SendProgress {
+                origin: origin.clone(),
+                text: "Thao tác chưa được thực hiện vì tài khoản đã đổi.".into(),
+            });
+        }
         _ => return None,
     };
     Some(stale_send_failure(origin, client_id, thread_id, text))
@@ -1371,7 +1395,23 @@ fn send_origin(cmd: &WorkerCmd) -> Option<&crate::account_manager::AccountStamp>
         | WorkerCmd::RecallMessage { origin, .. }
         | WorkerCmd::EditMessageCommit { origin, .. }
         | WorkerCmd::PinMessage { origin, .. }
-        | WorkerCmd::VotePoll { origin, .. } => Some(origin),
+        | WorkerCmd::VotePoll { origin, .. }
+        | WorkerCmd::SendTyping { origin, .. }
+        | WorkerCmd::SendSeen { origin, .. }
+        | WorkerCmd::SyncPhoneMessages { origin, .. }
+        | WorkerCmd::ResendPhoneSyncRequest { origin, .. }
+        | WorkerCmd::ConfirmSyncMsg { origin, .. }
+        | WorkerCmd::SetThreadVanish { origin, .. }
+        | WorkerCmd::PinThread { origin, .. }
+        | WorkerCmd::MarkThreadUnread { origin, .. }
+        | WorkerCmd::MuteThread { origin, .. }
+        | WorkerCmd::HideThread { origin, .. }
+        | WorkerCmd::DeleteThread { origin, .. }
+        | WorkerCmd::AddFriend { origin, .. }
+        | WorkerCmd::AcceptFriend { origin, .. }
+        | WorkerCmd::RejectFriend { origin, .. }
+        | WorkerCmd::UndoFriend { origin, .. }
+        | WorkerCmd::CheckFriendStatus { origin, .. } => Some(origin),
         _ => None,
     }
 }
@@ -4223,13 +4263,22 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::PinThread {
+                            origin,
                             thread_id,
                             is_group,
                             pin,
                         } => {
                             let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "pin thread") {
+                                    let _ = gui_tx_clone.send(GuiEvent::SendProgress {
+                                        origin: origin.clone(),
+                                        text: "Thao tác chưa được thực hiện vì tài khoản đã đổi.".into(),
+                                    });
+                                    return;
+                                }
                                 let _ = crate::chat::update_pinned_conversation(
                                     &s, &thread_id, is_group, pin,
                                 )
@@ -4237,19 +4286,29 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::MarkThreadUnread {
+                            origin,
                             thread_id,
                             is_group,
                             unread,
                         } => {
                             let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "mark thread unread") {
+                                    let _ = gui_tx_clone.send(GuiEvent::SendProgress {
+                                        origin: origin.clone(),
+                                        text: "Thao tác chưa được thực hiện vì tài khoản đã đổi.".into(),
+                                    });
+                                    return;
+                                }
                                 let _ =
                                     crate::chat::set_unread_mark(&s, &thread_id, is_group, unread)
                                         .await;
                             });
                         }
                         WorkerCmd::MuteThread {
+                            origin,
                             thread_id,
                             is_group,
                             duration_sec,
@@ -4261,6 +4320,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "mute thread") {
+                                    let _ = gui_tx_clone.send(GuiEvent::SendProgress {
+                                        origin: origin.clone(),
+                                        text: "Thao tác chưa được thực hiện vì tài khoản đã đổi.".into(),
+                                    });
+                                    return;
+                                }
                                 let action_epoch = crate::account_manager::account_epoch();
                                 let action_uin = s
                                     .login
@@ -4284,7 +4350,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             );
                                             crate::logger::log_error("gui::mute", &msg);
                                             let _ = gui_tx_clone
-                                                .send(GuiEvent::StatusUpdate(msg));
+                                                .send(GuiEvent::SendProgress { origin: origin.clone(), text: msg });
                                             ctx_clone.request_repaint();
                                             false
                                         } else {
@@ -4294,7 +4360,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     Err(err) => {
                                         let msg = format!("Cập nhật thông báo thất bại: {err}");
                                         crate::logger::log_error("gui::mute", &msg);
-                                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(msg));
+                                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: msg });
                                         ctx_clone.request_repaint();
                                         false
                                     }
@@ -4337,13 +4403,22 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::HideThread {
+                            origin,
                             thread_id,
                             is_group,
                             hide,
                         } => {
                             let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "hide thread") {
+                                    let _ = gui_tx_clone.send(GuiEvent::SendProgress {
+                                        origin: origin.clone(),
+                                        text: "Thao tác chưa được thực hiện vì tài khoản đã đổi.".into(),
+                                    });
+                                    return;
+                                }
                                 let _ = crate::chat::set_hidden_conversation(
                                     &s, &thread_id, is_group, hide,
                                 )
@@ -4390,6 +4465,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::SetThreadVanish {
+                            origin,
                             thread_id,
                             duration_sec,
                         } => {
@@ -4400,12 +4476,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             // chỉ ghi history DB thì sweep skip vì active DB không có
                             // setting → tin đủ hạn vẫn hiển thị, #1156). Lỗi persist
                             // chỉ log, GUI vẫn giữ trạng thái RAM.
-                            let db_path = {
-                                let s = session.lock().await;
-                                let uin =
-                                    s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
-                                crate::store::db_path_for_account(&uin)
-                            };
+                            let db_path = crate::store::db_path_for_account(&origin.uin);
                             let now_sec = crate::login::unix_now();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
@@ -4425,6 +4496,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     }
                                 }
                                 let _ = gui_tx_clone.send(GuiEvent::VanishSettingChanged {
+                                    origin,
                                     thread_id,
                                     duration_sec,
                                     started_at_sec: if duration_sec > 0 {
@@ -4437,13 +4509,22 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::DeleteThread {
+                            origin,
                             thread_id,
                             is_group,
                             last_cli_msg_id,
                         } => {
                             let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "delete thread") {
+                                    let _ = gui_tx_clone.send(GuiEvent::SendProgress {
+                                        origin: origin.clone(),
+                                        text: "Thao tác chưa được thực hiện vì tài khoản đã đổi.".into(),
+                                    });
+                                    return;
+                                }
                                 let _ = crate::chat::delete_conversation(
                                     &s,
                                     &thread_id,
@@ -4777,6 +4858,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                             if let Some(wtx) = WORKER_TX.get() {
                                                                 let _ = wtx.send(
                                                                     WorkerCmd::SyncPhoneMessages {
+                                                                        origin: crate::account_manager::AccountStamp::new(uin.clone(), login_epoch),
                                                                         threads: sync_snapshot,
                                                                         send_phone_prompt: false,
                                                                     },
@@ -8337,12 +8419,15 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             ));
                             egui_ctx.request_repaint();
                         }
-                        WorkerCmd::CheckFriendStatus { user_id } => {
+                        WorkerCmd::CheckFriendStatus { origin, user_id } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "check friend status") {
+                                    return;
+                                }
                                 if let Ok((status, is_oa)) =
                                     crate::chat::check_friendship_or_oa(&s, &user_id).await
                                 {
@@ -8352,6 +8437,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         crate::chat::get_user_online_status(&s, &user_id).await.ok()
                                     };
                                     let _ = gui_tx_clone.send(GuiEvent::FriendStatusChecked {
+                                        origin: origin.clone(),
                                         user_id,
                                         status,
                                         online: online_opt,
@@ -8361,93 +8447,125 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             });
                         }
-                        WorkerCmd::AcceptFriend { user_id, user_name } => {
+                        WorkerCmd::AcceptFriend { origin, user_id, user_name } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "accept friend") {
+                                    let _ = gui_tx_clone.send(GuiEvent::SendProgress {
+                                        origin: origin.clone(),
+                                        text: "Thao tác chưa được thực hiện vì tài khoản đã đổi.".into(),
+                                    });
+                                    return;
+                                }
                                 match crate::chat::accept_friend_request(&s, &user_id).await {
                                     Ok(_) => {
                                         let _ = gui_tx_clone.send(GuiEvent::FriendStatusChecked {
+                                            origin: origin.clone(),
                                             user_id,
                                             status: crate::chat::FriendshipStatus::Friend,
                                             online: None,
                                             is_oa: false,
                                         });
-                                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
+                                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
                                             "Đã đồng ý kết bạn với {user_name}!"
-                                        )));
+                                        ) });
                                     }
                                     Err(e) => {
-                                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
+                                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
                                             "Không thể đồng ý kết bạn với {user_name}: {e}"
-                                        )));
+                                        ) });
                                     }
                                 }
                                 ctx_clone.request_repaint();
                             });
                         }
-                        WorkerCmd::RejectFriend { user_id, user_name } => {
+                        WorkerCmd::RejectFriend { origin, user_id, user_name } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "reject friend") {
+                                    let _ = gui_tx_clone.send(GuiEvent::SendProgress {
+                                        origin: origin.clone(),
+                                        text: "Thao tác chưa được thực hiện vì tài khoản đã đổi.".into(),
+                                    });
+                                    return;
+                                }
                                 if crate::chat::reject_friend_request(&s, &user_id)
                                     .await
                                     .is_ok()
                                 {
                                     let _ = gui_tx_clone.send(GuiEvent::FriendStatusChecked {
+                                        origin: origin.clone(),
                                         user_id,
                                         status: crate::chat::FriendshipStatus::Stranger,
                                         online: None,
                                         is_oa: false,
                                     });
-                                    let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
+                                    let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
                                         "Đã từ chối lời mời kết bạn của {user_name}."
-                                    )));
+                                    ) });
                                     ctx_clone.request_repaint();
                                 }
                             });
                         }
-                        WorkerCmd::UndoFriend { user_id, user_name } => {
+                        WorkerCmd::UndoFriend { origin, user_id, user_name } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "undo friend") {
+                                    let _ = gui_tx_clone.send(GuiEvent::SendProgress {
+                                        origin: origin.clone(),
+                                        text: "Thao tác chưa được thực hiện vì tài khoản đã đổi.".into(),
+                                    });
+                                    return;
+                                }
                                 if crate::chat::undo_friend_request(&s, &user_id).await.is_ok() {
                                     let _ = gui_tx_clone.send(GuiEvent::FriendStatusChecked {
+                                        origin: origin.clone(),
                                         user_id,
                                         status: crate::chat::FriendshipStatus::Stranger,
                                         online: None,
                                         is_oa: false,
                                     });
-                                    let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
+                                    let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
                                         "Đã hủy lời mời kết bạn tới {user_name}."
-                                    )));
+                                    ) });
                                     ctx_clone.request_repaint();
                                 }
                             });
                         }
-                        WorkerCmd::AddFriend { user_id, user_name } => {
+                        WorkerCmd::AddFriend { origin, user_id, user_name } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "add friend") {
+                                    let _ = gui_tx_clone.send(GuiEvent::SendProgress {
+                                        origin: origin.clone(),
+                                        text: "Thao tác chưa được thực hiện vì tài khoản đã đổi.".into(),
+                                    });
+                                    return;
+                                }
                                 // Check if there is an incoming request we can accept directly
                                 if crate::chat::accept_friend_request(&s, &user_id).await.is_ok() {
                                     let _ = gui_tx_clone.send(GuiEvent::FriendStatusChecked {
+                                        origin: origin.clone(),
                                         user_id,
                                         status: crate::chat::FriendshipStatus::Friend,
                                         online: None,
                                         is_oa: false,
                                     });
-                                    let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
+                                    let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
                                         "Đã đồng ý kết bạn với {user_name}! Bạn có thể gọi lại ngay."
-                                    )));
+                                    ) });
                                     ctx_clone.request_repaint();
                                     return;
                                 }
@@ -8460,19 +8578,20 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 {
                                     Ok(_) => {
                                         let _ = gui_tx_clone.send(GuiEvent::FriendStatusChecked {
+                                            origin: origin.clone(),
                                             user_id: user_id.clone(),
                                             status: crate::chat::FriendshipStatus::OutgoingPending,
                                             online: None,
                                             is_oa: false,
                                         });
-                                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
+                                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
                                             "Đã gửi lời mời kết bạn tới {user_name} ({user_id})."
-                                        )));
+                                        ) });
                                     }
                                     Err(e) => {
-                                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
+                                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
                                             "Không thể gửi lời mời kết bạn tới {user_name}: {e}"
-                                        )));
+                                        ) });
                                     }
                                 }
                                 ctx_clone.request_repaint();
@@ -8653,6 +8772,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                     if let Some(wtx) = WORKER_TX.get() {
                                                         let _ = wtx.send(
                                                             WorkerCmd::SyncPhoneMessages {
+                                                                origin: crate::account_manager::AccountStamp::new(uin.clone(), login_epoch),
                                                                 threads: sync_snapshot,
                                                                 send_phone_prompt: false,
                                                             },
@@ -8962,12 +9082,19 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     .await;
                             });
                         }
-                        WorkerCmd::ConfirmSyncMsg { sync_id, confirmed } => {
+                        WorkerCmd::ConfirmSyncMsg { origin, sync_id, confirmed } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "confirm sync msg") {
+                                    let _ = gui_tx_clone.send(GuiEvent::SendProgress {
+                                        origin: origin.clone(),
+                                        text: "Thao tác chưa được thực hiện vì tài khoản đã đổi.".into(),
+                                    });
+                                    return;
+                                }
                                 match crate::chat::confirm_sync_msg(&s, &sync_id, confirmed).await {
                                     Ok(val) => {
                                         let err_code = val
@@ -8983,11 +9110,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 "confirm_sync_msg rejected: sync={sync_id} code={err_code} msg={err_msg}"
                                             ));
                                             if session_matches_active(&s) {
-                                                let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(
+                                                let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: 
                                                     format!(
                                                         "⚠️ Xác nhận đồng bộ bị từ chối (mã {err_code}): {err_msg}"
                                                     ),
-                                                ));
+                                                 });
                                                 ctx_clone.request_repaint();
                                             }
                                         } else if session_matches_active(&s) {
@@ -8996,7 +9123,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             } else {
                                                 "Đã từ chối phiên đồng bộ tin nhắn".to_string()
                                             };
-                                            let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(note));
+                                            let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: note });
                                             ctx_clone.request_repaint();
                                         }
                                     }
@@ -9005,16 +9132,16 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             "confirm_sync_msg failed: sync={sync_id} err={err}"
                                         ));
                                         if session_matches_active(&s) {
-                                            let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
+                                            let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
                                                 "⚠️ Không thể gửi xác nhận đồng bộ: {err}"
-                                            )));
+                                            ) });
                                             ctx_clone.request_repaint();
                                         }
                                     }
                                 }
                             });
                         }
-                        WorkerCmd::ResendPhoneSyncRequest { threads } => {
+                        WorkerCmd::ResendPhoneSyncRequest { origin, threads } => {
                             use std::sync::atomic::Ordering;
                             crate::history_sync::PHONE_SYNC_CANCEL.store(true, Ordering::SeqCst);
                             if let Some(active_sid) = crate::history_sync::active_v2_sync_id() {
@@ -9030,8 +9157,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             }
                             let wtx_opt = WORKER_TX.get().cloned();
-                            let origin_uin = crate::account_manager::active_uin();
-                            let origin_epoch = crate::account_manager::account_epoch();
+                            let origin_uin = origin.uin;
+                            let origin_epoch = origin.epoch;
                             tokio::spawn(async move {
                                 for _ in 0..20 {
                                     if crate::account_manager::active_uin() != origin_uin
@@ -9053,6 +9180,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                                 if let Some(wtx) = wtx_opt {
                                     let _ = wtx.send(WorkerCmd::SyncPhoneMessages {
+                                        origin: crate::account_manager::AccountStamp::new(origin_uin.clone(), origin_epoch),
                                         threads,
                                         send_phone_prompt: true,
                                     });
@@ -9060,11 +9188,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::SyncPhoneMessages {
+                            origin,
                             mut threads,
                             send_phone_prompt,
                         } => {
                             use std::sync::atomic::Ordering;
-                            let origin_epoch = crate::account_manager::account_epoch();
+                            let origin_epoch = origin.epoch;
                             let run_token = match crate::history_sync::try_begin_phone_sync(
                                 origin_epoch,
                                 send_phone_prompt,
@@ -9074,7 +9203,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     if send_phone_prompt && !is_manual {
                                         crate::history_sync::PHONE_SYNC_CANCEL
                                             .store(true, Ordering::SeqCst);
-                                        let origin_uin = crate::account_manager::active_uin();
+                                        let origin_uin = origin.uin.clone();
                                         let _ = gui_tx.send(GuiEvent::PhoneSyncProgress {
                                             uin: origin_uin.clone(),
                                             progress: 0.04,
@@ -9107,6 +9236,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             }
                                             if let Some(wtx) = wtx_opt {
                                                 let _ = wtx.send(WorkerCmd::SyncPhoneMessages {
+                                                    origin: crate::account_manager::AccountStamp::new(origin_uin.clone(), origin_epoch),
                                                     threads,
                                                     send_phone_prompt: true,
                                                 });
@@ -9114,9 +9244,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         });
                                         continue;
                                     }
-                                    let _ = gui_tx.send(GuiEvent::StatusUpdate(
+                                    let _ = gui_tx.send(GuiEvent::SendProgress { origin: origin.clone(), text: 
                                         "⚠️ Tiến trình đồng bộ tin nhắn đang chạy, vui lòng chờ trong giây lát…".into(),
-                                    ));
+                                     });
                                     egui_ctx.request_repaint();
                                     continue;
                                 }
@@ -9141,6 +9271,24 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                                 let _run_guard = PhoneSyncRunGuard(Some(run_token));
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "sync phone messages") {
+                                    let _ = gui_tx_clone.send(GuiEvent::PhoneSyncFinished {
+                                        uin: origin.uin.clone(),
+                                        threads,
+                                        protocol: crate::history_sync::PhoneSyncProtocol::CloudOnly,
+                                        added: 0,
+                                        phone_added: 0,
+                                        cloud_added: 0,
+                                        active_threads: 0,
+                                        conversations_discovered: 0,
+                                        cancelled: true,
+                                        failure_reason: None,
+                                        error: Some("Tài khoản đã đổi, chưa đồng bộ.".into()),
+                                        phone_error: None,
+                                        warnings: Vec::new(),
+                                    });
+                                    return;
+                                }
                                 let sync_uin = s
                                     .login
                                     .as_ref()
@@ -9746,16 +9894,21 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::SendTyping {
+                            origin,
                             thread_id,
                             is_group,
                         } => {
                             let session_clone = session.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "send typing") {
+                                    return;
+                                }
                                 let _ = crate::chat::send_typing_indicator(&s, &thread_id, is_group).await;
                             });
                         }
                         WorkerCmd::SendSeen {
+                            origin,
                             thread_id,
                             is_group,
                             last_msg_id,
@@ -9763,6 +9916,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let session_clone = session.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "send seen") {
+                                    return;
+                                }
                                 let _ = crate::chat::send_seen_v2(&s, &thread_id, is_group, &last_msg_id).await;
                             });
                         }

@@ -1320,6 +1320,7 @@ impl ZaloGuiApp {
         let threads = self.threads.clone();
         if let Some(tx) = WORKER_TX.get() {
             let _ = tx.send(WorkerCmd::SyncPhoneMessages {
+                origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                 threads,
                 send_phone_prompt: true,
             });
@@ -1332,7 +1333,7 @@ impl ZaloGuiApp {
         let threads = self.threads.clone();
         if WORKER_TX
             .get()
-            .is_some_and(|tx| tx.send(WorkerCmd::ResendPhoneSyncRequest { threads }).is_ok())
+            .is_some_and(|tx| tx.send(WorkerCmd::ResendPhoneSyncRequest { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), threads }).is_ok())
         {
             self.phone_sync_progress = 0.05;
             self.phone_sync_status =
@@ -2822,6 +2823,7 @@ impl ZaloGuiApp {
         if let Some((uid, uname)) = add_friend_user {
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::AddFriend {
+                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                     user_id: uid,
                     user_name: uname.clone(),
                 });
@@ -7376,6 +7378,7 @@ impl ZaloGuiApp {
                             if let Some(tx) = WORKER_TX.get() {
                                 for (tid, is_group) in hidden_ids {
                                     let _ = tx.send(WorkerCmd::HideThread {
+                                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                         thread_id: tid,
                                         is_group,
                                         hide: false,

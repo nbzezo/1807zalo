@@ -3059,6 +3059,7 @@ impl ZaloGuiApp {
                             if !last_mid.is_empty() {
                                 if let Some(tx) = WORKER_TX.get() {
                                     let _ = tx.send(WorkerCmd::SendSeen {
+                                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                         thread_id: tid.clone(),
                                         is_group,
                                         last_msg_id: last_mid,
@@ -3115,6 +3116,7 @@ impl ZaloGuiApp {
                             self.persist_threads_async();
                             if let Some(tx) = WORKER_TX.get() {
                                 let _ = tx.send(WorkerCmd::PinThread {
+                                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                     thread_id: tid,
                                     is_group,
                                     pin,
@@ -3190,6 +3192,7 @@ impl ZaloGuiApp {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                             if let Some(tx) = WORKER_TX.get() {
                                 let _ = tx.send(WorkerCmd::MarkThreadUnread {
+                                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                     thread_id: tid,
                                     is_group,
                                     unread,
@@ -3244,6 +3247,7 @@ impl ZaloGuiApp {
                             self.show_toast(toast_txt);
                             if let Some(tx) = WORKER_TX.get() {
                                 let _ = tx.send(WorkerCmd::MuteThread {
+                                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                     thread_id: tid,
                                     is_group,
                                     duration_sec: dur_sec,
@@ -4029,6 +4033,7 @@ impl ZaloGuiApp {
                                             });
                                             if let Some(tx) = WORKER_TX.get() {
                                                 let _ = tx.send(WorkerCmd::MuteThread {
+                                                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                                     thread_id: d_id.clone(),
                                                     is_group: d_is_group,
                                                     duration_sec: dur_sec,
@@ -4066,6 +4071,7 @@ impl ZaloGuiApp {
                                             });
                                             if let Some(tx) = WORKER_TX.get() {
                                                 let _ = tx.send(WorkerCmd::PinThread {
+                                                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                                     thread_id: d_id.clone(),
                                                     is_group: d_is_group,
                                                     pin: new_pin,
@@ -6339,6 +6345,7 @@ impl ZaloGuiApp {
                     {
                         if let Some(tx) = WORKER_TX.get() {
                             let _ = tx.send(WorkerCmd::CheckFriendStatus {
+                                origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                 user_id: thread_id.clone(),
                             });
                         }
@@ -7026,6 +7033,7 @@ impl ZaloGuiApp {
                                                                 if let Some(tx) = WORKER_TX.get() {
                                                                     let _ = tx.send(
                                                                         WorkerCmd::SetThreadVanish {
+                                                                            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                                                             thread_id:
                                                                                 thread_id.clone(),
                                                                             duration_sec: dur,
@@ -7053,6 +7061,7 @@ impl ZaloGuiApp {
                                                             if let Some(tx) = WORKER_TX.get() {
                                                                 let _ = tx.send(
                                                                     WorkerCmd::SetThreadVanish {
+                                                                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                                                         thread_id: thread_id.clone(),
                                                                         duration_sec: 0,
                                                                     },
@@ -7149,6 +7158,7 @@ impl ZaloGuiApp {
                                         {
                                             if let Some(tx) = WORKER_TX.get() {
                                                 let _ = tx.send(WorkerCmd::AcceptFriend {
+                                                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                                     user_id: thread_id.clone(),
                                                     user_name: thread_name.clone(),
                                                 });
@@ -7171,6 +7181,7 @@ impl ZaloGuiApp {
                                         {
                                             if let Some(tx) = WORKER_TX.get() {
                                                 let _ = tx.send(WorkerCmd::RejectFriend {
+                                                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                                     user_id: thread_id.clone(),
                                                     user_name: thread_name.clone(),
                                                 });
@@ -7194,6 +7205,7 @@ impl ZaloGuiApp {
                                         {
                                             if let Some(tx) = WORKER_TX.get() {
                                                 let _ = tx.send(WorkerCmd::UndoFriend {
+                                                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                                     user_id: thread_id.clone(),
                                                     user_name: thread_name.clone(),
                                                 });
@@ -7220,6 +7232,7 @@ impl ZaloGuiApp {
                                         {
                                             if let Some(tx) = WORKER_TX.get() {
                                                 let _ = tx.send(WorkerCmd::AddFriend {
+                                                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                                     user_id: thread_id.clone(),
                                                     user_name: thread_name.clone(),
                                                 });
@@ -10056,6 +10069,7 @@ impl ZaloGuiApp {
                                                     ));
                                                     if let Some(tx) = WORKER_TX.get() {
                                                         let _ = tx.send(WorkerCmd::SendTyping {
+                                                            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                                             thread_id: thread_id.clone(),
                                                             is_group,
                                                         });
@@ -10545,6 +10559,7 @@ impl ZaloGuiApp {
                 }
                 if let Some(tx) = WORKER_TX.get() {
                     let _ = tx.send(WorkerCmd::DeleteThread {
+                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                         thread_id: del_tid,
                         is_group: del_is_group,
                         last_cli_msg_id: del_last_id,
