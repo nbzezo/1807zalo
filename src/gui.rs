@@ -2549,8 +2549,8 @@ impl IncomingPopupState {
     }
 }
 
-/// Message search hits for the sidebar: (thread_idx, msg_id, sender, text, is_outgoing).
-pub(crate) type MsgHits = Vec<(usize, String, String, String, bool)>;
+/// Message search hits: (thread id, thread name, message text, time, is group).
+pub(crate) type MsgHits = Vec<(String, String, String, String, bool)>;
 
 /// Active passcode management workflow inside the Settings -> Security panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -4633,40 +4633,12 @@ impl ZaloGuiApp {
             self.show_toast(format!("⏰ Đã lưu tới hạn ({}): {}", crate::scheduler::format_schedule_time(s.due_at), s.text.chars().take(60).collect::<String>()));
         }
     }
-    /// Lưu nháp composer hiện tại của thread cũ vào RAM + SQLite (WaveA1).
-    /// Gọi trước mọi đổi thread. Text rỗng + không reply → xoá row.
-    pub(super) fn save_current_draft(&mut self) {
-        let old_tid = match self.threads.get(self.selected_thread_index) {
-            Some(t) => t.id.clone(),
-            None => return,
-        };
-        let text = self.input_message.clone();
-        let reply_ref = self
-            .replying_to
-            .as_ref()
-            .map(|m| m.id.clone())
-            .unwrap_or_default();
-        if text.trim().is_empty() && reply_ref.trim().is_empty() {
-            self.draft_map.remove(&old_tid);
-            self.draft_reply_map.remove(&old_tid);
-            self.draft_threads.remove(&old_tid);
-        } else {
-            if !text.trim().is_empty() {
-                self.draft_map.insert(old_tid.clone(), text.clone());
-            } else {
-                self.draft_map.remove(&old_tid);
-            }
-            if !reply_ref.trim().is_empty() {
-                self.draft_reply_map.insert(old_tid.clone(), reply_ref.clone());
-            } else {
-                self.draft_reply_map.remove(&old_tid);
-            }
-            self.draft_threads.insert(old_tid.clone());
-        }
+    /// Write a draft row in the background (blank text and reply deletes it).
+    fn persist_draft(&self, row: crate::thread_draft::PersistDraft) {
         let db = crate::store::db_path_for_account(&self.user_uin);
         let now = crate::login::unix_now();
         crate::store_jobs::shared().submit(db, "gui::save_draft", move |st| {
-            st.set_draft(&old_tid, &text, &reply_ref, now)
+            st.set_draft(&row.thread_id, &row.text, &row.reply_ref, now)
         });
     }
 
@@ -4761,14 +4733,9 @@ impl ZaloGuiApp {
         }
     }
 
-    /// Nạp nháp của thread mới vào composer + reply banner (WaveA1).
-    pub(super) fn load_draft_for(&mut self, thread_id: &str) {
-        if let Some(text) = self.draft_map.get(thread_id).cloned() {
-            self.input_message = text;
-        } else {
-            self.input_message.clear();
-        }
-        if let Some(ref_id) = self.draft_reply_map.get(thread_id).cloned() {
+    /// Restore the reply banner from a stored reply reference; forget it if the message is gone.
+    fn apply_draft_reply(&mut self, thread_id: &str, reply_ref: Option<String>) {
+        if let Some(ref_id) = reply_ref {
             let found = self
                 .threads
                 .iter()
@@ -4816,33 +4783,73 @@ impl ZaloGuiApp {
 
     /// Đổi thread có giữ nháp: lưu cũ → đổi index → nạp mới (WaveA1).
     pub(super) fn switch_thread_with_draft(&mut self, new_index: usize) {
-        if new_index >= self.threads.len() {
+        let Some(new_tid) = self.threads.get(new_index).map(|t| t.id.clone()) else {
             return;
-        }
-        let old_tid = self
-            .threads
+        };
+        let old_tid = self.selected_thread_id();
+        self.switch_to_thread_id(&old_tid, &new_tid);
+    }
+
+    /// Id of the selected thread, or an empty string when nothing is selected.
+    pub(super) fn selected_thread_id(&self) -> String {
+        self.threads
             .get(self.selected_thread_index)
             .map(|t| t.id.clone())
+            .unwrap_or_default()
+    }
+
+    /// Switch threads by id: save the composer draft for `old_tid`, select `new_tid` at its current
+    /// position and load its draft. Does nothing when `new_tid` is no longer in the list.
+    ///
+    /// Callers that insert into the thread list must capture `old_tid` before inserting, because the
+    /// selected index no longer points at the old thread afterwards.
+    pub(super) fn switch_to_thread_id(&mut self, old_tid: &str, new_tid: &str) {
+        let editing_draft = if old_tid == new_tid {
+            None
+        } else {
+            self.editing_message.as_ref().map(|em| em.draft.clone())
+        };
+        let reply_ref = self
+            .replying_to
+            .as_ref()
+            .map(|m| m.id.clone())
             .unwrap_or_default();
-        let new_tid = self.threads[new_index].id.clone();
-        if old_tid == new_tid {
-            self.selected_thread_index = new_index;
-            if self.local_history_failed {
-                self.local_history_request = None;
+        let plan = crate::thread_draft::plan_switch(
+            crate::thread_draft::DraftMaps {
+                text: &mut self.draft_map,
+                reply: &mut self.draft_reply_map,
+                threads: &mut self.draft_threads,
+            },
+            self.threads.iter().map(|t| t.id.as_str()),
+            old_tid,
+            new_tid,
+            &self.input_message,
+            editing_draft,
+            &reply_ref,
+        );
+        match plan {
+            None => {}
+            Some(crate::thread_draft::SwitchPlan::Same { index }) => {
+                self.selected_thread_index = index;
+                if self.local_history_failed {
+                    self.local_history_request = None;
+                }
             }
-            return;
+            Some(crate::thread_draft::SwitchPlan::Switch { index, composer, reply_ref, persist }) => {
+                self.local_history_request = None;
+                self.editing_message = None;
+                if let Some(row) = persist {
+                    self.persist_draft(row);
+                }
+                self.selected_thread_index = index;
+                self.input_message = composer;
+                self.apply_draft_reply(new_tid, reply_ref);
+                self.filter_starred_only = false;
+                self.force_scroll_to_bottom = true;
+                self.chat_render_window = (new_tid.to_string(), CHAT_RENDER_STEP);
+                self.compact_session_memory();
+            }
         }
-        self.local_history_request = None;
-        if let Some(em) = self.editing_message.take() {
-            self.input_message = em.draft;
-        }
-        self.save_current_draft();
-        self.selected_thread_index = new_index;
-        self.load_draft_for(&new_tid);
-        self.filter_starred_only = false;
-        self.force_scroll_to_bottom = true;
-        self.chat_render_window = (new_tid, CHAT_RENDER_STEP);
-        self.compact_session_memory();
     }
 
     /// Keep long-running GUI heap usage flat by trimming inactive thread windows and capping caches.

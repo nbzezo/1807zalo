@@ -77,6 +77,7 @@ pub mod system_font;
 pub mod system_motion;
 /// Display-side Unicode normalization (NFC) for text rendered without a shaper.
 pub mod text_norm;
+pub mod thread_draft;
 pub mod thread_version;
 pub mod group_llm;
 pub mod group_stats;
