@@ -72,7 +72,7 @@ impl ZaloGuiApp {
             let st = self.polls.entry(poll_id.clone()).or_default();
             st.loading = true;
             st.seen_event_ts = st.seen_event_ts.max(ts);
-            send(WorkerCmd::FetchPoll { poll_id });
+            send(WorkerCmd::FetchPoll { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), poll_id });
         }
         for (poll_id, action) in actions {
             let st = self.polls.entry(poll_id.clone()).or_default();
@@ -80,7 +80,7 @@ impl ZaloGuiApp {
                 PollCardAction::Fetch => {
                     st.loading = true;
                     st.error = None;
-                    send(WorkerCmd::FetchPoll { poll_id });
+                    send(WorkerCmd::FetchPoll { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), poll_id });
                 }
                 PollCardAction::Toggle(id) => {
                     let Some(detail) = st.detail.as_ref() else {
@@ -94,6 +94,7 @@ impl ZaloGuiApp {
                 PollCardAction::Submit(option_ids) => {
                     st.voting = true;
                     send(WorkerCmd::VotePoll {
+                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                         poll_id,
                         option_ids,
                     });

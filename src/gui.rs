@@ -1101,6 +1101,7 @@ pub enum GuiEvent {
         quoted: ChatMessage,
     },
     Reacted {
+        origin: crate::account_manager::AccountStamp,
         thread_id: String,
         msg_id: String,
         ts: i64,
@@ -1108,11 +1109,13 @@ pub enum GuiEvent {
     },
     ReactionEventsReceived(Vec<crate::reactions::ReactionEvent>),
     MessageDeleted {
+        origin: crate::account_manager::AccountStamp,
         thread_id: String,
         msg_id: String,
         ts: i64,
     },
     MessageRecalled {
+        origin: crate::account_manager::AccountStamp,
         thread_id: String,
         msg_id: String,
         ts: i64,
@@ -1327,6 +1330,7 @@ pub enum GuiEvent {
     },
     /// Result of pinning/unpinning a single chat message through the group-board API.
     MessagePinResult {
+        origin: crate::account_manager::AccountStamp,
         thread_id: String,
         msg_id: String,
         pin: bool,
@@ -1335,11 +1339,13 @@ pub enum GuiEvent {
     },
     /// Detail of one group poll, or why it could not be read.
     PollDetailLoaded {
+        origin: crate::account_manager::AccountStamp,
         poll_id: String,
         result: Result<crate::poll::PollDetail, String>,
     },
     /// Outcome of `WorkerCmd::VotePoll`: the reply's options, or the error.
     PollVoted {
+        origin: crate::account_manager::AccountStamp,
         poll_id: String,
         result: Result<Vec<crate::poll::PollOption>, String>,
     },
@@ -7221,7 +7227,9 @@ impl ZaloGuiApp {
                     }
                     self.status_msg = format!("Đã gửi trả lời lúc {}", crate::ui::clock());
                 }
+                GuiEvent::Reacted { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::Reacted {
+                    origin: _,
                     thread_id,
                     msg_id,
                     ts,
@@ -7516,7 +7524,9 @@ impl ZaloGuiApp {
                         }
                     }
                 }
+                GuiEvent::MessageDeleted { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::MessageDeleted {
+                    origin: _,
                     thread_id,
                     msg_id,
                     ts,
@@ -7533,7 +7543,9 @@ impl ZaloGuiApp {
                     }
                     self.status_msg = "Đã xóa tin nhắn ở phía bạn".into();
                 }
+                GuiEvent::MessageRecalled { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::MessageRecalled {
+                    origin: _,
                     thread_id,
                     msg_id,
                     ts,
@@ -8858,7 +8870,9 @@ impl ZaloGuiApp {
                     self.status_msg = msg.clone();
                     self.show_toast(msg);
                 }
+                GuiEvent::MessagePinResult { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::MessagePinResult {
+                    origin: _,
                     thread_id,
                     msg_id,
                     pin,
@@ -8870,8 +8884,10 @@ impl ZaloGuiApp {
                         if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
                             if let Some(m) = t.messages.iter_mut().find(|m| m.id == msg_id) {
                                 m.is_pinned = !pin;
-                                if !pin {
+                                if pin {
                                     m.board_topic_id.clear();
+                                } else if !topic_id.is_empty() {
+                                    m.board_topic_id = topic_id.clone();
                                 }
                             }
                         }
@@ -8887,7 +8903,8 @@ impl ZaloGuiApp {
                         self.persist_threads_async();
                     }
                 }
-                GuiEvent::PollDetailLoaded { poll_id, result } => {
+                GuiEvent::PollDetailLoaded { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::PollDetailLoaded { origin: _, poll_id, result } => {
                     let st = self.polls.entry(poll_id).or_default();
                     st.loading = false;
                     match result {
@@ -8900,7 +8917,8 @@ impl ZaloGuiApp {
                         Err(_) => {}
                     }
                 }
-                GuiEvent::PollVoted { poll_id, result } => {
+                GuiEvent::PollVoted { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::PollVoted { origin: _, poll_id, result } => {
                     let st = self.polls.entry(poll_id).or_default();
                     st.voting = false;
                     let toast = match result {

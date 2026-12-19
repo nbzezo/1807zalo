@@ -8474,6 +8474,7 @@ impl ZaloGuiApp {
                                     };
                                     if let Some(tx) = WORKER_TX.get() {
                                         let _ = tx.send(WorkerCmd::React {
+                                            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                             to_id: thread_id.clone(),
                                             is_group,
                                             msg: m,
@@ -8526,6 +8527,7 @@ impl ZaloGuiApp {
                                     if action == BubbleAction::TogglePin {
                                         if let Some(tx) = WORKER_TX.get() {
                                             let _ = tx.send(WorkerCmd::PinMessage {
+                                                origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                                 thread_id: thread_id.clone(),
                                                 is_group,
                                                 msg: m,
@@ -8616,6 +8618,7 @@ impl ZaloGuiApp {
                                 BubbleAction::DeleteForMe => {
                                     if let Some(tx) = WORKER_TX.get() {
                                         let _ = tx.send(WorkerCmd::DeleteForMe {
+                                            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                             to_id: thread_id.clone(),
                                             is_group,
                                             msg: m,
@@ -8626,6 +8629,7 @@ impl ZaloGuiApp {
                                     self.show_toast("Đang thu hồi tin nhắn…");
                                     if let Some(tx) = WORKER_TX.get() {
                                         let _ = tx.send(WorkerCmd::RecallMessage {
+                                            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                             to_id: thread_id.clone(),
                                             is_group,
                                             msg: m,

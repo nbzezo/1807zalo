@@ -723,17 +723,20 @@ pub enum WorkerCmd {
         target_name: String,
     },
     React {
+        origin: crate::account_manager::AccountStamp,
         to_id: String,
         is_group: bool,
         msg: ChatMessage,
         reaction: String,
     },
     DeleteForMe {
+        origin: crate::account_manager::AccountStamp,
         to_id: String,
         is_group: bool,
         msg: ChatMessage,
     },
     RecallMessage {
+        origin: crate::account_manager::AccountStamp,
         to_id: String,
         is_group: bool,
         msg: ChatMessage,
@@ -960,16 +963,19 @@ pub enum WorkerCmd {
     },
     /// Fetch one group poll (`/api/poll/detail`); answered by `GuiEvent::PollDetailLoaded`.
     FetchPoll {
+        origin: crate::account_manager::AccountStamp,
         poll_id: String,
     },
     /// Submit the full new selection for a poll, then re-read it. Answered by
     /// `GuiEvent::PollVoted`, followed by `GuiEvent::PollDetailLoaded` when the vote succeeded.
     VotePoll {
+        origin: crate::account_manager::AccountStamp,
         poll_id: String,
         option_ids: Vec<i64>,
     },
     /// Pin/unpin a single chat message through the group-board API (#119 follow-up).
     PinMessage {
+        origin: crate::account_manager::AccountStamp,
         thread_id: String,
         is_group: bool,
         msg: crate::chat::ChatMessage,
@@ -1235,9 +1241,24 @@ pub(super) fn extract_msg_id(resp: &serde_json::Value) -> String {
         .unwrap_or_default()
 }
 
+/// Save `text` as the draft of `thread_id` in the account of `origin` when that thread has no
+/// draft yet, so text whose send was stopped by a switch is still there when the account returns.
+async fn keep_unsent_as_draft(origin: &crate::account_manager::AccountStamp, thread_id: &str, text: &str) {
+    let db_path = crate::store::db_path_for_account(&origin.uin);
+    let (tid, text) = (thread_id.to_owned(), text.to_owned());
+    let saved = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        let mut store = crate::store::MessageStore::open(&db_path)?;
+        store.set_draft_if_blank(&tid, &text, crate::login::unix_now()).map(|_| ())
+    })
+    .await;
+    if !matches!(saved, Ok(Ok(()))) {
+        crate::logger::log_error("worker::edit", "could not keep the stopped edit text as a draft");
+    }
+}
+
 /// Record a successful recall of `msg`: mark it recalled in the account DB (outgoing only) and
 /// tell the GUI. Returns false when the session is no longer the active one (GUI not told).
-async fn apply_recalled(s: &crate::session::Session, to_id: &str, msg: &ChatMessage, gui_tx: &GuiTx) -> bool {
+async fn apply_recalled(origin: &crate::account_manager::AccountStamp, s: &crate::session::Session, to_id: &str, msg: &ChatMessage, gui_tx: &GuiTx) -> bool {
     if msg.is_outgoing {
         let uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
         let db_path = crate::store::db_path_for_account(uin);
@@ -1253,6 +1274,7 @@ async fn apply_recalled(s: &crate::session::Session, to_id: &str, msg: &ChatMess
         return false;
     }
     let _ = gui_tx.send(GuiEvent::MessageRecalled {
+        origin: origin.clone(),
         thread_id: to_id.to_owned(),
         msg_id: if msg.id.is_empty() { msg.storage_message_id().to_owned() } else { msg.id.clone() },
         ts: msg.ts,
@@ -1290,6 +1312,33 @@ fn dropped_send_failure(cmd: &WorkerCmd) -> Option<GuiEvent> {
             (origin, client_id.unwrap_or_else(crate::chat::next_client_message_id), to_id, text)
         }
         WorkerCmd::SendQuote { origin, client_id, to_id, text, .. } => (origin, *client_id, to_id, text),
+        WorkerCmd::PinMessage { origin, thread_id, msg, pin, topic_id, .. } => {
+            return Some(GuiEvent::MessagePinResult {
+                origin: origin.clone(),
+                thread_id: thread_id.clone(),
+                msg_id: msg.id.clone(),
+                pin: *pin,
+                topic_id: topic_id.clone(),
+                error: Some("Tài khoản đã đổi.".into()),
+            });
+        }
+        WorkerCmd::VotePoll { origin, poll_id, .. } => {
+            return Some(GuiEvent::PollVoted {
+                origin: origin.clone(),
+                poll_id: poll_id.clone(),
+                result: Err("Tài khoản đã đổi.".into()),
+            });
+        }
+        WorkerCmd::EditMessageCommit { origin, to_id, old_msg, new_text, .. } => {
+            return Some(GuiEvent::EditFailed {
+                origin: origin.clone(),
+                thread_id: to_id.clone(),
+                old_msg_id: old_msg.id.clone(),
+                new_text: new_text.clone(),
+                stage: crate::message_edit::EditFailStage::RecallFailed,
+                reason: "account changed before the edit started".into(),
+            });
+        }
         _ => return None,
     };
     Some(stale_send_failure(origin, client_id, thread_id, text))
@@ -1316,7 +1365,13 @@ fn send_origin(cmd: &WorkerCmd) -> Option<&crate::account_manager::AccountStamp>
         | WorkerCmd::SendSticker { origin, .. }
         | WorkerCmd::PrepareAttachments { origin, .. }
         | WorkerCmd::SendAttachments { origin, .. }
-        | WorkerCmd::SendVoice { origin, .. } => Some(origin),
+        | WorkerCmd::SendVoice { origin, .. }
+        | WorkerCmd::React { origin, .. }
+        | WorkerCmd::DeleteForMe { origin, .. }
+        | WorkerCmd::RecallMessage { origin, .. }
+        | WorkerCmd::EditMessageCommit { origin, .. }
+        | WorkerCmd::PinMessage { origin, .. }
+        | WorkerCmd::VotePoll { origin, .. } => Some(origin),
         _ => None,
     }
 }
@@ -4018,12 +4073,21 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 });
                             });
                         }
-                        WorkerCmd::FetchPoll { poll_id } => {
+                        WorkerCmd::FetchPoll { origin, poll_id } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "poll detail") {
+                                    let _ = gui_tx_clone.send(GuiEvent::PollDetailLoaded {
+                                        origin,
+                                        poll_id,
+                                        result: Err("Tài khoản đã đổi.".into()),
+                                    });
+                                    ctx.request_repaint();
+                                    return;
+                                }
                                 let result = tokio::time::timeout(
                                     Duration::from_secs(20),
                                     crate::chat::get_poll_detail(&s, &poll_id),
@@ -4032,11 +4096,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 .unwrap_or_else(|_| Err(anyhow::anyhow!("hết thời gian chờ")))
                                 .map_err(|e| e.to_string());
                                 let _ =
-                                    gui_tx_clone.send(GuiEvent::PollDetailLoaded { poll_id, result });
+                                    gui_tx_clone.send(GuiEvent::PollDetailLoaded { origin, poll_id, result });
                                 ctx.request_repaint();
                             });
                         }
                         WorkerCmd::VotePoll {
+                            origin,
                             poll_id,
                             option_ids,
                         } => {
@@ -4045,6 +4110,14 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let ctx = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "poll vote") {
+                                    let _ = gui_tx_clone.send(GuiEvent::PollVoted {
+                                        origin: origin.clone(),
+                                        poll_id,
+                                        result: Err("Tài khoản đã đổi.".into()),
+                                    });
+                                    return;
+                                }
                                 // A vote is not retried: resending after a timeout could
                                 // apply a selection the user has since changed.
                                 let result = tokio::time::timeout(
@@ -4056,11 +4129,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 .map_err(|e| e.to_string());
                                 let voted = result.is_ok();
                                 let _ = gui_tx_clone.send(GuiEvent::PollVoted {
+                                    origin: origin.clone(),
                                     poll_id: poll_id.clone(),
                                     result,
                                 });
                                 ctx.request_repaint();
-                                if voted {
+                                if voted && !stale_origin(&s, &origin, "poll refresh") {
                                     let result = tokio::time::timeout(
                                         Duration::from_secs(20),
                                         crate::chat::get_poll_detail(&s, &poll_id),
@@ -4069,12 +4143,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     .unwrap_or_else(|_| Err(anyhow::anyhow!("hết thời gian chờ")))
                                     .map_err(|e| e.to_string());
                                     let _ = gui_tx_clone
-                                        .send(GuiEvent::PollDetailLoaded { poll_id, result });
+                                        .send(GuiEvent::PollDetailLoaded { origin, poll_id, result });
                                     ctx.request_repaint();
                                 }
                             });
                         }
                         WorkerCmd::PinMessage {
+                            origin,
                             thread_id,
                             is_group,
                             msg,
@@ -4085,6 +4160,17 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let gui_tx_clone = gui_tx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "pin message") {
+                                    let _ = gui_tx_clone.send(GuiEvent::MessagePinResult {
+                                        origin: origin.clone(),
+                                        thread_id,
+                                        msg_id: msg.id.clone(),
+                                        pin,
+                                        topic_id,
+                                        error: Some("Tài khoản đã đổi.".into()),
+                                    });
+                                    return;
+                                }
                                 let result = if pin {
                                     crate::chat::pin_message(&s, &thread_id, is_group, &msg).await
                                 } else {
@@ -4115,6 +4201,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             .or_else(|| data.pointer("/topicId").and_then(pick))
                                             .unwrap_or_default();
                                         let _ = gui_tx_clone.send(GuiEvent::MessagePinResult {
+                                            origin: origin.clone(),
                                             thread_id,
                                             msg_id: msg.id.clone(),
                                             pin,
@@ -4124,6 +4211,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     }
                                     Err(e) => {
                                         let _ = gui_tx_clone.send(GuiEvent::MessagePinResult {
+                                            origin: origin.clone(),
                                             thread_id,
                                             msg_id: msg.id.clone(),
                                             pin,
@@ -6769,6 +6857,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::React {
+                            origin,
                             to_id,
                             is_group,
                             msg,
@@ -6779,6 +6868,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "reaction") {
+                                    return;
+                                }
                                 let res = crate::chat::send_reaction(
                                     &s, &to_id, is_group, &msg, &reaction,
                                 )
@@ -6786,6 +6878,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 match res {
                                     Ok(resp) if resp_error_code(&resp).is_none() => {
                                         let _ = gui_tx_clone.send(GuiEvent::Reacted {
+                                            origin: origin.clone(),
                                             thread_id: to_id,
                                             msg_id: msg.id.clone(),
                                             ts: msg.ts,
@@ -6798,21 +6891,22 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             resp_error_code(&resp).unwrap_or(0)
                                         );
                                         crate::logger::log_error("gui::react", &err_s);
-                                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
+                                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
                                             "Thả cảm xúc thất bại: {err_s}"
-                                        )));
+                                        ) });
                                     }
                                     Err(e) => {
                                         crate::logger::log_error("gui::react", &e.to_string());
-                                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
+                                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
                                             "Thả cảm xúc thất bại: {e}"
-                                        )));
+                                        ) });
                                     }
                                 }
                                 ctx_clone.request_repaint();
                             });
                         }
                         WorkerCmd::DeleteForMe {
+                            origin,
                             to_id,
                             is_group,
                             msg,
@@ -6822,6 +6916,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "delete for me") {
+                                    return;
+                                }
                                 let is_restored = msg.is_restored();
                                 let restored_without_server_id =
                                     is_restored && msg.action_message_id().is_err();
@@ -6858,9 +6955,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         .await;
                                         if session_matches_active(&s) {
                                             let event = if restored_without_server_id && !matches!(deleted, Ok(Ok(()))) {
-                                                GuiEvent::StatusUpdate("Không thể xóa tin nhắn đã khôi phục khỏi dữ liệu cục bộ".into())
+                                                GuiEvent::SendProgress { origin: origin.clone(), text: "Không thể xóa tin nhắn đã khôi phục khỏi dữ liệu cục bộ".into() }
                                             } else {
                                                 GuiEvent::MessageDeleted {
+                                                    origin: origin.clone(),
                                                     thread_id: to_id,
                                                     msg_id: if restored_without_server_id || msg.id.is_empty() {
                                                         msg.storage_message_id().to_owned()
@@ -6879,21 +6977,22 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             resp_error_code(&resp).unwrap_or(0)
                                         );
                                         crate::logger::log_error("gui::delete", &err_s);
-                                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
+                                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
                                             "Xóa tin nhắn thất bại: {err_s}"
-                                        )));
+                                        ) });
                                     }
                                     Err(e) => {
                                         crate::logger::log_error("gui::delete", &e.to_string());
-                                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
+                                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
                                             "Xóa tin nhắn thất bại: {e}"
-                                        )));
+                                        ) });
                                     }
                                 }
                                 ctx_clone.request_repaint();
                             });
                         }
                         WorkerCmd::RecallMessage {
+                            origin,
                             to_id,
                             is_group,
                             msg,
@@ -6903,22 +7002,25 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "recall") {
+                                    return;
+                                }
                                 let local_only = !msg.is_restored()
                                     && (msg.id.is_empty()
                                         || msg.id.starts_with("out_")
                                         || msg.id.starts_with("local_"));
                                 if local_only {
-                                    let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(
+                                    let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: 
                                         "Không thể thu hồi: tin nhắn chưa có mã máy chủ, vui lòng thử lại sau vài giây"
                                             .into(),
-                                    ));
+                                     });
                                     ctx_clone.request_repaint();
                                     return;
                                 }
                                 match crate::chat::recall_message(&s, &to_id, is_group, &msg).await
                                 {
                                     Ok(resp) if resp_error_code(&resp).is_none() => {
-                                        if !apply_recalled(&s, &to_id, &msg, &gui_tx_clone).await {
+                                        if !apply_recalled(&origin, &s, &to_id, &msg, &gui_tx_clone).await {
                                             return;
                                         }
                                     }
@@ -6928,16 +7030,16 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             resp_error_code(&resp).unwrap_or(-1)
                                         );
                                         crate::logger::log_error("gui::recall", &err_s);
-                                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
+                                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
                                             "Thu hồi thất bại trên máy chủ: {err_s}"
-                                        )));
+                                        ) });
                                     }
                                     Err(e) => {
                                         let err_s = e.to_string();
                                         crate::logger::log_error("gui::recall", &err_s);
-                                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
+                                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
                                             "Thu hồi thất bại trên máy chủ: {err_s}"
-                                        )));
+                                        ) });
                                     }
                                 }
                                 ctx_clone.request_repaint();
@@ -6974,6 +7076,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     ctx_clone.request_repaint();
                                     return;
                                 }
+                                if stale_origin(&s, &origin, "edit recall") {
+                                    let _ = gui_tx_clone.send(failed(EditFailStage::RecallFailed, "account changed".into()));
+                                    ctx_clone.request_repaint();
+                                    return;
+                                }
                                 let (recall, recall_reason) =
                                     match crate::chat::recall_message(&s, &to_id, is_group, &old_msg).await {
                                         Ok(resp) => match crate::message_edit::classify_recall(&resp) {
@@ -6987,6 +7094,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     };
                                 if next_step(recall) == EditStep::Stop {
                                     let _ = gui_tx_clone.send(failed(EditFailStage::RecallFailed, recall_reason));
+                                    ctx_clone.request_repaint();
+                                    return;
+                                }
+                                if stale_origin(&s, &origin, "edit resend") {
+                                    apply_recalled(&origin, &s, &to_id, &old_msg, &gui_tx_clone).await;
+                                    keep_unsent_as_draft(&origin, &to_id, &new_text).await;
+                                    let _ = gui_tx_clone.send(failed(EditFailStage::ResendFailed, "account changed".into()));
                                     ctx_clone.request_repaint();
                                     return;
                                 }
@@ -7029,7 +7143,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 };
                                 if let Some(err_s) = resend_error {
                                     // The old message is gone on the server: show it as recalled first.
-                                    apply_recalled(&s, &to_id, &old_msg, &gui_tx_clone).await;
+                                    apply_recalled(&origin, &s, &to_id, &old_msg, &gui_tx_clone).await;
                                     let _ = gui_tx_clone.send(failed(EditFailStage::ResendFailed, err_s));
                                 }
                                 ctx_clone.request_repaint();

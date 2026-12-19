@@ -2416,6 +2416,23 @@ impl MessageStore {
     }
 
     /// Lưu/đè nháp composer của 1 thread (text rỗng + không reply → xoá row).
+    /// Save `text` as the draft of `thread_id` only when the thread has no draft text, in one
+    /// statement so a draft written concurrently is never overwritten. Returns whether it wrote.
+    pub fn set_draft_if_blank(&mut self, thread_id: &str, text: &str, updated_at: i64) -> Result<bool> {
+        if thread_id.is_empty() || text.trim().is_empty() {
+            return Ok(false);
+        }
+        Self::ensure_draft_reminder_schema(&self.conn)?;
+        let n = self.conn.execute(
+            "INSERT INTO drafts (thread_id, text, reply_ref, updated_at)
+             VALUES (?1, ?2, '', ?3)
+             ON CONFLICT(thread_id) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at
+             WHERE trim(drafts.text, ' ' || char(9) || char(10) || char(13)) = ''",
+            params![thread_id, text, updated_at],
+        )?;
+        Ok(n > 0)
+    }
+
     pub fn set_draft(&mut self, thread_id: &str, text: &str, reply_ref: &str, updated_at: i64) -> Result<()> {
         if thread_id.is_empty() {
             return Ok(());
