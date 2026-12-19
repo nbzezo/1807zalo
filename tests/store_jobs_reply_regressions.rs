@@ -110,3 +110,70 @@ fn plain_submit_still_runs_and_flush_waits() {
     );
     assert_eq!(rx.recv_timeout(WAIT).unwrap(), Ok(Some("giữ".to_string())));
 }
+
+#[test]
+fn panicking_work_replies_err_once_and_the_writer_survives() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = temp_db(&dir);
+    let jobs = StoreJobs::start();
+    let (tx, rx) = channel();
+    let panic_tx = tx.clone();
+    jobs.submit_with_reply(
+        db.clone(),
+        "test::panic",
+        |_st| -> anyhow::Result<u32> { panic!("work panicked on purpose") },
+        move |res| panic_tx.send(res.map_err(|e| e.to_string())).unwrap(),
+    );
+    let got = rx.recv_timeout(WAIT).unwrap();
+    assert!(got.is_err(), "panicking work must reply Err, got {got:?}");
+    assert!(rx.recv_timeout(Duration::from_millis(200)).is_err(), "reply called twice");
+
+    jobs.submit_with_reply(
+        db,
+        "test::after_panic",
+        |st| {
+            st.set_draft("t1", "sau panic", "", 1)?;
+            Ok(7u32)
+        },
+        move |res| tx.send(res.map_err(|e| e.to_string())).unwrap(),
+    );
+    assert_eq!(rx.recv_timeout(WAIT).unwrap(), Ok(7));
+}
+
+#[test]
+fn panicking_plain_submit_does_not_kill_the_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = temp_db(&dir);
+    let jobs = StoreJobs::start();
+    jobs.submit(db.clone(), "test::plain_panic", |_st| panic!("plain work panicked on purpose"));
+    assert!(jobs.flush(WAIT), "writer thread died after a panic");
+    let (tx, rx) = channel();
+    jobs.submit_with_reply(
+        db,
+        "test::after_plain_panic",
+        |st| Ok(st.get_draft("none").is_none()),
+        move |res| tx.send(res.map_err(|e| e.to_string())).unwrap(),
+    );
+    assert_eq!(rx.recv_timeout(WAIT).unwrap(), Ok(true));
+}
+
+#[test]
+fn panicking_reply_does_not_kill_the_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = temp_db(&dir);
+    let jobs = StoreJobs::start();
+    jobs.submit_with_reply(
+        db.clone(),
+        "test::reply_panic",
+        |_st| Ok(1u32),
+        |_res| panic!("reply panicked on purpose"),
+    );
+    let (tx, rx) = channel();
+    jobs.submit_with_reply(
+        db,
+        "test::after_reply_panic",
+        |_st| Ok(2u32),
+        move |res| tx.send(res.map_err(|e| e.to_string())).unwrap(),
+    );
+    assert_eq!(rx.recv_timeout(WAIT).unwrap(), Ok(2));
+}
