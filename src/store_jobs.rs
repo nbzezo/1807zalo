@@ -2,6 +2,10 @@
 //!
 //! Opening the store costs several milliseconds, a visible hitch inside a frame. One queue
 //! (instead of a thread per write) keeps "save draft" and "delete draft" in the order asked.
+//!
+//! A job that panics is contained: the writer logs it under the job's label and keeps running.
+//! Each job opens its own connection, which is dropped (rolling back any open transaction) when
+//! the job ends, so a panic cannot leave state behind for the next job.
 
 use std::sync::mpsc::{channel, Sender};
 use std::sync::OnceLock;
@@ -37,10 +41,10 @@ impl StoreJobs {
                 while let Ok(job) = rx.recv() {
                     match job {
                         Job::Write { db, label, work } => {
-                            let done = match MessageStore::open(&db) {
+                            let done = run_contained(label, move || match MessageStore::open(&db) {
                                 Ok(mut store) => work(Ok(&mut store)),
                                 Err(error) => work(Err(error)),
-                            };
+                            });
                             if let Err(error) = done {
                                 crate::logger::log_error(label, &error.to_string());
                             }
@@ -71,8 +75,8 @@ impl StoreJobs {
     ///
     /// `reply` runs exactly once: with the error when the job cannot be queued (on the calling
     /// thread) or the store cannot be opened (`work` is then skipped), otherwise with the result of
-    /// `work` (on the writer thread). Replies come in submit order. Errors are also logged under
-    /// `label`.
+    /// `work` (on the writer thread), or an error when `work` panics. Replies come in submit
+    /// order. Errors are also logged under `label`.
     pub fn submit_with_reply<T: Send + 'static>(
         &self,
         db: String,
@@ -84,7 +88,7 @@ impl StoreJobs {
             db,
             label,
             Box::new(move |store| {
-                let result = store.and_then(work);
+                let result = store.and_then(|store| run_contained(label, move || work(store)));
                 if let Err(error) = &result {
                     crate::logger::log_error(label, &error.to_string());
                 }
@@ -109,6 +113,12 @@ impl StoreJobs {
         let (reply, done) = channel();
         self.tx.send(Job::Barrier(reply)).is_ok() && done.recv_timeout(timeout).is_ok()
     }
+}
+
+/// Run `job`, turning a panic into an error so the caller still gets a result. The caller logs it.
+fn run_contained<T>(label: &'static str, job: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("store job panicked ({label})")))
 }
 
 /// The writer shared by the whole app.
