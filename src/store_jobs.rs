@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use crate::store::MessageStore;
 
-type Work = Box<dyn FnOnce(&mut MessageStore) -> anyhow::Result<()> + Send>;
+/// A queued job. It receives the opened store, or the error that prevented opening it (or queuing
+/// the job at all), so a reply-carrying job can always report back.
+type Work = Box<dyn FnOnce(anyhow::Result<&mut MessageStore>) -> anyhow::Result<()> + Send>;
 
 enum Job {
     Write {
@@ -35,7 +37,10 @@ impl StoreJobs {
                 while let Ok(job) = rx.recv() {
                     match job {
                         Job::Write { db, label, work } => {
-                            let done = MessageStore::open(&db).and_then(|mut store| work(&mut store));
+                            let done = match MessageStore::open(&db) {
+                                Ok(mut store) => work(Ok(&mut store)),
+                                Err(error) => work(Err(error)),
+                            };
                             if let Err(error) = done {
                                 crate::logger::log_error(label, &error.to_string());
                             }
@@ -59,13 +64,43 @@ impl StoreJobs {
         label: &'static str,
         work: impl FnOnce(&mut MessageStore) -> anyhow::Result<()> + Send + 'static,
     ) {
-        let job = Job::Write {
+        self.enqueue(db, label, Box::new(move |store| work(store?)));
+    }
+
+    /// Queue `work` like [`StoreJobs::submit`] and hand its outcome to `reply`.
+    ///
+    /// `reply` runs exactly once: with the error when the job cannot be queued (on the calling
+    /// thread) or the store cannot be opened (`work` is then skipped), otherwise with the result of
+    /// `work` (on the writer thread). Replies come in submit order. Errors are also logged under
+    /// `label`.
+    pub fn submit_with_reply<T: Send + 'static>(
+        &self,
+        db: String,
+        label: &'static str,
+        work: impl FnOnce(&mut MessageStore) -> anyhow::Result<T> + Send + 'static,
+        reply: impl FnOnce(anyhow::Result<T>) + Send + 'static,
+    ) {
+        self.enqueue(
             db,
             label,
-            work: Box::new(work),
-        };
-        if self.tx.send(job).is_err() {
-            crate::logger::log_error(label, "store writer is not running");
+            Box::new(move |store| {
+                let result = store.and_then(work);
+                if let Err(error) = &result {
+                    crate::logger::log_error(label, &error.to_string());
+                }
+                reply(result);
+                Ok(())
+            }),
+        );
+    }
+
+    fn enqueue(&self, db: String, label: &'static str, work: Work) {
+        if let Err(failed) = self.tx.send(Job::Write { db, label, work }) {
+            if let Job::Write { work, .. } = failed.0 {
+                if let Err(error) = work(Err(anyhow::anyhow!("store writer is not running"))) {
+                    crate::logger::log_error(label, &error.to_string());
+                }
+            }
         }
     }
 
