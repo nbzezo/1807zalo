@@ -2131,6 +2131,21 @@ impl MessageStore {
             .ok()
     }
 
+    /// Read one per-thread KV, telling a missing key (`Ok(None)`) apart from a failed query.
+    pub fn thread_kv_get_checked(&self, thread_id: &str, key: &str) -> Result<Option<String>> {
+        if thread_id.is_empty() || key.is_empty() {
+            return Ok(None);
+        }
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT value_json FROM thread_data WHERE thread_id = ?1 AND key = ?2",
+                params![thread_id, key],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?)
+    }
+
     /// Ghi 1 KV riêng của thread (upsert).
     pub fn thread_kv_set(&mut self, thread_id: &str, key: &str, value_json: &str) -> Result<()> {
         if thread_id.is_empty() || key.is_empty() { return Ok(()); }

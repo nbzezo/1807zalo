@@ -109,6 +109,7 @@ pub mod llm;
 /// Shared backend for chat/message/reaction banners
 /// (DailyNotifier is intentionally NOT used: its payload is hardcoded generic).
 pub mod os_notify;
+pub mod privacy_flag;
 pub mod thread_script;
 pub mod tg_bridge;
 

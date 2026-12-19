@@ -4694,41 +4694,36 @@ impl ZaloGuiApp {
                                         // Privacy toggle: LLM đọc ảnh/file (mặc định TẮT).
                                         // Ghi DB trước, chỉ lật UI khi thành công —
                                         // fail mà vẫn hiện BẬT là mở toang quyền đọc.
-                                        let dbp = crate::store::db_path_for_account(&self.user_uin);
-                                        let stored = crate::store::MessageStore::open(&dbp)
-                                            .map(|st| crate::thread_script::privacy_allowed(&st, &ws_id))
-                                            .unwrap_or(false);
-                                        let mut cur = stored;
-                                        let tog = ui.checkbox(
-                                            &mut cur,
-                                            RichText::new("LLM đọc ảnh/file").role(TextRole::Caption),
-                                        );
-                                        if tog.changed() {
-                                            // Revert UI ngay nếu không persist được —
-                                            // checkbox đã lật `cur` nhưng DB vẫn là `stored`.
-                                            let mut ok = false;
-                                            if let Ok(mut st) = crate::store::MessageStore::open(&dbp) {
-                                                let val = if cur { "true" } else { "false" };
-                                                match st.thread_kv_set(&ws_id, crate::thread_script::PRIVACY_KEY, val) {
-                                                    Ok(()) => {
-                                                        let _ = st.push_script_log(
-                                                            &ws_id,
-                                                            "privacy",
-                                                            "info",
-                                                            &format!("GUI set llm_read_attachments={cur}"),
-                                                        );
-                                                        ok = true;
-                                                    }
-                                                    Err(e) => {
-                                                        self.show_error_toast(format!("Lỗi lưu quyền riêng tư: {e}"), None);
-                                                    }
-                                                }
-                                            } else {
-                                                self.show_error_toast("Lỗi mở DB — quyền giữ nguyên", None);
+                                        let frame = ui.ctx().cumulative_pass_nr();
+                                        if let Some(seq) = self.privacy_flags.observe_visible(&ws_id, frame) {
+                                            self.request_privacy_flag_read(ui.ctx(), &ws_id, seq);
+                                        }
+                                        let view = self.privacy_flags.view(&ws_id).copied();
+                                        let (shown, clickable) = crate::privacy_flag::display(view.as_ref());
+                                        let clickable = clickable && !self.local_wipe_pending;
+                                        let tog = ui
+                                            .add_enabled_ui(clickable, |ui| {
+                                                crate::gui::theme::committed_checkbox(
+                                                    ui,
+                                                    shown,
+                                                    RichText::new("LLM đọc ảnh/file").role(TextRole::Caption),
+                                                )
+                                            })
+                                            .inner;
+                                        if clickable && tog.clicked() {
+                                            let target = !shown;
+                                            if let Some(seq) = self.privacy_flags.start_save(&ws_id, target) {
+                                                self.request_privacy_flag_write(ui.ctx(), &ws_id, seq, target);
                                             }
-                                            if !ok {
-                                                // Ép frame sau đọc lại từ DB (stored), không giữ giá trị lật lỗi.
-                                                self.show_toast("Không đổi được quyền — giữ nguyên");
+                                        }
+                                        if view == Some(crate::privacy_flag::PrivacyFlagView::Failed)
+                                            && ui
+                                                .small_button("Thử lại")
+                                                .on_hover_text("Không đọc được quyền riêng tư của nhóm")
+                                                .clicked()
+                                        {
+                                            if let Some(seq) = self.privacy_flags.retry(&ws_id) {
+                                                self.request_privacy_flag_read(ui.ctx(), &ws_id, seq);
                                             }
                                         }
                                         ui.with_layout(

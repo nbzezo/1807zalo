@@ -3651,79 +3651,105 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             }
                         }
                         WorkerCmd::WipeLocalData => {
-                            if let Some(operation) = backup_operation.take() {
-                                operation.cancel();
-                            }
-                            while BACKUP_RUNNING.load(std::sync::atomic::Ordering::SeqCst) {
-                                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                            }
-                            crate::history_sync::PHONE_SYNC_CANCEL
-                                .store(true, std::sync::atomic::Ordering::SeqCst);
-                            if let Some(active_sid) = crate::history_sync::active_v2_sync_id() {
-                                let _ = crate::sync_state::SyncSessionRegistry::global()
-                                    .remove_session(&active_sid);
-                                crate::history_sync::remove_sync_v2_session(&active_sid);
-                                crate::history_sync::set_active_v2_sync_id(None);
-                                if crate::history_sync::mark_stale_sync_v2_disposed(&active_sid) {
-                                    crate::socket::send_sync_ack_delete(
-                                        &active_sid,
-                                        crate::socket::SYNC_DISPOSE_USER_CANCEL,
+                            let drained = tokio::task::spawn_blocking(|| {
+                                crate::store_jobs::shared().flush(std::time::Duration::from_secs(5))
+                            })
+                            .await
+                            .unwrap_or(false);
+                            if !drained {
+                                crate::logger::log_error(
+                                    "worker::wipe_local_data",
+                                    "store writer did not drain; wipe skipped",
+                                );
+                                let _ = gui_tx.send(GuiEvent::LocalDataWipeFailed(
+                                    "store writer did not drain before the wipe".into(),
+                                ));
+                            } else {
+                                if let Some(operation) = backup_operation.take() {
+                                    operation.cancel();
+                                }
+                                while BACKUP_RUNNING.load(std::sync::atomic::Ordering::SeqCst) {
+                                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                                }
+                                crate::history_sync::PHONE_SYNC_CANCEL
+                                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                                if let Some(active_sid) = crate::history_sync::active_v2_sync_id() {
+                                    let _ = crate::sync_state::SyncSessionRegistry::global()
+                                        .remove_session(&active_sid);
+                                    crate::history_sync::remove_sync_v2_session(&active_sid);
+                                    crate::history_sync::set_active_v2_sync_id(None);
+                                    if crate::history_sync::mark_stale_sync_v2_disposed(&active_sid) {
+                                        crate::socket::send_sync_ack_delete(
+                                            &active_sid,
+                                            crate::socket::SYNC_DISPOSE_USER_CANCEL,
+                                        );
+                                    }
+                                }
+                                for _ in 0..50 {
+                                    if !crate::history_sync::PHONE_SYNC_RUNNING
+                                        .load(std::sync::atomic::Ordering::SeqCst)
+                                    {
+                                        break;
+                                    }
+                                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                                }
+                                crate::history_sync::reset_for_account_switch();
+                                let _batch_guard =
+                                    crate::history_sync::sync_v2_batch_lock().lock().await;
+                                let drained_again = tokio::task::spawn_blocking(|| {
+                                    crate::store_jobs::shared().flush(std::time::Duration::from_secs(5))
+                                })
+                                .await
+                                .unwrap_or(false);
+                                if !drained_again {
+                                    crate::logger::log_error(
+                                        "worker::wipe_local_data",
+                                        "store writer did not drain right before deleting files",
                                     );
                                 }
-                            }
-                            for _ in 0..50 {
-                                if !crate::history_sync::PHONE_SYNC_RUNNING
-                                    .load(std::sync::atomic::Ordering::SeqCst)
+                                let cur_uin = {
+                                    let s = session.lock().await;
+                                    s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default()
+                                };
                                 {
-                                    break;
+                                    let _wipe_lock = history_wipe_gate
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner());
+                                    history_wipe_gen
+                                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                    if crate::account_manager::is_safe_uin(&cur_uin) {
+                                        let db = crate::store::db_path_for_account(&cur_uin);
+                                        let _ = std::fs::remove_file(&db);
+                                        let _ = std::fs::remove_file(format!("{db}-wal"));
+                                        let _ = std::fs::remove_file(format!("{db}-shm"));
+                                        let _ = std::fs::remove_file(
+                                            crate::account_manager::threads_snapshot_path(&cur_uin),
+                                        );
+                                        let _ = std::fs::remove_file(
+                                            crate::account_manager::pending_threads_snapshot_path(
+                                                &cur_uin,
+                                            ),
+                                        );
+                                    }
+                                    crate::account_manager::remove_legacy_shared_caches();
+                                    history_cloud_resume
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .clear();
+                                    history_db_min_window
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .clear();
+                                    history_db_cursor
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .clear();
+                                    history_pending_persist
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .clear();
+                                    let _ = gui_tx.send(GuiEvent::LocalDataWiped);
                                 }
-                                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                            }
-                            crate::history_sync::reset_for_account_switch();
-                            let _batch_guard =
-                                crate::history_sync::sync_v2_batch_lock().lock().await;
-                            let cur_uin = {
-                                let s = session.lock().await;
-                                s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default()
-                            };
-                            {
-                                let _wipe_lock = history_wipe_gate
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner());
-                                history_wipe_gen
-                                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                                if crate::account_manager::is_safe_uin(&cur_uin) {
-                                    let db = crate::store::db_path_for_account(&cur_uin);
-                                    let _ = std::fs::remove_file(&db);
-                                    let _ = std::fs::remove_file(format!("{db}-wal"));
-                                    let _ = std::fs::remove_file(format!("{db}-shm"));
-                                    let _ = std::fs::remove_file(
-                                        crate::account_manager::threads_snapshot_path(&cur_uin),
-                                    );
-                                    let _ = std::fs::remove_file(
-                                        crate::account_manager::pending_threads_snapshot_path(
-                                            &cur_uin,
-                                        ),
-                                    );
-                                }
-                                crate::account_manager::remove_legacy_shared_caches();
-                                history_cloud_resume
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .clear();
-                                history_db_min_window
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .clear();
-                                history_db_cursor
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .clear();
-                                history_pending_persist
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .clear();
-                                let _ = gui_tx.send(GuiEvent::LocalDataWiped);
                             }
                             egui_ctx.request_repaint();
                         }

@@ -1153,6 +1153,8 @@ pub enum GuiEvent {
     SessionUnreachable(String),
     /// `zalo_history.db` + `threads_cache.json` were removed on request (#21).
     LocalDataWiped,
+    /// The worker refused to wipe local data (queued writes did not finish); nothing was deleted.
+    LocalDataWipeFailed(String),
     CallStateChanged(String),
     IncomingCall {
         call_id: i64,
@@ -1382,6 +1384,20 @@ pub enum GuiEvent {
         thread_id: String,
         saved_at_label: String,
         error: Option<String>,
+    },
+    /// Background read of a group's "LLM may read images/files" flag finished.
+    PrivacyFlagLoaded {
+        stamp: crate::account_manager::AccountStamp,
+        thread_id: String,
+        seq: u64,
+        result: Result<bool, String>,
+    },
+    /// Background write of a group's "LLM may read images/files" flag finished.
+    PrivacyFlagSaved {
+        stamp: crate::account_manager::AccountStamp,
+        thread_id: String,
+        seq: u64,
+        result: Result<(), String>,
     },
     /// Worker thread đã tính xong stats nhóm (DB + RAM snapshot).
     GroupStatsReady {
@@ -3074,6 +3090,10 @@ pub struct ZaloGuiApp {
     group_note_load_error: HashMap<String, String>,
     /// Nhóm đang tính stats async (tránh spawn trùng mỗi frame).
     group_stats_loading: HashSet<String>,
+    /// Display state of each group's "LLM may read images/files" toggle (T9).
+    privacy_flags: crate::privacy_flag::PrivacyFlags,
+    /// A local-data wipe was requested and has not finished; privacy writes wait for it.
+    local_wipe_pending: bool,
     /// Toast tóm tắt nhóm chờ hiển thị sau khi vẽ xong workspace (tránh borrow ui).
     group_summary_pending: Option<String>,
     /// Nhảy tới tin khớp chờ thực hiện sau khi vẽ xong workspace.
@@ -3623,6 +3643,8 @@ impl ZaloGuiApp {
             group_note_loading: HashSet::new(),
             group_note_load_error: HashMap::new(),
             group_stats_loading: HashSet::new(),
+            privacy_flags: crate::privacy_flag::PrivacyFlags::default(),
+            local_wipe_pending: false,
             group_summary_pending: None,
             group_jump_pending: None,
             script_tab: 0,
@@ -5491,6 +5513,77 @@ impl ZaloGuiApp {
         self.publish_known_threads();
     }
 
+    /// The account activation the GUI currently shows.
+    fn gui_account_stamp(&self) -> crate::account_manager::AccountStamp {
+        crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch)
+    }
+
+    /// Read a group's privacy flag on the store writer; the result arrives as `PrivacyFlagLoaded`.
+    ///
+    /// Deferred while a local-data wipe is pending (opening the store could recreate the deleted
+    /// database): the toggle stays loading and is read again once the wipe ends.
+    pub(super) fn request_privacy_flag_read(&self, ctx: &egui::Context, thread_id: &str, seq: u64) {
+        if self.local_wipe_pending {
+            return;
+        }
+        let stamp = self.gui_account_stamp();
+        let db = crate::store::db_path_for_account(&self.user_uin);
+        let tid = thread_id.to_string();
+        let reply_tid = tid.clone();
+        let tx = self.event_tx.clone();
+        let ctx = ctx.clone();
+        crate::store_jobs::shared().submit_with_reply(
+            db,
+            "gui::privacy_flag_read",
+            move |st| crate::thread_script::privacy_allowed_checked(st, &tid),
+            move |result| {
+                let result = result.map_err(|e| e.to_string());
+                let event = GuiEvent::PrivacyFlagLoaded { stamp, thread_id: reply_tid, seq, result };
+                if tx.send(event).is_err() {
+                    crate::logger::log_error("gui::privacy_flag_read", "GUI event channel closed");
+                }
+                ctx.request_repaint();
+            },
+        );
+    }
+
+    /// Store a group's privacy flag on the store writer; the result arrives as `PrivacyFlagSaved`.
+    pub(super) fn request_privacy_flag_write(
+        &self,
+        ctx: &egui::Context,
+        thread_id: &str,
+        seq: u64,
+        target: bool,
+    ) {
+        let stamp = self.gui_account_stamp();
+        let db = crate::store::db_path_for_account(&self.user_uin);
+        let tid = thread_id.to_string();
+        let reply_tid = tid.clone();
+        let tx = self.event_tx.clone();
+        let ctx = ctx.clone();
+        crate::store_jobs::shared().submit_with_reply(
+            db,
+            "gui::privacy_flag_write",
+            move |st| {
+                let val = if target { "true" } else { "false" };
+                st.thread_kv_set(&tid, crate::thread_script::PRIVACY_KEY, val)?;
+                let note = format!("GUI set llm_read_attachments={target}");
+                if let Err(e) = st.push_script_log(&tid, "privacy", "info", &note) {
+                    crate::logger::log_error("gui::privacy_flag_write", &e.to_string());
+                }
+                Ok(())
+            },
+            move |result| {
+                let result = result.map_err(|e| e.to_string());
+                let event = GuiEvent::PrivacyFlagSaved { stamp, thread_id: reply_tid, seq, result };
+                if tx.send(event).is_err() {
+                    crate::logger::log_error("gui::privacy_flag_write", "GUI event channel closed");
+                }
+                ctx.request_repaint();
+            },
+        );
+    }
+
     /// Clear account-scoped state for `why`, group by group (see [`crate::account_reset`]).
     ///
     /// Identity fields (uin, name, avatar, epoch, login flags), settings, process-wide watch
@@ -5601,6 +5694,7 @@ impl ZaloGuiApp {
             self.group_watch_cache.clear();
             self.group_stats_cache.clear();
             self.group_stats_loading.clear();
+            self.privacy_flags.clear();
             self.group_summary_pending = None;
             self.group_jump_pending = None;
             self.script_list_cache.clear();
@@ -6695,7 +6789,17 @@ impl ZaloGuiApp {
                     // let the next poll retry (#21).
                     self.status_msg = format!("⚠️ {reason} — đang thử lại…");
                 }
+                GuiEvent::LocalDataWipeFailed(reason) => {
+                    self.local_wipe_pending = false;
+                    self.privacy_flags.drop_pending_reads();
+                    crate::logger::log_error("gui::wipe_local_data", &reason);
+                    self.show_error_toast(
+                        "Chưa xoá được dữ liệu cục bộ vì còn thao tác ghi đang chạy. Vui lòng thử lại.",
+                        None,
+                    );
+                }
                 GuiEvent::LocalDataWiped => {
+                    self.local_wipe_pending = false;
                     self.reset_backup_ui();
                     self.phone_sync_progress = 0.0;
                     self.phone_sync_status.clear();
@@ -7985,6 +8089,24 @@ impl ZaloGuiApp {
                                 .insert(thread_id.clone(), std::time::Instant::now());
                             let _ = e;
                         }
+                    }
+                }
+                GuiEvent::PrivacyFlagLoaded { stamp, thread_id, seq, result } => {
+                    let active = self.gui_account_stamp();
+                    if let Err(e) = &result {
+                        crate::logger::log_error("gui::privacy_flag_read", e);
+                    }
+                    let result = result.map_err(|_| ());
+                    self.privacy_flags.on_loaded(&stamp, &active, &thread_id, seq, result);
+                }
+                GuiEvent::PrivacyFlagSaved { stamp, thread_id, seq, result } => {
+                    let active = self.gui_account_stamp();
+                    let outcome = self.privacy_flags.on_saved(&stamp, &active, &thread_id, seq, result.is_ok());
+                    if let crate::privacy_flag::SaveOutcome::Reload(next) = outcome {
+                        if let Err(e) = &result {
+                            self.show_error_toast(format!("Lỗi lưu quyền riêng tư: {e}"), None);
+                        }
+                        self.request_privacy_flag_read(ctx, &thread_id, next);
                     }
                 }
                 GuiEvent::GroupStatsReady { thread_id, uin, stats } => {

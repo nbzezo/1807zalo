@@ -685,6 +685,46 @@ pub(super) fn outlined_checkbox(
     .inner
 }
 
+/// Checkbox that paints `checked` as given and never flips it: the caller decides what a click
+/// means. Used where the new value may only be shown once it is stored.
+pub(super) fn committed_checkbox(ui: &mut egui::Ui, checked: bool, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let text: egui::WidgetText = text.into();
+    let icon_width = ui.spacing().icon_width;
+    let icon_spacing = ui.spacing().icon_spacing;
+    let wrap_width = ui.available_width() - icon_width - icon_spacing;
+    let galley = text.into_galley(ui, None, wrap_width, egui::TextStyle::Button);
+    let mut desired = egui::vec2(icon_width + icon_spacing, 0.0) + galley.size();
+    desired = desired.max(ui.spacing().interact_size);
+    desired.y = desired.y.max(icon_width);
+    let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), checked, galley.text())
+    });
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.style().interact(&response);
+        let (small, big) = ui.spacing().icon_rectangles(rect);
+        ui.painter().add(egui::epaint::RectShape::new(
+            big.expand(visuals.expansion),
+            visuals.rounding,
+            visuals.bg_fill,
+            visuals.bg_stroke,
+        ));
+        if checked {
+            ui.painter().add(egui::Shape::line(
+                vec![
+                    egui::pos2(small.left(), small.center().y),
+                    egui::pos2(small.center().x, small.bottom()),
+                    egui::pos2(small.right(), small.top()),
+                ],
+                visuals.fg_stroke,
+            ));
+        }
+        let text_pos = egui::pos2(rect.min.x + icon_width + icon_spacing, rect.center().y - 0.5 * galley.size().y);
+        ui.painter().galley(text_pos, galley, visuals.text_color());
+    }
+    response
+}
+
 /// Pointer-target sizing for small controls (PR-12).
 pub(super) trait HitTargetExt: Sized {
     /// Widen the clickable area to `MIN_HIT_TARGET` without changing what is painted.

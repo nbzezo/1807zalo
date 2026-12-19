@@ -10966,8 +10966,11 @@ impl ZaloGuiApp {
             });
         if confirm {
             self.wipe_confirm_open = false;
-            if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::WipeLocalData);
+            if self.local_wipe_pending {
+                self.show_toast("Đang xoá dữ liệu cục bộ, vui lòng chờ.");
+            } else {
+                self.local_wipe_pending =
+                    WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::WipeLocalData).is_ok());
             }
         } else if cancel || !open {
             self.wipe_confirm_open = false;

@@ -135,6 +135,14 @@ pub fn privacy_allowed(store: &crate::store::MessageStore, thread_id: &str) -> b
         .unwrap_or(false)
 }
 
+/// Like [`privacy_allowed`], but a failed read is an error instead of "not allowed", so the GUI can
+/// show it as unknown. Enforcement keeps using [`privacy_allowed`] (deny on error).
+pub fn privacy_allowed_checked(store: &crate::store::MessageStore, thread_id: &str) -> anyhow::Result<bool> {
+    Ok(store
+        .thread_kv_get_checked(thread_id, PRIVACY_KEY)?
+        .is_some_and(|v| v.trim() == "true" || v.trim() == "1"))
+}
+
 pub fn last_run_key(script_id: i64) -> String {
     format!("__script_last_run_{script_id}")
 }
