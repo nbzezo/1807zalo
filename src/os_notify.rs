@@ -26,6 +26,43 @@ pub(crate) fn compact_text(raw: &str, max_chars: usize) -> String {
     out
 }
 
+/// Maximum characters of a banner title after [`sanitize_notification_text`].
+pub const NOTIFICATION_TITLE_MAX_CHARS: usize = 64;
+/// Maximum characters of a banner body after [`sanitize_notification_text`].
+pub const NOTIFICATION_BODY_MAX_CHARS: usize = 256;
+
+/// Make untrusted text safe to hand to the OS banner backend.
+///
+/// Control characters are removed (whitespace controls such as `\n`/`\t` become a
+/// word separator so lines are not glued together), whitespace runs collapse to a
+/// single space, and the result is truncated by characters, never bytes, to at most
+/// `max_chars` characters including the trailing "…". Quotes and shell
+/// metacharacters are kept verbatim: the text travels as data, never as code.
+pub fn sanitize_notification_text(s: &str, max_chars: usize) -> String {
+    let cleaned: String = s
+        .chars()
+        .filter_map(|c| {
+            if !c.is_control() {
+                Some(c)
+            } else if c.is_whitespace() {
+                Some(' ')
+            } else {
+                None
+            }
+        })
+        .collect();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= max_chars {
+        return collapsed;
+    }
+    if max_chars == 0 {
+        return String::new();
+    }
+    let mut out: String = collapsed.chars().take(max_chars - 1).collect();
+    out.push('…');
+    out
+}
+
 /// Escape for embedding inside a double-quoted AppleScript string literal.
 #[cfg(target_os = "macos")]
 fn escape_osascript(s: &str) -> String {
@@ -33,8 +70,8 @@ fn escape_osascript(s: &str) -> String {
 }
 
 fn dispatch(title: &str, body: &str, linux_icon: &str, mac_sound: Option<&str>) {
-    let title = compact_text(title, 80);
-    let body = compact_text(body, 240);
+    let title = sanitize_notification_text(title, NOTIFICATION_TITLE_MAX_CHARS);
+    let body = sanitize_notification_text(body, NOTIFICATION_BODY_MAX_CHARS);
     if title.is_empty() && body.is_empty() {
         return;
     }
