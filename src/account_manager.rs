@@ -175,6 +175,36 @@ pub fn active_uin() -> String {
     ACTIVE_UIN.read().map(|g| g.clone()).unwrap_or_default()
 }
 
+/// Identity of the account activation that originated a side-effecting action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountStamp {
+    pub uin: String,
+    pub epoch: u64,
+}
+
+impl AccountStamp {
+    pub fn new(uin: impl Into<String>, epoch: u64) -> Self {
+        Self { uin: uin.into(), epoch }
+    }
+
+    /// Pure check; false when either uin is empty.
+    pub fn matches(&self, active_uin: &str, active_epoch: u64) -> bool {
+        crate::chat::matches_account_activation(&self.uin, self.epoch, active_uin, active_epoch)
+    }
+}
+
+/// Reads uin and epoch under the same lock so the pair is consistent.
+///
+/// The epoch only changes while [`set_active_uin`] holds the write lock of `ACTIVE_UIN`, so
+/// loading it under the read lock cannot observe a uin from one activation and an epoch from
+/// another.
+pub fn active_stamp() -> AccountStamp {
+    match ACTIVE_UIN.read() {
+        Ok(guard) => AccountStamp::new(guard.as_str(), account_epoch()),
+        Err(_) => AccountStamp::new(String::new(), account_epoch()),
+    }
+}
+
 /// Per-account Sync V2 Curve25519 identity key path (`accounts/<uin>/sync_identity.json`).
 pub fn sync_identity_path_for(uin: &str) -> PathBuf {
     if is_safe_uin(uin) {

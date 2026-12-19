@@ -1424,14 +1424,13 @@ fn active_session_uin(s: &Session) -> String {
 }
 
 fn session_matches_activation(s: &Session, expected_uin: &str, expected_gen: u64) -> bool {
-    let session_uin = active_session_uin(s);
-    session_uin == expected_uin
-        && crate::chat::matches_account_activation(
-            expected_uin,
-            expected_gen,
-            &crate::account_manager::active_uin(),
-            crate::account_manager::account_epoch(),
-        )
+    session_matches_stamp(s, &crate::account_manager::AccountStamp::new(expected_uin, expected_gen))
+}
+
+/// True when `s` belongs to the stamped account and that activation is still the active one.
+fn session_matches_stamp(s: &Session, stamp: &crate::account_manager::AccountStamp) -> bool {
+    let active = crate::account_manager::active_stamp();
+    active_session_uin(s) == stamp.uin && stamp.matches(&active.uin, active.epoch)
 }
 
 async fn sync_archived_chat_status_for_session(
