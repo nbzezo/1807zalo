@@ -227,6 +227,32 @@ pub struct StoredThread {
 /// metadata or original text from this row (gui.rs:1908).
 pub const VANISH_TOMBSTONE_JSON: &str = r#"{"vanished":true}"#;
 
+/// SQL form of [`crate::unread::merged_read_point`] for an `ON CONFLICT(thread_id) DO UPDATE` on
+/// `threads`: picks between the stored `threads.last_read_msg_id` and `excluded.last_read_msg_id`
+/// in one statement, so it is atomic across connections and needs no extra transaction.
+/// Numeric means non-empty and digits only; numbers compare by length after stripping leading
+/// zeros, then as text. The value is stored exactly as received.
+macro_rules! merged_read_point_sql {
+    () => {
+        "CASE
+            WHEN excluded.last_read_msg_id IS NULL OR excluded.last_read_msg_id = ''
+            THEN threads.last_read_msg_id
+            WHEN threads.last_read_msg_id IS NULL OR threads.last_read_msg_id = ''
+            THEN excluded.last_read_msg_id
+            WHEN threads.last_read_msg_id GLOB '*[^0-9]*'
+            THEN excluded.last_read_msg_id
+            WHEN excluded.last_read_msg_id GLOB '*[^0-9]*'
+            THEN threads.last_read_msg_id
+            WHEN length(ltrim(excluded.last_read_msg_id, '0')) > length(ltrim(threads.last_read_msg_id, '0'))
+            THEN excluded.last_read_msg_id
+            WHEN length(ltrim(excluded.last_read_msg_id, '0')) = length(ltrim(threads.last_read_msg_id, '0'))
+                 AND ltrim(excluded.last_read_msg_id, '0') > ltrim(threads.last_read_msg_id, '0')
+            THEN excluded.last_read_msg_id
+            ELSE threads.last_read_msg_id
+        END"
+    };
+}
+
 const SCHEMA_VERSION: i64 = 9;
 
 /// One thread with unread incoming messages (see [`MessageStore::list_unread_threads`]).
@@ -3281,7 +3307,7 @@ impl MessageStore {
             (-1, -1)
         };
         conn.execute(
-            "INSERT INTO threads (thread_id, name, is_group, last_ts, vanish_duration_sec, vanish_started_at_sec, last_read_msg_id, contact_name)
+            concat!("INSERT INTO threads (thread_id, name, is_group, last_ts, vanish_duration_sec, vanish_started_at_sec, last_read_msg_id, contact_name)
              VALUES (?1, ?2, ?3, ?4, CASE WHEN ?5 < 0 THEN 0 ELSE ?5 END, CASE WHEN ?6 < 0 THEN 0 ELSE ?6 END, ?7, ?8)
              ON CONFLICT(thread_id) DO UPDATE SET
                  name = CASE
@@ -3328,11 +3354,7 @@ impl MessageStore {
                      WHEN ?6 < 0 THEN threads.vanish_started_at_sec
                      ELSE excluded.vanish_started_at_sec
                  END,
-                 last_read_msg_id = CASE
-                     WHEN excluded.last_read_msg_id IS NOT NULL AND excluded.last_read_msg_id != ''
-                     THEN excluded.last_read_msg_id
-                     ELSE threads.last_read_msg_id
-                 END",
+                 last_read_msg_id = ", merged_read_point_sql!()),
             params![
                 canonical_tid,
                 t.name,
@@ -3356,12 +3378,16 @@ impl MessageStore {
     }
 
     /// Lưu read-point (id tin cuối đã đọc) của 1 thread (#119). Upsert an toàn
-    /// kể cả khi thread chưa có row.
+    /// kể cả khi thread chưa có row. The read point only moves forward (see
+    /// [`crate::unread::merged_read_point`]).
     pub fn set_thread_read(&mut self, thread_id: &str, last_msg_id: &str) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO threads (thread_id, last_read_msg_id)
+            concat!(
+                "INSERT INTO threads (thread_id, last_read_msg_id)
              VALUES (?1, ?2)
-             ON CONFLICT(thread_id) DO UPDATE SET last_read_msg_id = excluded.last_read_msg_id",
+             ON CONFLICT(thread_id) DO UPDATE SET last_read_msg_id = ",
+                merged_read_point_sql!()
+            ),
             params![thread_id, last_msg_id],
         )?;
         Ok(())
