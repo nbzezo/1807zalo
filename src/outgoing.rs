@@ -35,6 +35,28 @@ pub fn is_unconfirmed(message: &ChatMessage) -> bool {
         )
 }
 
+/// True when the message can be recalled by a server id the server has confirmed, which an edit
+/// (recall, then send) needs: otherwise the recall cannot succeed and the edit would duplicate.
+pub fn can_edit(message: &ChatMessage) -> bool {
+    let Ok(id) = message.action_message_id() else {
+        return false;
+    };
+    let id = id.trim();
+    // Recall sends this id; when it is the client id the server cannot match it, whatever server id
+    // the wire record holds.
+    let client_id = message.client_message_id.trim();
+    let is_client_id = !client_id.is_empty() && id == client_id;
+    !id.is_empty()
+        && id != "0"
+        && !is_client_id
+        && !id.starts_with(ECHO_PREFIX)
+        && !id.starts_with("local_")
+        && !matches!(
+            message.delivery,
+            DeliveryState::Pending | DeliveryState::Failed | DeliveryState::DeliveryUnknown
+        )
+}
+
 /// True for an echo the user may send again or drop.
 pub fn can_retry(message: &ChatMessage) -> bool {
     is_unconfirmed(message) && message.delivery != DeliveryState::Pending

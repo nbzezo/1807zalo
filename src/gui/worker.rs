@@ -733,6 +733,7 @@ pub enum WorkerCmd {
     /// Sửa tin (WaveA3): recall tin cũ rồi gửi tin mới; worker báo
     /// `GuiEvent::MessageEdited` để GUI gắn cờ + lưu bản cũ.
     EditMessageCommit {
+        origin: crate::account_manager::AccountStamp,
         to_id: String,
         is_group: bool,
         old_msg: ChatMessage,
@@ -1210,6 +1211,31 @@ pub(super) fn extract_msg_id(resp: &serde_json::Value) -> String {
             _ => None,
         })
         .unwrap_or_default()
+}
+
+/// Record a successful recall of `msg`: mark it recalled in the account DB (outgoing only) and
+/// tell the GUI. Returns false when the session is no longer the active one (GUI not told).
+async fn apply_recalled(s: &crate::session::Session, to_id: &str, msg: &ChatMessage, gui_tx: &GuiTx) -> bool {
+    if msg.is_outgoing {
+        let uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
+        let db_path = crate::store::db_path_for_account(uin);
+        let (tid, mid, ts) = (to_id.to_owned(), msg.storage_message_id().to_owned(), msg.ts);
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(mut store) = crate::store::MessageStore::open(&db_path) {
+                let _ = store.mark_outgoing_recalled(&tid, &mid, ts);
+            }
+        })
+        .await;
+    }
+    if !session_matches_active(s) {
+        return false;
+    }
+    let _ = gui_tx.send(GuiEvent::MessageRecalled {
+        thread_id: to_id.to_owned(),
+        msg_id: if msg.id.is_empty() { msg.storage_message_id().to_owned() } else { msg.id.clone() },
+        ts: msg.ts,
+    });
+    true
 }
 
 pub(super) fn resp_error_code(resp: &serde_json::Value) -> Option<i64> {
@@ -6659,25 +6685,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 match crate::chat::recall_message(&s, &to_id, is_group, &msg).await
                                 {
                                     Ok(resp) if resp_error_code(&resp).is_none() => {
-                                        if msg.is_outgoing {
-                                            let uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
-                                            let db_path = crate::store::db_path_for_account(uin);
-                                            let (tid, mid, ts) =
-                                                (to_id.clone(), msg.storage_message_id().to_owned(), msg.ts);
-                                            let _ = tokio::task::spawn_blocking(move || {
-                                                if let Ok(mut store) = crate::store::MessageStore::open(&db_path) {
-                                                    let _ = store.mark_outgoing_recalled(&tid, &mid, ts);
-                                                }
-                                            }).await;
-                                        }
-                                        if !session_matches_active(&s) {
+                                        if !apply_recalled(&s, &to_id, &msg, &gui_tx_clone).await {
                                             return;
                                         }
-                                        let _ = gui_tx_clone.send(GuiEvent::MessageRecalled {
-                                            thread_id: to_id,
-                                            msg_id: if msg.id.is_empty() { msg.storage_message_id().to_owned() } else { msg.id },
-                                            ts: msg.ts,
-                                        });
                                     }
                                     Ok(resp) => {
                                         let err_s = format!(
@@ -6701,11 +6711,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::EditMessageCommit {
+                            origin,
                             to_id,
                             is_group,
                             old_msg,
                             new_text,
                         } => {
+                            use crate::message_edit::{next_step, EditFailStage, EditStep, RecallResult};
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
@@ -6713,14 +6725,37 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 let s = session_clone.lock().await.clone();
                                 let old_id = old_msg.id.clone();
                                 let old_text = old_msg.text.clone();
-                                // 1. Recall tin cũ (local-only thì bỏ qua gọi mạng).
-                                let local_only = old_id.is_empty()
-                                    || old_id.starts_with("out_")
-                                    || old_id.starts_with("local_");
-                                if !local_only {
-                                    let _ =
-                                        crate::chat::recall_message(&s, &to_id, is_group, &old_msg)
-                                            .await;
+                                let failed = |stage: EditFailStage, reason: String| GuiEvent::EditFailed {
+                                    origin: origin.clone(),
+                                    thread_id: to_id.clone(),
+                                    old_msg_id: old_id.clone(),
+                                    new_text: new_text.clone(),
+                                    stage,
+                                    reason,
+                                };
+                                if !crate::outgoing::can_edit(&old_msg) {
+                                    let _ = gui_tx_clone.send(failed(
+                                        EditFailStage::NotEditable,
+                                        "message has no confirmed server id".into(),
+                                    ));
+                                    ctx_clone.request_repaint();
+                                    return;
+                                }
+                                let (recall, recall_reason) =
+                                    match crate::chat::recall_message(&s, &to_id, is_group, &old_msg).await {
+                                        Ok(resp) => match crate::message_edit::classify_recall(&resp) {
+                                            RecallResult::Ok => (RecallResult::Ok, String::new()),
+                                            RecallResult::ServerError(code) => {
+                                                (RecallResult::ServerError(code), format!("server error {code}"))
+                                            }
+                                            other => (other, "unrecognised recall response".to_string()),
+                                        },
+                                        Err(e) => (RecallResult::Transport, e.to_string()),
+                                    };
+                                if next_step(recall) == EditStep::Stop {
+                                    let _ = gui_tx_clone.send(failed(EditFailStage::RecallFailed, recall_reason));
+                                    ctx_clone.request_repaint();
+                                    return;
                                 }
                                 let client_id = crate::chat::next_client_message_id();
                                 let res = if is_group {
@@ -6734,39 +6769,35 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     )
                                     .await
                                 };
-                                match res {
-                                    Ok(resp) if resp_error_code(&resp).is_none() => {
-                                        let msg_id = extract_msg_id(&resp);
-                                        let final_id = if msg_id.is_empty() {
-                                            format!("out_{client_id}")
-                                        } else {
-                                            msg_id
-                                        };
-                                        let _ = gui_tx_clone.send(GuiEvent::MessageEdited {
-                                            thread_id: to_id,
-                                            old_msg_id: old_id,
-                                            old_text,
-                                            new_text,
-                                            new_msg_id: final_id,
-                                            new_ts: (crate::login::unix_now() * 1000),
-                                        });
-                                    }
-                                    Ok(resp) => {
-                                        let err_s = format!(
-                                            "server error {}",
-                                            resp_error_code(&resp).unwrap_or(0)
-                                        );
-                                        crate::logger::log_error("gui::edit", &err_s);
-                                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
-                                            "Sửa tin nhắn thất bại: {err_s}"
-                                        )));
-                                    }
-                                    Err(e) => {
-                                        crate::logger::log_error("gui::edit", &e.to_string());
-                                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
-                                            "Sửa tin nhắn thất bại: {e}"
-                                        )));
-                                    }
+                                let resend_error = match res {
+                                    Ok(resp) => match crate::message_edit::classify_recall(&resp) {
+                                        RecallResult::Ok => {
+                                            let msg_id = extract_msg_id(&resp);
+                                            let final_id = if msg_id.is_empty() {
+                                                format!("out_{client_id}")
+                                            } else {
+                                                msg_id
+                                            };
+                                            let _ = gui_tx_clone.send(GuiEvent::MessageEdited {
+                                                origin: origin.clone(),
+                                                thread_id: to_id.clone(),
+                                                old_msg_id: old_id.clone(),
+                                                old_text,
+                                                new_text: new_text.clone(),
+                                                new_msg_id: final_id,
+                                                new_ts: (crate::login::unix_now() * 1000),
+                                            });
+                                            None
+                                        }
+                                        RecallResult::ServerError(code) => Some(format!("server error {code}")),
+                                        _ => Some("unrecognised send response".to_string()),
+                                    },
+                                    Err(e) => Some(e.to_string()),
+                                };
+                                if let Some(err_s) = resend_error {
+                                    // The old message is gone on the server: show it as recalled first.
+                                    apply_recalled(&s, &to_id, &old_msg, &gui_tx_clone).await;
+                                    let _ = gui_tx_clone.send(failed(EditFailStage::ResendFailed, err_s));
                                 }
                                 ctx_clone.request_repaint();
                             });

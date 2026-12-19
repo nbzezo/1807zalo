@@ -7046,7 +7046,7 @@ fn compute_context_menu_metrics(msg: &ChatMessage, now_ms: i64) -> ContextMenuMe
         }
         rows += 1;
     }
-    if crate::chat::can_edit_message(msg, now_ms) {
+    if crate::chat::can_edit_message(msg, now_ms) && crate::outgoing::can_edit(msg) {
         rows += 1;
     }
     if msg.is_outgoing && msg.edited {
@@ -7624,6 +7624,7 @@ pub(super) fn bubble_context_menu(
                     // recall + gửi mới (hạn chế: bên kia thấy thu hồi + tin mới).
                     {
                         if crate::chat::can_edit_message(msg, now_ms)
+                            && crate::outgoing::can_edit(msg)
                             && menu_item(ui, lucide::SLIDERS, "Sửa", pal.text_primary).clicked()
                         {
                             action = Some(BubbleAction::EditMessage);

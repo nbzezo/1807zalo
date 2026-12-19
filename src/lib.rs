@@ -39,6 +39,7 @@ pub mod note_files;
 pub mod note_draft;
 pub mod login;
 pub mod media;
+pub mod message_edit;
 pub mod message_model;
 /// Debounced message search for the thread list.
 pub mod message_search;

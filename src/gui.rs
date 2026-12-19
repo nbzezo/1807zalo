@@ -1110,12 +1110,22 @@ pub enum GuiEvent {
     /// Sửa tin xong (WaveA3): tin cũ đã recall + tin mới đã gửi.
     /// GUI: thay text cũ = text mới, gắn `edited`, lưu bản cũ vào SQLite.
     MessageEdited {
+        origin: crate::account_manager::AccountStamp,
         thread_id: String,
         old_msg_id: String,
         old_text: String,
         new_text: String,
         new_msg_id: String,
         new_ts: i64,
+    },
+    /// An edit stopped at `stage`; `new_text` must be given back to the user.
+    EditFailed {
+        origin: crate::account_manager::AccountStamp,
+        thread_id: String,
+        old_msg_id: String,
+        new_text: String,
+        stage: crate::message_edit::EditFailStage,
+        reason: String,
     },
     /// Tin nhắn tự xoá đã hết hạn (worker sweep 2s) — apply text biến mất vào GUI.
     VanishExpired {
@@ -2481,6 +2491,7 @@ fn changes_message_data(event: &GuiEvent) -> bool {
                 | GuiEvent::MessageDeleted { .. }
                 | GuiEvent::MessageRecalled { .. }
                 | GuiEvent::MessageEdited { .. }
+                | GuiEvent::EditFailed { stage: crate::message_edit::EditFailStage::ResendFailed, .. }
                 | GuiEvent::MessageTranslated { .. }
                 | GuiEvent::MessagePinResult { .. }
                 | GuiEvent::Reacted { .. }
@@ -4634,6 +4645,69 @@ impl ZaloGuiApp {
         }
     }
     /// Write a draft row in the background (blank text and reply deletes it).
+    /// Give the text of a failed edit back to the user without losing anything already typed.
+    fn recover_failed_edit(
+        &mut self,
+        thread_id: String,
+        old_msg_id: &str,
+        new_text: &str,
+        stage: crate::message_edit::EditFailStage,
+    ) {
+        use crate::message_edit::{append, recover, Place, Recovery};
+        let (saved_draft, saved_reply) =
+            crate::thread_draft::load(&self.draft_map, &self.draft_reply_map, &thread_id);
+        let place = if self.selected_thread_id() != thread_id {
+            Place::Other { draft: &saved_draft }
+        } else if let Some(em) = &self.editing_message {
+            Place::ActiveEditingOther { stash: &em.draft }
+        } else {
+            Place::Active { composer: &self.input_message }
+        };
+        match recover(stage, place, new_text) {
+            Recovery::ReEnterEdit { composer, stash } => {
+                let original = self.threads.iter().find(|t| t.id == thread_id).and_then(|t| {
+                    t.messages.iter().find(|m| m.id == old_msg_id).map(|m| (t.is_group, m.clone()))
+                });
+                if let Some((is_group, m)) = original {
+                    self.input_message = composer;
+                    self.editing_message = Some(EditingMessage {
+                        thread_id,
+                        is_group,
+                        msg_id: m.id,
+                        msg_ts: m.ts,
+                        old_text: m.text,
+                        draft: stash,
+                    });
+                } else {
+                    self.input_message = append(&stash, &composer);
+                }
+                self.composer_focus_pending = true;
+            }
+            Recovery::Composer(text) => {
+                self.input_message = text;
+                self.composer_focus_pending = true;
+            }
+            Recovery::EditStash(text) => {
+                if let Some(em) = self.editing_message.as_mut() {
+                    em.draft = text;
+                }
+            }
+            Recovery::ThreadDraft(text) => {
+                let row = crate::thread_draft::save(
+                    &mut crate::thread_draft::DraftMaps {
+                        text: &mut self.draft_map,
+                        reply: &mut self.draft_reply_map,
+                        threads: &mut self.draft_threads,
+                    },
+                    &thread_id,
+                    &text,
+                    saved_reply.as_deref().unwrap_or_default(),
+                );
+                self.persist_draft(row);
+            }
+        }
+    }
+
     fn persist_draft(&self, row: crate::thread_draft::PersistDraft) {
         let db = crate::store::db_path_for_account(&self.user_uin);
         let now = crate::login::unix_now();
@@ -7333,7 +7407,18 @@ impl ZaloGuiApp {
                         self.status_msg = "Có tin nhắn vừa bị thu hồi (đã lưu lại)".into();
                     }
                 }
+                GuiEvent::EditFailed { origin, thread_id, old_msg_id, new_text, stage, reason } => {
+                    crate::logger::log_error("gui::edit", &format!("edit stopped at {stage:?}: {reason}"));
+                    if origin.matches(&self.user_uin, self.active_account_epoch) {
+                        self.recover_failed_edit(thread_id, &old_msg_id, &new_text, stage);
+                        self.status_msg = crate::message_edit::fail_toast(stage).to_string();
+                        self.show_error_toast(crate::message_edit::fail_toast(stage), None);
+                    }
+                }
+                GuiEvent::MessageEdited { origin, .. }
+                    if !origin.matches(&self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::MessageEdited {
+                    origin: _,
                     thread_id,
                     old_msg_id,
                     old_text,

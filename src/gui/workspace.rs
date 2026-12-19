@@ -8539,7 +8539,11 @@ impl ZaloGuiApp {
                                 BubbleAction::EditMessage => {
                                     // Mở editor với text cũ; giữ draft trước đó trong `em.draft`.
                                     let now_ms = crate::login::unix_now() * 1000;
-                                    if crate::chat::can_edit_message(&m, now_ms) {
+                                    if crate::chat::can_edit_message(&m, now_ms) && !crate::outgoing::can_edit(&m) {
+                                        self.show_toast(crate::message_edit::fail_toast(
+                                            crate::message_edit::EditFailStage::NotEditable,
+                                        ));
+                                    } else if crate::chat::can_edit_message(&m, now_ms) {
                                         let saved_draft = self
                                             .editing_message
                                             .take()
@@ -10225,15 +10229,17 @@ impl ZaloGuiApp {
                                             || response.has_focus())
                                         && send_via_enter
                                         && !is_ime_busy;
-                                    if enter_pressed {
+                                    if enter_pressed && self.editing_message.is_none() {
                                         if let Some(sel) = self.composer_sticker_selected {
                                             if let Some(st) = contextual_stickers.get(sel) {
                                                 send_selected_sticker = Some(st.clone());
                                             }
                                         }
                                     }
+                                    // In edit mode an empty submit is allowed: it ends the edit without sending.
                                     let can_send = !self.input_message.trim().is_empty()
-                                        || !self.pending_attachments.is_empty();
+                                        || !self.pending_attachments.is_empty()
+                                        || self.editing_message.is_some();
 
                                     if let Some(chosen) = send_selected_sticker {
                                         self.input_message.clear();
@@ -10251,6 +10257,7 @@ impl ZaloGuiApp {
                                         }
                                     } else if (send_clicked || enter_pressed)
                                         && !self.pending_attachments.is_empty()
+                                        && self.editing_message.is_none()
                                     {
                                         let paths: Vec<std::path::PathBuf> = self
                                             .pending_attachments
@@ -10272,8 +10279,8 @@ impl ZaloGuiApp {
                                             });
                                         }
                                     } else if (send_clicked || enter_pressed) && can_send {
-                                        let text = self.input_message.trim().to_string();
-                                        self.input_message.clear();
+                                        let typed = std::mem::take(&mut self.input_message);
+                                        let text = typed.trim().to_string();
                                         self.dismissed_sticker_suggest_for.clear();
                                         self.composer_sticker_selected = None;
                                         response.request_focus();
@@ -10282,7 +10289,12 @@ impl ZaloGuiApp {
                                         let editing = self.editing_message.take();
                                         let quoted = self.replying_to.take();
                                         if let Some(em) = editing {
-                                            if em.thread_id == thread_id && text != em.old_text && !text.is_empty() {
+                                            // An edit never sends a quote; keep the reply for the next message.
+                                            self.replying_to = quoted;
+                                            if em.thread_id == thread_id && (text.is_empty() || text == em.old_text.trim()) {
+                                                // Nothing changed: end the edit and give the draft back, send nothing.
+                                                self.input_message = em.draft;
+                                            } else if em.thread_id == thread_id {
                                                 let old_msg = self
                                                     .threads
                                                     .iter()
@@ -10300,15 +10312,28 @@ impl ZaloGuiApp {
                                                         is_outgoing: true,
                                                         ..Default::default()
                                                     });
-                                                if let Some(tx) = WORKER_TX.get() {
-                                                    let _ = tx.send(WorkerCmd::EditMessageCommit {
+                                                let origin = self.gui_account_stamp();
+                                                let queued = WORKER_TX.get().is_some_and(|tx| {
+                                                    tx.send(WorkerCmd::EditMessageCommit {
+                                                        origin,
                                                         to_id: thread_id.clone(),
                                                         is_group: em.is_group,
                                                         old_msg,
-                                                        new_text: text,
-                                                    });
+                                                        new_text: text.clone(),
+                                                    })
+                                                    .is_ok()
+                                                });
+                                                if queued {
+                                                    self.input_message = em.draft;
+                                                    self.show_toast("⏳ Đang lưu sửa đổi… (bên kia thấy thu hồi + tin mới)");
+                                                } else {
+                                                    self.input_message = typed;
+                                                    self.editing_message = Some(em);
+                                                    self.show_error_toast(
+                                                        "Chưa gửi được yêu cầu sửa tin. Vui lòng thử lại.",
+                                                        None,
+                                                    );
                                                 }
-                                                self.show_toast("⏳ Đang lưu sửa đổi… (bên kia thấy thu hồi + tin mới)");
                                             } else if !text.is_empty() {
                                                 self.send_with_echo(&thread_id, is_group, text, None);
                                             }
