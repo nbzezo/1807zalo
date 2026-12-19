@@ -9506,7 +9506,8 @@ impl ZaloGuiApp {
 
                             if !dropped.is_empty() {
                                 let quick_send = live_drag_ptr.is_none_or(|p| p.y < drop_split_y);
-                                if quick_send {
+                                let switching = self.send_gate_closed();
+                                if !switching && quick_send {
                                     let active_tid = self
                                         .threads
                                         .get(self.selected_thread_index)
@@ -9523,7 +9524,7 @@ impl ZaloGuiApp {
                                         });
                                         self.show_toast("Đang tải lên và gửi nhanh…");
                                     }
-                                } else if let Some(tx) = WORKER_TX.get() {
+                                } else if let (false, Some(tx)) = (switching, WORKER_TX.get()) {
                                     let _ = tx.send(WorkerCmd::PrepareAttachments { paths: dropped });
                                 }
                             }
@@ -10229,6 +10230,9 @@ impl ZaloGuiApp {
                                             || response.has_focus())
                                         && send_via_enter
                                         && !is_ime_busy;
+                                    let switch_blocked = (send_clicked || enter_pressed) && self.send_gate_closed();
+                                    let send_clicked = send_clicked && !switch_blocked;
+                                    let enter_pressed = enter_pressed && !switch_blocked;
                                     if enter_pressed && self.editing_message.is_none() {
                                         if let Some(sel) = self.composer_sticker_selected {
                                             if let Some(st) = contextual_stickers.get(sel) {
@@ -10312,7 +10316,7 @@ impl ZaloGuiApp {
                                                         is_outgoing: true,
                                                         ..Default::default()
                                                     });
-                                                let origin = self.gui_account_stamp();
+                                                let origin = self.stamp();
                                                 let queued = WORKER_TX.get().is_some_and(|tx| {
                                                     tx.send(WorkerCmd::EditMessageCommit {
                                                         origin,
@@ -10934,7 +10938,9 @@ impl ZaloGuiApp {
                 });
             });
         }
+        let run_req = if run_req.is_some() && self.send_gate_closed() { None } else { run_req };
         if let Some(s) = run_req {
+            let origin = self.stamp();
             let uin_bg = self.user_uin.clone();
             let snapshot = self.threads.clone();
             let tid_bg = tid.clone();
@@ -10977,6 +10983,7 @@ impl ZaloGuiApp {
                     .map(|st| st.list_script_logs(&tid_bg, 30))
                     .unwrap_or_default();
                 let _ = tx_bg.send(crate::gui::GuiEvent::ThreadScriptRunResult {
+                    origin,
                     thread_id: tid_bg,
                     output,
                     outbox,
@@ -11257,7 +11264,8 @@ impl ZaloGuiApp {
                 });
             }
         }
-        if test_req {
+        if test_req && !self.send_gate_closed() {
+            let origin = self.stamp();
             let uin_bg = self.user_uin.clone();
             let snapshot = self.threads.clone();
             let tid_bg = tid.clone();
@@ -11315,6 +11323,7 @@ impl ZaloGuiApp {
                     .map(|st| st.list_script_logs(&tid_bg, 30))
                     .unwrap_or_default();
                 let _ = tx_bg.send(crate::gui::GuiEvent::ThreadScriptRunResult {
+                    origin,
                     thread_id: tid_bg,
                     output,
                     outbox,
@@ -12046,6 +12055,9 @@ impl ZaloGuiApp {
 
     /// Dừng thu, encode MP3 rồi gửi qua worker (nút Gửi thoại / bấm mic lần nữa).
     pub(super) fn finish_voice_recording(&mut self, thread_id: &str, is_group: bool) {
+        if self.voice_recorder.is_some() && self.send_gate_closed() {
+            return;
+        }
         let Some(rec) = self.voice_recorder.take() else {
             return;
         };

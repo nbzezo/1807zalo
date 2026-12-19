@@ -582,7 +582,69 @@ pub fn migrate_legacy_history_in(data_dir: &Path, uin: &str) -> Result<()> {
 /// when zero `accounts/*_history.db` existed before).
 pub fn save_current_account_snapshot(uin: &str) -> Result<()> {
     let _wipe_guard = lock_credential_wipe();
-    save_current_account_snapshot_unlocked(Path::new("."), uin)
+    save_current_account_snapshot_unlocked(Path::new("."), uin)?;
+    clear_unmarked_expiry(uin);
+    Ok(())
+}
+
+/// A reason a switch was refused, worded for the user (Vietnamese). Other errors in the
+/// switch path are technical and are shown with a generic message instead.
+#[derive(Debug)]
+pub struct SwitchRefusal(pub String);
+
+impl std::fmt::Display for SwitchRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SwitchRefusal {}
+
+fn refuse(msg: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(SwitchRefusal(msg.into()))
+}
+
+/// The user-facing text for a switch error: the refusal reason when there is one.
+pub fn switch_error_text(e: &anyhow::Error) -> String {
+    e.chain()
+        .find_map(|c| c.downcast_ref::<SwitchRefusal>())
+        .map(|r| r.0.clone())
+        .unwrap_or_else(|| "Không đọc hoặc ghi được dữ liệu phiên trên máy.".to_string())
+}
+
+/// Accounts whose server-side expiry could not be written into their saved snapshot, with the
+/// expiry time. A switch to one of them retries the mark first and is refused if it still fails,
+/// so credentials the server already rejected are never reused.
+static UNMARKED_EXPIRY: std::sync::Mutex<Vec<(String, i64)>> = std::sync::Mutex::new(Vec::new());
+
+/// Remember that `uin`'s saved snapshot still lacks the expiry mark.
+pub fn note_unmarked_expiry(uin: &str, expired_at: i64) {
+    if let Ok(mut list) = UNMARKED_EXPIRY.lock() {
+        list.retain(|(u, _)| u != uin);
+        list.push((uin.to_string(), expired_at));
+    }
+}
+
+fn clear_unmarked_expiry(uin: &str) {
+    if let Ok(mut list) = UNMARKED_EXPIRY.lock() {
+        list.retain(|(u, _)| u != uin);
+    }
+}
+
+fn retry_unmarked_expiry_in(data_dir: &Path, uin: &str) -> Result<()> {
+    let pending = UNMARKED_EXPIRY
+        .lock()
+        .map_err(|_| refuse("Không kiểm tra được trạng thái phiên đã lưu"))?
+        .iter()
+        .find(|(u, _)| u == uin)
+        .map(|(_, at)| *at);
+    let Some(expired_at) = pending else {
+        return Ok(());
+    };
+    mark_saved_snapshot_expired_unlocked(data_dir, uin, expired_at)
+        .map_err(|_| refuse(format!("Phiên của tài khoản {uin} đã hết hạn, vui lòng đăng nhập lại")))?;
+    clear_unmarked_expiry(uin);
+    Ok(())
 }
 
 /// Guarded background snapshot sync parameterized by `data_dir`, epoch source, and active UIN
@@ -629,6 +691,118 @@ pub fn sync_background_account_snapshot(uin: &str, epoch_at_read: u64) -> Result
         &CREDENTIAL_WIPE_EPOCH,
         active_uin,
     )
+}
+
+/// A switch prepared by [`stage_switch_in`]: the target's session file contents, not yet live.
+#[derive(Debug)]
+pub struct StagedSwitch {
+    target_uin: String,
+    raw: String,
+}
+
+impl StagedSwitch {
+    pub fn target_uin(&self) -> &str {
+        &self.target_uin
+    }
+
+    /// Sealed contents of the target's session file.
+    pub fn raw(&self) -> &str {
+        &self.raw
+    }
+}
+
+/// Save the live session of `uin` into `accounts/<uin>.json`, failing when it cannot: missing,
+/// unreadable or undecodable `session.json`, or one that belongs to another account. Callers hold
+/// the credential-wipe lock.
+fn save_current_account_snapshot_strict_unlocked(data_dir: &Path, uin: &str) -> Result<()> {
+    let live = data_dir.join("session.json");
+    let raw = std::fs::read_to_string(&live)
+        .map_err(|e| anyhow::Error::from(e).context(SwitchRefusal("Không đọc được phiên hiện tại".to_string())))?;
+    let opened = crate::session_vault::open_session_json(&raw)
+        .map_err(|e| e.context(SwitchRefusal("Không giải mã được phiên hiện tại".to_string())))?;
+    let owner = serde_json::from_str::<serde_json::Value>(opened.plaintext.as_str())
+        .ok()
+        .and_then(|v| v.pointer("/login/uin").and_then(|u| u.as_str()).map(str::to_string));
+    if owner.as_deref() != Some(uin) {
+        return Err(refuse("Phiên hiện tại không thuộc tài khoản đang dùng"));
+    }
+    let out_bytes = if opened.was_legacy_plaintext {
+        crate::session_vault::seal_session_json(opened.plaintext.as_bytes())?
+    } else {
+        raw.into_bytes()
+    };
+    std::fs::create_dir_all(accounts_dir_in(data_dir))?;
+    crate::data_dir::write_private_atomic(&session_snapshot_path_in(data_dir, uin), &out_bytes)?;
+    clear_unmarked_expiry(uin);
+    Ok(())
+}
+
+/// Prepare a switch from `current_uin` to `target_uin` under `data_dir` without changing what is
+/// live: save the current account strictly (and run the one-time legacy history migration, which
+/// must succeed), then read the target's saved session. Nothing else is written.
+pub fn stage_switch_in(data_dir: &Path, current_uin: &str, target_uin: &str) -> Result<StagedSwitch> {
+    if !is_safe_uin(target_uin) {
+        return Err(refuse("Tài khoản cần chuyển tới không hợp lệ"));
+    }
+    let _wipe_guard = lock_credential_wipe();
+    if is_safe_uin(current_uin) {
+        migrate_legacy_history_in(data_dir, current_uin)?;
+        save_current_account_snapshot_strict_unlocked(data_dir, current_uin)?;
+    }
+    retry_unmarked_expiry_in(data_dir, target_uin)?;
+    let target_session = session_snapshot_path_in(data_dir, target_uin);
+    let raw = std::fs::read_to_string(&target_session)
+        .map_err(|_| refuse(format!("Không tìm thấy dữ liệu phiên của tài khoản {target_uin}")))?;
+    let opened = crate::session_vault::open_session_json(&raw)?;
+    serde_json::from_str::<crate::session::SavedSession>(opened.plaintext.as_str())
+        .map_err(|e| anyhow::Error::from(e).context(SwitchRefusal("Dữ liệu phiên đã lưu bị hỏng".to_string())))?;
+    let raw = if opened.was_legacy_plaintext {
+        String::from_utf8(crate::session_vault::seal_session_json(opened.plaintext.as_bytes())?)?
+    } else {
+        raw
+    };
+    Ok(StagedSwitch { target_uin: target_uin.to_string(), raw })
+}
+
+/// Make a staged switch live on disk: replace `session.json`. Publishing the active account is
+/// the caller's job, right after replacing the worker session.
+pub fn commit_switch_in(data_dir: &Path, staged: &StagedSwitch) -> Result<()> {
+    let _wipe_guard = lock_credential_wipe();
+    crate::data_dir::write_private_atomic(&data_dir.join("session.json"), staged.raw.as_bytes())
+}
+
+/// Check a session loaded from a staged switch before it goes live: it must be logged in as
+/// `target_uin`, not marked expired, and still hold a usable `zpw_sek`.
+pub fn validate_staged(session: &crate::session::Session, target_uin: &str) -> Result<()> {
+    if session.login.as_ref().map(|l| l.uin.as_str()) != Some(target_uin) {
+        return Err(refuse(format!("Dữ liệu phiên đã lưu không thuộc tài khoản {target_uin}")));
+    }
+    if session.expired_at.is_some() || session.effective_zpw_sek().is_none() {
+        return Err(refuse("Phiên đã lưu của tài khoản này đã hết hạn, vui lòng đăng nhập lại"));
+    }
+    Ok(())
+}
+
+/// Record in `accounts/<uin>.json` that the server refused this account's credentials, so a
+/// later switch back does not reuse them. The rest of the snapshot is kept.
+pub fn mark_saved_snapshot_expired_in(data_dir: &Path, uin: &str, expired_at: i64) -> Result<()> {
+    if !is_safe_uin(uin) {
+        anyhow::bail!("Định danh tài khoản không hợp lệ");
+    }
+    let _wipe_guard = lock_credential_wipe();
+    mark_saved_snapshot_expired_unlocked(data_dir, uin, expired_at)
+}
+
+/// Body of [`mark_saved_snapshot_expired_in`] for callers already holding the wipe lock.
+fn mark_saved_snapshot_expired_unlocked(data_dir: &Path, uin: &str, expired_at: i64) -> Result<()> {
+    let path = session_snapshot_path_in(data_dir, uin);
+    let mut value = crate::session_vault::read_session_value(&path)?;
+    let Some(obj) = value.as_object_mut() else {
+        anyhow::bail!("Dữ liệu phiên đã lưu bị hỏng");
+    };
+    obj.insert("expired_at".into(), serde_json::Value::from(expired_at));
+    let sealed = crate::session_vault::seal_session_json(serde_json::to_string(&value)?.as_bytes())?;
+    crate::data_dir::write_private_atomic(&path, &sealed)
 }
 
 /// Switch to a target account:

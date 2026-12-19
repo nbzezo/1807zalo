@@ -481,6 +481,11 @@ pub fn cancel_scheduled_message_on(conn: &Connection, id: i64) -> Result<bool> {
 /// Atomically claim all scheduled messages whose `deliver_at <= now_ts` and `status = 'pending'`.
 pub fn claim_due_scheduled_messages(db_path: &str, now_ts: i64) -> Result<Vec<ScheduledMessage>> {
     let conn = open_scheduler_db(db_path)?;
+    claim_due_on(&conn, now_ts)
+}
+
+/// [`claim_due_scheduled_messages`] on an open connection.
+pub fn claim_due_on(conn: &Connection, now_ts: i64) -> Result<Vec<ScheduledMessage>> {
     conn.execute_batch("BEGIN IMMEDIATE")?;
     let res = (|| -> Result<Vec<ScheduledMessage>> {
         let mut stmt = conn.prepare(
@@ -512,6 +517,25 @@ pub fn claim_due_scheduled_messages(db_path: &str, now_ts: i64) -> Result<Vec<Sc
             Err(e)
         }
     }
+}
+
+/// Put claimed messages that never started sending back to `pending`. Rows in any other state
+/// are left alone. Returns how many rows went back.
+pub fn release_claimed(conn: &Connection, ids: &[i64]) -> Result<usize> {
+    let mut released = 0;
+    for id in ids {
+        released += conn.execute(
+            "UPDATE scheduled_messages SET status = 'pending' WHERE id = ?1 AND status = 'sending'",
+            params![id],
+        )?;
+    }
+    Ok(released)
+}
+
+/// [`release_claimed`] on the database at `db_path`.
+pub fn release_claimed_in(db_path: &str, ids: &[i64]) -> Result<usize> {
+    let conn = open_scheduler_db(db_path)?;
+    release_claimed(&conn, ids)
 }
 
 /// Mark a claimed scheduled message as sent (removes it from active queue).

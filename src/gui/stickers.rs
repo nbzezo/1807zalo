@@ -2129,6 +2129,7 @@ impl ZaloGuiApp {
                 }
             });
 
+        let send_choice = if send_choice.is_some() && self.send_gate_closed() { None } else { send_choice };
         if let Some(item) = send_choice {
             self.sticker_picker_open = false;
             self.composer_focus_pending = true;
@@ -2508,6 +2509,7 @@ impl ZaloGuiApp {
             self.composer_sticker_selected = None;
             self.composer_focus_pending = true;
         }
+        let send_item = if send_item.is_some() && self.send_gate_closed() { None } else { send_item };
         if let Some(chosen) = send_item {
             self.input_message.clear();
             self.dismissed_sticker_suggest_for.clear();

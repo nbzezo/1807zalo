@@ -1,3 +1,4 @@
+pub mod account_bind;
 pub mod account_manager;
 pub mod account_reset;
 /// Application passcode lock config, PBKDF2-HMAC-SHA256 verification, and sleep/idle policy.

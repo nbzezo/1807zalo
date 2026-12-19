@@ -1158,7 +1158,17 @@ pub enum GuiEvent {
         text: String,
         error: String,
     },
-    SessionExpired(String),
+    SessionExpired {
+        origin: crate::account_manager::AccountStamp,
+        reason: String,
+    },
+    /// The active account's profile was refreshed from the server; not a login.
+    SessionRefreshed {
+        origin: crate::account_manager::AccountStamp,
+        name: String,
+        uin: String,
+        avatar: Option<String>,
+    },
     /// The server could not be reached: the session is intact, show it and retry (#21).
     SessionUnreachable(String),
     /// `zalo_history.db` + `threads_cache.json` were removed on request (#21).
@@ -1179,6 +1189,7 @@ pub enum GuiEvent {
     },
     StatusUpdate(String),
     RefreshFinished {
+        origin: crate::account_manager::AccountStamp,
         threads: usize,
         messages: usize,
         errors: Vec<String>,
@@ -1379,7 +1390,11 @@ pub enum GuiEvent {
         send2me_id: String,
         threads: Vec<Thread>,
     },
-    AccountSwitchFailed(String),
+    /// The switch did not happen; `current` is the activation the worker still holds.
+    AccountSwitchFailed {
+        message: String,
+        current: crate::account_manager::AccountStamp,
+    },
     /// Worker thread đã nạp xong note + watch của 1 nhóm (DB off UI thread).
     /// `note: None` = DB lỗi → disable editor, hiện retry.
     GroupNoteLoaded {
@@ -1466,6 +1481,7 @@ pub enum GuiEvent {
         pending: Vec<(String, Vec<ChatMessage>)>,
     },
     ThreadScriptRunResult {
+        origin: crate::account_manager::AccountStamp,
         thread_id: String,
         output: String,
         outbox: Vec<crate::thread_script::OutboxMsg>,
@@ -2914,6 +2930,8 @@ pub struct ZaloGuiApp {
     login_status_msg: String,
 
     qr_texture: Option<TextureHandle>,
+    /// A reconcile switch after a failed switch was already tried; a second failure signs out.
+    switch_reconcile_tried: bool,
     qr_blurred_texture: Option<TextureHandle>,
     qr_state: QrVisualState,
     qr_scanned_name: String,
@@ -3505,6 +3523,7 @@ impl ZaloGuiApp {
             password_input: String::new(),
             login_in_progress: false,
             login_status_msg: String::new(),
+            switch_reconcile_tried: false,
             qr_texture: None,
             qr_blurred_texture: None,
             qr_state: QrVisualState::Loading,
@@ -4761,6 +4780,16 @@ impl ZaloGuiApp {
     }
 
     /// Show the message at once as "being sent", then hand it to the worker.
+    /// True (and shows a hint) when a new send must be refused because an account switch is in
+    /// flight. Call before draining input, deleting rows or creating echoes.
+    pub(super) fn send_gate_closed(&mut self) -> bool {
+        if crate::account_bind::send_allowed(self.account_switch_in_flight) {
+            return false;
+        }
+        self.show_toast("Đang chuyển tài khoản…");
+        true
+    }
+
     pub(super) fn send_with_echo(
         &mut self,
         thread_id: &str,
@@ -4768,6 +4797,9 @@ impl ZaloGuiApp {
         text: String,
         quoted: Option<ChatMessage>,
     ) {
+        if self.send_gate_closed() {
+            return;
+        }
         let client_id = crate::chat::next_client_message_id();
         let key = client_id.to_string();
         let echo = crate::outgoing::sent_message(&key, "", text.clone(), quoted.as_ref());
@@ -4792,6 +4824,9 @@ impl ZaloGuiApp {
 
     /// Send a failed message again, as a new message at the end of the conversation.
     pub(super) fn resend_unsent(&mut self, thread_id: &str, msg_id: &str) {
+        if self.send_gate_closed() {
+            return;
+        }
         let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) else {
             return;
         };
@@ -5156,7 +5191,7 @@ impl ZaloGuiApp {
     /// Chỉ script đúng thread + đúng trigger mới chạy; outbox drain qua WorkerCmd::SendMessage.
     fn run_message_scripts(
         db: &str,
-        _uin: &str,
+        origin: &crate::account_manager::AccountStamp,
         thread_id: &str,
         snapshot: &[Thread],
         fresh: &[ChatMessage],
@@ -5180,6 +5215,9 @@ impl ZaloGuiApp {
                 match crate::thread_script::run_script(db, snapshot, thread_id, s, &ev) {
                     Ok(out) => {
                         for o in out.outbox {
+                            if !background_send_allowed(origin) {
+                                break;
+                            }
                             if let Some(wtx) = WORKER_TX.get() {
                                 // Tái dùng SendMessage có sẵn; is_group suy từ snapshot.
                                 let is_group = snapshot
@@ -5595,7 +5633,7 @@ impl ZaloGuiApp {
     }
 
     /// The account activation the GUI currently shows.
-    fn gui_account_stamp(&self) -> crate::account_manager::AccountStamp {
+    fn stamp(&self) -> crate::account_manager::AccountStamp {
         crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch)
     }
 
@@ -5607,7 +5645,7 @@ impl ZaloGuiApp {
         if self.local_wipe_pending {
             return;
         }
-        let stamp = self.gui_account_stamp();
+        let stamp = self.stamp();
         let db = crate::store::db_path_for_account(&self.user_uin);
         let tid = thread_id.to_string();
         let reply_tid = tid.clone();
@@ -5636,7 +5674,7 @@ impl ZaloGuiApp {
         seq: u64,
         target: bool,
     ) {
-        let stamp = self.gui_account_stamp();
+        let stamp = self.stamp();
         let db = crate::store::db_path_for_account(&self.user_uin);
         let tid = thread_id.to_string();
         let reply_tid = tid.clone();
@@ -6222,6 +6260,24 @@ impl ZaloGuiApp {
                     self.qr_state = QrVisualState::ExpiredOrFailed;
                     self.qr_expires_at_ui_time = None;
                     self.qr_status = err;
+                }
+                GuiEvent::LoginSuccess { .. } if self.account_switch_in_flight => {
+                }
+                GuiEvent::SessionRefreshed { origin, name, uin, avatar } => {
+                    if crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch)
+                        && uin == self.user_uin
+                    {
+                        if !name.is_empty() {
+                            self.user_name = name;
+                        }
+                        if avatar.is_some() {
+                            self.user_avatar = avatar;
+                        }
+                        if !self.split_priority_state.has_in_flight() {
+                            self.restore_split_priority_inbox_for_uin(Some(&uin));
+                        }
+                        self.status_msg = "Trực tuyến · Đồng bộ thời gian thực".into();
+                    }
                 }
                 GuiEvent::LoginSuccess { name, uin, avatar } => {
                     // Đổi acc: flush note pending của acc cũ TRƯỚC khi đổi identity,
@@ -6845,7 +6901,9 @@ impl ZaloGuiApp {
                     }
                     self.status_msg = format!("Trực tuyến · Cập nhật {}", crate::ui::clock());
                 }
-                GuiEvent::SessionExpired(reason) => {
+                GuiEvent::SessionExpired { origin, .. }
+                    if !crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::SessionExpired { origin: _, reason } => {
                     self.flush_personal_note();
                     self.close_notes_for_identity_change();
                     self.reset_backup_ui();
@@ -6898,10 +6956,18 @@ impl ZaloGuiApp {
                     self.reset_session_ui_after_logout();
                     self.refresh_saved_credentials_cache();
                 }
-                GuiEvent::AccountSwitchFailed(err) => {
+                GuiEvent::AccountSwitchFailed { message, current } => {
                     self.account_switch_in_flight = false;
-                    self.status_msg = err.clone();
-                    self.show_toast(err);
+                    if self.login_in_progress || self.qr_texture.is_some() {
+                        self.login_in_progress = false;
+                        self.qr_texture = None;
+                        self.qr_state = QrVisualState::ExpiredOrFailed;
+                        self.qr_status = "Mã QR cũ đã hết hiệu lực, vui lòng tạo mã mới.".into();
+                        self.login_status_msg = self.qr_status.clone();
+                    }
+                    self.status_msg = message.clone();
+                    self.show_toast(message);
+                    self.reconcile_after_failed_switch(current);
                 }
                 GuiEvent::AccountSwitched {
                     uin,
@@ -6914,8 +6980,11 @@ impl ZaloGuiApp {
                     if epoch < self.active_account_epoch
                         || crate::account_manager::account_epoch() != epoch
                     {
+                        self.account_switch_in_flight = false;
+                        self.switch_reconcile_tried = false;
                         continue;
                     }
+                    self.switch_reconcile_tried = false;
                     let prev_uin = self.user_uin.clone();
                     self.flush_personal_note();
                     self.flush_group_note_pending();
@@ -8184,7 +8253,7 @@ impl ZaloGuiApp {
                     }
                 }
                 GuiEvent::PrivacyFlagLoaded { stamp, thread_id, seq, result } => {
-                    let active = self.gui_account_stamp();
+                    let active = self.stamp();
                     if let Err(e) = &result {
                         crate::logger::log_error("gui::privacy_flag_read", e);
                     }
@@ -8192,7 +8261,7 @@ impl ZaloGuiApp {
                     self.privacy_flags.on_loaded(&stamp, &active, &thread_id, seq, result);
                 }
                 GuiEvent::PrivacyFlagSaved { stamp, thread_id, seq, result } => {
-                    let active = self.gui_account_stamp();
+                    let active = self.stamp();
                     let outcome = self.privacy_flags.on_saved(&stamp, &active, &thread_id, seq, result.is_ok());
                     if let crate::privacy_flag::SaveOutcome::Reload(next) = outcome {
                         if let Err(e) = &result {
@@ -8209,7 +8278,10 @@ impl ZaloGuiApp {
                     self.group_stats_cache
                         .insert(thread_id, (std::time::Instant::now(), stats));
                 }
+                GuiEvent::RefreshFinished { origin, .. }
+                    if !crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::RefreshFinished {
+                    origin: _,
                     threads,
                     messages,
                     errors,
@@ -8983,18 +9055,22 @@ impl ZaloGuiApp {
                     }
                 }
                 GuiEvent::MessageScriptsDue { uin, pending } => {
-                    if uin == self.user_uin {
+                    if uin == self.user_uin && !self.account_switch_in_flight {
+                        let origin = self.stamp();
                         let db = crate::store::db_path_for_account(&uin);
                         let snapshot = self.threads.clone();
                         let tx = self.event_tx.clone();
                         std::thread::spawn(move || {
                             for (tid, fresh) in &pending {
-                                Self::run_message_scripts(&db, &uin, tid, &snapshot, fresh, &tx);
+                                Self::run_message_scripts(&db, &origin, tid, &snapshot, fresh, &tx);
                             }
                         });
                     }
                 }
+                GuiEvent::ThreadScriptRunResult { origin, .. }
+                    if !crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::ThreadScriptRunResult {
+                    origin: _,
                     thread_id,
                     output,
                     outbox,
@@ -9002,6 +9078,11 @@ impl ZaloGuiApp {
                     is_group,
                     logs,
                 } => {
+                    let outbox = if outbox.is_empty() || self.send_gate_closed() {
+                        Vec::new()
+                    } else {
+                        outbox
+                    };
                     for o in &outbox {
                         if let Some(wtx) = WORKER_TX.get() {
                             let _ = wtx.send(WorkerCmd::SendMessage {
@@ -10340,6 +10421,12 @@ impl ZaloGuiApp {
 }
 
 /// Visual lifecycle state of the login QR stage.
+/// A background producer (message script) may still send for `origin`.
+fn background_send_allowed(origin: &crate::account_manager::AccountStamp) -> bool {
+    !worker::SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst)
+        && crate::account_manager::active_stamp() == *origin
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QrVisualState {
     Loading,
@@ -11642,9 +11729,55 @@ impl ZaloGuiApp {
         self.forward_category.clear();
         self.flush_group_note_pending();
         self.status_msg = "Đang chuyển tài khoản…".into();
-        if let Some(tx) = WORKER_TX.get() {
-            let _ = tx.send(WorkerCmd::SwitchAccount { target_uin });
+        self.queue_switch(target_uin);
+    }
+
+    /// Queue a switch. Background producers stop from this moment, not only once the worker
+    /// picks the command up, so nothing of the old account is queued behind it.
+    fn queue_switch(&mut self, target_uin: String) {
+        worker::SWITCH_IN_PROGRESS.store(true, std::sync::atomic::Ordering::SeqCst);
+        let queued = WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::SwitchAccount { target_uin }).is_ok());
+        if !queued {
+            worker::SWITCH_IN_PROGRESS.store(false, std::sync::atomic::Ordering::SeqCst);
+            self.account_switch_in_flight = false;
+            self.show_error_toast("Không gửi được yêu cầu chuyển tài khoản. Vui lòng thử lại.", None);
         }
+    }
+
+    /// Show the signed-out screen with a fresh QR request, so the login pane never waits on a
+    /// QR task the failed switch aborted.
+    fn sign_out_ui_and_request_qr(&mut self) {
+        self.reset_session_ui_after_logout();
+        self.refresh_saved_credentials_cache();
+        self.login_in_progress = true;
+        self.reset_qr_loading("Đang xin mã QR mới…");
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::RequestQr);
+        }
+    }
+
+    /// After a failed switch the worker still holds `current`. When the GUI shows another
+    /// account (a login finished while the switch was pending), adopt the worker's account by
+    /// switching to it once; when the worker holds none, show the signed-out state.
+    fn reconcile_after_failed_switch(&mut self, current: crate::account_manager::AccountStamp) {
+        if current.uin == self.user_uin && self.is_logged_in {
+            self.active_account_epoch = current.epoch;
+            return;
+        }
+        if current.uin.is_empty() {
+            self.sign_out_ui_and_request_qr();
+            return;
+        }
+        if self.switch_reconcile_tried {
+            crate::logger::log_error("gui::account_switch", "reconcile switch failed; signing the GUI out");
+            self.switch_reconcile_tried = false;
+            self.sign_out_ui_and_request_qr();
+            return;
+        }
+        self.switch_reconcile_tried = true;
+        self.account_switch_in_flight = true;
+        self.status_msg = "Đang đồng bộ lại tài khoản…".into();
+        self.queue_switch(current.uin);
     }
 
     /// Open the login screen to sign in one more account while keeping the current one.
@@ -11707,11 +11840,7 @@ impl ZaloGuiApp {
         self.login_status_msg.clear();
         self.password_input.clear();
         self.status_msg = "Đã thoát thêm tài khoản".into();
-        if let Some(tx) = WORKER_TX.get() {
-            let _ = tx.send(WorkerCmd::SwitchAccount {
-                target_uin: prev_uin,
-            });
-        }
+        self.queue_switch(prev_uin);
     }
 
     fn show_toast(&mut self, msg: impl Into<String>) {

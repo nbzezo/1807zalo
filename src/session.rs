@@ -1241,14 +1241,21 @@ impl Session {
 
     /// Load a previously saved session from disk and restore cookies, keys, and endpoints.
     pub fn load_from_file(&mut self, path: &str) -> Result<()> {
-        use base64::Engine;
         let raw = std::fs::read_to_string(path)?;
-        let opened = crate::session_vault::open_session_json(&raw)?;
+        self.load_from_str(&raw, Some(path))
+    }
+
+    /// Load a saved session from its file contents. A legacy plaintext file is sealed again at
+    /// `reseal_path` when one is given.
+    pub fn load_from_str(&mut self, raw: &str, reseal_path: Option<&str>) -> Result<()> {
+        use base64::Engine;
+        let opened = crate::session_vault::open_session_json(raw)?;
         let saved: SavedSession = serde_json::from_str(opened.plaintext.as_str())?;
         if opened.was_legacy_plaintext {
-            if let Ok(sealed) = crate::session_vault::seal_session_json(opened.plaintext.as_bytes())
-            {
-                let _ = crate::data_dir::write_private_atomic(std::path::Path::new(path), &sealed);
+            if let Some(path) = reseal_path {
+                if let Ok(sealed) = crate::session_vault::seal_session_json(opened.plaintext.as_bytes()) {
+                    let _ = crate::data_dir::write_private_atomic(std::path::Path::new(path), &sealed);
+                }
             }
         }
         if self.proxy_url.is_none() {

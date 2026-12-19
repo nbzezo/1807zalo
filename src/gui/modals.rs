@@ -1642,6 +1642,8 @@ impl ZaloGuiApp {
         let mut jump_to_tid: Option<String> = None;
         let mut quick_reply_send: Option<(String, bool, String)> = None;
         let mut close_popup = false;
+        let send_open = crate::account_bind::send_allowed(self.account_switch_in_flight);
+        let mut quick_reply_blocked = false;
 
         if let Some(ref mut popup) = self.incoming_popup {
             let bubble_mode = self.settings.tray_bubble_mode;
@@ -2057,7 +2059,9 @@ impl ZaloGuiApp {
                                         )
                                         .on_hover_cursor(CursorIcon::PointingHand)
                                         .clicked();
-                                    if (enter_send || btn_send) && !draft_local.trim().is_empty() {
+                                    if (enter_send || btn_send) && !draft_local.trim().is_empty() && !send_open {
+                                        quick_reply_blocked = true;
+                                    } else if (enter_send || btn_send) && !draft_local.trim().is_empty() {
                                         quick_reply_send = Some((
                                             tid_cl.clone(),
                                             is_grp,
@@ -2098,6 +2102,9 @@ impl ZaloGuiApp {
             ctx.request_repaint();
         }
         if allow_interact {
+            if quick_reply_blocked {
+                self.show_toast("Đang chuyển tài khoản…");
+            }
             if let Some((tid, is_group, text)) = quick_reply_send {
                 let now_ts = crate::login::unix_now();
                 let now_time = crate::ui::clock();
@@ -7859,6 +7866,7 @@ impl ZaloGuiApp {
             self.schedule_editing_id = Some(item.id);
             self.schedule_custom_input = crate::scheduler::format_schedule_time(item.deliver_at);
         }
+        let action_send_now = if action_send_now.is_some() && self.send_gate_closed() { None } else { action_send_now };
         if let Some(item) = action_send_now {
             match crate::scheduler::cancel_scheduled_message(&sched_db, item.id) {
                 Ok(true) => {}
@@ -9595,14 +9603,20 @@ impl ZaloGuiApp {
                             accept: false,
                             cam_start_off: false,
                         });
-                        let _ = tx.send(WorkerCmd::SendMessage {
-                            client_id: None,
-                            to_id: call.partner_id.clone(),
-                            text: tpl,
-                            is_group: false,
-                        });
+                        if crate::account_bind::send_allowed(self.account_switch_in_flight) {
+                            let _ = tx.send(WorkerCmd::SendMessage {
+                                client_id: None,
+                                to_id: call.partner_id.clone(),
+                                text: tpl,
+                                is_group: false,
+                            });
+                        }
                     }
-                    self.show_toast("Đã từ chối và gửi phản hồi nhanh");
+                    self.show_toast(if crate::account_bind::send_allowed(self.account_switch_in_flight) {
+                        "Đã từ chối và gửi phản hồi nhanh"
+                    } else {
+                        "Đã từ chối cuộc gọi; chưa gửi phản hồi vì đang chuyển tài khoản"
+                    });
                     self.active_call = None;
                 } else if dismiss_quick_reply {
                     call.quick_reply_popover_open = false;
@@ -11838,7 +11852,7 @@ impl ZaloGuiApp {
                 });
             });
 
-        if submit_share {
+        if submit_share && !self.send_gate_closed() {
             let selected_targets: Vec<(String, bool, String)> = self
                 .forward_selected_ids
                 .iter()
