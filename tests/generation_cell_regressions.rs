@@ -284,8 +284,8 @@ fn message_poll_and_refresh_drop_results_of_a_superseded_generation() {
     let tail = arms.rsplit("None => {").next().expect("None arm");
     let tail: String = tail.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        tail.contains("|| !POLL_STATE.is_current(&gen) { IS_POLLING.store(false, std::sync::atomic::Ordering::SeqCst); return; }"),
-        "a rejected batch clears IS_POLLING and returns before delivery: {tail}"
+        tail.contains("|| !POLL_STATE.is_current(&gen) { return; }") && poll.contains("let _poll_turn = poll_turn;"),
+        "a rejected batch returns before delivery, releasing the turn's poll slot: {tail}"
     );
 
     let refresh = between(&w, "ref cmd @ (WorkerCmd::RefreshThreads | WorkerCmd::RefreshThreadsManual) => {", "WorkerCmd::PollMessages {");

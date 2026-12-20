@@ -4015,7 +4015,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 let poll_gen = poll_stamp.epoch;
                                 let ctrl_res = {
                                     let mut st = gen.lock().await;
-                                    crate::call::poll_control_events_raw(&s_snap, &mut st).await
+                                    tokio::select! {
+                                        res = crate::call::poll_control_events_raw(&s_snap, &mut st) => res,
+                                        () = crate::poll_slot::until_changed(&poll_stamp, crate::account_manager::active_stamp) => continue,
+                                    }
                                 };
                                 if let Ok(raw) = ctrl_res {
                                     if !crate::generation_cell::batch_applies(&CTRL_POLL_STATE, &gen, &poll_stamp, &crate::account_manager::active_stamp()) {
@@ -5842,16 +5845,19 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             epoch: poll_epoch,
                             known_threads,
                         } => {
-                            static IS_POLLING: std::sync::atomic::AtomicBool =
-                                std::sync::atomic::AtomicBool::new(false);
-                            if IS_POLLING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                            static MESSAGE_POLL: crate::poll_slot::PollSlot = crate::poll_slot::PollSlot::new();
+                            let turn = crate::account_manager::AccountStamp::new(account_uin.clone(), poll_epoch);
+                            let Some(poll_turn) =
+                                MESSAGE_POLL.try_take(&turn, &crate::account_manager::active_stamp())
+                            else {
                                 continue;
-                            }
+                            };
 
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
+                                let _poll_turn = poll_turn;
                                 let (s, gen) = {
                                     let g = session_clone.lock().await;
                                     (g.clone(), POLL_STATE.current())
@@ -5883,7 +5889,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         }
                                         let poll_res = {
                                             let mut ps = gen.lock().await;
-                                            crate::chat::get_chat_from_polling(&s, &mut ps).await
+                                            tokio::select! {
+                                                res = crate::chat::get_chat_from_polling(&s, &mut ps) => res,
+                                                () = crate::poll_slot::until_changed(&turn, crate::account_manager::active_stamp) => break,
+                                            }
                                         };
                                         match poll_res {
                                             Ok(lp_resp) => {
@@ -5945,7 +5954,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             if !session_matches_active(&s)
                                                 || crate::account_manager::account_epoch() != poll_epoch
                                             {
-                                                IS_POLLING.store(false, std::sync::atomic::Ordering::SeqCst);
                                                 return;
                                             }
                                             if crate::session::SessionStatus::from_error(&e)
@@ -5954,7 +5962,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 if QR_LOGIN_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
                                                     || !session_matches_active(&s)
                                                 {
-                                                    IS_POLLING.store(false, std::sync::atomic::Ordering::SeqCst);
                                                     return;
                                                 }
                                                 let origin = crate::account_manager::AccountStamp::new(
@@ -5989,7 +5996,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 &s, &account_uin, poll_epoch,
                                             ) || !POLL_STATE.is_current(&gen)
                                             {
-                                                IS_POLLING.store(false, std::sync::atomic::Ordering::SeqCst);
                                                 return;
                                             }
                                             temp_threads.retain(|t| !t.messages.is_empty());
@@ -6086,7 +6092,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         }
                                     }
                                 }
-                                IS_POLLING.store(false, std::sync::atomic::Ordering::SeqCst);
                             });
                         }
                         WorkerCmd::SyncHistory { threads } => {
