@@ -641,6 +641,11 @@ fn persist_batch_is_active(batch: &crate::persist_queue::PersistBatch) -> bool {
 }
 
 pub enum WorkerCmd {
+    /// "Thử lại" on the connection banner: reconnect the active socket at once if it is still
+    /// waiting out the backoff `ticket` names (see [`crate::connection_state::retry_applies`]).
+    ReconnectNow {
+        ticket: crate::connection_state::RetryTicket,
+    },
     /// Select a Desktop backup without blocking the GUI.
     PickDesktopBackup {
         operation: std::sync::Arc<BackupOperation>,
@@ -1633,10 +1638,24 @@ pub(super) async fn expire_if_current(
     true
 }
 
+/// Retry presses forwarded from the command loop to the `zpw_ws` supervisor.
+static WS_RETRY_TX: std::sync::OnceLock<
+    tokio::sync::mpsc::Sender<crate::connection_state::RetryTicket>,
+> = std::sync::OnceLock::new();
+
+/// The live sign-in generation (the poll generation id a GUI socket is started for); the
+/// connection banner only shows the snapshot of this generation.
+pub(super) fn live_link_generation() -> u64 {
+    POLL_STATE.current_with_id().0
+}
+
 /// The GUI's running `zpw_ws` socket and the identity it was started for.
 struct WsLink {
     rx: tokio::sync::mpsc::UnboundedReceiver<crate::socket::WsEvent>,
     status: tokio::sync::watch::Receiver<crate::socket::LinkStatus>,
+    /// False once the socket task dropped its status sender (stop waiting on changes).
+    status_open: bool,
+    retry: std::sync::Arc<crate::socket::ReconnectSignal>,
     identity: crate::ws_supervisor::LinkIdentity,
     gen: std::sync::Arc<tokio::sync::Mutex<crate::chat::PollState>>,
 }
@@ -1647,14 +1666,27 @@ const SWITCH_SETTLE_POLLS: u32 = 240;
 
 /// Confirm over HTTP a session the socket refused, and sign out only while that same
 /// session (account, cookie and poll generation) is still the live one and no switch is
-/// still being applied.
+/// still being applied. The verdict reaches the connection banner only while `rejection` is
+/// still the board's latest observation (see
+/// [`crate::connection_state::ConnectionBoard::resolve_rejection`]).
 async fn confirm_ws_rejection(
     session: std::sync::Arc<tokio::sync::Mutex<Session>>,
     identity: crate::ws_supervisor::LinkIdentity,
     gen: std::sync::Arc<tokio::sync::Mutex<crate::chat::PollState>>,
+    rejection: Option<u64>,
     gui_tx: GuiTx,
     ctx: egui::Context,
 ) {
+    let resolve = |ev: crate::connection_state::ConnEvent| {
+        rejection.and_then(|token| {
+            crate::connection_state::board().resolve_rejection_now(
+                &identity.stamp(),
+                identity.generation,
+                token,
+                &ev,
+            )
+        })
+    };
     let still_current = |s: &Session| {
         let sek = s.zpw_sek.clone().unwrap_or_default();
         POLL_STATE.is_current(&gen)
@@ -1703,6 +1735,9 @@ async fn confirm_ws_rejection(
             crate::logger::log_sync(&format!(
                 "WS auth rejection not confirmed over HTTP ({verdict:?}), retrying after cooldown"
             ));
+            if resolve(crate::connection_state::ConnEvent::Unavailable).is_some() {
+                ctx.request_repaint();
+            }
         }
         crate::ws_supervisor::RejectionAction::Expire => {
             if QR_LOGIN_ACTIVE.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1710,6 +1745,7 @@ async fn confirm_ws_rejection(
             }
             let origin = identity.stamp();
             if expire_if_current_gen(&session, &origin, &gen).await {
+                let _ = resolve(crate::connection_state::ConnEvent::SessionExpired);
                 let _ = gui_tx.send(GuiEvent::SessionExpired {
                     origin: origin.clone(),
                     reason: "Máy chủ Zalo từ chối phiên đăng nhập (zpw_sek đã hết hạn)".into(),
@@ -3484,6 +3520,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                     tokio::spawn(async move {
                         let mut link: Option<WsLink> = None;
                         let mut cooldown: Option<crate::ws_supervisor::Cooldown> = None;
+                        let (retry_tx, mut retry_rx) = tokio::sync::mpsc::channel(4);
+                        let _ = WS_RETRY_TX.set(retry_tx);
+                        let mut shown: Option<crate::connection_state::Snapshot> = None;
                         loop {
                             let (s_snap, wanted, wanted_gen, spawn_owner) = {
                                 let g = s_ws.lock().await;
@@ -3518,9 +3557,25 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             };
                             if let Some(wanted) = wanted {
                                 if let Some(owner) = spawn_owner {
-                                    let (rx, status) =
-                                        crate::socket::spawn_reserved(s_snap.clone(), owner);
-                                    link = Some(WsLink { rx, status, identity: wanted, gen: wanted_gen });
+                                    let handle =
+                                        crate::socket::spawn_reserved_with_retry(s_snap.clone(), owner);
+                                    let snap = crate::connection_state::board().record_now(
+                                        &wanted.stamp(),
+                                        wanted.generation,
+                                        &crate::connection_state::ConnEvent::Link(handle.status.borrow().clone()),
+                                    );
+                                    if shown.as_ref() != Some(&snap) {
+                                        ctx_ws.request_repaint();
+                                    }
+                                    shown = Some(snap);
+                                    link = Some(WsLink {
+                                        rx: handle.events,
+                                        status: handle.status,
+                                        status_open: true,
+                                        retry: handle.retry,
+                                        identity: wanted,
+                                        gen: wanted_gen,
+                                    });
                                 } else if link.as_ref().is_some_and(|l| l.identity != wanted) {
                                     link = None;
                                 }
@@ -3528,12 +3583,33 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     let ws_uin = l.identity.uin.clone();
                                     let ws_gen = l.identity.epoch;
                                     let mut ended = false;
-                                    match tokio::time::timeout(
-                                        Duration::from_millis(1500),
-                                        l.rx.recv(),
-                                    )
-                                    .await
-                                    {
+                                    let woke = tokio::select! {
+                                        ev = l.rx.recv() => Ok(ev),
+                                        changed = l.status.changed(), if l.status_open => {
+                                            l.status_open = changed.is_ok();
+                                            Err(())
+                                        }
+                                        Some(ticket) = retry_rx.recv() => {
+                                            let stamp = l.identity.stamp();
+                                            let status = l.status.borrow().clone();
+                                            if crate::connection_state::retry_applies(
+                                                &ticket,
+                                                &crate::account_manager::active_stamp(),
+                                                SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst),
+                                                live_link_generation(),
+                                                &crate::connection_state::RunningLink {
+                                                    stamp: &stamp,
+                                                    generation: l.identity.generation,
+                                                    status: &status,
+                                                },
+                                            ) {
+                                                l.retry.request(ticket.wait);
+                                            }
+                                            Err(())
+                                        }
+                                        _ = tokio::time::sleep(Duration::from_millis(1500)) => Err(()),
+                                    };
+                                    match woke {
                                         Ok(Some(ev)) => {
                                             if !session_matches_activation(&s_snap, &ws_uin, ws_gen)
                                                 || !POLL_STATE.is_current(&l.gen)
@@ -3731,9 +3807,18 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             }
                                         }
                                         Ok(None) => ended = true,
-                                        Err(_) => {}
+                                        Err(()) => {}
                                     }
                                     let status = l.status.borrow().clone();
+                                    let snap = crate::connection_state::board().record_now(
+                                        &l.identity.stamp(),
+                                        l.identity.generation,
+                                        &crate::connection_state::ConnEvent::Link(status.clone()),
+                                    );
+                                    if shown.as_ref() != Some(&snap) {
+                                        ctx_ws.request_repaint();
+                                    }
+                                    shown = Some(snap);
                                     if status == crate::socket::LinkStatus::Online {
                                         cooldown = None;
                                     }
@@ -3749,10 +3834,15 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                     &ended_link.identity,
                                                     tokio::time::Instant::now(),
                                                 ));
+                                                let rejection = crate::connection_state::board().pending_rejection(
+                                                    &ended_link.identity.stamp(),
+                                                    ended_link.identity.generation,
+                                                );
                                                 tokio::spawn(confirm_ws_rejection(
                                                     s_ws.clone(),
                                                     ended_link.identity,
                                                     ended_link.gen,
+                                                    rejection,
                                                     gui_tx_ws.clone(),
                                                     ctx_ws.clone(),
                                                 ));
@@ -3765,6 +3855,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             } else {
                                 link = None;
+                                crate::connection_state::board().clear();
+                                shown = None;
                                 tokio::time::sleep(Duration::from_secs(3)).await;
                             }
                         }
@@ -4263,7 +4355,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             )
                             .await;
                         }
-                        WorkerCmd::SwitchAccount { target_uin, seq } => {
+                        WorkerCmd::ReconnectNow { ticket } => {
+                            if let Some(tx) = WS_RETRY_TX.get() {
+                                let _ = tx.try_send(ticket);
+                            }
+                        }
+                                                WorkerCmd::SwitchAccount { target_uin, seq } => {
                             if let Some(operation) = backup_operation.take() {
                                 operation.cancel();
                             }

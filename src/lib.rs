@@ -71,6 +71,7 @@ pub mod proxy_tunnel;
 pub mod download;
 pub mod auto_reply;
 pub mod socket;
+pub mod connection_state;
 /// Pure decisions of the GUI's WebSocket supervisor (identity, cooldown, rejection policy).
 pub mod ws_supervisor;
 pub mod storage_manager;
