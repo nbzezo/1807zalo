@@ -5950,6 +5950,7 @@ impl ZaloGuiApp {
         self.user_uin.clear();
         self.user_avatar = None;
         crate::account_manager::set_active_uin("");
+        crate::socket::revoke_active_owner();
         self.active_account_epoch = crate::account_manager::account_epoch();
         self.settings.save();
         self.background_unread.clear();
@@ -7314,7 +7315,6 @@ impl ZaloGuiApp {
                         continue;
                     }
                     self.switch_reconcile_tried = false;
-                    worker::SWITCH_IN_PROGRESS.store(false, std::sync::atomic::Ordering::SeqCst);
                     self.active_call = None;
                     self.ringing_call_id = None;
                     if let Some(call) = self.deferred_incoming_call.take() {
@@ -7337,6 +7337,7 @@ impl ZaloGuiApp {
                     self.user_uin = uin;
                     crate::account_manager::set_active_uin(&self.user_uin);
                     self.active_account_epoch = epoch;
+                    worker::SWITCH_IN_PROGRESS.store(false, std::sync::atomic::Ordering::SeqCst);
                     self.send2me_id = send2me_id;
                     let switch_now = crate::login::unix_now();
                     self.settings.switch_account_preferences(
@@ -12249,6 +12250,7 @@ impl ZaloGuiApp {
         self.user_name.clear();
         self.user_uin.clear();
         crate::account_manager::set_active_uin("");
+        crate::socket::revoke_active_owner();
         self.active_account_epoch = crate::account_manager::account_epoch();
         self.settings.save();
         if let Ok(mut kt) = KNOWN_THREADS.lock() {
