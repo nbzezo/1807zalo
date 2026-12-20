@@ -1089,11 +1089,19 @@ pub enum WorkerCmd {
     SetProxy {
         proxy_url: String,
     },
+    /// Download an attachment for the account `origin` (checked against the live session
+    /// before the transfer starts).
     DownloadFile {
+        origin: crate::account_manager::AccountStamp,
         url: String,
         file_name: String,
         download_dir: String,
         backup_scope: std::sync::Arc<BackupMediaScope>,
+    },
+    /// Stop the attachment download `id` (from `GuiEvent::DownloadStarted`) and remove its
+    /// partial file.
+    CancelDownload {
+        id: u64,
     },
     /// Save a photo or video into the configured user download directory
     /// (falling back to [`crate::account_manager::os_downloads_dir`]);
@@ -1177,8 +1185,10 @@ static CTRL_POLL_STATE: std::sync::LazyLock<crate::generation_cell::GenerationCe
 
 /// Start a new account generation for both long-poll cursors without waiting for a poll that
 /// still holds the old ones. Call it inside the session-lock section that installs or clears
-/// the session, before the new identity is published.
+/// the session, before the new identity is published. Attachment downloads of the old
+/// session are cancelled too.
 fn replace_poll_generation() {
+    cancel_all_downloads();
     POLL_STATE.replace(crate::chat::PollState::default());
     CTRL_POLL_STATE.replace(crate::call::CtrlPollState::default());
     crate::socket::revoke_active_owner();
@@ -4744,6 +4754,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             }
                             QR_LOGIN_ACTIVE.store(true, std::sync::atomic::Ordering::SeqCst);
                             crate::account_manager::set_active_uin("");
+                            cancel_all_downloads();
                             call_bridge.drop_stale_call();
                             reset_archived_chat_version();
                             if let Some(task) = current_qr_task.take() {
@@ -9555,6 +9566,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::DownloadFile {
+                            origin,
                             url,
                             file_name,
                             download_dir,
@@ -9576,21 +9588,36 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 });
                                 continue;
                             }
+                            let (ticket, mut cancel) =
+                                DownloadTicket::start(origin.clone(), file_name.clone(), gui_tx.clone());
                             let session_clone = session.clone();
-                            let gui_tx_clone = gui_tx.clone();
-                            let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
-                                let client = session_clone.lock().await.http.clone();
-                                let res = download_attachment_with_original_name(
-                                    &client,
-                                    &url,
-                                    &file_name,
-                                    &download_dir,
+                                let res = match download_client_for(
+                                    &session_clone,
+                                    &ticket.origin,
+                                    ticket.generation,
+                                    &mut cancel,
                                 )
-                                .await;
-                                let _ = gui_tx_clone.send(GuiEvent::FileDownloaded(res));
-                                ctx_clone.request_repaint();
+                                .await
+                                {
+                                    Ok(client) => {
+                                        download_attachment_with_original_name(
+                                            client,
+                                            &url,
+                                            &file_name,
+                                            &download_dir,
+                                            cancel,
+                                            ticket.reporter(),
+                                        )
+                                        .await
+                                    }
+                                    Err(e) => Err(e),
+                                };
+                                ticket.finish(res);
                             });
+                        }
+                        WorkerCmd::CancelDownload { id } => {
+                            DOWNLOADS.cancel(id);
                         }
                         WorkerCmd::SaveMedia {
                             url,
@@ -10438,15 +10465,168 @@ pub(crate) async fn stream_response_to_unique_file(
     Ok((final_name, dest_path))
 }
 
+/// Cancel switches of the attachment downloads in flight.
+static DOWNLOADS: crate::download::Registry = crate::download::Registry::new();
+
+/// Stop every attachment download in flight; the session they started with is being
+/// replaced or cleared.
+fn cancel_all_downloads() {
+    DOWNLOADS.cancel_all();
+}
+
+/// One attachment download as the worker tracks it. Dropping it (normal end, or the task
+/// being aborted) unregisters the download and tells the GUI, stamped with the account
+/// that asked for it, so the notice never outlives the transfer.
+struct DownloadTicket {
+    registration: crate::download::Registration,
+    origin: crate::account_manager::AccountStamp,
+    /// Poll generation when the download was accepted; a relogin replaces it.
+    generation: u64,
+    gui_tx: GuiTx,
+    result: Option<Result<(String, String), String>>,
+}
+
+impl DownloadTicket {
+    fn start(
+        origin: crate::account_manager::AccountStamp,
+        file_name: String,
+        gui_tx: GuiTx,
+    ) -> (Self, tokio::sync::watch::Receiver<bool>) {
+        let (registration, cancel) = DOWNLOADS.register();
+        let generation = POLL_STATE.current_with_id().0;
+        let _ = gui_tx.send(GuiEvent::DownloadStarted {
+            id: registration.id(),
+            origin: origin.clone(),
+            file_name,
+        });
+        (Self { registration, origin, generation, gui_tx, result: None }, cancel)
+    }
+
+    fn reporter(&self) -> DownloadReporter {
+        DownloadReporter { id: self.registration.id(), origin: self.origin.clone(), gui_tx: self.gui_tx.clone() }
+    }
+
+    fn finish(mut self, result: Result<(String, String), String>) {
+        self.result = Some(result);
+    }
+}
+
+impl Drop for DownloadTicket {
+    fn drop(&mut self) {
+        let _ = self.gui_tx.send(GuiEvent::DownloadFinished {
+            id: self.registration.id(),
+            origin: self.origin.clone(),
+            result: self.result.take(),
+        });
+    }
+}
+
+/// Sends progress of one download to the GUI (`GuiTx::send` also wakes the GUI).
+struct DownloadReporter {
+    id: u64,
+    origin: crate::account_manager::AccountStamp,
+    gui_tx: GuiTx,
+}
+
+impl DownloadReporter {
+    fn report(&self, received: u64, total: Option<u64>) {
+        let _ = self.gui_tx.send(GuiEvent::DownloadProgress {
+            id: self.id,
+            origin: self.origin.clone(),
+            received,
+            total,
+        });
+    }
+}
+
+/// [`crate::download::Fetch`] over the session's download client. Errors drop the URL
+/// (`without_url`), so a signed link never reaches a toast or a log.
+struct HttpFetch {
+    client: reqwest::Client,
+    url: String,
+}
+
+impl crate::download::Fetch for HttpFetch {
+    fn fetch(&mut self, resume: Option<crate::download::Resume>) -> crate::download::FetchFuture<'_> {
+        let mut req = self.client.get(&self.url);
+        if let Some(r) = resume {
+            req = req
+                .header(reqwest::header::RANGE, crate::download::range_header(r.from))
+                .header(reqwest::header::IF_RANGE, r.etag);
+        }
+        Box::pin(async move {
+            let resp = req.send().await.map_err(|e| e.without_url().to_string())?;
+            let header = |name: reqwest::header::HeaderName| {
+                resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned)
+            };
+            let head = crate::download::Head {
+                status: resp.status().as_u16(),
+                content_length: resp.content_length(),
+                accept_ranges: header(reqwest::header::ACCEPT_RANGES),
+                etag: header(reqwest::header::ETAG),
+                content_range: header(reqwest::header::CONTENT_RANGE),
+            };
+            let body: crate::download::Body = Box::pin(futures_util::stream::unfold(resp, |mut r| async move {
+                match r.chunk().await {
+                    Ok(Some(bytes)) => Some((Ok(crate::download::Chunk::new(bytes)), r)),
+                    Ok(None) => None,
+                    Err(e) => Some((Err(e.without_url().to_string()), r)),
+                }
+            }));
+            Ok(crate::download::Reply { head, body })
+        })
+    }
+}
+
+/// Take the download client of the live session, only while it still belongs to `origin`
+/// and to the poll generation the download was accepted in, checked under the session lock.
+/// Waiting for the lock ends at once on cancel.
+async fn download_client_for(
+    session: &tokio::sync::Mutex<Session>,
+    origin: &crate::account_manager::AccountStamp,
+    generation: u64,
+    cancel: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<reqwest::Client, String> {
+    let s = tokio::select! {
+        biased;
+        _ = crate::download::cancelled(cancel) => {
+            return Err(crate::download::DownloadError::Cancelled.to_string());
+        }
+        s = session.lock() => s,
+    };
+    if *cancel.borrow() {
+        return Err(crate::download::DownloadError::Cancelled.to_string());
+    }
+    let session_uin = s.login.as_ref().map(|l| l.uin.as_str());
+    if !crate::download::session_still_owns(
+        origin,
+        session_uin,
+        &crate::account_manager::active_stamp(),
+        SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst),
+        generation,
+        POLL_STATE.current_with_id().0,
+    ) {
+        crate::logger::log_error("worker::stale_account", "warning: dropped attachment download: account changed");
+        return Err("Tài khoản đã đổi, đã dừng tải tập tin.".into());
+    }
+    s.download_client().map_err(|_| {
+        crate::logger::log_error("worker::download", "download client could not be built");
+        "Không tạo được kết nối tải tập tin.".to_string()
+    })
+}
+
 /// Download a Zalo file attachment (`share.file` / `chat.file` / `/renewMedia`) and save it
 /// directly inside the resolved user download directory using the sender's original filename
-/// instead of `renewMedia.doc` (#74), streaming directly to disk without buffering the whole
-/// file in RAM.
+/// instead of `renewMedia.doc` (#74). The transfer itself is [`crate::download::download`]:
+/// idle-bounded, cancellable, resumable only when safe, and leaving no file behind on
+/// failure.
 async fn download_attachment_with_original_name(
-    client: &reqwest::Client,
+    client: reqwest::Client,
     url: &str,
     file_name: &str,
     download_dir: &str,
+    mut cancel: tokio::sync::watch::Receiver<bool>,
+    reporter: DownloadReporter,
 ) -> Result<(String, String), String> {
     let dl_dir = download_dir.to_owned();
     let target_dir = tokio::task::spawn_blocking(move || {
@@ -10456,18 +10636,12 @@ async fn download_attachment_with_original_name(
     .map_err(|e| format!("Lỗi tác vụ kiểm tra thư mục tải về: {e}"))??;
 
     let clean_name = crate::chat::resolve_attachment_file_name(Some(file_name), file_name, url);
-    let mut resp = client
-        .get(url)
-        .send()
+    let mut fetch = HttpFetch { client, url: url.to_owned() };
+    let mut on_progress = |n: u64, total: Option<u64>| reporter.report(n, total);
+    crate::download::download(&mut fetch, target_dir, clean_name, &mut cancel, &mut on_progress)
         .await
-        .map_err(|e| format!("Không thể tải tập tin: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("Máy chủ trả về mã HTTP {}", resp.status()));
-    }
-
-    let (final_name, dest_path) =
-        stream_response_to_unique_file(&mut resp, target_dir, clean_name).await?;
-    Ok((final_name, dest_path.display().to_string()))
+        .map(|(name, path)| (name, path.display().to_string()))
+        .map_err(|e| e.to_string())
 }
 
 /// Download a photo or video and save it directly into the resolved user download directory,

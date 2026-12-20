@@ -64,6 +64,7 @@ pub mod session;
 pub mod session_vault;
 /// One GUI process per data folder: instance lock and "show window" requests.
 pub mod single_instance;
+pub mod download;
 pub mod socket;
 /// Pure decisions of the GUI's WebSocket supervisor (identity, cooldown, rejection policy).
 pub mod ws_supervisor;
