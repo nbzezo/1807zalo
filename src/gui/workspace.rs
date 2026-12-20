@@ -6278,6 +6278,24 @@ impl ZaloGuiApp {
                 ui.set_max_width(central_rect.width());
                 let header_narrow = central_rect.width() < 460.0;
                 let header_compact = central_rect.width() < 560.0;
+                let connection = crate::connection_state::board().view(
+                    &self.user_uin,
+                    self.active_account_epoch,
+                    worker::live_link_generation(),
+                );
+                if connection.banner.is_some() {
+                    let retry = egui::Frame::none()
+                        .inner_margin(Margin::symmetric(12.0, 6.0))
+                        .show(ui, |ui| {
+                            connection_banner::show_with(ui, pal, &connection, !self.account_switch_in_flight)
+                        })
+                        .inner;
+                    if let (Some(ticket), Some(tx)) = (retry, WORKER_TX.get()) {
+                        let _ = tx.send(WorkerCmd::ReconnectNow { ticket });
+                    }
+                } else if let Some(after) = connection.repaint_after {
+                    ctx.request_repaint_after(after);
+                }
                 if let Some((thread_id, thread_name, thread_avatar, is_group, _msg_count, thread_vanish)) =
                     thread_meta
                 {

@@ -24,6 +24,7 @@ use crate::session::Session;
 pub mod a11y;
 pub mod appearance;
 pub mod chat_culling;
+pub mod connection_banner;
 pub mod focus;
 pub mod navigation;
 pub mod responsive;
