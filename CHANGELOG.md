@@ -5,6 +5,14 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-20
+
+### Sửa lỗi
+
+- **Thanh điều hướng tô sáng đúng mục**: "Cloud của tôi" chỉ sáng khi bạn mở nó bằng chính mục đó ở thanh bên trái. Mở Cloud từ danh sách tin nhắn thì "Tất cả tin nhắn" vẫn sáng; "Tất cả tin nhắn" cũng sáng ở mọi thẻ lọc (Cá nhân, Nhóm, Người lạ).
+- **Thẻ "Phiên bản ứng dụng" trong Cài đặt**: Nút "Kiểm tra cập nhật" không còn bị bóp thành một cột chữ dọc khi khung hẹp. Các nút nằm ở hàng riêng, tự xuống dòng; nút xem ghi chú đổi thành "Có gì mới ở v…".
+- **Ghi chú phát hành dễ đọc hơn**: Giữ đúng tiêu đề từng mục, mỗi thay đổi có tiêu đề in đậm và phần giải thích thụt lề bên dưới. Không còn hiện link dạng thô, danh sách PR tự sinh hay dòng "Full Changelog". Thông báo có bản mới chỉ liệt kê các tiêu đề ngắn.
+
 ## [0.13.1] - 2026-12-20
 
 ### Sửa lỗi
