@@ -10140,12 +10140,31 @@ impl eframe::App for ZaloGuiApp {
         drop(self.windows_tray.take());
         #[cfg(not(windows))]
         self.settings.save();
-        if !crate::persist_queue::wait_settled(std::time::Duration::from_secs(3)) {
-            crate::logger::log_error("gui::exit", "thread writes not settled before exit");
+        let threads_settled = crate::persist_queue::wait_settled(std::time::Duration::from_secs(3));
+        let jobs_flushed = crate::store_jobs::shared().flush(std::time::Duration::from_secs(5));
+        if let Some(line) = crate::store_jobs::exit_report(threads_settled, jobs_flushed) {
+            crate::logger::log_error("gui::exit", line);
+            warn_unsaved_on_exit(crate::store_jobs::EXIT_UNSAVED_TEXT);
         }
-        crate::store_jobs::shared().flush(std::time::Duration::from_secs(2));
         std::process::exit(0);
     }
+}
+
+/// Tell the user, once the window is gone, that some writes did not land before exit. On
+/// Windows a modal message box (both UTF-16 buffers are NUL terminated and outlive the call);
+/// elsewhere a line on stderr.
+fn warn_unsaved_on_exit(text: &str) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING};
+        let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let (message, title) = (wide(text), wide(crate::store_jobs::EXIT_UNSAVED_TITLE));
+        unsafe {
+            MessageBoxW(std::ptr::null_mut(), message.as_ptr(), title.as_ptr(), MB_ICONWARNING);
+        }
+    }
+    #[cfg(not(windows))]
+    eprintln!("{text}");
 }
 
 /// Hand a thread write to the worker with its ticket (E7/W5); a batch that never reaches the

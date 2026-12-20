@@ -121,6 +121,25 @@ fn run_contained<T>(label: &'static str, job: impl FnOnce() -> anyhow::Result<T>
         .unwrap_or_else(|_| Err(anyhow::anyhow!("store job panicked ({label})")))
 }
 
+/// Title of the warning shown when writes did not land before exit.
+pub const EXIT_UNSAVED_TITLE: &str = "Chưa lưu xong";
+
+/// Shown after exit when queued writes (thread list, drafts, settings, privacy switches) did not
+/// land in time.
+pub const EXIT_UNSAVED_TEXT: &str = "Một số thay đổi vừa làm chưa kịp lưu trước khi ứng dụng đóng (ví dụ bản nháp, danh sách hội thoại hoặc cài đặt). Lần mở sau, hãy kiểm tra lại các thay đổi đó.";
+
+/// What exit must report, as the English log line: `None` when the thread writes settled and
+/// the store jobs flushed in time.
+#[must_use]
+pub fn exit_report(threads_settled: bool, jobs_flushed: bool) -> Option<&'static str> {
+    match (threads_settled, jobs_flushed) {
+        (true, true) => None,
+        (false, true) => Some("thread writes not settled before exit"),
+        (true, false) => Some("store jobs not flushed before exit"),
+        (false, false) => Some("thread writes not settled and store jobs not flushed before exit"),
+    }
+}
+
 /// The writer shared by the whole app.
 pub fn shared() -> &'static StoreJobs {
     static SHARED: OnceLock<StoreJobs> = OnceLock::new();
