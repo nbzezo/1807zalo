@@ -60,7 +60,7 @@ fn switch_logout_forget_and_wipe_supersede_pending_logins() {
     let abort = arm(&w, "fn abort_pending_login_tasks(", "\n}\n");
     let invalidate = abort.find("LOGIN_ATTEMPTS.invalidate();").expect("aborting invalidates");
     assert!(invalidate < abort.find(".abort()").expect("abort"), "invalidated before the (asynchronous) abort");
-    let switch = arm(&w, "WorkerCmd::SwitchAccount { target_uin } => {", "match committed {");
+    let switch = arm(&w, "WorkerCmd::SwitchAccount { target_uin, seq } => {", "match committed {");
     assert!(switch.contains("abort_pending_login_tasks("), "switch supersedes logins");
     let logout = arm(&w, "WorkerCmd::Logout => {", "WorkerCmd::ForgetLockAndSignOutAll => {");
     assert!(logout.contains("abort_pending_login_tasks("), "logout supersedes logins");
@@ -155,7 +155,7 @@ fn every_session_clear_forgets_the_installed_attempt_under_the_lock() {
     let sites = [
         ("async fn reset_worker_session_state(", "let mut s = session.lock().await;", "LOGIN_ATTEMPTS.clear_installed(&mut s);\n        s.logout();"),
         ("async fn forget_lock_and_sign_out_all_in(", "let mut s = session.lock().await;", "LOGIN_ATTEMPTS.clear_installed(&mut s);\n        s.logout();"),
-        ("WorkerCmd::SwitchAccount { target_uin } => {", "let mut s = session.lock().await;", "LOGIN_ATTEMPTS.clear_installed(&mut s);\n                                            *s = fresh;"),
+        ("WorkerCmd::SwitchAccount { target_uin, seq } => {", "let mut s = session.lock().await;", "LOGIN_ATTEMPTS.clear_installed(&mut s);\n                                            *s = fresh;"),
         ("WorkerCmd::RequestQr => {", "let mut s = session_clone.lock().await;", "LOGIN_ATTEMPTS.clear_installed(&mut s);\n                                    s.logout();"),
     ];
     for (start, lock, clear) in sites {
