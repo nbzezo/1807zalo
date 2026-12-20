@@ -156,7 +156,7 @@ fn round_three_fixes() {
     let ok = between(&worker, "let _ = gui_tx.send(GuiEvent::AccountSwitched {", "WorkerCmd::WipeLocalData");
     assert!(!ok.contains("SWITCH_IN_PROGRESS.store(false"), "the worker keeps the flag up after a successful switch");
     let gui = src("src/gui.rs");
-    let applied = between(&gui, "GuiEvent::AccountSwitched {\n                    uin,", "let prev_uin = self.user_uin.clone();");
+    let applied = between(&gui, "GuiEvent::AccountSwitched {\n                    uin,", "let switch_now = crate::login::unix_now();");
     assert!(applied.contains("worker::SWITCH_IN_PROGRESS.store(false"), "the GUI lowers it once applied");
     assert!(applied.find("continue;") < applied.find("SWITCH_IN_PROGRESS.store(false"), "a stale event leaves it up");
     assert!(gui.contains("GuiEvent::SendProgress { ref origin, .. } if !crate::account_bind::result_applies("));

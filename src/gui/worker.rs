@@ -1181,6 +1181,7 @@ static CTRL_POLL_STATE: std::sync::LazyLock<crate::generation_cell::GenerationCe
 fn replace_poll_generation() {
     POLL_STATE.replace(crate::chat::PollState::default());
     CTRL_POLL_STATE.replace(crate::call::CtrlPollState::default());
+    crate::socket::revoke_active_owner();
 }
 
 static QR_COOLDOWN_UNTIL: std::sync::OnceLock<std::sync::Mutex<Option<std::time::Instant>>> =
@@ -1434,6 +1435,123 @@ pub(super) async fn expire_if_current(
     origin: &crate::account_manager::AccountStamp,
 ) -> bool {
     let mut sl = session.lock().await;
+    let live = sl.login.as_ref().map(|l| l.uin.as_str());
+    if !crate::account_bind::may_act(origin, live, &crate::account_manager::active_stamp()) {
+        return false;
+    }
+    sl.mark_expired();
+    let _ = sl.save_to_file("session.json");
+    if let Some(at) = sl.expired_at {
+        if let Err(e) = crate::account_manager::mark_saved_snapshot_expired_in(std::path::Path::new("."), &origin.uin, at) {
+            crate::logger::log_error("worker::expire", &format!("saved snapshot not marked: {e}"));
+            crate::account_manager::note_unmarked_expiry(&origin.uin, at);
+        }
+    }
+    sl.logout();
+    replace_poll_generation();
+    true
+}
+
+/// The GUI's running `zpw_ws` socket and the identity it was started for.
+struct WsLink {
+    rx: tokio::sync::mpsc::UnboundedReceiver<crate::socket::WsEvent>,
+    status: tokio::sync::watch::Receiver<crate::socket::LinkStatus>,
+    identity: crate::ws_supervisor::LinkIdentity,
+    gen: std::sync::Arc<tokio::sync::Mutex<crate::chat::PollState>>,
+}
+
+/// How many 250 ms waits a confirmed socket rejection gives an account switch to settle in
+/// the GUI before the verdict is dropped (one minute).
+const SWITCH_SETTLE_POLLS: u32 = 240;
+
+/// Confirm over HTTP a session the socket refused, and sign out only while that same
+/// session (account, cookie and poll generation) is still the live one and no switch is
+/// still being applied.
+async fn confirm_ws_rejection(
+    session: std::sync::Arc<tokio::sync::Mutex<Session>>,
+    identity: crate::ws_supervisor::LinkIdentity,
+    gen: std::sync::Arc<tokio::sync::Mutex<crate::chat::PollState>>,
+    gui_tx: GuiTx,
+    ctx: egui::Context,
+) {
+    let still_current = |s: &Session| {
+        let sek = s.zpw_sek.clone().unwrap_or_default();
+        POLL_STATE.is_current(&gen)
+            && session_matches_stamp(s, &identity.stamp())
+            && crate::ws_supervisor::LinkIdentity::new(
+                active_session_uin(s),
+                identity.epoch,
+                identity.generation,
+                &sek,
+            ) == identity
+    };
+    let snapshot = {
+        let g = session.lock().await;
+        still_current(&g).then(|| g.clone())
+    };
+    let Some(snapshot) = snapshot else {
+        return;
+    };
+    let verdict = snapshot.session_status().await;
+    let mut action = crate::ws_supervisor::RejectionAction::Discard;
+    for _ in 0..SWITCH_SETTLE_POLLS {
+        let now_current = {
+            let g = session.lock().await;
+            still_current(&g)
+        };
+        action = crate::ws_supervisor::rejection_action(
+            verdict,
+            now_current,
+            SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst),
+        );
+        if action != crate::ws_supervisor::RejectionAction::Defer {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    match action {
+        crate::ws_supervisor::RejectionAction::Discard => {
+            crate::logger::log_sync("WS auth rejection: account changed during the HTTP check, ignored");
+        }
+        crate::ws_supervisor::RejectionAction::Defer => {
+            crate::logger::log_sync("WS auth rejection: account switch still pending after one minute, ignored");
+        }
+        crate::ws_supervisor::RejectionAction::Cooldown => {
+            crate::logger::log_sync(&format!(
+                "WS auth rejection not confirmed over HTTP ({verdict:?}), retrying after cooldown"
+            ));
+        }
+        crate::ws_supervisor::RejectionAction::Expire => {
+            if QR_LOGIN_ACTIVE.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
+            let origin = identity.stamp();
+            if expire_if_current_gen(&session, &origin, &gen).await {
+                let _ = gui_tx.send(GuiEvent::SessionExpired {
+                    origin: origin.clone(),
+                    reason: "Máy chủ Zalo từ chối phiên đăng nhập (zpw_sek đã hết hạn)".into(),
+                });
+                ctx.request_repaint();
+                if let Some(tx) = WORKER_TX.get() {
+                    let _ = tx.send(WorkerCmd::ReloginAfterExpiry { origin });
+                }
+            }
+        }
+    }
+}
+
+/// [`expire_if_current`] that also requires `gen` to be the live poll generation, checked
+/// under the session lock: a verdict about earlier credentials of the same account can never
+/// sign out credentials installed after the check started.
+async fn expire_if_current_gen(
+    session: &std::sync::Arc<tokio::sync::Mutex<Session>>,
+    origin: &crate::account_manager::AccountStamp,
+    gen: &std::sync::Arc<tokio::sync::Mutex<crate::chat::PollState>>,
+) -> bool {
+    let mut sl = session.lock().await;
+    if !POLL_STATE.is_current(gen) || SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst) {
+        return false;
+    }
     let live = sl.login.as_ref().map(|l| l.uin.as_str());
     if !crate::account_bind::may_act(origin, live, &crate::account_manager::active_stamp()) {
         return false;
@@ -3151,39 +3269,65 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                     let gui_tx_ws = gui_tx.clone();
                     let ctx_ws = egui_ctx.clone();
                     tokio::spawn(async move {
-                        let mut ws_rx: Option<
-                            tokio::sync::mpsc::UnboundedReceiver<crate::socket::WsEvent>,
-                        > = None;
-                        let mut ws_sek = String::new();
-                        let mut ws_uin = String::new();
+                        let mut link: Option<WsLink> = None;
+                        let mut cooldown: Option<crate::ws_supervisor::Cooldown> = None;
                         loop {
-                            let s_snap = s_ws.lock().await.clone();
-                            if s_snap.login.is_some() {
-                                let cur_sek = s_snap.zpw_sek.clone().unwrap_or_default();
-                                let cur_uin = s_snap
-                                    .login
+                            let (s_snap, wanted, wanted_gen, spawn_owner) = {
+                                let g = s_ws.lock().await;
+                                let stamp = crate::account_manager::active_stamp();
+                                let (gen_id, wanted_gen) = POLL_STATE.current_with_id();
+                                let wanted = crate::ws_supervisor::wanted_identity(
+                                    g.login.as_ref().map(|l| l.uin.as_str()),
+                                    g.zpw_sek.as_deref().unwrap_or_default(),
+                                    &stamp,
+                                    gen_id,
+                                );
+                                let spawn_owner = wanted
                                     .as_ref()
-                                    .map(|l| l.uin.as_str())
-                                    .unwrap_or_default()
-                                    .to_string();
-                                if !cur_sek.is_empty()
-                                    && (ws_rx.is_none() || ws_sek != cur_sek || ws_uin != cur_uin)
-                                {
-                                    ws_sek = cur_sek;
-                                    ws_uin = cur_uin;
-                                    ws_rx = Some(crate::socket::spawn(s_snap.clone()));
+                                    .filter(|w| {
+                                        crate::ws_supervisor::should_spawn(
+                                            link.as_ref().map(|l| &l.identity),
+                                            w,
+                                            cooldown.as_ref(),
+                                            tokio::time::Instant::now(),
+                                        )
+                                    })
+                                    .map(|_| crate::socket::reserve_active_owner())
+                                    .filter(|_| {
+                                        let still = crate::account_manager::active_stamp() == stamp;
+                                        if !still {
+                                            crate::socket::revoke_active_owner();
+                                        }
+                                        still
+                                    });
+                                (g.clone(), wanted, wanted_gen, spawn_owner)
+                            };
+                            if let Some(wanted) = wanted {
+                                if let Some(owner) = spawn_owner {
+                                    let (rx, status) =
+                                        crate::socket::spawn_reserved(s_snap.clone(), owner);
+                                    link = Some(WsLink { rx, status, identity: wanted, gen: wanted_gen });
+                                } else if link.as_ref().is_some_and(|l| l.identity != wanted) {
+                                    link = None;
                                 }
-                                if let Some(rx) = ws_rx.as_mut() {
-                                    let ws_gen = crate::account_manager::account_epoch();
+                                if let Some(l) = link.as_mut() {
+                                    let ws_uin = l.identity.uin.clone();
+                                    let ws_gen = l.identity.epoch;
+                                    let mut ended = false;
                                     match tokio::time::timeout(
                                         Duration::from_millis(1500),
-                                        rx.recv(),
+                                        l.rx.recv(),
                                     )
                                     .await
                                     {
                                         Ok(Some(ev)) => {
-                                            if !session_matches_activation(&s_snap, &ws_uin, ws_gen) {
+                                            if !session_matches_activation(&s_snap, &ws_uin, ws_gen)
+                                                || !POLL_STATE.is_current(&l.gen)
+                                            {
                                                 continue;
+                                            }
+                                            if ev.cmd == crate::socket::CMD_AUTHEN {
+                                                cooldown = None;
                                             }
                                             crate::reactions::trace_ws_payload(
                                                 ev.cmd,
@@ -3368,19 +3512,41 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 }
                                             }
                                         }
-                                        Ok(None) => {
-                                            ws_rx = None;
-                                            tokio::time::sleep(Duration::from_secs(2)).await;
-                                        }
+                                        Ok(None) => ended = true,
                                         Err(_) => {}
+                                    }
+                                    let status = l.status.borrow().clone();
+                                    if status == crate::socket::LinkStatus::Online {
+                                        cooldown = None;
+                                    }
+                                    if ended {
+                                        let ended_link = link.take();
+                                        match (ended_link, status) {
+                                            (
+                                                Some(ended_link),
+                                                crate::socket::LinkStatus::AuthRejected { .. },
+                                            ) => {
+                                                cooldown = Some(crate::ws_supervisor::next_cooldown(
+                                                    cooldown.as_ref(),
+                                                    &ended_link.identity,
+                                                    tokio::time::Instant::now(),
+                                                ));
+                                                tokio::spawn(confirm_ws_rejection(
+                                                    s_ws.clone(),
+                                                    ended_link.identity,
+                                                    ended_link.gen,
+                                                    gui_tx_ws.clone(),
+                                                    ctx_ws.clone(),
+                                                ));
+                                            }
+                                            _ => tokio::time::sleep(Duration::from_millis(500)).await,
+                                        }
                                     }
                                 } else {
                                     tokio::time::sleep(Duration::from_secs(2)).await;
                                 }
                             } else {
-                                ws_rx = None;
-                                ws_sek.clear();
-                                ws_uin.clear();
+                                link = None;
                                 tokio::time::sleep(Duration::from_secs(3)).await;
                             }
                         }
