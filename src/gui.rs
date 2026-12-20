@@ -1525,7 +1525,11 @@ pub enum GuiEvent {
         stats: crate::group_stats::GroupStats,
     },
     /// 1..n reminder tới giờ (worker tick claim) → toast + click nhảy tới tin (WaveA1).
-    ReminderDue(Vec<crate::store::ReminderItem>),
+    /// Message reminders of `origin` claimed for display; acknowledged once shown.
+    ReminderDue {
+        origin: crate::account_manager::AccountStamp,
+        items: Vec<crate::store::ReminderItem>,
+    },
     /// Danh sách reminder thay đổi (thêm/xoá) → refresh modal (WaveA1).
 
     ReminderListUpdated,
@@ -3357,6 +3361,8 @@ pub struct ZaloGuiApp {
     reminder_items: Vec<crate::store::ReminderItem>,
     /// Reminder tới giờ chờ click nhảy tới tin (toast click → QuoteJump) (WaveA1).
     reminder_due_pending: Vec<crate::store::ReminderItem>,
+    /// Claimed reminder ids acknowledged only once the banner is really drawn (E7/W3).
+    reminder_acks: crate::message_reminder_ack::ReminderAcks,
     /// Tin đang chọn nhắc (picker nhanh: thread_id, msg_id, preview) (WaveA1).
     remind_pick_msg: Option<(String, String, String)>,
     remind_custom_open: bool,
@@ -3896,6 +3902,7 @@ impl ZaloGuiApp {
             reminder_modal_open: false,
             reminder_items: Vec::new(),
             reminder_due_pending: Vec::new(),
+            reminder_acks: crate::message_reminder_ack::ReminderAcks::default(),
             remind_pick_msg: None,
             remind_custom_open: false,
             remind_custom_input: String::new(),
@@ -5505,7 +5512,7 @@ impl ZaloGuiApp {
             self.active_account_epoch,
             self.threads.clone(),
         );
-        if WORKER_TX.get().is_some_and(|wtx| wtx.send(WorkerCmd::PersistThreads(batch)).is_ok()) {
+        if submit_persist_batch(batch) {
             self.persist_baseline = Some((self.user_uin.clone(), self.active_account_epoch));
             self.persist_changed_since_full = 0;
         }
@@ -5538,9 +5545,7 @@ impl ZaloGuiApp {
             threads,
             crate::persist_queue::list_order(&self.threads),
         );
-        if let Some(wtx) = WORKER_TX.get() {
-            let _ = wtx.send(WorkerCmd::PersistThreads(batch));
-        }
+        submit_persist_batch(batch);
         self.persist_changed_since_full += 1;
     }
 
@@ -6226,6 +6231,7 @@ impl ZaloGuiApp {
             self.scheduled_items.clear();
             self.reminder_items.clear();
             self.reminder_due_pending.clear();
+            self.reminder_acks.clear();
         }
         if clears(why, ResetGroup::Notes) {
             self.close_notes_for_identity_change();
@@ -8795,7 +8801,14 @@ impl ZaloGuiApp {
                 GuiEvent::NoteReminder { request, job, result } => {
                     self.accept_note_reminder(ctx, request, job, result);
                 }
-                GuiEvent::ReminderDue(items) => {
+                GuiEvent::ReminderDue { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::ReminderDue { origin, items } => {
+                    let ids: Vec<i64> = items.iter().map(|r| r.id).collect();
+                    self.reminder_acks.claimed(origin, &ids);
+                    let items: Vec<crate::store::ReminderItem> = items
+                        .into_iter()
+                        .filter(|r| !self.reminder_due_pending.iter().any(|p| p.id == r.id))
+                        .collect();
                     if items.is_empty() {
                         return;
                     }
@@ -9771,9 +9784,24 @@ impl eframe::App for ZaloGuiApp {
         drop(self.windows_tray.take());
         #[cfg(not(windows))]
         self.settings.save();
+        if !crate::persist_queue::wait_settled(std::time::Duration::from_secs(3)) {
+            crate::logger::log_error("gui::exit", "thread writes not settled before exit");
+        }
         crate::store_jobs::shared().flush(std::time::Duration::from_secs(2));
         std::process::exit(0);
     }
+}
+
+/// Hand a thread write to the worker with its ticket (E7/W5); a batch that never reaches the
+/// queue is settled at once so exit and switch do not wait for it.
+fn submit_persist_batch(batch: crate::persist_queue::PersistBatch) -> bool {
+    let tickets = batch.tickets;
+    crate::persist_queue::note_submitted(tickets);
+    let queued = WORKER_TX.get().is_some_and(|wtx| wtx.send(WorkerCmd::PersistThreads(batch)).is_ok());
+    if !queued {
+        crate::persist_queue::note_settled(tickets);
+    }
+    queued
 }
 
 impl ZaloGuiApp {

@@ -8378,7 +8378,17 @@ pub async fn poll_new_messages(
     state: &mut PollState,
     threads: &mut Vec<Thread>,
 ) -> Result<()> {
-    poll_messages_and_previews(s, state, threads, true).await
+    poll_messages_and_previews(s, state, threads, true, true).await
+}
+
+/// [`poll_new_messages`] that writes nothing: no history database, no thread cache (the
+/// Telegram bridge dry run).
+pub async fn poll_new_messages_without_saving(
+    s: &Session,
+    state: &mut PollState,
+    threads: &mut Vec<Thread>,
+) -> Result<()> {
+    poll_messages_and_previews(s, state, threads, true, false).await
 }
 
 pub(crate) async fn poll_gui_messages(
@@ -8386,7 +8396,7 @@ pub(crate) async fn poll_gui_messages(
     state: &mut PollState,
     threads: &mut Vec<Thread>,
 ) -> Result<()> {
-    poll_messages_and_previews(s, state, threads, false).await
+    poll_messages_and_previews(s, state, threads, false, true).await
 }
 
 async fn poll_messages_and_previews(
@@ -8394,6 +8404,7 @@ async fn poll_messages_and_previews(
     state: &mut PollState,
     threads: &mut Vec<Thread>,
     preload_group_history: bool,
+    save: bool,
 ) -> Result<()> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
@@ -8469,7 +8480,7 @@ async fn poll_messages_and_previews(
     resolve_thread_names(s, threads).await;
     threads.retain(|t| !t.messages.is_empty() || !t.name.starts_with("Người dùng "));
     deduplicate_threads(threads, None);
-    if let Some(uin) = self_uin.as_deref() {
+    if let Some(uin) = self_uin.as_deref().filter(|_| save) {
         let _ = persist_account_threads_and_summary(uin, threads, false);
     }
     Ok(())

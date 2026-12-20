@@ -43,6 +43,8 @@ pub mod login;
 pub mod media;
 pub mod message_edit;
 pub mod message_model;
+/// Message reminders acknowledged only after the GUI really drew them.
+pub mod message_reminder_ack;
 /// Debounced message search for the thread list.
 pub mod message_search;
 /// Exact quoted-message references in loaded conversations.
