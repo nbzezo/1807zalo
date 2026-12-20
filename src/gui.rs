@@ -3374,6 +3374,9 @@ pub struct ZaloGuiApp {
     scanner_findings: Vec<ScanFinding>,
     feed_permit: Option<feed_lifecycle::FeedPermit>,
     feed_modal_open: bool,
+    /// True only while the user entered the chat via the "Cloud của tôi" nav row;
+    /// selecting the Cloud thread from the message list keeps "Tất cả tin nhắn" active.
+    nav_cloud_active: bool,
     /// Narrow windows: the Nhật ký friend list is open full-width instead of the timeline.
     feed_sidebar_open: bool,
     /// Narrow windows: the Danh bạ menu is open full-width instead of the list.
@@ -3925,6 +3928,7 @@ impl ZaloGuiApp {
             scanner_findings: Vec::new(),
             feed_permit: None,
             feed_modal_open: false,
+            nav_cloud_active: false,
             feed_sidebar_open: false,
             contacts_sidebar_open: false,
             feed_modal_tab: FeedModalTab::Profile,
@@ -5276,6 +5280,7 @@ impl ZaloGuiApp {
             return;
         };
         let old_tid = self.selected_thread_id();
+        self.nav_cloud_active = false;
         self.switch_to_thread_id(&old_tid, &new_tid);
     }
 

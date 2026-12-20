@@ -7,7 +7,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ### Thêm mới
 
-- **Băng báo kết nối**: Khi mất kết nối máy chủ tin nhắn, phía trên hội thoại hiện băng báo đang kết nối lại, kèm nút "Thử lại" để kết nối ngay. Kết nối bị treo im lặng cũng được phát hiện và tự kết nối lại.
+- **Băng báo kết nối**: Khi mất kết nối máy chủ tin nhắn, phía trên hội thoại hiện băng báo đang kết nối lại, kèm nút "Thử lại" để kết nối ngay.
 - **Proxy cho cả kết nối tin nhắn**: Proxy HTTP và SOCKS5 trong cài đặt nay áp dụng cho cả kết nối websocket, không chỉ yêu cầu web. Proxy đã lưu mà không hợp lệ thì tài khoản bị chặn kết nối và có thông báo, không lặng lẽ đi thẳng.
 - **Tải tệp bền hơn**: Tải tệp hiện tiến độ và có nút "Hủy". Mạng chập chờn thì tự thử lại và tải tiếp phần còn lại khi máy chủ hỗ trợ (có ETag mạnh); nếu không thì báo lỗi để tải lại từ đầu.
 
@@ -22,6 +22,15 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 ### Khác
 
 - CI chạy kiểm tra trên Windows cho mỗi pull request.
+
+## [0.13.2] - 2026-12-20
+
+### Sửa lỗi
+
+- **Kết nối tin nhắn tự hồi phục**: Ứng dụng phát hiện kết nối nhận tin bị treo (không phản hồi quá 45 giây) và tự kết nối lại, thay vì im lặng không nhận tin mới. Khi máy chủ từ chối phiên đăng nhập, ứng dụng dừng thử lại và kiểm tra lại phiên trước khi báo hết hạn. Kết nối của tài khoản này không bao giờ bị dùng cho tài khoản khác khi chuyển tài khoản.
+- **Thanh điều hướng tô sáng đúng mục**: "Cloud của tôi" chỉ sáng khi bạn mở nó bằng chính mục đó ở thanh bên trái. Mở Cloud từ danh sách tin nhắn thì "Tất cả tin nhắn" vẫn sáng; "Tất cả tin nhắn" cũng sáng ở mọi thẻ lọc (Cá nhân, Nhóm, Người lạ).
+- **Thẻ "Phiên bản ứng dụng" trong Cài đặt**: Nút "Kiểm tra cập nhật" không còn bị bóp thành một cột chữ dọc khi khung hẹp. Các nút nằm ở hàng riêng, tự xuống dòng; nút xem ghi chú đổi thành "Có gì mới ở v…".
+- **Ghi chú phát hành dễ đọc hơn**: Giữ đúng tiêu đề từng mục, mỗi thay đổi có tiêu đề in đậm và phần giải thích thụt lề bên dưới. Không còn hiện link dạng thô, danh sách PR tự sinh hay dòng "Full Changelog". Thông báo có bản mới chỉ liệt kê các tiêu đề ngắn.
 
 ## [0.13.1] - 2026-12-20
 
