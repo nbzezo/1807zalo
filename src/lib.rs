@@ -124,6 +124,7 @@ pub mod updater;
 pub mod scheduler;
 /// Local HTTP REST API, MCP JSON-RPC 2.0 server, and auto-reply rules (#35).
 pub mod agent;
+pub mod api_call;
 pub mod api_mcp;
 pub mod auth;
 pub mod llm;

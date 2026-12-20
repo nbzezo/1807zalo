@@ -29,3 +29,5 @@
 | P6 | đo xong, không sửa mã | `dot3/P6-so-do.md`. Dựng lại danh sách ≤ 1,4 ms; tra ID khoảng 8,5 µs. Không đáng làm khi so với rủi ro "nhiều chỗ ghi". Có điều kiện mở lại. |
 | P4 | xong (một phần theo thiết kế) | `dot3/P4-*`. Luật R15 đếm chỗ mở SQLite trên luồng giao diện theo ngữ cảnh gọi: 40 → 36. Chuyển 4 lần làm mới chỉ đọc sang `store_jobs`. Phản biện subagent: 1 lỗi thật (chuông tự gửi), đã sửa. |
 | P9 | xong một phần | `dot3/P9-*`. Làm U4 (tìm kiếm giữ ID tin, 3 trạng thái) và U10 (từ ngữ). U3, U8, U9 chờ P8; U11, U12 không kiểm được trên Linux. |
+| P7 | xong lát đầu | `dot3/P7-*`. `ApiError` có kiểu, `Session::call_get`/`call_post`, nhóm hồ sơ mạng xã hội. Gói tin giống từng byte. Phản biện subagent: 2 điểm hành vi, đã sửa. |
+| Tài liệu | xong | KIEN_TRUC_HE_THONG (thêm mục mô hình đe doạ), DA_BIET sinh lại, AGENTS.md có R15. |

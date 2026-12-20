@@ -1,0 +1,114 @@
+//! One way to build an encoded Zalo API request and to open its response.
+//!
+//! The request bytes are the ones callers used to build by hand (same `encoded_params`, same
+//! parameter order); what changes is the response side: a payload that fails to decrypt, or
+//! one carrying a non-zero `error_code`, is a typed [`ApiError`] instead of a raw envelope
+//! the caller has to second-guess. `Session::call_get` / `Session::call_post` use these.
+
+use serde_json::Value;
+
+/// Why an API call did not return data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApiError {
+    /// No session key yet.
+    NotLoggedIn,
+    /// The request did not get a usable HTTP answer (connection, timeout, HTTP status).
+    Transport(String),
+    /// `data` was encrypted but could not be decrypted to JSON.
+    Decrypt(String),
+    /// The plain response carried a non-zero `error_code`, so `Session::send` refused it.
+    Rejected { code: i64, message: String },
+    /// The opened (possibly decrypted) envelope carried a non-zero `error_code`.
+    Api { code: i64, message: String },
+}
+
+impl ApiError {
+    /// The server rejected the credentials (session expired or kicked).
+    pub fn is_auth(&self) -> bool {
+        matches!(self, Self::Api { code, .. } | Self::Rejected { code, .. }
+            if crate::session::AUTH_ERROR_CODES.contains(code))
+    }
+}
+
+impl ApiError {
+    /// Into `anyhow`, keeping server codes as [`crate::session::SessionError`] so code that
+    /// asks `SessionStatus::from_error` still sees an expired session.
+    pub fn into_anyhow(self) -> anyhow::Error {
+        match self {
+            Self::Api { code, message } | Self::Rejected { code, message } => {
+                crate::session::SessionError::new(code, message).into()
+            }
+            other => anyhow::Error::new(other),
+        }
+    }
+}
+
+/// Whether an opened envelope says `error_code: 0` explicitly.
+pub fn has_zero_code(v: &Value) -> bool {
+    v.get("error_code").and_then(Value::as_i64) == Some(0)
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotLoggedIn => f.write_str("chưa đăng nhập"),
+            Self::Transport(e) => write!(f, "lỗi kết nối: {e}"),
+            Self::Decrypt(e) => write!(f, "không giải mã được phản hồi: {e}"),
+            Self::Api { code, message } | Self::Rejected { code, message } => {
+                write!(f, "máy chủ trả lỗi {code}: {message}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ApiError {}
+
+/// `{base}{path}?{common}&params={enc}{tail}`; `tail` holds the parameters that follow `params`
+/// (for example `&os=8`), so the order stays what the endpoint was called with.
+pub fn encoded_get_url(base: &str, path: &str, common: &str, enc: &str, tail: &str) -> String {
+    format!("{base}{path}?{common}&params={enc}{tail}")
+}
+
+/// `{base}{path}?{common}`; the encoded body goes in the form as `params=...`.
+pub fn encoded_post_url(base: &str, path: &str, common: &str) -> String {
+    format!("{base}{path}?{common}")
+}
+
+/// Decrypt `data` the way `Session::maybe_decrypt` does, then check `error_code`.
+///
+/// # Errors
+/// [`ApiError::Decrypt`] when `data` looks encrypted but does not decrypt to JSON;
+/// [`ApiError::Api`] when the (decrypted) envelope has a non-zero `error_code`.
+pub fn open_envelope(resp: Value, key: &[u8]) -> Result<Value, ApiError> {
+    let encrypted = match resp.get("data").and_then(Value::as_str) {
+        Some(b64) if !b64.is_empty() && !b64.starts_with('{') && !key.is_empty() => Some(b64),
+        _ => None,
+    };
+    let opened = match encrypted {
+        None => resp,
+        Some(b64) => {
+            let plain = crate::crypto::decode_aes(key, b64).map_err(|e| ApiError::Decrypt(e.to_string()))?;
+            serde_json::from_str::<Value>(&plain)
+                .map_err(|e| ApiError::Decrypt(format!("not JSON ({e})")))?
+        }
+    };
+    match opened.get("error_code").and_then(Value::as_i64) {
+        Some(code) if code != 0 => Err(ApiError::Api {
+            code,
+            message: opened
+                .get("error_message")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown")
+                .to_string(),
+        }),
+        _ => Ok(opened),
+    }
+}
+
+/// Sort an error from `Session::get` / `post_form` into [`ApiError`].
+pub fn classify_send_error(err: &anyhow::Error) -> ApiError {
+    match err.downcast_ref::<crate::session::SessionError>() {
+        Some(e) => ApiError::Rejected { code: e.code, message: e.message.clone() },
+        None => ApiError::Transport(err.to_string()),
+    }
+}

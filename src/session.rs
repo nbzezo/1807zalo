@@ -2095,6 +2095,37 @@ impl Session {
         Ok(self.decrypt_session(resp).await)
     }
 
+    /// Encoded `GET` of `{base}{path}?{common}&params=...{tail}`, opened with
+    /// [`crate::api_call::open_envelope`].
+    pub async fn call_get(
+        &self,
+        base: &str,
+        path: &str,
+        body: &Value,
+        tail: &str,
+    ) -> std::result::Result<Value, crate::api_call::ApiError> {
+        use crate::api_call::{classify_send_error, encoded_get_url, open_envelope, ApiError};
+        let enc = self.encoded_params(body).map_err(|_| ApiError::NotLoggedIn)?;
+        let url = encoded_get_url(base, path, &self.common_params(), &enc, tail);
+        let resp = self.get(&url).await.map_err(|e| classify_send_error(&e))?;
+        open_envelope(resp, self.session_key_bytes())
+    }
+
+    /// Encoded `POST` of `params=...` to `{base}{path}?{common}`, opened with
+    /// [`crate::api_call::open_envelope`].
+    pub async fn call_post(
+        &self,
+        base: &str,
+        path: &str,
+        body: &Value,
+    ) -> std::result::Result<Value, crate::api_call::ApiError> {
+        use crate::api_call::{classify_send_error, encoded_post_url, open_envelope, ApiError};
+        let enc = self.encoded_params(body).map_err(|_| ApiError::NotLoggedIn)?;
+        let url = encoded_post_url(base, path, &self.common_params());
+        let resp = self.post_form(&url, format!("params={enc}")).await.map_err(|e| classify_send_error(&e))?;
+        open_envelope(resp, self.session_key_bytes())
+    }
+
     /// Same as [`Self::get_encoded`] and fails on any non-zero `error_code`.
     pub async fn get_encoded_checked(&self, base_url: &str, body: &Value) -> Result<Value> {
         Self::check_api_error(self.get_encoded(base_url, body).await?)
