@@ -3,6 +3,7 @@ use zalo_rust::message_search::{append_db_hits, DbHit, MessageSearch, DEBOUNCE_S
 fn hit(thread_id: &str, text: &str) -> DbHit {
     DbHit {
         thread_id: thread_id.into(),
+        msg_id: String::new(),
         text: text.into(),
         ts: 1_700_000_000_000,
     }
@@ -57,7 +58,7 @@ fn database_hits_follow_memory_hits_without_repeats() {
     append_db_hits(
         &mut hits,
         &db,
-        |(_, text)| text.as_str(),
+        |(thread_id, text)| (thread_id.as_str(), "", text.as_str()),
         |h| (h.thread_id != "999").then(|| (h.thread_id.clone(), h.text.clone())),
     );
     let texts: Vec<&str> = hits.iter().map(|(_, t)| t.as_str()).collect();
@@ -68,7 +69,7 @@ fn database_hits_follow_memory_hits_without_repeats() {
 fn database_hits_stop_at_the_limit() {
     let mut hits: Vec<String> = (0..MAX_HITS - 1).map(|n| format!("ram {n}")).collect();
     let db = [hit("1", "db 1"), hit("2", "db 2")];
-    append_db_hits(&mut hits, &db, |t| t.as_str(), |h| Some(h.text.clone()));
+    append_db_hits(&mut hits, &db, |t| ("", "", t.as_str()), |h| Some(h.text.clone()));
     assert_eq!(hits.len(), MAX_HITS);
     assert_eq!(hits.last().map(String::as_str), Some("db 1"));
 }

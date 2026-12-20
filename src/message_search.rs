@@ -10,8 +10,23 @@ pub const MAX_HITS: usize = 25;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DbHit {
     pub thread_id: String,
+    /// Message id, so a click opens that message; empty when unknown.
+    pub msg_id: String,
     pub text: String,
     pub ts: i64,
+}
+
+/// What the SQLite search shows for the query in the box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchState {
+    /// Nothing to search.
+    Idle,
+    /// Waiting for typing to pause or for SQLite.
+    Pending,
+    /// SQLite answered (possibly with no hit).
+    Ready,
+    /// SQLite could not be read; results may be missing.
+    Failed,
 }
 
 /// Query typed in the thread-list search box and the SQLite results for it.
@@ -21,6 +36,7 @@ pub struct MessageSearch {
     changed_at: f64,
     requested: Option<String>,
     results: Option<(String, Vec<DbHit>)>,
+    failed: Option<String>,
     version: u64,
 }
 
@@ -56,8 +72,33 @@ impl MessageSearch {
             return false;
         }
         self.results = Some((query, hits));
+        self.failed = None;
         self.version += 1;
         true
+    }
+
+    /// Record that reading SQLite failed for `query`. Returns `true` when it is the current query.
+    pub fn fail(&mut self, query: String) -> bool {
+        if query != self.query {
+            return false;
+        }
+        self.results = None;
+        self.failed = Some(query);
+        self.version += 1;
+        true
+    }
+
+    /// Outcome of the SQLite search for the current query.
+    pub fn state(&self) -> SearchState {
+        if self.query.is_empty() {
+            SearchState::Idle
+        } else if self.results.as_ref().is_some_and(|(q, _)| *q == self.query) {
+            SearchState::Ready
+        } else if self.failed.as_deref() == Some(self.query.as_str()) {
+            SearchState::Failed
+        } else {
+            SearchState::Pending
+        }
     }
 
     /// SQLite results for the current query; empty while they are pending.
@@ -74,19 +115,33 @@ impl MessageSearch {
     }
 }
 
-/// Add SQLite hits after the in-memory ones: skip texts already listed and threads that
-/// `thread_of` does not show, and stop at [`MAX_HITS`].
+/// Whether a listed row `(thread_id, msg_id, text)` is the message `hit`: same thread and id,
+/// or same thread and text when either id is unknown. Equal texts in two threads are two hits.
+pub fn same_message(listed: (&str, &str, &str), hit: &DbHit) -> bool {
+    let (thread_id, msg_id, text) = listed;
+    if thread_id != hit.thread_id {
+        return false;
+    }
+    if msg_id.is_empty() || hit.msg_id.is_empty() {
+        text == hit.text
+    } else {
+        msg_id == hit.msg_id
+    }
+}
+
+/// Add SQLite hits after the in-memory ones: skip messages already listed (see
+/// [`same_message`]) and threads that `thread_of` does not show, and stop at [`MAX_HITS`].
 pub fn append_db_hits<T>(
     hits: &mut Vec<T>,
     db: &[DbHit],
-    listed_text: impl Fn(&T) -> &str,
+    listed: impl Fn(&T) -> (&str, &str, &str),
     mut thread_of: impl FnMut(&DbHit) -> Option<T>,
 ) {
     for hit in db {
         if hits.len() >= MAX_HITS {
             break;
         }
-        if hits.iter().any(|h| listed_text(h) == hit.text) {
+        if hits.iter().any(|h| same_message(listed(h), hit)) {
             continue;
         }
         if let Some(row) = thread_of(hit) {

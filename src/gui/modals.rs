@@ -15221,7 +15221,7 @@ impl ZaloGuiApp {
                     (
                         FeedModalTab::Packet50001,
                         lucide::FILE_TEXT,
-                        "Giao thức Feed (Cmd 50001)",
+                        "Dữ liệu kỹ thuật Nhật ký",
                     ),
                 ];
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(tab_inner), |ui| {

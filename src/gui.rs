@@ -1620,7 +1620,8 @@ pub enum GuiEvent {
     MessageSearchDone {
         uin: String,
         query: String,
-        hits: Vec<crate::message_search::DbHit>,
+        /// `Err` when SQLite could not be read.
+        hits: Result<Vec<crate::message_search::DbHit>, String>,
     },
     /// A display read queued by `request_store_read`, back from the store writer.
     StoreReadDone {
@@ -2798,7 +2799,19 @@ impl IncomingPopupState {
 }
 
 /// Message search hits: (thread id, thread name, message text, time, is group).
-pub(crate) type MsgHits = Vec<(String, String, String, String, bool)>;
+/// One message listed under "TIN NHẮN TÌM THẤY".
+#[derive(Clone, Debug)]
+pub(crate) struct MsgHit {
+    pub(crate) thread_id: String,
+    /// Empty when the message has no id yet; a click then falls back to the in-chat search.
+    pub(crate) msg_id: String,
+    pub(crate) thread_name: String,
+    pub(crate) text: String,
+    pub(crate) time: String,
+    pub(crate) is_group: bool,
+}
+
+pub(crate) type MsgHits = Vec<MsgHit>;
 
 /// Active passcode management workflow inside the Settings -> Security panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -5263,12 +5276,13 @@ impl ZaloGuiApp {
                     rows.into_iter()
                         .map(|sm| crate::message_search::DbHit {
                             thread_id: sm.thread_id,
+                            msg_id: sm.msg_id,
                             text: sm.text,
                             ts: sm.ts,
                         })
                         .collect()
                 })
-                .unwrap_or_default();
+                .map_err(|e| e.to_string());
             let _ = tx.send(GuiEvent::MessageSearchDone { uin, query, hits });
             ctx.request_repaint();
         });
@@ -10093,8 +10107,17 @@ impl ZaloGuiApp {
                     self.saved_accounts.install_now(ticket, list);
                 }
                 GuiEvent::MessageSearchDone { uin, query, hits } => {
-                    if uin == self.user_uin && self.message_search.accept(query, hits) {
-                        self.thread_list_cache = None;
+                    if uin == self.user_uin {
+                        let kept = match hits {
+                            Ok(hits) => self.message_search.accept(query, hits),
+                            Err(error) => {
+                                crate::logger::log_error("gui::message_search", &error);
+                                self.message_search.fail(query)
+                            }
+                        };
+                        if kept {
+                            self.thread_list_cache = None;
+                        }
                     }
                 }
                 GuiEvent::MessageScriptsDue { uin, epoch, pending } => {
