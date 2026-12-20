@@ -66,6 +66,7 @@ pub mod session_vault;
 pub mod single_instance;
 pub mod proxy_tunnel;
 pub mod download;
+pub mod auto_reply;
 pub mod socket;
 /// Pure decisions of the GUI's WebSocket supervisor (identity, cooldown, rejection policy).
 pub mod ws_supervisor;

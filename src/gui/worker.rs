@@ -709,6 +709,15 @@ pub enum WorkerCmd {
         text: String,
         is_group: bool,
     },
+    /// An auto-reply (E6): always the plain text send (never a link card, whatever the text
+    /// holds), with no local echo, and a failure is only logged, never restored into a composer
+    /// or draft.
+    SendAutoReply {
+        origin: crate::account_manager::AccountStamp,
+        to_id: String,
+        text: String,
+        is_group: bool,
+    },
     SendQuote {
         origin: crate::account_manager::AccountStamp,
         client_id: u64,
@@ -1297,6 +1306,35 @@ pub(super) fn extract_msg_id(resp: &serde_json::Value) -> String {
         .unwrap_or_default()
 }
 
+/// The one incoming-message hook of auto-reply, for socket and HTTP poll alike (E6): every
+/// reply the gate allows is queued as a plain-text auto-reply send of `origin`.
+fn auto_reply_incoming(origin: &crate::account_manager::AccountStamp, threads: &[Thread]) {
+    if SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let rules = crate::auto_reply::load_rules_for(&origin.uin);
+    if !rules.iter().any(|r| r.enabled) {
+        return;
+    }
+    let now_ms = crate::login::unix_now().saturating_mul(1000);
+    let mut queued = Vec::new();
+    let mut gate = crate::auto_reply::gate().lock().unwrap_or_else(|e| e.into_inner());
+    for t in threads {
+        for m in &t.messages {
+            if let Some(reply) = gate.decide_message(&origin.uin, t, m, &rules, now_ms) {
+                queued.push((t.id.clone(), t.is_group, reply));
+            }
+        }
+    }
+    drop(gate);
+    for (to_id, is_group, text) in queued {
+        crate::logger::log_sync("auto-reply queued");
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::SendAutoReply { origin: origin.clone(), to_id, text, is_group });
+        }
+    }
+}
+
 /// Save `text` as the draft of `thread_id` in the account of `origin` when that thread has no
 /// draft yet, so text whose send was stopped by a switch is still there when the account returns.
 async fn keep_unsent_as_draft(origin: &crate::account_manager::AccountStamp, thread_id: &str, text: &str) {
@@ -1438,6 +1476,7 @@ fn stale_send_failure(origin: &crate::account_manager::AccountStamp, client_id: 
 fn send_origin(cmd: &WorkerCmd) -> Option<&crate::account_manager::AccountStamp> {
     match cmd {
         WorkerCmd::SendMessage { origin, .. }
+        | WorkerCmd::SendAutoReply { origin, .. }
         | WorkerCmd::SendQuote { origin, .. }
         | WorkerCmd::Forward { origin, .. }
         | WorkerCmd::SendSticker { origin, .. }
@@ -3528,6 +3567,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                         },
                                                     );
                                                     ctx_ws.request_repaint();
+                                                    auto_reply_incoming(
+                                                        &crate::account_manager::AccountStamp::new(ws_uin.clone(), ws_gen),
+                                                        &ws_threads,
+                                                    );
                                                     let needs_resolve = ws_threads.iter().any(|t| {
                                                         !t.presentation.contact_name
                                                             && (t.name.is_empty()
@@ -5645,42 +5688,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                         ctx_clone.request_repaint();
                                                     }
                                                 }
-                                                let rules = crate::api_mcp::load_autoreply_rules();
-                                                if rules.iter().any(|r| r.enabled)
-                                                    && !SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst)
-                                                {
-                                                    for t in &temp_threads {
-                                                        for m in &t.messages {
-                                                            if !m.is_outgoing {
-                                                                if let Some(matched) = crate::api_mcp::match_autoreply_rule(&rules, &m.text, t.is_group) {
-                                                                    if SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst)
-                                                                        || !session_matches_activation(&s, &account_uin, poll_epoch)
-                                                                    {
-                                                                        continue;
-                                                                    }
-                                                                    let reply_text = matched.reply_text;
-                                                                    let client_id = crate::chat::next_client_message_id();
-                                                                    let res = if t.is_group {
-                                                                        crate::chat::send_group_message_with_client_id(&s, &t.id, &reply_text, client_id).await
-                                                                    } else {
-                                                                        crate::chat::send_message_with_client_id(&s, &t.id, &reply_text, client_id).await
-                                                                    };
-                                                                    if let Ok(resp) = res {
-                                                                        if resp_error_code(&resp).is_none() {
-                                                                            let msg_id = extract_msg_id(&resp);
-                                                                            let _ = gui_tx_clone.send(GuiEvent::MessageSent {
-                                                                                origin: crate::account_manager::AccountStamp::new(account_uin.clone(), poll_epoch),
-                                                                                client_message_id: client_id.to_string(),
-                                                                                thread_id: t.id.clone(),
-                                                                                text: reply_text,
-                                                                                msg_id,
-                                                                            });
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
+                                                if session_matches_activation(&s, &account_uin, poll_epoch) {
+                                                    auto_reply_incoming(
+                                                        &crate::account_manager::AccountStamp::new(account_uin.clone(), poll_epoch),
+                                                        &temp_threads,
+                                                    );
                                                 }
                                             }
                                         }
@@ -7007,6 +7019,37 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             }
                                         ctx_clone.request_repaint();
                                     }
+                                }
+                            });
+                        }
+                        WorkerCmd::SendAutoReply { origin, to_id, text, is_group } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                if stale_origin(&s, &origin, "auto-reply send") {
+                                    return;
+                                }
+                                let client_id = crate::chat::next_client_message_id();
+                                let res = if is_group {
+                                    crate::chat::send_group_message_with_client_id(&s, &to_id, &text, client_id).await
+                                } else {
+                                    crate::chat::send_message_with_client_id(&s, &to_id, &text, client_id).await
+                                };
+                                match res {
+                                    Ok(resp) if resp_error_code(&resp).is_none() => {
+                                        let _ = gui_tx_clone.send(GuiEvent::MessageSent {
+                                            origin: origin.clone(),
+                                            client_message_id: client_id.to_string(),
+                                            thread_id: to_id,
+                                            text,
+                                            msg_id: extract_msg_id(&resp),
+                                        });
+                                        ctx_clone.request_repaint();
+                                    }
+                                    Ok(_) => crate::logger::log_error("gui::send_auto_reply", "server refused the auto-reply"),
+                                    Err(e) => crate::logger::log_error("gui::send_auto_reply", &e.to_string()),
                                 }
                             });
                         }

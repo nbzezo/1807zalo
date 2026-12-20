@@ -50,17 +50,14 @@ fn default_scope() -> String {
     "all".into()
 }
 
+/// Rules of the active account (see [`crate::auto_reply::load_rules_for`]).
 pub fn load_autoreply_rules() -> Vec<AutoReplyRule> {
-    std::fs::read_to_string(AUTOREPLY_FILE)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Vec<AutoReplyRule>>(&s).ok())
-        .unwrap_or_default()
+    crate::auto_reply::load_rules_for(&crate::account_manager::active_uin())
 }
 
+/// Save the rules of the active account.
 pub fn save_autoreply_rules(rules: &[AutoReplyRule]) -> Result<()> {
-    let text = serde_json::to_string_pretty(rules)?;
-    crate::data_dir::write_private_atomic(std::path::Path::new(AUTOREPLY_FILE), text.as_bytes())?;
-    Ok(())
+    crate::auto_reply::save_rules_for(&crate::account_manager::active_uin(), rules)
 }
 
 /// Match an incoming message against active auto-reply rules.
