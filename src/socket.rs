@@ -1346,7 +1346,15 @@ fn spawn_task(
     (rx, status_rx)
 }
 
-/// Open the TCP/TLS connection and finish the WebSocket upgrade before `deadline`.
+/// Failure of the proxied path: the tunnel itself or the WebSocket upgrade through it.
+enum ProxyDialError {
+    Tunnel(crate::proxy_tunnel::ProxyError),
+    Ws(tokio_tungstenite::tungstenite::Error),
+}
+
+/// Open the TCP/TLS connection and finish the WebSocket upgrade before `deadline`. With an
+/// account proxy the connection always goes through it (HTTP `CONNECT` or SOCKS5); a proxy
+/// that fails is a transport error retried through the proxy, never a direct connection.
 async fn connect_ws(
     sess: &Session,
     endpoint_idx: usize,
@@ -1359,7 +1367,44 @@ async fn connect_ws(
     trace(format!("connect {}", crate::session::url_host_and_path(&url)));
     let req = build_ws_request(sess, &url)
         .map_err(|e| SocketExit::Transport(format!("request: {e}")))?;
-    match with_handshake_deadline(connect_async(req), deadline).await? {
+    let route = crate::proxy_tunnel::route_for(sess.proxy_url.as_deref()).map_err(|e| {
+        crate::logger::log_sync(&format!("WS proxy unusable: {}", e.code()));
+        SocketExit::Transport(format!("proxy: {}", e.code()))
+    })?;
+    let handshake = match route {
+        crate::proxy_tunnel::Route::Direct => {
+            with_handshake_deadline(connect_async(req), deadline).await?
+        }
+        crate::proxy_tunnel::Route::Proxy(proxy) => {
+            let (host, port) = crate::proxy_tunnel::ws_target(&url)
+                .ok_or_else(|| SocketExit::Transport("invalid websocket url".into()))?;
+            let via_proxy = async {
+                let (hop_host, hop_port) = crate::proxy_tunnel::first_hop(
+                    &crate::proxy_tunnel::Route::Proxy(proxy.clone()),
+                    &host,
+                    port,
+                );
+                let mut tcp = tokio::net::TcpStream::connect((hop_host.as_str(), hop_port))
+                    .await
+                    .map_err(|e| ProxyDialError::Tunnel(crate::proxy_tunnel::ProxyError::Io(e.kind().to_string())))?;
+                crate::proxy_tunnel::open_tunnel(&mut tcp, &proxy, &host, port)
+                    .await
+                    .map_err(ProxyDialError::Tunnel)?;
+                tokio_tungstenite::client_async_tls_with_config(req, tcp, None, None)
+                    .await
+                    .map_err(ProxyDialError::Ws)
+            };
+            match with_handshake_deadline(via_proxy, deadline).await? {
+                Ok(ok) => Ok(ok),
+                Err(ProxyDialError::Ws(e)) => Err(e),
+                Err(ProxyDialError::Tunnel(e)) => {
+                    crate::logger::log_sync(&format!("WS proxy tunnel failed: {}", e.code()));
+                    return Err(SocketExit::Transport(format!("proxy: {}", e.code())));
+                }
+            }
+        }
+    };
+    match handshake {
         Ok((ws, resp)) => {
             trace(format!("handshake {}", resp.status()));
             Ok(ws)

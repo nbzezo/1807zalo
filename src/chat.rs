@@ -4536,8 +4536,9 @@ fn extract_meta_attr(tag: &str, attr_name: &str) -> Option<String> {
 }
 
 /// Scrape OpenGraph / Twitter Card / HTML `<meta>` tags directly from a webpage URL.
-pub async fn scrape_opengraph_metadata(url: &str) -> Option<LinkMetadata> {
-    let client = reqwest::Client::builder()
+pub async fn scrape_opengraph_metadata(url: &str, proxy_url: Option<&str>) -> Option<LinkMetadata> {
+    let client = crate::session::proxied_client_builder(proxy_url)
+        .ok()?
         .timeout(std::time::Duration::from_millis(3800))
         .redirect(reqwest::redirect::Policy::limited(5))
         .build()
@@ -4702,7 +4703,7 @@ pub async fn parse_link_metadata(s: &Session, raw_url: &str) -> Result<LinkMetad
     }
 
     if meta.title.is_empty() || meta.thumb.is_empty() || meta.desc.is_empty() {
-        if let Some(og) = scrape_opengraph_metadata(&url).await {
+        if let Some(og) = scrape_opengraph_metadata(&url, s.proxy_url.as_deref()).await {
             if meta.title.is_empty() && !og.title.is_empty() {
                 meta.title = og.title;
             }

@@ -1091,6 +1091,11 @@ pub enum WorkerCmd {
     SetProxy {
         proxy_url: String,
     },
+    /// Answer with the proxy applied to the live session (`None` = direct), for short-lived
+    /// clients started outside the worker.
+    QueryAppliedProxy {
+        reply: std::sync::mpsc::SyncSender<Option<String>>,
+    },
     DownloadFile {
         url: String,
         file_name: String,
@@ -1160,6 +1165,18 @@ static BACKUP_RUNNING: std::sync::atomic::AtomicBool =
 
 pub(super) static WORKER_TX: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<WorkerCmd>> =
     std::sync::OnceLock::new();
+
+/// The proxy applied to the live session (`Some(None)` = direct), asked from the worker.
+/// `None` when the worker does not answer in time: the caller must then not connect at all.
+/// Blocks; call it only from a background thread, never from the UI thread.
+pub(super) fn applied_proxy_blocking() -> Option<Option<String>> {
+    let (reply, answer) = std::sync::mpsc::sync_channel(1);
+    WORKER_TX
+        .get()?
+        .send(WorkerCmd::QueryAppliedProxy { reply })
+        .ok()?;
+    answer.recv_timeout(Duration::from_secs(10)).ok()
+}
 
 static QR_LOGIN_ACTIVE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -1317,7 +1334,16 @@ pub(super) use crate::account_bind::SWITCH_IN_PROGRESS;
 /// The running proxy carries over, as it did when the old session was reloaded in place.
 fn fresh_session_like(cur: &Session) -> anyhow::Result<Session> {
     let mut fresh = Session::new(cur.verbose, cur.dump, cur.dump_raw)?;
-    fresh.set_proxy(cur.proxy_url.as_deref())?;
+    match cur.proxy_url.as_deref() {
+        Some(p) => {
+            if fresh.restore_proxy(p).is_err() {
+                crate::logger::log_sync("account switch: proxy unusable, connections stay blocked");
+            }
+        }
+        None => {
+            fresh.set_proxy(None)?;
+        }
+    }
     Ok(fresh)
 }
 
@@ -1489,7 +1515,9 @@ async fn confirm_ws_rejection(
                 identity.epoch,
                 identity.generation,
                 &sek,
-            ) == identity
+            )
+            .with_proxy(s.proxy_url.as_deref())
+                == identity
     };
     let snapshot = {
         let g = session.lock().await;
@@ -3293,7 +3321,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     g.zpw_sek.as_deref().unwrap_or_default(),
                                     &stamp,
                                     gen_id,
-                                );
+                                )
+                                .map(|w| w.with_proxy(g.proxy_url.as_deref()));
                                 let spawn_owner = wanted
                                     .as_ref()
                                     .filter(|w| {
@@ -4143,6 +4172,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         threads,
                                         seq,
                                     });
+                                    if session.lock().await.proxy_blocked() {
+                                        let _ = gui_tx.send(GuiEvent::ProxyUpdated(Err(
+                                            crate::session::PROXY_BLOCKED_NOTICE.to_string(),
+                                        )));
+                                    }
                                     egui_ctx.request_repaint();
                                 }
                             }
@@ -7575,9 +7609,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         } => {
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
+                            let session_clone = session.clone();
                             tokio::spawn(async move {
+                                let proxy = session_clone.lock().await.proxy_url.clone();
                                 let fetched = if crate::chat::is_allowed_zinstant_url(&url) {
-                                    fetch_and_parse_zinstant_card(&url, &base_card).await
+                                    fetch_and_parse_zinstant_card(&url, &base_card, proxy.as_deref()).await
                                 } else {
                                     None
                                 };
@@ -9559,6 +9595,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             });
                         }
+                        WorkerCmd::QueryAppliedProxy { reply } => {
+                            let session_clone = session.clone();
+                            tokio::spawn(async move {
+                                let proxy = session_clone.lock().await.proxy_url.clone();
+                                let _ = reply.try_send(proxy);
+                            });
+                        }
                         WorkerCmd::SetProxy { proxy_url } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
@@ -9566,10 +9609,14 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             tokio::spawn(async move {
                                 let res = {
                                     let mut s = session_clone.lock().await;
+                                    let before = s.proxy_url.clone();
                                     let r = s
                                         .set_proxy(Some(&proxy_url))
                                         .map_err(|e| e.to_string());
                                     if r.is_ok() {
+                                        if s.proxy_url != before {
+                                            crate::socket::revoke_active_owner();
+                                        }
                                         let _ = s.save_to_file("session.json");
                                     }
                                     r
@@ -10543,9 +10590,11 @@ async fn save_media_to_downloads(
 async fn fetch_and_parse_zinstant_card(
     url: &str,
     base: &crate::chat::OaRichCard,
+    proxy_url: Option<&str>,
 ) -> Option<crate::chat::OaRichCard> {
     const MAX_ZINSTANT_HTML_BYTES: usize = 512 * 1024;
-    let client = reqwest::Client::builder()
+    let client = crate::session::proxied_client_builder(proxy_url)
+        .ok()?
         .timeout(Duration::from_secs(10))
         .build()
         .ok()?;

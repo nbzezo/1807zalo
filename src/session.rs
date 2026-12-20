@@ -672,6 +672,10 @@ pub struct Session {
 }
 
 /// Normalize and validate a proxy URL string (`http://`, `https://`, `socks5://`, `socks5h://`, or `host:port`, #64).
+///
+/// The result is canonical (SOCKS ports explicit) and is accepted by both parsers `reqwest`
+/// uses: `url::Url` when the proxy is built and `http::Uri` when the connector matches it. A
+/// URL only the first accepts would make `reqwest` silently connect directly, so it is refused.
 pub fn normalize_proxy_url(raw: &str) -> Result<Option<String>> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -682,18 +686,72 @@ pub fn normalize_proxy_url(raw: &str) -> Result<Option<String>> {
     } else {
         format!("http://{trimmed}")
     };
-    let parsed = reqwest::Url::parse(&with_scheme)
+    let mut parsed = reqwest::Url::parse(&with_scheme)
         .map_err(|e| anyhow::anyhow!("Định dạng Proxy không hợp lệ ({e})"))?;
-    let scheme = parsed.scheme();
-    if !matches!(scheme, "http" | "https" | "socks5" | "socks5h") {
+    let scheme = parsed.scheme().to_string();
+    if !matches!(scheme.as_str(), "http" | "https" | "socks5" | "socks5h") {
         bail!("Giao thức Proxy không được hỗ trợ: '{scheme}://' (chỉ hỗ trợ http://, https://, socks5://)");
     }
-    if parsed.host_str().unwrap_or("").is_empty() {
+    let host = parsed.host_str().unwrap_or("");
+    if host.is_empty() {
         bail!("Địa chỉ Proxy thiếu tên miền hoặc IP máy chủ");
     }
-    let _ = reqwest::Proxy::all(with_scheme.as_str())
+    let is_ipv6 = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .is_some_and(|h| h.parse::<std::net::Ipv6Addr>().is_ok());
+    if !is_ipv6
+        && !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))
+    {
+        bail!("Tên máy chủ Proxy chứa ký tự không hợp lệ");
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() || !matches!(parsed.path(), "" | "/") {
+        bail!("Địa chỉ Proxy chỉ gồm giao thức, máy chủ và cổng");
+    }
+    if parsed.port().is_none() && scheme.starts_with("socks5") && parsed.set_port(Some(1080)).is_err() {
+        bail!("Địa chỉ Proxy không hợp lệ");
+    }
+    let mut canonical = String::from(parsed);
+    if canonical.ends_with('/') {
+        canonical.pop();
+    }
+    if !proxy_uri_accepted_by_connector(&canonical) {
+        bail!("Địa chỉ Proxy không hợp lệ với bộ kết nối (kiểm tra tên máy chủ và cổng)");
+    }
+    let _ = reqwest::Proxy::all(canonical.as_str())
         .map_err(|e| anyhow::anyhow!("Không tạo được cấu hình Proxy: {e}"))?;
-    Ok(Some(with_scheme))
+    Ok(Some(canonical))
+}
+
+/// Mirror of the check `reqwest`'s connector (hyper-util's proxy matcher) applies to the
+/// proxy URL: it must parse as an `http::Uri` with a supported scheme and an authority, and
+/// rebuild without the user info. When it does not, `reqwest` drops the proxy without error.
+fn proxy_uri_accepted_by_connector(canonical: &str) -> bool {
+    use tokio_tungstenite::tungstenite::http::Uri;
+    let Ok(uri) = canonical.parse::<Uri>() else {
+        return false;
+    };
+    let Some(scheme) = uri.scheme().cloned() else {
+        return false;
+    };
+    if !matches!(scheme.as_str(), "http" | "https" | "socks5" | "socks5h") {
+        return false;
+    }
+    let Some(authority) = uri.authority() else {
+        return false;
+    };
+    let host_port = authority
+        .as_str()
+        .split_once('@')
+        .map_or(authority.as_str(), |(_, hp)| hp);
+    Uri::builder()
+        .scheme(scheme)
+        .authority(host_port)
+        .path_and_query("/")
+        .build()
+        .is_ok_and(|u| u.host().is_some_and(|h| !h.is_empty()))
 }
 
 /// Mask `user:password@` credentials in a proxy URL so secrets never appear in logs or status text (#64).
@@ -741,20 +799,56 @@ fn build_http_client_with_redirect(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
              (KHTML, like Gecko) ZaloPC/26.10.11 Chrome/122.0.0.0 Electron/29.0.0 Safari/537.36",
         );
-    if let Some(raw_proxy) = proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(norm) = normalize_proxy_url(raw_proxy)? {
-            let mut proxy = reqwest::Proxy::all(&norm)?;
-            if let Ok(parsed) = reqwest::Url::parse(&norm) {
-                let user = parsed.username();
-                if !user.is_empty() {
-                    let pass = parsed.password().unwrap_or("");
-                    proxy = proxy.basic_auth(user, pass);
-                }
-            }
-            builder = builder.proxy(proxy);
+    builder = match account_proxy(proxy_url) {
+        Ok(Some(proxy)) => builder.proxy(proxy),
+        Ok(None) => builder,
+        Err(_) => builder.proxy(reqwest::Proxy::all(BLOCKED_PROXY)?),
+    };
+    Ok(builder.build()?)
+}
+
+/// Proxy used by a session whose configured proxy cannot be used: nothing can accept a
+/// connection on port 0, so every request fails instead of going direct.
+const BLOCKED_PROXY: &str = "http://127.0.0.1:0";
+
+/// Shown when the saved proxy cannot be used and the account's connections are blocked.
+pub const PROXY_BLOCKED_NOTICE: &str =
+    "Proxy đã lưu không hợp lệ nên tài khoản đang bị chặn kết nối. Hãy sửa hoặc xóa Proxy trong Cài đặt.";
+
+/// True when `proxy_url` is set but cannot be used: the session is blocked, not direct.
+pub fn proxy_setting_blocked(proxy_url: Option<&str>) -> bool {
+    proxy_url
+        .map(str::trim)
+        .is_some_and(|p| !p.is_empty() && normalize_proxy_url(p).is_err())
+}
+
+/// The `reqwest` proxy for an account's proxy setting, `None` when it is empty.
+fn account_proxy(proxy_url: Option<&str>) -> Result<Option<reqwest::Proxy>> {
+    let Some(raw_proxy) = proxy_url.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let Some(norm) = normalize_proxy_url(raw_proxy)? else {
+        return Ok(None);
+    };
+    let mut proxy = reqwest::Proxy::all(&norm)?;
+    if let Ok(parsed) = reqwest::Url::parse(&norm) {
+        let user = parsed.username();
+        if !user.is_empty() {
+            let pass = parsed.password().unwrap_or("");
+            proxy = proxy.basic_auth(user, pass);
         }
     }
-    Ok(builder.build()?)
+    Ok(Some(proxy))
+}
+
+/// Builder for a short-lived client working for an account: it goes through the account's
+/// proxy. An unusable proxy is an error, so such a request never silently goes direct.
+pub fn proxied_client_builder(proxy_url: Option<&str>) -> Result<reqwest::ClientBuilder> {
+    let builder = Client::builder();
+    Ok(match account_proxy(proxy_url)? {
+        Some(proxy) => builder.proxy(proxy),
+        None => builder,
+    })
 }
 
 /// `error_code` values Zalo answers when the stored credentials are no longer usable.
@@ -853,7 +947,9 @@ impl Session {
         let env_proxy = std::env::var("ZALO_PROXY")
             .or_else(|_| std::env::var("CTDOZLITE_PROXY"))
             .ok()
-            .and_then(|v| normalize_proxy_url(&v).ok().flatten());
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .map(|v| normalize_proxy_url(&v).ok().flatten().unwrap_or(v));
         let http = build_http_client(&jar, env_proxy.as_deref())?;
         let download_http = build_http_client_with_redirect(
             &jar,
@@ -897,6 +993,35 @@ impl Session {
             self.set_zpw_sek(sek);
         }
         Ok(norm)
+    }
+
+    /// Apply a saved (not user-typed) proxy setting. A non-empty value that cannot be used
+    /// leaves the session blocked, never direct: `proxy_url` keeps the raw value, so the socket
+    /// route and every proxied client report a configuration error, and the session's own
+    /// clients point at a proxy that refuses every connection. The error is returned so the
+    /// caller can tell the user. An empty value means direct.
+    pub fn restore_proxy(&mut self, raw: &str) -> Result<()> {
+        let err = match self.set_proxy(Some(raw)) {
+            Ok(_) => return Ok(()),
+            Err(e) => e,
+        };
+        let raw = raw.trim().to_string();
+        self.http = build_http_client(&self.jar, Some(&raw))?;
+        self.download_http = build_http_client_with_redirect(
+            &self.jar,
+            Some(&raw),
+            crate::endpoints::trusted_zalo_redirect_policy(),
+        )?;
+        self.proxy_url = Some(raw);
+        if let Some(sek) = self.effective_zpw_sek() {
+            self.set_zpw_sek(sek);
+        }
+        Err(err)
+    }
+
+    /// True when a proxy is configured but cannot be used (see [`Session::restore_proxy`]).
+    pub fn proxy_blocked(&self) -> bool {
+        proxy_setting_blocked(self.proxy_url.as_deref())
     }
 
     /// Extract active `zpw_sek` from `self.zpw_sek`, `self.login`, or cookies captured in `self.jar`
@@ -1260,7 +1385,9 @@ impl Session {
         }
         if self.proxy_url.is_none() {
             if let Some(ref p) = saved.proxy_url {
-                let _ = self.set_proxy(Some(p));
+                if self.restore_proxy(p).is_err() {
+                    crate::logger::log_sync("session restore: saved proxy unusable, connections blocked");
+                }
             }
         }
         self.imei = if saved.imei.len() == 69 {
