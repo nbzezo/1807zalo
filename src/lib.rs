@@ -15,6 +15,7 @@ pub mod clock;
 pub mod crypto;
 pub mod doc_preview;
 pub mod endpoints;
+pub mod event_budget;
 pub mod feed;
 pub mod generation_cell;
 pub mod gui;
@@ -93,6 +94,7 @@ pub mod system_font;
 pub mod system_motion;
 /// Display-side Unicode normalization (NFC) for text rendered without a shaper.
 pub mod text_norm;
+pub mod saved_accounts_cache;
 pub mod saved_view;
 pub mod thread_delete;
 pub mod thread_draft;

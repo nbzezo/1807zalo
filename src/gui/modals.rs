@@ -1294,6 +1294,9 @@ impl ZaloGuiApp {
             // Destructive and irreversible, so it asks first.
             self.wipe_confirm_open = true;
         }
+        if switch_target.is_some() || add_account {
+            self.drain_event_backlog(ctx);
+        }
         if let Some(target_uin) = switch_target {
             self.switch_to_saved_account(target_uin);
             close_menu = true;
@@ -3839,15 +3842,20 @@ impl ZaloGuiApp {
                                                             );
                                                             ui.add_space(6.0);
 
-                                                            let saved = crate::account_manager::list_saved_accounts(&self.user_uin);
+                                                            let saved = self.saved_accounts_for_frame(ui.ctx());
                                                             let mut delete_target: Option<String> = None;
 
                                                             if saved.is_empty() {
                                                                 settings_card_frame(pal).show(ui, |ui| {
                                                                     ui.set_min_width(card_w);
                                                                     ui.set_max_width(card_w);
+                                                                    let empty_text = if self.saved_accounts.loaded() {
+                                                                        "Chưa có tài khoản khác được lưu trên thiết bị."
+                                                                    } else {
+                                                                        "Đang tải danh sách tài khoản…"
+                                                                    };
                                                                     ui.label(
-                                                                        RichText::new("Chưa có tài khoản khác được lưu trên thiết bị.")
+                                                                        RichText::new(empty_text)
                                                                             .role(TextRole::Label)
                                                                             .color(pal.text_muted),
                                                                     );
@@ -6899,6 +6907,9 @@ impl ZaloGuiApp {
         {
             self.settings_modal_open = false;
             self.lock_now(ctx);
+        }
+        if switch_to_uin.is_some() || add_new_account {
+            self.drain_event_backlog(ctx);
         }
         if let Some(target) = switch_to_uin {
             self.settings_modal_open = false;
@@ -11142,6 +11153,7 @@ impl ZaloGuiApp {
             });
         if confirm {
             if !self.flush_personal_note() { return; }
+            self.drain_event_backlog(ctx);
             self.logout_confirm_open = false;
             self.settings_modal_open = false;
             self.profile_menu_open = false;

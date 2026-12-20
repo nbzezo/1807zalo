@@ -1,0 +1,28 @@
+# Tiến độ Đợt 3 – Hiệu năng và cấu trúc (phiên cloud)
+
+- Nhánh: `perf/dot3`, tách từ `origin/main` = 93bdae0.
+- Môi trường: Linux, 4 lõi. Không có Codex hay jev: thay bằng tự soát và subagent soát độc lập (mục 5 của yêu cầu phiên).
+
+## Chuẩn bị môi trường
+
+- Build lần đầu hỏng vì thiếu `alsa-sys`. Đã cài bằng `apt-get`, theo danh sách gói của `.github/workflows/ci.yml`:
+  - `libasound2-dev`, `pkg-config`, `nasm`, `cmake`;
+  - `libxcb-render0-dev`, `libxcb-shape0-dev`, `libxcb-xfixes0-dev`, `libxkbcommon-dev`;
+  - `libssl-dev`, `libgtk-3-dev`;
+  - và `libwayland-dev`, `libx11-dev`, `libxcursor-dev`, `libxrandr-dev`, `libxi-dev`, `libgl1-mesa-dev`, `libfontconfig1-dev`, `libdbus-1-dev`.
+- `.cargo/config.toml` đã đặt `CMAKE_POLICY_VERSION_MINIMUM=3.5`.
+
+## Phối hợp với nhóm A/B (kiểm lúc bắt đầu)
+
+- `origin/handoff/dot1-nhom-ab` chỉ có một commit tài liệu bàn giao (2c61f7f). **A1, A2, F-T7-3 chưa vào `origin/main`.**
+- Theo mục 4 của yêu cầu phiên, các việc sau được làm sau cùng hoặc hoãn:
+  - P1, P2, P3, P10 hoãn vì đụng đúng migration và trigger mà A1 sửa. P2 nằm trong chuỗi P1→P2→P3→P10.
+  - P8 dừng vì A2 và F-T7-3 chưa vào `main`.
+- Kiểm lại trước mỗi việc bằng `git fetch`.
+
+## Nhật ký
+
+| Bước | Trạng thái | Ghi chú |
+|---|---|---|
+| Đo nền | xong | `dot3/do-nen.md`, `dot3/huong-dan-do-tren-may.md`. Thêm công cụ `db_stats` và `storage_stats`. Sửa `performance_baseline` để đo `search_messages_advanced`. Có DB giả 200k tin / 2k hội thoại. |
+| P5 | xong | `dot3/P5-*`. Có subagent phản biện thiết kế: 6 điểm, đã xử lý (một điểm bác vì sai). |

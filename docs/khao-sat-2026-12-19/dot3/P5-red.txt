@@ -1,0 +1,17 @@
+   Compiling rusty_mp3 v1.0.5
+   Compiling tempfile v3.27.0
+error[E0432]: unresolved import `zalo_rust::event_budget`
+ --> tests/frame_event_budget_regressions.rs:7:16
+  |
+7 | use zalo_rust::event_budget::{coalesce_following, EventBudget, EVENT_BUDGET, MAX_COALESCED};
+  |                ^^^^^^^^^^^^ could not find `event_budget` in `zalo_rust`
+
+error[E0432]: unresolved import `zalo_rust::saved_accounts_cache`
+ --> tests/frame_event_budget_regressions.rs:8:16
+  |
+8 | use zalo_rust::saved_accounts_cache::{SavedAccountsCache, REFRESH_EVERY};
+  |                ^^^^^^^^^^^^^^^^^^^^ could not find `saved_accounts_cache` in `zalo_rust`
+
+For more information about this error, try `rustc --explain E0432`.
+error: could not compile `zalo1807` (test "frame_event_budget_regressions") due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
