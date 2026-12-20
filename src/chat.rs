@@ -2121,6 +2121,12 @@ pub fn deduplicate_threads(
     *threads = merged;
 }
 
+/// Account whose media folders a request made with session `s` writes to: the account of the
+/// captured session, never the one active when the write happens.
+pub fn media_owner_uin(s: &Session) -> &str {
+    s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default()
+}
+
 fn active_uin_from_session() -> Option<String> {
     crate::session_vault::read_session_uin(std::path::Path::new("session.json"))
 }
@@ -3761,10 +3767,9 @@ pub async fn send_attachment_in_layout(
         // renders the sent photo immediately without an extra network round-trip.
         let cache_key = format!("thumb_{}", crate::crypto::md5_hex(&final_thumb));
         // Best effort: a failed cache write only costs one thumbnail re-download.
-        let _ = std::fs::copy(
-            file_path,
-            crate::account_manager::ensure_media_cache_dir().join(format!("{cache_key}.png")),
-        );
+        if let Some(dir) = crate::account_manager::ensure_media_cache_dir_for(media_owner_uin(s)) {
+            let _ = std::fs::copy(file_path, dir.join(format!("{cache_key}.png")));
+        }
 
         let msg_id = send_resp
             .get("data")
@@ -4988,11 +4993,12 @@ pub struct StickerItem {
 /// Fetch the complete Zalo Sticker Store catalog (`getStickerCatsV2` -> `getAllCate` in `compact-app-pc.js:14288962`).
 ///
 /// Returns ~390 official Zalo sticker packs sorted by newest/featured first and caches them to
-/// `store_packs.json` in the active account's media cache.
+/// `store_packs.json` in the media cache of the account that owns `s` (the captured session's
+/// account, not the active one); nothing is cached when that account has no usable uin.
 pub async fn fetch_sticker_store_packs(s: &Session) -> Result<Vec<StickerPackInfo>> {
-    let cache_dir = crate::account_manager::ensure_media_cache_dir();
-    let cache_path = cache_dir.join("store_packs.json");
-    if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
+    let cache_path = crate::account_manager::ensure_media_cache_dir_for(media_owner_uin(s))
+        .map(|dir| dir.join("store_packs.json"));
+    if let Some(Ok(raw_cache)) = cache_path.as_ref().map(std::fs::read_to_string) {
         if let Ok(cached) = serde_json::from_str::<Vec<StickerPackInfo>>(&raw_cache) {
             if cached.len() >= 20 {
                 return Ok(cached);
@@ -5094,7 +5100,9 @@ pub async fn fetch_sticker_store_packs(s: &Session) -> Result<Vec<StickerPackInf
     // Sort newest packs first (`id` descending) so modern Zalo packs appear at the top of the store
     packs.sort_by_key(|a| std::cmp::Reverse(a.id));
     if let Ok(txt) = serde_json::to_string(&packs) {
-        let _ = std::fs::write(&cache_path, txt);
+        if let Some(path) = &cache_path {
+            let _ = std::fs::write(path, txt);
+        }
     }
     Ok(packs)
 }
@@ -5116,9 +5124,9 @@ pub async fn fetch_sticker_pack_items(
             .collect());
     }
 
-    let cache_dir = crate::account_manager::ensure_media_cache_dir();
-    let cache_path = cache_dir.join(format!("pack_{cate_id}.json"));
-    if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
+    let cache_path = crate::account_manager::ensure_media_cache_dir_for(media_owner_uin(s))
+        .map(|dir| dir.join(format!("pack_{cate_id}.json")));
+    if let Some(Ok(raw_cache)) = cache_path.as_ref().map(std::fs::read_to_string) {
         if let Ok(cached) = serde_json::from_str::<Vec<StickerItem>>(&raw_cache) {
             if !cached.is_empty() {
                 return Ok(cached);
@@ -5169,7 +5177,9 @@ pub async fn fetch_sticker_pack_items(
 
     if !items.is_empty() {
         if let Ok(txt) = serde_json::to_string(&items) {
-            let _ = std::fs::write(&cache_path, txt);
+            if let Some(path) = &cache_path {
+                let _ = std::fs::write(path, txt);
+            }
         }
     }
     Ok(items)
@@ -5298,9 +5308,9 @@ pub fn canonical_vn_sticker_queries(keyword: &str) -> Vec<String> {
 /// Includes both normalized accented/raw forms and ASCII-folded forms so typing accented or
 /// unaccented Vietnamese triggers suggestions reliably.
 pub async fn fetch_sticker_suggest_keywords(s: &Session) -> Result<Vec<String>> {
-    let cache_dir = crate::account_manager::ensure_media_cache_dir();
-    let cache_path = cache_dir.join("suggest_keywords_v2.json");
-    if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
+    let cache_path = crate::account_manager::ensure_media_cache_dir_for(media_owner_uin(s))
+        .map(|dir| dir.join("suggest_keywords_v2.json"));
+    if let Some(Ok(raw_cache)) = cache_path.as_ref().map(std::fs::read_to_string) {
         if let Ok(cached) = serde_json::from_str::<Vec<String>>(&raw_cache) {
             if cached.len() >= 100 {
                 return Ok(cached);
@@ -5358,7 +5368,9 @@ pub async fn fetch_sticker_suggest_keywords(s: &Session) -> Result<Vec<String>> 
     }
     if !kws.is_empty() {
         if let Ok(txt) = serde_json::to_string(&kws) {
-            let _ = std::fs::write(&cache_path, txt);
+            if let Some(path) = &cache_path {
+                let _ = std::fs::write(path, txt);
+            }
         }
     }
     Ok(kws)
@@ -5502,9 +5514,9 @@ pub async fn search_stickers_by_keyword(s: &Session, keyword: &str) -> Result<Ve
     if kw.is_empty() {
         return Ok(Vec::new());
     }
-    let cache_dir = crate::account_manager::ensure_media_cache_dir();
-    let cache_path = cache_dir.join(format!("suggest_v2_{}.json", crate::crypto::md5_hex(&kw)));
-    if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
+    let cache_path = crate::account_manager::ensure_media_cache_dir_for(media_owner_uin(s))
+        .map(|dir| dir.join(format!("suggest_v2_{}.json", crate::crypto::md5_hex(&kw))));
+    if let Some(Ok(raw_cache)) = cache_path.as_ref().map(std::fs::read_to_string) {
         if let Ok(cached) = serde_json::from_str::<Vec<StickerItem>>(&raw_cache) {
             if !cached.is_empty() {
                 return Ok(cached);
@@ -5602,7 +5614,9 @@ pub async fn search_stickers_by_keyword(s: &Session, keyword: &str) -> Result<Ve
 
     if !out.is_empty() {
         if let Ok(txt) = serde_json::to_string(&out) {
-            let _ = std::fs::write(&cache_path, txt);
+            if let Some(path) = &cache_path {
+                let _ = std::fs::write(path, txt);
+            }
         }
     }
     Ok(out)

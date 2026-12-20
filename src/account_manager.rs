@@ -250,7 +250,9 @@ pub fn account_dir(uin: &str) -> PathBuf {
 
 /// Image cache directory of `uin`, or the shared cache under `<storage_root>/cache`.
 ///
-/// The directory is not created; use [`ensure_media_cache_dir`] before writing.
+/// The directory is not created. Work owned by one account writes through
+/// [`ensure_media_cache_dir_for`] with that account's uin, which never falls back to the shared
+/// cache.
 pub fn media_cache_dir_for(uin: &str) -> PathBuf {
     let _ = SHARED_MEDIA_CACHE_DIR;
     crate::storage_manager::cache_dir_for(uin)
@@ -261,12 +263,53 @@ pub fn media_cache_dir() -> PathBuf {
     media_cache_dir_for(&active_uin())
 }
 
+/// Image cache directory of the account that owns some media, or `None` when `uin` is empty or
+/// unsafe as a folder name. Such media is never written to disk: there is no shared fallback,
+/// so it cannot mix with another account's files. Nothing is created.
+pub fn owner_media_cache_dir(uin: &str) -> Option<PathBuf> {
+    is_safe_uin(uin).then(|| media_cache_dir_for(uin))
+}
+
+/// Cache file of the image with texture `key` fetched for account `uin`: HD photos (`hd_*`)
+/// go to the account's photo folder, everything else to its image cache. `None` when `uin` is
+/// empty or unsafe as a folder name. Nothing is created.
+pub fn owner_image_cache_path(uin: &str, key: &str) -> Option<PathBuf> {
+    let dir = if key.starts_with("hd_") {
+        crate::storage_manager::owner_media_category_dir(
+            uin,
+            crate::storage_manager::MediaCategory::Photos,
+        )?
+    } else {
+        owner_media_cache_dir(uin)?
+    };
+    Some(dir.join(format!("{key}.png")))
+}
+
+/// [`owner_image_cache_path`] with its folder created on demand.
+pub fn ensure_owner_image_cache_path(uin: &str, key: &str) -> Option<PathBuf> {
+    let path = owner_image_cache_path(uin, key)?;
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    Some(path)
+}
+
 /// [`media_cache_dir`], created on demand so callers can write into it directly.
 pub fn ensure_media_cache_dir() -> PathBuf {
     let dir = media_cache_dir();
-    // Best effort: a missing cache directory only costs a re-download later.
     let _ = std::fs::create_dir_all(&dir);
     dir
+}
+
+/// Image cache directory of account `uin`, created on demand, or `None` when `uin` is empty or
+/// unsafe as a folder name (see [`owner_media_cache_dir`]). Work started for one account writes
+/// here with that account's uin, so finishing after a switch cannot land in another account's
+/// cache.
+pub fn ensure_media_cache_dir_for(uin: &str) -> Option<PathBuf> {
+    let dir = owner_media_cache_dir(uin)?;
+    // Best effort: a missing cache directory only costs a re-download later.
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir)
 }
 
 /// The OS user's own Downloads folder, where photos and videos saved from a chat land.

@@ -1147,15 +1147,16 @@ fn paint_single_circle_avatar(
         }
         if loading.insert(key.clone()) {
             if let Some(tx) = WORKER_TX.get() {
-                let cache_dir = crate::account_manager::media_cache_dir();
-                let legacy_cache = cache_dir.join(format!("ava_{hash}.png"));
-                let new_cache = cache_dir.join(format!("avt_{hash}.png"));
-                let fetch_url = if !new_cache.is_file() && legacy_cache.is_file() {
-                    format!("local://{}", legacy_cache.display())
-                } else {
-                    url.to_string()
+                let scope = super::backup_media_scope();
+                let legacy_cache = crate::account_manager::owner_media_cache_dir(&scope.account_id)
+                    .map(|dir| (dir.join(format!("ava_{hash}.png")), dir.join(format!("avt_{hash}.png"))))
+                    .filter(|(legacy, current)| !current.is_file() && legacy.is_file());
+                let fetch_url = match legacy_cache {
+                    Some((legacy, _)) => format!("local://{}", legacy.display()),
+                    None => url.to_string(),
                 };
                 let _ = tx.send(WorkerCmd::FetchStickerImage {
+                    scope,
                     key,
                     url: fetch_url,
                 });
