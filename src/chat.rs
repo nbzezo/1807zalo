@@ -1430,7 +1430,9 @@ fn wire_sender(value: Option<&Value>) -> Option<String> {
     }
 }
 
-fn server_message_id(message: &ChatMessage) -> Option<String> {
+/// Server id of `message` (`msgId`/`globalMsgId`), whichever wire id its `id` holds; `None`
+/// when it has none.
+pub fn server_message_id(message: &ChatMessage) -> Option<String> {
     let wire_server = wire_identity(message.wire_ref.server_id.as_ref());
     let client_id = client_message_id(message);
     if message.id.starts_with("out_")
