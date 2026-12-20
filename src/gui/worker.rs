@@ -3758,7 +3758,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                     voip_ev,
                                                 );
                                             }
-                                            crate::chat::dispatch_file_done_controls(data_node);
+                                            crate::chat::dispatch_file_done_controls(
+                                                &crate::account_manager::AccountStamp::new(ws_uin.clone(), ws_gen),
+                                                data_node,
+                                            );
                                             let mute_evs = crate::chat::extract_mute_controls(
                                                 data_node,
                                                 crate::login::unix_now(),
@@ -4024,7 +4027,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     if !crate::generation_cell::batch_applies(&CTRL_POLL_STATE, &gen, &poll_stamp, &crate::account_manager::active_stamp()) {
                                         continue;
                                     }
-                                    let batch = raw.apply();
+                                    let batch = raw.apply(&poll_stamp);
                                     for ev in batch.voip {
                                         cb.handle_control_event(
                                             crate::account_manager::AccountStamp::new(cur_uin.clone(), poll_gen),

@@ -176,7 +176,7 @@ pub fn active_uin() -> String {
 }
 
 /// Identity of the account activation that originated a side-effecting action.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AccountStamp {
     pub uin: String,
     pub epoch: u64,

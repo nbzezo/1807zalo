@@ -2944,15 +2944,107 @@ const FILE_DONE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90
 /// How long an unclaimed `file_done` event is kept for a waiter that registers late.
 const FILE_DONE_EARLY_TTL: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// Async file uploads waiting for their `act_type: "file_done"` control event, keyed by `fileId`.
+/// Async file uploads waiting for their `act_type: "file_done"` control event, keyed by the
+/// account activation that started the upload and the `fileId`.
 ///
 /// `asyncfile/upload` only returns a `fileId`; Zalo pushes the final `fileUrl` later over the
 /// WebSocket (`cmd 601`) or `lp_control`, and `asyncfile/msg` is rejected without it.
+///
+/// Every waiter and every early event carries its activation stamp: a dispatcher only resolves
+/// waiters of its own stamp, so a WebSocket or `lp_control` batch of an older activation that
+/// passed its own check just before a switch can never hand a URL to an upload of another turn.
+/// Entries of a stamp that is no longer active are dropped on the next register or dispatch.
 #[derive(Default)]
-struct FileDoneRegistry {
-    waiters: std::collections::HashMap<String, tokio::sync::oneshot::Sender<String>>,
-    /// Events that arrived before their waiter registered (`fileId` -> (`fileUrl`, received at)).
-    early: std::collections::HashMap<String, (String, std::time::Instant)>,
+pub struct FileDoneRegistry {
+    waiters: std::collections::HashMap<
+        (crate::account_manager::AccountStamp, String),
+        tokio::sync::oneshot::Sender<String>,
+    >,
+    /// Events that arrived before their waiter registered (`(stamp, fileId)` -> (`fileUrl`, received at)).
+    early: std::collections::HashMap<
+        (crate::account_manager::AccountStamp, String),
+        (String, std::time::Instant),
+    >,
+}
+
+impl FileDoneRegistry {
+    /// Drop expired early events and every entry whose activation is no longer `active`.
+    /// Dropping a waiter's sender resolves its receiver with an error, so a stale upload stops waiting.
+    fn prune(&mut self, active: &crate::account_manager::AccountStamp, now: std::time::Instant) {
+        self.early.retain(|(stamp, _), (_, at)| {
+            stamp == active && now.saturating_duration_since(*at) < FILE_DONE_EARLY_TTL
+        });
+        self.waiters.retain(|(stamp, _), _| stamp == active);
+    }
+
+    /// Register the waiter of `file_id` for the upload started by `owner`. Resolves at once with
+    /// an early event of the same owner, or with an error when `owner` is not the `active` turn.
+    pub fn register(
+        &mut self,
+        owner: &crate::account_manager::AccountStamp,
+        file_id: &str,
+        active: &crate::account_manager::AccountStamp,
+        now: std::time::Instant,
+    ) -> tokio::sync::oneshot::Receiver<String> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.prune(active, now);
+        if !owner.matches(&active.uin, active.epoch) {
+            return rx;
+        }
+        let key = (owner.clone(), file_id.to_string());
+        match self.early.remove(&key) {
+            Some((url, _)) => {
+                if tx.send(url).is_err() {
+                    crate::logger::log_sync("file_done: waiter dropped before its early event");
+                }
+            }
+            None => {
+                self.waiters.insert(key, tx);
+            }
+        }
+        rx
+    }
+
+    /// Hand `(fileId, fileUrl)` events received by the `owner` activation to that owner's waiters;
+    /// unclaimed events are kept briefly. Nothing is delivered or kept when `owner` is not `active`.
+    /// Returns how many waiters were resolved.
+    pub fn dispatch(
+        &mut self,
+        owner: &crate::account_manager::AccountStamp,
+        events: Vec<(String, String)>,
+        active: &crate::account_manager::AccountStamp,
+        now: std::time::Instant,
+    ) -> usize {
+        self.prune(active, now);
+        if !owner.matches(&active.uin, active.epoch) {
+            return 0;
+        }
+        let mut resolved = 0;
+        for (file_id, url) in events {
+            let key = (owner.clone(), file_id);
+            match self.waiters.remove(&key) {
+                Some(tx) => {
+                    if tx.send(url).is_ok() {
+                        resolved += 1;
+                    }
+                }
+                None => {
+                    self.early.insert(key, (url, now));
+                }
+            }
+        }
+        resolved
+    }
+
+    /// Remove the waiter of `file_id` for `owner` (after it resolved or timed out).
+    pub fn forget(&mut self, owner: &crate::account_manager::AccountStamp, file_id: &str) {
+        self.waiters.remove(&(owner.clone(), file_id.to_string()));
+    }
+
+    /// Number of pending waiters and kept early events.
+    pub fn pending(&self) -> (usize, usize) {
+        (self.waiters.len(), self.early.len())
+    }
 }
 
 static FILE_DONE_REGISTRY: std::sync::LazyLock<std::sync::Mutex<FileDoneRegistry>> =
@@ -3018,8 +3110,12 @@ pub fn extract_file_done_controls(data_node: &Value) -> Vec<(String, String)> {
 }
 
 /// Resolve pending async file uploads from a decrypted control payload (WebSocket `cmd 601` or
-/// `lp_control`). Unclaimed events are kept briefly for uploads whose waiter registers late.
-pub fn dispatch_file_done_controls(data_node: &Value) {
+/// `lp_control`) received by the `owner` activation. Unclaimed events are kept briefly for
+/// uploads of the same activation whose waiter registers late.
+pub fn dispatch_file_done_controls(
+    owner: &crate::account_manager::AccountStamp,
+    data_node: &Value,
+) {
     FILE_DONE_LISTENER_ACTIVE.store(true, std::sync::atomic::Ordering::Relaxed);
     let events = extract_file_done_controls(data_node);
     if events.is_empty() {
@@ -3029,43 +3125,43 @@ pub fn dispatch_file_done_controls(data_node: &Value) {
         crate::logger::log_error("chat::file_done", "registry mutex poisoned");
         return;
     };
-    reg.early
-        .retain(|_, (_, at)| at.elapsed() < FILE_DONE_EARLY_TTL);
-    for (file_id, url) in events {
-        match reg.waiters.remove(&file_id) {
-            Some(tx) => {
-                let _ = tx.send(url);
-            }
-            None => {
-                reg.early.insert(file_id, (url, std::time::Instant::now()));
-            }
+    let active = crate::account_manager::active_stamp();
+    if !owner.matches(&active.uin, active.epoch) {
+        crate::logger::log_sync("file_done: dropped events of an inactive account turn");
+    }
+    reg.dispatch(owner, events, &active, std::time::Instant::now());
+}
+
+/// Activation stamp for an upload by `s`: the active turn, when it belongs to the session's account.
+fn file_done_owner(s: &Session) -> Option<crate::account_manager::AccountStamp> {
+    let uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
+    let active = crate::account_manager::active_stamp();
+    (!uin.is_empty() && active.uin == uin).then_some(active)
+}
+
+/// Wait up to `timeout` for the `file_done` event of `file_id` uploaded by `s`; `None` on
+/// timeout, or at once when the session's account is not the active turn or the turn changes.
+async fn wait_for_file_done(
+    s: &Session,
+    file_id: &str,
+    timeout: std::time::Duration,
+) -> Option<String> {
+    let owner = file_done_owner(s)?;
+    let rx = match FILE_DONE_REGISTRY.lock() {
+        Ok(mut reg) => reg.register(
+            &owner,
+            file_id,
+            &crate::account_manager::active_stamp(),
+            std::time::Instant::now(),
+        ),
+        Err(_) => {
+            crate::logger::log_error("chat::file_done", "registry mutex poisoned");
+            return None;
         }
-    }
-}
-
-fn register_file_done_waiter(file_id: &str) -> tokio::sync::oneshot::Receiver<String> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    match FILE_DONE_REGISTRY.lock() {
-        Ok(mut reg) => match reg.early.remove(file_id) {
-            Some((url, _)) => {
-                let _ = tx.send(url);
-            }
-            None => {
-                reg.waiters.insert(file_id.to_string(), tx);
-            }
-        },
-        // Dropping `tx` makes the receiver resolve immediately with an error.
-        Err(_) => crate::logger::log_error("chat::file_done", "registry mutex poisoned"),
-    }
-    rx
-}
-
-/// Wait up to `timeout` for the `file_done` event of `file_id`; `None` on timeout.
-async fn wait_for_file_done(file_id: &str, timeout: std::time::Duration) -> Option<String> {
-    let rx = register_file_done_waiter(file_id);
+    };
     let res = tokio::time::timeout(timeout, rx).await;
     if let Ok(mut reg) = FILE_DONE_REGISTRY.lock() {
-        reg.waiters.remove(file_id);
+        reg.forget(&owner, file_id);
     }
     res.ok().and_then(Result::ok)
 }
@@ -3897,7 +3993,7 @@ pub async fn send_attachment_in_layout(
     let mut file_url = pick_str(data_node, &["fileUrl", "url", "normalUrl"]).unwrap_or_default();
     if file_url.is_empty() && FILE_DONE_LISTENER_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
         if let Some(fid) = file_id.as_deref() {
-            match wait_for_file_done(fid, FILE_DONE_TIMEOUT).await {
+            match wait_for_file_done(s, fid, FILE_DONE_TIMEOUT).await {
                 Some(url) => file_url = url,
                 None => crate::logger::log_error(
                     "chat::send_attachment",
@@ -4203,7 +4299,7 @@ pub async fn send_voice_message(
             .and_then(|d| pick_str(d, &["fileId"]).filter(|id| id != "-1"))
             .unwrap_or_default();
         if !fid.is_empty() {
-            if let Some(url) = wait_for_file_done(&fid, FILE_DONE_TIMEOUT).await {
+            if let Some(url) = wait_for_file_done(s, &fid, FILE_DONE_TIMEOUT).await {
                 if let Some(obj) = send_resp.get_mut("data").and_then(Value::as_object_mut) {
                     obj.insert("fileUrl".into(), Value::String(url));
                 }

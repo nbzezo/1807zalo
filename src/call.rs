@@ -1170,7 +1170,9 @@ pub async fn poll_control_events_full(
     s: &Session,
     state: &mut CtrlPollState,
 ) -> Result<PolledControlEvents> {
-    Ok(poll_control_events_raw(s, state).await?.apply())
+    let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+    let owner = crate::account_manager::AccountStamp::new(uin, crate::account_manager::account_epoch());
+    Ok(poll_control_events_raw(s, state).await?.apply(&owner))
 }
 
 /// One `lp_control` response that has advanced the cursor but has not been decoded yet:
@@ -1184,8 +1186,9 @@ pub struct RawControlPoll {
 }
 
 impl RawControlPoll {
-    /// Decode the batch, write its VoIP diagnostics and dispatch its file-done controls.
-    pub fn apply(self) -> PolledControlEvents {
+    /// Decode the batch, write its VoIP diagnostics and dispatch its file-done controls to the
+    /// uploads of the `owner` activation that fetched it.
+    pub fn apply(self, owner: &crate::account_manager::AccountStamp) -> PolledControlEvents {
         let events =
             decode_polled_control_events(&self.data_node, self.initial_cursor, self.received_at);
         if !self.initial_cursor && !events.voip.is_empty() {
@@ -1199,7 +1202,7 @@ impl RawControlPoll {
                 ),
             );
         }
-        crate::chat::dispatch_file_done_controls(&self.data_node);
+        crate::chat::dispatch_file_done_controls(owner, &self.data_node);
         events
     }
 }

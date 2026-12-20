@@ -1,4 +1,4 @@
-# Thiết kế nhóm A: ghi muộn làm sống lại dữ liệu cũ (bản 3, A1 thu hẹp)
+# Thiết kế nhóm A: ghi muộn làm sống lại dữ liệu cũ (bản 4, A1 thu hẹp)
 
 Phạm vi: F-T10a-1, F-T10b-2, F-T10b-4 (A1); F-T7-2, F-T7-6 (A2); F-T7-1 (A3).
 
@@ -90,6 +90,57 @@ Bước kiểm, việc tạo tệp cuối cùng và `bridge_file_put` chạy tro
 ### Sao lưu [V7]
 
 Mọi bản ghi phụ thuộc (`backup_media`, `backup_unknown_records`) chỉ được ghi khi dòng cha có trong `messages` sau INSERT, kiểm bằng `SELECT 1 FROM messages WHERE msg_id = ?`. Không dùng `changes()`, vì `INSERT OR IGNORE` trên dòng sẵn có trả 0 dù dòng cha vẫn có. Một bản ghi đã xoá vì thế không gây lỗi khoá ngoại và không làm hỏng các bản ghi khác của lần nhập.
+
+## Bản 4: sửa sau phản biện Fable 5.2 (thay vòng Codex)
+
+Trên cloud không có Codex và jev, nên chủ dự án cho tự quyết và gọi Fable 5.2 khi cần. Fable phản biện bản 3 đối chiếu mã ở HEAD `37a8261` và kết luận FAIL, có 6 lỗi chặn; cả 6 sửa được mà không đổi hướng thiết kế. Ký hiệu `[Fn]` chỉ lỗi chặn số n. Các mục dưới đây **thay** các quy tắc tương ứng của bản 3.
+
+Những điều Fable xác nhận đúng: mọi tên hàm thiết kế nêu đều có thật; `BEFORE INSERT ... RAISE(IGNORE)` chặn được cả INSERT thường, `OR IGNORE`, `OR REPLACE`, `ON CONFLICT DO UPDATE`, và trigger FTS không chạy; mọi `UPDATE messages` chỉ chạm dòng đã có. Sửa một giả định: `messages` được ghi bằng `INSERT OR IGNORE` rồi UPDATE (store.rs:3173-3310) và `INSERT` thường ở backup.rs, không phải upsert/REPLACE. Test nhắm đúng các câu đó.
+
+### [F1] Tin gửi đi quay lại dưới id khác
+
+Tin gửi đi đổi id (`local_*`, `out_<cli>`, id client dạng epoch-ms → id máy chủ khi có echo), và đồng bộ điện thoại ghi bằng `glb_msg_id`.
+- `deleted_messages(msg_id TEXT PRIMARY KEY, cli_msg_id TEXT NOT NULL DEFAULT '', thread_id TEXT NOT NULL)`, chỉ mục trên `cli_msg_id`.
+- Trigger so `NEW.msg_id` và `NEW.cli_msg_id` (khi khác rỗng) với cả hai cột, cộng thêm dạng `'out_' || cli_msg_id`.
+- `held_ids` mang cặp (id, cli).
+
+### [F2] So ts phải chuẩn hoá đơn vị
+
+- Một hàm duy nhất: `norm(ts)` = NULL khi ts NULL hoặc ≤ 0; ts·1000 khi ts < 10¹⁰; còn lại ts. Giống `clock::normalize_ts_ms`, trừ việc 0 thành NULL.
+- `cut_ts` lưu ở mili giây đã chuẩn hoá.
+- Tin có `norm(ts)` NULL chỉ bị chặn theo id.
+- Phía Rust dùng đúng hàm này; có test bảng ca đối chiếu với SQLite.
+
+### [F3] Ranh giới chỉ áp cho tin đến, và bị kẹp theo giờ xoá
+
+- Quy tắc ts chỉ áp khi `NEW.is_outgoing = 0`. Tin gửi đi chỉ bị chặn theo id ([F1]).
+- `cut_ts = min(cut_ts tính được, now_ms lúc xoá + 60 000)`. Đồng hồ máy gửi chạy nhanh không thể chặn tin mới quá một phút sau lúc xoá.
+
+### [F4] Lịch sử cục bộ chưa đủ
+
+`cut_ts = max(norm ts của mọi dòng đã xoá (cả hai chiều), norm(threads.last_ts), held_max_ts)`, rồi kẹp theo [F3]. NULL chỉ khi tất cả đều không có.
+
+### [F5] Tệp cầu không mang id tin
+
+`bridge_files.msg_id` có dạng `tgzalo-<id Zalo>` hoặc `ztg-<chat>-<id>`.
+- Trigger so `substr(NEW.msg_id, 8)` với `deleted_messages` khi `NEW.msg_id LIKE 'tgzalo-%'`.
+- Quy tắc "hội thoại đang đóng" miễn cho `ztg-%`: một lần gửi mới từ Telegram sang Zalo phải mở lại hội thoại.
+- `stage_tg_upload` giữ thứ tự hiện có: đăng ký dòng trước, ghi tệp sau.
+- `ClearJob` (xoá lịch sử) xoá thêm các dòng `message_edits` của tin đã xoá. `bridge_files` giữ nguyên, vì xoá dòng mà không xoá tệp sẽ để lại tệp mồ côi; ghi sổ còn tồn.
+
+### [F6] Khôi phục từ bản sao lưu
+
+Nhập bản sao lưu là lệnh khôi phục chủ động của người dùng. Trong transaction nhập, gỡ dấu (`deleted_messages` theo id/cli và `thread_cuts` theo id thô lẫn id chuẩn) của các hội thoại có trong bản sao lưu, rồi mới INSERT. GUI nạp lại `Tombstones` sau `BackupImportFinished`.
+
+### Các điểm không chặn, áp luôn
+
+- Lọc GUI đặt ở bước chuẩn hoá sự kiện (gui.rs:6700-6770, cạnh `without_pending_deletes`). `PhoneSyncFinished` cần lời gọi riêng.
+- Trình ghi thứ hai của tệp danh sách hội thoại, `persist_queue::write_thread_list`, cũng lọc hội thoại đóng.
+- `message_edits` chỉ dùng quy tắc id: bản sửa của tin mới có thể đến trước dòng tin.
+- Gộp id nhóm: xoá các dòng bị chặn thay vì để chúng nằm lại dưới id cũ.
+- Xoá một tin (`delete_message`) cũng ghi dấu id.
+- "Cloud của tôi" đổi thread id theo phiên, nên chỉ dấu id bảo vệ nó.
+- Không viết bản thứ hai của quy tắc trong RAM bằng tay: `Tombstones::admits` và trigger cùng dùng `norm` và cùng một bảng ca test.
 
 ## A2. Chốt lượt tài khoản (sửa [V6])
 

@@ -237,7 +237,7 @@ fn control_poll_is_a_consumer_and_drops_superseded_batches_before_side_effects()
     assert!(fetch < check, "the generation is checked after the network request returns");
     let skipped = ctrl[check + guard.len()..].trim_start();
     assert!(skipped.starts_with("continue;\n"), "a rejected control batch is skipped entirely");
-    let applied = ctrl.find("let batch = raw.apply();").expect("decode only after the check");
+    let applied = ctrl.find("let batch = raw.apply(&poll_stamp);").expect("decode only after the check");
     assert!(check < applied);
     assert_eq!(ctrl.matches("raw.").count(), 1, "nothing of the raw batch is used before apply");
     for effect in [
@@ -260,10 +260,10 @@ fn raw_control_poll_does_not_dispatch_file_done() {
     for deferred in ["dispatch_file_done_controls", "trace_line(", "decode_polled_control_events", "extract_"] {
         assert!(!raw.contains(deferred), "raw poll must not run `{deferred}` before the generation check");
     }
-    let apply = between(&call, "pub fn apply(self) -> PolledControlEvents {", "\n    }\n");
-    assert!(apply.contains("decode_polled_control_events(") && apply.contains("trace_line(") && apply.contains("crate::chat::dispatch_file_done_controls(&self.data_node)"));
+    let apply = between(&call, "pub fn apply(self, owner: &crate::account_manager::AccountStamp) -> PolledControlEvents {", "\n    }\n");
+    assert!(apply.contains("decode_polled_control_events(") && apply.contains("trace_line(") && apply.contains("crate::chat::dispatch_file_done_controls(owner, &self.data_node)"));
     let full = between(&call, "pub async fn poll_control_events_full(", "\n}\n");
-    assert!(full.contains("poll_control_events_raw(s, state).await?.apply()"));
+    assert!(full.contains("poll_control_events_raw(s, state).await?.apply(&owner)"));
 }
 
 #[test]
