@@ -66,6 +66,7 @@ impl PersistBatch {
 }
 
 /// Summaries of every thread of the account, kept between batches by the writer.
+/// (`peek` reads the list for an order without changing the cache.)
 #[derive(Debug, Default)]
 pub struct SummaryCache {
     account: Option<(String, u64)>,
@@ -95,6 +96,15 @@ impl SummaryCache {
         self.rows.retain(|id, _| listed.contains(id.as_str()));
         order.iter().map(|id| self.rows.get(id).cloned()).collect()
     }
+
+    /// The thread list in `order` from the cached summaries, without changing the cache; `None`
+    /// for another account or while any listed thread is unknown.
+    pub fn peek(&self, uin: &str, epoch: u64, order: &[String]) -> Option<Vec<Thread>> {
+        if self.account != Some((uin.to_string(), epoch)) {
+            return None;
+        }
+        order.iter().map(|id| self.rows.get(id).cloned()).collect()
+    }
 }
 
 /// Write a batch: messages to SQLite, then the thread list when it is complete.
@@ -116,4 +126,105 @@ pub fn write(batch: PersistBatch, cache: &mut SummaryCache) -> anyhow::Result<us
         }
         Ok(written)
     })
+}
+
+/// Delete one conversation's local data for the account that asked, in queue order.
+#[derive(Debug, Clone)]
+pub struct DeleteJob {
+    pub origin: crate::account_manager::AccountStamp,
+    /// Matches the GUI's pending delete.
+    pub op_id: u64,
+    pub thread_id: String,
+    /// IDs of every remaining thread in list order; the thread-list file follows it.
+    pub order: Vec<String>,
+}
+
+/// One item of the thread-persistence queue. Jobs run in the order they were queued, so a
+/// batch queued before a delete is written before the delete removes it.
+#[derive(Debug, Clone)]
+pub enum PersistJob {
+    Write(PersistBatch),
+    Delete(DeleteJob),
+}
+
+/// Run queued jobs in order, starting with `first` and continuing while `next` has more.
+/// Consecutive write batches of one account are merged; a delete first flushes the batch held
+/// before it, so nothing queued earlier is written after the delete.
+pub fn drain(
+    first: PersistJob,
+    mut next: impl FnMut() -> Option<PersistJob>,
+    mut run: impl FnMut(PersistJob),
+) {
+    let mut held: Option<PersistBatch> = None;
+    let mut job = Some(first);
+    while let Some(current) = job.take().or_else(&mut next) {
+        match current {
+            PersistJob::Write(batch) => match held.as_mut() {
+                Some(h) if h.same_account(&batch) => h.absorb(batch),
+                _ => {
+                    if let Some(h) = held.replace(batch) {
+                        run(PersistJob::Write(h));
+                    }
+                }
+            },
+            delete @ PersistJob::Delete(_) => {
+                if let Some(h) = held.take() {
+                    run(PersistJob::Write(h));
+                }
+                run(delete);
+            }
+        }
+    }
+    if let Some(h) = held {
+        run(PersistJob::Write(h));
+    }
+}
+
+/// Apply one job's SQLite part to `store`.
+///
+/// # Errors
+/// Returns the SQLite error; a failed delete leaves the conversation intact.
+pub fn apply_to_store(store: &mut crate::store::MessageStore, job: &PersistJob) -> anyhow::Result<()> {
+    match job {
+        PersistJob::Write(batch) => crate::store::persist_threads(store, &batch.threads).map(|_| ()),
+        PersistJob::Delete(job) => store.delete_thread(&job.thread_id),
+    }
+}
+
+/// Delete a conversation's local data, then rewrite the thread list without it.
+///
+/// # Errors
+/// Returns an error for an unsafe UIN or when SQLite fails; the thread list is then untouched.
+pub fn delete(job: &DeleteJob, cache: &mut SummaryCache) -> anyhow::Result<()> {
+    let uin = &job.origin.uin;
+    if !crate::account_manager::is_safe_uin(uin) {
+        anyhow::bail!("từ chối xoá dữ liệu khi thiếu UIN hợp lệ");
+    }
+    crate::chat::with_account_storage_lock(|| {
+        let db_path = crate::store::db_path_for_account(uin);
+        let mut store = crate::store::MessageStore::open(&db_path)?;
+        store.ensure_storage_owner(uin)?;
+        let list = match cache.peek(uin, job.origin.epoch, &job.order) {
+            Some(list) => list,
+            None => {
+                let mut stored = crate::chat::load_threads_cache_for(uin);
+                stored.retain(|t| t.id != job.thread_id);
+                stored
+            }
+        };
+        store.delete_thread_then(&job.thread_id, || write_thread_list(uin, &list))?;
+        cache.update(uin, job.origin.epoch, false, Vec::new(), &job.order);
+        Ok(())
+    })
+}
+
+/// Write the account's thread-list file. It runs before the delete commits, so a failure rolls
+/// the delete back and a stale file can never outlive the data it lists.
+fn write_thread_list(uin: &str, list: &[Thread]) -> anyhow::Result<()> {
+    let text = serde_json::to_string(list)?;
+    let path = crate::account_manager::threads_snapshot_path(uin);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    crate::data_dir::write_private_atomic(&path, text.as_bytes())
 }

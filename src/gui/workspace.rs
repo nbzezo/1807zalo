@@ -2024,7 +2024,7 @@ impl ZaloGuiApp {
                     SetMute(String, bool, Option<i64>, String),
                     ToggleHide(String, bool, bool),
                     OpenSchedule(usize),
-                    DeleteConv(usize, String, String, bool, String),
+                    DeleteConv(String, String, bool, String),
                     LeaveGroup(usize, String, String),
                     ReportConv(String),
                     /// Gán/bỏ thread vào Chat Folder (WaveA3).
@@ -2821,7 +2821,6 @@ impl ZaloGuiApp {
                                 .clicked()
                                 {
                                     pending_ctx_action = Some(ThreadCtxAction::DeleteConv(
-                                        i,
                                         tid_cl.clone(),
                                         tname_cl.clone(),
                                         tgroup_cl,
@@ -3275,9 +3274,9 @@ impl ZaloGuiApp {
                             self.switch_thread_with_draft(idx);
                             self.schedule_modal_open = true;
                         }
-                        ThreadCtxAction::DeleteConv(idx, tid, tname, is_group, last_msg_id) => {
+                        ThreadCtxAction::DeleteConv(tid, tname, is_group, last_msg_id) => {
                             self.pending_delete_thread =
-                                Some((idx, tid, tname, is_group, last_msg_id));
+                                Some((tid, tname, is_group, last_msg_id));
                         }
                         ThreadCtxAction::LeaveGroup(idx, tid, tname) => {
                             self.pending_leave_group = Some((idx, tid, tname));
@@ -10463,7 +10462,7 @@ impl ZaloGuiApp {
         self.render_settings_modal(ctx, pal);
         self.render_hidden_pin_modal(ctx, pal);
 
-        if let Some((del_idx, del_tid, del_name, del_is_group, del_last_id)) =
+        if let Some((del_tid, del_name, del_is_group, del_last_id)) =
             self.pending_delete_thread.clone()
         {
             let mut close_confirm = false;
@@ -10493,9 +10492,7 @@ impl ZaloGuiApp {
                     );
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new(
-                            "Toàn bộ tin nhắn cục bộ trong cuộc trò chuyện này sẽ bị xoá và không thể hoàn tác.",
-                        )
+                        RichText::new(crate::thread_delete::CONFIRM_TEXT)
                         .role(TextRole::Label)
                         .color(pal.text_secondary),
                     );
@@ -10536,37 +10533,36 @@ impl ZaloGuiApp {
                     });
                 });
             if confirmed_delete {
-                let uin = self.user_uin.clone();
-                let tid_bg = del_tid.clone();
-                std::thread::spawn(move || {
-                    let db = crate::store::db_path_for_account(&uin);
-                    if let Ok(mut store) = crate::store::MessageStore::open(&db) {
-                        let _ = store.delete_thread(&tid_bg);
-                    }
-                });
-                if let Some(pos) = self.threads.iter().position(|t| t.id == del_tid).or({
-                    if del_idx < self.threads.len() {
-                        Some(del_idx)
+                if let Some(pending) = self.take_thread_for_delete(
+                    &del_tid,
+                    del_name.clone(),
+                    del_is_group,
+                    del_last_id.clone(),
+                ) {
+                    self.next_thread_delete_op = self.next_thread_delete_op.wrapping_add(1);
+                    let op_id = self.next_thread_delete_op;
+                    let job = crate::persist_queue::DeleteJob {
+                        origin: crate::account_manager::AccountStamp::new(
+                            self.user_uin.clone(),
+                            self.active_account_epoch,
+                        ),
+                        op_id,
+                        thread_id: del_tid.clone(),
+                        order: crate::persist_queue::list_order(&self.threads),
+                    };
+                    let queued = WORKER_TX
+                        .get()
+                        .is_some_and(|tx| tx.send(WorkerCmd::DeleteThreadLocal(job)).is_ok());
+                    if queued {
+                        self.pending_thread_deletes.insert(op_id, pending);
                     } else {
-                        None
-                    }
-                }) {
-                    self.threads.remove(pos);
-                    if self.selected_thread_index >= self.threads.len() && !self.threads.is_empty()
-                    {
-                        self.selected_thread_index = self.threads.len() - 1;
+                        self.restore_deleted_thread(pending);
+                        self.show_error_toast(
+                            crate::thread_delete::local_fail_text("chưa sẵn sàng lưu dữ liệu"),
+                            None,
+                        );
                     }
                 }
-                if let Some(tx) = WORKER_TX.get() {
-                    let _ = tx.send(WorkerCmd::DeleteThread {
-                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                        thread_id: del_tid,
-                        is_group: del_is_group,
-                        last_cli_msg_id: del_last_id,
-                    });
-                }
-                self.persist_threads_async();
-                self.show_toast(format!("Đã xoá hội thoại \"{}\"", del_name));
             }
             if close_confirm || ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.pending_delete_thread = None;

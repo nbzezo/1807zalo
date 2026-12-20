@@ -1036,8 +1036,12 @@ pub enum WorkerCmd {
         thread_id: String,
         duration_sec: i64,
     },
+    /// Delete a conversation's local data through the persistence queue; the result comes back
+    /// as `GuiEvent::LocalThreadDeleted`.
+    DeleteThreadLocal(crate::persist_queue::DeleteJob),
     DeleteThread {
         origin: crate::account_manager::AccountStamp,
+        op_id: u64,
         thread_id: String,
         is_group: bool,
         last_cli_msg_id: String,
@@ -1357,10 +1361,17 @@ fn dropped_send_failure(cmd: &WorkerCmd) -> Option<GuiEvent> {
                 reason: "account changed before the edit started".into(),
             });
         }
-        WorkerCmd::SyncPhoneMessages { origin, .. } | WorkerCmd::ResendPhoneSyncRequest { origin, .. } | WorkerCmd::ConfirmSyncMsg { origin, .. } | WorkerCmd::SetThreadVanish { origin, .. } | WorkerCmd::PinThread { origin, .. } | WorkerCmd::MarkThreadUnread { origin, .. } | WorkerCmd::MuteThread { origin, .. } | WorkerCmd::HideThread { origin, .. } | WorkerCmd::DeleteThread { origin, .. } | WorkerCmd::AddFriend { origin, .. } | WorkerCmd::AcceptFriend { origin, .. } | WorkerCmd::RejectFriend { origin, .. } | WorkerCmd::UndoFriend { origin, .. } => {
+        WorkerCmd::SyncPhoneMessages { origin, .. } | WorkerCmd::ResendPhoneSyncRequest { origin, .. } | WorkerCmd::ConfirmSyncMsg { origin, .. } | WorkerCmd::SetThreadVanish { origin, .. } | WorkerCmd::PinThread { origin, .. } | WorkerCmd::MarkThreadUnread { origin, .. } | WorkerCmd::MuteThread { origin, .. } | WorkerCmd::HideThread { origin, .. } | WorkerCmd::AddFriend { origin, .. } | WorkerCmd::AcceptFriend { origin, .. } | WorkerCmd::RejectFriend { origin, .. } | WorkerCmd::UndoFriend { origin, .. } => {
             return Some(GuiEvent::SendProgress {
                 origin: origin.clone(),
                 text: "Thao tác chưa được thực hiện vì tài khoản đã đổi.".into(),
+            });
+        }
+        WorkerCmd::DeleteThread { origin, op_id, thread_id, .. } => {
+            return Some(GuiEvent::ThreadServerDeleteFailed {
+                origin: origin.clone(),
+                op_id: *op_id,
+                thread_id: thread_id.clone(),
             });
         }
         _ => return None,
@@ -3619,27 +3630,48 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                 ));
                 let backup_image_sem = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
                 let (persist_tx, persist_rx) =
-                    std::sync::mpsc::channel::<crate::persist_queue::PersistBatch>();
+                    std::sync::mpsc::channel::<crate::persist_queue::PersistJob>();
+                let gui_tx_persist = gui_tx.clone();
+                let ctx_persist = egui_ctx.clone();
                 let _ = std::thread::Builder::new()
                     .name("persist-threads".into())
                     .spawn(move || {
                         let mut summaries = crate::persist_queue::SummaryCache::default();
-                        let mut write = |batch: crate::persist_queue::PersistBatch| {
-                            if persist_batch_is_active(&batch) {
-                                if let Err(e) = crate::persist_queue::write(batch, &mut summaries) {
-                                    crate::logger::log_error("persist_threads", &e.to_string());
+                        let run = |job: crate::persist_queue::PersistJob,
+                                       summaries: &mut crate::persist_queue::SummaryCache| {
+                            match job {
+                                crate::persist_queue::PersistJob::Write(batch) => {
+                                    if persist_batch_is_active(&batch) {
+                                        if let Err(e) = crate::persist_queue::write(batch, summaries) {
+                                            crate::logger::log_error("persist_threads", &e.to_string());
+                                        }
+                                    }
+                                }
+                                crate::persist_queue::PersistJob::Delete(job) => {
+                                    let result = if job.origin == crate::account_manager::active_stamp() {
+                                        crate::persist_queue::delete(&job, summaries).map_err(|_| {
+                                            crate::logger::log_error("persist_threads::delete", "local delete failed and was rolled back");
+                                            "không ghi được dữ liệu trên máy".to_string()
+                                        })
+                                    } else {
+                                        crate::logger::log_error("persist_threads::delete", "account changed before the delete ran");
+                                        Err("tài khoản đã đổi".to_string())
+                                    };
+                                    let _ = gui_tx_persist.send(GuiEvent::LocalThreadDeleted {
+                                        origin: job.origin,
+                                        op_id: job.op_id,
+                                        result,
+                                    });
+                                    ctx_persist.request_repaint();
                                 }
                             }
                         };
-                        while let Ok(mut batch) = persist_rx.recv() {
-                            while let Ok(next) = persist_rx.try_recv() {
-                                if next.same_account(&batch) {
-                                    batch.absorb(next);
-                                } else {
-                                    write(std::mem::replace(&mut batch, next));
-                                }
-                            }
-                            write(batch);
+                        while let Ok(first) = persist_rx.recv() {
+                            crate::persist_queue::drain(
+                                first,
+                                || persist_rx.try_recv().ok(),
+                                |job| run(job, &mut summaries),
+                            );
                         }
                     });
                 while let Some(cmd) = cmd_rx.recv().await {
@@ -3779,7 +3811,19 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             if !persist_batch_is_active(&batch) {
                                 continue;
                             }
-                            let _ = persist_tx.send(batch);
+                            let _ = persist_tx.send(crate::persist_queue::PersistJob::Write(batch));
+                        }
+                        WorkerCmd::DeleteThreadLocal(job) => {
+                            let origin = job.origin.clone();
+                            let op_id = job.op_id;
+                            if persist_tx.send(crate::persist_queue::PersistJob::Delete(job)).is_err() {
+                                let _ = gui_tx.send(GuiEvent::LocalThreadDeleted {
+                                    origin,
+                                    op_id,
+                                    result: Err("hàng đợi lưu dữ liệu đã dừng".to_string()),
+                                });
+                                egui_ctx.request_repaint();
+                            }
                         }
                         WorkerCmd::Logout => {
                             if let Some(operation) = backup_operation.take() {
@@ -4446,6 +4490,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         }
                         WorkerCmd::DeleteThread {
                             origin,
+                            op_id,
                             thread_id,
                             is_group,
                             last_cli_msg_id,
@@ -4455,19 +4500,29 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
                                 if stale_origin(&s, &origin, "delete thread") {
-                                    let _ = gui_tx_clone.send(GuiEvent::SendProgress {
-                                        origin: origin.clone(),
-                                        text: "Thao tác chưa được thực hiện vì tài khoản đã đổi.".into(),
+                                    let _ = gui_tx_clone.send(GuiEvent::ThreadServerDeleteFailed {
+                                        origin,
+                                        op_id,
+                                        thread_id,
                                     });
                                     return;
                                 }
-                                let _ = crate::chat::delete_conversation(
+                                let response = crate::chat::delete_conversation(
                                     &s,
                                     &thread_id,
                                     is_group,
                                     &last_cli_msg_id,
                                 )
-                                .await;
+                                .await
+                                .map_err(|e| e.to_string());
+                                if let Err(reason) = crate::thread_delete::server_outcome(&response) {
+                                    crate::logger::log_error("worker::delete_thread", &reason);
+                                    let _ = gui_tx_clone.send(GuiEvent::ThreadServerDeleteFailed {
+                                        origin,
+                                        op_id,
+                                        thread_id,
+                                    });
+                                }
                             });
                         }
                         WorkerCmd::LeaveGroup {

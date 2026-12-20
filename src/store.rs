@@ -3187,26 +3187,30 @@ impl MessageStore {
 
     /// Delete an entire conversation and all its messages from local SQLite store (#24).
     pub fn delete_thread(&mut self, thread_id: &str) -> Result<()> {
+        self.delete_thread_then(thread_id, || Ok(()))
+    }
+
+    /// Like [`Self::delete_thread`], but runs `before_commit` after the deletes and commits only
+    /// when it succeeds; otherwise every delete is rolled back and its error returned.
+    pub fn delete_thread_then(
+        &mut self,
+        thread_id: &str,
+        before_commit: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         if thread_id.is_empty() {
             return Ok(());
         }
-        self.conn.execute(
+        let tx = self.conn.transaction()?;
+        for sql in [
             "DELETE FROM messages WHERE thread_id = ?1",
-            params![thread_id],
-        )?;
-        self.conn.execute(
             "DELETE FROM threads WHERE thread_id = ?1",
-            params![thread_id],
-        )?;
-        // Group Workspace: thread mất thì ghi chú + từ khóa theo dõi cũng mất.
-        let _ = self.conn.execute(
             "DELETE FROM group_notes WHERE thread_id = ?1",
-            params![thread_id],
-        );
-        let _ = self.conn.execute(
             "DELETE FROM group_watch WHERE thread_id = ?1",
-            params![thread_id],
-        );
+        ] {
+            tx.execute(sql, params![thread_id])?;
+        }
+        before_commit()?;
+        tx.commit()?;
         Ok(())
     }
 

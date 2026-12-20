@@ -850,7 +850,41 @@ pub fn startup_selected_thread_index(threads: &[Thread], hidden: &HashSet<String
         .map(|(index, _)| index)
 }
 
+/// A conversation taken out of the list while its local delete runs; put back, with what was
+/// being composed for it, if the delete fails.
+struct PendingThreadDelete {
+    thread: Thread,
+    pos: usize,
+    name: String,
+    is_group: bool,
+    last_cli_msg_id: String,
+    /// Unsent text and reply reference of the conversation (composer or stored draft).
+    draft_text: Option<String>,
+    draft_reply: Option<String>,
+    had_draft: bool,
+    /// Files waiting to be sent when it was the open conversation.
+    attachments: Vec<attachments::PendingAttachment>,
+    /// Conversation opened in its place, when it was the open one.
+    replacement: Option<String>,
+    /// List order when it was removed, to put it back in the same place.
+    order_before: Vec<String>,
+    /// Composer text and reply the replacement opened with, to tell them from later edits.
+    replacement_composer: (String, Option<String>),
+}
+
 pub enum GuiEvent {
+    /// Local delete of a conversation finished (`op_id` matches the GUI's pending delete).
+    LocalThreadDeleted {
+        origin: crate::account_manager::AccountStamp,
+        op_id: u64,
+        result: Result<(), String>,
+    },
+    /// The server did not confirm deleting a conversation that is already gone locally.
+    ThreadServerDeleteFailed {
+        origin: crate::account_manager::AccountStamp,
+        op_id: u64,
+        thread_id: String,
+    },
     /// Result of a Settings folder/file picker run on a background thread.
     SettingsPathPicked {
         uin: String,
@@ -3180,7 +3214,11 @@ pub struct ZaloGuiApp {
     script_code_draft: String,
     script_output: String,
     /// Pending confirmation before permanently deleting a thread (`(idx, tid, name, is_group, last_msg_id)`).
-    pending_delete_thread: Option<(usize, String, String, bool, String)>,
+    /// Conversation awaiting delete confirmation: id, name, is group, last message id.
+    pending_delete_thread: Option<(String, String, bool, String)>,
+    /// Conversations removed from the list whose local delete has not reported yet.
+    pending_thread_deletes: HashMap<u64, PendingThreadDelete>,
+    next_thread_delete_op: u64,
     /// Pending confirmation before leaving a group (`(idx, group_id, group_name)`).
     pub(crate) pending_leave_group: Option<(usize, String, String)>,
     /// Group poll cards (session-only), keyed by poll id.
@@ -3731,6 +3769,8 @@ impl ZaloGuiApp {
             script_code_draft: String::new(),
             script_output: String::new(),
             pending_delete_thread: None,
+            pending_thread_deletes: HashMap::new(),
+            next_thread_delete_op: 0,
             pending_leave_group: None,
             polls: HashMap::new(),
             doc_previews: crate::mem_compact::CompressedTextCache::new(32, 1024 * 1024),
@@ -4975,6 +5015,169 @@ impl ZaloGuiApp {
         self.switch_to_thread_id(&old_tid, &new_tid);
     }
 
+    /// Take `thread_id` out of the list for deleting, keeping the open conversation by id.
+    /// Deleting the open one moves its unsent text, reply, files and recording out of the
+    /// composer (kept in the pending delete, or cancelled for a recording) and opens its visible
+    /// neighbour. `None` when the id is not in the list: nothing is removed.
+    fn take_thread_for_delete(
+        &mut self,
+        thread_id: &str,
+        name: String,
+        is_group: bool,
+        last_cli_msg_id: String,
+    ) -> Option<PendingThreadDelete> {
+        let visible: Vec<String> = self
+            .thread_list_cache
+            .as_ref()
+            .map(|cache| {
+                cache
+                    .5
+                    .iter()
+                    .filter_map(|&i| self.threads.get(i).map(|t| t.id.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let visible: Vec<&str> = visible.iter().map(String::as_str).collect();
+        let removal = crate::thread_delete::plan_removal(
+            self.threads.iter().map(|t| t.id.as_str()),
+            &visible,
+            self.selected_thread_index,
+            thread_id,
+        )?;
+        let order_before = {
+            let ids: Vec<&str> = self.threads.iter().map(|t| t.id.as_str()).collect();
+            let mut pending: Vec<(&u64, &PendingThreadDelete)> = self.pending_thread_deletes.iter().collect();
+            pending.sort_by_key(|(op, _)| **op);
+            let befores: Vec<Vec<&str>> = pending
+                .iter()
+                .map(|(_, p)| p.order_before.iter().map(String::as_str).collect())
+                .collect();
+            let pending: Vec<(&str, &[&str], usize)> = pending
+                .iter()
+                .zip(&befores)
+                .map(|((_, p), before)| (p.thread.id.as_str(), before.as_slice(), p.pos))
+                .collect();
+            crate::thread_delete::order_with_pending(&ids, &pending)
+        };
+        let thread = self.threads.remove(removal.pos);
+        self.thread_list_cache = None;
+        let mut draft_text = self.draft_map.remove(thread_id);
+        let mut draft_reply = self.draft_reply_map.remove(thread_id);
+        let mut had_draft = self.draft_threads.remove(thread_id);
+        let mut attachments = Vec::new();
+        let mut replacement = None;
+        self.selected_thread_index = removal.selected;
+        if removal.was_open {
+            let composing = self
+                .editing_message
+                .take()
+                .map(|em| em.draft)
+                .unwrap_or_else(|| std::mem::take(&mut self.input_message));
+            draft_text = (!composing.trim().is_empty()).then_some(composing);
+            draft_reply = self.replying_to.take().map(|reply| reply.id);
+            had_draft = draft_text.is_some();
+            self.input_message.clear();
+            attachments = std::mem::take(&mut self.pending_attachments);
+            if let Some(recorder) = self.voice_recorder.take() {
+                recorder.cancel();
+            }
+            replacement = self.threads.get(removal.selected).map(|t| t.id.clone());
+            if let Some(next) = replacement.clone() {
+                self.switch_to_thread_id("", &next);
+            }
+        }
+        let replacement_composer = (
+            self.input_message.clone(),
+            self.replying_to.as_ref().map(|m| m.id.clone()),
+        );
+        Some(PendingThreadDelete {
+            thread,
+            pos: removal.pos,
+            name,
+            is_group,
+            last_cli_msg_id,
+            draft_text,
+            draft_reply,
+            had_draft,
+            attachments,
+            replacement,
+            order_before,
+            replacement_composer,
+        })
+    }
+
+    /// Put back a conversation whose local delete failed, with its unsent text and reply. When
+    /// it was open and the user has not moved since, it is reopened with its files; otherwise
+    /// the open conversation stays open (by id). A copy already back in the list is not doubled.
+    fn restore_deleted_thread(&mut self, pending: PendingThreadDelete) {
+        let PendingThreadDelete {
+            thread,
+            pos,
+            draft_text,
+            draft_reply,
+            had_draft,
+            attachments,
+            replacement,
+            order_before,
+            replacement_composer,
+            ..
+        } = pending;
+        let tid = thread.id.clone();
+        let open = self.selected_thread_id();
+        if let Some(existing) = self.threads.iter_mut().find(|t| t.id == tid) {
+            crate::thread_delete::fold_incoming(existing, thread);
+        } else {
+            let ids: Vec<&str> = self.threads.iter().map(|t| t.id.as_str()).collect();
+            let before: Vec<&str> = order_before.iter().map(String::as_str).collect();
+            let pos = crate::thread_delete::restore_position(&ids, &before, &tid, pos);
+            self.threads.insert(pos, thread);
+            self.thread_list_cache = None;
+        }
+        if let Some(text) = draft_text {
+            self.draft_map.insert(tid.clone(), text);
+        }
+        if let Some(reply) = draft_reply {
+            self.draft_reply_map.insert(tid.clone(), reply);
+        }
+        if had_draft || self.draft_map.contains_key(&tid) {
+            self.draft_threads.insert(tid.clone());
+        }
+        if let Some(index) = self.threads.iter().position(|t| !open.is_empty() && t.id == open) {
+            self.selected_thread_index = index;
+        }
+        let reply_now = self.replying_to.as_ref().map(|m| m.id.clone());
+        let as_opened = self.input_message == replacement_composer.0 && reply_now == replacement_composer.1;
+        let emptied = open.is_empty() && self.input_message.trim().is_empty() && reply_now.is_none();
+        let composer_untouched = (as_opened || emptied)
+            && self.pending_attachments.is_empty()
+            && self.editing_message.is_none()
+            && self.voice_recorder.is_none();
+        let user_stayed = open.is_empty() || replacement.as_deref() == Some(open.as_str());
+        if user_stayed && composer_untouched {
+            self.switch_to_thread_id(&open, &tid);
+            self.pending_attachments = attachments;
+        } else if !attachments.is_empty() {
+            crate::logger::log_error("gui::delete_thread", "pending files dropped after a failed delete");
+        }
+        self.persist_threads_async();
+    }
+
+    /// Hold back incoming copies of conversations whose delete is still running: their new
+    /// messages are folded into the held copy, which comes back if the delete fails.
+    fn without_pending_deletes(&mut self, threads: Vec<Thread>) -> Vec<Thread> {
+        if self.pending_thread_deletes.is_empty() {
+            return threads;
+        }
+        let mut kept = Vec::with_capacity(threads.len());
+        for thread in threads {
+            match self.pending_thread_deletes.values_mut().find(|p| p.thread.id == thread.id) {
+                Some(pending) => crate::thread_delete::fold_incoming(&mut pending.thread, thread),
+                None => kept.push(thread),
+            }
+        }
+        kept
+    }
+
     /// Id of the selected thread, or an empty string when nothing is selected.
     pub(super) fn selected_thread_id(&self) -> String {
         self.threads
@@ -5857,6 +6060,7 @@ impl ZaloGuiApp {
             self.video_player = None;
             self.doc_viewer = None;
             self.pending_delete_thread = None;
+            self.pending_thread_deletes.clear();
             self.pending_leave_group = None;
             self.edit_history_open = None;
             self.remind_pick_msg = None;
@@ -6101,7 +6305,7 @@ impl ZaloGuiApp {
                     GuiEvent::ThreadsUpdated {
                         account,
                         epoch,
-                        threads,
+                        threads: self.without_pending_deletes(threads),
                     }
                 }
                 GuiEvent::ThreadsUpdated {
@@ -6119,7 +6323,7 @@ impl ZaloGuiApp {
                     GuiEvent::ThreadsUpdated {
                         account,
                         epoch,
-                        threads,
+                        threads: self.without_pending_deletes(threads),
                     }
                 }
                 GuiEvent::LiveThreadsUpdated {
@@ -6137,7 +6341,7 @@ impl ZaloGuiApp {
                     GuiEvent::LiveThreadsUpdated {
                         account,
                         epoch,
-                        threads,
+                        threads: self.without_pending_deletes(threads),
                     }
                 }
                 GuiEvent::HistoryThreadsLoaded {
@@ -6155,7 +6359,7 @@ impl ZaloGuiApp {
                         continue;
                     }
                     GuiEvent::HistoryThreadsLoaded {
-                        threads,
+                        threads: self.without_pending_deletes(threads),
                         account_uin,
                         epoch,
                         user_initiated,
@@ -7622,6 +7826,39 @@ impl ZaloGuiApp {
                         Ok(())
                     });
                     self.status_msg = format!("Đã sửa tin nhắn lúc {}", crate::ui::clock());
+                }
+                GuiEvent::LocalThreadDeleted { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::LocalThreadDeleted { origin, op_id, result } => {
+                    if let Some(pending) = self.pending_thread_deletes.remove(&op_id) {
+                        match crate::thread_delete::after_local(&result) {
+                            crate::thread_delete::AfterLocal::DeleteOnServer => {
+                                let sent = WORKER_TX.get().is_some_and(|tx| {
+                                    tx.send(WorkerCmd::DeleteThread {
+                                        origin,
+                                        op_id,
+                                        thread_id: pending.thread.id.clone(),
+                                        is_group: pending.is_group,
+                                        last_cli_msg_id: pending.last_cli_msg_id.clone(),
+                                    })
+                                    .is_ok()
+                                });
+                                if sent {
+                                    self.show_toast(crate::thread_delete::deleted_toast(&pending.name));
+                                } else {
+                                    crate::logger::log_error("gui::delete_thread", "worker channel closed");
+                                    self.show_error_toast(crate::thread_delete::SERVER_FAIL_TEXT, None);
+                                }
+                            }
+                            crate::thread_delete::AfterLocal::RestoreAndReport(text) => {
+                                self.restore_deleted_thread(pending);
+                                self.show_error_toast(text, None);
+                            }
+                        }
+                    }
+                }
+                GuiEvent::ThreadServerDeleteFailed { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::ThreadServerDeleteFailed { .. } => {
+                    self.show_error_toast(crate::thread_delete::SERVER_FAIL_TEXT, None);
                 }
                 GuiEvent::VanishSettingChanged { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::VanishSettingChanged {

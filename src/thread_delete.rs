@@ -1,0 +1,152 @@
+//! Deleting a conversation: confirmation wording, list reselection and the order of steps.
+//!
+//! The local delete runs first (through the thread-persistence queue, so earlier batches land
+//! before it); only when it succeeds is the server asked to delete the conversation for this
+//! side. A failed local delete puts the conversation back and never calls the server.
+
+use crate::message_edit::RecallResult;
+
+/// Confirmation text: what deleting a conversation actually does.
+pub const CONFIRM_TEXT: &str = "Cuộc trò chuyện sẽ bị xoá khỏi máy này và khỏi danh sách trò chuyện trên tài khoản Zalo của bạn (chỉ phía bạn; người kia vẫn giữ tin nhắn). Không thể hoàn tác.";
+
+/// Shown when the local delete succeeded but the server delete did not.
+pub const SERVER_FAIL_TEXT: &str = "Đã xoá trên máy này, nhưng chưa xoá được trên tài khoản Zalo. Cuộc trò chuyện có thể xuất hiện lại sau khi đồng bộ.";
+
+/// Shown when the local delete failed; the conversation is put back.
+pub fn local_fail_text(error: &str) -> String {
+    format!("Không xoá được dữ liệu cuộc trò chuyện trên máy: {error}")
+}
+
+/// Shown once the local delete succeeded.
+pub fn deleted_toast(name: &str) -> String {
+    format!("Đã xoá hội thoại \"{name}\"")
+}
+
+/// Where the deleted row was and which row is selected afterwards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Removal {
+    /// Index of the deleted thread in the list before removal.
+    pub pos: usize,
+    /// Selected index after removal (0 when the list becomes empty).
+    pub selected: usize,
+    /// The deleted thread was the open one.
+    pub was_open: bool,
+}
+
+/// Plan removing `deleted` from a list whose ids are `ids` (before removal) while `selected`
+/// is open. `visible` is the sidebar's current order (filtered and sorted). The open
+/// conversation stays open (its index shifts when a row above it goes); deleting the open one
+/// opens its visible neighbour (the row below in the sidebar, else the row above), falling back
+/// to the row that takes its place in `ids`. `None` when `deleted` is not in the list: nothing
+/// is removed.
+pub fn plan_removal<'a>(
+    ids: impl IntoIterator<Item = &'a str>,
+    visible: &[&str],
+    selected: usize,
+    deleted: &str,
+) -> Option<Removal> {
+    let ids: Vec<&str> = ids.into_iter().collect();
+    let pos = ids.iter().position(|id| *id == deleted)?;
+    let last_after = ids.len().saturating_sub(2);
+    let index_after = |id: &str| {
+        ids.iter()
+            .position(|x| *x == id)
+            .filter(|i| *i != pos)
+            .map(|i| if i > pos { i - 1 } else { i })
+    };
+    let visible_neighbour = visible.iter().position(|id| *id == deleted).and_then(|k| {
+        visible
+            .get(k + 1)
+            .or_else(|| k.checked_sub(1).and_then(|p| visible.get(p)))
+            .and_then(|id| index_after(id))
+    });
+    let (selected, was_open) = if pos == selected {
+        (visible_neighbour.unwrap_or_else(|| pos.min(last_after)), true)
+    } else if pos < selected {
+        (selected - 1, false)
+    } else {
+        (selected.min(last_after), false)
+    };
+    Some(Removal { pos, selected, was_open })
+}
+
+/// Index to put `thread_id` back at after a failed local delete. `order_before` is the list
+/// order when it was removed: it goes before the nearest following row that is in the list now,
+/// else after the nearest preceding one, else at its old index (clamped). Restoring several
+/// overlapping deletes in any order rebuilds the original order.
+pub fn restore_position(
+    ids_now: &[&str],
+    order_before: &[&str],
+    thread_id: &str,
+    original_pos: usize,
+) -> usize {
+    let at = order_before.iter().position(|id| *id == thread_id);
+    let following = at.and_then(|k| {
+        order_before[k + 1..]
+            .iter()
+            .find_map(|next| ids_now.iter().position(|id| id == next))
+    });
+    let preceding = || {
+        at.and_then(|k| {
+            order_before[..k]
+                .iter()
+                .rev()
+                .find_map(|prev| ids_now.iter().position(|id| id == prev))
+                .map(|i| i + 1)
+        })
+    };
+    following
+        .or_else(preceding)
+        .unwrap_or_else(|| original_pos.min(ids_now.len()))
+}
+
+/// The list order including conversations whose delete is still pending, each put back where
+/// it was (`pending`: id, order when it was removed, old index; in the order they were removed).
+/// A new delete records this order, so overlapping deletes restore in their original places.
+pub fn order_with_pending(ids_now: &[&str], pending: &[(&str, &[&str], usize)]) -> Vec<String> {
+    let mut order: Vec<String> = ids_now.iter().map(|id| (*id).to_string()).collect();
+    for (id, before, pos) in pending {
+        let refs: Vec<&str> = order.iter().map(String::as_str).collect();
+        let at = restore_position(&refs, before, id, *pos);
+        order.insert(at, (*id).to_string());
+    }
+    order
+}
+
+/// Fold an incoming copy of a conversation whose delete is pending into the held copy (with the
+/// list's own merge rules), so a failed delete brings back messages that arrived meanwhile.
+pub fn fold_incoming(held: &mut crate::chat::Thread, incoming: crate::chat::Thread) {
+    crate::chat::merge_thread_into(held, incoming, false);
+}
+
+/// What follows the local delete.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AfterLocal {
+    /// Local data is gone: ask the server to delete the conversation for this side.
+    DeleteOnServer,
+    /// Local delete failed: put the conversation back, report, and do not call the server.
+    RestoreAndReport(String),
+}
+
+/// Next step after the local delete finished with `result`.
+pub fn after_local(result: &Result<(), String>) -> AfterLocal {
+    match result {
+        Ok(()) => AfterLocal::DeleteOnServer,
+        Err(e) => AfterLocal::RestoreAndReport(local_fail_text(e)),
+    }
+}
+
+/// Outcome of the server delete: only an explicit `error_code` 0 counts as deleted; a server
+/// error code, a transport error and an unrecognised reply are failures with a reason for the log.
+pub fn server_outcome(response: &Result<serde_json::Value, String>) -> Result<(), String> {
+    match response {
+        Ok(resp) => match crate::message_edit::classify_recall(resp) {
+            RecallResult::Ok => Ok(()),
+            RecallResult::ServerError(code) => Err(format!("server error {code}")),
+            RecallResult::Transport | RecallResult::Unrecognized => {
+                Err("unrecognised delete response".to_string())
+            }
+        },
+        Err(_) => Err("transport error".to_string()),
+    }
+}

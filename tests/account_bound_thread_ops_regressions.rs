@@ -43,9 +43,12 @@ fn dropped_user_actions_say_so() {
     let worker = src("src/gui/worker.rs");
     let df = between(&worker, "fn dropped_send_failure(cmd: &WorkerCmd)", "\n}\n");
     assert!(df.contains("Thao tác chưa được thực hiện vì tài khoản đã đổi."));
-    for v in ["PinThread", "MuteThread", "DeleteThread", "AddFriend", "SetThreadVanish"] {
+    for v in ["PinThread", "MuteThread", "AddFriend", "SetThreadVanish"] {
         assert!(df.contains(&format!("WorkerCmd::{v} {{ origin, .. }}")), "{v}");
     }
+    // T10a: a dropped server delete is reported as a delete failure (the local data is gone).
+    let delete = between(df, "WorkerCmd::DeleteThread { origin, op_id, thread_id, .. } => {", "_ => return None,");
+    assert!(delete.contains("GuiEvent::ThreadServerDeleteFailed {"), "DeleteThread");
 }
 
 #[test]
@@ -93,10 +96,13 @@ fn round_one_fixes() {
     assert!(worker.contains("if let (Some(wtx), true) = (WORKER_TX.get(), origin.uin == uin) {"), "a sync for another account is not queued");
     assert_eq!(worker.matches("origin: crate::account_manager::AccountStamp::new(uin.clone(), login_epoch),").count(), 2);
     assert_eq!(worker.matches("origin: crate::account_manager::AccountStamp::new(origin_uin.clone(), origin_epoch),").count(), 2);
-    for lab in ["pin thread", "mark thread unread", "mute thread", "hide thread", "delete thread", "add friend", "accept friend", "reject friend", "undo friend", "confirm sync msg"] {
+    for lab in ["pin thread", "mark thread unread", "mute thread", "hide thread", "add friend", "accept friend", "reject friend", "undo friend", "confirm sync msg"] {
         let late = between(&worker, &format!("stale_origin(&s, &origin, \"{lab}\") {{"), "return;");
         assert!(late.contains("Thao tác chưa được thực hiện vì tài khoản đã đổi."), "{lab} says so");
     }
+    // T10a: a late-rejected server delete is reported as a delete failure.
+    let late_delete = between(&worker, "stale_origin(&s, &origin, \"delete thread\") {", "return;");
+    assert!(late_delete.contains("GuiEvent::ThreadServerDeleteFailed {"), "delete thread says so");
 }
 
 #[test]
