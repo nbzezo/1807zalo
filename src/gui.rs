@@ -5410,6 +5410,34 @@ impl ZaloGuiApp {
         self.persist_threads_async();
     }
 
+    /// Thread a send result applies to, the copy held by a running delete included (`true`);
+    /// see [`crate::thread_delete::send_owner`].
+    fn send_result_owner(&mut self, thread_id: &str, client_id: &str) -> Option<(&mut Thread, bool)> {
+        crate::thread_delete::send_owner(
+            &mut self.threads,
+            self.pending_thread_deletes.values_mut().map(|p| &mut p.thread),
+            thread_id,
+            client_id,
+        )
+    }
+
+    /// [`Self::clear_sent_draft`] for a conversation held by a running delete: its draft moved
+    /// into the held copy, so a failed delete must not bring back text that was sent.
+    fn clear_held_sent_draft(&mut self, thread_id: &str, sent: &str) {
+        let mut cleared = false;
+        for pending in self.pending_thread_deletes.values_mut().filter(|p| p.thread.id == thread_id) {
+            if pending.draft_text.as_deref().is_some_and(|draft| draft.trim() == sent.trim()) {
+                pending.draft_text = None;
+                pending.draft_reply = None;
+                pending.had_draft = false;
+                cleared = true;
+            }
+        }
+        if cleared {
+            self.clear_draft(thread_id);
+        }
+    }
+
     /// Hold back incoming copies of conversations whose delete is still running: their new
     /// messages are folded into the held copy, which comes back if the delete fails.
     fn without_pending_deletes(&mut self, threads: Vec<Thread>) -> Vec<Thread> {
@@ -7619,16 +7647,17 @@ impl ZaloGuiApp {
                     msg_id,
                 } => {
                     self.clear_sent_draft(&thread_id, &text);
-                    if let Some(t) =
-                        crate::outgoing::thread_of(&mut self.threads, &thread_id, &client_message_id)
-                    {
+                    self.clear_held_sent_draft(&thread_id, &text);
+                    if let Some((t, held)) = self.send_result_owner(&thread_id, &client_message_id) {
                         let sent =
                             crate::outgoing::sent_message(&client_message_id, &msg_id, text, None);
                         t.preview = sent.text.clone();
                         t.time = sent.time.clone();
                         let tid = t.id.clone();
                         crate::outgoing::confirm(t, sent);
-                        self.persist_thread(tid);
+                        if !held {
+                            self.persist_thread(tid);
+                        }
                     }
                     self.status_msg = format!("Đã gửi tin nhắn lúc {}", crate::ui::clock());
                 }
@@ -7642,7 +7671,7 @@ impl ZaloGuiApp {
                     cate_id,
                     sticker_type,
                 } => {
-                    if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
+                    if let Some((t, held)) = self.send_result_owner(&thread_id, &client_message_id) {
                         t.preview = "[Nhãn dán]".into();
                         let now = crate::ui::clock();
                         t.time = now.clone();
@@ -7667,20 +7696,23 @@ impl ZaloGuiApp {
                                 ..Default::default()
                             },
                         );
-                        self.persist_thread(thread_id.clone());
+                        let tid = t.id.clone();
+                        if !held {
+                            self.persist_thread(tid);
+                        }
                     }
                     self.status_msg = format!("Đã gửi nhãn dán lúc {}", crate::ui::clock());
                 }
                 GuiEvent::AttachmentSent { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::AttachmentSent { origin: _, thread_id, msg } => {
-                    if let Some(t) =
-                        crate::outgoing::thread_of(&mut self.threads, &thread_id, &msg.client_message_id)
-                    {
+                    if let Some((t, held)) = self.send_result_owner(&thread_id, &msg.client_message_id) {
                         t.preview = msg.text.clone();
                         t.time = msg.time.clone();
                         let tid = t.id.clone();
                         crate::outgoing::confirm(t, msg);
-                        self.persist_thread(tid);
+                        if !held {
+                            self.persist_thread(tid);
+                        }
                     }
                     self.status_msg = format!("Đã gửi đính kèm lúc {}", crate::ui::clock());
                 }
@@ -7693,9 +7725,7 @@ impl ZaloGuiApp {
                     msg_id,
                     quoted,
                 } => {
-                    if let Some(t) =
-                        crate::outgoing::thread_of(&mut self.threads, &thread_id, &client_message_id)
-                    {
+                    if let Some((t, held)) = self.send_result_owner(&thread_id, &client_message_id) {
                         let sent = crate::outgoing::sent_message(
                             &client_message_id,
                             &msg_id,
@@ -7706,7 +7736,9 @@ impl ZaloGuiApp {
                         t.time = sent.time.clone();
                         let tid = t.id.clone();
                         crate::outgoing::confirm(t, sent);
-                        self.persist_thread(tid);
+                        if !held {
+                            self.persist_thread(tid);
+                        }
                     }
                     self.status_msg = format!("Đã gửi trả lời lúc {}", crate::ui::clock());
                 }
@@ -8641,13 +8673,10 @@ impl ZaloGuiApp {
                     error,
                 } => {
                     use crate::outgoing::FailureOutcome;
-                    let owner = crate::outgoing::thread_of(
-                        &mut self.threads,
-                        &thread_id,
-                        &client_message_id,
-                    );
-                    let thread_id = owner.as_ref().map_or(thread_id, |t| t.id.clone());
-                    let outcome = owner.map_or(FailureOutcome::NotShown, |t| {
+                    let owner = self.send_result_owner(&thread_id, &client_message_id);
+                    let held = owner.as_ref().is_some_and(|(_, held)| *held);
+                    let thread_id = owner.as_ref().map_or(thread_id, |(t, _)| t.id.clone());
+                    let outcome = owner.map_or(FailureOutcome::NotShown, |(t, _)| {
                         crate::outgoing::mark_unsent(t, &client_message_id, delivery)
                     });
                     if outcome != FailureOutcome::AlreadyConfirmed {
@@ -8671,7 +8700,7 @@ impl ZaloGuiApp {
                         .threads
                         .get(self.selected_thread_index)
                         .is_some_and(|t| t.id == thread_id);
-                    if outcome == FailureOutcome::Marked && !is_open {
+                    if outcome == FailureOutcome::Marked && !is_open && !held {
                         self.show_toast("Có tin nhắn chưa gửi được ở hội thoại khác");
                     }
                 }
