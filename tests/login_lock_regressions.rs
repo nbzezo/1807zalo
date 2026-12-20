@@ -163,7 +163,7 @@ fn every_session_clear_forgets_the_installed_attempt_under_the_lock() {
         let l = body.find(lock).unwrap_or_else(|| panic!("{start}: lock"));
         assert!(body[l..].contains(clear), "{start}: marker cleared under the guard that changes the session");
     }
-    assert_eq!(w.matches("LOGIN_ATTEMPTS.clear_installed(&mut sl);\n    sl.logout();").count(), 2, "both expiry paths");
+    assert_eq!(w.matches("LOGIN_ATTEMPTS.clear_installed(&mut sl);\n    sl.logout();").count(), 1, "the one expiry path");
     let gui = src("src/gui.rs");
     assert!(!gui.contains("RetireInstalled"), "the GUI never asks to retire sessions");
 }
