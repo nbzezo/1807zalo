@@ -1163,20 +1163,20 @@ pub(super) fn set_idle_lock_timeout_secs(secs: u64) {
     IDLE_LOCK_TIMEOUT_SECS.store(secs, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Monotonic generation counter bumped whenever poll cursors are reset or a new login starts.
-static POLL_RESET_EPOCH: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+/// Message long-poll cursors of the current account generation.
+static POLL_STATE: std::sync::LazyLock<crate::generation_cell::GenerationCell<crate::chat::PollState>> =
+    std::sync::LazyLock::new(crate::generation_cell::GenerationCell::default);
 
-/// Increment and return the current poll-cursor reset generation.
-fn bump_poll_reset_epoch() -> u64 {
-    POLL_RESET_EPOCH
-        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-        .wrapping_add(1)
-}
+/// Control long-poll cursors of the current account generation.
+static CTRL_POLL_STATE: std::sync::LazyLock<crate::generation_cell::GenerationCell<crate::call::CtrlPollState>> =
+    std::sync::LazyLock::new(crate::generation_cell::GenerationCell::default);
 
-/// Return the current poll-cursor reset generation.
-fn current_poll_reset_epoch() -> u64 {
-    POLL_RESET_EPOCH.load(std::sync::atomic::Ordering::SeqCst)
+/// Start a new account generation for both long-poll cursors without waiting for a poll that
+/// still holds the old ones. Call it inside the session-lock section that installs or clears
+/// the session, before the new identity is published.
+fn replace_poll_generation() {
+    POLL_STATE.replace(crate::chat::PollState::default());
+    CTRL_POLL_STATE.replace(crate::call::CtrlPollState::default());
 }
 
 static QR_COOLDOWN_UNTIL: std::sync::OnceLock<std::sync::Mutex<Option<std::time::Instant>>> =
@@ -1436,6 +1436,7 @@ pub(super) async fn expire_if_current(
         }
     }
     sl.logout();
+    replace_poll_generation();
     true
 }
 
@@ -2082,35 +2083,16 @@ fn clear_thread_and_legacy_caches_in(data_dir: &std::path::Path) {
     crate::account_manager::remove_legacy_shared_caches_in(data_dir);
 }
 
-/// Clear in-memory thread caches, history sync state, legacy root caches, and poll cursors.
-async fn reset_poll_and_thread_caches(
-    poll_state: &tokio::sync::Mutex<crate::chat::PollState>,
-    ctrl_poll_state: &tokio::sync::Mutex<crate::call::CtrlPollState>,
-) {
-    clear_thread_and_legacy_caches_in(std::path::Path::new("."));
-    bump_poll_reset_epoch();
-    {
-        let mut ps = poll_state.lock().await;
-        *ps = crate::chat::PollState::default();
-    }
-    {
-        let mut cps = ctrl_poll_state.lock().await;
-        *cps = crate::call::CtrlPollState::default();
-    }
-}
-
-/// Reset worker session state, cached thread lists, legacy root caches, and poll cursors.
-async fn reset_worker_session_state(
-    session: &tokio::sync::Mutex<Session>,
-    poll_state: &tokio::sync::Mutex<crate::chat::PollState>,
-    ctrl_poll_state: &tokio::sync::Mutex<crate::call::CtrlPollState>,
-) {
+/// Reset worker session state and poll cursors (one new generation), cached thread lists, and
+/// legacy root caches.
+async fn reset_worker_session_state(session: &tokio::sync::Mutex<Session>) {
     reset_archived_chat_version();
     {
         let mut s = session.lock().await;
         s.logout();
+        replace_poll_generation();
     }
-    reset_poll_and_thread_caches(poll_state, ctrl_poll_state).await;
+    clear_thread_and_legacy_caches_in(std::path::Path::new("."));
 }
 
 /// Clear call session, caches, active identity, memory session, and disk credentials under
@@ -2123,8 +2105,6 @@ async fn forget_lock_and_sign_out_all_in(
     current_password_task: &mut Option<tokio::task::JoinHandle<()>>,
     call_bridge: &crate::call::CallBridge,
     session: &tokio::sync::Mutex<Session>,
-    poll_state: &std::sync::Arc<tokio::sync::Mutex<crate::chat::PollState>>,
-    ctrl_poll_state: &std::sync::Arc<tokio::sync::Mutex<crate::call::CtrlPollState>>,
     gui_tx: &GuiTx,
     egui_ctx: &egui::Context,
 ) {
@@ -2137,41 +2117,10 @@ async fn forget_lock_and_sign_out_all_in(
     {
         let mut s = session.lock().await;
         s.logout();
+        replace_poll_generation();
     }
     let _ = crate::account_manager::wipe_all_saved_session_credentials_in(data_dir);
     crate::background_accounts::request_reconcile();
-
-    let reset_epoch = bump_poll_reset_epoch();
-    let poll_cleared = if let Ok(mut ps) = poll_state.try_lock() {
-        *ps = crate::chat::PollState::default();
-        true
-    } else {
-        false
-    };
-    let ctrl_cleared = if let Ok(mut cps) = ctrl_poll_state.try_lock() {
-        *cps = crate::call::CtrlPollState::default();
-        true
-    } else {
-        false
-    };
-    if !poll_cleared || !ctrl_cleared {
-        let poll_clone = std::sync::Arc::clone(poll_state);
-        let ctrl_clone = std::sync::Arc::clone(ctrl_poll_state);
-        tokio::spawn(async move {
-            if !poll_cleared {
-                let mut ps = poll_clone.lock().await;
-                if current_poll_reset_epoch() == reset_epoch {
-                    *ps = crate::chat::PollState::default();
-                }
-            }
-            if !ctrl_cleared {
-                let mut cps = ctrl_clone.lock().await;
-                if current_poll_reset_epoch() == reset_epoch {
-                    *cps = crate::call::CtrlPollState::default();
-                }
-            }
-        });
-    }
 
     let _ = gui_tx.send(GuiEvent::ForgotLockSignedOut);
     egui_ctx.request_repaint();
@@ -2185,8 +2134,6 @@ async fn forget_lock_and_sign_out_all(
     current_password_task: &mut Option<tokio::task::JoinHandle<()>>,
     call_bridge: &crate::call::CallBridge,
     session: &tokio::sync::Mutex<Session>,
-    poll_state: &std::sync::Arc<tokio::sync::Mutex<crate::chat::PollState>>,
-    ctrl_poll_state: &std::sync::Arc<tokio::sync::Mutex<crate::call::CtrlPollState>>,
     gui_tx: &GuiTx,
     egui_ctx: &egui::Context,
 ) {
@@ -2196,8 +2143,6 @@ async fn forget_lock_and_sign_out_all(
         current_password_task,
         call_bridge,
         session,
-        poll_state,
-        ctrl_poll_state,
         gui_tx,
         egui_ctx,
     )
@@ -2360,11 +2305,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
     start_settings_writer(&gui_tx);
 
     let session = std::sync::Arc::new(tokio::sync::Mutex::new(session));
-    let poll_state =
-        std::sync::Arc::new(tokio::sync::Mutex::new(crate::chat::PollState::default()));
-    let ctrl_poll_state = std::sync::Arc::new(tokio::sync::Mutex::new(
-        crate::call::CtrlPollState::default(),
-    ));
     let map_http_client = crate::location::build_map_http_client().ok();
     let map_tile_sem = std::sync::Arc::new(tokio::sync::Semaphore::new(
         crate::media_resources::ACTIVE_JOBS,
@@ -3439,20 +3379,19 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                 // 2) Background HTTP long-poll fallback for VoIP & mute control events (`lp_control`)
                 {
                     let s_ctrl = session.clone();
-                    let cps = ctrl_poll_state.clone();
                     let cb = call_bridge.clone();
                     let gui_tx_ctrl = gui_tx.clone();
                     let ctx_ctrl = egui_ctx.clone();
                     tokio::spawn(async move {
-                        let mut last_ctrl_uin = String::new();
-                        let mut last_ctrl_epoch = current_poll_reset_epoch();
                         loop {
-                            let cur_epoch = current_poll_reset_epoch();
-                            if cur_epoch != last_ctrl_epoch {
-                                last_ctrl_epoch = cur_epoch;
-                                last_ctrl_uin.clear();
-                            }
-                            let s_snap = s_ctrl.lock().await.clone();
+                            let (s_snap, poll_stamp, gen) = {
+                                let g = s_ctrl.lock().await;
+                                (
+                                    g.clone(),
+                                    crate::account_manager::active_stamp(),
+                                    CTRL_POLL_STATE.current(),
+                                )
+                            };
                             if s_snap.login.is_some() {
                                 let cur_uin = s_snap
                                     .login
@@ -3460,16 +3399,20 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     .map(|l| l.uin.as_str())
                                     .unwrap_or_default()
                                     .to_string();
-                                if cur_uin != last_ctrl_uin {
-                                    last_ctrl_uin = cur_uin.clone();
-                                    *cps.lock().await = crate::call::CtrlPollState::default();
+                                if poll_stamp.uin != cur_uin {
+                                    tokio::time::sleep(Duration::from_secs(3)).await;
+                                    continue;
                                 }
-                                let poll_gen = crate::account_manager::account_epoch();
+                                let poll_gen = poll_stamp.epoch;
                                 let ctrl_res = {
-                                    let mut st = cps.lock().await;
-                                    crate::call::poll_control_events_full(&s_snap, &mut st).await
+                                    let mut st = gen.lock().await;
+                                    crate::call::poll_control_events_raw(&s_snap, &mut st).await
                                 };
-                                if let Ok(batch) = ctrl_res {
+                                if let Ok(raw) = ctrl_res {
+                                    if !crate::generation_cell::batch_applies(&CTRL_POLL_STATE, &gen, &poll_stamp, &crate::account_manager::active_stamp()) {
+                                        continue;
+                                    }
+                                    let batch = raw.apply();
                                     for ev in batch.voip {
                                         cb.handle_control_event(
                                             crate::account_manager::AccountStamp::new(cur_uin.clone(), poll_gen),
@@ -3562,8 +3505,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     tokio::time::sleep(Duration::from_secs(5)).await;
                                 }
                             } else {
-                                last_ctrl_uin.clear();
-                                *cps.lock().await = crate::call::CtrlPollState::default();
                                 tokio::time::sleep(Duration::from_secs(3)).await;
                             }
                         }
@@ -3844,6 +3785,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             if let Some(operation) = backup_operation.take() {
                                 operation.cancel();
                             }
+                            abort_pending_login_tasks(
+                                &mut current_qr_task,
+                                &mut current_password_task,
+                            );
                             let cur_uin = {
                                 let s = session.lock().await;
                                 s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default()
@@ -3852,15 +3797,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 // Snapshot acc cũ vào accounts/ trước khi QR acc mới đè session.json (#1008).
                                 let _ = crate::account_manager::save_current_account_snapshot(&cur_uin);
                             }
-                            abort_pending_login_tasks(
-                                &mut current_qr_task,
-                                &mut current_password_task,
-                            );
                             let _ = std::fs::remove_file("session.json");
                             crate::account_manager::set_active_uin("");
                             call_bridge.drop_stale_call();
-                            reset_worker_session_state(&session, &poll_state, &ctrl_poll_state)
-                                .await;
+                            reset_worker_session_state(&session).await;
                             let _ = gui_tx.send(GuiEvent::LoggedOut);
                             egui_ctx.request_repaint();
                         }
@@ -3873,8 +3813,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 &mut current_password_task,
                                 &call_bridge,
                                 &session,
-                                &poll_state,
-                                &ctrl_poll_state,
                                 &gui_tx,
                                 &egui_ctx,
                             )
@@ -3911,6 +3849,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     ) {
                                         Ok(()) => {
                                             *s = fresh;
+                                            replace_poll_generation();
                                             if let Ok(mut kt) = KNOWN_THREADS.lock() {
                                                 *kt = (String::new(), 0, Vec::new());
                                             }
@@ -3948,9 +3887,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     let name = login.display_name.clone();
                                     let ava = if login.avatar.is_empty() { None } else { Some(login.avatar.clone()) };
                                     let send2me_id = login.send2me_id.clone();
-                                    bump_poll_reset_epoch();
-                                    *poll_state.lock().await = crate::chat::PollState::default();
-                                    *ctrl_poll_state.lock().await = crate::call::CtrlPollState::default();
                                     crate::background_accounts::request_reconcile();
                                     let threads = tokio::task::spawn_blocking({
                                         let uin = uin.clone();
@@ -4593,7 +4529,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 task.abort();
                             }
                             let session_clone = session.clone();
-                            let poll_clone = poll_state.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
 
@@ -4601,10 +4536,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 {
                                     let mut s = session_clone.lock().await;
                                     s.logout();
-                                }
-                                {
-                                    let mut ps = poll_clone.lock().await;
-                                    *ps = crate::chat::PollState::default();
+                                    replace_poll_generation();
                                 }
                                 let _ = gui_tx_clone
                                     .send(GuiEvent::StatusUpdate("Đang xin mã QR mới…".into()));
@@ -4657,8 +4589,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 match crate::qr::confirm(&s_snap, &q).await {
                                                     Ok(resp) => {
                                                         QR_LOGIN_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
-                                                        bump_poll_reset_epoch();
                                                         let mut s = session_clone.lock().await;
+                                                        replace_poll_generation();
                                                         if let Some(sek) =
                                                             crate::qr::extract_zpw_sek(&resp)
                                                         {
@@ -4815,7 +4747,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                             crate::store::MessageStore::PRELOAD_MSGS,
                                                         );
                                                         {
-                                                            let mut ps = poll_clone.lock().await;
+                                                            let gen = POLL_STATE.current();
+                                                            let mut ps = gen.lock().await;
                                                             let _ = crate::chat::poll_new_messages(
                                                                 &s, &mut ps, &mut list,
                                                             )
@@ -4911,11 +4844,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let manual = matches!(cmd, WorkerCmd::RefreshThreadsManual);
                             let req_epoch = crate::account_manager::account_epoch();
                             let session_clone = session.clone();
-                            let poll_clone = poll_state.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
-                                let mut s = session_clone.lock().await.clone();
+                                let (mut s, gen) = {
+                                    let g = session_clone.lock().await;
+                                    (g.clone(), POLL_STATE.current())
+                                };
                                 let expected_uin = s
                                     .login
                                     .as_ref()
@@ -5139,8 +5074,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         return;
                                     }
                                     {
-                                        let mut ps = poll_clone.lock().await;
-                                        if !session_matches_activation(&s, &refresh_uin, req_epoch) {
+                                        let mut ps = gen.lock().await;
+                                        if !session_matches_activation(&s, &refresh_uin, req_epoch)
+                                            || !POLL_STATE.is_current(&gen)
+                                        {
                                             return;
                                         }
                                         *ps = fresh_ps;
@@ -5203,11 +5140,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             }
 
                             let session_clone = session.clone();
-                            let poll_clone = poll_state.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
-                                let s = session_clone.lock().await.clone();
+                                let (s, gen) = {
+                                    let g = session_clone.lock().await;
+                                    (g.clone(), POLL_STATE.current())
+                                };
                                 if s.login.is_some()
                                     && session_matches_activation(&s, &account_uin, poll_epoch)
                                 {
@@ -5234,11 +5173,18 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             break;
                                         }
                                         let poll_res = {
-                                            let mut ps = poll_clone.lock().await;
+                                            let mut ps = gen.lock().await;
                                             crate::chat::get_chat_from_polling(&s, &mut ps).await
                                         };
                                         match poll_res {
                                             Ok(lp_resp) => {
+                                                if !POLL_STATE.is_current(&gen)
+                                                    || !session_matches_activation(
+                                                        &s, &account_uin, poll_epoch,
+                                                    )
+                                                {
+                                                    break;
+                                                }
                                                 crate::chat::merge_previews_for_account(
                                                     &mut temp_threads,
                                                     &lp_resp,
@@ -5332,7 +5278,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         None => {
                                             if !session_matches_activation(
                                                 &s, &account_uin, poll_epoch,
-                                            ) {
+                                            ) || !POLL_STATE.is_current(&gen)
+                                            {
                                                 IS_POLLING.store(false, std::sync::atomic::Ordering::SeqCst);
                                                 return;
                                             }
@@ -8622,7 +8569,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         }
                         WorkerCmd::LoginPassword { phone, pass } => {
                             let session_clone = session.clone();
-                            let poll_clone = poll_state.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             if let Some(task) = current_password_task.take() {
@@ -8639,7 +8585,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 {
                                     Ok(_) => {
                                         QR_LOGIN_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
-                                        bump_poll_reset_epoch();
+                                        replace_poll_generation();
                                         if let Ok(info) = crate::login::get_login_info(&s).await {
                                             if let Some(cfg) = info.get("data") {
                                                 crate::login::apply_login_config(&mut s, cfg);
@@ -8740,8 +8686,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                     crate::store::MessageStore::PRELOAD_MSGS,
                                                 );
                                                 {
-                                                    let mut ps = poll_clone.lock().await;
-                                                    *ps = crate::chat::PollState::default();
+                                                    let gen = POLL_STATE.current();
+                                                    let mut ps = gen.lock().await;
                                                     let _ = crate::chat::poll_new_messages(
                                                         &s, &mut ps, &mut list,
                                                     )
@@ -9255,7 +9201,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             };
                             let session_clone = session.clone();
-                            let poll_clone = poll_state.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
@@ -9270,7 +9215,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     }
                                 }
                                 let _run_guard = PhoneSyncRunGuard(Some(run_token));
-                                let s = session_clone.lock().await.clone();
+                                let (s, gen) = {
+                                    let g = session_clone.lock().await;
+                                    (g.clone(), POLL_STATE.current())
+                                };
                                 if stale_origin(&s, &origin, "sync phone messages") {
                                     let _ = gui_tx_clone.send(GuiEvent::PhoneSyncFinished {
                                         uin: origin.uin.clone(),
@@ -9300,7 +9248,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 let ctx_prog = ctx_clone.clone();
                                 let res = crate::history_sync::sync_phone_messages_with_report(
                                     &s,
-                                    &poll_clone,
+                                    &gen,
                                     &mut threads,
                                     send_phone_prompt,
                                     move |progress, status| {

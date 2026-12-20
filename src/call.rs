@@ -1143,6 +1143,46 @@ pub async fn poll_control_events_full(
     s: &Session,
     state: &mut CtrlPollState,
 ) -> Result<PolledControlEvents> {
+    Ok(poll_control_events_raw(s, state).await?.apply())
+}
+
+/// One `lp_control` response that has advanced the cursor but has not been decoded yet:
+/// decoding writes diagnostics and dispatching file-done controls wakes upload waiters, so a
+/// caller first checks that the batch still belongs to the current account generation.
+pub struct RawControlPoll {
+    data_node: Value,
+    initial_cursor: bool,
+    last_action_id: String,
+    received_at: i64,
+}
+
+impl RawControlPoll {
+    /// Decode the batch, write its VoIP diagnostics and dispatch its file-done controls.
+    pub fn apply(self) -> PolledControlEvents {
+        let events =
+            decode_polled_control_events(&self.data_node, self.initial_cursor, self.received_at);
+        if !self.initial_cursor && !events.voip.is_empty() {
+            trace_line(
+                "CTRL",
+                format!(
+                    "n={} lastActionId={} raw={}",
+                    events.voip.len(),
+                    self.last_action_id,
+                    self.data_node
+                ),
+            );
+        }
+        crate::chat::dispatch_file_done_controls(&self.data_node);
+        events
+    }
+}
+
+/// Like [`poll_control_events_full`] but only fetches and advances the cursor: the caller
+/// calls [`RawControlPoll::apply`] after validating the batch.
+pub async fn poll_control_events_raw(
+    s: &Session,
+    state: &mut CtrlPollState,
+) -> Result<RawControlPoll> {
     if s.login.is_none() {
         bail!("chưa đăng nhập");
     }
@@ -1166,21 +1206,12 @@ pub async fn poll_control_events_full(
         data_node = inner;
     }
     state.update_from_response(data_node);
-    crate::chat::dispatch_file_done_controls(data_node);
-    let decode_now = crate::login::unix_now();
-    let events = decode_polled_control_events(data_node, is_initial_cursor, decode_now);
-    if !is_initial_cursor && !events.voip.is_empty() {
-        trace_line(
-            "CTRL",
-            format!(
-                "n={} lastActionId={} raw={}",
-                events.voip.len(),
-                state.last_action_id,
-                data_node
-            ),
-        );
-    }
-    Ok(events)
+    Ok(RawControlPoll {
+        data_node: data_node.clone(),
+        initial_cursor: is_initial_cursor,
+        last_action_id: state.last_action_id.clone(),
+        received_at: crate::login::unix_now(),
+    })
 }
 
 /// Poll `lp_control` (`getControllFromPolling`, cmd `99101`) once and return incoming VoIP
