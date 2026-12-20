@@ -1608,11 +1608,29 @@ impl Session {
         &self,
         endpoint: &str,
         path_and_query: &str,
+        send_fn: F,
+    ) -> Result<Value>
+    where
+        F: FnMut(String) -> Fut,
+        Fut: std::future::Future<Output = Result<Value>>,
+    {
+        self.request_with_candidates_guarded(endpoint, path_and_query, || true, send_fn)
+            .await
+    }
+
+    /// [`Self::request_with_candidates`] that asks `may_retry` before every host after the
+    /// first; a `false` stops the failover and returns the last error.
+    pub async fn request_with_candidates_guarded<F, Fut, G>(
+        &self,
+        endpoint: &str,
+        path_and_query: &str,
+        may_retry: G,
         mut send_fn: F,
     ) -> Result<Value>
     where
         F: FnMut(String) -> Fut,
         Fut: std::future::Future<Output = Result<Value>>,
+        G: Fn() -> bool,
     {
         let candidates = self.domains.candidates(endpoint);
         let suffix = if path_and_query.starts_with('/') {
@@ -1621,7 +1639,15 @@ impl Session {
             format!("/{path_and_query}")
         };
         let mut last_err: Option<anyhow::Error> = None;
-        for host in candidates {
+        for (attempt, host) in candidates.into_iter().enumerate() {
+            if attempt > 0 && !may_retry() {
+                crate::logger::log_error(
+                    &format!("session::failover::{endpoint}"),
+                    "failover stopped: the request no longer belongs to the active account",
+                );
+                let err = last_err.unwrap_or_else(|| anyhow::anyhow!("no answer from {endpoint}"));
+                return Err(err.context("Tài khoản đã đổi, không thử máy chủ dự phòng"));
+            }
             let url = format!("{host}{suffix}");
             match send_fn(url).await {
                 Ok(val) => {
@@ -1685,6 +1711,19 @@ impl Session {
     /// Perform a `GET` request against `endpoint` with multi-candidate host failover (#27).
     pub async fn get_endpoint(&self, endpoint: &str, path_and_query: &str) -> Result<Value> {
         self.request_with_candidates(endpoint, path_and_query, |url| async move {
+            self.get(&url).await
+        })
+        .await
+    }
+
+    /// [`Self::get_endpoint`] whose failover asks `may_retry` before every host after the first.
+    pub async fn get_endpoint_guarded(
+        &self,
+        endpoint: &str,
+        path_and_query: &str,
+        may_retry: impl Fn() -> bool,
+    ) -> Result<Value> {
+        self.request_with_candidates_guarded(endpoint, path_and_query, may_retry, |url| async move {
             self.get(&url).await
         })
         .await
