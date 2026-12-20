@@ -78,6 +78,7 @@ pub mod connection_state;
 /// Pure decisions of the GUI's WebSocket supervisor (identity, cooldown, rejection policy).
 pub mod ws_supervisor;
 pub mod storage_manager;
+pub mod storage_stats;
 pub mod store;
 /// Ordered background SQLite writes requested by the UI thread.
 pub mod store_jobs;
