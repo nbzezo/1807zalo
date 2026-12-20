@@ -1,5 +1,5 @@
 Việc: P5 – Ngân sách xử lý sự kiện mỗi khung
-Nhánh: perf/dot3 (tách từ: origin/main 93bdae0)
+Nhánh: claude/confident-allen-fzlh16 (tách từ: origin/main 93bdae0)
 Tệp đã đổi:
 - src/event_budget.rs (mới)
 - src/saved_accounts_cache.rs (mới)

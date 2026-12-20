@@ -1,6 +1,6 @@
 # Tiến độ Đợt 3 – Hiệu năng và cấu trúc (phiên cloud)
 
-- Nhánh: `perf/dot3`, tách từ `origin/main` = 93bdae0.
+- Nhánh: `claude/confident-allen-fzlh16` (nhánh được chỉ định cho phiên), tách từ `origin/main` = 93bdae0.
 - Môi trường: Linux, 4 lõi. Không có Codex hay jev: thay bằng tự soát và subagent soát độc lập (mục 5 của yêu cầu phiên).
 
 ## Chuẩn bị môi trường
@@ -26,3 +26,4 @@
 |---|---|---|
 | Đo nền | xong | `dot3/do-nen.md`, `dot3/huong-dan-do-tren-may.md`. Thêm công cụ `db_stats` và `storage_stats`. Sửa `performance_baseline` để đo `search_messages_advanced`. Có DB giả 200k tin / 2k hội thoại. |
 | P5 | xong | `dot3/P5-*`. Có subagent phản biện thiết kế: 6 điểm, đã xử lý (một điểm bác vì sai). |
+| P6 | đo xong, không sửa mã | `dot3/P6-so-do.md`. Dựng lại danh sách ≤ 1,4 ms; tra ID khoảng 8,5 µs. Không đáng làm khi so với rủi ro "nhiều chỗ ghi". Có điều kiện mở lại. |
