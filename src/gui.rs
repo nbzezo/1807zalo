@@ -872,6 +872,21 @@ struct PendingThreadDelete {
     replacement_composer: (String, Option<String>),
 }
 
+/// Unwrap a [`GuiEvent::ForLoginAttempt`] whose attempt is still current; `None` drops an
+/// event of a replaced attempt before it can change any state. Other events pass through.
+pub fn accept_login_attempt_event(
+    attempts: &crate::login_attempt::LoginAttempts,
+    event: GuiEvent,
+) -> Option<GuiEvent> {
+    match event {
+        GuiEvent::ForLoginAttempt { attempt, event } => {
+            let is_success = matches!(*event, GuiEvent::LoginSuccess { .. });
+            crate::login_attempt::consume_tagged(attempts, attempt, *event, is_success)
+        }
+        other => Some(other),
+    }
+}
+
 pub enum GuiEvent {
     /// Local delete of a conversation finished (`op_id` matches the GUI's pending delete).
     LocalThreadDeleted {
@@ -929,6 +944,12 @@ pub enum GuiEvent {
         name: String,
     },
     QrFailed(String),
+    /// A login progress, failure or success event of one attempt; dropped when consumed if
+    /// that attempt was replaced meanwhile (see [`accept_login_attempt_event`]).
+    ForLoginAttempt {
+        attempt: crate::login_attempt::LoginTicket,
+        event: Box<GuiEvent>,
+    },
     LoginSuccess {
         name: String,
         uin: String,
@@ -3953,6 +3974,7 @@ impl ZaloGuiApp {
             if is_logged_in {
                 let _ = wtx.send(WorkerCmd::RefreshThreads);
             } else {
+                crate::login_attempt::ATTEMPTS.invalidate_discarding_installed();
                 let _ = wtx.send(WorkerCmd::RequestQr);
             }
             let _ = wtx.send(WorkerCmd::CheckForUpdates { silent: true });
@@ -6295,6 +6317,9 @@ impl ZaloGuiApp {
                 break;
             };
             handled += 1;
+            let Some(event) = accept_login_attempt_event(&crate::login_attempt::ATTEMPTS, event) else {
+                continue;
+            };
             if changes_message_data(&event) {
                 self.chat_data_version.bump();
             }
@@ -6579,6 +6604,7 @@ impl ZaloGuiApp {
                     self.qr_status =
                         format!("Đã quét bởi {name} — Vui lòng bấm Đăng nhập trên điện thoại…");
                 }
+                GuiEvent::ForLoginAttempt { .. } => {}
                 GuiEvent::QrFailed(err) => {
                     self.login_in_progress = false;
                     self.qr_state = QrVisualState::ExpiredOrFailed;
@@ -7261,6 +7287,7 @@ impl ZaloGuiApp {
                 }
                 GuiEvent::LocalDataWiped => {
                     self.local_wipe_pending = false;
+                    self.login_in_progress = false;
                     self.reset_backup_ui();
                     self.phone_sync_progress = 0.0;
                     self.phone_sync_status.clear();
@@ -9560,6 +9587,7 @@ impl ZaloGuiApp {
                     };
                     worker::set_idle_lock_timeout_secs(0);
                     if let Some(tx) = WORKER_TX.get() {
+                        crate::login_attempt::ATTEMPTS.invalidate_discarding_installed();
                         let _ = tx.send(WorkerCmd::RequestQr);
                     }
                 }
@@ -11901,6 +11929,7 @@ impl ZaloGuiApp {
                         self.login_in_progress = true;
                         self.reset_qr_loading("Đang xin mã QR mới…");
                         if let Some(tx) = WORKER_TX.get() {
+                            crate::login_attempt::ATTEMPTS.invalidate_discarding_installed();
                             let _ = tx.send(WorkerCmd::RequestQr);
                         }
                     }
@@ -12024,7 +12053,12 @@ impl ZaloGuiApp {
                 if submit_requested {
                     self.login_in_progress = true;
                     self.login_status_msg = "Đang kết nối…".into();
+                    self.qr_texture = None;
+                    self.qr_state = QrVisualState::ExpiredOrFailed;
+                    self.qr_expires_at_ui_time = None;
+                    self.qr_status = "Mã QR cũ đã hết hiệu lực, vui lòng tạo mã mới.".into();
                     if let Some(tx) = WORKER_TX.get() {
+                        crate::login_attempt::ATTEMPTS.invalidate();
                         let _ = tx.send(WorkerCmd::LoginPassword {
                             phone: self.phone_input.clone(),
                             pass: self.password_input.clone(),
@@ -12177,6 +12211,7 @@ impl ZaloGuiApp {
         self.login_in_progress = true;
         self.reset_qr_loading("Đang xin mã QR mới…");
         if let Some(tx) = WORKER_TX.get() {
+            crate::login_attempt::ATTEMPTS.invalidate_discarding_installed();
             let _ = tx.send(WorkerCmd::RequestQr);
         }
     }
@@ -12264,6 +12299,7 @@ impl ZaloGuiApp {
         self.reset_qr_loading("Đang xin mã QR mới…");
         self.status_msg = "Đang xin mã QR đăng nhập tài khoản mới…".into();
         if let Some(tx) = WORKER_TX.get() {
+            crate::login_attempt::ATTEMPTS.invalidate_discarding_installed();
             let _ = tx.send(WorkerCmd::RequestQr);
         }
     }

@@ -11126,6 +11126,7 @@ impl ZaloGuiApp {
             self.status_msg = "Đã đăng xuất".into();
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::Logout);
+                crate::login_attempt::ATTEMPTS.invalidate_discarding_installed();
                 let _ = tx.send(WorkerCmd::RequestQr);
             }
         } else if cancel || !open {

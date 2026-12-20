@@ -40,6 +40,7 @@ pub mod note_reminder_work;
 pub mod note_files;
 pub mod note_draft;
 pub mod login;
+pub mod login_attempt;
 pub mod media;
 pub mod message_edit;
 pub mod message_model;
