@@ -1211,6 +1211,14 @@ pub enum GuiEvent {
         text: String,
         error: String,
     },
+    /// The store writer's answer to restoring an unsent text as its thread's draft (E5).
+    OutboxDraftRecovered {
+        origin: crate::account_manager::AccountStamp,
+        client_id: String,
+        thread_id: String,
+        text: String,
+        result: Result<crate::outbox::Recovery, String>,
+    },
     SessionExpired {
         origin: crate::account_manager::AccountStamp,
         reason: String,
@@ -2566,6 +2574,15 @@ fn is_thread_merge_event(event: &GuiEvent) -> bool {
     )
 }
 
+/// The key of a draft recovery: the send's client id, or the thread for a send without one.
+fn recovery_key(client_id: &str, thread_id: &str) -> String {
+    if client_id.is_empty() {
+        format!("~{thread_id}")
+    } else {
+        client_id.to_owned()
+    }
+}
+
 /// Events that change loaded messages; each bumps the open conversation's data version.
 fn changes_message_data(event: &GuiEvent) -> bool {
     is_thread_merge_event(event)
@@ -2989,6 +3006,8 @@ pub struct ZaloGuiApp {
     pub(crate) pending_add_account_uin: Option<String>,
     /// New incoming messages per inactive account, shown as badges in the account menu.
     pub(crate) background_unread: HashMap<String, usize>,
+    /// Draft recoveries of unsent texts: waiting for the store writer, or done in this run.
+    outbox_recovery: crate::outbox::RecoveryBook,
     /// Saved accounts listed in the account menu; refreshed when the menu opens so the
     /// directory scan stays off the per-frame path.
     pub(crate) account_menu_accounts: Vec<crate::account_manager::AccountProfile>,
@@ -3598,6 +3617,7 @@ impl ZaloGuiApp {
             user_avatar,
             pending_add_account_uin: None,
             background_unread: HashMap::new(),
+            outbox_recovery: crate::outbox::RecoveryBook::default(),
             account_menu_accounts: Vec::new(),
             has_saved_credentials_cached: has_creds,
             login_tab: LoginTab::QrCode,
@@ -3951,6 +3971,7 @@ impl ZaloGuiApp {
 
         if let Some(wtx) = WORKER_TX.get() {
             if is_logged_in {
+                let _ = wtx.send(WorkerCmd::ReconcileOutbox { origin: app.stamp() });
                 let _ = wtx.send(WorkerCmd::RefreshThreads);
             } else {
                 let _ = wtx.send(WorkerCmd::RequestQr);
@@ -4858,32 +4879,123 @@ impl ZaloGuiApp {
         }
     }
 
-    /// Give the text of a send that never showed an echo back to its own thread, without
-    /// overwriting anything typed there: the composer if the thread is open (the edit stash
-    /// during an edit), otherwise the thread's saved draft.
-    fn restore_unsent_text(&mut self, thread_id: &str, text: String) {
-        if self.selected_thread_id() != thread_id {
-            let (saved, reply) = crate::thread_draft::load(&self.draft_map, &self.draft_reply_map, thread_id);
-            if saved.trim().is_empty() {
-                let row = crate::thread_draft::save(
-                    &mut crate::thread_draft::DraftMaps {
-                        text: &mut self.draft_map,
-                        reply: &mut self.draft_reply_map,
-                        threads: &mut self.draft_threads,
-                    },
-                    thread_id,
-                    &text,
-                    reply.as_deref().unwrap_or_default(),
-                );
-                self.persist_draft(row);
-            }
-        } else if let Some(em) = self.editing_message.as_mut() {
-            if em.draft.trim().is_empty() {
-                em.draft = text;
-            }
-        } else if self.input_message.is_empty() {
-            self.input_message = text;
+    /// Give the text of a send that never showed an echo back to its own thread as its saved
+    /// draft, without overwriting anything typed there. The draft write and the deletion of the
+    /// send's outbox row are one transaction on the store writer, which also refuses when the
+    /// thread already has a saved draft; the answer comes back as `OutboxDraftRecovered`.
+    /// Returns false, and changes nothing, when the place the text would show is not empty
+    /// (the open composer or edit stash, or the thread's loaded draft): the row then stays and
+    /// the text is offered again later.
+    fn recover_unsent_text(
+        &mut self,
+        ctx: &egui::Context,
+        origin: crate::account_manager::AccountStamp,
+        client_id: String,
+        thread_id: &str,
+        text: String,
+    ) -> bool {
+        let key = recovery_key(&client_id, thread_id);
+        if self.outbox_recovery.was_restored(&key) {
+            return true;
         }
+        let target_empty = if self.selected_thread_id() != thread_id {
+            let (saved, reply) = crate::thread_draft::load(&self.draft_map, &self.draft_reply_map, thread_id);
+            saved.trim().is_empty() && reply.as_deref().is_none_or(|r| r.trim().is_empty())
+        } else if let Some(em) = self.editing_message.as_ref() {
+            em.draft.trim().is_empty()
+        } else {
+            self.input_message.trim().is_empty() && self.replying_to.is_none()
+        };
+        if !target_empty || self.local_wipe_pending {
+            return false;
+        }
+        if !self.outbox_recovery.try_start(&key, thread_id) {
+            return true;
+        }
+        let db = crate::store::db_path_for_account(&origin.uin);
+        let (uin, tid, body) = (origin.uin.clone(), thread_id.to_owned(), text.clone());
+        let (reply_tid, reply_cid) = (tid.clone(), key);
+        let tx = self.event_tx.clone();
+        let ctx = ctx.clone();
+        let now = crate::login::unix_now();
+        crate::store_jobs::shared().submit_with_reply(
+            db,
+            "gui::outbox_recover",
+            move |st| st.recover_outbox_draft(&uin, &client_id, &tid, &body, now),
+            move |result| {
+                let event = GuiEvent::OutboxDraftRecovered {
+                    origin,
+                    client_id: reply_cid,
+                    thread_id: reply_tid,
+                    text,
+                    result: result.map_err(|e| e.to_string()),
+                };
+                if tx.send(event).is_err() {
+                    crate::logger::log_error("gui::outbox_recover", "GUI event channel closed");
+                }
+                ctx.request_repaint();
+            },
+        );
+        true
+    }
+
+    /// Show a text just saved as the draft of `thread_id` where that draft lives in memory: the
+    /// draft map, or the composer (edit stash) when the thread is open. Text typed meanwhile is
+    /// kept and the recovered text is added after it.
+    fn show_recovered_draft(&mut self, thread_id: &str, text: String) {
+        let merge = |current: &mut String| *current = crate::thread_draft::merge_text(current, &text);
+        if self.selected_thread_id() != thread_id {
+            let (mut saved, reply) = crate::thread_draft::load(&self.draft_map, &self.draft_reply_map, thread_id);
+            merge(&mut saved);
+            let row = crate::thread_draft::save(
+                &mut crate::thread_draft::DraftMaps {
+                    text: &mut self.draft_map,
+                    reply: &mut self.draft_reply_map,
+                    threads: &mut self.draft_threads,
+                },
+                thread_id,
+                &saved,
+                reply.as_deref().unwrap_or_default(),
+            );
+            self.persist_draft(row);
+        } else {
+            let shown = if let Some(em) = self.editing_message.as_mut() {
+                merge(&mut em.draft);
+                em.draft.clone()
+            } else {
+                merge(&mut self.input_message);
+                self.input_message.clone()
+            };
+            let reply_ref = self.replying_to.as_ref().map(|m| m.id.clone()).unwrap_or_default();
+            self.persist_draft(crate::thread_draft::PersistDraft {
+                thread_id: thread_id.to_owned(),
+                text: shown,
+                reply_ref,
+            });
+        }
+    }
+
+    /// The failure of send `client_id` needs nothing more from its outbox row (the message is
+    /// confirmed, or the user retried or discarded its failed echo): drop the row.
+    fn ack_outbox(&self, uin: &str, client_id: String) {
+        if client_id.is_empty() {
+            return;
+        }
+        let db = crate::store::db_path_for_account(uin);
+        let uin = uin.to_owned();
+        crate::store_jobs::shared().submit(db, "gui::ack_outbox", move |st| {
+            crate::outbox::acknowledge(&st.conn, &uin, &client_id).map(|_| ())
+        });
+    }
+
+    /// [`Self::persist_draft`] for a thread whose unsent text is being restored: what the store
+    /// writer saved for it is kept, and typed text is added after it.
+    fn merge_persist_draft(&self, row: crate::thread_draft::PersistDraft) {
+        let db = crate::store::db_path_for_account(&self.user_uin);
+        let now = crate::login::unix_now();
+        crate::store_jobs::shared().submit(db, "gui::merge_draft", move |st| {
+            st.merge_draft(&row.thread_id, &row.text, &row.reply_ref, now)
+        });
     }
 
     fn persist_draft(&self, row: crate::thread_draft::PersistDraft) {
@@ -4930,6 +5042,20 @@ impl ZaloGuiApp {
             .submit(db, "gui::delete_draft", move |st| st.delete_draft(&thread_id));
     }
 
+    /// [`Self::clear_draft`] for a thread whose unsent text is being restored: the stored draft
+    /// is deleted only if it is the text just sent, so the restored draft written meanwhile by
+    /// the store writer survives a send of other text.
+    fn clear_sent_draft_during_recovery(&mut self, thread_id: &str, sent: &str) {
+        self.draft_map.remove(thread_id);
+        self.draft_reply_map.remove(thread_id);
+        self.draft_threads.remove(thread_id);
+        let db = crate::store::db_path_for_account(&self.user_uin);
+        let (thread_id, sent) = (thread_id.to_string(), sent.to_string());
+        crate::store_jobs::shared().submit(db, "gui::delete_sent_draft", move |st| {
+            st.delete_draft_if_text(&thread_id, &sent).map(|_| ())
+        });
+    }
+
     /// Forget the draft after a send that did not come from the composer, unless the user has
     /// typed something else in that thread meanwhile.
     fn clear_sent_draft(&mut self, thread_id: &str, sent: &str) {
@@ -4966,7 +5092,11 @@ impl ZaloGuiApp {
             crate::outgoing::insert_echo(t, echo);
         }
         self.force_scroll_to_bottom = true;
-        self.clear_draft(thread_id);
+        if self.outbox_recovery.pending_for(thread_id) {
+            self.clear_sent_draft_during_recovery(thread_id, &text);
+        } else {
+            self.clear_draft(thread_id);
+        }
         let to_id = thread_id.to_string();
         let origin = self.stamp();
         let cmd = match quoted {
@@ -4998,6 +5128,8 @@ impl ZaloGuiApp {
         }
         let is_group = t.is_group;
         if let Some(unsent) = crate::outgoing::take_unsent(t, msg_id) {
+            let uin = self.user_uin.clone();
+            self.ack_outbox(&uin, unsent.client_message_id.clone());
             self.send_with_echo(thread_id, is_group, unsent.text, quoted);
         }
     }
@@ -5271,7 +5403,11 @@ impl ZaloGuiApp {
                 self.local_history_request = None;
                 self.editing_message = None;
                 if let Some(row) = persist {
-                    self.persist_draft(row);
+                    if self.outbox_recovery.pending_for(old_tid) {
+                        self.merge_persist_draft(row);
+                    } else {
+                        self.persist_draft(row);
+                    }
                 }
                 self.selected_thread_index = index;
                 self.input_message = composer;
@@ -6632,6 +6768,9 @@ impl ZaloGuiApp {
                     self.user_uin = uin;
                     crate::account_manager::set_active_uin(&self.user_uin);
                     self.active_account_epoch = crate::account_manager::account_epoch();
+                    if let Some(tx) = WORKER_TX.get() {
+                        let _ = tx.send(WorkerCmd::ReconcileOutbox { origin: self.stamp() });
+                    }
                     self.background_unread.remove(&self.user_uin);
                     if !is_refresh {
                         self.settings.switch_account_preferences(
@@ -7332,6 +7471,9 @@ impl ZaloGuiApp {
                     self.user_uin = uin;
                     crate::account_manager::set_active_uin(&self.user_uin);
                     self.active_account_epoch = epoch;
+                    if let Some(tx) = WORKER_TX.get() {
+                        let _ = tx.send(WorkerCmd::ReconcileOutbox { origin: self.stamp() });
+                    }
                     worker::SWITCH_IN_PROGRESS.store(false, std::sync::atomic::Ordering::SeqCst);
                     self.send2me_id = send2me_id;
                     let switch_now = crate::login::unix_now();
@@ -8395,7 +8537,7 @@ impl ZaloGuiApp {
                 }
                 GuiEvent::SendFailed { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::SendFailed {
-                    origin: _,
+                    origin,
                     client_message_id,
                     delivery,
                     thread_id,
@@ -8412,11 +8554,22 @@ impl ZaloGuiApp {
                     let outcome = owner.map_or(FailureOutcome::NotShown, |t| {
                         crate::outgoing::mark_unsent(t, &client_message_id, delivery)
                     });
-                    if outcome == FailureOutcome::NotShown && !text.is_empty() {
-                        self.restore_unsent_text(&thread_id, text);
-                    }
                     if outcome != FailureOutcome::AlreadyConfirmed {
                         self.status_msg = format!("Không gửi được: {error}");
+                    }
+                    match outcome {
+                        FailureOutcome::AlreadyConfirmed => self.ack_outbox(&origin.uin, client_message_id),
+                        FailureOutcome::Marked => {}
+                        FailureOutcome::NotShown if text.trim().is_empty() => {
+                            self.ack_outbox(&origin.uin, client_message_id)
+                        }
+                        FailureOutcome::NotShown => {
+                            if !self.recover_unsent_text(ctx, origin, client_message_id, &thread_id, text) {
+                                self.status_msg = format!(
+                                    "Không gửi được: {error} Ô soạn đang có nội dung nên tin chưa được đưa lại; ứng dụng giữ tin này và đưa lại ở lần mở sau."
+                                );
+                            }
+                        }
                     }
                     let is_open = self
                         .threads
@@ -8424,6 +8577,25 @@ impl ZaloGuiApp {
                         .is_some_and(|t| t.id == thread_id);
                     if outcome == FailureOutcome::Marked && !is_open {
                         self.show_toast("Có tin nhắn chưa gửi được ở hội thoại khác");
+                    }
+                }
+                GuiEvent::OutboxDraftRecovered { ref origin, ref client_id, ref result, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {
+                    let restored = matches!(result, Ok(crate::outbox::Recovery::Restored));
+                    self.outbox_recovery.finish(client_id, restored);
+                }
+                GuiEvent::OutboxDraftRecovered { origin: _, client_id, thread_id, text, result } => {
+                    let restored = matches!(result, Ok(crate::outbox::Recovery::Restored));
+                    self.outbox_recovery.finish(&client_id, restored);
+                    match result {
+                        Ok(crate::outbox::Recovery::Restored) => self.show_recovered_draft(&thread_id, text),
+                        Ok(crate::outbox::Recovery::Occupied) => {
+                            self.status_msg = "Hội thoại đã có bản nháp nên tin chưa gửi được chưa được đưa lại; ứng dụng giữ tin này và đưa lại ở lần mở sau.".into();
+                        }
+                        Ok(crate::outbox::Recovery::Live | crate::outbox::Recovery::Missing) => {}
+                        Err(e) => {
+                            crate::logger::log_error("gui::outbox_recover", &e);
+                            self.status_msg = "Không lưu được tin chưa gửi thành bản nháp; ứng dụng giữ tin này và đưa lại ở lần mở sau.".into();
+                        }
                     }
                 }
                 GuiEvent::CallStateChanged(state) => {

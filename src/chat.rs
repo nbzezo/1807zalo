@@ -4632,6 +4632,35 @@ fn is_placeholder_zalo_thumb(thumb: &str) -> bool {
         || thumb.contains("aHR0cHM6Ly9yZXMtemFsby56YWRuLnZuL3VwbG9hZC9tZWRpYS8yMDE5LzEwLzE1L2ZlZWRfdGh1bWJfbGlua19fMV9fMTU3MTEzMzEyMjc3OF85Mzc4MC5wbmc=")
 }
 
+/// Link previews fetched while composing, by account and URL, so a send reuses them instead of
+/// waiting on the network (E5).
+static COMPOSED_LINK_METADATA: std::sync::Mutex<
+    std::collections::VecDeque<(String, LinkMetadata)>,
+> = std::sync::Mutex::new(std::collections::VecDeque::new());
+const COMPOSED_LINK_METADATA_CAP: usize = 64;
+
+fn composed_key(uin: &str, url: &str) -> String {
+    format!("{uin}\u{1f}{}", url.trim())
+}
+
+/// Keep a preview fetched while composing (most recent 64).
+pub fn remember_composed_link_metadata(uin: &str, meta: &LinkMetadata) {
+    let key = composed_key(uin, &meta.url);
+    let mut cache = COMPOSED_LINK_METADATA.lock().unwrap_or_else(|e| e.into_inner());
+    cache.retain(|(k, _)| *k != key);
+    cache.push_back((key, meta.clone()));
+    while cache.len() > COMPOSED_LINK_METADATA_CAP {
+        cache.pop_front();
+    }
+}
+
+/// The preview fetched while composing `url` in account `uin`, if any.
+pub fn composed_link_metadata(uin: &str, url: &str) -> Option<LinkMetadata> {
+    let key = composed_key(uin, url);
+    let cache = COMPOSED_LINK_METADATA.lock().unwrap_or_else(|e| e.into_inner());
+    cache.iter().rev().find(|(k, _)| *k == key).map(|(_, m)| m.clone())
+}
+
 /// Parse rich link metadata (`title`, `desc`, `thumb`, `src`) via Zalo's `/api/message/parselink`
 /// (`cmd 11285`) combined with direct OpenGraph HTML scraping fallback.
 pub async fn parse_link_metadata(s: &Session, raw_url: &str) -> Result<LinkMetadata> {
@@ -4741,6 +4770,25 @@ pub async fn send_link_message_with_client_id(
     is_group: bool,
     now: u64,
 ) -> Result<Value> {
+    send_link_message_guarded(s, to_id, text, meta, is_group, now, || async { true }).await
+}
+
+/// [`send_link_message_with_client_id`] that asks `may_fall_back` right before the plain text
+/// fallback request; when it answers false (for instance the account changed while the link
+/// request ran) no text is sent and the link refusal is returned.
+pub async fn send_link_message_guarded<F, Fut>(
+    s: &Session,
+    to_id: &str,
+    text: &str,
+    meta: &LinkMetadata,
+    is_group: bool,
+    now: u64,
+    may_fall_back: F,
+) -> Result<Value>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
@@ -4841,10 +4889,17 @@ pub async fn send_link_message_with_client_id(
 
     match res {
         Ok(v) => Ok(v),
+        Err(err) if !crate::outgoing::link_fallback_allowed(&err) => {
+            crate::logger::log_error(
+                "chat::send_link_message",
+                &format!("sendlink outcome unknown ({err:?}); no text fallback, it could deliver twice"),
+            );
+            Err(err)
+        }
         Err(err) => {
             crate::logger::log_error(
                 "chat::send_link_message",
-                &format!("sendlink failed ({err:?}), falling back to text message with URL"),
+                &format!("sendlink refused ({err:?}), falling back to text message with URL"),
             );
             let fallback_text = if msg_str.contains(meta.url.as_str()) {
                 msg_str.to_string()
@@ -4853,6 +4908,10 @@ pub async fn send_link_message_with_client_id(
             } else {
                 format!("{msg_str}\n{}", meta.url)
             };
+            if !may_fall_back().await {
+                crate::logger::log_error("chat::send_link_message", "text fallback dropped: account changed");
+                return Err(err);
+            }
             if is_group {
                 send_group_message_with_client_id(s, to_id, &fallback_text, now).await
             } else {

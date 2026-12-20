@@ -8627,8 +8627,14 @@ impl ZaloGuiApp {
                                 }
                                 BubbleAction::ResendUnsent => self.resend_unsent(&thread_id, &m.id),
                                 BubbleAction::DiscardUnsent => {
-                                    if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
-                                        crate::outgoing::take_unsent(t, &m.id);
+                                    let taken = self
+                                        .threads
+                                        .iter_mut()
+                                        .find(|t| t.id == thread_id)
+                                        .and_then(|t| crate::outgoing::take_unsent(t, &m.id));
+                                    if let Some(unsent) = taken {
+                                        let uin = self.user_uin.clone();
+                                        self.ack_outbox(&uin, unsent.client_message_id);
                                     }
                                 }
                                 BubbleAction::DeleteForMe => {
