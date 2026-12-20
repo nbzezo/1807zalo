@@ -784,6 +784,17 @@ fn build_http_client_with_redirect(
     proxy_url: Option<&str>,
     redirect: reqwest::redirect::Policy,
 ) -> Result<Client> {
+    build_http_client_inner(jar, proxy_url, redirect, Some(std::time::Duration::from_secs(35)))
+}
+
+/// Shared builder; `total_timeout: None` leaves the whole request unbounded (downloads bound
+/// each read themselves, see [`crate::download`]).
+fn build_http_client_inner(
+    jar: &Arc<Jar>,
+    proxy_url: Option<&str>,
+    redirect: reqwest::redirect::Policy,
+    total_timeout: Option<std::time::Duration>,
+) -> Result<Client> {
     let mut default_headers = HeaderMap::new();
     default_headers.insert(REFERER, HeaderValue::from_static("https://chat.zalo.me/"));
     default_headers.insert(ORIGIN, HeaderValue::from_static("https://chat.zalo.me"));
@@ -794,7 +805,6 @@ fn build_http_client_with_redirect(
         .pool_idle_timeout(std::time::Duration::from_secs(30))
         .tcp_keepalive(std::time::Duration::from_secs(30))
         .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(35))
         .user_agent(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
              (KHTML, like Gecko) ZaloPC/26.10.11 Chrome/122.0.0.0 Electron/29.0.0 Safari/537.36",
@@ -804,6 +814,9 @@ fn build_http_client_with_redirect(
         Ok(None) => builder,
         Err(_) => builder.proxy(reqwest::Proxy::all(BLOCKED_PROXY)?),
     };
+    if let Some(total) = total_timeout {
+        builder = builder.timeout(total);
+    }
     Ok(builder.build()?)
 }
 
@@ -1640,6 +1653,17 @@ impl Session {
     /// so 30x redirects cannot leak `zpw_sek` / `zpw_uin` cookies to non-Zalo hosts.
     pub fn trusted_download_client(&self) -> &Client {
         &self.download_http
+    }
+
+    /// Client for attachment downloads: the session's cookies and proxy, a connect timeout,
+    /// and no total deadline, so a large file on a slow line is not cut off after 35 s.
+    pub fn download_client(&self) -> Result<Client> {
+        build_http_client_inner(
+            &self.jar,
+            self.proxy_url.as_deref(),
+            reqwest::redirect::Policy::default(),
+            None,
+        )
     }
 
     /// Build a `GET` request for a trusted Zalo download URL (`msgUrl`, `BackupReady.url`, etc.)

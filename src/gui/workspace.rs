@@ -5583,6 +5583,7 @@ impl ZaloGuiApp {
                                                     ));
                                                     if let Some(tx) = WORKER_TX.get() {
                                                         let _ = tx.send(WorkerCmd::DownloadFile {
+                                                            origin: self.stamp(),
                                                             url: furl.clone(),
                                                             file_name: fname.clone(),
                                                             download_dir: self
@@ -6278,6 +6279,46 @@ impl ZaloGuiApp {
                 ui.set_max_width(central_rect.width());
                 let header_narrow = central_rect.width() < 460.0;
                 let header_compact = central_rect.width() < 560.0;
+                let mut cancel_download = None;
+                let shown_stamp = self.stamp();
+                let shown_downloads: Vec<(u64, String)> = self
+                    .active_downloads
+                    .iter()
+                    .filter(|(_, d)| d.origin == shown_stamp)
+                    .map(|(id, d)| (*id, crate::download::progress_text(&d.file_name, d.received, d.total)))
+                    .collect();
+                if !shown_downloads.is_empty() {
+                    egui::ScrollArea::vertical()
+                        .id_salt("download_notices")
+                        .max_height(DOWNLOAD_NOTICES_MAX_HEIGHT)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for (id, text) in &shown_downloads {
+                                ui.push_id(("download_notice", *id), |ui| {
+                                    let row = Vec2::new(ui.available_width(), DOWNLOAD_NOTICE_ROW_HEIGHT);
+                                    let clicked = ui
+                                        .allocate_ui_with_layout(row, egui::Layout::top_down(egui::Align::Min), |ui| {
+                                            ui.set_max_height(DOWNLOAD_NOTICE_ROW_HEIGHT);
+                                            egui::Frame::none()
+                                                .inner_margin(Margin::symmetric(12.0, 4.0))
+                                                .show(ui, |ui| {
+                                                    controls::notice(ui, pal, controls::Tone::Info, text, Some("Hủy"))
+                                                })
+                                                .inner
+                                        })
+                                        .inner;
+                                    if clicked {
+                                        cancel_download = Some(*id);
+                                    }
+                                });
+                            }
+                        });
+                }
+                if let Some(id) = cancel_download {
+                    if let Some(tx) = WORKER_TX.get() {
+                        let _ = tx.send(WorkerCmd::CancelDownload { id });
+                    }
+                }
                 if let Some((thread_id, thread_name, thread_avatar, is_group, _msg_count, thread_vanish)) =
                     thread_meta
                 {
@@ -8769,6 +8810,7 @@ impl ZaloGuiApp {
                                     ));
                                     if let Some(tx) = WORKER_TX.get() {
                                         let _ = tx.send(WorkerCmd::DownloadFile {
+                                            origin: self.stamp(),
                                             url,
                                             file_name,
                                             download_dir: self.settings.download_dir.clone(),
@@ -13686,6 +13728,12 @@ fn esc_owned_by_overlay(ctx: &egui::Context) -> bool {
                 .any(|layer| matches!(layer.order, egui::Order::Middle | egui::Order::Foreground))
     })
 }
+
+/// Tallest the stack of download notices may grow (about three rows); more downloads scroll.
+const DOWNLOAD_NOTICES_MAX_HEIGHT: f32 = 132.0;
+
+/// Height of one download notice row, so a single notice never fills the whole stack.
+const DOWNLOAD_NOTICE_ROW_HEIGHT: f32 = 44.0;
 
 #[cfg(test)]
 mod composer_layout_tests {
