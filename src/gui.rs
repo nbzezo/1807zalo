@@ -1460,6 +1460,8 @@ pub enum GuiEvent {
         avatar: Option<String>,
         send2me_id: String,
         threads: Vec<Thread>,
+        /// The switch this answers, from [`crate::account_bind::raise_switch`].
+        seq: u64,
     },
     /// The switch did not happen; `current` is the activation the worker still holds.
     AccountSwitchFailed {
@@ -7300,10 +7302,12 @@ impl ZaloGuiApp {
                     avatar,
                     send2me_id,
                     mut threads,
+                    seq,
                 } => {
                     if epoch < self.active_account_epoch
                         || crate::account_manager::account_epoch() != epoch
                     {
+                        crate::account_bind::finish_switch(seq);
                         self.account_switch_in_flight = false;
                         self.switch_reconcile_tried = false;
                         self.deferred_incoming_call = None;
@@ -7332,7 +7336,7 @@ impl ZaloGuiApp {
                     self.user_uin = uin;
                     crate::account_manager::set_active_uin(&self.user_uin);
                     self.active_account_epoch = epoch;
-                    worker::SWITCH_IN_PROGRESS.store(false, std::sync::atomic::Ordering::SeqCst);
+                    crate::account_bind::finish_switch(seq);
                     self.send2me_id = send2me_id;
                     let switch_now = crate::login::unix_now();
                     self.settings.switch_account_preferences(
@@ -12160,10 +12164,10 @@ impl ZaloGuiApp {
     /// Queue a switch. Background producers stop from this moment, not only once the worker
     /// picks the command up, so nothing of the old account is queued behind it.
     fn queue_switch(&mut self, target_uin: String) {
-        worker::SWITCH_IN_PROGRESS.store(true, std::sync::atomic::Ordering::SeqCst);
-        let queued = WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::SwitchAccount { target_uin }).is_ok());
+        let seq = crate::account_bind::raise_switch();
+        let queued = WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::SwitchAccount { target_uin, seq }).is_ok());
         if !queued {
-            worker::SWITCH_IN_PROGRESS.store(false, std::sync::atomic::Ordering::SeqCst);
+            crate::account_bind::finish_switch(seq);
             self.account_switch_in_flight = false;
             self.show_error_toast("Không gửi được yêu cầu chuyển tài khoản. Vui lòng thử lại.", None);
         }

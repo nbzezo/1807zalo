@@ -154,11 +154,12 @@ fn round_two_fixes() {
 fn round_three_fixes() {
     let worker = src("src/gui/worker.rs");
     let ok = between(&worker, "let _ = gui_tx.send(GuiEvent::AccountSwitched {", "WorkerCmd::WipeLocalData");
-    assert!(!ok.contains("SWITCH_IN_PROGRESS.store(false"), "the worker keeps the flag up after a successful switch");
+    assert!(!ok.contains("finish_switch("), "the worker keeps the flag up after a successful switch");
     let gui = src("src/gui.rs");
     let applied = between(&gui, "GuiEvent::AccountSwitched {\n                    uin,", "let switch_now = crate::login::unix_now();");
-    assert!(applied.contains("worker::SWITCH_IN_PROGRESS.store(false"), "the GUI lowers it once applied");
-    assert!(applied.find("continue;") < applied.find("SWITCH_IN_PROGRESS.store(false"), "a stale event leaves it up");
+    assert!(applied.contains("crate::account_bind::finish_switch(seq);"), "the GUI lowers it once applied");
+    // A stale event ends its own switch; finish_switch keeps the flag up while a newer one is queued.
+    assert!(between(applied, "if epoch < self.active_account_epoch", "continue;").contains("finish_switch(seq)"), "a stale event ends only its own switch");
     assert!(gui.contains("GuiEvent::SendProgress { ref origin, .. } if !crate::account_bind::result_applies("));
     assert!(!worker.contains("GuiEvent::StatusUpdate(format!(\n                                        \"⏳ Đang tải lên"));
     assert!(worker.contains("unmarked.push((origin.clone(), db_path.clone(), item.id,"));

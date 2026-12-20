@@ -123,7 +123,7 @@ fn generation_changes_never_await_a_poll_lock() {
         between(&w, "async fn reset_worker_session_state(", "\n}\n"),
         between(&w, "async fn forget_lock_and_sign_out_all_in(", "\n}\n"),
         between(&w, "pub(super) async fn expire_if_current(", "\n}\n"),
-        between(&w, "WorkerCmd::SwitchAccount { target_uin } => {", "WorkerCmd::WipeLocalData => {"),
+        between(&w, "WorkerCmd::SwitchAccount { target_uin, seq } => {", "WorkerCmd::WipeLocalData => {"),
         between(&w, "WorkerCmd::Logout => {", "WorkerCmd::ForgetLockAndSignOutAll => {"),
         between(&w, "\n                            let handle = tokio::spawn(async move {\n", "crate::qr::request_qr("),
         between(&w, "match crate::qr::confirm(&s_snap, &q).await {", "replace_poll_generation();"),
@@ -163,7 +163,7 @@ fn assert_replaced_under_session_lock(body: &str, guard: &str, before: &str, wha
 #[test]
 fn every_generation_change_replaces_both_states_inside_the_session_lock() {
     let w = worker();
-    let switch = between(&w, "WorkerCmd::SwitchAccount { target_uin } => {", "match committed {");
+    let switch = between(&w, "WorkerCmd::SwitchAccount { target_uin, seq } => {", "match committed {");
     assert_replaced_under_session_lock(switch, "*s = fresh;", "set_active_uin(&login.uin)", "switch");
     let logout = between(&w, "async fn reset_worker_session_state(", "\n}\n");
     assert_replaced_under_session_lock(logout, "let mut s = session.lock().await;", "", "logout");
