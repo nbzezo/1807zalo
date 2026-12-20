@@ -127,13 +127,18 @@ pub fn thread_of<'a>(
     thread_id: &str,
     client_id: &str,
 ) -> Option<&'a mut Thread> {
-    let index = threads.iter().position(|t| t.id == thread_id).or_else(|| {
+    let index = owner_index(threads, thread_id, client_id)?;
+    threads.get_mut(index)
+}
+
+/// Index of the thread a send belongs to, with the rules of [`thread_of`].
+pub fn owner_index<T: std::borrow::Borrow<Thread>>(threads: &[T], thread_id: &str, client_id: &str) -> Option<usize> {
+    threads.iter().position(|t| t.borrow().id == thread_id).or_else(|| {
         let echo = echo_id(client_id);
         threads
             .iter()
-            .position(|t| t.messages.iter().rev().any(|m| m.id == echo))
-    })?;
-    threads.get_mut(index)
+            .position(|t| t.borrow().messages.iter().rev().any(|m| m.id == echo))
+    })
 }
 
 /// Apply the server's answer. Sends without an echo are added as before.

@@ -161,6 +161,24 @@ pub fn fold_incoming(held: &mut crate::chat::Thread, incoming: crate::chat::Thre
     crate::chat::merge_thread_into(held, incoming, false);
 }
 
+/// Where a send result (confirmation or failure) lands: the shown list first, else the copy
+/// held back by a running delete, so a failed delete brings the conversation back with the
+/// message's real state. `true` marks a held copy: it must not be written to the store while
+/// its delete runs (the restore writes it back if the delete fails).
+pub fn send_owner<'a>(
+    shown: &'a mut [crate::chat::Thread],
+    held: impl IntoIterator<Item = &'a mut crate::chat::Thread>,
+    thread_id: &str,
+    client_id: &str,
+) -> Option<(&'a mut crate::chat::Thread, bool)> {
+    if let Some(index) = crate::outgoing::owner_index(shown, thread_id, client_id) {
+        return shown.get_mut(index).map(|t| (t, false));
+    }
+    let mut held: Vec<&'a mut crate::chat::Thread> = held.into_iter().collect();
+    let index = crate::outgoing::owner_index(&held, thread_id, client_id)?;
+    Some((held.swap_remove(index), true))
+}
+
 /// What follows the local delete.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AfterLocal {
