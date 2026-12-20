@@ -60,10 +60,33 @@ impl StepGate {
     }
 }
 
-/// Set for the whole account switch (raised by the GUI when it queues the switch, cleared by
-/// the worker); background producers and the local API refuse to act meanwhile.
+/// Set for the whole account switch: raised by the GUI when it queues the switch
+/// ([`raise_switch`]), lowered by [`finish_switch`] when the worker reports a failure or the GUI
+/// handles the result (applied or stale). Background producers and the local API refuse to act
+/// meanwhile.
 pub static SWITCH_IN_PROGRESS: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+
+/// Number of the latest queued switch; raising and lowering the flag happen under this lock.
+static SWITCH_SEQ: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+
+/// Raise [`SWITCH_IN_PROGRESS`] for a new switch and return its number.
+pub fn raise_switch() -> u64 {
+    let mut seq = SWITCH_SEQ.lock().unwrap_or_else(|e| e.into_inner());
+    *seq = seq.wrapping_add(1);
+    SWITCH_IN_PROGRESS.store(true, std::sync::atomic::Ordering::SeqCst);
+    *seq
+}
+
+/// End switch `seq`, whatever its outcome (applied, stale or failed). The flag drops only when
+/// no newer switch was queued since; returns whether it dropped.
+pub fn finish_switch(seq: u64) -> bool {
+    let latest = SWITCH_SEQ.lock().unwrap_or_else(|e| e.into_inner());
+    if *latest != seq {
+        return false;
+    }
+    SWITCH_IN_PROGRESS.swap(false, std::sync::atomic::Ordering::SeqCst)
+}
 
 /// Why a send through the local API must be refused now, if it must: a switch is running, or
 /// the session does not belong to the active account.

@@ -217,7 +217,7 @@ fn between<'a>(s: &'a str, start: &str, end: &str) -> &'a str {
 #[test]
 fn switch_commits_disk_before_replacing_the_session_and_publishing() {
     let worker = src("src/gui/worker.rs");
-    let arm = between(&worker, "WorkerCmd::SwitchAccount { target_uin } => {", "WorkerCmd::WipeLocalData => {");
+    let arm = between(&worker, "WorkerCmd::SwitchAccount { target_uin, seq } => {", "WorkerCmd::WipeLocalData => {");
     assert!(!arm.contains("switch_to_account("), "worker uses the staged path");
     assert!(!arm.contains("load_from_file"), "no in-place reload of the live session");
     let stage = arm.find("stage_and_load_switch(").unwrap();
@@ -226,7 +226,7 @@ fn switch_commits_disk_before_replacing_the_session_and_publishing() {
     let publish = arm.find("set_active_uin(").unwrap();
     assert!(stage < commit && commit < replace && replace < publish, "{arm}");
     assert!(arm.contains("GuiEvent::AccountSwitchFailed {"));
-    assert!(arm.matches("SWITCH_IN_PROGRESS.store(false").count() >= 1, "the worker clears it on failure; the GUI clears it once a success is applied");
+    assert!(arm.matches("crate::account_bind::finish_switch(seq);").count() >= 1, "the worker clears it on failure; the GUI clears it once a success is applied");
 }
 
 #[test]
@@ -299,7 +299,7 @@ fn failed_switch_reconciles_and_stale_switched_ends_the_switch() {
     let switched = between(&gui, "GuiEvent::AccountSwitched {\n                    uin,", "let prev_uin = self.user_uin.clone();");
     assert!(switched.contains("self.account_switch_in_flight = false;\n                        self.switch_reconcile_tried = false;\n                        self.deferred_incoming_call = None;\n                        continue;"));
     let queue = between(&gui, "fn queue_switch(", "fn reconcile_after_failed_switch(");
-    let raise = queue.find("SWITCH_IN_PROGRESS.store(true").unwrap();
+    let raise = queue.find("crate::account_bind::raise_switch()").unwrap();
     let send = queue.find("WorkerCmd::SwitchAccount").unwrap();
     assert!(raise < send, "producers stop before the switch is queued");
 }

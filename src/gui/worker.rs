@@ -1146,6 +1146,8 @@ pub enum WorkerCmd {
     },
     SwitchAccount {
         target_uin: String,
+        /// Number from [`crate::account_bind::raise_switch`], echoed back to end this switch.
+        seq: u64,
     },
 }
 
@@ -4028,7 +4030,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             )
                             .await;
                         }
-                        WorkerCmd::SwitchAccount { target_uin } => {
+                        WorkerCmd::SwitchAccount { target_uin, seq } => {
                             if let Some(operation) = backup_operation.take() {
                                 operation.cancel();
                             }
@@ -4041,7 +4043,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             if let Some(task) = current_password_task.take() {
                                 task.abort();
                             }
-                            SWITCH_IN_PROGRESS.store(true, std::sync::atomic::Ordering::SeqCst);
                             let (cur_uin, fresh) = {
                                 let s = session.lock().await;
                                 let cur_uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
@@ -4079,7 +4080,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             };
                             match committed {
                                 Err(e) => {
-                                    SWITCH_IN_PROGRESS.store(false, std::sync::atomic::Ordering::SeqCst);
+                                    crate::account_bind::finish_switch(seq);
                                     crate::logger::log_error("worker::switch_account", &format!("{e:#}"));
                                     let _ = gui_tx.send(GuiEvent::AccountSwitchFailed {
                                         message: format!(
@@ -4130,6 +4131,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         avatar: ava,
                                         send2me_id,
                                         threads,
+                                        seq,
                                     });
                                     egui_ctx.request_repaint();
                                 }

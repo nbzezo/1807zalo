@@ -170,7 +170,7 @@ fn worker_wiring_keeps_the_generation_guards() {
     let gui = std::fs::read_to_string("src/gui.rs").expect("gui source").replace("\r\n", "\n");
     let applied = between(&gui, "                    self.switch_reconcile_tried = false;\n                    self.active_call = None;", "let switch_now");
     let install = applied.find("set_active_uin(&self.user_uin)").expect("install");
-    let release = applied.find("SWITCH_IN_PROGRESS.store(false").expect("release");
+    let release = applied.find("crate::account_bind::finish_switch(seq);").expect("release");
     assert!(install < release, "the switch guard drops only after the identity is installed");
     let confirm = between(&w, "async fn confirm_ws_rejection(", "\n}\n");
     assert!(confirm.contains("RejectionAction::Defer"), "{confirm}");
