@@ -48,16 +48,19 @@ impl ZaloGuiApp {
         }
     }
 
-    /// Re-read "N mục" for each label; a failure leaves the old counts.
+    /// Install label counts read for `account`, if the label panel still belongs to it.
+    pub(super) fn apply_label_usage(&mut self, account: &str, usage: std::collections::HashMap<i64, usize>) {
+        if self.shared_labels.ready && self.shared_labels.account == account {
+            self.shared_labels.usage = usage;
+        }
+    }
+
+    /// Re-read "N mục" for each label off the UI thread; a failure leaves the old counts.
     pub(super) fn refresh_label_usage(&mut self) {
         if !self.shared_labels.ready || self.shared_labels.account != self.user_uin {
             return;
         }
-        let usage = crate::store::MessageStore::open(&crate::store::db_path_for_account(&self.user_uin))
-            .and_then(|store| Labels::new(&store.conn, &self.user_uin)?.usage());
-        if let Ok(usage) = usage {
-            self.shared_labels.usage = usage;
-        }
+        self.request_store_read(crate::store_reads::StoreReadKind::LabelUsage);
     }
 
     pub(super) fn load_shared_labels(&mut self) {

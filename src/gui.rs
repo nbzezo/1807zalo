@@ -1622,6 +1622,12 @@ pub enum GuiEvent {
         query: String,
         hits: Vec<crate::message_search::DbHit>,
     },
+    /// A display read queued by `request_store_read`, back from the store writer.
+    StoreReadDone {
+        origin: crate::account_manager::AccountStamp,
+        kind: crate::store_reads::StoreReadKind,
+        result: Result<crate::store_reads::StoreRead, String>,
+    },
     /// Saved-account list read off the UI thread for [`crate::saved_accounts_cache`].
     SavedAccountsLoaded {
         ticket: crate::saved_accounts_cache::LoadTicket,
@@ -3501,6 +3507,8 @@ pub struct ZaloGuiApp {
     tray: Option<tray::TrayHandle>,
     event_rx: Receiver<GuiEvent>,
     event_tx: Sender<GuiEvent>,
+    /// Wakes the UI when a store read queued off the UI thread replies.
+    repaint_ctx: egui::Context,
     /// (thread id, number of newest bubbles rendered) — see `CHAT_RENDER_STEP`.
     chat_render_window: (String, usize),
     /// Row layout and reading position of the culled chat list.
@@ -4047,6 +4055,7 @@ impl ZaloGuiApp {
             tray: tray::spawn(cc.egui_ctx.clone()),
             event_rx: rx,
             event_tx: tx.clone(),
+            repaint_ctx: cc.egui_ctx.clone(),
             chat_render_window: (String::new(), CHAT_RENDER_STEP),
             chat_cull: chat_culling::ChatCullView::default(),
             local_history_request: None,
@@ -4909,9 +4918,74 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn refresh_scheduled_items(&mut self) {
-        let db = crate::store::db_path_for_account(&self.user_uin);
-        self.scheduled_items =
-            crate::scheduler::list_pending_scheduled(&db, None).unwrap_or_default();
+        self.request_store_read(crate::store_reads::StoreReadKind::Scheduled { announce_sent: false });
+    }
+
+    /// Queue a display read on the store writer; the result comes back as
+    /// [`GuiEvent::StoreReadDone`] stamped with the current account turn.
+    fn request_store_read(&self, kind: crate::store_reads::StoreReadKind) {
+        if !crate::account_manager::is_safe_uin(&self.user_uin) {
+            return;
+        }
+        let origin = self.stamp();
+        let db = crate::store::db_path_for_account(&origin.uin);
+        let account = origin.uin.clone();
+        let tx = self.event_tx.clone();
+        let ctx = self.repaint_ctx.clone();
+        crate::store_jobs::shared().submit_with_reply(
+            db,
+            "gui::store_read",
+            move |st| crate::store_reads::run(kind, st, &account),
+            move |result| {
+                let event = GuiEvent::StoreReadDone {
+                    origin,
+                    kind,
+                    result: result.map_err(|e| e.to_string()),
+                };
+                if tx.send(event).is_err() {
+                    crate::logger::log_error("gui::store_read", "GUI event channel closed");
+                }
+                ctx.request_repaint();
+            },
+        );
+    }
+
+    /// Apply a [`GuiEvent::StoreReadDone`]. A failed read keeps the old behaviour of each list:
+    /// scheduled and saved lists empty, label counts unchanged, no due toast.
+    fn apply_store_read(
+        &mut self,
+        origin: &crate::account_manager::AccountStamp,
+        kind: crate::store_reads::StoreReadKind,
+        result: Result<crate::store_reads::StoreRead, String>,
+    ) {
+        use crate::store_reads::{StoreRead, StoreReadKind};
+        if !crate::store_reads::applies(origin, &self.user_uin, self.active_account_epoch) {
+            return;
+        }
+        match (kind, result) {
+            (_, Ok(StoreRead::Scheduled(rows))) => {
+                let announce = crate::store_reads::announces_auto_send(kind, self.scheduled_items.len(), rows.len());
+                self.scheduled_items = rows;
+                if announce {
+                    if self.settings.enable_notifications && self.settings.play_notification_sound {
+                        crate::media::play_notification_chime();
+                    }
+                    self.show_toast("⏰ Đã gửi tự động tin nhắn hẹn giờ / nhắc hẹn");
+                }
+            }
+            (_, Ok(StoreRead::Saved(rows))) => self.saved_items = rows,
+            (_, Ok(StoreRead::DueSaved(due))) => {
+                for s in due {
+                    self.show_toast(format!("⏰ Đã lưu tới hạn ({}): {}", crate::scheduler::format_schedule_time(s.due_at), crate::saved_view::view(&s).body.chars().take(60).collect::<String>()));
+                }
+            }
+            (_, Ok(StoreRead::LabelUsage(usage))) => {
+                self.apply_label_usage(&origin.uin, usage);
+            }
+            (StoreReadKind::Scheduled { .. }, Err(_)) => self.scheduled_items.clear(),
+            (StoreReadKind::Saved, Err(_)) => self.saved_items.clear(),
+            (StoreReadKind::DueSaved { .. } | StoreReadKind::LabelUsage, Err(_)) => {}
+        }
     }
     /// Drop what the GUI still holds for a conversation whose local data was just deleted
     /// (scheduled, saved, draft and reminder lists, label links, script caches). A script editor
@@ -4956,23 +5030,14 @@ impl ZaloGuiApp {
     }
     /// Tải lại hộp Đã lưu từ DB acc hiện tại (WaveA2).
     pub(super) fn refresh_saved_items(&mut self) {
-        let db = crate::store::db_path_for_account(&self.user_uin);
-        self.saved_items = crate::store::MessageStore::open(&db)
-            .map(|st| st.list_saved_items())
-            .unwrap_or_default();
+        self.request_store_read(crate::store_reads::StoreReadKind::Saved);
     }
 
     /// Toast các tin đã lưu tới hạn (WaveA2). Gọi mỗi lần mở hộp Đã lưu / tick 2s.
     /// `due_at` nối scheduler: dùng format_schedule_time + toast, không gửi tin.
     pub(super) fn toast_due_saved(&mut self) {
-        let now = chrono::Local::now().timestamp();
-        let db = crate::store::db_path_for_account(&self.user_uin);
-        let due = crate::store::MessageStore::open(&db)
-            .map(|st| st.due_saved_items(now))
-            .unwrap_or_default();
-        for s in due {
-            self.show_toast(format!("⏰ Đã lưu tới hạn ({}): {}", crate::scheduler::format_schedule_time(s.due_at), crate::saved_view::view(&s).body.chars().take(60).collect::<String>()));
-        }
+        let now_sec = chrono::Local::now().timestamp();
+        self.request_store_read(crate::store_reads::StoreReadKind::DueSaved { now_sec });
     }
     /// Write a draft row in the background (blank text and reply deletes it).
     /// Give the text of a failed edit back to the user without losing anything already typed.
@@ -9269,16 +9334,8 @@ impl ZaloGuiApp {
                 }
                 GuiEvent::ScheduledListUpdated { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::ScheduledListUpdated { .. } => {
-                    let prev_cnt = self.scheduled_items.len();
-                    self.refresh_scheduled_items();
-                    if self.scheduled_items.len() < prev_cnt {
-                        if self.settings.enable_notifications
-                            && self.settings.play_notification_sound
-                        {
-                            crate::media::play_notification_chime();
-                        }
-                        self.show_toast("⏰ Đã gửi tự động tin nhắn hẹn giờ / nhắc hẹn");
-                    }
+                    // The chime and toast wait for the reply: see `apply_store_read`.
+                    self.request_store_read(crate::store_reads::StoreReadKind::Scheduled { announce_sent: true });
                 }
                 GuiEvent::NoteReminderTick { account, epoch } => {
                     self.poll_note_reminders(&account, epoch);
@@ -10028,6 +10085,9 @@ impl ZaloGuiApp {
                 }
                 GuiEvent::InChatDbSearchDone { request, batch } => {
                     self.in_chat_db_search.accept(&request, batch);
+                }
+                GuiEvent::StoreReadDone { origin, kind, result } => {
+                    self.apply_store_read(&origin, kind, result);
                 }
                 GuiEvent::SavedAccountsLoaded { ticket, list } => {
                     self.saved_accounts.install_now(ticket, list);

@@ -83,6 +83,7 @@ pub mod storage_stats;
 pub mod store;
 /// Ordered background SQLite writes requested by the UI thread.
 pub mod store_jobs;
+pub mod store_reads;
 /// Pure Sync V2 protobuf decoder, message/conversation normalizer, and bounded decompression.
 pub mod sync_proto;
 /// Typed, `sync_id`-keyed Sync V2 session state machine and Idle/Active timer engine.

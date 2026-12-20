@@ -27,3 +27,4 @@
 | Đo nền | xong | `dot3/do-nen.md`, `dot3/huong-dan-do-tren-may.md`. Thêm công cụ `db_stats` và `storage_stats`. Sửa `performance_baseline` để đo `search_messages_advanced`. Có DB giả 200k tin / 2k hội thoại. |
 | P5 | xong | `dot3/P5-*`. Có subagent phản biện thiết kế: 6 điểm, đã xử lý (một điểm bác vì sai). |
 | P6 | đo xong, không sửa mã | `dot3/P6-so-do.md`. Dựng lại danh sách ≤ 1,4 ms; tra ID khoảng 8,5 µs. Không đáng làm khi so với rủi ro "nhiều chỗ ghi". Có điều kiện mở lại. |
+| P4 | xong (một phần theo thiết kế) | `dot3/P4-*`. Luật R15 đếm chỗ mở SQLite trên luồng giao diện theo ngữ cảnh gọi: 40 → 36. Chuyển 4 lần làm mới chỉ đọc sang `store_jobs`. Phản biện subagent: 1 lỗi thật (chuông tự gửi), đã sửa. |
