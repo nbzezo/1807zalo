@@ -44,3 +44,22 @@ jobs:
         run: python3 -B tests/release_script.py
       - name: Run test suite
         run: cargo test --locked
+
+  # The app ships for Windows only, so every pull request also builds and tests there, the
+  # same way ci-release.yml does. Clippy is clean on main, so `-D warnings` blocks only
+  # warnings a change introduces.
+  windows:
+    name: Windows (MSVC x86_64) clippy + tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Enforce repository invariants
+        run: python -B scripts/check_invariants.py
+      - name: Clippy (new warnings fail the job)
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Run test suite
+        run: cargo test --locked
