@@ -3263,7 +3263,9 @@ impl MessageStore {
     /// Delete a conversation with everything that belongs to it, in one immediate transaction:
     /// its rows (as [`Self::delete_thread`]), drafts, reminders, edit history, vanish setting,
     /// thread data and scripts, bridge file rows, its label links (labels stay) and its unsent
-    /// scheduled messages (`sending` ones are left alone). Saved items, personal notes and tasks
+    /// scheduled messages. Claimed (`sending`) ones are deleted too, without counting as cancelled:
+    /// the scheduler checks the row right before the network call, so one whose turn has not
+    /// come is never sent. Saved items, personal notes and tasks
     /// are kept. Optional tables that do not exist are skipped. `before_commit` runs last; when
     /// it or the commit fails nothing in SQLite changes. Bridge cache files are only listed: the
     /// caller removes them after the commit.
@@ -3321,6 +3323,12 @@ impl MessageStore {
         for id in crate::scheduler::cancellable_ids_for(&tx, thread_id, is_group)? {
             report.cancelled_scheduled += tx.execute(
                 "DELETE FROM scheduled_messages WHERE id = ?1 AND status IN ('pending', 'failed')",
+                params![id],
+            )?;
+        }
+        for id in crate::scheduler::in_flight_ids_for(&tx, thread_id, is_group)? {
+            tx.execute(
+                "DELETE FROM scheduled_messages WHERE id = ?1 AND status = 'sending'",
                 params![id],
             )?;
         }

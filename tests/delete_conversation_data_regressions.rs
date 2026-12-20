@@ -149,7 +149,7 @@ fn every_related_table_follows_its_policy_and_the_control_is_intact() {
         let mut st = db.conn.prepare("SELECT status FROM scheduled_messages WHERE thread_id = 'T' ORDER BY status").unwrap();
         st.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
     };
-    assert_eq!(statuses, ["sending", "sent"], "a message already being sent is never touched");
+    assert_eq!(statuses, ["sent"], "a claimed message is deleted too (F-T10b-1); a sent row is history");
     assert_eq!(snapshot(&db, "C"), before_c, "control conversation intact, table by table");
     assert_eq!(kept(&db), before_kept, "labels, other accounts' and folder links, bridge_sent, notes, tasks kept");
 }

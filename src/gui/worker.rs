@@ -2762,6 +2762,18 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             }
                             let due_ids: Vec<i64> = due.iter().map(|m| m.id).collect();
                             for (index, item) in due.into_iter().enumerate() {
+                                match crate::scheduler::begin_send(&db_path, item.id) {
+                                    Ok(true) => {}
+                                    Ok(false) => continue,
+                                    Err(e) => {
+                                        crate::logger::log_error("worker::scheduler", &format!("claim check failed: {e}"));
+                                        let rest = due_ids[index..].to_vec();
+                                        if crate::scheduler::release_claimed_in(&db_path, &rest).is_err() {
+                                            unreleased.push((db_path.clone(), rest));
+                                        }
+                                        break;
+                                    }
+                                }
                                 let s = s_sched.lock().await.clone();
                                 if SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst)
                                     || s.login.is_none()

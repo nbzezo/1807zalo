@@ -85,6 +85,10 @@ pub fn targets_conversation(row_thread: &str, row_is_group: bool, thread_id: &st
 /// # Errors
 /// Returns the SQLite error.
 pub fn cancellable_ids_for(conn: &Connection, thread_id: &str, is_group: bool) -> Result<Vec<i64>> {
+    ids_for_statuses(conn, thread_id, is_group, "status IN ('pending', 'failed')")
+}
+
+fn ids_for_statuses(conn: &Connection, thread_id: &str, is_group: bool, status_filter: &str) -> Result<Vec<i64>> {
     let exists: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'scheduled_messages')",
         [],
@@ -94,7 +98,7 @@ pub fn cancellable_ids_for(conn: &Connection, thread_id: &str, is_group: bool) -
         return Ok(Vec::new());
     }
     let mut stmt = conn.prepare(
-        "SELECT id, thread_id, is_group FROM scheduled_messages WHERE status IN ('pending', 'failed')",
+        &format!("SELECT id, thread_id, is_group FROM scheduled_messages WHERE {status_filter}"),
     )?;
     let rows = stmt.query_map([], |r| {
         Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? != 0))
@@ -605,11 +609,43 @@ pub fn mark_scheduled_sent(db_path: &str, id: i64) -> Result<()> {
 /// Record failure on a scheduled message so the user can see the error and retry or edit.
 pub fn mark_scheduled_failed(db_path: &str, id: i64, err: &str) -> Result<()> {
     let conn = open_scheduler_db(db_path)?;
+    mark_scheduled_failed_on(&conn, id, err)
+}
+
+/// [`mark_scheduled_failed`] on an open connection. Only a row still being sent is marked: a
+/// row deleted meanwhile (its conversation was deleted) stays deleted.
+pub fn mark_scheduled_failed_on(conn: &Connection, id: i64, err: &str) -> Result<()> {
     conn.execute(
-        "UPDATE scheduled_messages SET status = 'failed', error_msg = ?1 WHERE id = ?2",
+        "UPDATE scheduled_messages SET status = 'failed', error_msg = ?1 WHERE id = ?2 AND status = 'sending'",
         params![err, id],
     )?;
     Ok(())
+}
+
+/// Whether the claimed message `id` may go out now: true while its row still exists in
+/// `sending`. This is the point after which deleting the conversation can no longer stop the
+/// message; before it, a delete removes the row and this returns false.
+pub fn begin_send_on(conn: &Connection, id: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM scheduled_messages WHERE id = ?1 AND status = 'sending')",
+        params![id],
+        |row| row.get(0),
+    )?)
+}
+
+/// [`begin_send_on`] on the database at `db_path`.
+pub fn begin_send(db_path: &str, id: i64) -> Result<bool> {
+    let conn = open_scheduler_db(db_path)?;
+    begin_send_on(&conn, id)
+}
+
+/// IDs of the conversation's claimed (`sending`) scheduled messages. Empty when the scheduler
+/// table was never created.
+///
+/// # Errors
+/// Returns the SQLite error.
+pub fn in_flight_ids_for(conn: &Connection, thread_id: &str, is_group: bool) -> Result<Vec<i64>> {
+    ids_for_statuses(conn, thread_id, is_group, "status = 'sending'")
 }
 
 /// Transition any stale `'sending'` rows left behind by an abrupt process exit to `'failed'`
