@@ -3047,11 +3047,16 @@ async fn run_loop(
         let s_ws = app.session_clone();
         let tx_ws = app.bg_tx.clone();
         tokio::spawn(async move {
-            let mut rx = crate::socket::spawn(s_ws);
+            let (mut rx, status) = crate::socket::spawn_with_status(s_ws);
             while let Some(ev) = rx.recv().await {
                 if ev.is_chat_ish() {
                     let _ = tx_ws.send(BgEvent::WsFrameReceived);
                 }
+            }
+            if matches!(*status.borrow(), crate::socket::LinkStatus::AuthRejected { .. }) {
+                let _ = tx_ws.send(BgEvent::SyncStatus(
+                    "Máy chủ Zalo từ chối phiên đăng nhập, hãy đăng nhập lại".into(),
+                ));
             }
         });
     }
