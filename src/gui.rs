@@ -6205,13 +6205,9 @@ impl ZaloGuiApp {
             }
         }
         if let Some(mid) = advance_thread_read_point(t) {
-            let uin_c = self.user_uin.clone();
-            std::thread::spawn(move || {
-                let db = crate::store::db_path_for_account(&uin_c);
-                if let Ok(mut store) = crate::store::MessageStore::open(&db) {
-                    let _ = store.set_thread_read(&tid, &mid);
-                }
-            });
+            let db = crate::store::db_path_for_account(&self.user_uin);
+            crate::store_jobs::shared()
+                .submit(db, "gui::set_thread_read", move |st| st.set_thread_read(&tid, &mid));
         }
         let total_unread: usize = self.unread_counts.values().sum();
         let title = if total_unread > 0 {
@@ -6879,15 +6875,12 @@ impl ZaloGuiApp {
                                             self.unread_counts.remove(&existing.id);
                                             if let Some(mid) = advance_thread_read_point(existing) {
                                                 let tid_c = existing.id.clone();
-                                                let uin_c = self.user_uin.clone();
-                                                std::thread::spawn(move || {
-                                                    let db = crate::store::db_path_for_account(&uin_c);
-                                                    if let Ok(mut store) =
-                                                        crate::store::MessageStore::open(&db)
-                                                    {
-                                                        let _ = store.set_thread_read(&tid_c, &mid);
-                                                    }
-                                                });
+                                                let db = crate::store::db_path_for_account(&self.user_uin);
+                                                crate::store_jobs::shared().submit(
+                                                    db,
+                                                    "gui::set_thread_read",
+                                                    move |st| st.set_thread_read(&tid_c, &mid),
+                                                );
                                             }
                                         } else {
                                             let notify_items: Vec<(String, String, String)> =

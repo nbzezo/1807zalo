@@ -38,6 +38,31 @@ pub fn compare_ids(a: &str, b: &str) -> Option<std::cmp::Ordering> {
     Some(a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
 }
 
+/// Returns the read point to keep when `new` arrives while `old` is stored.
+///
+/// Read points only move forward. An empty `new` keeps `old`; with nothing stored, `new` wins even
+/// when it is not numeric (the GUI uses such ids before a thread has a numeric one). Two numeric
+/// ids keep the larger one (ties keep `old`); a numeric `old` is never replaced by a non-numeric
+/// `new`, while a non-numeric `old` always yields to `new`. `MessageStore` applies the same rule
+/// in SQL, and the regression suite checks both against one table.
+pub fn merged_read_point<'a>(old: Option<&'a str>, new: &'a str) -> Option<&'a str> {
+    let old = old.filter(|o| !o.is_empty());
+    if new.is_empty() {
+        return old;
+    }
+    let Some(old) = old else {
+        return Some(new);
+    };
+    match (numeric_id(old).is_some(), numeric_id(new).is_some()) {
+        (true, true) => match compare_ids(new, old) {
+            Some(std::cmp::Ordering::Greater) => Some(new),
+            _ => Some(old),
+        },
+        (true, false) => Some(old),
+        (false, _) => Some(new),
+    }
+}
+
 impl UnreadState {
     pub fn has_unread_mentions(&self) -> bool {
         !self.mention_ids.is_empty()
@@ -108,11 +133,12 @@ impl UnreadState {
         if numeric_id(point).is_none() {
             return;
         }
-        if self
-            .last_seen_id
-            .as_ref()
-            .is_none_or(|old| compare_ids(point, old).is_some_and(|v| !v.is_lt()))
-        {
+        let old = self.last_seen_id.as_deref();
+        let accepted = old.is_none_or(|old| {
+            compare_ids(point, old).is_some_and(|v| v.is_eq())
+                || merged_read_point(Some(old), point) == Some(point)
+        });
+        if accepted {
             self.last_seen_id = Some(point.into());
             self.unread_ids
                 .retain(|id| compare_ids(id, point).is_some_and(|v| v.is_gt()));
