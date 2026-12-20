@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use zalo_rust::{
-    release_notes::{self, CachedRelease, UpdateNotices},
+    release_notes::{self, CachedRelease, NoteItem, NoteSection, UpdateNotices},
     updater,
 };
 
@@ -10,13 +10,45 @@ fn plain_groups_preserve_feature_names_and_hide_empty_installation_sections() {
     assert_eq!(
         release_notes::groups(body),
         vec![
-            ("Tính năng mới", vec!["Task cá nhân".to_owned()]),
-            ("Cải tiến", vec!["Tệp từ hội thoại".to_owned()]),
-            ("Sửa lỗi", vec!["Giữ tiêu điểm khi gõ".to_owned()]),
+            ("Tính năng mới".to_owned(), vec!["Task cá nhân".to_owned()]),
+            ("Cải tiến".to_owned(), vec!["Tệp từ hội thoại".to_owned()]),
+            ("Sửa lỗi".to_owned(), vec!["Giữ tiêu điểm khi gõ".to_owned()]),
         ]
     );
     assert!(release_notes::groups("").is_empty());
     assert_eq!(release_notes::plain_line("- 🚀 C++ và @All"), "C++ và @All");
+}
+
+#[test]
+fn github_release_body_keeps_headings_bold_leads_and_drops_generated_noise() {
+    let body = "Xem [hướng dẫn cài đặt](https://example.invalid/CAI_DAT.md) và [tính năng](https://example.invalid/T.md).\n\n\n### Công việc: chế độ Bảng\n\n- **Bàn phím**: ↑/↓ chuyển dòng, xem [tài liệu](https://example.invalid/x).\n- Không có tiêu đề\n\n### Sửa lỗi\n\n- **Hội thoại:** Xóa trên máy trước.\n\n<!-- Release notes generated using configuration -->\n\n## What's Changed\n### 📦 Thay đổi khác (Other Changes)\n* PR title by @someone in https://example.invalid/pull/5\n\n**Full Changelog**: https://example.invalid/compare/a...b";
+    assert_eq!(
+        release_notes::sections(body),
+        vec![
+            NoteSection {
+                heading: "Công việc: chế độ Bảng".to_owned(),
+                items: vec![
+                    NoteItem {
+                        title: Some("Bàn phím".to_owned()),
+                        text: "↑/↓ chuyển dòng, xem tài liệu.".to_owned(),
+                    },
+                    NoteItem { title: None, text: "Không có tiêu đề".to_owned() },
+                ],
+            },
+            NoteSection {
+                heading: "Sửa lỗi".to_owned(),
+                items: vec![NoteItem {
+                    title: Some("Hội thoại".to_owned()),
+                    text: "Xóa trên máy trước.".to_owned(),
+                }],
+            },
+        ]
+    );
+    let intro = release_notes::sections("Bản vá nhỏ.\n## Fixes\n- A\n## Fixes\n- B");
+    assert_eq!(intro[0].heading, "");
+    assert_eq!(intro[0].items[0].text, "Bản vá nhỏ.");
+    assert_eq!(intro[1].heading, "Sửa lỗi");
+    assert_eq!(intro[1].items.len(), 2, "repeated headings merge");
 }
 
 #[test]

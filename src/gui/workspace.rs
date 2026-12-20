@@ -403,6 +403,7 @@ impl ZaloGuiApp {
                     // Navigation Icon 1: Tin nhắn (All / Active Chat)
                     let is_cloud_selected = !self.tasks_ui.open && !self.notes_ui.open && !self.feed_modal_open
                         && !self.contacts_view_open
+                        && self.nav_cloud_active
                         && self
                             .threads
                             .get(self.selected_thread_index)
@@ -410,8 +411,7 @@ impl ZaloGuiApp {
                             .unwrap_or(false);
                     let is_msg_nav = !self.tasks_ui.open && !self.notes_ui.open && !self.feed_modal_open
                         && !self.contacts_view_open
-                        && !is_cloud_selected
-                        && matches!(self.thread_filter, ThreadFilter::All | ThreadFilter::Other);
+                        && !is_cloud_selected;
                     let (nav1_rect, nav1_resp) =
                         ui.allocate_exact_size(Vec2::new(42.0, 42.0), Sense::click());
                     if is_msg_nav {
@@ -13080,6 +13080,7 @@ impl ZaloGuiApp {
         self.notes_ui.open = false;
         self.feed_modal_open = false;
         self.contacts_view_open = false;
+        self.nav_cloud_active = false;
         self.thread_filter = ThreadFilter::All;
     }
 
@@ -13106,6 +13107,7 @@ impl ZaloGuiApp {
             let cid = cthread.id.clone();
             let cur_len = cthread.messages.len();
             self.switch_thread_with_draft(cidx);
+            self.nav_cloud_active = true;
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::LoadGroupHistory {
                     group_id: cid,
@@ -13217,6 +13219,7 @@ impl ZaloGuiApp {
 
         let is_cloud_selected = !self.tasks_ui.open && !self.notes_ui.open && !self.feed_modal_open
             && !self.contacts_view_open
+            && self.nav_cloud_active
             && self
                 .threads
                 .get(self.selected_thread_index)
@@ -13224,8 +13227,7 @@ impl ZaloGuiApp {
                 .unwrap_or(false);
         let is_msg_nav = !self.tasks_ui.open && !self.notes_ui.open && !self.feed_modal_open
             && !self.contacts_view_open
-            && !is_cloud_selected
-            && matches!(self.thread_filter, ThreadFilter::All | ThreadFilter::Other);
+            && !is_cloud_selected;
         let nav_unread: usize = self.unread_counts.values().sum();
         let unread_txt = match nav_unread {
             0 => String::new(),

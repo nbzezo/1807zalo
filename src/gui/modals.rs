@@ -6652,89 +6652,112 @@ impl ZaloGuiApp {
                                                                     .color(sub_col),
                                                             );
                                                         });
+                                                    });
 
-                                                        ui.with_layout(
-                                                            Layout::right_to_left(Align::Center),
-                                                            |ui| {
-                                                                if ui.button("Có gì mới trong phiên bản đang dùng").clicked() { self.current_release_open = true; }
-                                                    if let Some(ref info) = info_opt {
-                                                                    if info.has_update {
-                                                                        if let (Some(dl_url), Some(asset_name)) = (
-                                                                            info.download_url.clone(),
-                                                                            info.asset_name.clone(),
-                                                                        ) {
-                                                                            let upd_lbl = if self.update_downloading {
-                                                                                "Đang cập nhật…".to_string()
-                                                                            } else {
-                                                                                format!("Cập nhật v{}", info.latest_version)
-                                                                            };
-                                                                            let upd_btn = egui::Button::new(
-                                                                                RichText::new(upd_lbl)
-                                                                                    .role(TextRole::Label)
-                                                                                    .color(pal.primary_fg)
-                                                                                    .strong(),
-                                                                            )
-                                                                            .fill(pal.accent_online)
-                                                                            .stroke(Stroke::NONE)
-                                                                            .rounding(Rounding::same(8.0))
-                                                                            .min_size(Vec2::new(132.0, 30.0));
-                                                                            if ui
-                                                                                .add_enabled(!self.update_downloading, upd_btn)
-                                                                                .on_hover_cursor(CursorIcon::PointingHand)
-                                                                                .clicked()
-                                                                            {
-                                                                                if !self.flush_all_personal_notes() { return; }
-                                                            self.update_downloading = true;
-                                                                                self.update_progress = Some((0, info.asset_size));
-                                                                                if let Some(tx) = WORKER_TX.get() {
-                                                                                    let _ = tx.send(
-                                                                                        WorkerCmd::DownloadAndApplyUpdate {
-                        release_notes: crate::release_notes::CachedRelease { version: info.latest_version.clone(), body: info.release_notes.clone(), url: info.html_url.clone() },
-                                                                                            download_url: dl_url,
-                                                                                            asset_name,
-                                                                                            target_version: info.latest_version.clone(),
-                                                                                            expected_sha256: info.expected_sha256.clone(),
-                                                                                        },
-                                                                                    );
-                                                                                }
-                                                                            }
-                                                                            return;
-                                                                        }
-                                                                    }
-                                                                }
-
-                                                                let chk_lbl = if self.update_checking {
-                                                                    "Đang kiểm tra…".to_string()
+                                                    ui.add_space(10.0);
+                                                    ui.horizontal_wrapped(|ui| {
+                                                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                                                        let mut primary_shown = false;
+                                                        if let Some(ref info) = info_opt {
+                                                            if let (true, Some(dl_url), Some(asset_name)) = (
+                                                                info.has_update,
+                                                                info.download_url.clone(),
+                                                                info.asset_name.clone(),
+                                                            ) {
+                                                                primary_shown = true;
+                                                                let upd_lbl = if self.update_downloading {
+                                                                    "Đang cập nhật…".to_string()
                                                                 } else {
-                                                                    format!("{} Kiểm tra cập nhật", lucide::REFRESH)
+                                                                    format!("{} Cập nhật v{}", lucide::DOWNLOAD, info.latest_version)
                                                                 };
-                                                                let chk_btn = egui::Button::new(
-                                                                    RichText::new(chk_lbl)
+                                                                let upd_btn = egui::Button::new(
+                                                                    RichText::new(upd_lbl)
                                                                         .role(TextRole::Label)
-                                                                        .color(pal.text_primary),
+                                                                        .color(pal.primary_fg)
+                                                                        .strong(),
                                                                 )
-                                                                .fill(settings_btn_fill_secondary(pal))
-                                                                .stroke(Stroke::new(1.0_f32, pal.border))
+                                                                .wrap_mode(egui::TextWrapMode::Extend)
+                                                                .fill(pal.accent_online)
+                                                                .stroke(Stroke::NONE)
                                                                 .rounding(Rounding::same(8.0))
-                                                                .min_size(Vec2::new(146.0, 30.0));
+                                                                .min_size(Vec2::new(132.0, 30.0));
                                                                 if ui
-                                                                    .add_enabled(
-                                                                        !self.update_checking && !self.update_downloading,
-                                                                        chk_btn,
-                                                                    )
+                                                                    .add_enabled(!self.update_downloading, upd_btn)
                                                                     .on_hover_cursor(CursorIcon::PointingHand)
                                                                     .clicked()
+                                                                    && self.flush_all_personal_notes()
                                                                 {
-                                                                    self.update_checking = true;
-                                                                    self.update_status.clear();
+                                                                    self.update_downloading = true;
+                                                                    self.update_progress = Some((0, info.asset_size));
                                                                     if let Some(tx) = WORKER_TX.get() {
-                                                                        let _ = tx.send(WorkerCmd::CheckForUpdates {
-                                                                            silent: false,
+                                                                        let _ = tx.send(WorkerCmd::DownloadAndApplyUpdate {
+                                                                            release_notes: crate::release_notes::CachedRelease {
+                                                                                version: info.latest_version.clone(),
+                                                                                body: info.release_notes.clone(),
+                                                                                url: info.html_url.clone(),
+                                                                            },
+                                                                            download_url: dl_url,
+                                                                            asset_name,
+                                                                            target_version: info.latest_version.clone(),
+                                                                            expected_sha256: info.expected_sha256.clone(),
                                                                         });
                                                                     }
                                                                 }
-                                                            },
-                                                        );
+                                                            }
+                                                        }
+
+                                                        if !primary_shown {
+                                                            let chk_lbl = if self.update_checking {
+                                                                "Đang kiểm tra…".to_string()
+                                                            } else {
+                                                                format!("{} Kiểm tra cập nhật", lucide::REFRESH)
+                                                            };
+                                                            let chk_btn = egui::Button::new(
+                                                                RichText::new(chk_lbl)
+                                                                    .role(TextRole::Label)
+                                                                    .color(pal.text_primary),
+                                                            )
+                                                            .wrap_mode(egui::TextWrapMode::Extend)
+                                                            .fill(settings_btn_fill_secondary(pal))
+                                                            .stroke(Stroke::new(1.0_f32, pal.border))
+                                                            .rounding(Rounding::same(8.0))
+                                                            .min_size(Vec2::new(146.0, 30.0));
+                                                            if ui
+                                                                .add_enabled(
+                                                                    !self.update_checking && !self.update_downloading,
+                                                                    chk_btn,
+                                                                )
+                                                                .on_hover_cursor(CursorIcon::PointingHand)
+                                                                .clicked()
+                                                            {
+                                                                self.update_checking = true;
+                                                                self.update_status.clear();
+                                                                if let Some(tx) = WORKER_TX.get() {
+                                                                    let _ = tx.send(WorkerCmd::CheckForUpdates {
+                                                                        silent: false,
+                                                                    });
+                                                                }
+                                                            }
+                                                        }
+
+                                                        let notes_btn = egui::Button::new(
+                                                            RichText::new(format!("{} Có gì mới ở v{cur_ver}", lucide::SPARKLES))
+                                                                .role(TextRole::Label)
+                                                                .color(pal.text_primary),
+                                                        )
+                                                        .wrap_mode(egui::TextWrapMode::Extend)
+                                                        .fill(settings_btn_fill_secondary(pal))
+                                                        .stroke(Stroke::new(1.0_f32, pal.border))
+                                                        .rounding(Rounding::same(8.0))
+                                                        .min_size(Vec2::new(0.0, 30.0));
+                                                        if ui
+                                                            .add(notes_btn)
+                                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                                            .on_hover_text("Xem ghi chú phát hành của phiên bản đang dùng")
+                                                            .clicked()
+                                                        {
+                                                            self.current_release_open = true;
+                                                        }
                                                     });
 
                                                     if self.update_downloading {
@@ -6774,6 +6797,21 @@ impl ZaloGuiApp {
                                                     }
 
                                                     if let Some(ref info) = info_opt {
+                                                        ui.add_space(12.0);
+                                                        ui.separator();
+                                                        ui.add_space(6.0);
+                                                        let notes_title = if info.has_update {
+                                                            format!("Có gì mới trong v{}", info.latest_version)
+                                                        } else {
+                                                            format!("Ghi chú phát hành v{}", info.latest_version)
+                                                        };
+                                                        ui.label(
+                                                            RichText::new(notes_title)
+                                                                .role(TextRole::Title)
+                                                                .color(pal.text_primary)
+                                                                .strong(),
+                                                        );
+                                                        ui.add_space(8.0);
                                                         super::release_updates::render_notes(ui, &info.release_notes, pal);
 
                                                         ui.add_space(10.0);
