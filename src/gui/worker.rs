@@ -707,6 +707,12 @@ pub enum WorkerCmd {
     SyncHistory {
         threads: Vec<(String, String, bool)>,
     },
+    /// Report sends of `origin` that were in flight when the app last stopped (E5): those
+    /// already stored are dropped, the rest, and earlier failures the GUI has not acknowledged,
+    /// come back as `SendFailed` and are never resent.
+    ReconcileOutbox {
+        origin: crate::account_manager::AccountStamp,
+    },
     SendMessage {
         origin: crate::account_manager::AccountStamp,
         /// Client ID of the local echo, `None` when the sender shows none.
@@ -1436,6 +1442,125 @@ fn auto_reply_incoming(origin: &crate::account_manager::AccountStamp, threads: &
         if let Some(tx) = WORKER_TX.get() {
             let _ = tx.send(WorkerCmd::SendAutoReply { origin: origin.clone(), to_id, text, is_group });
         }
+    }
+}
+
+/// Longest wait for a link preview inside a send when none was fetched while composing.
+const LINK_PREVIEW_SEND_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Shown for a send whose outcome was never seen before the app stopped.
+pub(crate) const OUTBOX_UNKNOWN_TEXT: &str =
+    "Ứng dụng đã tắt khi tin này đang gửi; không rõ người nhận đã nhận chưa. Nội dung được đưa lại vào ô soạn, kiểm tra rồi gửi lại nếu cần.";
+
+/// Shown again for a failed send the GUI has not taken yet (another account was active).
+pub(crate) const OUTBOX_FAILED_AGAIN_TEXT: &str =
+    "Tin này chưa gửi được. Nội dung được đưa lại vào ô soạn để gửi lại nếu cần.";
+
+/// Shown again for a send of unknown fate the GUI has not taken yet.
+pub(crate) const OUTBOX_UNKNOWN_AGAIN_TEXT: &str =
+    "Không rõ người nhận đã nhận tin này chưa. Nội dung được đưa lại vào ô soạn, kiểm tra rồi gửi lại nếu cần.";
+
+/// Shown when a send could not be recorded in the outbox, so it was not sent.
+pub(crate) const OUTBOX_RECORD_FAILED_TEXT: &str =
+    "Không lưu được tin vào hộp thư đi nên tin chưa được gửi. Nội dung được giữ lại, thử gửi lại sau.";
+
+/// Start writing the outbox row of a send of `origin` off the async threads; the send waits for
+/// it and goes out only when the row is on disk.
+fn begin_outbox(
+    origin: &crate::account_manager::AccountStamp,
+    client_id: u64,
+    thread_id: &str,
+    is_group: bool,
+    text: &str,
+) -> tokio::task::JoinHandle<anyhow::Result<crate::outbox::LiveSend>> {
+    let db_path = crate::store::db_path_for_account(&origin.uin);
+    let (uin, cid, tid, body) = (origin.uin.clone(), client_id.to_string(), thread_id.to_owned(), text.to_owned());
+    tokio::task::spawn_blocking(move || {
+        let store = crate::store::MessageStore::open(&db_path)?;
+        crate::outbox::begin(&store.conn, &uin, &cid, &tid, is_group, &body, crate::login::unix_now())
+    })
+}
+
+/// Close the outbox row of a send whose outcome is known, before the GUI hears of it: deleted
+/// when the server accepted it (`failure` is `None`), otherwise kept as reported until the GUI
+/// acknowledges the failure.
+async fn finish_outbox(
+    origin: &crate::account_manager::AccountStamp,
+    entry: crate::outbox::LiveSend,
+    failure: Option<crate::message_model::DeliveryState>,
+) {
+    let db_path = crate::store::db_path_for_account(&origin.uin);
+    let done = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        let store = crate::store::MessageStore::open(&db_path)?;
+        match failure {
+            None => entry.settle(&store.conn),
+            Some(crate::message_model::DeliveryState::Failed) => {
+                entry.report(&store.conn, crate::outbox::RowState::Failed)
+            }
+            Some(_) => entry.report(&store.conn, crate::outbox::RowState::Unknown),
+        }
+    })
+    .await;
+    if !matches!(done, Ok(Ok(()))) {
+        crate::logger::log_error("worker::outbox", "outbox row not updated after the send");
+    }
+}
+
+/// Keep the text of a send refused before it was queued (its account was not active) as a
+/// `failed` outbox row of that account, so it is offered back even if the GUI, now showing
+/// another account, drops the failure event.
+async fn keep_dropped_send(
+    origin: &crate::account_manager::AccountStamp,
+    client_id: u64,
+    thread_id: &str,
+    is_group: bool,
+    text: &str,
+) {
+    let db_path = crate::store::db_path_for_account(&origin.uin);
+    let (cid, tid, body) = (client_id.to_string(), thread_id.to_owned(), text.to_owned());
+    let kept = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        let store = crate::store::MessageStore::open(&db_path)?;
+        crate::outbox::record_failed(&store.conn, &cid, &tid, is_group, &body, crate::login::unix_now())
+    })
+    .await;
+    if !matches!(kept, Ok(Ok(()))) {
+        crate::logger::log_error("worker::outbox", "dropped send not kept in the outbox");
+    }
+}
+
+/// The session to send with when a send of `origin` may still go out: the same account and
+/// activation, no switch under way, and the poll generation captured with the command still
+/// current (credentials not replaced meanwhile). Checked right before the request.
+async fn session_for_send(
+    session: &std::sync::Arc<tokio::sync::Mutex<Session>>,
+    origin: &crate::account_manager::AccountStamp,
+    gen: &std::sync::Arc<tokio::sync::Mutex<crate::chat::PollState>>,
+) -> Option<Session> {
+    let s = session.lock().await;
+    if !POLL_STATE.is_current(gen) {
+        crate::logger::log_error("worker::stale_account", "warning: dropped text send: session replaced");
+        return None;
+    }
+    if stale_origin(&s, origin, "text send") {
+        return None;
+    }
+    Some(s.clone())
+}
+
+/// What the GUI is told about an unresolved outbox row found by a reconcile.
+fn outbox_report(origin: &crate::account_manager::AccountStamp, row: crate::outbox::Unresolved) -> GuiEvent {
+    let (delivery, error) = match (row.state, row.interrupted) {
+        (crate::outbox::RowState::Failed, _) => (crate::message_model::DeliveryState::Failed, OUTBOX_FAILED_AGAIN_TEXT),
+        (_, true) => (crate::message_model::DeliveryState::DeliveryUnknown, OUTBOX_UNKNOWN_TEXT),
+        (_, false) => (crate::message_model::DeliveryState::DeliveryUnknown, OUTBOX_UNKNOWN_AGAIN_TEXT),
+    };
+    GuiEvent::SendFailed {
+        origin: origin.clone(),
+        client_message_id: row.client_id,
+        delivery,
+        thread_id: row.thread_id,
+        text: row.text,
+        error: error.into(),
     }
 }
 
@@ -4164,6 +4289,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 continue;
                             }
                         }
+                        WorkerCmd::SendMessage { origin, client_id: None, to_id, text, is_group } => WorkerCmd::SendMessage {
+                            origin,
+                            client_id: Some(crate::chat::next_client_message_id()),
+                            to_id,
+                            text,
+                            is_group,
+                        },
                         other => other,
                     };
                     if let Some(origin) = send_origin(&cmd) {
@@ -4171,6 +4303,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             || SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst)
                         {
                             crate::logger::log_error("worker::stale_account", "warning: dropped send: account changed");
+                            if let WorkerCmd::SendMessage { origin, client_id: Some(id), to_id, text, is_group } = &cmd {
+                                keep_dropped_send(origin, *id, to_id, *is_group, text).await;
+                            }
                             if let Some(failed) = dropped_send_failure(&cmd) {
                                 let _ = gui_tx.send(failed);
                                 egui_ctx.request_repaint();
@@ -7107,33 +7242,68 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
-                            tokio::spawn(async move {
-                                let s = session_clone.lock().await.clone();
-                                if stale_origin(&s, &origin, "text send") {
-                                    let id = client_id.unwrap_or_else(crate::chat::next_client_message_id);
-                                    let _ = gui_tx_clone.send(stale_send_failure(&origin, id, &to_id, &text));
+                            let client_id = client_id.unwrap_or_else(crate::chat::next_client_message_id);
+                            let gen = POLL_STATE.current();
+                            let recording = begin_outbox(&origin, client_id, &to_id, is_group, &text);
+                            let lane = crate::send_queue::LaneKey::new(&origin, &to_id);
+                            crate::send_queue::lanes().submit(lane, Box::pin(async move {
+                                let entry = match recording.await {
+                                    Ok(Ok(entry)) => entry,
+                                    _ => {
+                                        crate::logger::log_error("worker::outbox", "send not recorded in the outbox; not sent");
+                                        let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                            origin: origin.clone(),
+                                            client_message_id: client_id.to_string(),
+                                            delivery: crate::message_model::DeliveryState::Failed,
+                                            thread_id: to_id,
+                                            text,
+                                            error: OUTBOX_RECORD_FAILED_TEXT.into(),
+                                        });
+                                        ctx_clone.request_repaint();
+                                        return;
+                                    }
+                                };
+                                let Some(s) = session_for_send(&session_clone, &origin, &gen).await else {
+                                    finish_outbox(&origin, entry, Some(crate::message_model::DeliveryState::Failed)).await;
+                                    let _ = gui_tx_clone.send(stale_send_failure(&origin, client_id, &to_id, &text));
                                     ctx_clone.request_repaint();
                                     return;
-                                }
-                                let client_id =
-                                    client_id.unwrap_or_else(crate::chat::next_client_message_id);
+                                };
                                 if let Some(found_url) = crate::chat::extract_first_url(&text) {
-                                    let meta = crate::chat::parse_link_metadata(&s, &found_url)
+                                    let meta = match crate::chat::composed_link_metadata(&origin.uin, &found_url) {
+                                        Some(meta) => meta,
+                                        None => tokio::time::timeout(
+                                            LINK_PREVIEW_SEND_BUDGET,
+                                            crate::chat::parse_link_metadata(&s, &found_url),
+                                        )
                                         .await
-                                        .unwrap_or_else(|_| crate::chat::LinkMetadata {
+                                        .ok()
+                                        .and_then(Result::ok)
+                                        .unwrap_or_else(|| crate::chat::LinkMetadata {
                                             url: found_url.clone(),
                                             title: found_url.clone(),
                                             desc: String::new(),
                                             thumb: String::new(),
                                             src: "Liên kết".into(),
-                                        });
+                                        }),
+                                    };
                                     let _ =
                                         gui_tx_clone.send(GuiEvent::LinkPreviewReady { origin: origin.clone(), meta: meta.clone() });
-                                    match crate::chat::send_link_message_with_client_id(
-                                        &s, &to_id, &text, &meta, is_group, client_id)
+                                    let Some(s) = session_for_send(&session_clone, &origin, &gen).await else {
+                                        finish_outbox(&origin, entry, Some(crate::message_model::DeliveryState::Failed)).await;
+                                        let _ = gui_tx_clone.send(stale_send_failure(&origin, client_id, &to_id, &text));
+                                        ctx_clone.request_repaint();
+                                        return;
+                                    };
+                                    let may_fall_back = || async {
+                                        session_for_send(&session_clone, &origin, &gen).await.is_some()
+                                    };
+                                    match crate::chat::send_link_message_guarded(
+                                        &s, &to_id, &text, &meta, is_group, client_id, may_fall_back)
                                     .await
                                     {
                                         Ok(resp) => {
+                                            finish_outbox(&origin, entry, None).await;
                                             let msg_id = extract_msg_id(&resp);
                                             let now = crate::ui::clock();
                                             let final_id = if msg_id.is_empty() {
@@ -7184,10 +7354,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         Err(e) => {
                                             let err_s = e.to_string();
                                             crate::logger::log_error("gui::send_link", &err_s);
+                                            let delivery = crate::outgoing::failure_state(&e);
+                                            finish_outbox(&origin, entry, Some(delivery)).await;
                                             let _ = gui_tx_clone.send(GuiEvent::SendFailed {
                                                 origin: origin.clone(),
                                                 client_message_id: client_id.to_string(),
-                                                delivery: crate::outgoing::failure_state(&e),
+                                                delivery,
                                                 thread_id: to_id,
                                                 text,
                                                 error: err_s,
@@ -7205,6 +7377,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 };
                                 match res {
                                     Ok(resp) => {
+                                        finish_outbox(&origin, entry, None).await;
                                         let msg_id = extract_msg_id(&resp);
                                         let _ = gui_tx_clone.send(GuiEvent::MessageSent {
                                             origin: origin.clone(),
@@ -7218,10 +7391,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     Err(e) => {
                                         let err_s = e.to_string();
                                         crate::logger::log_error("gui::send_message", &err_s);
+                                        let delivery = crate::outgoing::failure_state(&e);
+                                        finish_outbox(&origin, entry, Some(delivery)).await;
                                         let _ = gui_tx_clone.send(GuiEvent::SendFailed {
                                             origin: origin.clone(),
                                             client_message_id: client_id.to_string(),
-                                            delivery: crate::outgoing::failure_state(&e),
+                                            delivery,
                                             thread_id: to_id,
                                             text,
                                             error: err_s.clone(),
@@ -7229,7 +7404,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         if crate::session::SessionStatus::from_error(&e)
                                             == crate::session::SessionStatus::Expired
                                             && !QR_LOGIN_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
-                                            && expire_if_current(&session_clone, &origin).await
+                                            && expire_if_current_gen(&session_clone, &origin, &gen).await
                                             {
                                                 let _ = gui_tx_clone.send(GuiEvent::SessionExpired {
                                                     origin: origin.clone(),
@@ -7242,6 +7417,40 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         ctx_clone.request_repaint();
                                     }
                                 }
+                            }));
+                        }
+                        WorkerCmd::ReconcileOutbox { origin } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let db_path = crate::store::db_path_for_account(&origin.uin);
+                                let uin = origin.uin.clone();
+                                let found = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<crate::outbox::Unresolved>> {
+                                    let store = crate::store::MessageStore::open(&db_path)?;
+                                    crate::outbox::reconcile(&store.conn, &uin)
+                                })
+                                .await;
+                                let rows = match found {
+                                    Ok(Ok(rows)) => rows,
+                                    _ => {
+                                        crate::logger::log_error("worker::outbox", "could not reconcile the outbox");
+                                        return;
+                                    }
+                                };
+                                if rows.is_empty() {
+                                    return;
+                                }
+                                {
+                                    let s = session_clone.lock().await;
+                                    if stale_origin(&s, &origin, "outbox report") {
+                                        return;
+                                    }
+                                }
+                                for row in rows {
+                                    let _ = gui_tx_clone.send(outbox_report(&origin, row));
+                                }
+                                ctx_clone.request_repaint();
                             });
                         }
                         WorkerCmd::SendAutoReply { origin, to_id, text, is_group } => {
@@ -8411,6 +8620,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     return;
                                 }
                                 if let Ok(meta) = crate::chat::parse_link_metadata(&s, &url).await {
+                                    crate::chat::remember_composed_link_metadata(&origin.uin, &meta);
                                     let _ = gui_tx_clone.send(GuiEvent::LinkPreviewReady { origin, meta });
                                     ctx_clone.request_repaint();
                                 }
