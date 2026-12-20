@@ -15296,6 +15296,7 @@ impl ZaloGuiApp {
                         {
                             if let Some(tx) = WORKER_TX.get() {
                                 let _ = tx.send(WorkerCmd::FetchStickerImage {
+                                    scope: super::backup_media_scope(),
                                     key: ckey.clone(),
                                     url: prof.cover_url.clone(),
                                 });
@@ -15611,6 +15612,7 @@ impl ZaloGuiApp {
                             {
                                 if let Some(tx) = WORKER_TX.get() {
                                     let _ = tx.send(WorkerCmd::FetchStickerImage {
+                                        scope: super::backup_media_scope(),
                                         key: mkey.clone(),
                                         url: m.thumbnail.clone(),
                                     });
@@ -15719,6 +15721,7 @@ impl ZaloGuiApp {
                                             {
                                                 if let Some(tx) = WORKER_TX.get() {
                                                     let _ = tx.send(WorkerCmd::FetchStickerImage {
+                                                        scope: super::backup_media_scope(),
                                                         key: mkey.clone(),
                                                         url: m.thumbnail.clone(),
                                                     });
@@ -15977,6 +15980,7 @@ impl ZaloGuiApp {
                         {
                             if let Some(tx) = WORKER_TX.get() {
                                 let _ = tx.send(WorkerCmd::FetchStickerImage {
+                                    scope: super::backup_media_scope(),
                                     key: tkey.clone(),
                                     url: item.thumbnail.clone(),
                                 });

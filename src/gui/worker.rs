@@ -841,6 +841,8 @@ pub enum WorkerCmd {
         is_group: bool,
     },
     FetchStickerImage {
+        /// Media scope of the GUI that asked: the account whose folders receive the image.
+        scope: std::sync::Arc<BackupMediaScope>,
         key: String,
         url: String,
     },
@@ -1135,6 +1137,8 @@ pub enum WorkerCmd {
         file_name: String,
     },
     FetchVideoThumbnail {
+        /// Media scope of the GUI that asked: the account whose cache receives the thumbnail.
+        scope: std::sync::Arc<BackupMediaScope>,
         key: String,
         url: String,
     },
@@ -2106,12 +2110,18 @@ fn dispatch_archived_control_events(
 /// Immediately decode any disk-cached sticker thumbnails (`<media cache>/stk_{cid}_{sid}.png`)
 /// and push `GuiEvent::StickerImageReady` *before* sending sticker list metadata, returning any
 /// missing `(key, url, cache_path)` entries for concurrent network prefetching.
+///
+/// Reads and writes only the cache of `owner_uin`; when that uin is empty or unsafe as a folder
+/// name nothing touches the disk and nothing is returned (the grid then loads lazily).
 pub(super) fn preload_disk_sticker_thumbnails(
     items: &[crate::chat::StickerItem],
     gui_tx: &GuiTx,
     limit: usize,
+    owner_uin: &str,
 ) -> Vec<(String, String, std::path::PathBuf)> {
-    let cache_dir = crate::account_manager::ensure_media_cache_dir();
+    let Some(cache_dir) = crate::account_manager::ensure_media_cache_dir_for(owner_uin) else {
+        return Vec::new();
+    };
 
     let mut missing = Vec::new();
     for item in items.iter().take(limit) {
@@ -7418,9 +7428,16 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 {
                                     tokio::spawn(async move {
                                         let idx = sticker_id.saturating_sub(999000);
+                                        let Some(gif_dir) =
+                                            crate::account_manager::ensure_media_cache_dir_for(&origin.uin)
+                                        else {
+                                            crate::logger::log_sync(
+                                                "ami sticker send skipped: request has no usable account folder",
+                                            );
+                                            return;
+                                        };
                                         let gif_path =
-                                            crate::account_manager::ensure_media_cache_dir()
-                                                .join(format!("ami_fat_cat_{idx:02}.gif"));
+                                            gif_dir.join(format!("ami_fat_cat_{idx:02}.gif"));
                                         if !gif_path.exists() {
                                             let _ = std::fs::write(&gif_path, gif_bytes);
                                         }
@@ -7613,7 +7630,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 ctx.request_repaint();
                             });
                         }
-                        WorkerCmd::FetchStickerImage { key, url } => {
+                        WorkerCmd::FetchStickerImage { scope, key, url } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
@@ -7647,18 +7664,15 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             }
                             tokio::spawn(async move {
-                                let cache_dir = if key.starts_with("hd_") {
-                                    crate::storage_manager::ensure_media_category_dir(
-                                        &crate::account_manager::active_uin(),
-                                        crate::storage_manager::MediaCategory::Photos,
-                                    )
-                                } else {
-                                    crate::account_manager::ensure_media_cache_dir()
-                                };
-                                let cache_path = cache_dir.join(format!("{key}.png"));
+                                let cache_path = crate::account_manager::ensure_owner_image_cache_path(
+                                    &scope.account_id,
+                                    &key,
+                                );
 
                                 let (bytes_opt, from_network, permanent_fail, decode_hint) =
-                                    if let Ok(disk_bytes) = std::fs::read(&cache_path) {
+                                    if let Some(Ok(disk_bytes)) =
+                                        cache_path.as_ref().map(std::fs::read)
+                                    {
                                         (Some(disk_bytes), false, false, url.clone())
                                     } else if !url.starts_with("http://")
                                         && !url.starts_with("https://")
@@ -7783,7 +7797,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         }
                                         if !from_network {
                                             // Corrupt cache entry: drop it so the next request refetches.
-                                            let _ = std::fs::remove_file(&cache_path);
+                                            if let Some(path) = &cache_path {
+                                                let _ = std::fs::remove_file(path);
+                                            }
                                         }
                                         let _ = gui_tx_clone.send(GuiEvent::StickerImageFailed {
                                             key,
@@ -7792,9 +7808,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         ctx_clone.request_repaint();
                                         return;
                                     };
-                                    if from_network {
+                                    if let (true, Some(path)) = (from_network, &cache_path) {
                                         let to_cache = transcoded_png.as_deref().unwrap_or(&bytes);
-                                        let _ = std::fs::write(&cache_path, to_cache);
+                                        let _ = std::fs::write(path, to_cache);
                                     }
                                     let max_dim = target_decode_max_dim(&key);
                                     if !key.starts_with("ava_")
@@ -8013,6 +8029,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             &items,
                                             &gui_tx_clone,
                                             24,
+                                            crate::chat::media_owner_uin(&s),
                                         );
                                         let _ = gui_tx_clone.send(GuiEvent::StickerSearchResults {
                                             keyword,
@@ -8051,7 +8068,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     .await
                                     .unwrap_or_default();
                                 let missing =
-                                    preload_disk_sticker_thumbnails(&items, &gui_tx_clone, 16);
+                                    preload_disk_sticker_thumbnails(
+                                        &items,
+                                        &gui_tx_clone,
+                                        16,
+                                        crate::chat::media_owner_uin(&s),
+                                    );
                                 let _ =
                                     gui_tx_clone.send(GuiEvent::ComposerStickerSuggestions {
                                         keyword,
@@ -8255,7 +8277,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let ctx_clone = egui_ctx.clone();
                             tokio::task::spawn_blocking(move || {
                                 let temporary = if clipboard_image {
-                                    super::read_clipboard_image_to_png().map(|(path, _, _, _)| path)
+                                    super::read_clipboard_image_to_png(&account).map(|(path, _, _, _)| path)
                                 } else { None };
                                 let paths = if clipboard_image {
                                     temporary.iter().cloned().collect()
@@ -9897,16 +9919,17 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 ctx_clone.request_repaint();
                             });
                         }
-                        WorkerCmd::FetchVideoThumbnail { key, url } => {
+                        WorkerCmd::FetchVideoThumbnail { scope, key, url } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             let fetch_sem = media_fetch_sem.clone();
                             let vthumb_sem = video_thumb_sem.clone();
                             tokio::spawn(async move {
-                                let cache_path = crate::account_manager::ensure_media_cache_dir()
-                                    .join(format!("{key}.png"));
-                                if let Ok(cached_bytes) = std::fs::read(&cache_path) {
+                                let cache_path =
+                                    crate::account_manager::ensure_media_cache_dir_for(&scope.account_id)
+                                        .map(|dir| dir.join(format!("{key}.png")));
+                                if let Some(Ok(cached_bytes)) = cache_path.as_ref().map(std::fs::read) {
                                     if let Ok(dyn_img) = image::load_from_memory(&cached_bytes) {
                                         let rgba = dyn_img.to_rgba8();
                                         let size = [rgba.width() as usize, rgba.height() as usize];
@@ -9922,7 +9945,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         ctx_clone.request_repaint();
                                         return;
                                     }
-                                    let _ = std::fs::remove_file(&cache_path);
+                                    if let Some(path) = &cache_path {
+                                        let _ = std::fs::remove_file(path);
+                                    }
                                 }
                                 if !crate::media::is_ffmpeg_available() {
                                     let _ = gui_tx_clone.send(GuiEvent::StickerImageFailed {
@@ -10036,7 +10061,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     let _permit = _vthumb_permit;
                                     let png_bytes = extract_first_video_frame_from_file(&path_for_block)?;
                                     let dyn_img = image::load_from_memory(&png_bytes).ok()?;
-                                    let _ = std::fs::write(&cache_for_block, &png_bytes);
+                                    if let Some(path) = &cache_for_block {
+                                        let _ = std::fs::write(path, &png_bytes);
+                                    }
                                     Some(dyn_img.to_rgba8())
                                 })
                                 .await
@@ -10730,6 +10757,7 @@ pub(crate) fn capture_screen_interactive(origin: crate::account_manager::Account
                             if let Ok(dyn_img) = image::load_from_memory(&bytes) {
                                 if let Some((final_path, w, h, col_img)) =
                                     crate::gui::messages::finalize_clipboard_rgba_image(
+                                        &origin.uin,
                                         dyn_img.to_rgba8(),
                                     )
                                 {

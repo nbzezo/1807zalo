@@ -4395,7 +4395,7 @@ pub(crate) fn queue_sticker_fetch(
             media_id: media_id.to_owned(),
         }
     } else {
-        WorkerCmd::FetchStickerImage { key: key.clone(), url }
+        WorkerCmd::FetchStickerImage { scope: backup_media_scope(), key: key.clone(), url }
     };
     enqueue_fetch_cmd(loading_stickers, failed_stickers, key, cmd);
 }
@@ -12463,7 +12463,7 @@ impl ZaloGuiApp {
             }
             return true;
         }
-        match read_clipboard_image_to_png() {
+        match read_clipboard_image_to_png(&self.user_uin) {
             Some((path, w, h, image)) => {
                 self.queue_decoded_image(ctx, path, w, h, image);
                 true
