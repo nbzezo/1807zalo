@@ -330,6 +330,22 @@ pub fn normalize_voicecall_data(raw: Value) -> Value {
     }
 }
 
+/// Whether a call signal sent while `entry` was the active account may be retried on the next
+/// host now: no switch in flight, the same activation still active, and the request's session
+/// belongs to it.
+#[must_use]
+pub fn signal_failover_allowed(
+    entry: &crate::account_manager::AccountStamp,
+    session_uin: Option<&str>,
+    now: &crate::account_manager::AccountStamp,
+    switching: bool,
+) -> bool {
+    !switching
+        && !entry.uin.is_empty()
+        && now == entry
+        && session_uin == Some(entry.uin.as_str())
+}
+
 async fn voicecall_get(s: &Session, endpoint_path: &str, payload: &Value) -> Result<Value> {
     if s.login.is_none() {
         bail!("chưa đăng nhập");
@@ -349,7 +365,18 @@ async fn voicecall_get(s: &Session, endpoint_path: &str, payload: &Value) -> Res
         })
         .unwrap_or_else(|| s.common_params());
     let path_and_query = format!("{endpoint_path}?{zpw}&params={encoded}");
-    let resp = s.get_endpoint("voice_call", &path_and_query).await?;
+    let entry = crate::account_manager::active_stamp();
+    let session_uin = s.login.as_ref().map(|l| l.uin.clone());
+    let resp = s
+        .get_endpoint_guarded("voice_call", &path_and_query, || {
+            signal_failover_allowed(
+                &entry,
+                session_uin.as_deref(),
+                &crate::account_manager::active_stamp(),
+                crate::account_bind::SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst),
+            )
+        })
+        .await?;
     let decrypted = s.maybe_decrypt(resp, s.session_key_bytes()).await;
     if let Some(code) = decrypted.get("error_code").and_then(Value::as_i64) {
         if code != 0 {

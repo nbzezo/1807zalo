@@ -1069,6 +1069,9 @@ pub enum WorkerCmd {
     /// Delete a conversation's local data through the persistence queue; the result comes back
     /// as `GuiEvent::LocalThreadDeleted`.
     DeleteThreadLocal(crate::persist_queue::DeleteJob),
+    /// Clear a conversation's local messages (history clear, left group) through the
+    /// persistence queue; the result comes back as `GuiEvent::LocalThreadCleared`.
+    ClearThreadLocal(crate::persist_queue::ClearJob),
     DeleteThread {
         origin: crate::account_manager::AccountStamp,
         op_id: u64,
@@ -3253,6 +3256,18 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             }
                             let due_ids: Vec<i64> = due.iter().map(|m| m.id).collect();
                             for (index, item) in due.into_iter().enumerate() {
+                                match crate::scheduler::begin_send(&db_path, item.id) {
+                                    Ok(true) => {}
+                                    Ok(false) => continue,
+                                    Err(e) => {
+                                        crate::logger::log_error("worker::scheduler", &format!("claim check failed: {e}"));
+                                        let rest = due_ids[index..].to_vec();
+                                        if crate::scheduler::release_claimed_in(&db_path, &rest).is_err() {
+                                            unreleased.push((db_path.clone(), rest));
+                                        }
+                                        break;
+                                    }
+                                }
                                 let s = s_sched.lock().await.clone();
                                 if SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst)
                                     || s.login.is_none()
@@ -4254,6 +4269,24 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     }
                                     crate::persist_queue::note_settled(tickets);
                                 }
+                                crate::persist_queue::PersistJob::Clear(job) => {
+                                    let result = if job.origin == crate::account_manager::active_stamp() {
+                                        crate::persist_queue::clear(&job).map_err(|_| {
+                                            crate::logger::log_error("persist_threads::clear", "local clear failed and was rolled back");
+                                            "không ghi được dữ liệu trên máy".to_string()
+                                        })
+                                    } else {
+                                        crate::logger::log_error("persist_threads::clear", "account changed before the clear ran");
+                                        Err("tài khoản đã đổi".to_string())
+                                    };
+                                    let _ = gui_tx_persist.send(GuiEvent::LocalThreadCleared {
+                                        origin: job.origin,
+                                        op_id: job.op_id,
+                                        kind: job.kind,
+                                        result,
+                                    });
+                                    ctx_persist.request_repaint();
+                                }
                                 crate::persist_queue::PersistJob::Delete(job) => {
                                     let result = if job.origin == crate::account_manager::active_stamp() {
                                         crate::persist_queue::delete(&job, summaries).map_err(|_| {
@@ -4442,6 +4475,18 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             }
                             if persist_tx.send(crate::persist_queue::PersistJob::Write(batch)).is_err() {
                                 crate::persist_queue::note_settled(tickets);
+                            }
+                        }
+                        WorkerCmd::ClearThreadLocal(job) => {
+                            let (origin, op_id, kind) = (job.origin.clone(), job.op_id, job.kind);
+                            if persist_tx.send(crate::persist_queue::PersistJob::Clear(job)).is_err() {
+                                let _ = gui_tx.send(GuiEvent::LocalThreadCleared {
+                                    origin,
+                                    op_id,
+                                    kind,
+                                    result: Err("hàng đợi lưu dữ liệu đã dừng".to_string()),
+                                });
+                                egui_ctx.request_repaint();
                             }
                         }
                         WorkerCmd::DeleteThreadLocal(job) => {

@@ -6043,23 +6043,19 @@ impl ZaloGuiApp {
                                     );
                                 });
                                 if del_resp.clicked() {
-                                    let uin = self.user_uin.clone();
-                                    let del_tid = d_id.clone();
-                                    std::thread::spawn(move || {
-                                        let db = crate::store::db_path_for_account(&uin);
-                                        if let Ok(mut store) = crate::store::MessageStore::open(&db) {
-                                            let _ = store.delete_thread(&del_tid);
-                                        }
-                                    });
+                                    let mut saved = (Vec::new(), String::new());
                                     if let Some(th) =
                                         self.threads.iter_mut().find(|t| &t.id == d_id)
                                     {
-                                        th.messages.clear();
+                                        saved = (
+                                            std::mem::take(&mut th.messages),
+                                            std::mem::replace(&mut th.preview, "Đã xoá lịch sử trò chuyện".to_string()),
+                                        );
                                         crate::history_coverage::note_changed(&th.id);
-                                        th.preview = "Đã xoá lịch sử trò chuyện".to_string();
                                     }
+                                    self.send_clear_job(d_id, crate::persist_queue::ClearKind::History, saved.0, saved.1);
                                     self.persist_threads_async();
-                                    self.show_toast("🗑️ Đã xoá lịch sử trò chuyện");
+                                    self.status_msg = "Đang xoá lịch sử trò chuyện…".into();
                                 }
 
                                 if d_is_group {
@@ -10726,14 +10722,7 @@ impl ZaloGuiApp {
                     });
                 });
             if confirmed_leave {
-                let uin = self.user_uin.clone();
-                let tid_bg = del_tid.clone();
-                std::thread::spawn(move || {
-                    let db = crate::store::db_path_for_account(&uin);
-                    if let Ok(mut store) = crate::store::MessageStore::open(&db) {
-                        let _ = store.delete_thread(&tid_bg);
-                    }
-                });
+                self.send_clear_job(&del_tid, crate::persist_queue::ClearKind::LeftGroup, Vec::new(), String::new());
                 if let Some(pos) = self.threads.iter().position(|t| t.id == del_tid).or({
                     if del_idx < self.threads.len() {
                         Some(del_idx)

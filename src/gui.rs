@@ -851,6 +851,15 @@ pub fn startup_selected_thread_index(threads: &[Thread], hidden: &HashSet<String
         .map(|(index, _)| index)
 }
 
+/// A history clear or left group whose local delete runs; a failed history clear puts
+/// `messages` and `preview` back.
+struct PendingClear {
+    thread_id: String,
+    kind: crate::persist_queue::ClearKind,
+    messages: Vec<ChatMessage>,
+    preview: String,
+}
+
 /// A conversation taken out of the list while its local delete runs; put back, with what was
 /// being composed for it, if the delete fails.
 struct PendingThreadDelete {
@@ -890,6 +899,14 @@ pub fn accept_login_attempt_event(
 
 pub enum GuiEvent {
     /// Local delete of a conversation finished (`op_id` matches the GUI's pending delete).
+    /// A history clear or a left group's local delete finished.
+    LocalThreadCleared {
+        origin: crate::account_manager::AccountStamp,
+        op_id: u64,
+        kind: crate::persist_queue::ClearKind,
+        /// The Vietnamese reason it failed.
+        result: Result<(), String>,
+    },
     LocalThreadDeleted {
         origin: crate::account_manager::AccountStamp,
         op_id: u64,
@@ -3300,6 +3317,8 @@ pub struct ZaloGuiApp {
     /// Conversations removed from the list whose local delete has not reported yet.
     pending_thread_deletes: HashMap<u64, PendingThreadDelete>,
     next_thread_delete_op: u64,
+    pending_clears: HashMap<u64, PendingClear>,
+    next_clear_op: u64,
     /// Pending confirmation before leaving a group (`(idx, group_id, group_name)`).
     pub(crate) pending_leave_group: Option<(usize, String, String)>,
     /// Group poll cards (session-only), keyed by poll id.
@@ -3860,6 +3879,8 @@ impl ZaloGuiApp {
             pending_delete_thread: None,
             pending_thread_deletes: HashMap::new(),
             next_thread_delete_op: 0,
+            pending_clears: HashMap::new(),
+            next_clear_op: 0,
             pending_leave_group: None,
             polls: HashMap::new(),
             pin_tracker: crate::pin_pending::PinTracker::default(),
@@ -6385,6 +6406,7 @@ impl ZaloGuiApp {
             self.doc_viewer = None;
             self.pending_delete_thread = None;
             self.pending_thread_deletes.clear();
+            self.pending_clears.clear();
             self.pending_leave_group = None;
             self.edit_history_open = None;
             self.remind_pick_msg = None;
@@ -8157,6 +8179,10 @@ impl ZaloGuiApp {
                         Ok(())
                     });
                     self.status_msg = format!("Đã sửa tin nhắn lúc {}", crate::ui::clock());
+                }
+                GuiEvent::LocalThreadCleared { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::LocalThreadCleared { origin: _, op_id, kind: _, result } => {
+                    self.finish_clear(op_id, result);
                 }
                 GuiEvent::LocalThreadDeleted { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::LocalThreadDeleted { origin, op_id, result } => {
@@ -12710,6 +12736,57 @@ impl ZaloGuiApp {
 
     /// Error toast: stays until dismissed, painted in `danger`, with a "Thử lại" button when
     /// `retry` is given. Lock-screen masking applies exactly as for other toasts.
+    /// Queue the local delete of a history clear or a left group. `messages` and `preview` are
+    /// what a failed history clear puts back. A job that cannot reach the worker fails at once.
+    pub(super) fn send_clear_job(
+        &mut self,
+        thread_id: &str,
+        kind: crate::persist_queue::ClearKind,
+        messages: Vec<ChatMessage>,
+        preview: String,
+    ) {
+        self.next_clear_op = self.next_clear_op.wrapping_add(1);
+        let op_id = self.next_clear_op;
+        self.pending_clears.insert(op_id, PendingClear { thread_id: thread_id.to_string(), kind, messages, preview });
+        let job = crate::persist_queue::ClearJob {
+            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
+            op_id,
+            thread_id: thread_id.to_string(),
+            kind,
+        };
+        if !WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::ClearThreadLocal(job)).is_ok()) {
+            self.finish_clear(op_id, Err("chưa sẵn sàng lưu dữ liệu".to_string()));
+        }
+    }
+
+    /// Report a finished history clear or left group's local delete; a failed history clear puts
+    /// the messages back.
+    fn finish_clear(&mut self, op_id: u64, result: Result<(), String>) {
+        use crate::persist_queue::ClearKind;
+        let Some(pending) = self.pending_clears.remove(&op_id) else {
+            return;
+        };
+        match (result, pending.kind) {
+            (Ok(()), ClearKind::History) => self.show_toast("🗑️ Đã xoá lịch sử trò chuyện"),
+            (Ok(()), ClearKind::LeftGroup) => {}
+            (Err(e), ClearKind::History) => {
+                if let Some(th) = self.threads.iter_mut().find(|t| t.id == pending.thread_id) {
+                    let arrived = crate::thread_delete::restore_cleared_messages(&mut th.messages, pending.messages);
+                    if !arrived {
+                        th.preview = pending.preview;
+                    }
+                    crate::history_coverage::note_changed(&th.id);
+                }
+                self.chat_data_version.bump();
+                self.persist_threads_async();
+                self.show_error_toast(crate::thread_delete::clear_fail_text(&e), None);
+            }
+            (Err(e), ClearKind::LeftGroup) => {
+                self.show_error_toast(crate::thread_delete::leave_local_fail_text(&e), None);
+            }
+        }
+    }
+
     fn show_error_toast(&mut self, msg: impl Into<String>, retry: Option<RetryAction>) {
         let (_, retry) = prepare_toast_payload(
             self.app_locked,

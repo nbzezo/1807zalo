@@ -157,6 +157,7 @@ fn label(job: &PersistJob) -> String {
     match job {
         PersistJob::Write(b) => format!("write:{}:{}", b.uin, b.threads.iter().map(|t| t.id.as_str()).collect::<Vec<_>>().join("+")),
         PersistJob::Delete(d) => format!("delete:{}", d.thread_id),
+        PersistJob::Clear(c) => format!("clear:{}", c.thread_id),
     }
 }
 

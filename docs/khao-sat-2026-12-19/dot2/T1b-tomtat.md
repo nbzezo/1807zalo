@@ -1,0 +1,5 @@
+Task T1-b (peer request from round 1): an old account's image could be written into the new account's media folder after a switch. Branch fix/media-owner-dir from fe8205d, uncommitted.
+Change: media writes use the owner account captured with the request: sticker and video thumbnail caches, Ami gif, preload, clipboard paste, screenshot and the legacy avatar lookup. Pure helpers owner_media_cache_dir / owner_media_category_dir / owner_image_cache_path return None for an empty or unsafe uin, so nothing is written and there is no shared-folder fallback.
+Process: design reviewed by Codex. tests/media_owner_regressions.rs has 7 tests, red first; they cover invalid uins, two accounts, and a switch between capture and write. Codex review round 1 FAIL: in-scope items fixed; sticker search session deferred as pre-existing. Round 2 (gpt-6.1-sol): VERDICT PASS, no findings.
+Checks in an isolated worktree: invariants 0; clippy clean; cargo test 1309 passed, 0 failed.
+Owner rule: commit locally after Codex PASS and jev approval; no push.
