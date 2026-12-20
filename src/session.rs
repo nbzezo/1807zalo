@@ -644,6 +644,38 @@ pub struct SavedSession {
     pub proxy_url: Option<String>,
 }
 
+/// The account context a same-host retry must still find: active account and epoch,
+/// credential wipe generation and whether an account switch is under way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RetryScope {
+    stamp: crate::account_manager::AccountStamp,
+    wipe_epoch: u64,
+    switching: bool,
+}
+
+impl RetryScope {
+    #[must_use]
+    pub fn new(stamp: crate::account_manager::AccountStamp, wipe_epoch: u64, switching: bool) -> Self {
+        Self { stamp, wipe_epoch, switching }
+    }
+
+    /// The context right now.
+    #[must_use]
+    pub fn capture() -> Self {
+        Self::new(
+            crate::account_manager::active_stamp(),
+            crate::account_manager::credential_wipe_epoch(),
+            crate::account_bind::SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst),
+        )
+    }
+
+    /// True when a retry of a request started in `self` may still be sent in `now`.
+    #[must_use]
+    pub fn allows_retry(&self, now: &Self) -> bool {
+        !self.switching && self == now
+    }
+}
+
 #[derive(Clone)]
 pub struct Session {
     pub http: Client,
@@ -1876,11 +1908,19 @@ impl Session {
             }
             rb
         };
+        let retry_scope = RetryScope::capture();
         let mut resp_result = build_request().send().await;
         if let Err(ref e) = resp_result {
             if m == Method::GET && !e.is_timeout() && !e.is_redirect() && !e.is_status() {
                 tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-                resp_result = build_request().send().await;
+                if retry_scope.allows_retry(&RetryScope::capture()) {
+                    resp_result = build_request().send().await;
+                } else {
+                    crate::logger::log_error(
+                        "session::send",
+                        "same-host retry dropped: the account context changed",
+                    );
+                }
             }
         }
         let latency_ms = start.elapsed().as_millis();

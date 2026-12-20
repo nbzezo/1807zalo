@@ -131,7 +131,40 @@ fn the_gui_routes_pin_answers_through_the_tracker() {
     assert!(toggle.contains(".desired(&thread_id, &real.id)"), "the bubble shows the wanted state");
     assert!(toggle.contains("self.send_pin_call("), "sending goes through the helper that settles a failed send");
     let bar = after(&ws, "if let Some(uidx) = unpin_idx {", 800);
-    assert!(bar.contains("self.pin_tracker.forget("), "the local unpin of the pin bar stops tracking");
+    assert!(bar.contains("self.pin_tracker.want_unpinned("), "the pin bar unpin joins a running call");
+    assert!(!bar.contains("self.pin_tracker.forget("), "forgetting a running call lets a second one start");
+}
+
+#[test]
+fn the_pin_bar_unpin_during_a_running_pin_never_starts_a_second_call() {
+    let mut t = PinTracker::default();
+    let pin = t.toggle("g1", "m1", st(false, "")).expect("first toggle sends");
+    t.want_unpinned("g1", "m1");
+    assert_eq!(t.desired("g1", "m1"), Some(false), "the bubble shows the unpin at once");
+    assert_eq!(t.toggle("g1", "m1", st(false, "")), None, "a toggle while the pin runs only queues");
+    t.want_unpinned("g1", "m1");
+    let Settle::Next(PinSend { pin: false, topic_id, seq }) = t.settle("g1", "m1", pin.seq, ok(true, "Z")) else {
+        panic!("the server pinned it, so the queued unpin follows");
+    };
+    assert_eq!(topic_id, "Z");
+    assert_eq!(t.settle("g1", "m1", seq, ok(false, "")), Settle::Apply(st(false, "")));
+}
+
+#[test]
+fn the_pin_bar_unpin_during_a_running_pin_that_ended_unpinned_sends_nothing_more() {
+    let mut t = PinTracker::default();
+    let pin = t.toggle("g1", "m1", st(false, "")).unwrap();
+    t.want_unpinned("g1", "m1");
+    assert_eq!(t.settle("g1", "m1", pin.seq, Err(())), Settle::Apply(st(false, "")));
+    assert_eq!(t.desired("g1", "m1"), None);
+}
+
+#[test]
+fn the_pin_bar_unpin_with_nothing_running_tracks_nothing() {
+    let mut t = PinTracker::default();
+    t.want_unpinned("g1", "m1");
+    assert_eq!(t.desired("g1", "m1"), None);
+    assert!(t.toggle("g1", "m1", st(false, "")).is_some(), "the next toggle sends normally");
 }
 
 #[test]
