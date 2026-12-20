@@ -6279,6 +6279,24 @@ impl ZaloGuiApp {
                 ui.set_max_width(central_rect.width());
                 let header_narrow = central_rect.width() < 460.0;
                 let header_compact = central_rect.width() < 560.0;
+                let connection = crate::connection_state::board().view(
+                    &self.user_uin,
+                    self.active_account_epoch,
+                    worker::live_link_generation(),
+                );
+                if connection.banner.is_some() {
+                    let retry = egui::Frame::none()
+                        .inner_margin(Margin::symmetric(12.0, 6.0))
+                        .show(ui, |ui| {
+                            connection_banner::show_with(ui, pal, &connection, !self.account_switch_in_flight)
+                        })
+                        .inner;
+                    if let (Some(ticket), Some(tx)) = (retry, WORKER_TX.get()) {
+                        let _ = tx.send(WorkerCmd::ReconnectNow { ticket });
+                    }
+                } else if let Some(after) = connection.repaint_after {
+                    ctx.request_repaint_after(after);
+                }
                 let mut cancel_download = None;
                 let shown_stamp = self.stamp();
                 let shown_downloads: Vec<(u64, String)> = self
@@ -8668,8 +8686,14 @@ impl ZaloGuiApp {
                                 }
                                 BubbleAction::ResendUnsent => self.resend_unsent(&thread_id, &m.id),
                                 BubbleAction::DiscardUnsent => {
-                                    if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
-                                        crate::outgoing::take_unsent(t, &m.id);
+                                    let taken = self
+                                        .threads
+                                        .iter_mut()
+                                        .find(|t| t.id == thread_id)
+                                        .and_then(|t| crate::outgoing::take_unsent(t, &m.id));
+                                    if let Some(unsent) = taken {
+                                        let uin = self.user_uin.clone();
+                                        self.ack_outbox(&uin, unsent.client_message_id);
                                     }
                                 }
                                 BubbleAction::DeleteForMe => {

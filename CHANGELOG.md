@@ -5,6 +5,24 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thêm mới
+
+- **Băng báo kết nối**: Khi mất kết nối máy chủ tin nhắn, phía trên hội thoại hiện băng báo đang kết nối lại, kèm nút "Thử lại" để kết nối ngay. Kết nối bị treo im lặng cũng được phát hiện và tự kết nối lại.
+- **Proxy cho cả kết nối tin nhắn**: Proxy HTTP và SOCKS5 trong cài đặt nay áp dụng cho cả kết nối websocket, không chỉ yêu cầu web. Proxy đã lưu mà không hợp lệ thì tài khoản bị chặn kết nối và có thông báo, không lặng lẽ đi thẳng.
+- **Tải tệp bền hơn**: Tải tệp hiện tiến độ và có nút "Hủy". Mạng chập chờn thì tự thử lại và tải tiếp phần còn lại khi máy chủ hỗ trợ (có ETag mạnh); nếu không thì báo lỗi để tải lại từ đầu.
+
+### Sửa lỗi
+
+- **Gửi tin đúng thứ tự, không mất tin**: Tin gửi vào cùng một hội thoại đi đúng thứ tự. Nội dung đang gửi được lưu trước khi gửi, nên nếu ứng dụng tắt hoặc chuyển tài khoản giữa chừng, nội dung được đưa lại vào ô soạn và báo "không rõ đã gửi". Gửi liên kết lỗi mà không rõ máy chủ đã nhận chưa thì không tự gửi lại bản chữ, tránh tin trùng.
+- **Trả lời tự động theo từng tài khoản**: Quy tắc trả lời tự động tách riêng cho mỗi tài khoản và chỉ trả lời tin đến của đúng tài khoản đó. Tin không có mã máy chủ thì không trả lời tự động.
+- **Đăng nhập không làm đứng ứng dụng**: Đăng nhập QR hoặc mật khẩu không còn khóa các thao tác khác trong lúc chờ mạng. Bấm "Dùng mã QR khác" hoặc chuyển tài khoản giữa chừng thì lượt đăng nhập cũ bị bỏ, không ghi đè.
+- **Không mất tin khi tắt ứng dụng**: Ứng dụng chỉ xác nhận tin với máy chủ sau khi đã ghi xong xuống máy, và chờ ghi xong trước khi thoát hoặc chuyển tài khoản.
+- **Nhiều tài khoản**: Ảnh và tệp tải về luôn lưu vào thư mục của tài khoản đã yêu cầu. Chuyển tài khoản không còn có thể để giao diện kẹt ở trạng thái "đang chuyển".
+
+### Khác
+
+- CI chạy kiểm tra trên Windows cho mỗi pull request.
+
 ## [0.13.1] - 2026-12-20
 
 ### Sửa lỗi

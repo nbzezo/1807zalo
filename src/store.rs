@@ -755,6 +755,7 @@ impl MessageStore {
         let conn = &self.conn;
         let user_ver = Self::supported_schema_version(conn)?;
         crate::labels::ensure_schema(conn)?;
+        crate::outbox::ensure_schema(conn)?;
         crate::personal_notes::ensure_schema(conn)?;
         crate::personal_tasks::ensure_schema(conn)?;
         let table_exists: bool = conn.query_row(
@@ -2524,6 +2525,43 @@ impl MessageStore {
         Ok(n > 0)
     }
 
+    /// Restore an unresolved outbox send as the draft of `thread_id` and drop its row in one
+    /// transaction, unless that thread already has a saved draft (see
+    /// [`crate::outbox::recover_to_draft`]).
+    pub fn recover_outbox_draft(
+        &mut self,
+        uin: &str,
+        client_id: &str,
+        thread_id: &str,
+        text: &str,
+        updated_at: i64,
+    ) -> Result<crate::outbox::Recovery> {
+        Self::ensure_draft_reminder_schema(&self.conn)?;
+        crate::outbox::recover_to_draft(&self.conn, uin, client_id, thread_id, text, updated_at)
+    }
+
+    /// Save a composer draft without losing what is stored: an empty draft deletes nothing, and
+    /// text is added after a stored draft instead of replacing it. Used for a thread whose
+    /// unsent text is being restored, so a thread switch cannot erase the restored draft.
+    pub fn merge_draft(&mut self, thread_id: &str, text: &str, reply_ref: &str, updated_at: i64) -> Result<()> {
+        if thread_id.is_empty() || (text.trim().is_empty() && reply_ref.trim().is_empty()) {
+            return Ok(());
+        }
+        Self::ensure_draft_reminder_schema(&self.conn)?;
+        let existing: Option<(String, String)> = self
+            .conn
+            .query_row(
+                "SELECT text, reply_ref FROM drafts WHERE thread_id = ?1",
+                params![thread_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let (old_text, old_reply) = existing.unwrap_or_default();
+        let merged = crate::thread_draft::merge_text(&old_text, text);
+        let reply = if reply_ref.trim().is_empty() { old_reply } else { reply_ref.to_string() };
+        self.set_draft(thread_id, &merged, &reply, updated_at)
+    }
+
     pub fn set_draft(&mut self, thread_id: &str, text: &str, reply_ref: &str, updated_at: i64) -> Result<()> {
         if thread_id.is_empty() {
             return Ok(());
@@ -2555,6 +2593,25 @@ impl MessageStore {
             .conn
             .execute("DELETE FROM drafts WHERE thread_id = ?1", params![thread_id]);
         Ok(())
+    }
+
+    /// Delete the draft of `thread_id` only when its text is `sent` (ignoring surrounding
+    /// whitespace): a send clears its own draft but never one written by someone else meanwhile,
+    /// such as a restored unsent text. Returns whether a draft was deleted.
+    pub fn delete_draft_if_text(&mut self, thread_id: &str, sent: &str) -> Result<bool> {
+        if thread_id.is_empty() {
+            return Ok(false);
+        }
+        Self::ensure_draft_reminder_schema(&self.conn)?;
+        let stored: Option<String> = self
+            .conn
+            .query_row("SELECT text FROM drafts WHERE thread_id = ?1", params![thread_id], |r| r.get(0))
+            .optional()?;
+        if stored.is_some_and(|t| t.trim() == sent.trim()) {
+            self.conn.execute("DELETE FROM drafts WHERE thread_id = ?1", params![thread_id])?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// Liệt kê mọi thread đang có nháp (để vẽ badge "nháp" ở sidebar).
@@ -3332,7 +3389,9 @@ impl MessageStore {
     /// Delete a conversation with everything that belongs to it, in one immediate transaction:
     /// its rows (as [`Self::delete_thread`]), drafts, reminders, edit history, vanish setting,
     /// thread data and scripts, bridge file rows, its label links (labels stay) and its unsent
-    /// scheduled messages (`sending` ones are left alone). Saved items, personal notes and tasks
+    /// scheduled messages. Claimed (`sending`) ones are deleted too, without counting as cancelled:
+    /// the scheduler checks the row right before the network call, so one whose turn has not
+    /// come is never sent. Saved items, personal notes and tasks
     /// are kept. Optional tables that do not exist are skipped. `before_commit` runs last; when
     /// it or the commit fails nothing in SQLite changes. Bridge cache files are only listed: the
     /// caller removes them after the commit.
@@ -3390,6 +3449,12 @@ impl MessageStore {
         for id in crate::scheduler::cancellable_ids_for(&tx, thread_id, is_group)? {
             report.cancelled_scheduled += tx.execute(
                 "DELETE FROM scheduled_messages WHERE id = ?1 AND status IN ('pending', 'failed')",
+                params![id],
+            )?;
+        }
+        for id in crate::scheduler::in_flight_ids_for(&tx, thread_id, is_group)? {
+            tx.execute(
+                "DELETE FROM scheduled_messages WHERE id = ?1 AND status = 'sending'",
                 params![id],
             )?;
         }

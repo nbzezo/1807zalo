@@ -40,6 +40,7 @@ pub mod note_reminder_work;
 pub mod note_files;
 pub mod note_draft;
 pub mod login;
+pub mod login_attempt;
 pub mod media;
 pub mod message_edit;
 pub mod message_model;
@@ -69,7 +70,10 @@ pub mod single_instance;
 pub mod proxy_tunnel;
 pub mod download;
 pub mod auto_reply;
+pub mod outbox;
+pub mod send_queue;
 pub mod socket;
+pub mod connection_state;
 /// Pure decisions of the GUI's WebSocket supervisor (identity, cooldown, rejection policy).
 pub mod ws_supervisor;
 pub mod storage_manager;

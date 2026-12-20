@@ -258,6 +258,12 @@ pub async fn get_login_info(s: &Session) -> Result<Value> {
     Err(last_err)
 }
 
+/// The configuration object of a `getLoginInfo` response: `data` only when it is a JSON object
+/// (a missing, `null` or non-object `data` yields `None`, so no partial config is applied).
+pub fn login_info_data(info: &Value) -> Option<&Value> {
+    info.get("data").filter(|d| d.is_object())
+}
+
 /// Pull `dkey` / `zpw_enk` / domains out of a login response payload.
 ///
 /// Pull `dkey` / `zpw_enk` / domains out of a login response payload.

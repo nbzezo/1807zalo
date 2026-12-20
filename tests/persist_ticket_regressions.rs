@@ -46,7 +46,9 @@ fn every_path_settles_and_exit_and_switch_wait() {
     assert!(writer.contains("crate::persist_queue::note_settled(tickets);"));
     let switch = w.split("WorkerCmd::SwitchAccount {").last().and_then(|r| r.split("stage_and_load_switch(").next()).expect("switch");
     let wait = switch.find("crate::persist_queue::wait_settled(std::time::Duration::from_secs(5))").expect("switch waits");
-    for task in ["current_qr_task.take()", "current_password_task.take()", "QR_LOGIN_ACTIVE.store(false"] {
+    let helper = w.split("fn abort_pending_login_tasks(").nth(1).and_then(|r| r.split("\n}\n").next()).expect("abort helper");
+    assert!(helper.contains("current_qr_task.take()") && helper.contains("current_password_task.take()"), "the helper aborts both login tasks");
+    for task in ["abort_pending_login_tasks(", "QR_LOGIN_ACTIVE.store(false"] {
         let at = switch.find(task).expect(task);
         assert!(at < wait, "{task} is stopped before the wait, so a pending login cannot finish during it");
     }

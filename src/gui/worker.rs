@@ -3,6 +3,7 @@ type PersistedMessageFingerprint = (String, String, String, String, String, i64,
 type KnownThreadSnapshot = (String, u64, Vec<(String, String, bool)>);
 
 use super::*;
+use crate::login_attempt::ATTEMPTS as LOGIN_ATTEMPTS;
 
 pub(super) static KNOWN_THREADS: std::sync::Mutex<KnownThreadSnapshot> =
     std::sync::Mutex::new((String::new(), 0, Vec::new()));
@@ -640,6 +641,11 @@ fn persist_batch_is_active(batch: &crate::persist_queue::PersistBatch) -> bool {
 }
 
 pub enum WorkerCmd {
+    /// "Thử lại" on the connection banner: reconnect the active socket at once if it is still
+    /// waiting out the backoff `ticket` names (see [`crate::connection_state::retry_applies`]).
+    ReconnectNow {
+        ticket: crate::connection_state::RetryTicket,
+    },
     /// Select a Desktop backup without blocking the GUI.
     PickDesktopBackup {
         operation: std::sync::Arc<BackupOperation>,
@@ -700,6 +706,12 @@ pub enum WorkerCmd {
     /// Page group / Cloud history back from the server into SQLite: (id, name, is_group).
     SyncHistory {
         threads: Vec<(String, String, bool)>,
+    },
+    /// Report sends of `origin` that were in flight when the app last stopped (E5): those
+    /// already stored are dropped, the rest, and earlier failures the GUI has not acknowledged,
+    /// come back as `SendFailed` and are never resent.
+    ReconcileOutbox {
+        origin: crate::account_manager::AccountStamp,
     },
     SendMessage {
         origin: crate::account_manager::AccountStamp,
@@ -1231,6 +1243,99 @@ fn replace_poll_generation() {
     crate::socket::revoke_active_owner();
 }
 
+type PollGen = std::sync::Arc<tokio::sync::Mutex<crate::chat::PollState>>;
+
+/// Publish an authenticated session if `ticket` is still the newest login attempt. In one
+/// session-lock section it installs the session, saves it, replaces both poll generations,
+/// activates the account, resets the per-account caches, records the account snapshot and
+/// sends `LoginSuccess`, so a newer login always publishes after an older one. Nothing in the
+/// section awaits. Returns the account, its activation epoch and the new poll generation, or
+/// `None` when the attempt was superseded (nothing changed, nothing sent).
+async fn install_login(
+    session: &tokio::sync::Mutex<Session>,
+    ticket: crate::login_attempt::LoginTicket,
+    fresh: Session,
+    gui_tx: &GuiTx,
+    ctx: &egui::Context,
+) -> Option<(String, u64, PollGen)> {
+    crate::login_attempt::publish_if_current(session, &LOGIN_ATTEMPTS, ticket, fresh, |s| {
+        let _ = s.save_to_file("session.json");
+        replace_poll_generation();
+        let gen = POLL_STATE.current();
+        let uin = active_session_uin(s);
+        crate::account_manager::set_active_uin(&uin);
+        reset_archived_chat_version();
+        bump_mute_sync_epoch();
+        crate::history_sync::reset_for_account_switch();
+        if let Ok(mut kt) = KNOWN_THREADS.lock() {
+            *kt = (String::new(), 0, Vec::new());
+        }
+        if let Ok(mut vt) = VANISH_THREADS.lock() {
+            *vt = (String::new(), 0, Vec::new());
+        }
+        let _ = crate::account_manager::save_current_account_snapshot(&uin);
+        crate::background_accounts::request_reconcile();
+        let (name, avatar) = s
+            .login
+            .as_ref()
+            .map(|l| (l.display_name.clone(), Some(l.avatar.clone()).filter(|a| !a.is_empty())))
+            .unwrap_or_default();
+        let _ = gui_tx.send(GuiEvent::ForLoginAttempt {
+            attempt: ticket,
+            event: Box::new(GuiEvent::LoginSuccess { name, uin: uin.clone(), avatar }),
+        });
+        ctx.request_repaint();
+        (uin, crate::account_manager::account_epoch(), gen)
+    })
+    .await
+}
+
+/// Send a login progress or failure event only while `ticket` is the newest attempt, so a
+/// superseded attempt cannot reset a newer one's progress or show its stale QR state. The
+/// event carries the ticket, so the GUI drops it if the attempt is replaced while it is queued.
+fn send_login_event(
+    ticket: crate::login_attempt::LoginTicket,
+    gui_tx: &GuiTx,
+    ctx: &egui::Context,
+    event: GuiEvent,
+) {
+    if LOGIN_ATTEMPTS.is_current(ticket) {
+        let _ = gui_tx.send(GuiEvent::ForLoginAttempt { attempt: ticket, event: Box::new(event) });
+        ctx.request_repaint();
+    }
+}
+
+/// Password authentication succeeded but `getLoginInfo` failed or returned no `data`: end the
+/// attempt with a fixed message (no server text). The shared session and poll generation are
+/// untouched. A superseded attempt stays silent so it cannot end a newer one's progress.
+fn report_login_info_missing(
+    ticket: crate::login_attempt::LoginTicket,
+    gui_tx: &GuiTx,
+    ctx: &egui::Context,
+) {
+    crate::logger::log_error("gui::login_password", "login info unavailable after authentication");
+    send_login_event(
+        ticket,
+        gui_tx,
+        ctx,
+        GuiEvent::LoginFailed(
+            "Không lấy được thông tin tài khoản từ máy chủ. Vui lòng thử đăng nhập lại.".into(),
+        ),
+    );
+}
+
+/// True while the login that installed poll generation `gen` for `uin` at `epoch` still owns
+/// the shared session. Generations change only under the session lock, so both are read there.
+async fn login_still_current(
+    session: &tokio::sync::Mutex<Session>,
+    gen: &PollGen,
+    uin: &str,
+    epoch: u64,
+) -> bool {
+    let s = session.lock().await;
+    POLL_STATE.is_current(gen) && session_matches_activation(&s, uin, epoch)
+}
+
 static QR_COOLDOWN_UNTIL: std::sync::OnceLock<std::sync::Mutex<Option<std::time::Instant>>> =
     std::sync::OnceLock::new();
 
@@ -1337,6 +1442,125 @@ fn auto_reply_incoming(origin: &crate::account_manager::AccountStamp, threads: &
         if let Some(tx) = WORKER_TX.get() {
             let _ = tx.send(WorkerCmd::SendAutoReply { origin: origin.clone(), to_id, text, is_group });
         }
+    }
+}
+
+/// Longest wait for a link preview inside a send when none was fetched while composing.
+const LINK_PREVIEW_SEND_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Shown for a send whose outcome was never seen before the app stopped.
+pub(crate) const OUTBOX_UNKNOWN_TEXT: &str =
+    "Ứng dụng đã tắt khi tin này đang gửi; không rõ người nhận đã nhận chưa. Nội dung được đưa lại vào ô soạn, kiểm tra rồi gửi lại nếu cần.";
+
+/// Shown again for a failed send the GUI has not taken yet (another account was active).
+pub(crate) const OUTBOX_FAILED_AGAIN_TEXT: &str =
+    "Tin này chưa gửi được. Nội dung được đưa lại vào ô soạn để gửi lại nếu cần.";
+
+/// Shown again for a send of unknown fate the GUI has not taken yet.
+pub(crate) const OUTBOX_UNKNOWN_AGAIN_TEXT: &str =
+    "Không rõ người nhận đã nhận tin này chưa. Nội dung được đưa lại vào ô soạn, kiểm tra rồi gửi lại nếu cần.";
+
+/// Shown when a send could not be recorded in the outbox, so it was not sent.
+pub(crate) const OUTBOX_RECORD_FAILED_TEXT: &str =
+    "Không lưu được tin vào hộp thư đi nên tin chưa được gửi. Nội dung được giữ lại, thử gửi lại sau.";
+
+/// Start writing the outbox row of a send of `origin` off the async threads; the send waits for
+/// it and goes out only when the row is on disk.
+fn begin_outbox(
+    origin: &crate::account_manager::AccountStamp,
+    client_id: u64,
+    thread_id: &str,
+    is_group: bool,
+    text: &str,
+) -> tokio::task::JoinHandle<anyhow::Result<crate::outbox::LiveSend>> {
+    let db_path = crate::store::db_path_for_account(&origin.uin);
+    let (uin, cid, tid, body) = (origin.uin.clone(), client_id.to_string(), thread_id.to_owned(), text.to_owned());
+    tokio::task::spawn_blocking(move || {
+        let store = crate::store::MessageStore::open(&db_path)?;
+        crate::outbox::begin(&store.conn, &uin, &cid, &tid, is_group, &body, crate::login::unix_now())
+    })
+}
+
+/// Close the outbox row of a send whose outcome is known, before the GUI hears of it: deleted
+/// when the server accepted it (`failure` is `None`), otherwise kept as reported until the GUI
+/// acknowledges the failure.
+async fn finish_outbox(
+    origin: &crate::account_manager::AccountStamp,
+    entry: crate::outbox::LiveSend,
+    failure: Option<crate::message_model::DeliveryState>,
+) {
+    let db_path = crate::store::db_path_for_account(&origin.uin);
+    let done = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        let store = crate::store::MessageStore::open(&db_path)?;
+        match failure {
+            None => entry.settle(&store.conn),
+            Some(crate::message_model::DeliveryState::Failed) => {
+                entry.report(&store.conn, crate::outbox::RowState::Failed)
+            }
+            Some(_) => entry.report(&store.conn, crate::outbox::RowState::Unknown),
+        }
+    })
+    .await;
+    if !matches!(done, Ok(Ok(()))) {
+        crate::logger::log_error("worker::outbox", "outbox row not updated after the send");
+    }
+}
+
+/// Keep the text of a send refused before it was queued (its account was not active) as a
+/// `failed` outbox row of that account, so it is offered back even if the GUI, now showing
+/// another account, drops the failure event.
+async fn keep_dropped_send(
+    origin: &crate::account_manager::AccountStamp,
+    client_id: u64,
+    thread_id: &str,
+    is_group: bool,
+    text: &str,
+) {
+    let db_path = crate::store::db_path_for_account(&origin.uin);
+    let (cid, tid, body) = (client_id.to_string(), thread_id.to_owned(), text.to_owned());
+    let kept = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        let store = crate::store::MessageStore::open(&db_path)?;
+        crate::outbox::record_failed(&store.conn, &cid, &tid, is_group, &body, crate::login::unix_now())
+    })
+    .await;
+    if !matches!(kept, Ok(Ok(()))) {
+        crate::logger::log_error("worker::outbox", "dropped send not kept in the outbox");
+    }
+}
+
+/// The session to send with when a send of `origin` may still go out: the same account and
+/// activation, no switch under way, and the poll generation captured with the command still
+/// current (credentials not replaced meanwhile). Checked right before the request.
+async fn session_for_send(
+    session: &std::sync::Arc<tokio::sync::Mutex<Session>>,
+    origin: &crate::account_manager::AccountStamp,
+    gen: &std::sync::Arc<tokio::sync::Mutex<crate::chat::PollState>>,
+) -> Option<Session> {
+    let s = session.lock().await;
+    if !POLL_STATE.is_current(gen) {
+        crate::logger::log_error("worker::stale_account", "warning: dropped text send: session replaced");
+        return None;
+    }
+    if stale_origin(&s, origin, "text send") {
+        return None;
+    }
+    Some(s.clone())
+}
+
+/// What the GUI is told about an unresolved outbox row found by a reconcile.
+fn outbox_report(origin: &crate::account_manager::AccountStamp, row: crate::outbox::Unresolved) -> GuiEvent {
+    let (delivery, error) = match (row.state, row.interrupted) {
+        (crate::outbox::RowState::Failed, _) => (crate::message_model::DeliveryState::Failed, OUTBOX_FAILED_AGAIN_TEXT),
+        (_, true) => (crate::message_model::DeliveryState::DeliveryUnknown, OUTBOX_UNKNOWN_TEXT),
+        (_, false) => (crate::message_model::DeliveryState::DeliveryUnknown, OUTBOX_UNKNOWN_AGAIN_TEXT),
+    };
+    GuiEvent::SendFailed {
+        origin: origin.clone(),
+        client_message_id: row.client_id,
+        delivery,
+        thread_id: row.thread_id,
+        text: row.text,
+        error: error.into(),
     }
 }
 
@@ -1533,15 +1757,30 @@ pub(super) async fn expire_if_current(
             crate::account_manager::note_unmarked_expiry(&origin.uin, at);
         }
     }
+    LOGIN_ATTEMPTS.clear_installed(&mut sl);
     sl.logout();
     replace_poll_generation();
     true
+}
+
+/// Retry presses forwarded from the command loop to the `zpw_ws` supervisor.
+static WS_RETRY_TX: std::sync::OnceLock<
+    tokio::sync::mpsc::Sender<crate::connection_state::RetryTicket>,
+> = std::sync::OnceLock::new();
+
+/// The live sign-in generation (the poll generation id a GUI socket is started for); the
+/// connection banner only shows the snapshot of this generation.
+pub(super) fn live_link_generation() -> u64 {
+    POLL_STATE.current_with_id().0
 }
 
 /// The GUI's running `zpw_ws` socket and the identity it was started for.
 struct WsLink {
     rx: tokio::sync::mpsc::UnboundedReceiver<crate::socket::WsEvent>,
     status: tokio::sync::watch::Receiver<crate::socket::LinkStatus>,
+    /// False once the socket task dropped its status sender (stop waiting on changes).
+    status_open: bool,
+    retry: std::sync::Arc<crate::socket::ReconnectSignal>,
     identity: crate::ws_supervisor::LinkIdentity,
     gen: std::sync::Arc<tokio::sync::Mutex<crate::chat::PollState>>,
 }
@@ -1552,14 +1791,27 @@ const SWITCH_SETTLE_POLLS: u32 = 240;
 
 /// Confirm over HTTP a session the socket refused, and sign out only while that same
 /// session (account, cookie and poll generation) is still the live one and no switch is
-/// still being applied.
+/// still being applied. The verdict reaches the connection banner only while `rejection` is
+/// still the board's latest observation (see
+/// [`crate::connection_state::ConnectionBoard::resolve_rejection`]).
 async fn confirm_ws_rejection(
     session: std::sync::Arc<tokio::sync::Mutex<Session>>,
     identity: crate::ws_supervisor::LinkIdentity,
     gen: std::sync::Arc<tokio::sync::Mutex<crate::chat::PollState>>,
+    rejection: Option<u64>,
     gui_tx: GuiTx,
     ctx: egui::Context,
 ) {
+    let resolve = |ev: crate::connection_state::ConnEvent| {
+        rejection.and_then(|token| {
+            crate::connection_state::board().resolve_rejection_now(
+                &identity.stamp(),
+                identity.generation,
+                token,
+                &ev,
+            )
+        })
+    };
     let still_current = |s: &Session| {
         let sek = s.zpw_sek.clone().unwrap_or_default();
         POLL_STATE.is_current(&gen)
@@ -1608,6 +1860,9 @@ async fn confirm_ws_rejection(
             crate::logger::log_sync(&format!(
                 "WS auth rejection not confirmed over HTTP ({verdict:?}), retrying after cooldown"
             ));
+            if resolve(crate::connection_state::ConnEvent::Unavailable).is_some() {
+                ctx.request_repaint();
+            }
         }
         crate::ws_supervisor::RejectionAction::Expire => {
             if QR_LOGIN_ACTIVE.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1615,6 +1870,7 @@ async fn confirm_ws_rejection(
             }
             let origin = identity.stamp();
             if expire_if_current_gen(&session, &origin, &gen).await {
+                let _ = resolve(crate::connection_state::ConnEvent::SessionExpired);
                 let _ = gui_tx.send(GuiEvent::SessionExpired {
                     origin: origin.clone(),
                     reason: "Máy chủ Zalo từ chối phiên đăng nhập (zpw_sek đã hết hạn)".into(),
@@ -1652,6 +1908,7 @@ async fn expire_if_current_gen(
             crate::account_manager::note_unmarked_expiry(&origin.uin, at);
         }
     }
+    LOGIN_ATTEMPTS.clear_installed(&mut sl);
     sl.logout();
     replace_poll_generation();
     true
@@ -1685,11 +1942,13 @@ fn bump_mute_sync_epoch() -> u64 {
 }
 
 /// Fetch `/api/social/profile/getmute`, merge into `threads`, and emit `MuteSnapshotSynced`
-/// only when `getmute` succeeds (`error_code == 0`) for the currently active account.
+/// only when `getmute` succeeds (`error_code == 0`) for the currently active account and, when
+/// `gen` is given, while that poll generation is still current.
 pub(super) async fn sync_mute_snapshot_for_session(
     s: &Session,
     threads: &mut [crate::chat::Thread],
     gui_tx: &GuiTx,
+    gen: Option<&PollGen>,
 ) {
     let activation_gen = crate::account_manager::account_epoch();
     let uin = s
@@ -1709,6 +1968,7 @@ pub(super) async fn sync_mute_snapshot_for_session(
             }
             crate::unread::merge_mute_metadata(threads, &mute_resp);
             if session_matches_activation(s, &uin, activation_gen)
+                && gen.is_none_or(|g| POLL_STATE.is_current(g))
                 && MUTE_SYNC_EPOCH.load(std::sync::atomic::Ordering::SeqCst) == mute_epoch
             {
                 match crate::unread::extract_mute_map(&mute_resp, crate::login::unix_now()) {
@@ -1894,6 +2154,7 @@ async fn sync_archived_chat_status_for_session(
     s: &Session,
     gui_tx: &GuiTx,
     ctx: &egui::Context,
+    gen: Option<&PollGen>,
 ) {
     let uin = active_session_uin(s);
     let activation_gen = crate::account_manager::account_epoch();
@@ -1910,6 +2171,7 @@ async fn sync_archived_chat_status_for_session(
         Ok(Ok(Some(enabled))) => {
             let current_epoch = ARCHIVED_STATUS_EPOCH.load(std::sync::atomic::Ordering::SeqCst);
             if session_matches_activation(s, &uin, activation_gen)
+                && gen.is_none_or(|g| POLL_STATE.is_current(g))
                 && crate::chat::is_archived_status_epoch_current(start_epoch, current_epoch)
             {
                 let _ = gui_tx.send(GuiEvent::ArchivedChatStatusSynced {
@@ -1934,6 +2196,7 @@ async fn sync_archived_chat_list_for_session(
     s: &Session,
     gui_tx: &GuiTx,
     ctx: &egui::Context,
+    gen: Option<&PollGen>,
 ) {
     let uin = active_session_uin(s);
     let activation_gen = crate::account_manager::account_epoch();
@@ -1954,6 +2217,7 @@ async fn sync_archived_chat_list_for_session(
                     return;
                 };
                 if !session_matches_activation(s, &uin, activation_gen)
+                    || !gen.is_none_or(|g| POLL_STATE.is_current(g))
                     || ARCHIVED_LIST_EPOCH.load(std::sync::atomic::Ordering::SeqCst) != start_epoch
                 {
                     false
@@ -2130,14 +2394,21 @@ fn schedule_archived_resync_retry(
     }
 }
 
-fn spawn_archived_chat_sync_for_session(s: &Session, gui_tx: &GuiTx, ctx: &egui::Context) {
+/// Sync archived-chat status and list in the background; with `gen`, results are dropped once
+/// that poll generation is superseded.
+fn spawn_archived_chat_sync_for_session(
+    s: &Session,
+    gui_tx: &GuiTx,
+    ctx: &egui::Context,
+    gen: Option<PollGen>,
+) {
     let s_clone = s.clone();
     let gui_tx_clone = gui_tx.clone();
     let ctx_clone = ctx.clone();
     tokio::spawn(async move {
         tokio::join!(
-            sync_archived_chat_status_for_session(&s_clone, &gui_tx_clone, &ctx_clone),
-            sync_archived_chat_list_for_session(&s_clone, &gui_tx_clone, &ctx_clone),
+            sync_archived_chat_status_for_session(&s_clone, &gui_tx_clone, &ctx_clone, gen.as_ref()),
+            sync_archived_chat_list_for_session(&s_clone, &gui_tx_clone, &ctx_clone, gen.as_ref()),
         );
     });
 }
@@ -2184,7 +2455,7 @@ fn dispatch_archived_control_events(
         let gui_tx_clone = gui_tx.clone();
         let ctx_clone = ctx.clone();
         tokio::spawn(async move {
-            sync_archived_chat_list_for_session(&s_clone, &gui_tx_clone, &ctx_clone).await;
+            sync_archived_chat_list_for_session(&s_clone, &gui_tx_clone, &ctx_clone, None).await;
         });
     }
 }
@@ -2281,11 +2552,13 @@ async fn prefetch_missing_sticker_thumbnails(
     futures_util::future::join_all(futs).await;
 }
 
-/// Abort any in-flight QR or password login background task.
+/// Abort any in-flight QR or password login background task. Aborting is not synchronous, so
+/// the attempt generation is advanced first: a task still running can no longer publish.
 fn abort_pending_login_tasks(
     current_qr_task: &mut Option<tokio::task::JoinHandle<()>>,
     current_password_task: &mut Option<tokio::task::JoinHandle<()>>,
 ) {
+    LOGIN_ATTEMPTS.invalidate();
     if let Some(task) = current_qr_task.take() {
         task.abort();
     }
@@ -2312,6 +2585,7 @@ async fn reset_worker_session_state(session: &tokio::sync::Mutex<Session>) {
     reset_archived_chat_version();
     {
         let mut s = session.lock().await;
+        LOGIN_ATTEMPTS.clear_installed(&mut s);
         s.logout();
         replace_poll_generation();
     }
@@ -2339,6 +2613,7 @@ async fn forget_lock_and_sign_out_all_in(
     reset_archived_chat_version();
     {
         let mut s = session.lock().await;
+        LOGIN_ATTEMPTS.clear_installed(&mut s);
         s.logout();
         replace_poll_generation();
     }
@@ -2601,6 +2876,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                     &s,
                                                     &gui_tx_clone,
                                                     &ctx_clone,
+                                                    None,
                                                 )
                                                 .await;
                                             });
@@ -2974,6 +3250,18 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             }
                             let due_ids: Vec<i64> = due.iter().map(|m| m.id).collect();
                             for (index, item) in due.into_iter().enumerate() {
+                                match crate::scheduler::begin_send(&db_path, item.id) {
+                                    Ok(true) => {}
+                                    Ok(false) => continue,
+                                    Err(e) => {
+                                        crate::logger::log_error("worker::scheduler", &format!("claim check failed: {e}"));
+                                        let rest = due_ids[index..].to_vec();
+                                        if crate::scheduler::release_claimed_in(&db_path, &rest).is_err() {
+                                            unreleased.push((db_path.clone(), rest));
+                                        }
+                                        break;
+                                    }
+                                }
                                 let s = s_sched.lock().await.clone();
                                 if SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst)
                                     || s.login.is_none()
@@ -3369,6 +3657,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                     tokio::spawn(async move {
                         let mut link: Option<WsLink> = None;
                         let mut cooldown: Option<crate::ws_supervisor::Cooldown> = None;
+                        let (retry_tx, mut retry_rx) = tokio::sync::mpsc::channel(4);
+                        let _ = WS_RETRY_TX.set(retry_tx);
+                        let mut shown: Option<crate::connection_state::Snapshot> = None;
                         loop {
                             let (s_snap, wanted, wanted_gen, spawn_owner) = {
                                 let g = s_ws.lock().await;
@@ -3403,9 +3694,25 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             };
                             if let Some(wanted) = wanted {
                                 if let Some(owner) = spawn_owner {
-                                    let (rx, status) =
-                                        crate::socket::spawn_reserved(s_snap.clone(), owner);
-                                    link = Some(WsLink { rx, status, identity: wanted, gen: wanted_gen });
+                                    let handle =
+                                        crate::socket::spawn_reserved_with_retry(s_snap.clone(), owner);
+                                    let snap = crate::connection_state::board().record_now(
+                                        &wanted.stamp(),
+                                        wanted.generation,
+                                        &crate::connection_state::ConnEvent::Link(handle.status.borrow().clone()),
+                                    );
+                                    if shown.as_ref() != Some(&snap) {
+                                        ctx_ws.request_repaint();
+                                    }
+                                    shown = Some(snap);
+                                    link = Some(WsLink {
+                                        rx: handle.events,
+                                        status: handle.status,
+                                        status_open: true,
+                                        retry: handle.retry,
+                                        identity: wanted,
+                                        gen: wanted_gen,
+                                    });
                                 } else if link.as_ref().is_some_and(|l| l.identity != wanted) {
                                     link = None;
                                 }
@@ -3413,12 +3720,33 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     let ws_uin = l.identity.uin.clone();
                                     let ws_gen = l.identity.epoch;
                                     let mut ended = false;
-                                    match tokio::time::timeout(
-                                        Duration::from_millis(1500),
-                                        l.rx.recv(),
-                                    )
-                                    .await
-                                    {
+                                    let woke = tokio::select! {
+                                        ev = l.rx.recv() => Ok(ev),
+                                        changed = l.status.changed(), if l.status_open => {
+                                            l.status_open = changed.is_ok();
+                                            Err(())
+                                        }
+                                        Some(ticket) = retry_rx.recv() => {
+                                            let stamp = l.identity.stamp();
+                                            let status = l.status.borrow().clone();
+                                            if crate::connection_state::retry_applies(
+                                                &ticket,
+                                                &crate::account_manager::active_stamp(),
+                                                SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst),
+                                                live_link_generation(),
+                                                &crate::connection_state::RunningLink {
+                                                    stamp: &stamp,
+                                                    generation: l.identity.generation,
+                                                    status: &status,
+                                                },
+                                            ) {
+                                                l.retry.request(ticket.wait);
+                                            }
+                                            Err(())
+                                        }
+                                        _ = tokio::time::sleep(Duration::from_millis(1500)) => Err(()),
+                                    };
+                                    match woke {
                                         Ok(Some(ev)) => {
                                             if !session_matches_activation(&s_snap, &ws_uin, ws_gen)
                                                 || !POLL_STATE.is_current(&l.gen)
@@ -3616,9 +3944,18 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             }
                                         }
                                         Ok(None) => ended = true,
-                                        Err(_) => {}
+                                        Err(()) => {}
                                     }
                                     let status = l.status.borrow().clone();
+                                    let snap = crate::connection_state::board().record_now(
+                                        &l.identity.stamp(),
+                                        l.identity.generation,
+                                        &crate::connection_state::ConnEvent::Link(status.clone()),
+                                    );
+                                    if shown.as_ref() != Some(&snap) {
+                                        ctx_ws.request_repaint();
+                                    }
+                                    shown = Some(snap);
                                     if status == crate::socket::LinkStatus::Online {
                                         cooldown = None;
                                     }
@@ -3634,10 +3971,15 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                     &ended_link.identity,
                                                     tokio::time::Instant::now(),
                                                 ));
+                                                let rejection = crate::connection_state::board().pending_rejection(
+                                                    &ended_link.identity.stamp(),
+                                                    ended_link.identity.generation,
+                                                );
                                                 tokio::spawn(confirm_ws_rejection(
                                                     s_ws.clone(),
                                                     ended_link.identity,
                                                     ended_link.gen,
+                                                    rejection,
                                                     gui_tx_ws.clone(),
                                                     ctx_ws.clone(),
                                                 ));
@@ -3650,6 +3992,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             } else {
                                 link = None;
+                                crate::connection_state::board().clear();
+                                shown = None;
                                 tokio::time::sleep(Duration::from_secs(3)).await;
                             }
                         }
@@ -3761,6 +4105,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 &s_status,
                                                 &gui_tx_status,
                                                 &ctx_status,
+                                                None,
                                             )
                                             .await;
                                         });
@@ -3956,6 +4301,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 continue;
                             }
                         }
+                        WorkerCmd::SendMessage { origin, client_id: None, to_id, text, is_group } => WorkerCmd::SendMessage {
+                            origin,
+                            client_id: Some(crate::chat::next_client_message_id()),
+                            to_id,
+                            text,
+                            is_group,
+                        },
                         other => other,
                     };
                     if let Some(origin) = send_origin(&cmd) {
@@ -3963,6 +4315,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             || SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst)
                         {
                             crate::logger::log_error("worker::stale_account", "warning: dropped send: account changed");
+                            if let WorkerCmd::SendMessage { origin, client_id: Some(id), to_id, text, is_group } = &cmd {
+                                keep_dropped_send(origin, *id, to_id, *is_group, text).await;
+                            }
                             if let Some(failed) = dropped_send_failure(&cmd) {
                                 let _ = gui_tx.send(failed);
                                 egui_ctx.request_repaint();
@@ -4147,19 +4502,22 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             )
                             .await;
                         }
-                        WorkerCmd::SwitchAccount { target_uin, seq } => {
+                        WorkerCmd::ReconnectNow { ticket } => {
+                            if let Some(tx) = WS_RETRY_TX.get() {
+                                let _ = tx.try_send(ticket);
+                            }
+                        }
+                                                WorkerCmd::SwitchAccount { target_uin, seq } => {
                             if let Some(operation) = backup_operation.take() {
                                 operation.cancel();
                             }
                             // A login left pending by "add account" must not sign in
                             // after the user went back to an existing account.
                             QR_LOGIN_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
-                            if let Some(task) = current_qr_task.take() {
-                                task.abort();
-                            }
-                            if let Some(task) = current_password_task.take() {
-                                task.abort();
-                            }
+                            abort_pending_login_tasks(
+                                &mut current_qr_task,
+                                &mut current_password_task,
+                            );
                             let persisted = tokio::task::spawn_blocking(|| {
                                 crate::persist_queue::wait_settled(std::time::Duration::from_secs(5))
                             })
@@ -4184,6 +4542,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         &staged,
                                     ) {
                                         Ok(()) => {
+                                            LOGIN_ATTEMPTS.clear_installed(&mut s);
                                             *s = fresh;
                                             replace_poll_generation();
                                             if let Ok(mut kt) = KNOWN_THREADS.lock() {
@@ -4285,6 +4644,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 if let Some(operation) = backup_operation.take() {
                                     operation.cancel();
                                 }
+                                LOGIN_ATTEMPTS.invalidate();
                                 while BACKUP_RUNNING.load(std::sync::atomic::Ordering::SeqCst) {
                                     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                                 }
@@ -4882,6 +5242,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             if let Some(task) = current_qr_task.take() {
                                 task.abort();
                             }
+                            let ticket = LOGIN_ATTEMPTS.begin();
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
@@ -4889,12 +5250,16 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let handle = tokio::spawn(async move {
                                 {
                                     let mut s = session_clone.lock().await;
+                                    LOGIN_ATTEMPTS.clear_installed(&mut s);
                                     s.logout();
                                     replace_poll_generation();
                                 }
-                                let _ = gui_tx_clone
-                                    .send(GuiEvent::StatusUpdate("Đang xin mã QR mới…".into()));
-                                ctx_clone.request_repaint();
+                                send_login_event(
+                                    ticket,
+                                    &gui_tx_clone,
+                                    &ctx_clone,
+                                    GuiEvent::StatusUpdate("Đang xin mã QR mới…".into()),
+                                );
 
                                 let s_snap = { session_clone.lock().await.clone() };
                                 let q_res = crate::qr::request_qr(&s_snap, "vi").await;
@@ -4902,17 +5267,20 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 match q_res {
                                     Ok(q) => {
                                         let Some(img) = build_qr_color_image(&q) else {
-                                            let _ = gui_tx_clone.send(GuiEvent::QrFailed(
-                                                "Không thể tạo ảnh mã QR từ phản hồi máy chủ".into(),
-                                            ));
-                                            ctx_clone.request_repaint();
+                                            send_login_event(
+                                                ticket,
+                                                &gui_tx_clone,
+                                                &ctx_clone,
+                                                GuiEvent::QrFailed("Không thể tạo ảnh mã QR từ phản hồi máy chủ".into()),
+                                            );
                                             return;
                                         };
-                                        let _ = gui_tx_clone.send(GuiEvent::QrReady {
-                                            qr_login: q.clone(),
-                                            qr_image: img,
-                                        });
-                                        ctx_clone.request_repaint();
+                                        send_login_event(
+                                            ticket,
+                                            &gui_tx_clone,
+                                            &ctx_clone,
+                                            GuiEvent::QrReady { qr_login: q.clone(), qr_image: img },
+                                        );
 
                                         match crate::qr::wait_for_scan(&s_snap, &q).await {
                                             Ok(scanned) => {
@@ -4934,17 +5302,17 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 } else {
                                                     scanned_name.as_str()
                                                 };
-                                                let _ =
-                                                    gui_tx_clone.send(GuiEvent::QrScanned {
-                                                        name: name.to_string(),
-                                                    });
-                                                ctx_clone.request_repaint();
+                                                send_login_event(
+                                                    ticket,
+                                                    &gui_tx_clone,
+                                                    &ctx_clone,
+                                                    GuiEvent::QrScanned { name: name.to_string() },
+                                                );
 
                                                 match crate::qr::confirm(&s_snap, &q).await {
                                                     Ok(resp) => {
                                                         QR_LOGIN_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
-                                                        let mut s = session_clone.lock().await;
-                                                        replace_poll_generation();
+                                                        let mut s = session_clone.lock().await.clone();
                                                         if let Some(sek) =
                                                             crate::qr::extract_zpw_sek(&resp)
                                                         {
@@ -4955,12 +5323,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                                 &mut s, data,
                                                             );
                                                         }
-                                                        let _ = s.save_to_file("session.json");
 
                                                         if let Ok(info) =
                                                             crate::login::get_login_info(&s).await
                                                         {
-                                                            if let Some(cfg) = info.get("data") {
+                                                            if let Some(cfg) = crate::login::login_info_data(&info) {
                                                                 crate::login::apply_login_config(
                                                                     &mut s, cfg,
                                                                 );
@@ -4979,46 +5346,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                                 li.avatar = scanned_avatar.clone();
                                                             }
                                                         }
-                                                        let _ = s.save_to_file("session.json");
-
-                                                        let uin = s
-                                                            .login
-                                                            .as_ref()
-                                                            .map(|l| l.uin.clone())
-                                                            .unwrap_or_default();
-                                                        crate::account_manager::set_active_uin(&uin);
-                                                        let login_epoch =
-                                                            crate::account_manager::account_epoch();
-                                                        reset_archived_chat_version();
-                                                        crate::history_sync::reset_for_account_switch();
-                                                        if let Ok(mut kt) = KNOWN_THREADS.lock() {
-                                                            *kt = (String::new(), 0, Vec::new());
-                                                        }
-                                                        if let Ok(mut vt) = VANISH_THREADS.lock() {
-                                                            *vt = (String::new(), 0, Vec::new());
-                                                        }
-                                                        // Best effort: list the account in the
-                                                        // account menu before its first switch.
-                                                        let _ = crate::account_manager::save_current_account_snapshot(&uin);
-                                                        crate::background_accounts::request_reconcile();
-                                                        let dname = s
-                                                            .login
-                                                            .as_ref()
-                                                            .map(|l| l.display_name.clone())
-                                                            .unwrap_or_default();
-                                                        let u_ava = s
-                                                            .login
-                                                            .as_ref()
-                                                            .map(|l| l.avatar.clone())
-                                                            .filter(|a| !a.is_empty());
-                                                        let _ = gui_tx_clone.send(
-                                                            GuiEvent::LoginSuccess {
-                                                                name: dname,
-                                                                uin: uin.clone(),
-                                                                avatar: u_ava,
-                                                            },
-                                                        );
-                                                        ctx_clone.request_repaint();
+                                                        let Some((uin, login_epoch, poll_gen)) =
+                                                            install_login(&session_clone, ticket, s.clone(), &gui_tx_clone, &ctx_clone).await
+                                                        else {
+                                                            return;
+                                                        };
 
                                                         let mut list: Vec<Thread> = Vec::new();
                                                         if let Ok(friends) =
@@ -5061,7 +5393,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                                         t.presentation.is_friend = Some(friend_ids.contains(&t.id));
                                                                     }
                                                                 }
-                                                                if session_matches_activation(&s, &uin, login_epoch) {
+                                                                if login_still_current(&session_clone, &poll_gen, &uin, login_epoch).await {
                                                                     let _ = gui_tx_clone.send(GuiEvent::FriendsLoaded {
                                                                         account: uin.clone(),
                                                                         epoch: login_epoch,
@@ -5100,9 +5432,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                             &mut list,
                                                             crate::store::MessageStore::PRELOAD_MSGS,
                                                         );
-                                                        {
-                                                            let gen = POLL_STATE.current();
-                                                            let mut ps = gen.lock().await;
+                                                        if login_still_current(&session_clone, &poll_gen, &uin, login_epoch).await {
+                                                            let mut ps = poll_gen.lock().await;
                                                             let _ = crate::chat::poll_new_messages(
                                                                 &s, &mut ps, &mut list,
                                                             )
@@ -5112,12 +5443,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                             &s,
                                                             &mut list,
                                                             &gui_tx_clone,
+                                                            Some(&poll_gen),
                                                         )
                                                         .await;
                                                         if let Ok(pinned_resp) = crate::chat::get_pinned(&s).await {
                                                             if let Some(pids) = crate::chat::parse_pinned_conversations_checked(&pinned_resp) {
                                                                 crate::chat::apply_pinned_threads(&mut list, &pids);
-                                                                if session_matches_activation(&s, &uin, login_epoch) {
+                                                                if login_still_current(&session_clone, &poll_gen, &uin, login_epoch).await {
                                                                     let _ = gui_tx_clone.send(GuiEvent::PinnedSnapshotSynced {
                                                                         account: uin.clone(),
                                                                         epoch: login_epoch,
@@ -5130,9 +5462,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                             &s,
                                                             &gui_tx_clone,
                                                             &ctx_clone,
+                                                            Some(poll_gen.clone()),
                                                         );
                                                         let sync_snapshot = list.clone();
-                                                        if session_matches_activation(&s, &uin, login_epoch) {
+                                                        if login_still_current(&session_clone, &poll_gen, &uin, login_epoch).await {
                                                             let _ = gui_tx_clone
                                                                 .send(GuiEvent::ThreadsUpdated {
                                                                     account: uin.clone(),
@@ -5166,18 +5499,22 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                         });
                                                     }
                                                     Err(e) => {
-                                                        let _ = gui_tx_clone.send(GuiEvent::QrFailed(
-                                                            format!("Xác nhận đăng nhập QR thất bại: {e}"),
-                                                        ));
-                                                        ctx_clone.request_repaint();
+                                                        send_login_event(
+                                                            ticket,
+                                                            &gui_tx_clone,
+                                                            &ctx_clone,
+                                                            GuiEvent::QrFailed(format!("Xác nhận đăng nhập QR thất bại: {e}")),
+                                                        );
                                                     }
                                                 }
                                             }
                                             Err(e) => {
-                                                let _ = gui_tx_clone.send(GuiEvent::QrFailed(
-                                                    format!("Quét QR thất bại hoặc hết hạn: {e}"),
-                                                ));
-                                                ctx_clone.request_repaint();
+                                                send_login_event(
+                                                    ticket,
+                                                    &gui_tx_clone,
+                                                    &ctx_clone,
+                                                    GuiEvent::QrFailed(format!("Quét QR thất bại hoặc hết hạn: {e}")),
+                                                );
                                             }
                                         }
                                     }
@@ -5186,9 +5523,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         if let Some(secs) = crate::qr::parse_rate_limit_wait_secs(&err_str) {
                                             set_qr_cooldown(secs);
                                         }
-                                        let _ = gui_tx_clone
-                                            .send(GuiEvent::QrFailed(err_str));
-                                        ctx_clone.request_repaint();
+                                        send_login_event(ticket, &gui_tx_clone, &ctx_clone, GuiEvent::QrFailed(err_str));
                                     }
                                 }
                             });
@@ -5440,6 +5775,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         &s,
                                         &mut list,
                                         &gui_tx_clone,
+                                        None,
                                     )
                                     .await;
                                     if let Ok(pinned_resp) = crate::chat::get_pinned(&s).await {
@@ -5455,7 +5791,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         }
                                     }
                                     if session_matches_activation(&s, &refresh_uin, req_epoch) {
-                                        spawn_archived_chat_sync_for_session(&s, &gui_tx_clone, &ctx_clone);
+                                        spawn_archived_chat_sync_for_session(&s, &gui_tx_clone, &ctx_clone, None);
                                     }
                                     let total_msgs: usize =
                                         list.iter().map(|t| t.messages.len()).sum();
@@ -6918,33 +7254,68 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
-                            tokio::spawn(async move {
-                                let s = session_clone.lock().await.clone();
-                                if stale_origin(&s, &origin, "text send") {
-                                    let id = client_id.unwrap_or_else(crate::chat::next_client_message_id);
-                                    let _ = gui_tx_clone.send(stale_send_failure(&origin, id, &to_id, &text));
+                            let client_id = client_id.unwrap_or_else(crate::chat::next_client_message_id);
+                            let gen = POLL_STATE.current();
+                            let recording = begin_outbox(&origin, client_id, &to_id, is_group, &text);
+                            let lane = crate::send_queue::LaneKey::new(&origin, &to_id);
+                            crate::send_queue::lanes().submit(lane, Box::pin(async move {
+                                let entry = match recording.await {
+                                    Ok(Ok(entry)) => entry,
+                                    _ => {
+                                        crate::logger::log_error("worker::outbox", "send not recorded in the outbox; not sent");
+                                        let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                            origin: origin.clone(),
+                                            client_message_id: client_id.to_string(),
+                                            delivery: crate::message_model::DeliveryState::Failed,
+                                            thread_id: to_id,
+                                            text,
+                                            error: OUTBOX_RECORD_FAILED_TEXT.into(),
+                                        });
+                                        ctx_clone.request_repaint();
+                                        return;
+                                    }
+                                };
+                                let Some(s) = session_for_send(&session_clone, &origin, &gen).await else {
+                                    finish_outbox(&origin, entry, Some(crate::message_model::DeliveryState::Failed)).await;
+                                    let _ = gui_tx_clone.send(stale_send_failure(&origin, client_id, &to_id, &text));
                                     ctx_clone.request_repaint();
                                     return;
-                                }
-                                let client_id =
-                                    client_id.unwrap_or_else(crate::chat::next_client_message_id);
+                                };
                                 if let Some(found_url) = crate::chat::extract_first_url(&text) {
-                                    let meta = crate::chat::parse_link_metadata(&s, &found_url)
+                                    let meta = match crate::chat::composed_link_metadata(&origin.uin, &found_url) {
+                                        Some(meta) => meta,
+                                        None => tokio::time::timeout(
+                                            LINK_PREVIEW_SEND_BUDGET,
+                                            crate::chat::parse_link_metadata(&s, &found_url),
+                                        )
                                         .await
-                                        .unwrap_or_else(|_| crate::chat::LinkMetadata {
+                                        .ok()
+                                        .and_then(Result::ok)
+                                        .unwrap_or_else(|| crate::chat::LinkMetadata {
                                             url: found_url.clone(),
                                             title: found_url.clone(),
                                             desc: String::new(),
                                             thumb: String::new(),
                                             src: "Liên kết".into(),
-                                        });
+                                        }),
+                                    };
                                     let _ =
                                         gui_tx_clone.send(GuiEvent::LinkPreviewReady { origin: origin.clone(), meta: meta.clone() });
-                                    match crate::chat::send_link_message_with_client_id(
-                                        &s, &to_id, &text, &meta, is_group, client_id)
+                                    let Some(s) = session_for_send(&session_clone, &origin, &gen).await else {
+                                        finish_outbox(&origin, entry, Some(crate::message_model::DeliveryState::Failed)).await;
+                                        let _ = gui_tx_clone.send(stale_send_failure(&origin, client_id, &to_id, &text));
+                                        ctx_clone.request_repaint();
+                                        return;
+                                    };
+                                    let may_fall_back = || async {
+                                        session_for_send(&session_clone, &origin, &gen).await.is_some()
+                                    };
+                                    match crate::chat::send_link_message_guarded(
+                                        &s, &to_id, &text, &meta, is_group, client_id, may_fall_back)
                                     .await
                                     {
                                         Ok(resp) => {
+                                            finish_outbox(&origin, entry, None).await;
                                             let msg_id = extract_msg_id(&resp);
                                             let now = crate::ui::clock();
                                             let final_id = if msg_id.is_empty() {
@@ -6995,10 +7366,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         Err(e) => {
                                             let err_s = e.to_string();
                                             crate::logger::log_error("gui::send_link", &err_s);
+                                            let delivery = crate::outgoing::failure_state(&e);
+                                            finish_outbox(&origin, entry, Some(delivery)).await;
                                             let _ = gui_tx_clone.send(GuiEvent::SendFailed {
                                                 origin: origin.clone(),
                                                 client_message_id: client_id.to_string(),
-                                                delivery: crate::outgoing::failure_state(&e),
+                                                delivery,
                                                 thread_id: to_id,
                                                 text,
                                                 error: err_s,
@@ -7016,6 +7389,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 };
                                 match res {
                                     Ok(resp) => {
+                                        finish_outbox(&origin, entry, None).await;
                                         let msg_id = extract_msg_id(&resp);
                                         let _ = gui_tx_clone.send(GuiEvent::MessageSent {
                                             origin: origin.clone(),
@@ -7029,10 +7403,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     Err(e) => {
                                         let err_s = e.to_string();
                                         crate::logger::log_error("gui::send_message", &err_s);
+                                        let delivery = crate::outgoing::failure_state(&e);
+                                        finish_outbox(&origin, entry, Some(delivery)).await;
                                         let _ = gui_tx_clone.send(GuiEvent::SendFailed {
                                             origin: origin.clone(),
                                             client_message_id: client_id.to_string(),
-                                            delivery: crate::outgoing::failure_state(&e),
+                                            delivery,
                                             thread_id: to_id,
                                             text,
                                             error: err_s.clone(),
@@ -7040,7 +7416,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         if crate::session::SessionStatus::from_error(&e)
                                             == crate::session::SessionStatus::Expired
                                             && !QR_LOGIN_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
-                                            && expire_if_current(&session_clone, &origin).await
+                                            && expire_if_current_gen(&session_clone, &origin, &gen).await
                                             {
                                                 let _ = gui_tx_clone.send(GuiEvent::SessionExpired {
                                                     origin: origin.clone(),
@@ -7053,6 +7429,40 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         ctx_clone.request_repaint();
                                     }
                                 }
+                            }));
+                        }
+                        WorkerCmd::ReconcileOutbox { origin } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let db_path = crate::store::db_path_for_account(&origin.uin);
+                                let uin = origin.uin.clone();
+                                let found = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<crate::outbox::Unresolved>> {
+                                    let store = crate::store::MessageStore::open(&db_path)?;
+                                    crate::outbox::reconcile(&store.conn, &uin)
+                                })
+                                .await;
+                                let rows = match found {
+                                    Ok(Ok(rows)) => rows,
+                                    _ => {
+                                        crate::logger::log_error("worker::outbox", "could not reconcile the outbox");
+                                        return;
+                                    }
+                                };
+                                if rows.is_empty() {
+                                    return;
+                                }
+                                {
+                                    let s = session_clone.lock().await;
+                                    if stale_origin(&s, &origin, "outbox report") {
+                                        return;
+                                    }
+                                }
+                                for row in rows {
+                                    let _ = gui_tx_clone.send(outbox_report(&origin, row));
+                                }
+                                ctx_clone.request_repaint();
                             });
                         }
                         WorkerCmd::SendAutoReply { origin, to_id, text, is_group } => {
@@ -8222,6 +8632,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     return;
                                 }
                                 if let Ok(meta) = crate::chat::parse_link_metadata(&s, &url).await {
+                                    crate::chat::remember_composed_link_metadata(&origin.uin, &meta);
                                     let _ = gui_tx_clone.send(GuiEvent::LinkPreviewReady { origin, meta });
                                     ctx_clone.request_repaint();
                                 }
@@ -8939,167 +9350,147 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
-                            if let Some(task) = current_password_task.take() {
-                                task.abort();
-                            }
+                            abort_pending_login_tasks(
+                                &mut current_qr_task,
+                                &mut current_password_task,
+                            );
+                            QR_LOGIN_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+                            let ticket = LOGIN_ATTEMPTS.begin();
                             current_password_task = Some(tokio::spawn(async move {
                                 let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(
                                     "Đang xác thực tài khoản…".into(),
                                 ));
                                 ctx_clone.request_repaint();
-                                let mut s = session_clone.lock().await;
+                                let mut s = session_clone.lock().await.clone();
                                 match crate::login::login_by_password(&mut s, &phone, &pass, "VN")
                                     .await
                                 {
                                     Ok(_) => {
                                         QR_LOGIN_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
-                                        replace_poll_generation();
-                                        if let Ok(info) = crate::login::get_login_info(&s).await {
-                                            if let Some(cfg) = info.get("data") {
-                                                crate::login::apply_login_config(&mut s, cfg);
-                                                s.apply_server_info(cfg);
-                                                // Labels the account when no profile name is known.
-                                                if let Some(ref mut li) = s.login {
-                                                    li.phone = crate::session::display_phone(&phone);
-                                                }
-                                                let _ = s.save_to_file("session.json");
+                                        let cfg = match crate::login::get_login_info(&s).await {
+                                            Ok(info) => crate::login::login_info_data(&info).cloned(),
+                                            Err(_) => None,
+                                        };
+                                        let Some(cfg) = cfg else {
+                                            report_login_info_missing(ticket, &gui_tx_clone, &ctx_clone);
+                                            return;
+                                        };
+                                        crate::login::apply_login_config(&mut s, &cfg);
+                                        s.apply_server_info(&cfg);
+                                        // Labels the account when no profile name is known.
+                                        if let Some(ref mut li) = s.login {
+                                            li.phone = crate::session::display_phone(&phone);
+                                        }
+                                        let Some((uin, login_epoch, poll_gen)) =
+                                            install_login(&session_clone, ticket, s.clone(), &gui_tx_clone, &ctx_clone).await
+                                        else {
+                                            return;
+                                        };
 
-                                                let uin = s
-                                                    .login
-                                                    .as_ref()
-                                                    .map(|l| l.uin.clone())
-                                                    .unwrap_or_default();
-                                                crate::account_manager::set_active_uin(&uin);
-                                                let login_epoch =
-                                                    crate::account_manager::account_epoch();
-                                                reset_archived_chat_version();
-                                                crate::history_sync::reset_for_account_switch();
-                                                if let Ok(mut kt) = KNOWN_THREADS.lock() {
-                                                    *kt = (String::new(), 0, Vec::new());
+                                        let mut list: Vec<Thread> = Vec::new();
+                                        if let Ok(friends) =
+                                            crate::chat::get_friends(&s).await
+                                        {
+                                            for ft in friends {
+                                                if let Some(ex) =
+                                                    list.iter_mut().find(|t| t.id == ft.id)
+                                                {
+                                                    crate::chat::adopt_thread_name(
+                                                        ex,
+                                                        ft.name,
+                                                        ft.presentation.contact_name,
+                                                    );
+                                                    if crate::chat::should_replace_avatar(
+                                                        ex.avatar.as_deref(),
+                                                        ft.avatar.as_deref(),
+                                                    ) {
+                                                        ex.avatar = ft.avatar;
+                                                    }
+                                                    ex.is_group =
+                                                        ex.is_group || ft.is_group;
+                                                } else {
+                                                    list.push(ft);
                                                 }
-                                                if let Ok(mut vt) = VANISH_THREADS.lock() {
-                                                    *vt = (String::new(), 0, Vec::new());
+                                            }
+                                        }
+                                        if let Ok(groups) =
+                                            crate::chat::get_groups(&s).await
+                                        {
+                                            for gt in groups {
+                                                if let Some(ex) =
+                                                    list.iter_mut().find(|t| t.id == gt.id)
+                                                {
+                                                    if !gt.name.is_empty() {
+                                                        ex.name = gt.name;
+                                                    }
+                                                    if crate::chat::should_replace_avatar(
+                                                        ex.avatar.as_deref(),
+                                                        gt.avatar.as_deref(),
+                                                    ) {
+                                                        ex.avatar = gt.avatar;
+                                                    }
+                                                    ex.presentation.posting_restricted = gt.presentation.posting_restricted;
+                                                    ex.is_group = true;
+                                                } else {
+                                                    list.push(gt);
                                                 }
-                                                let _ = crate::account_manager::save_current_account_snapshot(&uin);
-                                                let name = s
-                                                    .login
-                                                    .as_ref()
-                                                    .map(|l| l.display_name.clone())
-                                                    .unwrap_or_default();
-                                                let u_ava = s
-                                                    .login
-                                                    .as_ref()
-                                                    .map(|l| l.avatar.clone())
-                                                    .filter(|a| !a.is_empty());
-                                                let _ = gui_tx_clone.send(GuiEvent::LoginSuccess {
-                                                    name,
-                                                    uin: uin.clone(),
-                                                    avatar: u_ava,
+                                            }
+                                        }
+                                        let db_path = crate::store::db_path_for_account(&uin);
+                                        crate::store::load_history_into_threads(
+                                            &db_path,
+                                            &mut list,
+                                            crate::store::MessageStore::PRELOAD_MSGS,
+                                        );
+                                        if login_still_current(&session_clone, &poll_gen, &uin, login_epoch).await {
+                                            let mut ps = poll_gen.lock().await;
+                                            let _ = crate::chat::poll_new_messages(
+                                                &s, &mut ps, &mut list,
+                                            )
+                                            .await;
+                                        }
+                                        sync_mute_snapshot_for_session(
+                                            &s,
+                                            &mut list,
+                                            &gui_tx_clone,
+                                            Some(&poll_gen),
+                                        )
+                                        .await;
+                                        spawn_archived_chat_sync_for_session(
+                                            &s,
+                                            &gui_tx_clone,
+                                            &ctx_clone,
+                                            Some(poll_gen.clone()),
+                                        );
+                                        let sync_snapshot = list.clone();
+                                        if login_still_current(&session_clone, &poll_gen, &uin, login_epoch).await {
+                                            let _ = gui_tx_clone
+                                                .send(GuiEvent::ThreadsUpdated {
+                                                    account: uin.clone(),
+                                                    epoch: login_epoch,
+                                                    threads: list,
                                                 });
-                                                ctx_clone.request_repaint();
+                                            ctx_clone.request_repaint();
 
-                                                let mut list: Vec<Thread> = Vec::new();
-                                                if let Ok(friends) =
-                                                    crate::chat::get_friends(&s).await
-                                                {
-                                                    for ft in friends {
-                                                        if let Some(ex) =
-                                                            list.iter_mut().find(|t| t.id == ft.id)
-                                                        {
-                                                            crate::chat::adopt_thread_name(
-                                                                ex,
-                                                                ft.name,
-                                                                ft.presentation.contact_name,
-                                                            );
-                                                            if crate::chat::should_replace_avatar(
-                                                                ex.avatar.as_deref(),
-                                                                ft.avatar.as_deref(),
-                                                            ) {
-                                                                ex.avatar = ft.avatar;
-                                                            }
-                                                            ex.is_group =
-                                                                ex.is_group || ft.is_group;
-                                                        } else {
-                                                            list.push(ft);
-                                                        }
-                                                    }
-                                                }
-                                                if let Ok(groups) =
-                                                    crate::chat::get_groups(&s).await
-                                                {
-                                                    for gt in groups {
-                                                        if let Some(ex) =
-                                                            list.iter_mut().find(|t| t.id == gt.id)
-                                                        {
-                                                            if !gt.name.is_empty() {
-                                                                ex.name = gt.name;
-                                                            }
-                                                            if crate::chat::should_replace_avatar(
-                                                                ex.avatar.as_deref(),
-                                                                gt.avatar.as_deref(),
-                                                            ) {
-                                                                ex.avatar = gt.avatar;
-                                                            }
-                                                            ex.presentation.posting_restricted = gt.presentation.posting_restricted;
-                                                            ex.is_group = true;
-                                                        } else {
-                                                            list.push(gt);
-                                                        }
-                                                    }
-                                                }
-                                                let db_path = crate::store::db_path_for_account(&uin);
-                                                crate::store::load_history_into_threads(
-                                                    &db_path,
-                                                    &mut list,
-                                                    crate::store::MessageStore::PRELOAD_MSGS,
+                                            // Automatically sync Cloud/Group messages upon password login without spamming phone prompt (#73)
+                                            if let Some(wtx) = WORKER_TX.get() {
+                                                let _ = wtx.send(
+                                                    WorkerCmd::SyncPhoneMessages {
+                                                        origin: crate::account_manager::AccountStamp::new(uin.clone(), login_epoch),
+                                                        threads: sync_snapshot,
+                                                        send_phone_prompt: false,
+                                                    },
                                                 );
-                                                {
-                                                    let gen = POLL_STATE.current();
-                                                    let mut ps = gen.lock().await;
-                                                    let _ = crate::chat::poll_new_messages(
-                                                        &s, &mut ps, &mut list,
-                                                    )
-                                                    .await;
-                                                }
-                                                sync_mute_snapshot_for_session(
-                                                    &s,
-                                                    &mut list,
-                                                    &gui_tx_clone,
-                                                )
-                                                .await;
-                                                spawn_archived_chat_sync_for_session(
-                                                    &s,
-                                                    &gui_tx_clone,
-                                                    &ctx_clone,
-                                                );
-                                                let sync_snapshot = list.clone();
-                                                if session_matches_activation(&s, &uin, login_epoch) {
-                                                    let _ = gui_tx_clone
-                                                        .send(GuiEvent::ThreadsUpdated {
-                                                            account: uin.clone(),
-                                                            epoch: login_epoch,
-                                                            threads: list,
-                                                        });
-                                                    ctx_clone.request_repaint();
-
-                                                    // Automatically sync Cloud/Group messages upon password login without spamming phone prompt (#73)
-                                                    if let Some(wtx) = WORKER_TX.get() {
-                                                        let _ = wtx.send(
-                                                            WorkerCmd::SyncPhoneMessages {
-                                                                origin: crate::account_manager::AccountStamp::new(uin.clone(), login_epoch),
-                                                                threads: sync_snapshot,
-                                                                send_phone_prompt: false,
-                                                            },
-                                                        );
-                                                    }
-                                                }
                                             }
                                         }
                                     }
                                     Err(e) => {
-                                        let _ = gui_tx_clone
-                                            .send(GuiEvent::LoginFailed(e.to_string()));
-                                        ctx_clone.request_repaint();
+                                        send_login_event(
+                                            ticket,
+                                            &gui_tx_clone,
+                                            &ctx_clone,
+                                            GuiEvent::LoginFailed(e.to_string()),
+                                        );
                                     }
                                 }
                             }));

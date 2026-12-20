@@ -420,12 +420,13 @@ pub fn classify_auth_rejection(code: i64) -> SocketExit {
 /// Link state published by [`spawn_with_status`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkStatus {
-    /// First attempt in progress.
+    /// A connection attempt is in progress (the first one, or one after a backoff).
     Connecting,
     /// Authenticated.
     Online,
     /// Waiting before reconnect attempt `attempt` (1-based, reset after a successful auth).
-    Reconnecting { attempt: u32 },
+    /// `wait` identifies this backoff wait uniquely in the process (see [`ReconnectSignal`]).
+    Reconnecting { attempt: u32, wait: u64 },
     /// The server refused the session; the task has ended.
     AuthRejected { code: i64 },
 }
@@ -1298,7 +1299,67 @@ pub fn spawn_reserved(
     sess: Session,
     owner: u64,
 ) -> (mpsc::UnboundedReceiver<WsEvent>, watch::Receiver<LinkStatus>) {
-    spawn_task(sess, SocketRole::Active, Some(owner))
+    spawn_task(sess, SocketRole::Active, Some(owner), std::sync::Arc::new(ReconnectSignal::new()))
+}
+
+/// Source of backoff wait ids: unique and increasing for the whole process, never reset.
+static NEXT_BACKOFF_WAIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_backoff_wait() -> u64 {
+    NEXT_BACKOFF_WAIT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// "Reconnect now" for a socket waiting out its transport backoff.
+///
+/// Every backoff wait has a unique id, published in [`LinkStatus::Reconnecting`]. A request
+/// names the wait it is about, and the socket task itself ends a wait early only when the id
+/// is its own: a request about an earlier outage, a wait that already ended, or another
+/// socket never shortens a different wait, and repeated requests end one wait at most.
+#[derive(Debug, Default)]
+pub struct ReconnectSignal {
+    requested: std::sync::atomic::AtomicU64,
+    wake: tokio::sync::Notify,
+}
+
+impl ReconnectSignal {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Cut backoff wait `wait` short if it is still in progress.
+    pub fn request(&self, wait: u64) {
+        self.requested.store(wait, std::sync::atomic::Ordering::SeqCst);
+        self.wake.notify_waiters();
+    }
+
+    /// Resolve once a request names `wait`. The waiter is registered before the id is read, so
+    /// a request stored after the read still wakes it.
+    async fn requested(&self, wait: u64) {
+        loop {
+            let woken = self.wake.notified();
+            if self.requested.load(std::sync::atomic::Ordering::SeqCst) == wait {
+                return;
+            }
+            woken.await;
+        }
+    }
+}
+
+/// A running socket task of the GUI: its events, its link status and a way to cut the current
+/// reconnect wait short.
+pub struct LinkHandle {
+    pub events: mpsc::UnboundedReceiver<WsEvent>,
+    pub status: watch::Receiver<LinkStatus>,
+    /// Makes a socket waiting out its transport backoff reconnect at once (see
+    /// [`run_link_loop_with_retry`]); it never bypasses an authentication stop.
+    pub retry: std::sync::Arc<ReconnectSignal>,
+}
+
+/// [`spawn_reserved`] with a retry handle for the "Thử lại" button.
+pub fn spawn_reserved_with_retry(sess: Session, owner: u64) -> LinkHandle {
+    let retry = std::sync::Arc::new(ReconnectSignal::new());
+    let (events, status) = spawn_task(sess, SocketRole::Active, Some(owner), retry.clone());
+    LinkHandle { events, status, retry }
 }
 
 /// [`spawn_passive`] plus the link status (see [`spawn_with_status`]).
@@ -1325,13 +1386,14 @@ fn spawn_with_role(
         SocketRole::Active => Some(reserve_active_owner()),
         SocketRole::Passive => None,
     };
-    spawn_task(sess, role, owner)
+    spawn_task(sess, role, owner, std::sync::Arc::new(ReconnectSignal::new()))
 }
 
 fn spawn_task(
     sess: Session,
     role: SocketRole,
     owner: Option<u64>,
+    retry: std::sync::Arc<ReconnectSignal>,
 ) -> (mpsc::UnboundedReceiver<WsEvent>, watch::Receiver<LinkStatus>) {
     let (tx, rx) = mpsc::unbounded_channel();
     let (status_tx, status_rx) = watch::channel(LinkStatus::Connecting);
@@ -1341,7 +1403,7 @@ fn spawn_task(
             let sess = sess.clone();
             async move { connect_ws(&sess, endpoint_idx, deadline).await }
         };
-        run_link_loop(connect, &tx, role, owner, &status_tx).await;
+        run_link_loop_with_retry(connect, &tx, role, owner, &status_tx, &retry).await;
     });
     (rx, status_rx)
 }
@@ -1448,11 +1510,33 @@ fn build_ws_request(
 /// loop: the receiver was dropped, the socket was superseded, or the session was refused
 /// (published as [`LinkStatus::AuthRejected`] before returning).
 pub async fn run_link_loop<S, C, Fut>(
+    connect: C,
+    tx: &mpsc::UnboundedSender<WsEvent>,
+    role: SocketRole,
+    owner: Option<u64>,
+    status: &watch::Sender<LinkStatus>,
+) -> SocketExit
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+    C: FnMut(usize, tokio::time::Instant) -> Fut,
+    Fut: std::future::Future<Output = std::result::Result<WebSocketStream<S>, SocketExit>>,
+{
+    let retry = ReconnectSignal::new();
+    run_link_loop_with_retry(connect, tx, role, owner, status, &retry).await
+}
+
+/// [`run_link_loop`] whose transport backoff ends early when `retry` is requested during that
+/// wait: the next attempt starts at once, keeping the endpoint rotation, cursors and
+/// accumulated backoff. Every attempt after a backoff is published as
+/// [`LinkStatus::Connecting`], so `Reconnecting` means "waiting out a backoff" only. A stop
+/// after an authentication refusal or supersession is never retried.
+pub async fn run_link_loop_with_retry<S, C, Fut>(
     mut connect: C,
     tx: &mpsc::UnboundedSender<WsEvent>,
     role: SocketRole,
     owner: Option<u64>,
     status: &watch::Sender<LinkStatus>,
+    retry: &ReconnectSignal,
 ) -> SocketExit
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -1499,7 +1583,8 @@ where
         backoff = next_backoff;
         let delay = jittered_delay(delay_secs, random_unit());
         attempt = attempt.saturating_add(1);
-        status.send_replace(LinkStatus::Reconnecting { attempt });
+        let wait = next_backoff_wait();
+        status.send_replace(LinkStatus::Reconnecting { attempt, wait });
         if role == SocketRole::Active {
             crate::logger::log_sync(&format!(
                 "WS active disconnected ({exit}), reconnecting in {}ms",
@@ -1513,7 +1598,9 @@ where
             _ = tx.closed() => return SocketExit::Closed(RECEIVER_DROPPED.into()),
             _ = superseded(owner) => return SocketExit::Superseded,
             _ = tokio::time::sleep(delay) => {}
+            _ = retry.requested(wait) => trace("reconnect requested"),
         }
+        status.send_replace(LinkStatus::Connecting);
     }
 }
 
