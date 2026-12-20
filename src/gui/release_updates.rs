@@ -1,26 +1,82 @@
 use super::*;
 
+/// Render release notes as titled sections of bulleted entries: the bold lead sits on
+/// its own line and the explanation wraps under it with a hanging indent.
 pub(super) fn render_notes(ui: &mut egui::Ui, body: &str, pal: &ThemePalette) {
-    let groups = crate::release_notes::groups(body);
-    if groups.is_empty() {
-        ui.label("Chưa có mô tả cho phiên bản này. Có thể xem trang phát hành trên GitHub.");
-    }
-    for (heading, lines) in groups {
+    let sections = crate::release_notes::sections(body);
+    if sections.is_empty() {
         ui.label(
-            RichText::new(heading)
-                .role(TextRole::Label)
-                .strong()
-                .color(pal.text_primary),
+            RichText::new("Chưa có mô tả cho phiên bản này. Có thể xem trang phát hành trên GitHub.")
+                .role(TextRole::Body)
+                .color(pal.text_secondary),
         );
-        for line in lines {
-            ui.label(
-                RichText::new(line)
-                    .role(TextRole::Body)
-                    .color(pal.text_primary),
-            );
-        }
-        ui.add_space(8.0);
+        return;
     }
+    for (index, section) in sections.iter().enumerate() {
+        if index > 0 {
+            ui.add_space(12.0);
+        }
+        if section.heading.is_empty() {
+            for item in &section.items {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(&item.text)
+                            .role(TextRole::Body)
+                            .color(pal.text_secondary),
+                    )
+                    .wrap(),
+                );
+            }
+            continue;
+        }
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(&section.heading)
+                    .role(TextRole::Label)
+                    .family(font_family_semibold())
+                    .color(pal.primary_hover),
+            );
+            ui.label(
+                RichText::new(format!("· {}", section.items.len()))
+                    .role(TextRole::Label)
+                    .color(pal.text_muted),
+            );
+        });
+        ui.add_space(6.0);
+        for item in &section.items {
+            render_note_item(ui, item, pal);
+            ui.add_space(6.0);
+        }
+    }
+}
+
+fn render_note_item(ui: &mut egui::Ui, item: &crate::release_notes::NoteItem, pal: &ThemePalette) {
+    ui.horizontal_top(|ui| {
+        ui.add_space(4.0);
+        ui.label(RichText::new("•").role(TextRole::Body).color(pal.primary_hover));
+        ui.add_space(4.0);
+        ui.vertical(|ui| {
+            ui.set_max_width(ui.available_width());
+            if let Some(title) = &item.title {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(title)
+                            .role(TextRole::Body)
+                            .family(font_family_semibold())
+                            .color(pal.text_primary),
+                    )
+                    .wrap(),
+                );
+            }
+            if !item.text.is_empty() {
+                let color = if item.title.is_some() { pal.text_secondary } else { pal.text_primary };
+                ui.add(
+                    egui::Label::new(RichText::new(&item.text).role(TextRole::Body).color(color))
+                        .wrap(),
+                );
+            }
+        });
+    });
 }
 
 impl ZaloGuiApp {

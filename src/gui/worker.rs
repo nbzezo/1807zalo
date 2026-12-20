@@ -1019,6 +1019,8 @@ pub enum WorkerCmd {
         pin: bool,
         /// Board topic id, required to unpin a previously pinned message.
         topic_id: String,
+        /// Call number echoed in [`GuiEvent::MessagePinResult`].
+        seq: u64,
     },
     MarkThreadUnread {
         origin: crate::account_manager::AccountStamp,
@@ -1067,6 +1069,9 @@ pub enum WorkerCmd {
     /// Delete a conversation's local data through the persistence queue; the result comes back
     /// as `GuiEvent::LocalThreadDeleted`.
     DeleteThreadLocal(crate::persist_queue::DeleteJob),
+    /// Clear a conversation's local messages (history clear, left group) through the
+    /// persistence queue; the result comes back as `GuiEvent::LocalThreadCleared`.
+    ClearThreadLocal(crate::persist_queue::ClearJob),
     DeleteThread {
         origin: crate::account_manager::AccountStamp,
         op_id: u64,
@@ -1644,7 +1649,7 @@ fn dropped_send_failure(cmd: &WorkerCmd) -> Option<GuiEvent> {
             (origin, client_id.unwrap_or_else(crate::chat::next_client_message_id), to_id, text)
         }
         WorkerCmd::SendQuote { origin, client_id, to_id, text, .. } => (origin, *client_id, to_id, text),
-        WorkerCmd::PinMessage { origin, thread_id, msg, pin, topic_id, .. } => {
+        WorkerCmd::PinMessage { origin, thread_id, msg, pin, topic_id, seq, .. } => {
             return Some(GuiEvent::MessagePinResult {
                 origin: origin.clone(),
                 thread_id: thread_id.clone(),
@@ -1652,6 +1657,7 @@ fn dropped_send_failure(cmd: &WorkerCmd) -> Option<GuiEvent> {
                 pin: *pin,
                 topic_id: topic_id.clone(),
                 error: Some("Tài khoản đã đổi.".into()),
+                seq: *seq,
             });
         }
         WorkerCmd::VotePoll { origin, poll_id, .. } => {
@@ -4263,6 +4269,24 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     }
                                     crate::persist_queue::note_settled(tickets);
                                 }
+                                crate::persist_queue::PersistJob::Clear(job) => {
+                                    let result = if job.origin == crate::account_manager::active_stamp() {
+                                        crate::persist_queue::clear(&job).map_err(|_| {
+                                            crate::logger::log_error("persist_threads::clear", "local clear failed and was rolled back");
+                                            "không ghi được dữ liệu trên máy".to_string()
+                                        })
+                                    } else {
+                                        crate::logger::log_error("persist_threads::clear", "account changed before the clear ran");
+                                        Err("tài khoản đã đổi".to_string())
+                                    };
+                                    let _ = gui_tx_persist.send(GuiEvent::LocalThreadCleared {
+                                        origin: job.origin,
+                                        op_id: job.op_id,
+                                        kind: job.kind,
+                                        result,
+                                    });
+                                    ctx_persist.request_repaint();
+                                }
                                 crate::persist_queue::PersistJob::Delete(job) => {
                                     let result = if job.origin == crate::account_manager::active_stamp() {
                                         crate::persist_queue::delete(&job, summaries).map_err(|_| {
@@ -4451,6 +4475,18 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             }
                             if persist_tx.send(crate::persist_queue::PersistJob::Write(batch)).is_err() {
                                 crate::persist_queue::note_settled(tickets);
+                            }
+                        }
+                        WorkerCmd::ClearThreadLocal(job) => {
+                            let (origin, op_id, kind) = (job.origin.clone(), job.op_id, job.kind);
+                            if persist_tx.send(crate::persist_queue::PersistJob::Clear(job)).is_err() {
+                                let _ = gui_tx.send(GuiEvent::LocalThreadCleared {
+                                    origin,
+                                    op_id,
+                                    kind,
+                                    result: Err("hàng đợi lưu dữ liệu đã dừng".to_string()),
+                                });
+                                egui_ctx.request_repaint();
                             }
                         }
                         WorkerCmd::DeleteThreadLocal(job) => {
@@ -4833,6 +4869,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             msg,
                             pin,
                             topic_id,
+                            seq,
                         } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
@@ -4846,6 +4883,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         pin,
                                         topic_id,
                                         error: Some("Tài khoản đã đổi.".into()),
+                                        seq,
                                     });
                                     return;
                                 }
@@ -4885,6 +4923,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             pin,
                                             topic_id: topic,
                                             error: None,
+                                            seq,
                                         });
                                     }
                                     Err(e) => {
@@ -4895,6 +4934,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             pin,
                                             topic_id: String::new(),
                                             error: Some(e.to_string()),
+                                            seq,
                                         });
                                     }
                                 }

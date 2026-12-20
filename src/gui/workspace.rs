@@ -403,6 +403,7 @@ impl ZaloGuiApp {
                     // Navigation Icon 1: Tin nhắn (All / Active Chat)
                     let is_cloud_selected = !self.tasks_ui.open && !self.notes_ui.open && !self.feed_modal_open
                         && !self.contacts_view_open
+                        && self.nav_cloud_active
                         && self
                             .threads
                             .get(self.selected_thread_index)
@@ -410,8 +411,7 @@ impl ZaloGuiApp {
                             .unwrap_or(false);
                     let is_msg_nav = !self.tasks_ui.open && !self.notes_ui.open && !self.feed_modal_open
                         && !self.contacts_view_open
-                        && !is_cloud_selected
-                        && matches!(self.thread_filter, ThreadFilter::All | ThreadFilter::Other);
+                        && !is_cloud_selected;
                     let (nav1_rect, nav1_resp) =
                         ui.allocate_exact_size(Vec2::new(42.0, 42.0), Sense::click());
                     if is_msg_nav {
@@ -6043,23 +6043,19 @@ impl ZaloGuiApp {
                                     );
                                 });
                                 if del_resp.clicked() {
-                                    let uin = self.user_uin.clone();
-                                    let del_tid = d_id.clone();
-                                    std::thread::spawn(move || {
-                                        let db = crate::store::db_path_for_account(&uin);
-                                        if let Ok(mut store) = crate::store::MessageStore::open(&db) {
-                                            let _ = store.delete_thread(&del_tid);
-                                        }
-                                    });
+                                    let mut saved = (Vec::new(), String::new());
                                     if let Some(th) =
                                         self.threads.iter_mut().find(|t| &t.id == d_id)
                                     {
-                                        th.messages.clear();
+                                        saved = (
+                                            std::mem::take(&mut th.messages),
+                                            std::mem::replace(&mut th.preview, "Đã xoá lịch sử trò chuyện".to_string()),
+                                        );
                                         crate::history_coverage::note_changed(&th.id);
-                                        th.preview = "Đã xoá lịch sử trò chuyện".to_string();
                                     }
+                                    self.send_clear_job(d_id, crate::persist_queue::ClearKind::History, saved.0, saved.1);
                                     self.persist_threads_async();
-                                    self.show_toast("🗑️ Đã xoá lịch sử trò chuyện");
+                                    self.status_msg = "Đang xoá lịch sử trò chuyện…".into();
                                 }
 
                                 if d_is_group {
@@ -7363,12 +7359,11 @@ impl ZaloGuiApp {
                             });
                     }
                     if let Some(uidx) = unpin_idx {
-                        if let Some(real) = self
-                            .threads
-                            .get_mut(self.selected_thread_index)
-                            .and_then(|t| t.messages.get_mut(uidx))
-                        {
-                            real.is_pinned = false;
+                        if let Some(t) = self.threads.get_mut(self.selected_thread_index) {
+                            if let Some(real) = t.messages.get_mut(uidx) {
+                                real.is_pinned = false;
+                                self.pin_tracker.forget(&t.id, &real.id);
+                            }
                         }
                         self.persist_threads_async();
                         self.status_msg = "Đã bỏ ghim tin nhắn".into();
@@ -8558,17 +8553,25 @@ impl ZaloGuiApp {
                                     }
                                 }
                                 BubbleAction::TogglePin | BubbleAction::ToggleStar => {
-                                    let mut pin_now = false;
-                                    let mut topic_id = String::new();
+                                    let mut pin_send = None;
                                     if let Some(real) = self
                                         .threads
                                         .get_mut(self.selected_thread_index)
                                         .and_then(|t| t.messages.get_mut(idx))
                                     {
                                         if action == BubbleAction::TogglePin {
-                                            real.is_pinned = !real.is_pinned;
-                                            pin_now = real.is_pinned;
-                                            topic_id = real.board_topic_id.clone();
+                                            pin_send = self.pin_tracker.toggle(
+                                                &thread_id,
+                                                &real.id,
+                                                crate::pin_pending::PinState {
+                                                    pinned: real.is_pinned,
+                                                    topic_id: real.board_topic_id.clone(),
+                                                },
+                                            );
+                                            real.is_pinned = self
+                                                .pin_tracker
+                                                .desired(&thread_id, &real.id)
+                                                .unwrap_or(!real.is_pinned);
                                             self.status_msg = if real.is_pinned {
                                                 "Đang ghim tin nhắn lên bảng tin nhóm…".into()
                                             } else {
@@ -8597,19 +8600,10 @@ impl ZaloGuiApp {
                                         }
                                     }
                                     // Remote pin goes through the group-board API; the local flag is
-                                    // optimistic and rolled back by `GuiEvent::MessagePinResult`.
+                                    // optimistic; `pin_tracker` runs one call per message and settles it.
                                     self.chat_data_version.bump();
-                                    if action == BubbleAction::TogglePin {
-                                        if let Some(tx) = WORKER_TX.get() {
-                                            let _ = tx.send(WorkerCmd::PinMessage {
-                                                origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                                                thread_id: thread_id.clone(),
-                                                is_group,
-                                                msg: m,
-                                                pin: pin_now,
-                                                topic_id,
-                                            });
-                                        }
+                                    if let Some(send) = pin_send {
+                                        self.send_pin_call(&thread_id, is_group, m, send);
                                     }
                                     self.persist_threads_async();
                                 }
@@ -10728,14 +10722,7 @@ impl ZaloGuiApp {
                     });
                 });
             if confirmed_leave {
-                let uin = self.user_uin.clone();
-                let tid_bg = del_tid.clone();
-                std::thread::spawn(move || {
-                    let db = crate::store::db_path_for_account(&uin);
-                    if let Ok(mut store) = crate::store::MessageStore::open(&db) {
-                        let _ = store.delete_thread(&tid_bg);
-                    }
-                });
+                self.send_clear_job(&del_tid, crate::persist_queue::ClearKind::LeftGroup, Vec::new(), String::new());
                 if let Some(pos) = self.threads.iter().position(|t| t.id == del_tid).or({
                     if del_idx < self.threads.len() {
                         Some(del_idx)
@@ -13171,6 +13158,7 @@ impl ZaloGuiApp {
         self.notes_ui.open = false;
         self.feed_modal_open = false;
         self.contacts_view_open = false;
+        self.nav_cloud_active = false;
         self.thread_filter = ThreadFilter::All;
     }
 
@@ -13197,6 +13185,7 @@ impl ZaloGuiApp {
             let cid = cthread.id.clone();
             let cur_len = cthread.messages.len();
             self.switch_thread_with_draft(cidx);
+            self.nav_cloud_active = true;
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::LoadGroupHistory {
                     group_id: cid,
@@ -13308,6 +13297,7 @@ impl ZaloGuiApp {
 
         let is_cloud_selected = !self.tasks_ui.open && !self.notes_ui.open && !self.feed_modal_open
             && !self.contacts_view_open
+            && self.nav_cloud_active
             && self
                 .threads
                 .get(self.selected_thread_index)
@@ -13315,8 +13305,7 @@ impl ZaloGuiApp {
                 .unwrap_or(false);
         let is_msg_nav = !self.tasks_ui.open && !self.notes_ui.open && !self.feed_modal_open
             && !self.contacts_view_open
-            && !is_cloud_selected
-            && matches!(self.thread_filter, ThreadFilter::All | ThreadFilter::Other);
+            && !is_cloud_selected;
         let nav_unread: usize = self.unread_counts.values().sum();
         let unread_txt = match nav_unread {
             0 => String::new(),

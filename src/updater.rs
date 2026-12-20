@@ -825,7 +825,12 @@ pub fn parse_github_release_value(
 /// the OS as data (environment variables on Windows), never interpolated into a command.
 pub fn notify_os_new_update(latest_version: &str, current_version: &str, release_notes: &str) {
     let title = "1807zalo — Đã có phiên bản mới".to_owned();
-    let changes: Vec<_> = crate::release_notes::groups(release_notes).into_iter().flat_map(|(_, lines)| lines).take(4).collect();
+    let changes: Vec<_> = crate::release_notes::sections(release_notes)
+        .into_iter()
+        .flat_map(|section| section.items)
+        .map(|item| format!("• {}", item.title.unwrap_or(item.text)))
+        .take(4)
+        .collect();
     let body = format!("Phiên bản mới v{latest_version} (đang dùng v{current_version}).\n{}", if changes.is_empty() { "Chưa có mô tả. Mở ứng dụng để xem trang phát hành.".into() } else { changes.join("\n") });
 
     crate::os_notify::notify_update(&title, &body);
