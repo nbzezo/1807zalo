@@ -7363,12 +7363,11 @@ impl ZaloGuiApp {
                             });
                     }
                     if let Some(uidx) = unpin_idx {
-                        if let Some(real) = self
-                            .threads
-                            .get_mut(self.selected_thread_index)
-                            .and_then(|t| t.messages.get_mut(uidx))
-                        {
-                            real.is_pinned = false;
+                        if let Some(t) = self.threads.get_mut(self.selected_thread_index) {
+                            if let Some(real) = t.messages.get_mut(uidx) {
+                                real.is_pinned = false;
+                                self.pin_tracker.forget(&t.id, &real.id);
+                            }
                         }
                         self.persist_threads_async();
                         self.status_msg = "Đã bỏ ghim tin nhắn".into();
@@ -8558,17 +8557,25 @@ impl ZaloGuiApp {
                                     }
                                 }
                                 BubbleAction::TogglePin | BubbleAction::ToggleStar => {
-                                    let mut pin_now = false;
-                                    let mut topic_id = String::new();
+                                    let mut pin_send = None;
                                     if let Some(real) = self
                                         .threads
                                         .get_mut(self.selected_thread_index)
                                         .and_then(|t| t.messages.get_mut(idx))
                                     {
                                         if action == BubbleAction::TogglePin {
-                                            real.is_pinned = !real.is_pinned;
-                                            pin_now = real.is_pinned;
-                                            topic_id = real.board_topic_id.clone();
+                                            pin_send = self.pin_tracker.toggle(
+                                                &thread_id,
+                                                &real.id,
+                                                crate::pin_pending::PinState {
+                                                    pinned: real.is_pinned,
+                                                    topic_id: real.board_topic_id.clone(),
+                                                },
+                                            );
+                                            real.is_pinned = self
+                                                .pin_tracker
+                                                .desired(&thread_id, &real.id)
+                                                .unwrap_or(!real.is_pinned);
                                             self.status_msg = if real.is_pinned {
                                                 "Đang ghim tin nhắn lên bảng tin nhóm…".into()
                                             } else {
@@ -8597,19 +8604,10 @@ impl ZaloGuiApp {
                                         }
                                     }
                                     // Remote pin goes through the group-board API; the local flag is
-                                    // optimistic and rolled back by `GuiEvent::MessagePinResult`.
+                                    // optimistic; `pin_tracker` runs one call per message and settles it.
                                     self.chat_data_version.bump();
-                                    if action == BubbleAction::TogglePin {
-                                        if let Some(tx) = WORKER_TX.get() {
-                                            let _ = tx.send(WorkerCmd::PinMessage {
-                                                origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                                                thread_id: thread_id.clone(),
-                                                is_group,
-                                                msg: m,
-                                                pin: pin_now,
-                                                topic_id,
-                                            });
-                                        }
+                                    if let Some(send) = pin_send {
+                                        self.send_pin_call(&thread_id, is_group, m, send);
                                     }
                                     self.persist_threads_async();
                                 }

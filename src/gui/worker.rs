@@ -1019,6 +1019,8 @@ pub enum WorkerCmd {
         pin: bool,
         /// Board topic id, required to unpin a previously pinned message.
         topic_id: String,
+        /// Call number echoed in [`GuiEvent::MessagePinResult`].
+        seq: u64,
     },
     MarkThreadUnread {
         origin: crate::account_manager::AccountStamp,
@@ -1644,7 +1646,7 @@ fn dropped_send_failure(cmd: &WorkerCmd) -> Option<GuiEvent> {
             (origin, client_id.unwrap_or_else(crate::chat::next_client_message_id), to_id, text)
         }
         WorkerCmd::SendQuote { origin, client_id, to_id, text, .. } => (origin, *client_id, to_id, text),
-        WorkerCmd::PinMessage { origin, thread_id, msg, pin, topic_id, .. } => {
+        WorkerCmd::PinMessage { origin, thread_id, msg, pin, topic_id, seq, .. } => {
             return Some(GuiEvent::MessagePinResult {
                 origin: origin.clone(),
                 thread_id: thread_id.clone(),
@@ -1652,6 +1654,7 @@ fn dropped_send_failure(cmd: &WorkerCmd) -> Option<GuiEvent> {
                 pin: *pin,
                 topic_id: topic_id.clone(),
                 error: Some("Tài khoản đã đổi.".into()),
+                seq: *seq,
             });
         }
         WorkerCmd::VotePoll { origin, poll_id, .. } => {
@@ -4821,6 +4824,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             msg,
                             pin,
                             topic_id,
+                            seq,
                         } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
@@ -4834,6 +4838,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         pin,
                                         topic_id,
                                         error: Some("Tài khoản đã đổi.".into()),
+                                        seq,
                                     });
                                     return;
                                 }
@@ -4873,6 +4878,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             pin,
                                             topic_id: topic,
                                             error: None,
+                                            seq,
                                         });
                                     }
                                     Err(e) => {
@@ -4883,6 +4889,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             pin,
                                             topic_id: String::new(),
                                             error: Some(e.to_string()),
+                                            seq,
                                         });
                                     }
                                 }

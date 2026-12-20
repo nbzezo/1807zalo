@@ -1403,6 +1403,8 @@ pub enum GuiEvent {
         pin: bool,
         topic_id: String,
         error: Option<String>,
+        /// Number of the board call this answers (see [`crate::pin_pending::PinTracker`]).
+        seq: u64,
     },
     /// Detail of one group poll, or why it could not be read.
     PollDetailLoaded {
@@ -3302,6 +3304,8 @@ pub struct ZaloGuiApp {
     pub(crate) pending_leave_group: Option<(usize, String, String)>,
     /// Group poll cards (session-only), keyed by poll id.
     polls: HashMap<String, PollCardState>,
+    /// Board pin calls in flight, one per message.
+    pin_tracker: crate::pin_pending::PinTracker,
     /// Xem trước tài liệu (session-only): msg_id → text đã trích.
     doc_previews: crate::mem_compact::CompressedTextCache,
     memory_compact_ticks: u32,
@@ -3858,6 +3862,7 @@ impl ZaloGuiApp {
             next_thread_delete_op: 0,
             pending_leave_group: None,
             polls: HashMap::new(),
+            pin_tracker: crate::pin_pending::PinTracker::default(),
             doc_previews: crate::mem_compact::CompressedTextCache::new(32, 1024 * 1024),
             memory_compact_ticks: 0,
             doc_preview_blobs: crate::mem_compact::BoundedCache::new(4, 4 * 1024 * 1024),
@@ -6255,6 +6260,60 @@ impl ZaloGuiApp {
     /// Flush pending personal and group notes first: the notes and workspace groups discard them.
     /// Open dialogs include the search box, which may hold a hidden-chat PIN of the old account.
     /// A same-account refresh is never passed here by `LoginSuccess`: it keeps drafts and composer.
+    /// Send one board pin call; a call that cannot reach the worker settles as refused.
+    pub(super) fn send_pin_call(
+        &mut self,
+        thread_id: &str,
+        is_group: bool,
+        msg: ChatMessage,
+        send: crate::pin_pending::PinSend,
+    ) {
+        let msg_id = msg.id.clone();
+        let cmd = WorkerCmd::PinMessage {
+            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
+            thread_id: thread_id.to_string(),
+            is_group,
+            msg,
+            pin: send.pin,
+            topic_id: send.topic_id,
+            seq: send.seq,
+        };
+        if !WORKER_TX.get().is_some_and(|tx| tx.send(cmd).is_ok()) {
+            let settle = self.pin_tracker.settle(thread_id, &msg_id, send.seq, Err(()));
+            self.apply_pin_settle(thread_id, &msg_id, settle);
+        }
+    }
+
+    /// Apply the tracker's decision for a board pin answer.
+    fn apply_pin_settle(&mut self, thread_id: &str, msg_id: &str, settle: crate::pin_pending::Settle) {
+        use crate::pin_pending::Settle;
+        match settle {
+            Settle::Ignore => {}
+            Settle::Apply(state) => {
+                if let Some(m) = self
+                    .threads
+                    .iter_mut()
+                    .find(|t| t.id == thread_id)
+                    .and_then(|t| t.messages.iter_mut().find(|m| m.id == msg_id))
+                {
+                    m.is_pinned = state.pinned;
+                    m.board_topic_id = state.topic_id;
+                }
+                self.chat_data_version.bump();
+                self.persist_threads_async();
+            }
+            Settle::Next(send) => {
+                let target = self.threads.iter().find(|t| t.id == thread_id).and_then(|t| {
+                    t.messages.iter().find(|m| m.id == msg_id).map(|m| (t.is_group, m.clone()))
+                });
+                match target {
+                    Some((is_group, msg)) => self.send_pin_call(thread_id, is_group, msg, send),
+                    None => self.pin_tracker.forget(thread_id, msg_id),
+                }
+            }
+        }
+    }
+
     pub(super) fn reset_account_scoped_state(&mut self, why: crate::account_reset::ResetKind) {
         use crate::account_reset::{clears, ResetGroup};
         if clears(why, ResetGroup::ThreadData) {
@@ -6282,6 +6341,7 @@ impl ZaloGuiApp {
             self.group_members_map.clear();
             self.fetching_group_members.clear();
             self.polls.clear();
+            self.pin_tracker.clear();
             self.edit_history_cache.clear();
             self.message_search = crate::message_search::MessageSearch::default();
             self.clear_chat_view_caches();
@@ -9431,29 +9491,21 @@ impl ZaloGuiApp {
                     pin,
                     topic_id,
                     error,
+                    seq,
                 } => {
-                    if let Some(err) = error {
-                        // The server refused the board call: roll the optimistic flip back.
-                        if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
-                            if let Some(m) = t.messages.iter_mut().find(|m| m.id == msg_id) {
-                                m.is_pinned = !pin;
-                                if pin {
-                                    m.board_topic_id.clear();
-                                } else if !topic_id.is_empty() {
-                                    m.board_topic_id = topic_id.clone();
-                                }
-                            }
-                        }
+                    let result = if error.is_some() {
+                        Err(())
+                    } else {
+                        let topic_id = if pin { topic_id } else { String::new() };
+                        Ok(crate::pin_pending::PinState { pinned: pin, topic_id })
+                    };
+                    let settle = self.pin_tracker.settle(&thread_id, &msg_id, seq, result);
+                    let stale = settle == crate::pin_pending::Settle::Ignore;
+                    self.apply_pin_settle(&thread_id, &msg_id, settle);
+                    if let Some(err) = error.filter(|_| !stale) {
                         let msg = format!("⚠️ Không ghim được tin nhắn: {err}");
                         self.status_msg = msg.clone();
                         self.show_toast(msg);
-                    } else if !topic_id.is_empty() {
-                        if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
-                            if let Some(m) = t.messages.iter_mut().find(|m| m.id == msg_id) {
-                                m.board_topic_id = topic_id;
-                            }
-                        }
-                        self.persist_threads_async();
                     }
                 }
                 GuiEvent::PollDetailLoaded { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
