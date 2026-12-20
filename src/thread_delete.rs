@@ -17,6 +17,29 @@ pub fn local_fail_text(error: &str) -> String {
     format!("Không xoá được dữ liệu cuộc trò chuyện trên máy: {error}")
 }
 
+/// Shown when clearing a conversation's history on this device failed; the messages come back.
+pub fn clear_fail_text(error: &str) -> String {
+    format!("Không xoá được lịch sử trò chuyện trên máy: {error}")
+}
+
+/// Shown when deleting a left group's data on this device failed.
+pub fn leave_local_fail_text(error: &str) -> String {
+    format!("Không xoá được dữ liệu nhóm trên máy: {error}")
+}
+
+/// Put the messages of a failed history clear back: `saved` first, then the messages that
+/// arrived since (`now`) that are not among them. Returns whether any such message arrived.
+pub fn restore_cleared_messages(now: &mut Vec<crate::chat::ChatMessage>, saved: Vec<crate::chat::ChatMessage>) -> bool {
+    let arrived: Vec<_> = std::mem::take(now)
+        .into_iter()
+        .filter(|m| !saved.iter().any(|s| s.id == m.id))
+        .collect();
+    let any = !arrived.is_empty();
+    *now = saved;
+    now.extend(arrived);
+    any
+}
+
 /// Shown once the local delete succeeded.
 pub fn deleted_toast(name: &str) -> String {
     format!("Đã xoá hội thoại \"{name}\"")

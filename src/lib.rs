@@ -56,6 +56,7 @@ pub mod outgoing;
 pub mod param_cipher;
 /// Batched thread persistence: only changed threads leave the UI thread.
 pub mod persist_queue;
+pub mod pin_pending;
 /// Group poll detail, vote state and request params.
 pub mod poll;
 pub mod qr;

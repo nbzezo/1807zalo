@@ -851,6 +851,15 @@ pub fn startup_selected_thread_index(threads: &[Thread], hidden: &HashSet<String
         .map(|(index, _)| index)
 }
 
+/// A history clear or left group whose local delete runs; a failed history clear puts
+/// `messages` and `preview` back.
+struct PendingClear {
+    thread_id: String,
+    kind: crate::persist_queue::ClearKind,
+    messages: Vec<ChatMessage>,
+    preview: String,
+}
+
 /// A conversation taken out of the list while its local delete runs; put back, with what was
 /// being composed for it, if the delete fails.
 struct PendingThreadDelete {
@@ -890,6 +899,14 @@ pub fn accept_login_attempt_event(
 
 pub enum GuiEvent {
     /// Local delete of a conversation finished (`op_id` matches the GUI's pending delete).
+    /// A history clear or a left group's local delete finished.
+    LocalThreadCleared {
+        origin: crate::account_manager::AccountStamp,
+        op_id: u64,
+        kind: crate::persist_queue::ClearKind,
+        /// The Vietnamese reason it failed.
+        result: Result<(), String>,
+    },
     LocalThreadDeleted {
         origin: crate::account_manager::AccountStamp,
         op_id: u64,
@@ -1403,6 +1420,8 @@ pub enum GuiEvent {
         pin: bool,
         topic_id: String,
         error: Option<String>,
+        /// Number of the board call this answers (see [`crate::pin_pending::PinTracker`]).
+        seq: u64,
     },
     /// Detail of one group poll, or why it could not be read.
     PollDetailLoaded {
@@ -3298,10 +3317,14 @@ pub struct ZaloGuiApp {
     /// Conversations removed from the list whose local delete has not reported yet.
     pending_thread_deletes: HashMap<u64, PendingThreadDelete>,
     next_thread_delete_op: u64,
+    pending_clears: HashMap<u64, PendingClear>,
+    next_clear_op: u64,
     /// Pending confirmation before leaving a group (`(idx, group_id, group_name)`).
     pub(crate) pending_leave_group: Option<(usize, String, String)>,
     /// Group poll cards (session-only), keyed by poll id.
     polls: HashMap<String, PollCardState>,
+    /// Board pin calls in flight, one per message.
+    pin_tracker: crate::pin_pending::PinTracker,
     /// Xem trước tài liệu (session-only): msg_id → text đã trích.
     doc_previews: crate::mem_compact::CompressedTextCache,
     memory_compact_ticks: u32,
@@ -3859,8 +3882,11 @@ impl ZaloGuiApp {
             pending_delete_thread: None,
             pending_thread_deletes: HashMap::new(),
             next_thread_delete_op: 0,
+            pending_clears: HashMap::new(),
+            next_clear_op: 0,
             pending_leave_group: None,
             polls: HashMap::new(),
+            pin_tracker: crate::pin_pending::PinTracker::default(),
             doc_previews: crate::mem_compact::CompressedTextCache::new(32, 1024 * 1024),
             memory_compact_ticks: 0,
             doc_preview_blobs: crate::mem_compact::BoundedCache::new(4, 4 * 1024 * 1024),
@@ -6288,6 +6314,60 @@ impl ZaloGuiApp {
     /// Flush pending personal and group notes first: the notes and workspace groups discard them.
     /// Open dialogs include the search box, which may hold a hidden-chat PIN of the old account.
     /// A same-account refresh is never passed here by `LoginSuccess`: it keeps drafts and composer.
+    /// Send one board pin call; a call that cannot reach the worker settles as refused.
+    pub(super) fn send_pin_call(
+        &mut self,
+        thread_id: &str,
+        is_group: bool,
+        msg: ChatMessage,
+        send: crate::pin_pending::PinSend,
+    ) {
+        let msg_id = msg.id.clone();
+        let cmd = WorkerCmd::PinMessage {
+            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
+            thread_id: thread_id.to_string(),
+            is_group,
+            msg,
+            pin: send.pin,
+            topic_id: send.topic_id,
+            seq: send.seq,
+        };
+        if !WORKER_TX.get().is_some_and(|tx| tx.send(cmd).is_ok()) {
+            let settle = self.pin_tracker.settle(thread_id, &msg_id, send.seq, Err(()));
+            self.apply_pin_settle(thread_id, &msg_id, settle);
+        }
+    }
+
+    /// Apply the tracker's decision for a board pin answer.
+    fn apply_pin_settle(&mut self, thread_id: &str, msg_id: &str, settle: crate::pin_pending::Settle) {
+        use crate::pin_pending::Settle;
+        match settle {
+            Settle::Ignore => {}
+            Settle::Apply(state) => {
+                if let Some(m) = self
+                    .threads
+                    .iter_mut()
+                    .find(|t| t.id == thread_id)
+                    .and_then(|t| t.messages.iter_mut().find(|m| m.id == msg_id))
+                {
+                    m.is_pinned = state.pinned;
+                    m.board_topic_id = state.topic_id;
+                }
+                self.chat_data_version.bump();
+                self.persist_threads_async();
+            }
+            Settle::Next(send) => {
+                let target = self.threads.iter().find(|t| t.id == thread_id).and_then(|t| {
+                    t.messages.iter().find(|m| m.id == msg_id).map(|m| (t.is_group, m.clone()))
+                });
+                match target {
+                    Some((is_group, msg)) => self.send_pin_call(thread_id, is_group, msg, send),
+                    None => self.pin_tracker.forget(thread_id, msg_id),
+                }
+            }
+        }
+    }
+
     pub(super) fn reset_account_scoped_state(&mut self, why: crate::account_reset::ResetKind) {
         use crate::account_reset::{clears, ResetGroup};
         if clears(why, ResetGroup::ThreadData) {
@@ -6315,6 +6395,7 @@ impl ZaloGuiApp {
             self.group_members_map.clear();
             self.fetching_group_members.clear();
             self.polls.clear();
+            self.pin_tracker.clear();
             self.edit_history_cache.clear();
             self.message_search = crate::message_search::MessageSearch::default();
             self.clear_chat_view_caches();
@@ -6358,6 +6439,7 @@ impl ZaloGuiApp {
             self.doc_viewer = None;
             self.pending_delete_thread = None;
             self.pending_thread_deletes.clear();
+            self.pending_clears.clear();
             self.pending_leave_group = None;
             self.edit_history_open = None;
             self.remind_pick_msg = None;
@@ -8135,6 +8217,10 @@ impl ZaloGuiApp {
                     });
                     self.status_msg = format!("Đã sửa tin nhắn lúc {}", crate::ui::clock());
                 }
+                GuiEvent::LocalThreadCleared { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::LocalThreadCleared { origin: _, op_id, kind: _, result } => {
+                    self.finish_clear(op_id, result);
+                }
                 GuiEvent::LocalThreadDeleted { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::LocalThreadDeleted { origin, op_id, result } => {
                     if let Some(pending) = self.pending_thread_deletes.remove(&op_id) {
@@ -9465,29 +9551,21 @@ impl ZaloGuiApp {
                     pin,
                     topic_id,
                     error,
+                    seq,
                 } => {
-                    if let Some(err) = error {
-                        // The server refused the board call: roll the optimistic flip back.
-                        if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
-                            if let Some(m) = t.messages.iter_mut().find(|m| m.id == msg_id) {
-                                m.is_pinned = !pin;
-                                if pin {
-                                    m.board_topic_id.clear();
-                                } else if !topic_id.is_empty() {
-                                    m.board_topic_id = topic_id.clone();
-                                }
-                            }
-                        }
+                    let result = if error.is_some() {
+                        Err(())
+                    } else {
+                        let topic_id = if pin { topic_id } else { String::new() };
+                        Ok(crate::pin_pending::PinState { pinned: pin, topic_id })
+                    };
+                    let settle = self.pin_tracker.settle(&thread_id, &msg_id, seq, result);
+                    let stale = settle == crate::pin_pending::Settle::Ignore;
+                    self.apply_pin_settle(&thread_id, &msg_id, settle);
+                    if let Some(err) = error.filter(|_| !stale) {
                         let msg = format!("⚠️ Không ghim được tin nhắn: {err}");
                         self.status_msg = msg.clone();
                         self.show_toast(msg);
-                    } else if !topic_id.is_empty() {
-                        if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
-                            if let Some(m) = t.messages.iter_mut().find(|m| m.id == msg_id) {
-                                m.board_topic_id = topic_id;
-                            }
-                        }
-                        self.persist_threads_async();
                     }
                 }
                 GuiEvent::PollDetailLoaded { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
@@ -12692,6 +12770,57 @@ impl ZaloGuiApp {
 
     /// Error toast: stays until dismissed, painted in `danger`, with a "Thử lại" button when
     /// `retry` is given. Lock-screen masking applies exactly as for other toasts.
+    /// Queue the local delete of a history clear or a left group. `messages` and `preview` are
+    /// what a failed history clear puts back. A job that cannot reach the worker fails at once.
+    pub(super) fn send_clear_job(
+        &mut self,
+        thread_id: &str,
+        kind: crate::persist_queue::ClearKind,
+        messages: Vec<ChatMessage>,
+        preview: String,
+    ) {
+        self.next_clear_op = self.next_clear_op.wrapping_add(1);
+        let op_id = self.next_clear_op;
+        self.pending_clears.insert(op_id, PendingClear { thread_id: thread_id.to_string(), kind, messages, preview });
+        let job = crate::persist_queue::ClearJob {
+            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
+            op_id,
+            thread_id: thread_id.to_string(),
+            kind,
+        };
+        if !WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::ClearThreadLocal(job)).is_ok()) {
+            self.finish_clear(op_id, Err("chưa sẵn sàng lưu dữ liệu".to_string()));
+        }
+    }
+
+    /// Report a finished history clear or left group's local delete; a failed history clear puts
+    /// the messages back.
+    fn finish_clear(&mut self, op_id: u64, result: Result<(), String>) {
+        use crate::persist_queue::ClearKind;
+        let Some(pending) = self.pending_clears.remove(&op_id) else {
+            return;
+        };
+        match (result, pending.kind) {
+            (Ok(()), ClearKind::History) => self.show_toast("🗑️ Đã xoá lịch sử trò chuyện"),
+            (Ok(()), ClearKind::LeftGroup) => {}
+            (Err(e), ClearKind::History) => {
+                if let Some(th) = self.threads.iter_mut().find(|t| t.id == pending.thread_id) {
+                    let arrived = crate::thread_delete::restore_cleared_messages(&mut th.messages, pending.messages);
+                    if !arrived {
+                        th.preview = pending.preview;
+                    }
+                    crate::history_coverage::note_changed(&th.id);
+                }
+                self.chat_data_version.bump();
+                self.persist_threads_async();
+                self.show_error_toast(crate::thread_delete::clear_fail_text(&e), None);
+            }
+            (Err(e), ClearKind::LeftGroup) => {
+                self.show_error_toast(crate::thread_delete::leave_local_fail_text(&e), None);
+            }
+        }
+    }
+
     fn show_error_toast(&mut self, msg: impl Into<String>, retry: Option<RetryAction>) {
         let (_, retry) = prepare_toast_payload(
             self.app_locked,

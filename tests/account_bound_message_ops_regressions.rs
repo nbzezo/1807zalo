@@ -134,8 +134,8 @@ fn stopped_text_never_overwrites_a_draft() {
 #[test]
 fn round_two_fixes() {
     let gui = src("src/gui.rs");
-    let pin = between(&gui, "m.is_pinned = !pin;", "let msg = format!(\"⚠️ Không ghim được");
-    assert!(pin.contains("m.board_topic_id = topic_id.clone();"), "a rolled-back unpin keeps its topic");
+    let pin = between(&gui, "GuiEvent::MessagePinResult {\n                    origin: _,", "let msg = format!(\"⚠️ Không ghim được");
+    assert!(pin.contains("self.pin_tracker.settle("), "a refused call settles to the confirmed state, topic kept (tests/pin_pending_regressions.rs)");
     let card = src("src/gui/poll_card.rs");
     assert_eq!(card.matches("WorkerCmd::FetchPoll { origin: crate::account_manager::AccountStamp::new(").count(), 2);
     let worker = src("src/gui/worker.rs");

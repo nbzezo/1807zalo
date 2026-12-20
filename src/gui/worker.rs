@@ -1019,6 +1019,8 @@ pub enum WorkerCmd {
         pin: bool,
         /// Board topic id, required to unpin a previously pinned message.
         topic_id: String,
+        /// Call number echoed in [`GuiEvent::MessagePinResult`].
+        seq: u64,
     },
     MarkThreadUnread {
         origin: crate::account_manager::AccountStamp,
@@ -1067,6 +1069,9 @@ pub enum WorkerCmd {
     /// Delete a conversation's local data through the persistence queue; the result comes back
     /// as `GuiEvent::LocalThreadDeleted`.
     DeleteThreadLocal(crate::persist_queue::DeleteJob),
+    /// Clear a conversation's local messages (history clear, left group) through the
+    /// persistence queue; the result comes back as `GuiEvent::LocalThreadCleared`.
+    ClearThreadLocal(crate::persist_queue::ClearJob),
     DeleteThread {
         origin: crate::account_manager::AccountStamp,
         op_id: u64,
@@ -1644,7 +1649,7 @@ fn dropped_send_failure(cmd: &WorkerCmd) -> Option<GuiEvent> {
             (origin, client_id.unwrap_or_else(crate::chat::next_client_message_id), to_id, text)
         }
         WorkerCmd::SendQuote { origin, client_id, to_id, text, .. } => (origin, *client_id, to_id, text),
-        WorkerCmd::PinMessage { origin, thread_id, msg, pin, topic_id, .. } => {
+        WorkerCmd::PinMessage { origin, thread_id, msg, pin, topic_id, seq, .. } => {
             return Some(GuiEvent::MessagePinResult {
                 origin: origin.clone(),
                 thread_id: thread_id.clone(),
@@ -1652,6 +1657,7 @@ fn dropped_send_failure(cmd: &WorkerCmd) -> Option<GuiEvent> {
                 pin: *pin,
                 topic_id: topic_id.clone(),
                 error: Some("Tài khoản đã đổi.".into()),
+                seq: *seq,
             });
         }
         WorkerCmd::VotePoll { origin, poll_id, .. } => {
@@ -1736,31 +1742,6 @@ fn send_origin(cmd: &WorkerCmd) -> Option<&crate::account_manager::AccountStamp>
         | WorkerCmd::CheckFriendStatus { origin, .. } => Some(origin),
         _ => None,
     }
-}
-
-/// Mark the live session expired and log out, but only while it still belongs to `origin`, so a
-/// failure of account A can never sign out account B. Also marks A's saved snapshot expired.
-pub(super) async fn expire_if_current(
-    session: &std::sync::Arc<tokio::sync::Mutex<Session>>,
-    origin: &crate::account_manager::AccountStamp,
-) -> bool {
-    let mut sl = session.lock().await;
-    let live = sl.login.as_ref().map(|l| l.uin.as_str());
-    if !crate::account_bind::may_act(origin, live, &crate::account_manager::active_stamp()) {
-        return false;
-    }
-    sl.mark_expired();
-    let _ = sl.save_to_file("session.json");
-    if let Some(at) = sl.expired_at {
-        if let Err(e) = crate::account_manager::mark_saved_snapshot_expired_in(std::path::Path::new("."), &origin.uin, at) {
-            crate::logger::log_error("worker::expire", &format!("saved snapshot not marked: {e}"));
-            crate::account_manager::note_unmarked_expiry(&origin.uin, at);
-        }
-    }
-    LOGIN_ATTEMPTS.clear_installed(&mut sl);
-    sl.logout();
-    replace_poll_generation();
-    true
 }
 
 /// Retry presses forwarded from the command loop to the `zpw_ws` supervisor.
@@ -1884,10 +1865,12 @@ async fn confirm_ws_rejection(
     }
 }
 
-/// [`expire_if_current`] that also requires `gen` to be the live poll generation, checked
-/// under the session lock: a verdict about earlier credentials of the same account can never
-/// sign out credentials installed after the check started.
-async fn expire_if_current_gen(
+/// Mark the live session expired and log out, but only while it still belongs to `origin` and
+/// `gen` is still the live poll generation, both checked under the session lock: a failure of
+/// account A never signs out account B, and a verdict about earlier credentials of the same
+/// account never signs out credentials installed after the request started. Also marks A's
+/// saved snapshot expired.
+pub(super) async fn expire_if_current_gen(
     session: &std::sync::Arc<tokio::sync::Mutex<Session>>,
     origin: &crate::account_manager::AccountStamp,
     gen: &std::sync::Arc<tokio::sync::Mutex<crate::chat::PollState>>,
@@ -4263,6 +4246,24 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     }
                                     crate::persist_queue::note_settled(tickets);
                                 }
+                                crate::persist_queue::PersistJob::Clear(job) => {
+                                    let result = if job.origin == crate::account_manager::active_stamp() {
+                                        crate::persist_queue::clear(&job).map_err(|_| {
+                                            crate::logger::log_error("persist_threads::clear", "local clear failed and was rolled back");
+                                            "không ghi được dữ liệu trên máy".to_string()
+                                        })
+                                    } else {
+                                        crate::logger::log_error("persist_threads::clear", "account changed before the clear ran");
+                                        Err("tài khoản đã đổi".to_string())
+                                    };
+                                    let _ = gui_tx_persist.send(GuiEvent::LocalThreadCleared {
+                                        origin: job.origin,
+                                        op_id: job.op_id,
+                                        kind: job.kind,
+                                        result,
+                                    });
+                                    ctx_persist.request_repaint();
+                                }
                                 crate::persist_queue::PersistJob::Delete(job) => {
                                     let result = if job.origin == crate::account_manager::active_stamp() {
                                         crate::persist_queue::delete(&job, summaries).map_err(|_| {
@@ -4451,6 +4452,18 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             }
                             if persist_tx.send(crate::persist_queue::PersistJob::Write(batch)).is_err() {
                                 crate::persist_queue::note_settled(tickets);
+                            }
+                        }
+                        WorkerCmd::ClearThreadLocal(job) => {
+                            let (origin, op_id, kind) = (job.origin.clone(), job.op_id, job.kind);
+                            if persist_tx.send(crate::persist_queue::PersistJob::Clear(job)).is_err() {
+                                let _ = gui_tx.send(GuiEvent::LocalThreadCleared {
+                                    origin,
+                                    op_id,
+                                    kind,
+                                    result: Err("hàng đợi lưu dữ liệu đã dừng".to_string()),
+                                });
+                                egui_ctx.request_repaint();
                             }
                         }
                         WorkerCmd::DeleteThreadLocal(job) => {
@@ -4833,6 +4846,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             msg,
                             pin,
                             topic_id,
+                            seq,
                         } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
@@ -4846,6 +4860,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         pin,
                                         topic_id,
                                         error: Some("Tài khoản đã đổi.".into()),
+                                        seq,
                                     });
                                     return;
                                 }
@@ -4885,6 +4900,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             pin,
                                             topic_id: topic,
                                             error: None,
+                                            seq,
                                         });
                                     }
                                     Err(e) => {
@@ -4895,6 +4911,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             pin,
                                             topic_id: String::new(),
                                             error: Some(e.to_string()),
+                                            seq,
                                         });
                                     }
                                 }
@@ -5560,7 +5577,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 expected_uin.clone(),
                                                 req_epoch,
                                             );
-                                            if expire_if_current(&session_clone, &origin).await {
+                                            if expire_if_current_gen(&session_clone, &origin, &gen).await {
                                                 let _ = gui_tx_clone.send(GuiEvent::SessionExpired {
                                                     origin: origin.clone(),
                                                     reason: "Phiên đăng nhập (zpw_sek) đã hết hạn trên máy chủ Zalo".into(),
@@ -5942,7 +5959,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                     account_uin.clone(),
                                                     poll_epoch,
                                                 );
-                                                if expire_if_current(&session_clone, &origin).await {
+                                                if expire_if_current_gen(&session_clone, &origin, &gen).await {
                                                     let _ = gui_tx_clone.send(GuiEvent::SessionExpired {
                                                         origin: origin.clone(),
                                                         reason: "Phiên đăng nhập (zpw_sek) đã hết hạn".into(),
@@ -8034,7 +8051,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             }
                             tokio::spawn(async move {
-                                let s = session_clone.lock().await.clone();
+                                let (s, gen) = {
+                                    let g = session_clone.lock().await;
+                                    (g.clone(), POLL_STATE.current())
+                                };
                                 if stale_origin(&s, &origin, "sticker send") {
                                     return;
                                 }
@@ -8083,7 +8103,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         if crate::session::SessionStatus::from_error(&e)
                                             == crate::session::SessionStatus::Expired
                                             && !QR_LOGIN_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
-                                            && expire_if_current(&session_clone, &origin).await
+                                            && expire_if_current_gen(&session_clone, &origin, &gen).await
                                             {
                                                 let _ = gui_tx_clone.send(GuiEvent::SessionExpired {
                                                     origin: origin.clone(),

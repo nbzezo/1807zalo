@@ -175,12 +175,33 @@ pub struct DeleteJob {
     pub order: Vec<String>,
 }
 
+/// Why a conversation's local history is cleared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClearKind {
+    /// The user cleared the chat history; the conversation stays in the list.
+    History,
+    /// The user left the group; the conversation is gone from the list.
+    LeftGroup,
+}
+
+/// Clear one conversation's local messages (the scope of
+/// [`crate::store::MessageStore::delete_thread`]) for the account that asked, in queue order.
+#[derive(Debug, Clone)]
+pub struct ClearJob {
+    pub origin: crate::account_manager::AccountStamp,
+    /// Matches the GUI's pending clear.
+    pub op_id: u64,
+    pub thread_id: String,
+    pub kind: ClearKind,
+}
+
 /// One item of the thread-persistence queue. Jobs run in the order they were queued, so a
 /// batch queued before a delete is written before the delete removes it.
 #[derive(Debug, Clone)]
 pub enum PersistJob {
     Write(PersistBatch),
     Delete(DeleteJob),
+    Clear(ClearJob),
 }
 
 /// Run queued jobs in order, starting with `first` and continuing while `next` has more.
@@ -203,7 +224,7 @@ pub fn drain(
                     }
                 }
             },
-            delete @ PersistJob::Delete(_) => {
+            delete @ (PersistJob::Delete(_) | PersistJob::Clear(_)) => {
                 if let Some(h) = held.take() {
                     run(PersistJob::Write(h));
                 }
@@ -226,7 +247,29 @@ pub fn apply_to_store(store: &mut crate::store::MessageStore, job: &PersistJob) 
         PersistJob::Delete(job) => store
             .delete_conversation_data(&job.origin.uin, &job.thread_id, job.is_group, || Ok(()))
             .map(|_| ()),
+        PersistJob::Clear(job) => store.delete_thread(&job.thread_id),
     }
+}
+
+/// Clear a conversation's local messages for the account of `job`. Store jobs queued earlier
+/// are drained first so none of them writes the messages back afterwards.
+///
+/// # Errors
+/// Returns an error for an unsafe UIN, when queued store jobs do not drain, or when SQLite fails;
+/// nothing is then deleted.
+pub fn clear(job: &ClearJob) -> anyhow::Result<()> {
+    let uin = &job.origin.uin;
+    if !crate::account_manager::is_safe_uin(uin) {
+        anyhow::bail!("từ chối xoá dữ liệu khi thiếu UIN hợp lệ");
+    }
+    if !crate::store_jobs::shared().flush(std::time::Duration::from_secs(5)) {
+        anyhow::bail!("các thao tác lưu trước đó chưa xong");
+    }
+    crate::chat::with_account_storage_lock(|| {
+        let mut store = crate::store::MessageStore::open(&crate::store::db_path_for_account(uin))?;
+        store.ensure_storage_owner(uin)?;
+        store.delete_thread(&job.thread_id)
+    })
 }
 
 /// Delete a conversation with its related data, then (only after the commit) remove its
@@ -245,7 +288,7 @@ pub fn delete_and_clean(
     before_commit: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<crate::store::ConversationDeleteReport> {
     let report = store.delete_conversation_data(account_id, thread_id, is_group, before_commit)?;
-    crate::tg_bridge::remove_cache_files(root, thread_id, is_group, &report.bridge_paths);
+    crate::tg_bridge::remove_account_cache_files(root, account_id, thread_id, is_group, &report.bridge_paths);
     Ok(report)
 }
 
