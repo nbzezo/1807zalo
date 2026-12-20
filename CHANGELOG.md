@@ -5,6 +5,17 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-20
+
+### Sửa lỗi
+
+- **Nút trên thẻ tệp bấm lại có tác dụng**: "Mở", "Lưu về máy" và "Xem trước" trên tin nhắn tệp không còn bị bỏ qua khi bấm bằng chuột. Lỗi có từ 0.13.0, khi bật "Chỉ vẽ tin nhắn đang hiển thị (mượt hơn)": mỗi lần nhấn chuột, danh sách vẽ lại toàn bộ và xê dịch, nên nút không còn dưới con trỏ lúc nhả chuột. Nay danh sách chỉ vẽ lại toàn bộ khi bạn thật sự kéo chuột (bôi đen chữ, kéo thanh cuộn). Nếu đã tắt công tắc này để tránh lỗi, bạn có thể bật lại.
+- **Nhiều tài khoản**: Lệnh gửi tin, thao tác trên tin nhắn, cuộc gọi, hội thoại và bạn bè gắn với tài khoản đã thực hiện chúng, nên chuyển tài khoản giữa chừng không còn làm kết quả rơi sang tài khoản khác. Chuyển tài khoản không phải chờ lượt tải tin đang chạy.
+- **Hội thoại**: Xóa hội thoại xóa trên máy trước, xóa luôn dữ liệu liên quan và báo đúng kết quả.
+- **Tin chưa đọc**: Mốc đã đọc chỉ tiến về phía trước, không còn lùi lại sau khi đồng bộ.
+- **Soạn tin**: Bản nháp được giữ khi chuyển hội thoại từ kết quả tìm kiếm. Sửa tin dừng lại nếu thu hồi tin cũ không thành.
+- **Bảo mật nhật ký**: Nhật ký kết nối, yêu cầu mạng và cầu nối Telegram không còn ghi dữ liệu nhạy cảm. Thông báo có bản cập nhật gửi qua thông báo hệ thống thay vì chạy lệnh PowerShell.
+
 ## [0.13.0] - 2026-12-18
 
 ### Công việc: sắp xếp, thao tác nhanh và chế độ Bảng

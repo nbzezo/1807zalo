@@ -414,15 +414,18 @@ pub const HOVER_BAR_KEY: &str = "active_hover_reaction_bubble";
 /// Whether this frame may draw only the rows near the viewport.
 ///
 /// Off when the setting is off, when culling was turned off for the conversation, while
-/// text is selected in a label, or while the primary button is held (a selection may be
+/// text is selected in a label, or while the primary button drags (a selection may be
 /// starting, or the scrollbar is dragged): those frames draw every row, as before 4b.
+/// A press that is still a possible click keeps culling: drawing every row would remeasure the
+/// rows above, move the button under the pointer before the release, and egui would drop the
+/// click.
 pub fn should_cull(ctx: &Context, setting_on: bool, disabled_for_thread: bool) -> bool {
     if !setting_on || disabled_for_thread {
         return false;
     }
     let selecting = egui::text_selection::LabelSelectionState::load(ctx).has_selection();
-    let holding = ctx.input(|i| i.pointer.primary_down());
-    !selecting && !holding
+    let dragging = ctx.input(|i| i.pointer.primary_down() && i.pointer.is_decidedly_dragging());
+    !selecting && !dragging
 }
 
 /// Message index of the bubble whose context menu is open.

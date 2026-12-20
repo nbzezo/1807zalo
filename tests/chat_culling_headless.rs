@@ -492,6 +492,70 @@ fn case8_held_button_or_selection_draws_every_row() {
     }
 }
 
+/// A real click spans frames: press, hold still, release. While it can still be a click the
+/// list must stay culled and nothing under the pointer may move, or egui drops the click
+/// (the file card's "Mở" / "Lưu về máy" / "Xem trước" buttons did nothing in v0.13.0).
+#[test]
+fn case8b_click_held_across_frames_keeps_culling_and_rows_in_place() {
+    let mut h = Harness::new(300, true);
+    h.labels = true;
+    h.settle_in_middle();
+    let culled = h.drawn.len();
+    assert!(culled < 300);
+    let (key, _) = h.top_visible();
+    let before = h.rects[&key];
+    let at = before.left_top() + Vec2::new(4.0, 6.0);
+    h.frame_with(vec![
+        Event::PointerMoved(at),
+        Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    h.frames(3);
+    assert_eq!(h.drawn.len(), culled, "a pending click must not switch to drawing every row");
+    assert_eq!(h.rects[&key], before, "the row under a pending click moved");
+    h.frame_with(vec![Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    assert_eq!(h.rects[&key], before, "the row moved on release");
+}
+
+#[test]
+fn should_cull_waits_for_a_decided_drag() {
+    let ctx = Context::default();
+    let mut time = 0.0;
+    let mut step = |events: Vec<Event>| {
+        time += 1.0 / 60.0;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(VIEW_W, VIEW_H))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut cull = None;
+        let _ = ctx.run(input, |ctx| cull = Some(should_cull(ctx, true, false)));
+        cull.expect("ran a pass")
+    };
+    let at = Pos2::new(100.0, 100.0);
+    assert!(step(vec![Event::PointerMoved(at)]));
+    let press = Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    };
+    assert!(step(vec![press]), "press frame");
+    assert!(step(Vec::new()), "held still: still a click");
+    assert!(!step(vec![Event::PointerMoved(at + Vec2::new(0.0, 40.0))]), "moved past the click threshold");
+    assert!(!step(Vec::new()), "drag goes on");
+}
+
 #[test]
 fn case9_row_with_open_menu_is_drawn_when_scrolled_out() {
     let mut h = Harness::new(300, true);
