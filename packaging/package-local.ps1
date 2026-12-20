@@ -11,17 +11,23 @@ try {
     if (-not $Ver) {
         throw "Could not resolve 1807zalo version from Cargo.toml"
     }
+    # Honour CARGO_TARGET_DIR / build.target-dir (a target dir shared across worktrees).
+    $TargetDir = $MetaJson.target_directory
+    if (-not $TargetDir) {
+        throw "Could not resolve the cargo target directory from cargo metadata"
+    }
+    $BuiltExe = Join-Path $TargetDir "release\1807zalo.exe"
 
     Write-Host "=== Building 1807zalo v$Ver ==="
     cargo build --release --locked --bin 1807zalo
 
     New-Item -ItemType Directory -Force -Path dist | Out-Null
     $PortableOut = "dist\1807zalo-$Ver-portable-windows-x86_64.exe"
-    Copy-Item "target\release\1807zalo.exe" $PortableOut -Force
+    Copy-Item $BuiltExe $PortableOut -Force
     Write-Host "=== Built $PortableOut ==="
 
     if (Get-Command iscc -ErrorAction SilentlyContinue) {
-        iscc "/DMyAppVersion=$Ver" "packaging\windows\installer.iss"
+        iscc "/DMyAppVersion=$Ver" "/DMyAppTargetDir=$TargetDir" "packaging\windows\installer.iss"
         $SetupOut = "dist\1807zalo-$Ver-setup-windows-x86_64.exe"
         Move-Item "dist\1807zalo-setup-windows-x86_64.exe" $SetupOut -Force
         Write-Host "=== Built $SetupOut ==="
