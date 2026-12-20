@@ -574,6 +574,9 @@ fn save_current_account_snapshot_unlocked(data_dir: &Path, uin: &str) -> Result<
                     &session_snapshot_path_in(data_dir, uin),
                     &out_bytes,
                 )?;
+                if let Some(at) = expiry_marker_in(data_dir, uin) {
+                    mark_saved_snapshot_expired_unlocked(data_dir, uin, at)?;
+                }
             }
         }
     }
@@ -680,7 +683,8 @@ fn retry_unmarked_expiry_in(data_dir: &Path, uin: &str) -> Result<()> {
         .map_err(|_| refuse("Không kiểm tra được trạng thái phiên đã lưu"))?
         .iter()
         .find(|(u, _)| u == uin)
-        .map(|(_, at)| *at);
+        .map(|(_, at)| *at)
+        .or_else(|| expiry_marker_in(data_dir, uin));
     let Some(expired_at) = pending else {
         return Ok(());
     };
@@ -688,6 +692,73 @@ fn retry_unmarked_expiry_in(data_dir: &Path, uin: &str) -> Result<()> {
         .map_err(|_| refuse(format!("Phiên của tài khoản {uin} đã hết hạn, vui lòng đăng nhập lại")))?;
     clear_unmarked_expiry(uin);
     Ok(())
+}
+
+fn expiry_marker_path_in(data_dir: &Path, uin: &str) -> PathBuf {
+    accounts_dir_in(data_dir).join(format!("{uin}.expired"))
+}
+
+/// The time the server refused `uin`'s credentials, from the durable marker
+/// `accounts/<uin>.expired`, while no login has replaced them since.
+pub fn expiry_marker_in(data_dir: &Path, uin: &str) -> Option<i64> {
+    if !is_safe_uin(uin) {
+        return None;
+    }
+    std::fs::read_to_string(expiry_marker_path_in(data_dir, uin)).ok()?.trim().parse().ok()
+}
+
+/// Record that the server refused `uin`'s credentials at `expired_at`: the durable marker
+/// first, then the saved snapshot. A snapshot that could not be marked is remembered so a
+/// switch retries it; the marker keeps the verdict across restarts until a new login.
+pub fn record_expiry_in(data_dir: &Path, uin: &str, expired_at: i64) -> Result<()> {
+    if !is_safe_uin(uin) {
+        anyhow::bail!("Định danh tài khoản không hợp lệ");
+    }
+    let _wipe_guard = lock_credential_wipe();
+    let marker = std::fs::create_dir_all(accounts_dir_in(data_dir))
+        .map_err(anyhow::Error::from)
+        .and_then(|()| {
+            crate::data_dir::write_private_atomic(
+                &expiry_marker_path_in(data_dir, uin),
+                expired_at.to_string().as_bytes(),
+            )
+        });
+    let snapshot = mark_saved_snapshot_expired_unlocked(data_dir, uin, expired_at);
+    if snapshot.is_err() {
+        note_unmarked_expiry(uin, expired_at);
+    }
+    match (marker, snapshot) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(e), _) => Err(e.context("Không ghi được dấu hết hạn phiên")),
+        (Ok(()), Err(e)) => Err(e.context("Không đánh dấu hết hạn vào phiên đã lưu")),
+    }
+}
+
+/// Forget `uin`'s expiry once a fresh login replaced the refused credentials.
+pub fn clear_expiry_after_login_in(data_dir: &Path, uin: &str) -> Result<()> {
+    clear_unmarked_expiry(uin);
+    if !is_safe_uin(uin) {
+        return Ok(());
+    }
+    let _wipe_guard = lock_credential_wipe();
+    remove_file_if_exists(&expiry_marker_path_in(data_dir, uin))?;
+    Ok(())
+}
+
+/// Mark a session loaded at startup expired when its account still carries the durable
+/// marker (the expiry could not be written into `session.json`). Returns true if it changed.
+pub fn apply_expiry_marker_in(data_dir: &Path, session: &mut crate::session::Session) -> bool {
+    if session.expired_at.is_some() {
+        return false;
+    }
+    let Some(uin) = session.login.as_ref().map(|l| l.uin.clone()) else {
+        return false;
+    };
+    let Some(at) = expiry_marker_in(data_dir, &uin) else {
+        return false;
+    };
+    session.expired_at = Some(at);
+    true
 }
 
 /// Guarded background snapshot sync parameterized by `data_dir`, epoch source, and active UIN
@@ -776,6 +847,9 @@ fn save_current_account_snapshot_strict_unlocked(data_dir: &Path, uin: &str) -> 
     };
     std::fs::create_dir_all(accounts_dir_in(data_dir))?;
     crate::data_dir::write_private_atomic(&session_snapshot_path_in(data_dir, uin), &out_bytes)?;
+    if let Some(at) = expiry_marker_in(data_dir, uin) {
+        mark_saved_snapshot_expired_unlocked(data_dir, uin, at)?;
+    }
     clear_unmarked_expiry(uin);
     Ok(())
 }
@@ -910,6 +984,10 @@ pub fn delete_saved_account_in(data_dir: &Path, uin: &str) -> Result<()> {
         threads_snapshot_path_in(data_dir, uin).with_extension(STARTUP_SNAPSHOT_EXTENSION);
     if let Err(e) = remove_file_if_exists(&pending) {
         errors.push(format!("{}: {e}", pending.display()));
+    }
+    let marker = expiry_marker_path_in(data_dir, uin);
+    if let Err(e) = remove_file_if_exists(&marker) {
+        errors.push(format!("{}: {e}", marker.display()));
     }
 
     let account_subdir = dir.join(uin);

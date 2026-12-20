@@ -1278,6 +1278,9 @@ async fn install_login(
         if let Ok(mut vt) = VANISH_THREADS.lock() {
             *vt = (String::new(), 0, Vec::new());
         }
+        if let Err(e) = crate::account_manager::clear_expiry_after_login_in(std::path::Path::new("."), &uin) {
+            crate::logger::log_error("worker::login", &format!("expiry marker not cleared: {e}"));
+        }
         let _ = crate::account_manager::save_current_account_snapshot(&uin);
         crate::background_accounts::request_reconcile();
         let (name, avatar) = s
@@ -1884,13 +1887,12 @@ pub(super) async fn expire_if_current_gen(
         return false;
     }
     sl.mark_expired();
-    let _ = sl.save_to_file("session.json");
     if let Some(at) = sl.expired_at {
-        if let Err(e) = crate::account_manager::mark_saved_snapshot_expired_in(std::path::Path::new("."), &origin.uin, at) {
-            crate::logger::log_error("worker::expire", &format!("saved snapshot not marked: {e}"));
-            crate::account_manager::note_unmarked_expiry(&origin.uin, at);
+        if let Err(e) = crate::account_manager::record_expiry_in(std::path::Path::new("."), &origin.uin, at) {
+            crate::logger::log_error("worker::expire", &format!("expiry not fully recorded: {e}"));
         }
     }
+    let _ = sl.save_to_file("session.json");
     LOGIN_ATTEMPTS.clear_installed(&mut sl);
     sl.logout();
     replace_poll_generation();

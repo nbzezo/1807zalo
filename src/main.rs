@@ -278,6 +278,11 @@ fn main() -> Result<()> {
 
     let session_restored = if !force_logout {
         if s.load_from_file("session.json").is_ok() {
+            if account_manager::apply_expiry_marker_in(std::path::Path::new("."), &mut s) {
+                if let Err(e) = s.save_to_file("session.json") {
+                    eprintln!("! Không ghi được dấu hết hạn vào session.json: {e}");
+                }
+            }
             if let Some(li) = &s.login {
                 let name = if li.display_name.is_empty() {
                     "Zalo User"
@@ -471,6 +476,11 @@ fn main() -> Result<()> {
                 // Keep every credential and only record the verdict; the file is not
                 // replaced until a fresh login succeeds.
                 s.mark_expired();
+                if let (Some(at), Some(uin)) = (s.expired_at, s.login.as_ref().map(|l| l.uin.clone())) {
+                    if let Err(e) = account_manager::record_expiry_in(std::path::Path::new("."), &uin, at) {
+                        eprintln!("! {e}");
+                    }
+                }
                 if let Err(e) = s.save_to_file("session.json") {
                     eprintln!("! Không ghi được dấu hết hạn vào session.json: {e}");
                 }
@@ -533,6 +543,11 @@ fn main() -> Result<()> {
         // already saved once; the password path never persisted before this.
         if let Err(e) = s.save_to_file("session.json") {
             eprintln!("! Không lưu được session.json: {e}");
+        }
+        if let Some(uin) = s.login.as_ref().map(|l| l.uin.clone()) {
+            if let Err(e) = account_manager::clear_expiry_after_login_in(std::path::Path::new("."), &uin) {
+                eprintln!("! Không xoá được dấu hết hạn cũ: {e}");
+            }
         }
         server_ok = true;
     }
