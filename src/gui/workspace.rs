@@ -3275,8 +3275,13 @@ impl ZaloGuiApp {
                             self.schedule_modal_open = true;
                         }
                         ThreadCtxAction::DeleteConv(tid, tname, is_group, last_msg_id) => {
+                            let scheduled = crate::store::MessageStore::open(
+                                &crate::store::db_path_for_account(&self.user_uin),
+                            )
+                            .and_then(|st| crate::scheduler::count_cancellable_for_thread(&st.conn, &tid, is_group))
+                            .ok();
                             self.pending_delete_thread =
-                                Some((tid, tname, is_group, last_msg_id));
+                                Some((tid, tname, is_group, last_msg_id, scheduled));
                         }
                         ThreadCtxAction::LeaveGroup(idx, tid, tname) => {
                             self.pending_leave_group = Some((idx, tid, tname));
@@ -10462,7 +10467,7 @@ impl ZaloGuiApp {
         self.render_settings_modal(ctx, pal);
         self.render_hidden_pin_modal(ctx, pal);
 
-        if let Some((del_tid, del_name, del_is_group, del_last_id)) =
+        if let Some((del_tid, del_name, del_is_group, del_last_id, del_scheduled)) =
             self.pending_delete_thread.clone()
         {
             let mut close_confirm = false;
@@ -10492,7 +10497,7 @@ impl ZaloGuiApp {
                     );
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new(crate::thread_delete::CONFIRM_TEXT)
+                        RichText::new(crate::thread_delete::confirm_text(del_scheduled))
                         .role(TextRole::Label)
                         .color(pal.text_secondary),
                     );
@@ -10548,6 +10553,7 @@ impl ZaloGuiApp {
                         ),
                         op_id,
                         thread_id: del_tid.clone(),
+                        is_group: del_is_group,
                         order: crate::persist_queue::list_order(&self.threads),
                     };
                     let queued = WORKER_TX
@@ -10684,8 +10690,17 @@ impl ZaloGuiApp {
         }
     }
     /// Tab Scripts trong drawer hội thoại: list script + editor + panel log/output.
+    /// Scripts panel of `thread_id`. An editor opened for another conversation is closed first,
+    /// so its code is never shown or run here.
     fn render_script_tab(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, thread_id: &str) {
         let tid = thread_id.to_string();
+        if self.script_tab == 1 && self.script_editor_thread != tid {
+            self.script_tab = 0;
+            self.script_editing_id = None;
+            self.script_editor_thread.clear();
+            self.script_code_draft.clear();
+            self.script_output.clear();
+        }
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new("⚙️ Scripts")
@@ -10730,6 +10745,7 @@ impl ZaloGuiApp {
                 {
                     self.script_tab = 1;
                     self.script_editing_id = None;
+                    self.script_editor_thread = tid.clone();
                     self.script_name_draft.clear();
                     self.script_trigger_draft = "manual".to_string();
                     self.script_arg_draft.clear();
@@ -10929,6 +10945,7 @@ impl ZaloGuiApp {
         if let Some(s) = edit_req {
             self.script_tab = 1;
             self.script_editing_id = Some(s.id);
+            self.script_editor_thread = tid.clone();
             self.script_name_draft = s.name;
             self.script_trigger_draft = s.trigger;
             self.script_arg_draft = s.trigger_arg;

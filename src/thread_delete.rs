@@ -22,6 +22,25 @@ pub fn deleted_toast(name: &str) -> String {
     format!("Đã xoá hội thoại \"{name}\"")
 }
 
+/// Confirmation text with the scheduled messages that will be cancelled: `Some(n)` the count read
+/// when the dialog opened, `None` when it could not be read.
+pub fn confirm_text(scheduled: Option<usize>) -> String {
+    match scheduled {
+        Some(0) => CONFIRM_TEXT.to_string(),
+        Some(n) => format!("{CONFIRM_TEXT}\n{n} tin hẹn giờ gửi tới cuộc trò chuyện này sẽ bị huỷ."),
+        None => format!("{CONFIRM_TEXT}\nTin hẹn giờ gửi tới cuộc trò chuyện này (nếu có) sẽ bị huỷ."),
+    }
+}
+
+/// Success toast with the number of scheduled messages actually cancelled.
+pub fn success_toast(name: &str, cancelled: usize) -> String {
+    if cancelled == 0 {
+        deleted_toast(name)
+    } else {
+        format!("{}. Đã huỷ {cancelled} tin hẹn giờ.", deleted_toast(name))
+    }
+}
+
 /// Where the deleted row was and which row is selected afterwards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Removal {
@@ -122,16 +141,17 @@ pub fn fold_incoming(held: &mut crate::chat::Thread, incoming: crate::chat::Thre
 /// What follows the local delete.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AfterLocal {
-    /// Local data is gone: ask the server to delete the conversation for this side.
-    DeleteOnServer,
+    /// Local data is gone (with this many scheduled messages cancelled): ask the server to
+    /// delete the conversation for this side.
+    DeleteOnServer(usize),
     /// Local delete failed: put the conversation back, report, and do not call the server.
     RestoreAndReport(String),
 }
 
 /// Next step after the local delete finished with `result`.
-pub fn after_local(result: &Result<(), String>) -> AfterLocal {
+pub fn after_local(result: &Result<usize, String>) -> AfterLocal {
     match result {
-        Ok(()) => AfterLocal::DeleteOnServer,
+        Ok(cancelled) => AfterLocal::DeleteOnServer(*cancelled),
         Err(e) => AfterLocal::RestoreAndReport(local_fail_text(e)),
     }
 }

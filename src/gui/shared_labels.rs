@@ -49,7 +49,7 @@ impl ZaloGuiApp {
     }
 
     /// Re-read "N mục" for each label; a failure leaves the old counts.
-    fn refresh_label_usage(&mut self) {
+    pub(super) fn refresh_label_usage(&mut self) {
         if !self.shared_labels.ready || self.shared_labels.account != self.user_uin {
             return;
         }

@@ -82,6 +82,18 @@ pub struct SavedItem {
     pub ts: i64,
     pub thread_name: String,
     pub is_group: bool,
+    /// The saved message itself is no longer stored (its conversation was deleted).
+    #[serde(default)]
+    pub original_deleted: bool,
+}
+
+/// What deleting a conversation removed besides its own rows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConversationDeleteReport {
+    /// Unsent scheduled messages (`pending` / `failed`) that were cancelled.
+    pub cancelled_scheduled: usize,
+    /// Paths of the bridge cache files registered for the conversation, removed after commit.
+    pub bridge_paths: Vec<String>,
 }
 
 /// 1 bản cũ của tin đã sửa (WaveA3). `edited_at`: epoch ms lúc sửa.
@@ -2373,7 +2385,7 @@ impl MessageStore {
         let mut stmt = match self.conn.prepare(
             "SELECT s.msg_id, s.thread_id, s.note, s.due_at, s.created_at,
                     COALESCE(m.text, ''), COALESCE(m.sender_name, ''), COALESCE(m.ts, 0),
-                    COALESCE(t.name, ''), COALESCE(t.is_group, 0)
+                    COALESCE(t.name, ''), COALESCE(t.is_group, 0), m.msg_id IS NULL
              FROM saved_items s
              LEFT JOIN messages m ON m.msg_id = s.msg_id
              LEFT JOIN threads t ON t.thread_id = s.thread_id
@@ -2386,6 +2398,7 @@ impl MessageStore {
                 due_at: r.get(3)?, created_at: r.get(4)?,
                 text: r.get(5)?, sender_name: r.get(6)?, ts: r.get(7)?,
                 thread_name: r.get(8)?, is_group: is_group != 0,
+                original_deleted: r.get(10)?,
             })
         }).ok().map(|rows| rows.flatten().collect()).unwrap_or_default()
     }
@@ -3201,17 +3214,94 @@ impl MessageStore {
             return Ok(());
         }
         let tx = self.conn.transaction()?;
+        Self::delete_thread_rows(&tx, thread_id)?;
+        before_commit()?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The rows every way of removing a conversation deletes (history clear, leave group and
+    /// conversation delete share them).
+    fn delete_thread_rows(conn: &Connection, thread_id: &str) -> Result<()> {
         for sql in [
             "DELETE FROM messages WHERE thread_id = ?1",
             "DELETE FROM threads WHERE thread_id = ?1",
             "DELETE FROM group_notes WHERE thread_id = ?1",
             "DELETE FROM group_watch WHERE thread_id = ?1",
         ] {
-            tx.execute(sql, params![thread_id])?;
+            conn.execute(sql, params![thread_id])?;
         }
+        Ok(())
+    }
+
+    /// Delete a conversation with everything that belongs to it, in one immediate transaction:
+    /// its rows (as [`Self::delete_thread`]), drafts, reminders, edit history, vanish setting,
+    /// thread data and scripts, bridge file rows, its label links (labels stay) and its unsent
+    /// scheduled messages (`sending` ones are left alone). Saved items, personal notes and tasks
+    /// are kept. Optional tables that do not exist are skipped. `before_commit` runs last; when
+    /// it or the commit fails nothing in SQLite changes. Bridge cache files are only listed: the
+    /// caller removes them after the commit.
+    pub fn delete_conversation_data(
+        &mut self,
+        account_id: &str,
+        thread_id: &str,
+        is_group: bool,
+        before_commit: impl FnOnce() -> Result<()>,
+    ) -> Result<ConversationDeleteReport> {
+        let mut report = ConversationDeleteReport::default();
+        if thread_id.is_empty() {
+            return Ok(report);
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if Self::table_exists(&tx, "bridge_files")? {
+            let mut stmt = tx.prepare("SELECT path FROM bridge_files WHERE thread_id = ?1")?;
+            let paths = stmt.query_map(params![thread_id], |r| r.get::<_, String>(0))?;
+            for path in paths {
+                report.bridge_paths.push(path?);
+            }
+        }
+        for table in ["message_edits", "message_reminders"] {
+            if Self::table_exists(&tx, table)? {
+                tx.execute(
+                    &format!(
+                        "DELETE FROM {table} WHERE thread_id = ?1
+                         OR (thread_id = '' AND msg_id IN (SELECT msg_id FROM messages WHERE thread_id = ?1))"
+                    ),
+                    params![thread_id],
+                )?;
+            }
+        }
+        for table in [
+            "drafts",
+            "thread_vanish",
+            "thread_data",
+            "thread_script_logs",
+            "thread_scripts",
+            "bridge_files",
+        ] {
+            if Self::table_exists(&tx, table)? {
+                tx.execute(&format!("DELETE FROM {table} WHERE thread_id = ?1"), params![thread_id])?;
+            }
+        }
+        if Self::table_exists(&tx, "shared_label_links")? {
+            tx.execute(
+                "DELETE FROM shared_label_links
+                 WHERE account_id = ?1 AND target_kind = 'thread' AND target_id = ?2",
+                params![account_id, thread_id],
+            )?;
+        }
+        for id in crate::scheduler::cancellable_ids_for(&tx, thread_id, is_group)? {
+            report.cancelled_scheduled += tx.execute(
+                "DELETE FROM scheduled_messages WHERE id = ?1 AND status IN ('pending', 'failed')",
+                params![id],
+            )?;
+        }
+        Self::delete_thread_rows(&tx, thread_id)?;
         before_commit()?;
         tx.commit()?;
-        Ok(())
+        Ok(report)
     }
 
     /// Search messages across all threads by keyword (case-insensitive substring match) (#35).

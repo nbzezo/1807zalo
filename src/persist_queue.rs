@@ -135,6 +135,7 @@ pub struct DeleteJob {
     /// Matches the GUI's pending delete.
     pub op_id: u64,
     pub thread_id: String,
+    pub is_group: bool,
     /// IDs of every remaining thread in list order; the thread-list file follows it.
     pub order: Vec<String>,
 }
@@ -187,19 +188,50 @@ pub fn drain(
 pub fn apply_to_store(store: &mut crate::store::MessageStore, job: &PersistJob) -> anyhow::Result<()> {
     match job {
         PersistJob::Write(batch) => crate::store::persist_threads(store, &batch.threads).map(|_| ()),
-        PersistJob::Delete(job) => store.delete_thread(&job.thread_id),
+        PersistJob::Delete(job) => store
+            .delete_conversation_data(&job.origin.uin, &job.thread_id, job.is_group, || Ok(()))
+            .map(|_| ()),
     }
 }
 
-/// Delete a conversation's local data, then rewrite the thread list without it.
+/// Delete a conversation with its related data, then (only after the commit) remove its
+/// registered bridge cache files under `root`, the data directory.
 ///
 /// # Errors
-/// Returns an error for an unsafe UIN or when SQLite fails; the thread list is then untouched.
-pub fn delete(job: &DeleteJob, cache: &mut SummaryCache) -> anyhow::Result<()> {
+/// Returns the SQLite or `before_commit` error. SQLite is then unchanged and no bridge cache file
+/// is touched; a thread-list file that `before_commit` already wrote stays written (the GUI puts
+/// the conversation back and rewrites the list).
+pub fn delete_and_clean(
+    store: &mut crate::store::MessageStore,
+    root: &std::path::Path,
+    account_id: &str,
+    thread_id: &str,
+    is_group: bool,
+    before_commit: impl FnOnce() -> anyhow::Result<()>,
+) -> anyhow::Result<crate::store::ConversationDeleteReport> {
+    let report = store.delete_conversation_data(account_id, thread_id, is_group, before_commit)?;
+    crate::tg_bridge::remove_cache_files(root, thread_id, is_group, &report.bridge_paths);
+    Ok(report)
+}
+
+/// Delete a conversation's local data with its related data, then rewrite the thread list
+/// without it. Store jobs queued earlier (drafts, edit history) are drained first so none of
+/// them writes the conversation back afterwards. Returns how many scheduled messages were
+/// cancelled.
+///
+/// # Errors
+/// Returns an error for an unsafe UIN, when queued store jobs do not drain, or when SQLite fails.
+/// The SQLite rows are then unchanged; the thread-list file is written before the commit, so a
+/// failing commit can leave it without the conversation until the GUI's restore rewrites it.
+pub fn delete(job: &DeleteJob, cache: &mut SummaryCache) -> anyhow::Result<usize> {
     let uin = &job.origin.uin;
     if !crate::account_manager::is_safe_uin(uin) {
         anyhow::bail!("từ chối xoá dữ liệu khi thiếu UIN hợp lệ");
     }
+    if !crate::store_jobs::shared().flush(std::time::Duration::from_secs(5)) {
+        anyhow::bail!("các thao tác lưu trước đó chưa xong");
+    }
+    let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     crate::chat::with_account_storage_lock(|| {
         let db_path = crate::store::db_path_for_account(uin);
         let mut store = crate::store::MessageStore::open(&db_path)?;
@@ -212,9 +244,9 @@ pub fn delete(job: &DeleteJob, cache: &mut SummaryCache) -> anyhow::Result<()> {
                 stored
             }
         };
-        store.delete_thread_then(&job.thread_id, || write_thread_list(uin, &list))?;
+        let report = delete_and_clean(&mut store, &root, uin, &job.thread_id, job.is_group, || write_thread_list(uin, &list))?;
         cache.update(uin, job.origin.epoch, false, Vec::new(), &job.order);
-        Ok(())
+        Ok(report.cancelled_scheduled)
     })
 }
 

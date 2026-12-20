@@ -60,6 +60,63 @@ fn open_scheduler_db(db_path: &str) -> Result<Connection> {
     Ok(conn)
 }
 
+/// Whether a scheduled row stored as (`row_thread`, `row_is_group`) goes to the conversation
+/// (`thread_id`, `is_group`). Group ids compare in canonical form (legacy `g` / `G` / `group_`
+/// prefixes); a 1-1 chat and a group never match each other.
+#[must_use]
+pub fn targets_conversation(row_thread: &str, row_is_group: bool, thread_id: &str, is_group: bool) -> bool {
+    if row_is_group != is_group {
+        return false;
+    }
+    let canon = |id: &str| {
+        if is_group {
+            crate::chat::canonical_group_id(id)
+        } else {
+            crate::chat::canonical_thread_id(id, false)
+        }
+    };
+    let target = canon(thread_id);
+    !target.is_empty() && canon(row_thread) == target
+}
+
+/// IDs of the conversation's unsent scheduled messages (`pending` or `failed`, the ones the user
+/// can cancel). Empty when the scheduler table was never created.
+///
+/// # Errors
+/// Returns the SQLite error.
+pub fn cancellable_ids_for(conn: &Connection, thread_id: &str, is_group: bool) -> Result<Vec<i64>> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'scheduled_messages')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !exists {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare(
+        "SELECT id, thread_id, is_group FROM scheduled_messages WHERE status IN ('pending', 'failed')",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? != 0))
+    })?;
+    let mut ids = Vec::new();
+    for row in rows {
+        let (id, row_thread, row_is_group) = row?;
+        if targets_conversation(&row_thread, row_is_group, thread_id, is_group) {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
+}
+
+/// How many scheduled messages deleting the conversation would cancel.
+///
+/// # Errors
+/// Returns the SQLite error (a missing table counts as 0).
+pub fn count_cancellable_for_thread(conn: &Connection, thread_id: &str, is_group: bool) -> Result<usize> {
+    Ok(cancellable_ids_for(conn, thread_id, is_group)?.len())
+}
+
 pub fn init_scheduler_schema(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS scheduled_messages (

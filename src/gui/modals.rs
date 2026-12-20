@@ -8159,13 +8159,14 @@ impl ZaloGuiApp {
                             .outer_margin(egui::Margin::symmetric(2.0, 4.0))
                             .show(ui, |ui| {
                                 let title = if item.thread_name.is_empty() { item.thread_id.clone() } else { item.thread_name.clone() };
+                                let shown = crate::saved_view::view(&item);
                                 ui.horizontal(|ui| {
                                     ui.label(egui::RichText::new(format!("★ {}", title)).role(TextRole::Label).strong().color(pal.text_primary));
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         if ui.small_button("Bỏ lưu").widen_hit(ui).clicked() {
                                             unsave = Some(item.msg_id.clone());
                                         }
-                                        if ui.small_button("Nhảy tới ➜").widen_hit(ui).clicked() {
+                                        if shown.can_jump && ui.small_button("Nhảy tới ➜").widen_hit(ui).clicked() {
                                             if let Some(idx) = self.threads.iter().position(|t| t.id == item.thread_id) {
                                                 jump_to = Some((idx, item.msg_id.clone()));
                                             } else {
@@ -8174,10 +8175,11 @@ impl ZaloGuiApp {
                                         }
                                     });
                                 });
-                                let snippet = if item.text.chars().count() > 140 {
-                                    format!("{}…", item.text.chars().take(140).collect::<String>())
-                                } else { item.text.clone() };
-                                ui.label(egui::RichText::new(snippet).role(TextRole::Label).color(pal.text_primary));
+                                if shown.body_muted {
+                                    ui.label(egui::RichText::new(shown.body).role(TextRole::Caption).color(pal.text_muted));
+                                } else {
+                                    ui.label(egui::RichText::new(shown.body).role(TextRole::Label).color(pal.text_primary));
+                                }
                                 if !item.sender_name.is_empty() {
                                     ui.label(egui::RichText::new(format!("— {}", crate::text_norm::nfc(&item.sender_name))).role(TextRole::Caption).color(pal.text_muted));
                                 }

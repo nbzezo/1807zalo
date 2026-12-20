@@ -91,6 +91,7 @@ fn job(thread_id: &str) -> PersistJob {
         origin: AccountStamp::new("111", 1),
         op_id: 7,
         thread_id: thread_id.into(),
+        is_group: false,
         order: vec!["U".into()],
     })
 }
@@ -266,7 +267,8 @@ fn a_failed_step_before_commit_rolls_the_whole_delete_back() {
 
 #[test]
 fn server_is_called_only_after_a_successful_local_delete() {
-    assert_eq!(after_local(&Ok(())), AfterLocal::DeleteOnServer);
+    assert_eq!(after_local(&Ok(0)), AfterLocal::DeleteOnServer(0));
+    assert_eq!(after_local(&Ok(2)), AfterLocal::DeleteOnServer(2));
     assert_eq!(
         after_local(&Err("disk full".into())),
         AfterLocal::RestoreAndReport(local_fail_text("disk full"))
@@ -301,16 +303,30 @@ fn between<'a>(s: &'a str, start: &str, end: &str) -> &'a str {
 #[test]
 fn store_delete_runs_in_one_transaction_without_ignored_errors() {
     let store = src("src/store.rs");
-    let body = between(&store, "pub fn delete_thread_then(", "\n    }\n");
-    assert!(body.contains("let tx = self.conn.transaction()?;") && body.contains("before_commit()?;\n        tx.commit()?;"));
+    let then = between(&store, "pub fn delete_thread_then(", "\n    }\n");
+    assert!(
+        then.contains("let tx = self.conn.transaction()?;")
+            && then.contains("Self::delete_thread_rows(&tx, thread_id)?;\n        before_commit()?;\n        tx.commit()?;"),
+        "history clear / leave group: same transaction and callback order as before"
+    );
+    let body = between(&store, "pub fn delete_conversation_data(", "\n    }\n");
+    assert!(
+        body.contains("transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;")
+            && body.contains("before_commit()?;\n        tx.commit()?;")
+    );
+    assert!(body.contains("Self::delete_thread_rows(&tx, thread_id)?;"), "the conversation rows go in the same transaction");
+    let rows = between(&store, "fn delete_thread_rows(", "\n    }\n");
     let pq = src("src/persist_queue.rs");
     let delete = between(&pq, "pub fn delete(job: &DeleteJob", "\n}\n");
-    assert!(delete.contains("store.delete_thread_then(&job.thread_id, || write_thread_list(uin, &list))?;"), "the list is rewritten before the delete commits");
+    assert!(
+        delete.contains("delete_and_clean(&mut store, &root, uin, &job.thread_id, job.is_group, || write_thread_list(uin, &list))?;"),
+        "the list is rewritten before the delete commits"
+    );
     let gui = src("src/gui.rs");
     assert!(gui.contains("crate::thread_delete::order_with_pending(&ids, &pending)"), "a new delete records the order including pending ones");
-    assert!(!body.contains("let _ ="), "no ignored delete step");
+    assert!(!body.contains("let _ =") && !rows.contains("let _ =") && !then.contains("let _ ="), "no ignored delete step");
     for table in ["messages", "threads", "group_notes", "group_watch"] {
-        assert!(body.contains(&format!("DELETE FROM {table} WHERE thread_id = ?1")), "scope kept: {table}");
+        assert!(rows.contains(&format!("DELETE FROM {table} WHERE thread_id = ?1")), "scope kept: {table}");
     }
 }
 
@@ -318,7 +334,7 @@ fn store_delete_runs_in_one_transaction_without_ignored_errors() {
 fn gui_deletes_locally_first_and_never_by_stale_index() {
     let ws = src("src/gui/workspace.rs");
     let confirm = between(&ws, "egui::Window::new(\"Xác nhận xoá hội thoại\")", "if close_confirm");
-    assert!(confirm.contains("crate::thread_delete::CONFIRM_TEXT"));
+    assert!(confirm.contains("crate::thread_delete::confirm_text(del_scheduled)"), "the confirmation starts with CONFIRM_TEXT");
     assert!(!confirm.contains("tin nhắn cục bộ"), "old wording gone");
     let confirmed = between(confirm, "if confirmed_delete {", "\n            }\n");
     assert!(!confirmed.contains("del_idx"), "no fallback to a stale index");

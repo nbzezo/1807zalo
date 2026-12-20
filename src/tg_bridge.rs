@@ -48,6 +48,146 @@ pub fn bridge_dir(data_dir: &std::path::Path, thread_id: &str) -> PathBuf {
     data_dir.join("bridge").join(safe)
 }
 
+/// Directories a conversation's registered cache files may be in: its own and, for a group, the
+/// legacy prefixed names older versions used before group ids were made canonical.
+#[must_use]
+pub fn cache_dirs(root: &std::path::Path, thread_id: &str, is_group: bool) -> Vec<PathBuf> {
+    let mut dirs = vec![bridge_dir(root, thread_id)];
+    if is_group {
+        let bare = crate::chat::canonical_group_id(thread_id);
+        if !bare.is_empty() {
+            for prefix in ["", "g", "G", "g_", "G_", "group_", "group/"] {
+                let dir = bridge_dir(root, &format!("{prefix}{bare}"));
+                if !dirs.contains(&dir) {
+                    dirs.push(dir);
+                }
+            }
+        }
+    }
+    dirs
+}
+
+/// A real directory or file: not a symlink, junction or other reparse point.
+fn is_plain(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return false;
+        }
+    }
+    !meta.file_type().is_symlink()
+}
+
+fn is_plain_dir(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && is_plain(&m))
+}
+
+/// Path components compared lexically: `.` dropped, `..` refused (`None`), Windows drive
+/// prefixes and case folded so `\\?\C:\x` and `c:\x` compare equal.
+fn lexical(path: &std::path::Path) -> Option<Vec<String>> {
+    use std::path::{Component, Prefix};
+    let mut out = Vec::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => return None,
+            Component::Prefix(p) => out.push(match p.kind() {
+                Prefix::Disk(d) | Prefix::VerbatimDisk(d) => format!("{}:", char::from(d).to_ascii_lowercase()),
+                _ => p.as_os_str().to_string_lossy().to_lowercase(),
+            }),
+            Component::RootDir => out.push(String::from("/")),
+            Component::Normal(s) => {
+                let s = s.to_string_lossy();
+                out.push(if cfg!(windows) { s.to_lowercase() } else { s.to_string() });
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Remove the registered cache files of a deleted conversation. A file counts only when it sits
+/// directly in one of [`cache_dirs`] under `root` (the data directory), is a regular file, and
+/// `bridge` and that directory are real directories (no link or junction is followed); emptied
+/// directories are removed too. The bridge registers paths under the canonical data directory,
+/// so dirs under both `root` and its canonical form count. Returns how many files were removed; anything refused or failing
+/// is logged and left in place.
+pub fn remove_cache_files(root: &std::path::Path, thread_id: &str, is_group: bool, paths: &[String]) -> usize {
+    let bridge_root = root.join("bridge");
+    if !is_plain_dir(&bridge_root) {
+        if !paths.is_empty() {
+            crate::logger::log_error("tg_bridge::remove_cache_files", "bridge directory is not a plain directory; nothing removed");
+        }
+        return 0;
+    }
+    let mut roots = vec![root.to_path_buf()];
+    if let Ok(canonical) = std::fs::canonicalize(root) {
+        roots.push(canonical);
+    }
+    let dirs: Vec<(PathBuf, Vec<String>)> = roots
+        .iter()
+        .flat_map(|r| cache_dirs(r, thread_id, is_group))
+        .filter_map(|d| lexical(&d).map(|l| (d, l)))
+        .collect();
+    let mut removed = 0;
+    let mut touched: Vec<PathBuf> = Vec::new();
+    for raw in paths {
+        let candidate = std::path::Path::new(raw);
+        let full = if candidate.is_absolute() { candidate.to_path_buf() } else { root.join(candidate) };
+        let parent = full.parent().and_then(lexical);
+        let Some(dir) = dirs.iter().find(|(_, l)| parent.as_ref() == Some(l)).map(|(d, _)| d) else {
+            crate::logger::log_error("tg_bridge::remove_cache_files", "refused a cache path outside the conversation's cache directory");
+            continue;
+        };
+        if !is_plain_dir(dir) {
+            crate::logger::log_error("tg_bridge::remove_cache_files", "conversation cache directory is not a plain directory");
+            continue;
+        }
+        let Some(name) = full.file_name().and_then(|n| n.to_str()) else { continue };
+        if !is_single_file_name(name) {
+            crate::logger::log_error("tg_bridge::remove_cache_files", "refused a cache file name that is not a single plain component");
+            continue;
+        }
+        let target = dir.join(name);
+        match std::fs::symlink_metadata(&target) {
+            Ok(meta) if meta.is_file() && is_plain(&meta) => match std::fs::remove_file(&target) {
+                Ok(()) => {
+                    removed += 1;
+                    if !touched.contains(dir) {
+                        touched.push(dir.clone());
+                    }
+                }
+                Err(_) => crate::logger::log_error("tg_bridge::remove_cache_files", "could not remove a cache file"),
+            },
+            Ok(_) => crate::logger::log_error("tg_bridge::remove_cache_files", "refused a cache path that is not a regular file"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => crate::logger::log_error("tg_bridge::remove_cache_files", "could not inspect a cache file"),
+        }
+    }
+    for dir in touched {
+        match std::fs::read_dir(&dir) {
+            Ok(mut entries) => {
+                if entries.next().is_none() && is_plain_dir(&dir) && std::fs::remove_dir(&dir).is_err() {
+                    crate::logger::log_error("tg_bridge::remove_cache_files", "could not remove an emptied cache directory");
+                }
+            }
+            Err(_) => crate::logger::log_error("tg_bridge::remove_cache_files", "could not list a cache directory"),
+        }
+    }
+    removed
+}
+
+/// A file name that stays one plain path component when joined: no separators, no drive or
+/// stream marker (`:`), not `.` or `..`.
+fn is_single_file_name(name: &str) -> bool {
+    use std::path::Component;
+    let mut parts = std::path::Path::new(name).components();
+    matches!(parts.next(), Some(Component::Normal(n)) if n == std::ffi::OsStr::new(name))
+        && parts.next().is_none()
+        && !name.contains([':', '/', '\\'])
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BridgeFile {
     pub msg_id: String,
@@ -490,6 +630,8 @@ pub async fn run_bridge_loop_full(
     run_bridge_loop_inner(session, db_path, data_dir, quota_bytes, topic_map, owner_id, dry_run, media).await
 }
 
+/// Bridge loop. Cache paths are registered under the canonical data directory, so deleting a
+/// conversation finds them whatever relative form `--data-dir` had.
 #[allow(clippy::too_many_arguments)]
 async fn run_bridge_loop_inner(
     session: crate::session::Session,
@@ -501,6 +643,7 @@ async fn run_bridge_loop_inner(
     dry_run: bool,
     media: bool,
 ) -> Result<()> {
+    let data_dir = std::fs::canonicalize(&data_dir).unwrap_or(data_dir);
     let token = std::env::var("TELEGRAM_BOT_TOKEN")
         .unwrap_or_default();
     if token.trim().is_empty() && !dry_run {

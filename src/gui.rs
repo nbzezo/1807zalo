@@ -877,7 +877,8 @@ pub enum GuiEvent {
     LocalThreadDeleted {
         origin: crate::account_manager::AccountStamp,
         op_id: u64,
-        result: Result<(), String>,
+        /// Scheduled messages cancelled, or the Vietnamese reason it failed.
+        result: Result<usize, String>,
     },
     /// The server did not confirm deleting a conversation that is already gone locally.
     ThreadServerDeleteFailed {
@@ -3208,14 +3209,16 @@ pub struct ZaloGuiApp {
     script_logs_cache: HashMap<String, Vec<crate::thread_script::ScriptLog>>,
     script_loading_threads: HashSet<String>,
     script_editing_id: Option<i64>,
+    /// Conversation whose script the editor holds (set when the editor is opened).
+    script_editor_thread: String,
     script_name_draft: String,
     script_trigger_draft: String,
     script_arg_draft: String,
     script_code_draft: String,
     script_output: String,
-    /// Pending confirmation before permanently deleting a thread (`(idx, tid, name, is_group, last_msg_id)`).
-    /// Conversation awaiting delete confirmation: id, name, is group, last message id.
-    pending_delete_thread: Option<(String, String, bool, String)>,
+    /// Conversation waiting for delete confirmation: id, name, is_group, last message id and the
+    /// scheduled messages it would cancel (`None` when that could not be read).
+    pending_delete_thread: Option<(String, String, bool, String, Option<usize>)>,
     /// Conversations removed from the list whose local delete has not reported yet.
     pending_thread_deletes: HashMap<u64, PendingThreadDelete>,
     next_thread_delete_op: u64,
@@ -3763,6 +3766,7 @@ impl ZaloGuiApp {
             script_logs_cache: HashMap::new(),
             script_loading_threads: HashSet::new(),
             script_editing_id: None,
+            script_editor_thread: String::new(),
             script_name_draft: String::new(),
             script_trigger_draft: "manual".to_string(),
             script_arg_draft: String::new(),
@@ -4730,6 +4734,46 @@ impl ZaloGuiApp {
         self.scheduled_items =
             crate::scheduler::list_pending_scheduled(&db, None).unwrap_or_default();
     }
+    /// Drop what the GUI still holds for a conversation whose local data was just deleted
+    /// (scheduled, saved, draft and reminder lists, label links, script caches). A script editor
+    /// opened for that conversation is closed, so its script can never be run in another one;
+    /// an editor for any other conversation keeps its unsaved text.
+    fn forget_deleted_thread_data(&mut self, thread_id: &str) {
+        self.refresh_scheduled_items();
+        self.refresh_saved_items();
+        self.refresh_draft_reminder_cache();
+        self.draft_map.remove(thread_id);
+        self.draft_reply_map.remove(thread_id);
+        self.reminder_due_pending.retain(|r| r.thread_id != thread_id);
+        self.shared_labels.threads.remove(thread_id);
+        self.refresh_label_usage();
+        self.thread_list_cache = None;
+        self.script_list_cache.remove(thread_id);
+        self.script_logs_cache.remove(thread_id);
+        if self.script_editor_thread == thread_id {
+            self.script_tab = 0;
+            self.script_editing_id = None;
+            self.script_editor_thread.clear();
+            self.script_name_draft.clear();
+            self.script_trigger_draft = "manual".to_string();
+            self.script_arg_draft.clear();
+            self.script_code_draft.clear();
+            self.script_output.clear();
+        }
+        self.group_note_drafts.remove(thread_id);
+        self.group_note_loaded.remove(thread_id);
+        self.group_note_edited_at.remove(thread_id);
+        self.group_note_save_retry_at.remove(thread_id);
+        self.group_note_saved_label.remove(thread_id);
+        self.group_note_loading.remove(thread_id);
+        self.group_note_load_error.remove(thread_id);
+        self.group_watch_cache.remove(thread_id);
+        if self.remind_pick_msg.as_ref().is_some_and(|(tid, _, _)| tid == thread_id) {
+            self.remind_pick_msg = None;
+            self.remind_custom_open = false;
+            self.remind_custom_input.clear();
+        }
+    }
     /// Tải lại hộp Đã lưu từ DB acc hiện tại (WaveA2).
     pub(super) fn refresh_saved_items(&mut self) {
         let db = crate::store::db_path_for_account(&self.user_uin);
@@ -4747,7 +4791,7 @@ impl ZaloGuiApp {
             .map(|st| st.due_saved_items(now))
             .unwrap_or_default();
         for s in due {
-            self.show_toast(format!("⏰ Đã lưu tới hạn ({}): {}", crate::scheduler::format_schedule_time(s.due_at), s.text.chars().take(60).collect::<String>()));
+            self.show_toast(format!("⏰ Đã lưu tới hạn ({}): {}", crate::scheduler::format_schedule_time(s.due_at), crate::saved_view::view(&s).body.chars().take(60).collect::<String>()));
         }
     }
     /// Write a draft row in the background (blank text and reply deletes it).
@@ -7831,7 +7875,8 @@ impl ZaloGuiApp {
                 GuiEvent::LocalThreadDeleted { origin, op_id, result } => {
                     if let Some(pending) = self.pending_thread_deletes.remove(&op_id) {
                         match crate::thread_delete::after_local(&result) {
-                            crate::thread_delete::AfterLocal::DeleteOnServer => {
+                            crate::thread_delete::AfterLocal::DeleteOnServer(cancelled) => {
+                                self.forget_deleted_thread_data(&pending.thread.id);
                                 let sent = WORKER_TX.get().is_some_and(|tx| {
                                     tx.send(WorkerCmd::DeleteThread {
                                         origin,
@@ -7843,7 +7888,7 @@ impl ZaloGuiApp {
                                     .is_ok()
                                 });
                                 if sent {
-                                    self.show_toast(crate::thread_delete::deleted_toast(&pending.name));
+                                    self.show_toast(crate::thread_delete::success_toast(&pending.name, cancelled));
                                 } else {
                                     crate::logger::log_error("gui::delete_thread", "worker channel closed");
                                     self.show_error_toast(crate::thread_delete::SERVER_FAIL_TEXT, None);
