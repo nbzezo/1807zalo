@@ -1352,6 +1352,7 @@ impl Session {
             serde_json::from_str::<Value>(body).unwrap_or_else(|_| Value::String(body.to_string()));
 
         let doc = serde_json::json!({
+            "_warning": "This dump contains session data (Zalo API responses). Do not share it.",
             "method": method,
             // `dump_raw` keeps the full URL so a signature mismatch can be reproduced
             // offline. Only use it on a throwaway account.
@@ -1599,11 +1600,11 @@ impl Session {
         let text = resp.text().await?;
         crate::logger::log_request(
             "POST(multipart)",
-            url,
+            &url_host_and_path(url),
             Some(status.as_u16()),
             latency_ms,
             &format!("[{field_name}: {safe_name} ({} bytes)]", file_bytes.len()),
-            Some(&text),
+            Some(&byte_count_preview(&text)),
             if status.is_success() {
                 None
             } else {
@@ -1611,7 +1612,7 @@ impl Session {
             },
         );
         if !status.is_success() {
-            anyhow::bail!("HTTP {status} from {url}: {}", truncate(&text, 300));
+            anyhow::bail!("HTTP {status} from {} ({} bytes)", url_host_and_path(url), text.len());
         }
         if text.trim().is_empty() {
             return Ok(serde_json::json!({ "error_code": 0, "data": null }));
@@ -1627,10 +1628,10 @@ impl Session {
             let method = m.as_str().to_string();
             crate::logger::log_request(
                 &method,
-                url,
+                &url_host_and_path(url),
                 Some(200),
                 0,
-                body.as_deref().unwrap_or(""),
+                &byte_count_preview(body.as_deref().unwrap_or("")),
                 Some(r#"{"error_code":0,"error_message":"Blocked by Privacy Guard","data":{}}"#),
                 None,
             );
@@ -1700,14 +1701,14 @@ impl Session {
                 let err_chain = format_reqwest_error_chain(&e);
                 crate::logger::log_request(
                     &method,
-                    url,
+                    &url_host_and_path(url),
                     None,
                     latency_ms,
-                    body.as_deref().unwrap_or(""),
+                    &byte_count_preview(body.as_deref().unwrap_or("")),
                     None,
                     Some(&err_chain),
                 );
-                return Err(anyhow::Error::new(e).context(err_chain));
+                return Err(anyhow::Error::new(e.without_url()).context(err_chain));
             }
         };
 
@@ -1729,16 +1730,16 @@ impl Session {
 
         crate::logger::log_request(
             &method,
-            url,
+            &url_host_and_path(url),
             Some(status.as_u16()),
             latency_ms,
-            body.as_deref().unwrap_or(""),
-            Some(&text),
+            &byte_count_preview(body.as_deref().unwrap_or("")),
+            Some(&byte_count_preview(&text)),
             err_str.as_deref(),
         );
 
         if is_err {
-            bail!("HTTP {status} from {url}: {}", truncate(&text, 300));
+            bail!("HTTP {status} from {} ({} bytes)", url_host_and_path(url), text.len());
         }
         if text.trim().is_empty() {
             // Long-polling endpoints (`p4-msg-chat.zaloapp.com`) return HTTP 200 with an empty body `""`
@@ -1758,14 +1759,14 @@ impl Session {
                 .unwrap_or("");
             crate::logger::log_request(
                 &method,
-                url,
+                &url_host_and_path(url),
                 Some(status.as_u16()),
                 latency_ms,
-                body.as_deref().unwrap_or(""),
-                Some(&text),
+                &byte_count_preview(body.as_deref().unwrap_or("")),
+                Some(&byte_count_preview(&text)),
                 Some(&format!("server error {code}: {msg}")),
             );
-            return Err(SessionError::new(code, msg).at(url).into());
+            return Err(SessionError::new(code, msg).at(url_host_and_path(url)).into());
         }
         Ok(v)
     }
@@ -1877,6 +1878,20 @@ pub fn obj(pairs: &[(&str, Value)]) -> Value {
         m.insert((*k).to_string(), v.clone());
     }
     Value::Object(m)
+}
+
+/// `host/path` of a URL with scheme, user info, query and fragment removed, for logs
+/// and error strings. The query of Zalo API calls carries encrypted params and
+/// session values, so it is never kept.
+pub fn url_host_and_path(url: &str) -> String {
+    match reqwest::Url::parse(url) {
+        Ok(u) => format!("{}{}", u.host_str().unwrap_or(""), u.path()),
+        Err(_) => "<invalid url>".to_string(),
+    }
+}
+
+fn byte_count_preview(text: &str) -> String {
+    format!("[{} bytes]", text.len())
 }
 
 /// Strip anything that could be a credential before a URL lands in a dump file.
