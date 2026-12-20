@@ -308,7 +308,7 @@ fn text_sends_are_recorded_before_they_queue_and_checked_before_they_leave() {
     assert!(arm.contains("crate::chat::composed_link_metadata(&origin.uin, &found_url)"));
     let preview_arm = between(&w, "WorkerCmd::ParseLinkPreview { origin, url } =>", "WorkerCmd::TranslateMessage");
     assert!(preview_arm.contains("remember_composed_link_metadata(&origin.uin, &meta)"));
-    let reconcile = between(&w, "WorkerCmd::ReconcileOutbox { origin } =>", "WorkerCmd::SendQuote {");
+    let reconcile = between(&w, "WorkerCmd::ReconcileOutbox { origin } =>", "\n                        WorkerCmd::");
     assert!(reconcile.contains("stale_origin(&s, &origin, \"outbox report\")"));
     assert!(!reconcile.contains("send_message_with_client_id"), "never resent by itself");
     let gui = src("src/gui.rs");
