@@ -8164,7 +8164,7 @@ pub struct QueueCursor {
 ///   `"{lastActionId},{lastActionIdOther}," + encodeURIComponent(btoa(JSON.stringify(queues)) + ",1")`
 /// - `getChatFromPolling(params)`:
 ///   `GET {zpw_chts_new[0]}/?zpw_ver=694&zpw_type=30&params={params}&ts={unix_sec}`
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct PollState {
     pub last_action_id: String,
     pub last_action_id_other: String,
@@ -8204,6 +8204,27 @@ fn max_action_id(a: &str, b: &str) -> String {
 }
 
 impl PollState {
+    /// Installs a refreshed cursor only when the live cursor is exactly the one the refresh started from.
+    ///
+    /// `snapshot` is `None` when a long poll held the cursor at refresh start; that poll keeps the live
+    /// cursor current, so the refreshed one must not replace it. Any change after the snapshot (a parallel
+    /// poll advancing, a `resetLastActionId`) is real progress and wins over the refreshed cursor.
+    /// Copy of the live cursor for [`Self::install_refreshed`], or `None` while a long poll holds it
+    /// (never waits: a long poll keeps the lock for its whole request).
+    pub fn snapshot_if_idle(live: &tokio::sync::Mutex<PollState>) -> Option<PollState> {
+        live.try_lock().ok().map(|ps| ps.clone())
+    }
+
+    pub fn install_refreshed(&mut self, snapshot: Option<&PollState>, fresh: PollState) -> bool {
+        match snapshot {
+            Some(start) if start == self => {
+                *self = fresh;
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn encode_params(&self) -> String {
         use base64::Engine;
         let q_json = serde_json::to_string(&self.queues).unwrap_or_else(|_| "{}".into());
