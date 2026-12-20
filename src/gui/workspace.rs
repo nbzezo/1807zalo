@@ -12684,13 +12684,11 @@ impl ZaloGuiApp {
                 String::new()
             };
             let screen = ctx.screen_rect();
-            egui::Area::new(egui::Id::new("reminder_due_banner"))
-                .order(egui::Order::Foreground)
-                .fixed_pos(Pos2::new(
-                    (screen.right() - 360.0).max(80.0),
-                    screen.bottom() - 92.0,
-                ))
-                .show(ctx, |ui| {
+            let painted = crate::message_reminder_ack::show_banner_area(
+                ctx,
+                egui::Id::new("reminder_due_banner"),
+                Pos2::new((screen.right() - 360.0).max(80.0), screen.bottom() - 92.0),
+                |ui| {
                     egui::Frame::none()
                         .fill(pal.bg_elevated)
                         .stroke(Stroke::new(1.0_f32, pal.primary))
@@ -12741,7 +12739,22 @@ impl ZaloGuiApp {
                                 }
                             });
                         });
-                });
+                },
+            );
+            let drawn = painted
+                && !self.is_parked_in_windows_tray()
+                && ctx.input(|i| i.viewport().minimized != Some(true));
+            let shown: Vec<i64> = items.iter().map(|r| r.id).collect();
+            if let Some((origin, ids)) =
+                self.reminder_acks.take_drawn(drawn, &shown, &self.user_uin, self.active_account_epoch)
+            {
+                let queued = WORKER_TX
+                    .get()
+                    .is_some_and(|tx| tx.send(WorkerCmd::AckReminders { origin, ids }).is_ok());
+                if !queued {
+                    crate::logger::log_error("gui::reminders", "ack not queued; the worker claims them again");
+                }
+            }
         }
         // Picker nhanh: +15m / +1h / tối nay 21h / mai 8h / tuỳ chọn.
         let mut save_at: Option<i64> = None;

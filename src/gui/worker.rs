@@ -942,6 +942,11 @@ pub enum WorkerCmd {
         user_name: String,
     },
     PersistThreads(crate::persist_queue::PersistBatch),
+    /// The GUI showed these message reminders of `origin`: remove them (E7/W3).
+    AckReminders {
+        origin: crate::account_manager::AccountStamp,
+        ids: Vec<i64>,
+    },
     CheckForUpdates {
         silent: bool,
     },
@@ -3063,7 +3068,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                         loop {
                             tick.tick().await;
-                            let cur_uin = crate::account_manager::active_uin();
+                            let origin = crate::account_manager::active_stamp();
+                            let cur_uin = origin.uin.clone();
                             if cur_uin.is_empty() {
                                 continue;
                             }
@@ -3077,8 +3083,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 tokio::task::spawn_blocking(move || {
                                     let mut out = Vec::new();
                                     let db = crate::store::db_path_for_account(&cur_uin);
-                                    if let Ok(mut store) = crate::store::MessageStore::open(&db) {
-                                        out.extend(store.claim_due_reminders(now_sec));
+                                    match crate::store::MessageStore::open(&db)
+                                        .and_then(|mut store| store.claim_due_reminders(now_sec))
+                                    {
+                                        Ok(items) => out.extend(items),
+                                        Err(e) => crate::logger::log_error("worker::reminders", &format!("claim failed: {e}")),
                                     }
                                     out.sort_by_key(|r| r.due_at);
                                     out
@@ -3088,7 +3097,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             if due.is_empty() {
                                 continue;
                             }
-                            let _ = gui_tx_rem.send(GuiEvent::ReminderDue(due));
+                            let _ = gui_tx_rem.send(GuiEvent::ReminderDue { origin, items: due });
                             ctx_rem.request_repaint();
                         }
                     });
@@ -3807,11 +3816,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                        summaries: &mut crate::persist_queue::SummaryCache| {
                             match job {
                                 crate::persist_queue::PersistJob::Write(batch) => {
+                                    let tickets = batch.tickets;
                                     if persist_batch_is_active(&batch) {
                                         if let Err(e) = crate::persist_queue::write(batch, summaries) {
                                             crate::logger::log_error("persist_threads", &e.to_string());
                                         }
                                     }
+                                    crate::persist_queue::note_settled(tickets);
                                 }
                                 crate::persist_queue::PersistJob::Delete(job) => {
                                     let result = if job.origin == crate::account_manager::active_stamp() {
@@ -3973,11 +3984,25 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 });
                             });
                         }
+                        WorkerCmd::AckReminders { origin, ids } => {
+                            tokio::task::spawn_blocking(move || {
+                                let db = crate::store::db_path_for_account(&origin.uin);
+                                let acked = crate::store::MessageStore::open(&db)
+                                    .and_then(|mut store| store.acknowledge_reminders(&ids));
+                                if let Err(e) = acked {
+                                    crate::logger::log_error("worker::reminders", &format!("ack failed: {e}"));
+                                }
+                            });
+                        }
                         WorkerCmd::PersistThreads(batch) => {
+                            let tickets = batch.tickets;
                             if !persist_batch_is_active(&batch) {
+                                crate::persist_queue::note_settled(tickets);
                                 continue;
                             }
-                            let _ = persist_tx.send(crate::persist_queue::PersistJob::Write(batch));
+                            if persist_tx.send(crate::persist_queue::PersistJob::Write(batch)).is_err() {
+                                crate::persist_queue::note_settled(tickets);
+                            }
                         }
                         WorkerCmd::DeleteThreadLocal(job) => {
                             let origin = job.origin.clone();
@@ -4040,6 +4065,14 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             }
                             if let Some(task) = current_password_task.take() {
                                 task.abort();
+                            }
+                            let persisted = tokio::task::spawn_blocking(|| {
+                                crate::persist_queue::wait_settled(std::time::Duration::from_secs(5))
+                            })
+                            .await
+                            .unwrap_or(false);
+                            if !persisted {
+                                crate::logger::log_error("worker::switch", "thread writes of the old account not settled in 5 s");
                             }
                             SWITCH_IN_PROGRESS.store(true, std::sync::atomic::Ordering::SeqCst);
                             let (cur_uin, fresh) = {

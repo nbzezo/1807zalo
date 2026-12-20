@@ -1271,7 +1271,6 @@ impl ZaloGuiApp {
                             {
                                 self.allow_quit = true;
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                                std::process::exit(0);
                             }
                         }
                     });

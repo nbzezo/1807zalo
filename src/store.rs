@@ -113,6 +113,9 @@ pub struct DraftEntry {
     pub updated_at: i64,
 }
 
+/// A claimed reminder not acknowledged after this many seconds is claimed again.
+pub const REMINDER_RECLAIM_SECS: i64 = 60;
+
 /// 1 lần nhắc về tin nhắn (WaveA1). `due_at`/`created_at`: epoch giây.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct ReminderItem {
@@ -715,6 +718,29 @@ impl MessageStore {
         let store = Self::open_no_migrate(path)?;
         store.ensure_schema()?;
         Ok(store)
+    }
+
+    /// Open an existing database read-only: no file is created, no schema is migrated and no
+    /// journal setting is changed (the Telegram bridge dry run). `:memory:` opens an empty
+    /// in-memory database.
+    ///
+    /// # Errors
+    /// Returns an error if the file is missing or unreadable, or has an unsupported schema.
+    pub fn open_read_only(path: &str) -> Result<Self> {
+        let conn = if path == ":memory:" {
+            Connection::open_in_memory()?
+        } else {
+            Connection::open_with_flags(
+                path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?
+        };
+        conn.busy_timeout(std::time::Duration::from_millis(5000))?;
+        Self::supported_schema_version(&conn)?;
+        Ok(Self {
+            conn,
+            backup_account: None,
+        })
     }
 
     fn supported_schema_version(conn: &Connection) -> Result<i64> {
@@ -1862,6 +1888,23 @@ impl MessageStore {
             );
             CREATE INDEX IF NOT EXISTS idx_reminders_due ON message_reminders(due_at);",
         )?;
+        let has_claimed = |conn: &Connection| -> rusqlite::Result<bool> {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('message_reminders') WHERE name = 'claimed_at')",
+                [],
+                |row| row.get(0),
+            )
+        };
+        if !has_claimed(conn)? {
+            if let Err(e) = conn.execute_batch(
+                "ALTER TABLE message_reminders ADD COLUMN claimed_at INTEGER NOT NULL DEFAULT 0",
+            ) {
+                // Another connection may have added the column between the check and the ALTER.
+                if !has_claimed(conn)? {
+                    return Err(e.into());
+                }
+            }
+        }
         Ok(())
     }
 
@@ -2167,6 +2210,15 @@ impl MessageStore {
                 |r| r.get::<_, String>(0),
             )
             .ok()
+    }
+
+    /// Create the per-thread KV table if this database predates it, so a checked read of a
+    /// missing key is `Ok(None)` rather than an error.
+    ///
+    /// # Errors
+    /// Returns the SQLite error.
+    pub fn ensure_thread_kv(&self) -> Result<()> {
+        Self::ensure_script_schema(&self.conn)
     }
 
     /// Read one per-thread KV, telling a missing key (`Ok(None)`) apart from a failed query.
@@ -2575,40 +2627,57 @@ impl MessageStore {
         .unwrap_or_default()
     }
 
-    /// Claim + xoá atomically các reminder tới hạn (`due_at <= now`) để worker bắn toast đúng 1 lần.
-    pub fn claim_due_reminders(&mut self, now_sec: i64) -> Vec<ReminderItem> {
-        let mut stmt = match self.conn.prepare(
-            "SELECT id, thread_id, msg_id, due_at, text_preview, created_at
-             FROM message_reminders WHERE due_at > 0 AND due_at <= ?1 ORDER BY due_at ASC",
-        ) {
-            Ok(s) => s,
-            Err(_) => return Vec::new(),
-        };
-        let due: Vec<ReminderItem> = stmt
-            .query_map(params![now_sec], |r| {
+    /// Claim the due reminders (`due_at <= now`) for display (E7/W3). A claimed reminder stays
+    /// in the table until [`Self::acknowledge_reminders`] after the GUI showed it; one not
+    /// acknowledged within [`REMINDER_RECLAIM_SECS`] (crash, account switched) is claimed again.
+    ///
+    /// # Errors
+    /// Returns the SQLite error; nothing is claimed then.
+    pub fn claim_due_reminders(&mut self, now_sec: i64) -> Result<Vec<ReminderItem>> {
+        Self::ensure_draft_reminder_schema(&self.conn)?;
+        let tx = self.conn.unchecked_transaction()?;
+        let due: Vec<ReminderItem> = {
+            let mut stmt = tx.prepare(
+                "SELECT id, thread_id, msg_id, due_at, text_preview, created_at
+                 FROM message_reminders
+                 WHERE due_at > 0 AND due_at <= ?1 AND (claimed_at = 0 OR claimed_at <= ?2)
+                 ORDER BY due_at ASC",
+            )?;
+            let rows = stmt.query_map(params![now_sec, now_sec - REMINDER_RECLAIM_SECS], |r| {
                 Ok(ReminderItem {
-                    id: r.get(0).unwrap_or(0),
-                    thread_id: r.get(1).unwrap_or_default(),
-                    msg_id: r.get(2).unwrap_or_default(),
-                    due_at: r.get(3).unwrap_or(0),
-                    text_preview: r.get(4).unwrap_or_default(),
-                    created_at: r.get(5).unwrap_or(0),
+                    id: r.get(0)?,
+                    thread_id: r.get(1)?,
+                    msg_id: r.get(2)?,
+                    due_at: r.get(3)?,
+                    text_preview: r.get(4)?,
+                    created_at: r.get(5)?,
                 })
-            })
-            .ok()
-            .map(|rows| rows.flatten().collect())
-            .unwrap_or_default();
-        if due.is_empty() {
-            return due;
+            })?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for item in &due {
+            tx.execute(
+                "UPDATE message_reminders SET claimed_at = ?2 WHERE id = ?1",
+                params![item.id, now_sec.max(1)],
+            )?;
         }
-        let ids: Vec<i64> = due.iter().map(|r| r.id).collect();
-        let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-        let sql = format!("DELETE FROM message_reminders WHERE id IN ({placeholders})");
-        let _ = self.conn.execute(
-            &sql,
-            rusqlite::params_from_iter(ids.iter()),
-        );
-        due
+        tx.commit()?;
+        Ok(due)
+    }
+
+    /// Remove reminders the GUI has shown. Only claimed ones go; returns how many.
+    ///
+    /// # Errors
+    /// Returns the SQLite error; the reminders are then shown again later.
+    pub fn acknowledge_reminders(&mut self, ids: &[i64]) -> Result<usize> {
+        let mut removed = 0;
+        for id in ids {
+            removed += self.conn.execute(
+                "DELETE FROM message_reminders WHERE id = ?1 AND claimed_at > 0",
+                params![id],
+            )?;
+        }
+        Ok(removed)
     }
 
     /// Xoá 1 reminder theo id. Trả `true` nếu có row bị xoá.

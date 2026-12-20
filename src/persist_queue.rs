@@ -18,6 +18,38 @@ pub struct PersistBatch {
     pub threads: Vec<Thread>,
     /// IDs of every thread in list order; the thread-list file follows it.
     pub order: Vec<String>,
+    /// How many submissions this batch stands for (1, more once later ones were absorbed).
+    pub tickets: u64,
+}
+
+/// Write submissions handed to the queue, and those settled (written, skipped or failed).
+static SUBMITTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SETTLED: (std::sync::Mutex<u64>, std::sync::Condvar) =
+    (std::sync::Mutex::new(0), std::sync::Condvar::new());
+
+/// Count `n` submissions about to be queued.
+pub fn note_submitted(n: u64) {
+    SUBMITTED.fetch_add(n, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Count `n` submissions as done with, whatever their outcome.
+pub fn note_settled(n: u64) {
+    let (lock, cvar) = &SETTLED;
+    let mut settled = lock.lock().unwrap_or_else(|e| e.into_inner());
+    *settled = settled.saturating_add(n);
+    cvar.notify_all();
+}
+
+/// Wait until every submission made before this call is settled, at most `timeout`.
+/// True when they all are (the exit and the account switch only go on with a bounded wait).
+pub fn wait_settled(timeout: std::time::Duration) -> bool {
+    let target = SUBMITTED.load(std::sync::atomic::Ordering::SeqCst);
+    let (lock, cvar) = &SETTLED;
+    let settled = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let (settled, _) = cvar
+        .wait_timeout_while(settled, timeout, |done| *done < target)
+        .unwrap_or_else(|e| e.into_inner());
+    *settled >= target
 }
 
 fn is_listed(id: &str) -> bool {
@@ -37,12 +69,12 @@ impl PersistBatch {
     /// Every thread of the account.
     pub fn full(uin: String, epoch: u64, threads: Vec<Thread>) -> Self {
         let order = list_order(&threads);
-        Self { uin, epoch, full: true, threads, order }
+        Self { uin, epoch, full: true, threads, order, tickets: 1 }
     }
 
     /// Only the threads that changed, with the order of the whole list.
     pub fn changed(uin: String, epoch: u64, threads: Vec<Thread>, order: Vec<String>) -> Self {
-        Self { uin, epoch, full: false, threads, order }
+        Self { uin, epoch, full: false, threads, order, tickets: 1 }
     }
 
     pub fn same_account(&self, other: &Self) -> bool {
@@ -51,10 +83,13 @@ impl PersistBatch {
 
     /// Fold a later batch of the same account into this one; the later copy of a thread wins.
     pub fn absorb(&mut self, later: Self) {
+        let tickets = self.tickets.saturating_add(later.tickets);
         if later.full {
             *self = later;
+            self.tickets = tickets;
             return;
         }
+        self.tickets = tickets;
         for thread in later.threads {
             match self.threads.iter_mut().find(|t| t.id == thread.id) {
                 Some(slot) => *slot = thread,
@@ -115,7 +150,7 @@ pub fn write(batch: PersistBatch, cache: &mut SummaryCache) -> anyhow::Result<us
     if !crate::account_manager::is_safe_uin(&batch.uin) {
         anyhow::bail!("từ chối lưu dữ liệu khi thiếu UIN hợp lệ");
     }
-    let PersistBatch { uin, epoch, full, threads, order } = batch;
+    let PersistBatch { uin, epoch, full, threads, order, .. } = batch;
     crate::chat::with_account_storage_lock(|| {
         let db_path = crate::store::db_path_for_account(&uin);
         let mut store = crate::store::MessageStore::open(&db_path)?;
