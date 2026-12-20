@@ -128,6 +128,7 @@ pub mod llm;
 /// (DailyNotifier is intentionally NOT used: its payload is hardcoded generic).
 pub mod os_notify;
 pub mod privacy_flag;
+pub mod poll_slot;
 pub mod script_panel;
 pub mod thread_script;
 pub mod tg_bridge;
