@@ -10756,13 +10756,7 @@ impl ZaloGuiApp {
     /// so its code is never shown or run here.
     fn render_script_tab(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, thread_id: &str) {
         let tid = thread_id.to_string();
-        if self.script_tab == 1 && self.script_editor_thread != tid {
-            self.script_tab = 0;
-            self.script_editing_id = None;
-            self.script_editor_thread.clear();
-            self.script_code_draft.clear();
-            self.script_output.clear();
-        }
+        self.bind_script_panel(&tid);
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new("⚙️ Scripts")

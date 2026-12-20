@@ -3311,6 +3311,8 @@ pub struct ZaloGuiApp {
     script_arg_draft: String,
     script_code_draft: String,
     script_output: String,
+    /// Scripts panels of the conversations not shown (the fields above hold the shown one).
+    script_panels: crate::script_panel::ScriptPanels,
     /// Conversation waiting for delete confirmation: id, name, is_group, last message id and the
     /// scheduled messages it would cancel (`None` when that could not be read).
     pending_delete_thread: Option<(String, String, bool, String, Option<usize>)>,
@@ -3879,6 +3881,7 @@ impl ZaloGuiApp {
             script_arg_draft: String::new(),
             script_code_draft: String::new(),
             script_output: String::new(),
+            script_panels: crate::script_panel::ScriptPanels::default(),
             pending_delete_thread: None,
             pending_thread_deletes: HashMap::new(),
             next_thread_delete_op: 0,
@@ -4868,6 +4871,7 @@ impl ZaloGuiApp {
         self.thread_list_cache = None;
         self.script_list_cache.remove(thread_id);
         self.script_logs_cache.remove(thread_id);
+        self.script_panels.forget(thread_id);
         if self.script_editor_thread == thread_id {
             self.script_tab = 0;
             self.script_editing_id = None;
@@ -5462,6 +5466,33 @@ impl ZaloGuiApp {
         if cleared {
             self.clear_draft(thread_id);
         }
+    }
+
+    /// Show `thread_id`'s Scripts panel: the panel shown before is kept under its conversation
+    /// and this one's own state (or a fresh list view) comes back, so a draft, an editor or a
+    /// result never shows, saves or runs in another conversation.
+    pub(super) fn bind_script_panel(&mut self, thread_id: &str) {
+        if self.script_editor_thread == thread_id {
+            return;
+        }
+        let shown = crate::script_panel::ScriptPanel {
+            tab: std::mem::take(&mut self.script_tab),
+            editing_id: self.script_editing_id.take(),
+            name: std::mem::take(&mut self.script_name_draft),
+            trigger: std::mem::take(&mut self.script_trigger_draft),
+            arg: std::mem::take(&mut self.script_arg_draft),
+            code: std::mem::take(&mut self.script_code_draft),
+            output: std::mem::take(&mut self.script_output),
+        };
+        let from = std::mem::replace(&mut self.script_editor_thread, thread_id.to_string());
+        let next = self.script_panels.switch(&from, shown, thread_id);
+        self.script_tab = next.tab;
+        self.script_editing_id = next.editing_id;
+        self.script_name_draft = next.name;
+        self.script_trigger_draft = next.trigger;
+        self.script_arg_draft = next.arg;
+        self.script_code_draft = next.code;
+        self.script_output = next.output;
     }
 
     /// Hold back incoming copies of conversations whose delete is still running: their new
@@ -6487,6 +6518,10 @@ impl ZaloGuiApp {
             self.script_arg_draft.clear();
             self.script_code_draft.clear();
             self.script_output.clear();
+            self.script_tab = 0;
+            self.script_editor_thread.clear();
+            self.script_trigger_draft = crate::script_panel::DEFAULT_TRIGGER.to_string();
+            self.script_panels.clear();
             self.doc_previews.clear();
             self.doc_preview_blobs.clear();
             self.doc_preview_thumbs.clear();
@@ -9847,11 +9882,15 @@ impl ZaloGuiApp {
                     self.script_loading_threads.remove(&thread_id);
                     self.script_list_cache.remove(&thread_id);
                     if let Some(updated_logs) = logs {
-                        self.script_logs_cache.insert(thread_id, updated_logs);
+                        self.script_logs_cache.insert(thread_id.clone(), updated_logs);
                     }
                     if ok && close_editor {
-                        self.script_tab = 0;
-                        self.script_editing_id = None;
+                        if thread_id == self.script_editor_thread {
+                            self.script_tab = 0;
+                            self.script_editing_id = None;
+                        } else {
+                            self.script_panels.close_editor(&thread_id);
+                        }
                     }
                     if let Some(msg) = toast {
                         self.show_toast(msg);
@@ -9910,7 +9949,11 @@ impl ZaloGuiApp {
                     for t in toasts {
                         self.show_toast(t);
                     }
-                    self.script_output = output;
+                    if thread_id == self.script_editor_thread {
+                        self.script_output = output;
+                    } else if self.threads.iter().any(|t| t.id == thread_id) {
+                        self.script_panels.set_output(&thread_id, output);
+                    }
                     self.script_logs_cache.insert(thread_id, logs);
                 }
                 GuiEvent::SystemWakeDetected { .. } => {

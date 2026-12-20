@@ -512,7 +512,7 @@ fn production_paths_use_the_conversation_policy() {
     let ws_src = src("src/gui/workspace.rs");
     let panel = between(&ws_src, "fn render_script_tab(", "let list_btn");
     assert!(
-        panel.contains("if self.script_tab == 1 && self.script_editor_thread != tid {") && panel.contains("self.script_code_draft.clear();"),
+        panel.contains("self.bind_script_panel(&tid);") && gui.contains("let next = self.script_panels.switch(&from, shown, thread_id);"),
         "another conversation's editor is never shown or run in this panel"
     );
     assert_eq!(ws_src.matches("self.script_editor_thread = tid.clone();").count(), 2, "both ways of opening the editor record its conversation");
