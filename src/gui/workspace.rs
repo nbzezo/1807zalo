@@ -7362,7 +7362,7 @@ impl ZaloGuiApp {
                         if let Some(t) = self.threads.get_mut(self.selected_thread_index) {
                             if let Some(real) = t.messages.get_mut(uidx) {
                                 real.is_pinned = false;
-                                self.pin_tracker.forget(&t.id, &real.id);
+                                self.pin_tracker.want_unpinned(&t.id, &real.id);
                             }
                         }
                         self.persist_threads_async();

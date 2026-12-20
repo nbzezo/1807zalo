@@ -104,6 +104,14 @@ impl PinTracker {
         }
     }
 
+    /// The pin bar unpinned a message locally. A running call now aims at unpinned and its
+    /// answer sends the unpin if needed; with nothing running there is nothing to track.
+    pub fn want_unpinned(&mut self, thread_id: &str, msg_id: &str) {
+        if let Some(entry) = self.map.get_mut(&(thread_id.to_string(), msg_id.to_string())) {
+            entry.desired = false;
+        }
+    }
+
     /// Stop tracking a message whose pin was changed outside the board calls.
     pub fn forget(&mut self, thread_id: &str, msg_id: &str) {
         self.map.remove(&(thread_id.to_string(), msg_id.to_string()));
