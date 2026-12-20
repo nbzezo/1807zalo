@@ -3468,7 +3468,7 @@ impl ZaloGuiApp {
         let safe_scale = loaded_settings.normalized_font_scale();
         cc.egui_ctx.set_zoom_factor(safe_scale);
         if session.proxy_url.is_none() && !loaded_settings.proxy_url.trim().is_empty() {
-            let _ = session.set_proxy(Some(&loaded_settings.proxy_url));
+            let _ = session.restore_proxy(&loaded_settings.proxy_url);
         } else if let Some(ref p) = session.proxy_url {
             if loaded_settings.proxy_url.trim().is_empty() {
                 loaded_settings.proxy_url = p.clone();
@@ -3928,6 +3928,9 @@ impl ZaloGuiApp {
             split_priority_state: crate::chat::SplitPriorityOptimisticState::default(),
         };
         let mut app = app;
+        if session.proxy_blocked() {
+            app.show_toast(format!("⚠️ Lỗi cấu hình Proxy: {}", crate::session::PROXY_BLOCKED_NOTICE));
+        }
         let _ = app.reload_custom_sticker_packs();
 
         // Clean up any leftover `.old` executable from a previous in-place self-update

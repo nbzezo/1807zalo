@@ -1,9 +1,10 @@
 //! Decisions of the GUI's `zpw_ws` supervisor (E2), kept pure so they can be tested.
 //!
 //! The supervisor runs one socket per *link identity*: the signed-in account, its activation
-//! epoch, the poll generation (replaced by every sign-in, switch, sign-out and expiry) and a
-//! fingerprint of its `zpw_sek`. When the server refuses a session over the
-//! socket, the supervisor confirms over HTTP in a separate task and, meanwhile, holds off
+//! epoch, the poll generation (replaced by every sign-in, switch, sign-out and expiry), a
+//! fingerprint of its `zpw_sek` and a fingerprint of the proxy applied to the session (a
+//! changed proxy replaces the running socket, so it never stays on the old route). When the
+//! server refuses a session over the socket, the supervisor confirms over HTTP in a separate task and, meanwhile, holds off
 //! reconnecting that same identity for a growing cooldown. Any other identity starts at once.
 
 use std::hash::{Hash, Hasher};
@@ -24,6 +25,7 @@ pub struct LinkIdentity {
     pub epoch: u64,
     pub generation: u64,
     sek_fingerprint: u64,
+    proxy_fingerprint: u64,
 }
 
 impl LinkIdentity {
@@ -31,7 +33,14 @@ impl LinkIdentity {
     pub fn new(uin: impl Into<String>, epoch: u64, generation: u64, zpw_sek: &str) -> Self {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         zpw_sek.hash(&mut h);
-        Self { uin: uin.into(), epoch, generation, sek_fingerprint: h.finish() }
+        Self { uin: uin.into(), epoch, generation, sek_fingerprint: h.finish(), proxy_fingerprint: 0 }
+    }
+
+    /// The same identity bound to the proxy setting applied to the session (`None` or empty
+    /// means direct). Two identities differing only in their proxy are different links.
+    pub fn with_proxy(mut self, proxy_url: Option<&str>) -> Self {
+        self.proxy_fingerprint = proxy_fingerprint(proxy_url);
+        self
     }
 
     pub fn stamp(&self) -> AccountStamp {
@@ -47,6 +56,17 @@ impl std::fmt::Debug for LinkIdentity {
             .field("generation", &self.generation)
             .finish_non_exhaustive()
     }
+}
+
+/// Fingerprint of an applied proxy setting; `0` for a direct route. Only detects a change; it
+/// is never logged or persisted.
+fn proxy_fingerprint(proxy_url: Option<&str>) -> u64 {
+    let Some(proxy) = proxy_url.map(str::trim).filter(|p| !p.is_empty()) else {
+        return 0;
+    };
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    proxy.hash(&mut h);
+    h.finish().max(1)
 }
 
 /// The identity the GUI socket should serve, or `None` when no socket may run: signed out,

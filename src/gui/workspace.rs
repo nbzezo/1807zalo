@@ -8733,14 +8733,20 @@ impl ZaloGuiApp {
                                         let url_clone = url.clone();
                                         let target_path = temp_path;
                                         std::thread::spawn(move || {
+                                            let Some(proxy) = applied_proxy_blocking() else {
+                                                crate::logger::log_sync("video download: applied proxy unknown, not connecting");
+                                                return;
+                                            };
                                             let rt = tokio::runtime::Builder::new_current_thread()
                                                 .enable_all()
                                                 .build();
                                             if let Ok(rt) = rt {
                                                 rt.block_on(async {
-                                                    let client = reqwest::Client::builder()
-                                                        .timeout(std::time::Duration::from_secs(60))
-                                                        .build();
+                                                    let client = crate::session::proxied_client_builder(proxy.as_deref())
+                                                        .and_then(|b| Ok(b.timeout(std::time::Duration::from_secs(60)).build()?));
+                                                    if client.is_err() {
+                                                        crate::logger::log_sync("video download: proxy_config");
+                                                    }
                                                     if let Ok(client) = client {
                                                         if let Ok(resp) = client.get(&url_clone).send().await {
                                                             if resp.status().is_success() {
@@ -8831,7 +8837,11 @@ impl ZaloGuiApp {
                                     ));
                                     let download_dir = self.settings.download_dir.clone();
                                     std::thread::spawn(move || {
-                                        play_voice_attachment(&url, &file_name, &msg_id, &download_dir);
+                                        let Some(proxy) = applied_proxy_blocking() else {
+                                            crate::logger::log_sync("voice download: applied proxy unknown, not connecting");
+                                            return;
+                                        };
+                                        play_voice_attachment(&url, &file_name, &msg_id, &download_dir, proxy.as_deref());
                                     });
                                 }
                                 BubbleAction::Translate => {
@@ -11699,7 +11709,7 @@ fn render_quote_target(ui: &egui::Ui, rect: egui::Rect, scroll_pending: bool, co
 /// Download a voice/audio attachment to the OS temp dir and open it with the default
 /// player. Runs on a plain thread (called from the `PlayVoice` dispatch): never blocks
 /// the UI, never panics on network/OS errors — worst case the file is cached for "Lưu về máy".
-fn play_voice_attachment(url: &str, file_name: &str, msg_id: &str, download_dir: &str) {
+fn play_voice_attachment(url: &str, file_name: &str, msg_id: &str, download_dir: &str, proxy: Option<&str>) {
     let clean = crate::chat::resolve_attachment_file_name(Some(file_name), file_name, url);
     let bytes = std::thread::scope(|s| {
         s.spawn(|| {
@@ -11709,7 +11719,9 @@ fn play_voice_attachment(url: &str, file_name: &str, msg_id: &str, download_dir:
                 .ok()
                 .and_then(|rt| {
                     rt.block_on(async {
-                        let client = reqwest::Client::builder()
+                        let client = crate::session::proxied_client_builder(proxy)
+                            .map_err(|_| crate::logger::log_sync("voice download: proxy_config"))
+                            .ok()?
                             .timeout(std::time::Duration::from_secs(25))
                             .build()
                             .ok()?;
