@@ -291,7 +291,7 @@ fn message_poll_and_refresh_drop_results_of_a_superseded_generation() {
     let refresh = between(&w, "ref cmd @ (WorkerCmd::RefreshThreads | WorkerCmd::RefreshThreadsManual) => {", "WorkerCmd::PollMessages {");
     let capture = between(refresh, "let (mut s, gen) = {", "};");
     assert!(capture.contains("session_clone.lock().await") && capture.contains("POLL_STATE.current()"));
-    let install = between(refresh, "let mut ps = gen.lock().await;", "*ps = fresh_ps;");
+    let install = between(refresh, "let mut ps = gen.lock().await;", "ps.install_refreshed(poll_snapshot.as_ref(), fresh_ps)");
     let install: String = install.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(install.contains("|| !POLL_STATE.is_current(&gen) { return; }"), "refresh installs cursors only into its own generation");
 }

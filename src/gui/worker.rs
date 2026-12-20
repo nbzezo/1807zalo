@@ -5773,6 +5773,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         format!("⏳ Đang làm mới tin nhắn cho {} hội thoại (3/3)…", list.len()),
                                     ));
                                     ctx_clone.request_repaint();
+                                    let poll_snapshot = crate::chat::PollState::snapshot_if_idle(&gen);
                                     let mut fresh_ps = crate::chat::PollState::default();
                                     if let Err(e) =
                                         crate::chat::poll_gui_messages(&s, &mut fresh_ps, &mut list)
@@ -5791,7 +5792,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         {
                                             return;
                                         }
-                                        *ps = fresh_ps;
+                                        if !ps.install_refreshed(poll_snapshot.as_ref(), fresh_ps) {
+                                            crate::logger::log_sync(
+                                                "refresh: kept live poll cursor; it moved during refresh",
+                                            );
+                                        }
                                     }
                                     sync_mute_snapshot_for_session(
                                         &s,
