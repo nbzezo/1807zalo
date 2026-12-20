@@ -63,6 +63,19 @@ pub fn save(maps: &mut DraftMaps<'_>, thread_id: &str, text: &str, reply_ref: &s
     }
 }
 
+/// `current` with `added` after it on a new line, unless `current` is blank (then `added`) or
+/// already holds `added`. Used where a recovered unsent text meets text typed meanwhile, so
+/// neither is lost.
+pub fn merge_text(current: &str, added: &str) -> String {
+    if current.trim().is_empty() {
+        added.to_string()
+    } else if added.trim().is_empty() || current.contains(added) {
+        current.to_string()
+    } else {
+        format!("{current}\n{added}")
+    }
+}
+
 /// Draft text and reply reference stored for `thread_id`.
 pub fn load(text: &HashMap<String, String>, reply: &HashMap<String, String>, thread_id: &str) -> (String, Option<String>) {
     (text.get(thread_id).cloned().unwrap_or_default(), reply.get(thread_id).cloned())

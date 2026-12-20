@@ -300,11 +300,11 @@ async fn test_rich_link_forward_fallback_preserves_url() {
             requests.push((path, body_part.to_string()));
 
             if i == 0 {
-                // Link endpoint fails
+                // Link endpoint refuses the request (a clear refusal; a 5xx would be ambiguous)
                 let response = r#"{"error_code":500,"error_message":"link api down"}"#;
                 write!(
                     stream,
-                    "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
                     response.len(),
                     response
                 )

@@ -619,6 +619,209 @@ pub fn split_tg_target(key: &str) -> (String, Option<i64>) {
     }
 }
 
+/// What happened to one Telegram update on its way to Zalo (E7/W4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TgOutcome {
+    /// Sent to Zalo.
+    Delivered,
+    /// Nothing to send (not the owner, no paired thread, empty, seen before, dry run).
+    Skipped,
+    /// Sending to Zalo failed; it is tried again.
+    Failed,
+}
+
+/// A failing update is given up after this many attempts so the bridge cannot stall forever.
+/// A given-up update is only logged and stepped over by the offset; it is never marked seen,
+/// so the seen markers keep meaning "reached Zalo".
+pub const TG_MAX_ATTEMPTS: u32 = 5;
+
+/// Outcome of one update from what was tried. `attachment` is `Some(sent)` when an attachment
+/// was asked for: then only the attachment counts, and its caption is never sent on its own
+/// (a failed attachment is a failed update, retried). `text` is `Some(sent)` when a text send
+/// was made instead.
+pub fn tg_send_outcome(attachment: Option<bool>, text: Option<bool>) -> TgOutcome {
+    match (attachment, text) {
+        (Some(true), _) | (None, Some(true)) => TgOutcome::Delivered,
+        (Some(false), _) | (None, Some(false)) => TgOutcome::Failed,
+        (None, None) => TgOutcome::Skipped,
+    }
+}
+
+/// Where the bridge keeps its Telegram → Zalo progress (the `__bridge` KV of the history DB).
+pub trait TgCheckpoint {
+    /// Read one key; `Ok(None)` when it was never written, `Err` when the read failed.
+    ///
+    /// # Errors
+    /// Returns the storage error.
+    fn read(&self, key: &str) -> Result<Option<String>>;
+    /// Write one key durably.
+    ///
+    /// # Errors
+    /// Returns the storage error.
+    fn write(&mut self, key: &str, value: &str) -> Result<()>;
+}
+
+impl TgCheckpoint for crate::store::MessageStore {
+    fn read(&self, key: &str) -> Result<Option<String>> {
+        self.thread_kv_get_checked("__bridge", key)
+    }
+
+    fn write(&mut self, key: &str, value: &str) -> Result<()> {
+        self.thread_kv_set("__bridge", key, value)
+    }
+}
+
+const TG_OFFSET_KEY: &str = "tg_offset";
+
+fn tg_seen_key(key: &str) -> String {
+    format!("tgseen-{key}")
+}
+
+/// Telegram → Zalo progress, settled one update at a time (E7/W4).
+///
+/// Each delivered update is marked seen in the checkpoint before anything else happens, and the
+/// `getUpdates` offset moves (in the checkpoint first, then in memory) only over a leading run
+/// of settled updates of the current batch: a failure holds it, so Telegram sends that update
+/// and the ones after it again, and the seen markers stop a second send of those already
+/// delivered. A stop between two updates therefore loses nothing. A dry run never moves the
+/// offset (moving it would confirm the updates to Telegram) and writes nothing; it only
+/// remembers in memory which updates it has already shown.
+#[derive(Debug, Default)]
+pub struct TgProgress {
+    offset: i64,
+    held: bool,
+    dry_run: bool,
+    attempts: HashMap<String, u32>,
+    delivered: HashSet<String>,
+    previewed: HashSet<i64>,
+}
+
+impl TgProgress {
+    /// Start from the saved offset. A dry run without a checkpoint starts at 0.
+    ///
+    /// # Errors
+    /// Returns the read error, or an error for a saved offset that is not a number: the bridge
+    /// must not guess where it stopped.
+    pub fn load(store: Option<&dyn TgCheckpoint>, dry_run: bool) -> Result<Self> {
+        let saved = match store {
+            Some(store) => store.read(TG_OFFSET_KEY)?,
+            None => None,
+        };
+        let offset = match saved {
+            Some(v) => v
+                .trim()
+                .parse::<i64>()
+                .with_context(|| format!("tg_offset hỏng: {v:?}"))?,
+            None => 0,
+        };
+        Ok(Self { offset, dry_run, ..Default::default() })
+    }
+
+    /// The offset to ask `getUpdates` for.
+    pub fn offset(&self) -> i64 {
+        self.offset
+    }
+
+    /// A new `getUpdates` batch starts: nothing is held yet.
+    pub fn begin_batch(&mut self) {
+        self.held = false;
+    }
+
+    /// True when this update must not be sent again: already delivered (checkpoint or this
+    /// run), or already shown by this dry run.
+    ///
+    /// # Errors
+    /// Returns the read error; the caller then treats the update as failed rather than guess.
+    pub fn already_handled(
+        &self,
+        store: Option<&dyn TgCheckpoint>,
+        update_id: i64,
+        key: &str,
+    ) -> Result<bool> {
+        if self.dry_run && self.previewed.contains(&update_id) {
+            return Ok(true);
+        }
+        if key.is_empty() {
+            return Ok(false);
+        }
+        if self.delivered.contains(key) {
+            return Ok(true);
+        }
+        match store {
+            Some(store) => Ok(store.read(&tg_seen_key(key))?.is_some()),
+            None => Ok(false),
+        }
+    }
+
+    /// Settle one update, in arrival order, writing what it changes at once. Returns true when
+    /// the update was given up after [`TG_MAX_ATTEMPTS`] failures.
+    ///
+    /// # Errors
+    /// Returns the write error; the offset is then held for the rest of the batch, so the
+    /// update comes back rather than being stepped over unrecorded.
+    pub fn settle(
+        &mut self,
+        store: Option<&mut dyn TgCheckpoint>,
+        update_id: i64,
+        key: &str,
+        outcome: TgOutcome,
+    ) -> Result<bool> {
+        if self.dry_run {
+            self.previewed.insert(update_id);
+            return Ok(false);
+        }
+        let mut store = store;
+        let mut gave_up = false;
+        let settled = match outcome {
+            TgOutcome::Delivered => {
+                self.attempts.remove(key);
+                if !key.is_empty() {
+                    self.delivered.insert(key.to_string());
+                    if let Err(e) = Self::write_to(&mut store, &tg_seen_key(key), "1") {
+                        self.held = true;
+                        return Err(e);
+                    }
+                }
+                true
+            }
+            TgOutcome::Skipped => true,
+            TgOutcome::Failed => {
+                let tries = self.attempts.entry(key.to_string()).or_insert(0);
+                *tries += 1;
+                if *tries >= TG_MAX_ATTEMPTS {
+                    self.attempts.remove(key);
+                    gave_up = true;
+                    true
+                } else {
+                    false
+                }
+            }
+        };
+        if !settled {
+            self.held = true;
+        }
+        if self.held {
+            return Ok(gave_up);
+        }
+        let next = self.offset.max(update_id.saturating_add(1));
+        if next != self.offset {
+            if let Err(e) = Self::write_to(&mut store, TG_OFFSET_KEY, &next.to_string()) {
+                self.held = true;
+                return Err(e);
+            }
+            self.offset = next;
+        }
+        Ok(gave_up)
+    }
+
+    fn write_to(store: &mut Option<&mut dyn TgCheckpoint>, key: &str, value: &str) -> Result<()> {
+        match store {
+            Some(store) => store.write(key, value),
+            None => anyhow::bail!("không mở được kho lưu tiến độ cầu Telegram"),
+        }
+    }
+}
+
 /// Bridge runtime: poll Zalo (reuse agent primitives) + Telegram long-poll.
 /// Runs until Ctrl-C. `--dry-run` logs without sending either way.
 pub async fn run_bridge_loop(
@@ -674,7 +877,18 @@ async fn run_bridge_loop_inner(
     }
     let tg = TgClient { base: "https://api.telegram.org".into(), token, client: reqwest::Client::builder().timeout(std::time::Duration::from_secs(60)).build()? };
     let mut threads = crate::chat::load_threads_cache();
-    crate::store::load_history_into_threads(&db_path, &mut threads, 50);
+    if dry_run {
+        match crate::store::MessageStore::open_read_only(&db_path) {
+            Ok(store) => {
+                if let Err(e) = store.hydrate_threads(&mut threads, 50) {
+                    eprintln!("[bridge dry] history read failed: {e}");
+                }
+            }
+            Err(e) => eprintln!("[bridge dry] history not opened read-only: {e}"),
+        }
+    } else {
+        crate::store::load_history_into_threads(&db_path, &mut threads, 50);
+    }
     let mut state = crate::chat::PollState::default();
     let mut seen: HashSet<String> = HashSet::new();
     for th in &threads {
@@ -682,13 +896,23 @@ async fn run_bridge_loop_inner(
             seen.insert(m.id.clone());
         }
     }
-    let mut tg_offset: i64 = 0;
-    // Persist offset in thread KV ("__bridge" pseudo-thread).
-    if let Ok(st) = crate::store::MessageStore::open(&db_path) {
-        if let Some(v) = st.thread_kv_get("__bridge", "tg_offset") {
-            tg_offset = v.parse::<i64>().unwrap_or(0);
+    let mut progress = {
+        let store = open_bridge_store(&db_path, dry_run);
+        if let Err(e) = &store {
+            if !dry_run {
+                anyhow::bail!("không mở được kho lưu của cầu: {e}");
+            }
         }
-    }
+        let checkpoint = store.as_ref().ok().map(|s| &**s);
+        match TgProgress::load(checkpoint, dry_run) {
+            Ok(progress) => progress,
+            Err(e) if dry_run => {
+                eprintln!("[bridge dry] saved offset not read: {e}");
+                TgProgress::load(None, true)?
+            }
+            Err(e) => return Err(e),
+        }
+    };
     println!("[bridge] start: {} pairs, quota {}MB{}",
         topic_map.len(), quota_bytes / 1024 / 1024, if dry_run { " [dry-run]" } else { "" });
     let mut topic_map = topic_map;
@@ -722,7 +946,12 @@ async fn run_bridge_loop_inner(
     loop {
         let mut st = state.clone();
         let mut th = threads.clone();
-        if crate::chat::poll_new_messages(&session, &mut st, &mut th).await.is_ok() {
+        let polled = if dry_run {
+            crate::chat::poll_new_messages_without_saving(&session, &mut st, &mut th).await
+        } else {
+            crate::chat::poll_new_messages(&session, &mut st, &mut th).await
+        };
+        if polled.is_ok() {
             state = st;
             let before: HashSet<String> = threads
                 .iter()
@@ -775,27 +1004,45 @@ async fn run_bridge_loop_inner(
                     }
                 }
             }
-            crate::chat::save_threads_cache(&threads);
+            if !dry_run {
+                crate::chat::save_threads_cache(&threads);
+            }
         }
-        match tg.get_updates(tg_offset, 25).await {
+        let mut bridge_store = match open_bridge_store(&db_path, dry_run) {
+            Ok(store) => Some(store),
+            Err(e) if dry_run => {
+                eprintln!("[bridge dry] progress store not opened read-only: {e}");
+                None
+            }
+            Err(e) => {
+                eprintln!("[bridge] progress store not opened, Telegram poll skipped: {e}");
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                continue;
+            }
+        };
+        match tg.get_updates(progress.offset(), 25).await {
             Ok(updates) => {
+                progress.begin_batch();
                 for u in updates {
-                    tg_offset = tg_offset.max(u.update_id + 1);
-                    let Some(msg) = u.message else { continue };
+                    let update_id = u.update_id;
+                    let (key, outcome) = 'one: {
+                    let Some(msg) = u.message else { break 'one (String::new(), TgOutcome::Skipped) };
                     // owner gate
                     if owner_id != 0
                         && msg.from.as_ref().map(|f| f.id).unwrap_or(0) != owner_id
                     {
-                        continue;
+                        break 'one (String::new(), TgOutcome::Skipped);
                     }
                     // echo guard: our own forwarded messages start with sender line? We tag via caption; skip text starting with our marker is fragile — instead track sent ids in KV.
                     let key = format!("{}:{}", msg.chat.id, msg.message_id);
-                    let already = crate::store::MessageStore::open(&db_path)
-                        .ok()
-                        .and_then(|st| st.thread_kv_get("__bridge", &format!("tgseen-{key}")))
-                        .is_some();
-                    if already {
-                        continue;
+                    let checkpoint = bridge_store.as_ref().map(|s| &**s as &dyn TgCheckpoint);
+                    match progress.already_handled(checkpoint, update_id, &key) {
+                        Ok(true) => break 'one (key, TgOutcome::Skipped),
+                        Ok(false) => {}
+                        Err(e) => {
+                            eprintln!("[bridge] TG->Z {key} seen check failed: {e}");
+                            break 'one (key, TgOutcome::Failed);
+                        }
                     }
                     // find paired zalo thread: match by chat[/topic] key then fallback chat-only
                     let full = match msg.chat.message_thread_id {
@@ -803,11 +1050,14 @@ async fn run_bridge_loop_inner(
                         None => msg.chat.id.to_string(),
                     };
                     let ztid = topic_map.get(&full).or_else(|| topic_map.get(&msg.chat.id.to_string()));
-                    let Some(ztid) = ztid else { continue };
+                    let Some(ztid) = ztid else { break 'one (key, TgOutcome::Skipped) };
                     let body = if !msg.text.trim().is_empty() { msg.text.clone() } else if !msg.caption.trim().is_empty() { msg.caption.clone() } else { String::new() };
                     // attachments: download tg file → buffer → Zalo send_attachment
-                    let mut sent_ok = false;
-                    if media && (msg.photo.is_some() || msg.document.is_some()) && !dry_run {
+                    let mut attachment: Option<bool> = None;
+                    let mut text_sent: Option<bool> = None;
+                    let wants_media = media && (msg.photo.is_some() || msg.document.is_some()) && !dry_run;
+                    if wants_media {
+                        attachment = Some(false);
                         // need file_path: getFile
                         let fid = msg.photo.as_ref().and_then(|p| p.last()).map(|p| p.file_id.clone())
                             .or_else(|| msg.document.as_ref().map(|d| d.file_id.clone()))
@@ -835,7 +1085,7 @@ async fn run_bridge_loop_inner(
                                                                 match crate::chat::send_attachment(&session, ztid, is_group, &dest, &cap).await {
                                                                     Ok(_) => {
                                                                         println!("[bridge] TG->Z file {} ok", msg.message_id);
-                                                                        sent_ok = true;
+                                                                        attachment = Some(true);
                                                                     }
                                                                     Err(e) => eprintln!("[bridge] TG->Z file FAIL: {e}"),
                                                                 }
@@ -851,7 +1101,7 @@ async fn run_bridge_loop_inner(
                             }
                         }
                     }
-                    if !sent_ok && !body.trim().is_empty() && !dry_run {
+                    if attachment.is_none() && !body.trim().is_empty() && !dry_run {
                         let th = threads.iter().find(|t| &t.id == ztid);
                         let is_group = th.map(|t| t.is_group).unwrap_or(false);
                         let res = if is_group {
@@ -860,24 +1110,84 @@ async fn run_bridge_loop_inner(
                             crate::chat::send_message(&session, ztid, &body).await
                         };
                         match res {
-                            Ok(_) => println!("[bridge] TG->Z text {} ok", msg.message_id),
-                            Err(e) => eprintln!("[bridge] TG->Z text FAIL: {e}"),
+                            Ok(_) => {
+                                println!("[bridge] TG->Z text {} ok", msg.message_id);
+                                text_sent = Some(true);
+                            }
+                            Err(e) => {
+                                eprintln!("[bridge] TG->Z text FAIL: {e}");
+                                text_sent = Some(false);
+                            }
                         }
                     }
                     if dry_run {
                         println!("[bridge dry] TG->Z chat={} topic={:?} :: {}", msg.chat.id, msg.chat.message_thread_id, body.chars().take(80).collect::<String>());
                     }
-                    if let Ok(mut store) = crate::store::MessageStore::open(&db_path) {
-                        let _ = store.thread_kv_set("__bridge", &format!("tgseen-{key}"), "1");
-                        let _ = store.thread_kv_set("__bridge", "tg_offset", &tg_offset.to_string());
+                    (key, tg_send_outcome(attachment, text_sent))
+                    };
+                    let checkpoint = bridge_store.as_mut().map(|s| &mut **s as &mut dyn TgCheckpoint);
+                    match progress.settle(checkpoint, update_id, &key, outcome) {
+                        Ok(true) => eprintln!("[bridge] TG->Z {key} given up after {TG_MAX_ATTEMPTS} attempts, skipped by offset"),
+                        Ok(false) => {}
+                        Err(e) => eprintln!("[bridge] TG->Z {key} progress not saved, offset held: {e}"),
                     }
                 }
             }
             Err(e) => eprintln!("[bridge] tg poll: {e}"),
         }
         if dry_run {
-            eprintln!("[bridge dry] tick ok (tg poll attempted, no sends)");
+            eprintln!("[bridge dry] tick ok (tg poll attempted, no sends, offset kept)");
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         }
+    }
+}
+
+/// The bridge's progress store: read-only for a dry run, which must write nothing.
+fn open_bridge_store(db_path: &str, dry_run: bool) -> Result<Box<dyn TgCheckpoint>> {
+    if dry_run {
+        let store = crate::store::MessageStore::open_read_only(db_path)?;
+        Ok(Box::new(ReadOnlyCheckpoint::new(store)?))
+    } else {
+        let store = crate::store::MessageStore::open(db_path)?;
+        store.ensure_thread_kv()?;
+        Ok(Box::new(store))
+    }
+}
+
+/// A dry run's read-only view of the history database. An older database without the
+/// per-thread KV table is an empty checkpoint (nothing is migrated to add it); writes are
+/// refused. Live runs read the store directly and stay strict.
+pub struct ReadOnlyCheckpoint {
+    store: crate::store::MessageStore,
+    has_kv: bool,
+}
+
+impl ReadOnlyCheckpoint {
+    /// Wrap a store opened read-only.
+    ///
+    /// # Errors
+    /// Returns the SQLite error of the table lookup.
+    pub fn new(store: crate::store::MessageStore) -> Result<Self> {
+        let has_kv: bool = store.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'thread_data')",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(Self { store, has_kv })
+    }
+}
+
+impl TgCheckpoint for ReadOnlyCheckpoint {
+    fn read(&self, key: &str) -> Result<Option<String>> {
+        if self.has_kv {
+            TgCheckpoint::read(&self.store, key)
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn write(&mut self, _key: &str, _value: &str) -> Result<()> {
+        anyhow::bail!("chạy thử không ghi tiến độ cầu Telegram")
     }
 }
 

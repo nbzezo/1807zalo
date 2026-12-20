@@ -191,6 +191,14 @@ pub fn take_unsent(thread: &mut Thread, id: &str) -> Option<ChatMessage> {
     Some(message)
 }
 
+/// True when a failed link send may be retried once as a plain text message: only when the
+/// link certainly did not go through (a refusal by the server, or a request that never left
+/// this machine). After a timeout, a dropped connection or a server fault the link may have
+/// been delivered, so a text resend could reach the recipient twice.
+pub fn link_fallback_allowed(error: &anyhow::Error) -> bool {
+    failure_state(error) == DeliveryState::Failed
+}
+
 /// Tell a certain failure from one where the server may still have accepted the message.
 ///
 /// Only a refusal by the server, or a request that never left this machine, is certain. After

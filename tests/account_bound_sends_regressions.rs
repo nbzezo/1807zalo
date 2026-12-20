@@ -49,9 +49,11 @@ fn every_send_command_carries_its_account() {
 #[test]
 fn send_tasks_recheck_the_account_after_taking_the_session() {
     let worker = src("src/gui/worker.rs");
-    for label in ["text send", "sticker send", "quote send", "forward", "attachment send", "attachment caption", "voice send"] {
+    for label in ["sticker send", "quote send", "forward", "attachment send", "attachment caption", "voice send"] {
         assert!(worker.contains(&format!("stale_origin(&s, &origin, \"{label}\")")), "{label}");
     }
+    let text = between(&worker, "async fn session_for_send(", "\n}\n");
+    assert!(text.contains("stale_origin(&s, origin, \"text send\")"), "text send checks right before the request");
     let att = between(&worker, "stale_origin(&s, &origin, \"attachment send\") {", "}");
     assert!(att.contains("break;"), "remaining attachments stop at the first stale step");
     assert!(!worker.contains("(guard.clone(), crate::account_manager::active_stamp())"), "sends use the command's stamp");
@@ -116,8 +118,7 @@ fn round_one_fixes() {
     for v in ["ScreenshotCaptured", "LinkPreviewReady"] {
         assert!(gui.contains(&format!("GuiEvent::{v} {{ ref origin, .. }} if !crate::account_bind::result_applies(")), "{v}");
     }
-    let failed = between(&gui, "if outcome == FailureOutcome::NotShown && !text.is_empty() {", "if outcome != FailureOutcome::AlreadyConfirmed");
-    assert!(failed.contains("self.restore_unsent_text(&thread_id, text);"), "text goes back to its own thread");
+    assert!(gui.contains("self.recover_unsent_text(ctx, origin, client_message_id, &thread_id, text)"), "text goes back to its own thread");
     let api = src("src/api_mcp.rs");
     assert!(api.contains("if crate::account_manager::active_stamp() != *requested {"));
 }
@@ -133,7 +134,7 @@ fn round_two_fixes() {
     assert!(worker.contains("if !stopped && caption_idx.is_none()"), "no caption after a stopped batch");
     let voice = between(&worker, "stale_origin(&s, &origin, \"voice send\") {", "let path_clone");
     assert!(voice.contains("Đang tải lên và gửi tin nhắn thoại"), "voice progress after the check");
-    assert_eq!(worker.matches("stale_send_failure(&origin, ").count(), 2, "text and quote settle their echo");
+    assert_eq!(worker.matches("stale_send_failure(&origin, ").count(), 3, "text (before and after the preview wait) and quote settle their echo");
     let sched = between(&worker, "let mut settled = Vec::new();", "ctx_sched.request_repaint();");
     assert!(sched.contains("GuiEvent::ScheduledListUpdated"));
     let api = src("src/api_mcp.rs");
@@ -142,8 +143,8 @@ fn round_two_fixes() {
         assert!(body.contains("let requested = crate::account_manager::active_stamp();"), "{arm}");
     }
     let gui = src("src/gui.rs");
-    let r = between(&gui, "fn restore_unsent_text(", "fn persist_draft(");
-    assert!(r.contains("self.persist_draft(row);") && r.contains("em.draft = text;"));
+    let r = between(&gui, "fn show_recovered_draft(", "fn ack_outbox(");
+    assert!(r.contains("self.persist_draft(row);") && r.contains("merge(&mut em.draft);"));
     for p in ["src/gui/workspace.rs", "src/gui/messages.rs", "src/gui/modals.rs"] {
         let s = src(p);
         assert!(!s.contains("WorkerCmd::TriggerScreenshot)") && !s.contains("WorkerCmd::ParseLinkPreview { url"), "{p}");
@@ -154,11 +155,12 @@ fn round_two_fixes() {
 fn round_three_fixes() {
     let worker = src("src/gui/worker.rs");
     let ok = between(&worker, "let _ = gui_tx.send(GuiEvent::AccountSwitched {", "WorkerCmd::WipeLocalData");
-    assert!(!ok.contains("SWITCH_IN_PROGRESS.store(false"), "the worker keeps the flag up after a successful switch");
+    assert!(!ok.contains("finish_switch("), "the worker keeps the flag up after a successful switch");
     let gui = src("src/gui.rs");
-    let applied = between(&gui, "GuiEvent::AccountSwitched {\n                    uin,", "let prev_uin = self.user_uin.clone();");
-    assert!(applied.contains("worker::SWITCH_IN_PROGRESS.store(false"), "the GUI lowers it once applied");
-    assert!(applied.find("continue;") < applied.find("SWITCH_IN_PROGRESS.store(false"), "a stale event leaves it up");
+    let applied = between(&gui, "GuiEvent::AccountSwitched {\n                    uin,", "let switch_now = crate::login::unix_now();");
+    assert!(applied.contains("crate::account_bind::finish_switch(seq);"), "the GUI lowers it once applied");
+    // A stale event ends its own switch; finish_switch keeps the flag up while a newer one is queued.
+    assert!(between(applied, "if epoch < self.active_account_epoch", "continue;").contains("finish_switch(seq)"), "a stale event ends only its own switch");
     assert!(gui.contains("GuiEvent::SendProgress { ref origin, .. } if !crate::account_bind::result_applies("));
     assert!(!worker.contains("GuiEvent::StatusUpdate(format!(\n                                        \"⏳ Đang tải lên"));
     assert!(worker.contains("unmarked.push((origin.clone(), db_path.clone(), item.id,"));

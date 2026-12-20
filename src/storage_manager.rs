@@ -273,6 +273,13 @@ pub fn media_account_dir(uin: &str) -> PathBuf {
     media_root().join(bucket)
 }
 
+/// Category folder of the account that owns some media, or `None` when `uin` is empty or unsafe
+/// as a folder name (no fallback to `shared`). Nothing is created.
+pub fn owner_media_category_dir(uin: &str, category: MediaCategory) -> Option<PathBuf> {
+    crate::account_manager::is_safe_uin(uin)
+        .then(|| media_account_dir(uin).join(category.folder_name()))
+}
+
 /// Ensure all 4 media category subdirectories exist for `uin` and return the requested category folder.
 pub fn ensure_media_category_dir(uin: &str, category: MediaCategory) -> PathBuf {
     let base = media_account_dir(uin);
@@ -415,7 +422,8 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn validate_atomic_file_name(name: &str) -> Result<(), String> {
+/// File-name rules shared by every atomic writer of a user-chosen name.
+pub(crate) fn validate_atomic_file_name(name: &str) -> Result<(), String> {
     if name.is_empty()
         || name == "."
         || name == ".."

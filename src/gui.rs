@@ -24,6 +24,7 @@ use crate::session::Session;
 pub mod a11y;
 pub mod appearance;
 pub mod chat_culling;
+pub mod connection_banner;
 pub mod focus;
 pub mod navigation;
 pub mod responsive;
@@ -872,6 +873,21 @@ struct PendingThreadDelete {
     replacement_composer: (String, Option<String>),
 }
 
+/// Unwrap a [`GuiEvent::ForLoginAttempt`] whose attempt is still current; `None` drops an
+/// event of a replaced attempt before it can change any state. Other events pass through.
+pub fn accept_login_attempt_event(
+    attempts: &crate::login_attempt::LoginAttempts,
+    event: GuiEvent,
+) -> Option<GuiEvent> {
+    match event {
+        GuiEvent::ForLoginAttempt { attempt, event } => {
+            let is_success = matches!(*event, GuiEvent::LoginSuccess { .. });
+            crate::login_attempt::consume_tagged(attempts, attempt, *event, is_success)
+        }
+        other => Some(other),
+    }
+}
+
 pub enum GuiEvent {
     /// Local delete of a conversation finished (`op_id` matches the GUI's pending delete).
     LocalThreadDeleted {
@@ -929,6 +945,12 @@ pub enum GuiEvent {
         name: String,
     },
     QrFailed(String),
+    /// A login progress, failure or success event of one attempt; dropped when consumed if
+    /// that attempt was replaced meanwhile (see [`accept_login_attempt_event`]).
+    ForLoginAttempt {
+        attempt: crate::login_attempt::LoginTicket,
+        event: Box<GuiEvent>,
+    },
     LoginSuccess {
         name: String,
         uin: String,
@@ -1211,6 +1233,14 @@ pub enum GuiEvent {
         text: String,
         error: String,
     },
+    /// The store writer's answer to restoring an unsent text as its thread's draft (E5).
+    OutboxDraftRecovered {
+        origin: crate::account_manager::AccountStamp,
+        client_id: String,
+        thread_id: String,
+        text: String,
+        result: Result<crate::outbox::Recovery, String>,
+    },
     SessionExpired {
         origin: crate::account_manager::AccountStamp,
         reason: String,
@@ -1394,6 +1424,27 @@ pub enum GuiEvent {
     },
     ProxyUpdated(Result<Option<String>, String>),
     FileDownloaded(Result<(String, String), String>),
+    /// An attachment download for account `origin` started; `id` cancels it with
+    /// `WorkerCmd::CancelDownload`.
+    DownloadStarted {
+        id: u64,
+        origin: crate::account_manager::AccountStamp,
+        file_name: String,
+    },
+    /// Bytes received so far of download `id`; `total` when the server sent a length.
+    DownloadProgress {
+        id: u64,
+        origin: crate::account_manager::AccountStamp,
+        received: u64,
+        total: Option<u64>,
+    },
+    /// Download `id` ended: `result` is `(file_name, full_path)` or the error, `None` when the
+    /// task was dropped before it finished.
+    DownloadFinished {
+        id: u64,
+        origin: crate::account_manager::AccountStamp,
+        result: Option<Result<(String, String), String>>,
+    },
     /// Answer to `WorkerCmd::SaveMedia`; `result` is `(file_name, full_path)`.
     MediaSaved {
         url: String,
@@ -1460,6 +1511,8 @@ pub enum GuiEvent {
         avatar: Option<String>,
         send2me_id: String,
         threads: Vec<Thread>,
+        /// The switch this answers, from [`crate::account_bind::raise_switch`].
+        seq: u64,
     },
     /// The switch did not happen; `current` is the activation the worker still holds.
     AccountSwitchFailed {
@@ -1502,7 +1555,11 @@ pub enum GuiEvent {
         stats: crate::group_stats::GroupStats,
     },
     /// 1..n reminder tới giờ (worker tick claim) → toast + click nhảy tới tin (WaveA1).
-    ReminderDue(Vec<crate::store::ReminderItem>),
+    /// Message reminders of `origin` claimed for display; acknowledged once shown.
+    ReminderDue {
+        origin: crate::account_manager::AccountStamp,
+        items: Vec<crate::store::ReminderItem>,
+    },
     /// Danh sách reminder thay đổi (thêm/xoá) → refresh modal (WaveA1).
 
     ReminderListUpdated,
@@ -2566,6 +2623,15 @@ fn is_thread_merge_event(event: &GuiEvent) -> bool {
     )
 }
 
+/// The key of a draft recovery: the send's client id, or the thread for a send without one.
+fn recovery_key(client_id: &str, thread_id: &str) -> String {
+    if client_id.is_empty() {
+        format!("~{thread_id}")
+    } else {
+        client_id.to_owned()
+    }
+}
+
 /// Events that change loaded messages; each bumps the open conversation's data version.
 fn changes_message_data(event: &GuiEvent) -> bool {
     is_thread_merge_event(event)
@@ -2593,6 +2659,14 @@ fn changes_message_data(event: &GuiEvent) -> bool {
 
 /// Worker → GUI channel that wakes the UI on every send. The GUI no longer repaints on a
 /// 1.2 s timer, so an event sent without a repaint would sit unseen until the next mouse move.
+/// An attachment download the GUI shows a progress notice for.
+pub(crate) struct ActiveDownload {
+    pub(crate) origin: crate::account_manager::AccountStamp,
+    pub(crate) file_name: String,
+    pub(crate) received: u64,
+    pub(crate) total: Option<u64>,
+}
+
 #[derive(Clone)]
 pub struct GuiTx {
     tx: Sender<GuiEvent>,
@@ -2989,6 +3063,8 @@ pub struct ZaloGuiApp {
     pub(crate) pending_add_account_uin: Option<String>,
     /// New incoming messages per inactive account, shown as badges in the account menu.
     pub(crate) background_unread: HashMap<String, usize>,
+    /// Draft recoveries of unsent texts: waiting for the store writer, or done in this run.
+    outbox_recovery: crate::outbox::RecoveryBook,
     /// Saved accounts listed in the account menu; refreshed when the menu opens so the
     /// directory scan stays off the per-frame path.
     pub(crate) account_menu_accounts: Vec<crate::account_manager::AccountProfile>,
@@ -3236,6 +3312,8 @@ pub struct ZaloGuiApp {
     doc_preview_loading: HashSet<String>,
     /// Media URLs being saved to Downloads, so repeated clicks do not save duplicates.
     saving_media: HashSet<String>,
+    /// Attachment downloads in flight, by worker id.
+    active_downloads: std::collections::BTreeMap<u64, ActiveDownload>,
     /// msg_id xem trước lỗi (msg_id → message): hiện lỗi + cho thử lại.
     doc_preview_errors: HashMap<String, String>,
     /// Popup xem đầy đủ text tài liệu (msg_id, file_name, text).
@@ -3324,6 +3402,8 @@ pub struct ZaloGuiApp {
     reminder_items: Vec<crate::store::ReminderItem>,
     /// Reminder tới giờ chờ click nhảy tới tin (toast click → QuoteJump) (WaveA1).
     reminder_due_pending: Vec<crate::store::ReminderItem>,
+    /// Claimed reminder ids acknowledged only once the banner is really drawn (E7/W3).
+    reminder_acks: crate::message_reminder_ack::ReminderAcks,
     /// Tin đang chọn nhắc (picker nhanh: thread_id, msg_id, preview) (WaveA1).
     remind_pick_msg: Option<(String, String, String)>,
     remind_custom_open: bool,
@@ -3468,7 +3548,7 @@ impl ZaloGuiApp {
         let safe_scale = loaded_settings.normalized_font_scale();
         cc.egui_ctx.set_zoom_factor(safe_scale);
         if session.proxy_url.is_none() && !loaded_settings.proxy_url.trim().is_empty() {
-            let _ = session.set_proxy(Some(&loaded_settings.proxy_url));
+            let _ = session.restore_proxy(&loaded_settings.proxy_url);
         } else if let Some(ref p) = session.proxy_url {
             if loaded_settings.proxy_url.trim().is_empty() {
                 loaded_settings.proxy_url = p.clone();
@@ -3598,6 +3678,7 @@ impl ZaloGuiApp {
             user_avatar,
             pending_add_account_uin: None,
             background_unread: HashMap::new(),
+            outbox_recovery: crate::outbox::RecoveryBook::default(),
             account_menu_accounts: Vec::new(),
             has_saved_credentials_cached: has_creds,
             login_tab: LoginTab::QrCode,
@@ -3784,6 +3865,7 @@ impl ZaloGuiApp {
             doc_viewer_textures: None,
             doc_preview_loading: HashSet::new(),
             saving_media: HashSet::new(),
+            active_downloads: std::collections::BTreeMap::new(),
             doc_preview_errors: HashMap::new(),
             doc_viewer: None,
             user_online_map: HashMap::new(),
@@ -3862,6 +3944,7 @@ impl ZaloGuiApp {
             reminder_modal_open: false,
             reminder_items: Vec::new(),
             reminder_due_pending: Vec::new(),
+            reminder_acks: crate::message_reminder_ack::ReminderAcks::default(),
             remind_pick_msg: None,
             remind_custom_open: false,
             remind_custom_input: String::new(),
@@ -3928,6 +4011,9 @@ impl ZaloGuiApp {
             split_priority_state: crate::chat::SplitPriorityOptimisticState::default(),
         };
         let mut app = app;
+        if session.proxy_blocked() {
+            app.show_toast(format!("⚠️ Lỗi cấu hình Proxy: {}", crate::session::PROXY_BLOCKED_NOTICE));
+        }
         let _ = app.reload_custom_sticker_packs();
 
         // Clean up any leftover `.old` executable from a previous in-place self-update
@@ -3951,8 +4037,10 @@ impl ZaloGuiApp {
 
         if let Some(wtx) = WORKER_TX.get() {
             if is_logged_in {
+                let _ = wtx.send(WorkerCmd::ReconcileOutbox { origin: app.stamp() });
                 let _ = wtx.send(WorkerCmd::RefreshThreads);
             } else {
+                crate::login_attempt::ATTEMPTS.invalidate_discarding_installed();
                 let _ = wtx.send(WorkerCmd::RequestQr);
             }
             let _ = wtx.send(WorkerCmd::CheckForUpdates { silent: true });
@@ -4393,7 +4481,7 @@ pub(crate) fn queue_sticker_fetch(
             media_id: media_id.to_owned(),
         }
     } else {
-        WorkerCmd::FetchStickerImage { key: key.clone(), url }
+        WorkerCmd::FetchStickerImage { scope: backup_media_scope(), key: key.clone(), url }
     };
     enqueue_fetch_cmd(loading_stickers, failed_stickers, key, cmd);
 }
@@ -4858,32 +4946,123 @@ impl ZaloGuiApp {
         }
     }
 
-    /// Give the text of a send that never showed an echo back to its own thread, without
-    /// overwriting anything typed there: the composer if the thread is open (the edit stash
-    /// during an edit), otherwise the thread's saved draft.
-    fn restore_unsent_text(&mut self, thread_id: &str, text: String) {
-        if self.selected_thread_id() != thread_id {
-            let (saved, reply) = crate::thread_draft::load(&self.draft_map, &self.draft_reply_map, thread_id);
-            if saved.trim().is_empty() {
-                let row = crate::thread_draft::save(
-                    &mut crate::thread_draft::DraftMaps {
-                        text: &mut self.draft_map,
-                        reply: &mut self.draft_reply_map,
-                        threads: &mut self.draft_threads,
-                    },
-                    thread_id,
-                    &text,
-                    reply.as_deref().unwrap_or_default(),
-                );
-                self.persist_draft(row);
-            }
-        } else if let Some(em) = self.editing_message.as_mut() {
-            if em.draft.trim().is_empty() {
-                em.draft = text;
-            }
-        } else if self.input_message.is_empty() {
-            self.input_message = text;
+    /// Give the text of a send that never showed an echo back to its own thread as its saved
+    /// draft, without overwriting anything typed there. The draft write and the deletion of the
+    /// send's outbox row are one transaction on the store writer, which also refuses when the
+    /// thread already has a saved draft; the answer comes back as `OutboxDraftRecovered`.
+    /// Returns false, and changes nothing, when the place the text would show is not empty
+    /// (the open composer or edit stash, or the thread's loaded draft): the row then stays and
+    /// the text is offered again later.
+    fn recover_unsent_text(
+        &mut self,
+        ctx: &egui::Context,
+        origin: crate::account_manager::AccountStamp,
+        client_id: String,
+        thread_id: &str,
+        text: String,
+    ) -> bool {
+        let key = recovery_key(&client_id, thread_id);
+        if self.outbox_recovery.was_restored(&key) {
+            return true;
         }
+        let target_empty = if self.selected_thread_id() != thread_id {
+            let (saved, reply) = crate::thread_draft::load(&self.draft_map, &self.draft_reply_map, thread_id);
+            saved.trim().is_empty() && reply.as_deref().is_none_or(|r| r.trim().is_empty())
+        } else if let Some(em) = self.editing_message.as_ref() {
+            em.draft.trim().is_empty()
+        } else {
+            self.input_message.trim().is_empty() && self.replying_to.is_none()
+        };
+        if !target_empty || self.local_wipe_pending {
+            return false;
+        }
+        if !self.outbox_recovery.try_start(&key, thread_id) {
+            return true;
+        }
+        let db = crate::store::db_path_for_account(&origin.uin);
+        let (uin, tid, body) = (origin.uin.clone(), thread_id.to_owned(), text.clone());
+        let (reply_tid, reply_cid) = (tid.clone(), key);
+        let tx = self.event_tx.clone();
+        let ctx = ctx.clone();
+        let now = crate::login::unix_now();
+        crate::store_jobs::shared().submit_with_reply(
+            db,
+            "gui::outbox_recover",
+            move |st| st.recover_outbox_draft(&uin, &client_id, &tid, &body, now),
+            move |result| {
+                let event = GuiEvent::OutboxDraftRecovered {
+                    origin,
+                    client_id: reply_cid,
+                    thread_id: reply_tid,
+                    text,
+                    result: result.map_err(|e| e.to_string()),
+                };
+                if tx.send(event).is_err() {
+                    crate::logger::log_error("gui::outbox_recover", "GUI event channel closed");
+                }
+                ctx.request_repaint();
+            },
+        );
+        true
+    }
+
+    /// Show a text just saved as the draft of `thread_id` where that draft lives in memory: the
+    /// draft map, or the composer (edit stash) when the thread is open. Text typed meanwhile is
+    /// kept and the recovered text is added after it.
+    fn show_recovered_draft(&mut self, thread_id: &str, text: String) {
+        let merge = |current: &mut String| *current = crate::thread_draft::merge_text(current, &text);
+        if self.selected_thread_id() != thread_id {
+            let (mut saved, reply) = crate::thread_draft::load(&self.draft_map, &self.draft_reply_map, thread_id);
+            merge(&mut saved);
+            let row = crate::thread_draft::save(
+                &mut crate::thread_draft::DraftMaps {
+                    text: &mut self.draft_map,
+                    reply: &mut self.draft_reply_map,
+                    threads: &mut self.draft_threads,
+                },
+                thread_id,
+                &saved,
+                reply.as_deref().unwrap_or_default(),
+            );
+            self.persist_draft(row);
+        } else {
+            let shown = if let Some(em) = self.editing_message.as_mut() {
+                merge(&mut em.draft);
+                em.draft.clone()
+            } else {
+                merge(&mut self.input_message);
+                self.input_message.clone()
+            };
+            let reply_ref = self.replying_to.as_ref().map(|m| m.id.clone()).unwrap_or_default();
+            self.persist_draft(crate::thread_draft::PersistDraft {
+                thread_id: thread_id.to_owned(),
+                text: shown,
+                reply_ref,
+            });
+        }
+    }
+
+    /// The failure of send `client_id` needs nothing more from its outbox row (the message is
+    /// confirmed, or the user retried or discarded its failed echo): drop the row.
+    fn ack_outbox(&self, uin: &str, client_id: String) {
+        if client_id.is_empty() {
+            return;
+        }
+        let db = crate::store::db_path_for_account(uin);
+        let uin = uin.to_owned();
+        crate::store_jobs::shared().submit(db, "gui::ack_outbox", move |st| {
+            crate::outbox::acknowledge(&st.conn, &uin, &client_id).map(|_| ())
+        });
+    }
+
+    /// [`Self::persist_draft`] for a thread whose unsent text is being restored: what the store
+    /// writer saved for it is kept, and typed text is added after it.
+    fn merge_persist_draft(&self, row: crate::thread_draft::PersistDraft) {
+        let db = crate::store::db_path_for_account(&self.user_uin);
+        let now = crate::login::unix_now();
+        crate::store_jobs::shared().submit(db, "gui::merge_draft", move |st| {
+            st.merge_draft(&row.thread_id, &row.text, &row.reply_ref, now)
+        });
     }
 
     fn persist_draft(&self, row: crate::thread_draft::PersistDraft) {
@@ -4930,6 +5109,20 @@ impl ZaloGuiApp {
             .submit(db, "gui::delete_draft", move |st| st.delete_draft(&thread_id));
     }
 
+    /// [`Self::clear_draft`] for a thread whose unsent text is being restored: the stored draft
+    /// is deleted only if it is the text just sent, so the restored draft written meanwhile by
+    /// the store writer survives a send of other text.
+    fn clear_sent_draft_during_recovery(&mut self, thread_id: &str, sent: &str) {
+        self.draft_map.remove(thread_id);
+        self.draft_reply_map.remove(thread_id);
+        self.draft_threads.remove(thread_id);
+        let db = crate::store::db_path_for_account(&self.user_uin);
+        let (thread_id, sent) = (thread_id.to_string(), sent.to_string());
+        crate::store_jobs::shared().submit(db, "gui::delete_sent_draft", move |st| {
+            st.delete_draft_if_text(&thread_id, &sent).map(|_| ())
+        });
+    }
+
     /// Forget the draft after a send that did not come from the composer, unless the user has
     /// typed something else in that thread meanwhile.
     fn clear_sent_draft(&mut self, thread_id: &str, sent: &str) {
@@ -4966,7 +5159,11 @@ impl ZaloGuiApp {
             crate::outgoing::insert_echo(t, echo);
         }
         self.force_scroll_to_bottom = true;
-        self.clear_draft(thread_id);
+        if self.outbox_recovery.pending_for(thread_id) {
+            self.clear_sent_draft_during_recovery(thread_id, &text);
+        } else {
+            self.clear_draft(thread_id);
+        }
         let to_id = thread_id.to_string();
         let origin = self.stamp();
         let cmd = match quoted {
@@ -4998,6 +5195,8 @@ impl ZaloGuiApp {
         }
         let is_group = t.is_group;
         if let Some(unsent) = crate::outgoing::take_unsent(t, msg_id) {
+            let uin = self.user_uin.clone();
+            self.ack_outbox(&uin, unsent.client_message_id.clone());
             self.send_with_echo(thread_id, is_group, unsent.text, quoted);
         }
     }
@@ -5271,7 +5470,11 @@ impl ZaloGuiApp {
                 self.local_history_request = None;
                 self.editing_message = None;
                 if let Some(row) = persist {
-                    self.persist_draft(row);
+                    if self.outbox_recovery.pending_for(old_tid) {
+                        self.merge_persist_draft(row);
+                    } else {
+                        self.persist_draft(row);
+                    }
                 }
                 self.selected_thread_index = index;
                 self.input_message = composer;
@@ -5468,7 +5671,7 @@ impl ZaloGuiApp {
             self.active_account_epoch,
             self.threads.clone(),
         );
-        if WORKER_TX.get().is_some_and(|wtx| wtx.send(WorkerCmd::PersistThreads(batch)).is_ok()) {
+        if submit_persist_batch(batch) {
             self.persist_baseline = Some((self.user_uin.clone(), self.active_account_epoch));
             self.persist_changed_since_full = 0;
         }
@@ -5501,9 +5704,7 @@ impl ZaloGuiApp {
             threads,
             crate::persist_queue::list_order(&self.threads),
         );
-        if let Some(wtx) = WORKER_TX.get() {
-            let _ = wtx.send(WorkerCmd::PersistThreads(batch));
-        }
+        submit_persist_batch(batch);
         self.persist_changed_since_full += 1;
     }
 
@@ -5945,6 +6146,7 @@ impl ZaloGuiApp {
         self.user_uin.clear();
         self.user_avatar = None;
         crate::account_manager::set_active_uin("");
+        crate::socket::revoke_active_owner();
         self.active_account_epoch = crate::account_manager::account_epoch();
         self.settings.save();
         self.background_unread.clear();
@@ -5960,6 +6162,24 @@ impl ZaloGuiApp {
     /// The account activation the GUI currently shows.
     fn stamp(&self) -> crate::account_manager::AccountStamp {
         crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch)
+    }
+
+    /// Toast for a finished file download: the saved path, a plain note for a cancel, or the
+    /// error.
+    fn report_file_download(&mut self, res: Result<(String, String), String>) {
+        match res {
+            Ok((fname, path)) => {
+                // The toast's "Mở thư mục" button reveals the file on demand (#102)
+                // instead of popping the file manager up after every download.
+                self.show_toast_with_reveal(format!("✅ Đã lưu tập tin \"{fname}\" tại {path}"), path);
+            }
+            Err(e) if e == crate::download::DownloadError::Cancelled.to_string() => self.show_toast(e),
+            Err(e) => {
+                let msg = format!("⚠️ Lỗi lưu tập tin: {e}");
+                self.status_msg = msg.clone();
+                self.show_error_toast(msg, None);
+            }
+        }
     }
 
     /// Read a group's privacy flag on the store writer; the result arrives as `PrivacyFlagLoaded`.
@@ -6170,6 +6390,7 @@ impl ZaloGuiApp {
             self.scheduled_items.clear();
             self.reminder_items.clear();
             self.reminder_due_pending.clear();
+            self.reminder_acks.clear();
         }
         if clears(why, ResetGroup::Notes) {
             self.close_notes_for_identity_change();
@@ -6294,6 +6515,9 @@ impl ZaloGuiApp {
                 break;
             };
             handled += 1;
+            let Some(event) = accept_login_attempt_event(&crate::login_attempt::ATTEMPTS, event) else {
+                continue;
+            };
             if changes_message_data(&event) {
                 self.chat_data_version.bump();
             }
@@ -6578,6 +6802,7 @@ impl ZaloGuiApp {
                     self.qr_status =
                         format!("Đã quét bởi {name} — Vui lòng bấm Đăng nhập trên điện thoại…");
                 }
+                GuiEvent::ForLoginAttempt { .. } => {}
                 GuiEvent::QrFailed(err) => {
                     self.login_in_progress = false;
                     self.qr_state = QrVisualState::ExpiredOrFailed;
@@ -6631,6 +6856,9 @@ impl ZaloGuiApp {
                     self.user_uin = uin;
                     crate::account_manager::set_active_uin(&self.user_uin);
                     self.active_account_epoch = crate::account_manager::account_epoch();
+                    if let Some(tx) = WORKER_TX.get() {
+                        let _ = tx.send(WorkerCmd::ReconcileOutbox { origin: self.stamp() });
+                    }
                     self.background_unread.remove(&self.user_uin);
                     if !is_refresh {
                         self.settings.switch_account_preferences(
@@ -7260,6 +7488,7 @@ impl ZaloGuiApp {
                 }
                 GuiEvent::LocalDataWiped => {
                     self.local_wipe_pending = false;
+                    self.login_in_progress = false;
                     self.reset_backup_ui();
                     self.phone_sync_progress = 0.0;
                     self.phone_sync_status.clear();
@@ -7299,17 +7528,18 @@ impl ZaloGuiApp {
                     avatar,
                     send2me_id,
                     mut threads,
+                    seq,
                 } => {
                     if epoch < self.active_account_epoch
                         || crate::account_manager::account_epoch() != epoch
                     {
+                        crate::account_bind::finish_switch(seq);
                         self.account_switch_in_flight = false;
                         self.switch_reconcile_tried = false;
                         self.deferred_incoming_call = None;
                         continue;
                     }
                     self.switch_reconcile_tried = false;
-                    worker::SWITCH_IN_PROGRESS.store(false, std::sync::atomic::Ordering::SeqCst);
                     self.active_call = None;
                     self.ringing_call_id = None;
                     if let Some(call) = self.deferred_incoming_call.take() {
@@ -7332,6 +7562,10 @@ impl ZaloGuiApp {
                     self.user_uin = uin;
                     crate::account_manager::set_active_uin(&self.user_uin);
                     self.active_account_epoch = epoch;
+                    if let Some(tx) = WORKER_TX.get() {
+                        let _ = tx.send(WorkerCmd::ReconcileOutbox { origin: self.stamp() });
+                    }
+                    crate::account_bind::finish_switch(seq);
                     self.send2me_id = send2me_id;
                     let switch_now = crate::login::unix_now();
                     self.settings.switch_account_preferences(
@@ -8394,7 +8628,7 @@ impl ZaloGuiApp {
                 }
                 GuiEvent::SendFailed { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::SendFailed {
-                    origin: _,
+                    origin,
                     client_message_id,
                     delivery,
                     thread_id,
@@ -8411,11 +8645,22 @@ impl ZaloGuiApp {
                     let outcome = owner.map_or(FailureOutcome::NotShown, |t| {
                         crate::outgoing::mark_unsent(t, &client_message_id, delivery)
                     });
-                    if outcome == FailureOutcome::NotShown && !text.is_empty() {
-                        self.restore_unsent_text(&thread_id, text);
-                    }
                     if outcome != FailureOutcome::AlreadyConfirmed {
                         self.status_msg = format!("Không gửi được: {error}");
+                    }
+                    match outcome {
+                        FailureOutcome::AlreadyConfirmed => self.ack_outbox(&origin.uin, client_message_id),
+                        FailureOutcome::Marked => {}
+                        FailureOutcome::NotShown if text.trim().is_empty() => {
+                            self.ack_outbox(&origin.uin, client_message_id)
+                        }
+                        FailureOutcome::NotShown => {
+                            if !self.recover_unsent_text(ctx, origin, client_message_id, &thread_id, text) {
+                                self.status_msg = format!(
+                                    "Không gửi được: {error} Ô soạn đang có nội dung nên tin chưa được đưa lại; ứng dụng giữ tin này và đưa lại ở lần mở sau."
+                                );
+                            }
+                        }
                     }
                     let is_open = self
                         .threads
@@ -8423,6 +8668,25 @@ impl ZaloGuiApp {
                         .is_some_and(|t| t.id == thread_id);
                     if outcome == FailureOutcome::Marked && !is_open {
                         self.show_toast("Có tin nhắn chưa gửi được ở hội thoại khác");
+                    }
+                }
+                GuiEvent::OutboxDraftRecovered { ref origin, ref client_id, ref result, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {
+                    let restored = matches!(result, Ok(crate::outbox::Recovery::Restored));
+                    self.outbox_recovery.finish(client_id, restored);
+                }
+                GuiEvent::OutboxDraftRecovered { origin: _, client_id, thread_id, text, result } => {
+                    let restored = matches!(result, Ok(crate::outbox::Recovery::Restored));
+                    self.outbox_recovery.finish(&client_id, restored);
+                    match result {
+                        Ok(crate::outbox::Recovery::Restored) => self.show_recovered_draft(&thread_id, text),
+                        Ok(crate::outbox::Recovery::Occupied) => {
+                            self.status_msg = "Hội thoại đã có bản nháp nên tin chưa gửi được chưa được đưa lại; ứng dụng giữ tin này và đưa lại ở lần mở sau.".into();
+                        }
+                        Ok(crate::outbox::Recovery::Live | crate::outbox::Recovery::Missing) => {}
+                        Err(e) => {
+                            crate::logger::log_error("gui::outbox_recover", &e);
+                            self.status_msg = "Không lưu được tin chưa gửi thành bản nháp; ứng dụng giữ tin này và đưa lại ở lần mở sau.".into();
+                        }
                     }
                 }
                 GuiEvent::CallStateChanged(state) => {
@@ -8737,7 +9001,14 @@ impl ZaloGuiApp {
                 GuiEvent::NoteReminder { request, job, result } => {
                     self.accept_note_reminder(ctx, request, job, result);
                 }
-                GuiEvent::ReminderDue(items) => {
+                GuiEvent::ReminderDue { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::ReminderDue { origin, items } => {
+                    let ids: Vec<i64> = items.iter().map(|r| r.id).collect();
+                    self.reminder_acks.claimed(origin, &ids);
+                    let items: Vec<crate::store::ReminderItem> = items
+                        .into_iter()
+                        .filter(|r| !self.reminder_due_pending.iter().any(|p| p.id == r.id))
+                        .collect();
                     if items.is_empty() {
                         return;
                     }
@@ -9289,21 +9560,29 @@ impl ZaloGuiApp {
                         self.show_toast(msg);
                     }
                 },
-                GuiEvent::FileDownloaded(res) => match res {
-                    Ok((fname, path)) => {
-                        // The toast's "Mở thư mục" button reveals the file on demand (#102)
-                        // instead of popping the file manager up after every download.
-                        self.show_toast_with_reveal(
-                            format!("✅ Đã lưu tập tin \"{fname}\" tại {path}"),
-                            path,
+                GuiEvent::DownloadStarted { id, origin, file_name } => {
+                    if crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch) {
+                        self.active_downloads.insert(
+                            id,
+                            ActiveDownload { origin, file_name, received: 0, total: None },
                         );
                     }
-                    Err(e) => {
-                        let msg = format!("⚠️ Lỗi lưu tập tin: {e}");
-                        self.status_msg = msg.clone();
-                        self.show_error_toast(msg, None);
+                }
+                GuiEvent::DownloadProgress { id, origin, received, total } => {
+                    if let Some(entry) = self.active_downloads.get_mut(&id).filter(|d| d.origin == origin) {
+                        entry.received = received;
+                        entry.total = total;
                     }
-                },
+                }
+                GuiEvent::DownloadFinished { id, origin, result } => {
+                    self.active_downloads.remove(&id);
+                    if let Some(res) = result.filter(|_| {
+                        crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch)
+                    }) {
+                        self.report_file_download(res);
+                    }
+                }
+                GuiEvent::FileDownloaded(res) => self.report_file_download(res),
                 GuiEvent::MediaSaved { url, result } => {
                     self.saving_media.remove(&url);
                     match result {
@@ -9559,6 +9838,7 @@ impl ZaloGuiApp {
                     };
                     worker::set_idle_lock_timeout_secs(0);
                     if let Some(tx) = WORKER_TX.get() {
+                        crate::login_attempt::ATTEMPTS.invalidate_discarding_installed();
                         let _ = tx.send(WorkerCmd::RequestQr);
                     }
                 }
@@ -9705,9 +9985,24 @@ impl eframe::App for ZaloGuiApp {
         drop(self.windows_tray.take());
         #[cfg(not(windows))]
         self.settings.save();
+        if !crate::persist_queue::wait_settled(std::time::Duration::from_secs(3)) {
+            crate::logger::log_error("gui::exit", "thread writes not settled before exit");
+        }
         crate::store_jobs::shared().flush(std::time::Duration::from_secs(2));
         std::process::exit(0);
     }
+}
+
+/// Hand a thread write to the worker with its ticket (E7/W5); a batch that never reaches the
+/// queue is settled at once so exit and switch do not wait for it.
+fn submit_persist_batch(batch: crate::persist_queue::PersistBatch) -> bool {
+    let tickets = batch.tickets;
+    crate::persist_queue::note_submitted(tickets);
+    let queued = WORKER_TX.get().is_some_and(|wtx| wtx.send(WorkerCmd::PersistThreads(batch)).is_ok());
+    if !queued {
+        crate::persist_queue::note_settled(tickets);
+    }
+    queued
 }
 
 impl ZaloGuiApp {
@@ -11900,6 +12195,7 @@ impl ZaloGuiApp {
                         self.login_in_progress = true;
                         self.reset_qr_loading("Đang xin mã QR mới…");
                         if let Some(tx) = WORKER_TX.get() {
+                            crate::login_attempt::ATTEMPTS.invalidate_discarding_installed();
                             let _ = tx.send(WorkerCmd::RequestQr);
                         }
                     }
@@ -12023,7 +12319,12 @@ impl ZaloGuiApp {
                 if submit_requested {
                     self.login_in_progress = true;
                     self.login_status_msg = "Đang kết nối…".into();
+                    self.qr_texture = None;
+                    self.qr_state = QrVisualState::ExpiredOrFailed;
+                    self.qr_expires_at_ui_time = None;
+                    self.qr_status = "Mã QR cũ đã hết hiệu lực, vui lòng tạo mã mới.".into();
                     if let Some(tx) = WORKER_TX.get() {
+                        crate::login_attempt::ATTEMPTS.invalidate();
                         let _ = tx.send(WorkerCmd::LoginPassword {
                             phone: self.phone_input.clone(),
                             pass: self.password_input.clone(),
@@ -12159,10 +12460,10 @@ impl ZaloGuiApp {
     /// Queue a switch. Background producers stop from this moment, not only once the worker
     /// picks the command up, so nothing of the old account is queued behind it.
     fn queue_switch(&mut self, target_uin: String) {
-        worker::SWITCH_IN_PROGRESS.store(true, std::sync::atomic::Ordering::SeqCst);
-        let queued = WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::SwitchAccount { target_uin }).is_ok());
+        let seq = crate::account_bind::raise_switch();
+        let queued = WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::SwitchAccount { target_uin, seq }).is_ok());
         if !queued {
-            worker::SWITCH_IN_PROGRESS.store(false, std::sync::atomic::Ordering::SeqCst);
+            crate::account_bind::finish_switch(seq);
             self.account_switch_in_flight = false;
             self.show_error_toast("Không gửi được yêu cầu chuyển tài khoản. Vui lòng thử lại.", None);
         }
@@ -12176,6 +12477,7 @@ impl ZaloGuiApp {
         self.login_in_progress = true;
         self.reset_qr_loading("Đang xin mã QR mới…");
         if let Some(tx) = WORKER_TX.get() {
+            crate::login_attempt::ATTEMPTS.invalidate_discarding_installed();
             let _ = tx.send(WorkerCmd::RequestQr);
         }
     }
@@ -12244,6 +12546,7 @@ impl ZaloGuiApp {
         self.user_name.clear();
         self.user_uin.clear();
         crate::account_manager::set_active_uin("");
+        crate::socket::revoke_active_owner();
         self.active_account_epoch = crate::account_manager::account_epoch();
         self.settings.save();
         if let Ok(mut kt) = KNOWN_THREADS.lock() {
@@ -12262,6 +12565,7 @@ impl ZaloGuiApp {
         self.reset_qr_loading("Đang xin mã QR mới…");
         self.status_msg = "Đang xin mã QR đăng nhập tài khoản mới…".into();
         if let Some(tx) = WORKER_TX.get() {
+            crate::login_attempt::ATTEMPTS.invalidate_discarding_installed();
             let _ = tx.send(WorkerCmd::RequestQr);
         }
     }
@@ -12457,7 +12761,7 @@ impl ZaloGuiApp {
             }
             return true;
         }
-        match read_clipboard_image_to_png() {
+        match read_clipboard_image_to_png(&self.user_uin) {
             Some((path, w, h, image)) => {
                 self.queue_decoded_image(ctx, path, w, h, image);
                 true

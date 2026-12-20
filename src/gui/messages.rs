@@ -710,7 +710,12 @@ pub(super) fn clipboard_has_image() -> bool {
     { false }
 }
 
+/// Save a pasted or captured image as a PNG in the cache of `owner_uin`, the account that started
+/// the paste or screenshot (captured before any background work, so a switch meanwhile cannot
+/// move the file into another account's cache). `None` when that uin is empty or unsafe as a
+/// folder name: nothing is written.
 pub(super) fn finalize_clipboard_rgba_image(
+    owner_uin: &str,
     rgba: image::RgbaImage,
 ) -> Option<(std::path::PathBuf, u32, u32, egui::ColorImage)> {
     static CLIPBOARD_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -723,7 +728,7 @@ pub(super) fn finalize_clipboard_rgba_image(
         .map(|d| d.as_millis())
         .unwrap_or(0);
     let seq = CLIPBOARD_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let path = crate::account_manager::ensure_media_cache_dir()
+    let path = crate::account_manager::ensure_media_cache_dir_for(owner_uin)?
         .join(format!("clipboard_{now_ms}_{seq}.png"));
     crate::clipboard_image_file::write_new_png(&path, &rgba).ok()?;
 
@@ -743,7 +748,10 @@ pub(super) fn finalize_clipboard_rgba_image(
 /// 2. `CF_DIB` (`8`) / `CF_DIBV5` (`17`) 24-bit & 32-bit bitmaps (`BI_RGB` & `BI_BITFIELDS`)
 ///
 /// Copied files (`CF_HDROP`) are handled by [`super::attachments::read_clipboard_file_list`].
+///
+/// The PNG is written to the cache of `owner_uin` (see [`finalize_clipboard_rgba_image`]).
 pub(super) fn read_clipboard_image_to_png(
+    owner_uin: &str,
 ) -> Option<(std::path::PathBuf, u32, u32, egui::ColorImage)> {
     #[cfg(target_os = "windows")]
     {
@@ -792,7 +800,7 @@ pub(super) fn read_clipboard_image_to_png(
                             GlobalUnlock(hmem);
                             if let Ok(dyn_img) = image::load_from_memory(&bytes) {
                                 CloseClipboard();
-                                return finalize_clipboard_rgba_image(dyn_img.to_rgba8());
+                                return finalize_clipboard_rgba_image(owner_uin, dyn_img.to_rgba8());
                             }
                         } else if !ptr.is_null() {
                             GlobalUnlock(hmem);
@@ -828,7 +836,7 @@ pub(super) fn read_clipboard_image_to_png(
                     CloseClipboard();
                     return crate::clipboard_dib::decode_dib(&bytes)
                         .ok()
-                        .and_then(finalize_clipboard_rgba_image);
+                        .and_then(|rgba| finalize_clipboard_rgba_image(owner_uin, rgba));
                 }
             }
 
@@ -864,7 +872,7 @@ pub(super) fn read_clipboard_image_to_png(
                 if let Ok(bytes) = std::fs::read(&tmp) {
                     let _ = std::fs::remove_file(&tmp);
                     if let Ok(dyn_img) = image::load_from_memory(&bytes) {
-                        return finalize_clipboard_rgba_image(dyn_img.to_rgba8());
+                        return finalize_clipboard_rgba_image(owner_uin, dyn_img.to_rgba8());
                     }
                 }
                 let _ = std::fs::remove_file(&tmp);
@@ -885,7 +893,7 @@ pub(super) fn read_clipboard_image_to_png(
             if let Ok(out) = std::process::Command::new(prog).args(args).output() {
                 if out.status.success() && out.stdout.len() > 8 {
                     if let Ok(dyn_img) = image::load_from_memory(&out.stdout) {
-                        return finalize_clipboard_rgba_image(dyn_img.to_rgba8());
+                        return finalize_clipboard_rgba_image(owner_uin, dyn_img.to_rgba8());
                     }
                 }
             }
@@ -4939,6 +4947,7 @@ fn render_video_card(
         {
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::FetchVideoThumbnail {
+                    scope: super::backup_media_scope(),
                     key: key.clone(),
                     url: url.to_string(),
                 });

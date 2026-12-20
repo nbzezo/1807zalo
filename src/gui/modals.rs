@@ -1271,7 +1271,6 @@ impl ZaloGuiApp {
                             {
                                 self.allow_quit = true;
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                                std::process::exit(0);
                             }
                         }
                     });
@@ -11126,6 +11125,7 @@ impl ZaloGuiApp {
             self.status_msg = "Đã đăng xuất".into();
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::Logout);
+                crate::login_attempt::ATTEMPTS.invalidate_discarding_installed();
                 let _ = tx.send(WorkerCmd::RequestQr);
             }
         } else if cancel || !open {
@@ -15296,6 +15296,7 @@ impl ZaloGuiApp {
                         {
                             if let Some(tx) = WORKER_TX.get() {
                                 let _ = tx.send(WorkerCmd::FetchStickerImage {
+                                    scope: super::backup_media_scope(),
                                     key: ckey.clone(),
                                     url: prof.cover_url.clone(),
                                 });
@@ -15611,6 +15612,7 @@ impl ZaloGuiApp {
                             {
                                 if let Some(tx) = WORKER_TX.get() {
                                     let _ = tx.send(WorkerCmd::FetchStickerImage {
+                                        scope: super::backup_media_scope(),
                                         key: mkey.clone(),
                                         url: m.thumbnail.clone(),
                                     });
@@ -15719,6 +15721,7 @@ impl ZaloGuiApp {
                                             {
                                                 if let Some(tx) = WORKER_TX.get() {
                                                     let _ = tx.send(WorkerCmd::FetchStickerImage {
+                                                        scope: super::backup_media_scope(),
                                                         key: mkey.clone(),
                                                         url: m.thumbnail.clone(),
                                                     });
@@ -15977,6 +15980,7 @@ impl ZaloGuiApp {
                         {
                             if let Some(tx) = WORKER_TX.get() {
                                 let _ = tx.send(WorkerCmd::FetchStickerImage {
+                                    scope: super::backup_media_scope(),
                                     key: tkey.clone(),
                                     url: item.thumbnail.clone(),
                                 });

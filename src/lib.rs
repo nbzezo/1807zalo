@@ -40,9 +40,12 @@ pub mod note_reminder_work;
 pub mod note_files;
 pub mod note_draft;
 pub mod login;
+pub mod login_attempt;
 pub mod media;
 pub mod message_edit;
 pub mod message_model;
+/// Message reminders acknowledged only after the GUI really drew them.
+pub mod message_reminder_ack;
 /// Debounced message search for the thread list.
 pub mod message_search;
 /// Exact quoted-message references in loaded conversations.
@@ -64,7 +67,15 @@ pub mod session;
 pub mod session_vault;
 /// One GUI process per data folder: instance lock and "show window" requests.
 pub mod single_instance;
+pub mod proxy_tunnel;
+pub mod download;
+pub mod auto_reply;
+pub mod outbox;
+pub mod send_queue;
 pub mod socket;
+pub mod connection_state;
+/// Pure decisions of the GUI's WebSocket supervisor (identity, cooldown, rejection policy).
+pub mod ws_supervisor;
 pub mod storage_manager;
 pub mod store;
 /// Ordered background SQLite writes requested by the UI thread.

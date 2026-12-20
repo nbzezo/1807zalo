@@ -26,8 +26,10 @@ use futures_util::{SinkExt, StreamExt};
 use generic_array::typenum::U16;
 use serde_json::{json, Value};
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_tungstenite::connect_async;
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::{COOKIE, ORIGIN, USER_AGENT};
 use tokio_tungstenite::tungstenite::http::HeaderValue;
@@ -167,6 +169,9 @@ static WS_ACTIVE_AUTHED: std::sync::atomic::AtomicBool =
 static WS_ACTIVE_CONN_ID: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 static WS_CONN_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+/// Socket task allowed to install the active outbound sender (see [`reserve_active_owner`]).
+static WS_ACTIVE_OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WS_OWNER_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 static SYNC_REQ_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 static SYNC_ACK_WAITERS: std::sync::OnceLock<std::sync::Mutex<SyncAckWaiterMap>> =
     std::sync::OnceLock::new();
@@ -332,6 +337,153 @@ pub fn is_connected() -> bool {
     WS_ACTIVE_AUTHED.load(std::sync::atomic::Ordering::Acquire)
 }
 
+/// Upper bound from the start of a connection attempt (TCP, TLS, upgrade) until the
+/// server's `AUTHEN` frame. Frames received before `AUTHEN` do not extend it.
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+/// Silence after authentication that marks a half-open link: three [`PING_SECS`] periods.
+///
+/// A starting threshold: the server answers the application ping (`_onPong` matches the
+/// `eventId`), but idle reply timing has no capture in `docs/re-notes/` yet. Every stall is
+/// logged with the receive age so the value can be checked against real sessions.
+pub const STALL_TIMEOUT: Duration = Duration::from_secs(3 * PING_SECS);
+/// Best-effort close handshake after a stall; the peer may never answer.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Why one connection ended.
+///
+/// `Transport` carries a diagnostic that neither `Display` nor `Debug` prints, so logs keep
+/// the T6 redaction guarantees.
+#[derive(Clone, PartialEq, Eq)]
+pub enum SocketExit {
+    /// The peer or the owner closed the link (reason has no payload data).
+    Closed(String),
+    /// Connect, read or write failed, or `AUTHEN` was unusable or refused with a code that
+    /// does not mean the session is gone.
+    Transport(String),
+    /// No `AUTHEN` within [`HANDSHAKE_TIMEOUT`] of starting the attempt.
+    HandshakeTimeout,
+    /// Authenticated, then nothing received for [`STALL_TIMEOUT`].
+    Stalled { silent_ms: u64 },
+    /// `AUTHEN` refused the session with an auth error code.
+    AuthRejected { code: i64 },
+    /// A newer socket task owns the active outbound slot.
+    Superseded,
+}
+
+impl std::fmt::Debug for SocketExit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Transport(detail) => write!(f, "Transport({} bytes)", detail.len()),
+            other => write!(f, "{other}"),
+        }
+    }
+}
+
+impl std::fmt::Display for SocketExit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Closed(reason) => write!(f, "closed: {reason}"),
+            Self::Transport(_) => write!(f, "transport error"),
+            Self::HandshakeTimeout => write!(f, "handshake timed out"),
+            Self::Stalled { silent_ms } => write!(f, "no frame for {silent_ms}ms"),
+            Self::AuthRejected { code } => write!(f, "auth rejected (error_code {code})"),
+            Self::Superseded => write!(f, "superseded by a newer socket"),
+        }
+    }
+}
+
+/// What the reconnect loop does after a connection ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopAction {
+    Reconnect,
+    Stop,
+}
+
+/// Only a refused session or a superseded owner stops the loop; everything else reconnects
+/// (with endpoint rotation, which `3002 NOT_FOUND_WORKER` needs).
+pub fn after_exit(exit: &SocketExit) -> LoopAction {
+    match exit {
+        SocketExit::AuthRejected { .. } | SocketExit::Superseded => LoopAction::Stop,
+        _ => LoopAction::Reconnect,
+    }
+}
+
+/// Classify a non-zero `AUTHEN` `error_code` with the same table HTTP uses
+/// ([`crate::session::AUTH_ERROR_CODES`]). Any other code stays retryable.
+pub fn classify_auth_rejection(code: i64) -> SocketExit {
+    match crate::session::SessionStatus::from_error_code(code) {
+        crate::session::SessionStatus::Expired => SocketExit::AuthRejected { code },
+        _ => SocketExit::Transport(format!("auth refused with error_code {code}")),
+    }
+}
+
+/// Link state published by [`spawn_with_status`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkStatus {
+    /// A connection attempt is in progress (the first one, or one after a backoff).
+    Connecting,
+    /// Authenticated.
+    Online,
+    /// Waiting before reconnect attempt `attempt` (1-based, reset after a successful auth).
+    /// `wait` identifies this backoff wait uniquely in the process (see [`ReconnectSignal`]).
+    Reconnecting { attempt: u32, wait: u64 },
+    /// The server refused the session; the task has ended.
+    AuthRejected { code: i64 },
+}
+
+/// The next deadline of a link and the exit it produces.
+///
+/// Before `AUTHEN` it is the fixed handshake deadline; afterwards, [`STALL_TIMEOUT`] after
+/// the last received frame.
+pub fn link_deadline(
+    authed: bool,
+    handshake_deadline: tokio::time::Instant,
+    last_rx: tokio::time::Instant,
+) -> (tokio::time::Instant, SocketExit) {
+    if authed {
+        (
+            last_rx + STALL_TIMEOUT,
+            SocketExit::Stalled { silent_ms: STALL_TIMEOUT.as_millis() as u64 },
+        )
+    } else {
+        (handshake_deadline, SocketExit::HandshakeTimeout)
+    }
+}
+
+/// "Equal jitter": half of the backoff plus `unit` (in `[0, 1]`) of the other half, so
+/// reconnecting clients spread out but never wait longer than the backoff itself.
+/// Out-of-range or non-finite `unit` is clamped (`NaN` counts as `0`).
+pub fn jittered_delay(base_secs: u64, unit: f64) -> Duration {
+    let unit = if unit.is_finite() { unit.clamp(0.0, 1.0) } else { 0.0 };
+    let base_ms = base_secs.saturating_mul(1000);
+    let half = base_ms / 2;
+    let spread = base_ms - half;
+    let extra = ((spread as f64) * unit) as u64;
+    Duration::from_millis(half + extra.min(spread))
+}
+
+/// Uniform value in `[0, 1)`; `0.5` if the OS generator fails.
+fn random_unit() -> f64 {
+    let mut b = [0u8; 8];
+    if getrandom::fill(&mut b).is_err() {
+        return 0.5;
+    }
+    (u64::from_le_bytes(b) >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// Run `fut` until `deadline`; a timeout becomes [`SocketExit::HandshakeTimeout`].
+pub async fn with_handshake_deadline<F>(
+    fut: F,
+    deadline: tokio::time::Instant,
+) -> std::result::Result<F::Output, SocketExit>
+where
+    F: std::future::Future,
+{
+    tokio::time::timeout_at(deadline, fut)
+        .await
+        .map_err(|_| SocketExit::HandshakeTimeout)
+}
+
 /// Compute `(sleep_delay_secs, next_backoff_secs)` after a WebSocket session ends.
 ///
 /// Resets backoff to `INITIAL_RECONNECT_BACKOFF_SECS` whenever the session authenticated
@@ -433,18 +585,72 @@ impl Drop for ActiveWsConnectionHandle {
 pub fn register_active_connection(
     out_tx: mpsc::UnboundedSender<Vec<u8>>,
 ) -> ActiveWsConnectionHandle {
+    let mut g = WS_OUTBOUND_TX.lock().unwrap_or_else(|e| e.into_inner());
+    install_active(&mut g, out_tx)
+}
+
+fn install_active(
+    slot: &mut Option<ActiveOutbound>,
+    out_tx: mpsc::UnboundedSender<Vec<u8>>,
+) -> ActiveWsConnectionHandle {
     let conn_id = WS_CONN_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    {
-        let mut g = WS_OUTBOUND_TX.lock().unwrap_or_else(|e| e.into_inner());
-        WS_ACTIVE_CONN_ID.store(conn_id, std::sync::atomic::Ordering::Release);
-        WS_ACTIVE_AUTHED.store(false, std::sync::atomic::Ordering::Release);
-        *g = Some(ActiveOutbound {
-            conn_id,
-            authed: false,
-            tx: out_tx,
-        });
-    }
+    WS_ACTIVE_CONN_ID.store(conn_id, std::sync::atomic::Ordering::Release);
+    WS_ACTIVE_AUTHED.store(false, std::sync::atomic::Ordering::Release);
+    *slot = Some(ActiveOutbound {
+        conn_id,
+        authed: false,
+        tx: out_tx,
+    });
     ActiveWsConnectionHandle { conn_id }
+}
+
+/// Claim the active outbound slot for a new socket task: the previous socket's sender and
+/// readiness are revoked at once, and every older owner loses the right to register, even if
+/// its handshake finishes later.
+pub fn reserve_active_owner() -> u64 {
+    let mut slot = WS_OUTBOUND_TX.lock().unwrap_or_else(|e| e.into_inner());
+    let owner = WS_OWNER_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    WS_ACTIVE_OWNER.store(owner, std::sync::atomic::Ordering::Release);
+    WS_ACTIVE_AUTHED.store(false, std::sync::atomic::Ordering::Release);
+    *slot = None;
+    owner_watch().send_replace(owner);
+    owner
+}
+
+fn owner_watch() -> &'static watch::Sender<u64> {
+    static OWNER: std::sync::OnceLock<watch::Sender<u64>> = std::sync::OnceLock::new();
+    OWNER.get_or_init(|| watch::channel(0).0)
+}
+
+/// Resolves once `owner` is no longer the active owner; never for `None` (passive sockets,
+/// or an active socket registered without an owner).
+async fn superseded(owner: Option<u64>) {
+    let Some(owner) = owner else {
+        return std::future::pending().await;
+    };
+    let mut rx = owner_watch().subscribe();
+    if rx.wait_for(|current| *current != owner).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Revoke the active outbound socket at once (the account or its credentials changed): its
+/// task can no longer send, authenticate or register again.
+pub fn revoke_active_owner() {
+    reserve_active_owner();
+}
+
+/// [`register_active_connection`] for the task holding `owner`; `None` when a newer owner
+/// was reserved, so a late handshake can never replace a newer account's socket.
+pub fn register_active_connection_for(
+    owner: u64,
+    out_tx: mpsc::UnboundedSender<Vec<u8>>,
+) -> Option<ActiveWsConnectionHandle> {
+    let mut g = WS_OUTBOUND_TX.lock().unwrap_or_else(|e| e.into_inner());
+    if WS_ACTIVE_OWNER.load(std::sync::atomic::Ordering::Acquire) != owner {
+        return None;
+    }
+    Some(install_active(&mut g, out_tx))
 }
 
 /// True when `conn_id` is still the active, authenticated `zpw_ws` connection.
@@ -1064,8 +1270,18 @@ fn pull_next_frame(
 
 /// Connect, authenticate, pull the control/voip queues, then stream events.
 ///
-/// Reconnects forever with capped backoff. Dropping the returned receiver stops the task.
+/// Reconnects with capped, jittered backoff until the receiver is dropped. A session the
+/// server refuses (`AUTHEN` code in [`crate::session::AUTH_ERROR_CODES`]) ends the task; use
+/// [`spawn_with_status`] to tell that apart from a dropped receiver.
 pub fn spawn(sess: Session) -> mpsc::UnboundedReceiver<WsEvent> {
+    spawn_with_role(sess, SocketRole::Active).0
+}
+
+/// Like [`spawn`], plus the link status. The last status stays readable after the event
+/// channel closes: [`LinkStatus::AuthRejected`] is published before the channel is dropped.
+pub fn spawn_with_status(
+    sess: Session,
+) -> (mpsc::UnboundedReceiver<WsEvent>, watch::Receiver<LinkStatus>) {
     spawn_with_role(sess, SocketRole::Active)
 }
 
@@ -1074,80 +1290,204 @@ pub fn spawn(sess: Session) -> mpsc::UnboundedReceiver<WsEvent> {
 /// The socket only receives: it never becomes the target of [`send_ws_frame`], so
 /// outbound frames of the active account cannot leak onto another account's connection.
 pub fn spawn_passive(sess: Session) -> mpsc::UnboundedReceiver<WsEvent> {
+    spawn_with_role(sess, SocketRole::Passive).0
+}
+
+/// [`spawn_with_status`] for a caller that already reserved `owner` with
+/// [`reserve_active_owner`], e.g. under the lock that publishes the session it belongs to.
+pub fn spawn_reserved(
+    sess: Session,
+    owner: u64,
+) -> (mpsc::UnboundedReceiver<WsEvent>, watch::Receiver<LinkStatus>) {
+    spawn_task(sess, SocketRole::Active, Some(owner), std::sync::Arc::new(ReconnectSignal::new()))
+}
+
+/// Source of backoff wait ids: unique and increasing for the whole process, never reset.
+static NEXT_BACKOFF_WAIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_backoff_wait() -> u64 {
+    NEXT_BACKOFF_WAIT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// "Reconnect now" for a socket waiting out its transport backoff.
+///
+/// Every backoff wait has a unique id, published in [`LinkStatus::Reconnecting`]. A request
+/// names the wait it is about, and the socket task itself ends a wait early only when the id
+/// is its own: a request about an earlier outage, a wait that already ended, or another
+/// socket never shortens a different wait, and repeated requests end one wait at most.
+#[derive(Debug, Default)]
+pub struct ReconnectSignal {
+    requested: std::sync::atomic::AtomicU64,
+    wake: tokio::sync::Notify,
+}
+
+impl ReconnectSignal {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Cut backoff wait `wait` short if it is still in progress.
+    pub fn request(&self, wait: u64) {
+        self.requested.store(wait, std::sync::atomic::Ordering::SeqCst);
+        self.wake.notify_waiters();
+    }
+
+    /// Resolve once a request names `wait`. The waiter is registered before the id is read, so
+    /// a request stored after the read still wakes it.
+    async fn requested(&self, wait: u64) {
+        loop {
+            let woken = self.wake.notified();
+            if self.requested.load(std::sync::atomic::Ordering::SeqCst) == wait {
+                return;
+            }
+            woken.await;
+        }
+    }
+}
+
+/// A running socket task of the GUI: its events, its link status and a way to cut the current
+/// reconnect wait short.
+pub struct LinkHandle {
+    pub events: mpsc::UnboundedReceiver<WsEvent>,
+    pub status: watch::Receiver<LinkStatus>,
+    /// Makes a socket waiting out its transport backoff reconnect at once (see
+    /// [`run_link_loop_with_retry`]); it never bypasses an authentication stop.
+    pub retry: std::sync::Arc<ReconnectSignal>,
+}
+
+/// [`spawn_reserved`] with a retry handle for the "Thử lại" button.
+pub fn spawn_reserved_with_retry(sess: Session, owner: u64) -> LinkHandle {
+    let retry = std::sync::Arc::new(ReconnectSignal::new());
+    let (events, status) = spawn_task(sess, SocketRole::Active, Some(owner), retry.clone());
+    LinkHandle { events, status, retry }
+}
+
+/// [`spawn_passive`] plus the link status (see [`spawn_with_status`]).
+pub fn spawn_passive_with_status(
+    sess: Session,
+) -> (mpsc::UnboundedReceiver<WsEvent>, watch::Receiver<LinkStatus>) {
     spawn_with_role(sess, SocketRole::Passive)
 }
 
 /// Whether a socket carries the UI's outbound frames or only listens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SocketRole {
+pub enum SocketRole {
     Active,
     Passive,
 }
 
-fn spawn_with_role(sess: Session, role: SocketRole) -> mpsc::UnboundedReceiver<WsEvent> {
-    let (tx, rx) = mpsc::unbounded_channel();
-    tokio::spawn(async move {
-        let mut backoff = INITIAL_RECONNECT_BACKOFF_SECS;
-        let mut endpoint_idx = 0usize;
-        // Task-owned cursor table (single-writer, no lock) preserved across reconnects.
-        let mut queue_cursors: std::collections::HashMap<(u16, u8), Value> =
-            std::collections::HashMap::new();
-        loop {
-            let mut authed_at: Option<std::time::Instant> = None;
-            let exit_summary = match run_once(
-                &sess,
-                &tx,
-                endpoint_idx,
-                role,
-                &mut queue_cursors,
-                &mut authed_at,
-            )
-            .await
-            {
-                Ok(reason) => {
-                    trace(format!("closed: {reason}"));
-                    format!("closed: {reason}")
-                }
-                Err(e) => {
-                    trace(format!("error: {e:#}"));
-                    "transport error".to_string()
-                }
-            };
-            if tx.is_closed() {
-                break;
-            }
-            let authed_dur = authed_at.map(|t| t.elapsed());
-            let (delay, next_backoff) = next_reconnect_backoff(backoff, authed_dur);
-            backoff = next_backoff;
-            if role == SocketRole::Active {
-                crate::logger::log_sync(&format!(
-                    "WS active disconnected ({exit_summary}), reconnecting in {delay}s"
-                ));
-            }
-            // `3002 NOT_FOUND_WORKER` means this shard does not host the session; rotate.
-            endpoint_idx = endpoint_idx.wrapping_add(1);
-            tokio::select! {
-                _ = tx.closed() => break,
-                _ = tokio::time::sleep(Duration::from_secs(delay)) => {}
-            }
-        }
-    });
-    rx
+/// The active owner is reserved before the task starts, so a later spawn supersedes this one
+/// even if this task's handshake finishes last.
+fn spawn_with_role(
+    sess: Session,
+    role: SocketRole,
+) -> (mpsc::UnboundedReceiver<WsEvent>, watch::Receiver<LinkStatus>) {
+    let owner = match role {
+        SocketRole::Active => Some(reserve_active_owner()),
+        SocketRole::Passive => None,
+    };
+    spawn_task(sess, role, owner, std::sync::Arc::new(ReconnectSignal::new()))
 }
 
-async fn run_once(
-    sess: &Session,
-    tx: &mpsc::UnboundedSender<WsEvent>,
-    endpoint_idx: usize,
+fn spawn_task(
+    sess: Session,
     role: SocketRole,
-    queue_cursors: &mut std::collections::HashMap<(u16, u8), Value>,
-    authed_at: &mut Option<std::time::Instant>,
-) -> Result<String> {
-    *authed_at = None;
+    owner: Option<u64>,
+    retry: std::sync::Arc<ReconnectSignal>,
+) -> (mpsc::UnboundedReceiver<WsEvent>, watch::Receiver<LinkStatus>) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let (status_tx, status_rx) = watch::channel(LinkStatus::Connecting);
+    let sess = std::sync::Arc::new(sess);
+    tokio::spawn(async move {
+        let connect = |endpoint_idx: usize, deadline: tokio::time::Instant| {
+            let sess = sess.clone();
+            async move { connect_ws(&sess, endpoint_idx, deadline).await }
+        };
+        run_link_loop_with_retry(connect, &tx, role, owner, &status_tx, &retry).await;
+    });
+    (rx, status_rx)
+}
+
+/// Failure of the proxied path: the tunnel itself or the WebSocket upgrade through it.
+enum ProxyDialError {
+    Tunnel(crate::proxy_tunnel::ProxyError),
+    Ws(tokio_tungstenite::tungstenite::Error),
+}
+
+/// Open the TCP/TLS connection and finish the WebSocket upgrade before `deadline`. With an
+/// account proxy the connection always goes through it (HTTP `CONNECT` or SOCKS5); a proxy
+/// that fails is a transport error retried through the proxy, never a direct connection.
+async fn connect_ws(
+    sess: &Session,
+    endpoint_idx: usize,
+    deadline: tokio::time::Instant,
+) -> std::result::Result<
+    WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    SocketExit,
+> {
     let url = build_url(sess, endpoint_idx);
     trace(format!("connect {}", crate::session::url_host_and_path(&url)));
+    let req = build_ws_request(sess, &url)
+        .map_err(|e| SocketExit::Transport(format!("request: {e}")))?;
+    let route = crate::proxy_tunnel::route_for(sess.proxy_url.as_deref()).map_err(|e| {
+        crate::logger::log_sync(&format!("WS proxy unusable: {}", e.code()));
+        SocketExit::Transport(format!("proxy: {}", e.code()))
+    })?;
+    let handshake = match route {
+        crate::proxy_tunnel::Route::Direct => {
+            with_handshake_deadline(connect_async(req), deadline).await?
+        }
+        crate::proxy_tunnel::Route::Proxy(proxy) => {
+            let (host, port) = crate::proxy_tunnel::ws_target(&url)
+                .ok_or_else(|| SocketExit::Transport("invalid websocket url".into()))?;
+            let via_proxy = async {
+                let (hop_host, hop_port) = crate::proxy_tunnel::first_hop(
+                    &crate::proxy_tunnel::Route::Proxy(proxy.clone()),
+                    &host,
+                    port,
+                );
+                let mut tcp = tokio::net::TcpStream::connect((hop_host.as_str(), hop_port))
+                    .await
+                    .map_err(|e| ProxyDialError::Tunnel(crate::proxy_tunnel::ProxyError::Io(e.kind().to_string())))?;
+                crate::proxy_tunnel::open_tunnel(&mut tcp, &proxy, &host, port)
+                    .await
+                    .map_err(ProxyDialError::Tunnel)?;
+                tokio_tungstenite::client_async_tls_with_config(req, tcp, None, None)
+                    .await
+                    .map_err(ProxyDialError::Ws)
+            };
+            match with_handshake_deadline(via_proxy, deadline).await? {
+                Ok(ok) => Ok(ok),
+                Err(ProxyDialError::Ws(e)) => Err(e),
+                Err(ProxyDialError::Tunnel(e)) => {
+                    crate::logger::log_sync(&format!("WS proxy tunnel failed: {}", e.code()));
+                    return Err(SocketExit::Transport(format!("proxy: {}", e.code())));
+                }
+            }
+        }
+    };
+    match handshake {
+        Ok((ws, resp)) => {
+            trace(format!("handshake {}", resp.status()));
+            Ok(ws)
+        }
+        Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => Err(SocketExit::Transport(format!(
+            "handshake status {} (headers: {})",
+            resp.status(),
+            redacted_header_names(resp.headers().keys().map(|k| k.as_str().to_string()))
+        ))),
+        Err(tokio_tungstenite::tungstenite::Error::Url(_)) => {
+            Err(SocketExit::Transport("invalid websocket url".into()))
+        }
+        Err(e) => Err(SocketExit::Transport(format!("{e}"))),
+    }
+}
 
-    let mut req = url.clone().into_client_request()?;
+fn build_ws_request(
+    sess: &Session,
+    url: &str,
+) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request> {
+    let mut req = url.into_client_request()?;
     {
         let h = req.headers_mut();
         if let Some(sek) = sess.zpw_sek.as_deref().filter(|s| !s.is_empty()) {
@@ -1160,23 +1500,182 @@ async fn run_once(
         h.insert(ORIGIN, HeaderValue::from_static("https://chat.zalo.me"));
         h.insert(USER_AGENT, HeaderValue::from_static(UA));
     }
+    Ok(req)
+}
 
-    let (mut ws, resp) = match connect_async(req).await {
-        Ok(pair) => pair,
-        Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => {
-            bail!(
-                "handshake status {} (headers: {})",
-                resp.status(),
-                redacted_header_names(resp.headers().keys().map(|k| k.as_str().to_string()))
-            );
+/// The reconnect loop, with the connector injected so it can run over in-memory streams.
+///
+/// `connect(endpoint_idx, deadline)` must finish the WebSocket upgrade before `deadline`;
+/// the same deadline then bounds the wait for `AUTHEN`. Returns the exit that ended the
+/// loop: the receiver was dropped, the socket was superseded, or the session was refused
+/// (published as [`LinkStatus::AuthRejected`] before returning).
+pub async fn run_link_loop<S, C, Fut>(
+    connect: C,
+    tx: &mpsc::UnboundedSender<WsEvent>,
+    role: SocketRole,
+    owner: Option<u64>,
+    status: &watch::Sender<LinkStatus>,
+) -> SocketExit
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+    C: FnMut(usize, tokio::time::Instant) -> Fut,
+    Fut: std::future::Future<Output = std::result::Result<WebSocketStream<S>, SocketExit>>,
+{
+    let retry = ReconnectSignal::new();
+    run_link_loop_with_retry(connect, tx, role, owner, status, &retry).await
+}
+
+/// [`run_link_loop`] whose transport backoff ends early when `retry` is requested during that
+/// wait: the next attempt starts at once, keeping the endpoint rotation, cursors and
+/// accumulated backoff. Every attempt after a backoff is published as
+/// [`LinkStatus::Connecting`], so `Reconnecting` means "waiting out a backoff" only. A stop
+/// after an authentication refusal or supersession is never retried.
+pub async fn run_link_loop_with_retry<S, C, Fut>(
+    mut connect: C,
+    tx: &mpsc::UnboundedSender<WsEvent>,
+    role: SocketRole,
+    owner: Option<u64>,
+    status: &watch::Sender<LinkStatus>,
+    retry: &ReconnectSignal,
+) -> SocketExit
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+    C: FnMut(usize, tokio::time::Instant) -> Fut,
+    Fut: std::future::Future<Output = std::result::Result<WebSocketStream<S>, SocketExit>>,
+{
+    let mut backoff = INITIAL_RECONNECT_BACKOFF_SECS;
+    let mut endpoint_idx = 0usize;
+    let mut attempt: u32 = 0;
+    // Task-owned cursor table (single-writer, no lock) preserved across reconnects.
+    let mut queue_cursors: std::collections::HashMap<(u16, u8), Value> =
+        std::collections::HashMap::new();
+    let ctx = DriveCtx { tx, role, owner, status };
+    loop {
+        let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
+        let mut authed_at: Option<tokio::time::Instant> = None;
+        let exit = tokio::select! {
+            biased;
+            _ = tx.closed() => SocketExit::Closed(RECEIVER_DROPPED.into()),
+            _ = superseded(owner) => SocketExit::Superseded,
+            r = connect(endpoint_idx, deadline) => match r {
+                Ok(ws) => drive(ws, &ctx, &mut queue_cursors, &mut authed_at, deadline).await,
+                Err(exit) => exit,
+            },
+        };
+        trace(format!("exit: {exit}"));
+        if tx.is_closed() {
+            return SocketExit::Closed(RECEIVER_DROPPED.into());
         }
-        Err(e) => return Err(e.into()),
-    };
-    trace(format!("handshake {}", resp.status()));
+        if after_exit(&exit) == LoopAction::Stop {
+            if let SocketExit::AuthRejected { code } = exit {
+                status.send_replace(LinkStatus::AuthRejected { code });
+            }
+            if role == SocketRole::Active {
+                crate::logger::log_sync(&format!("WS active stopped ({exit})"));
+            }
+            return exit;
+        }
+        if authed_at.is_some() {
+            attempt = 0;
+        }
+        let authed_dur = authed_at.map(|t| t.elapsed());
+        let (delay_secs, next_backoff) = next_reconnect_backoff(backoff, authed_dur);
+        backoff = next_backoff;
+        let delay = jittered_delay(delay_secs, random_unit());
+        attempt = attempt.saturating_add(1);
+        let wait = next_backoff_wait();
+        status.send_replace(LinkStatus::Reconnecting { attempt, wait });
+        if role == SocketRole::Active {
+            crate::logger::log_sync(&format!(
+                "WS active disconnected ({exit}), reconnecting in {}ms",
+                delay.as_millis()
+            ));
+        }
+        // `3002 NOT_FOUND_WORKER` means this shard does not host the session; rotate.
+        endpoint_idx = endpoint_idx.wrapping_add(1);
+        tokio::select! {
+            biased;
+            _ = tx.closed() => return SocketExit::Closed(RECEIVER_DROPPED.into()),
+            _ = superseded(owner) => return SocketExit::Superseded,
+            _ = tokio::time::sleep(delay) => {}
+            _ = retry.requested(wait) => trace("reconnect requested"),
+        }
+        status.send_replace(LinkStatus::Connecting);
+    }
+}
 
+const RECEIVER_DROPPED: &str = "receiver dropped";
+
+struct DriveCtx<'a> {
+    tx: &'a mpsc::UnboundedSender<WsEvent>,
+    role: SocketRole,
+    owner: Option<u64>,
+    status: &'a watch::Sender<LinkStatus>,
+}
+
+/// Authenticate and stream one established connection until it ends.
+///
+/// `handshake_deadline` bounds the wait for `AUTHEN` (frames before it do not extend it);
+/// after authentication, [`STALL_TIMEOUT`] without any received frame ends the link with
+/// [`SocketExit::Stalled`]. Every write is bounded by the same deadlines, so a peer that
+/// stops reading cannot wedge the loop. An `Active` socket registers unconditionally here;
+/// [`spawn_with_status`] registers through its reserved owner instead.
+pub async fn drive_connection<S>(
+    ws: WebSocketStream<S>,
+    tx: &mpsc::UnboundedSender<WsEvent>,
+    role: SocketRole,
+    queue_cursors: &mut std::collections::HashMap<(u16, u8), Value>,
+    authed_at: &mut Option<tokio::time::Instant>,
+    handshake_deadline: tokio::time::Instant,
+    status: &watch::Sender<LinkStatus>,
+) -> SocketExit
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let ctx = DriveCtx { tx, role, owner: None, status };
+    drive(ws, &ctx, queue_cursors, authed_at, handshake_deadline).await
+}
+
+/// Write one frame, giving up when `deadline` passes, the receiver is dropped or the socket
+/// is superseded.
+async fn send_bounded<S>(
+    ws: &mut WebSocketStream<S>,
+    msg: Message,
+    ctx: &DriveCtx<'_>,
+    deadline: tokio::time::Instant,
+    on_timeout: SocketExit,
+) -> std::result::Result<(), SocketExit>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    tokio::select! {
+        biased;
+        _ = ctx.tx.closed() => Err(SocketExit::Closed(RECEIVER_DROPPED.into())),
+        _ = superseded(ctx.owner) => Err(SocketExit::Superseded),
+        r = tokio::time::timeout_at(deadline, ws.send(msg)) => match r {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err(SocketExit::Transport(format!("send: {e}"))),
+            Err(_) => Err(on_timeout),
+        },
+    }
+}
+
+async fn drive<S>(
+    mut ws: WebSocketStream<S>,
+    ctx: &DriveCtx<'_>,
+    queue_cursors: &mut std::collections::HashMap<(u16, u8), Value>,
+    authed_at: &mut Option<tokio::time::Instant>,
+    handshake_deadline: tokio::time::Instant,
+) -> SocketExit
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    *authed_at = None;
+    let tx = ctx.tx;
     const MAX_PENDING_OUTBOUND: usize = 32;
     let mut cipher_key: Option<Vec<u8>> = None;
     let mut authed = false;
+    let mut last_rx = tokio::time::Instant::now();
     let mut pending_outbound: Vec<Vec<u8>> = Vec::new();
     let mut req_id = 0u64;
     let mut ping = tokio::time::interval(Duration::from_secs(PING_SECS));
@@ -1186,28 +1685,64 @@ async fn run_once(
     // A passive socket keeps its sender private: `_passive_tx` stays alive so `out_rx`
     // simply never yields, and the global outbound slot keeps pointing at the active socket.
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Vec<u8>>();
-    let (active_handle, _passive_tx) = match role {
-        SocketRole::Active => (Some(register_active_connection(out_tx)), None),
-        SocketRole::Passive => (None, Some(out_tx)),
+    let (mut active_handle, _passive_tx) = match (ctx.role, ctx.owner) {
+        (SocketRole::Active, Some(owner)) => match register_active_connection_for(owner, out_tx) {
+            Some(handle) => (Some(handle), None),
+            None => return SocketExit::Superseded,
+        },
+        (SocketRole::Active, None) => (Some(register_active_connection(out_tx)), None),
+        (SocketRole::Passive, _) => (None, Some(out_tx)),
     };
+
+    macro_rules! expire_link {
+        ($exit:expr) => {{
+            if authed {
+                crate::logger::log_sync(&format!(
+                    "WS no frame for {}ms, closing ({:?})",
+                    last_rx.elapsed().as_millis(),
+                    ctx.role
+                ));
+            }
+            drop(active_handle.take());
+            let _ = tokio::time::timeout(CLOSE_TIMEOUT, ws.close(None)).await;
+            return $exit;
+        }};
+    }
+    macro_rules! send {
+        ($msg:expr) => {{
+            let (at, on_timeout) = link_deadline(authed, handshake_deadline, last_rx);
+            match send_bounded(&mut ws, $msg, ctx, at, on_timeout).await {
+                Ok(()) => {}
+                Err(exit @ (SocketExit::Stalled { .. } | SocketExit::HandshakeTimeout)) => {
+                    expire_link!(exit)
+                }
+                Err(exit) => return exit,
+            }
+        }};
+    }
+
     loop {
+        let (deadline_at, deadline_exit) = link_deadline(authed, handshake_deadline, last_rx);
         tokio::select! {
+            biased;
             // The owner dropped the receiver (account switched or removed): close the
             // connection instead of keeping a second session alive for that account.
             _ = tx.closed() => {
-                return Ok("receiver dropped".into());
+                return SocketExit::Closed(RECEIVER_DROPPED.into());
             }
+            _ = superseded(ctx.owner) => return SocketExit::Superseded,
+            _ = tokio::time::sleep_until(deadline_at) => expire_link!(deadline_exit),
             _ = ping.tick() => {
                 if authed {
                     let body = json!({ "eventId": now_ms() });
                     let f = encode_frame(CMD_PING, SUB_KEEP_CONNECTION, 1, Some(&body));
-                    ws.send(Message::Binary(f)).await?;
+                    send!(Message::Binary(f));
                     trace("-> ping");
                 }
             }
             Some(frame) = out_rx.recv() => {
                 if authed {
-                    ws.send(Message::Binary(frame)).await?;
+                    send!(Message::Binary(frame));
                     trace("-> outbound ws frame");
                 } else if pending_outbound.len() < MAX_PENDING_OUTBOUND {
                     pending_outbound.push(frame);
@@ -1218,9 +1753,13 @@ async fn run_once(
             }
             incoming = ws.next() => {
                 let Some(incoming) = incoming else {
-                    return Ok("eof".into());
+                    return SocketExit::Closed("eof".into());
                 };
-                let incoming = incoming?;
+                let incoming = match incoming {
+                    Ok(m) => m,
+                    Err(e) => return SocketExit::Transport(format!("receive: {e}")),
+                };
+                last_rx = tokio::time::Instant::now();
                 let buf = match incoming {
                     Message::Binary(b) => b,
                     Message::Text(t) => {
@@ -1228,11 +1767,11 @@ async fn run_once(
                         continue;
                     }
                     Message::Ping(p) => {
-                        ws.send(Message::Pong(p)).await?;
+                        send!(Message::Pong(p));
                         continue;
                     }
                     Message::Close(c) => {
-                        return Ok(match c {
+                        return SocketExit::Closed(match c {
                             Some(frame) => format!(
                                 "close code {} (reason {} bytes)",
                                 u16::from(frame.code),
@@ -1259,7 +1798,12 @@ async fn run_once(
                 if cmd == CMD_AUTHEN {
                     if let Some(key) = envelope.get("key").and_then(|v| v.as_str()) {
                         if !key.is_empty() {
-                            cipher_key = Some(B64.decode(key)?);
+                            match B64.decode(key) {
+                                Ok(k) => cipher_key = Some(k),
+                                Err(_) => {
+                                    return SocketExit::Transport("auth key not base64".into())
+                                }
+                            }
                             trace(format!(
                                 "cipher key {} bytes",
                                 cipher_key.as_ref().map(|k| k.len()).unwrap_or(0)
@@ -1267,32 +1811,45 @@ async fn run_once(
                         }
                     }
                     let raw = envelope.get("data").and_then(|v| v.as_str()).unwrap_or_default();
-                    let plain = decrypt_payload(cipher_key.as_deref(), encrypt, raw)?;
+                    let plain = match decrypt_payload(cipher_key.as_deref(), encrypt, raw) {
+                        Ok(p) => p,
+                        Err(e) => return SocketExit::Transport(format!("auth body: {e}")),
+                    };
                     let text = String::from_utf8_lossy(&plain).into_owned();
                     trace(format!("auth body {} bytes", text.len()));
-                    let auth: Value = serde_json::from_str(&text)?;
-                    if auth.get("error_code").and_then(|v| v.as_i64()) != Some(0) {
-                        return Err(anyhow!("{}", redacted_auth_rejection(&text)));
+                    let auth: Value = match serde_json::from_str(&text) {
+                        Ok(v) => v,
+                        Err(_) => return SocketExit::Transport("auth body not json".into()),
+                    };
+                    match auth.get("error_code").and_then(|v| v.as_i64()) {
+                        Some(0) => {}
+                        Some(code) => {
+                            trace(redacted_auth_rejection(&text));
+                            return classify_auth_rejection(code);
+                        }
+                        None => {
+                            trace(redacted_auth_rejection(&text));
+                            return SocketExit::Transport("auth body without error_code".into());
+                        }
+                    }
+                    if active_handle.as_ref().is_some_and(|h| !h.mark_authenticated()) {
+                        return SocketExit::Superseded;
                     }
                     authed = true;
-                    *authed_at = Some(std::time::Instant::now());
-                    if let Some(handle) = active_handle.as_ref() {
-                        handle.mark_authenticated();
-                    }
+                    last_rx = tokio::time::Instant::now();
+                    *authed_at = Some(last_rx);
+                    ctx.status.send_replace(LinkStatus::Online);
                     let _ = tx.send(WsEvent { cmd, sub_cmd, version, payload: auth.clone() });
 
                     for (qcmd, qsub) in queues_from_auth(&auth) {
                         let id = format!("req_{req_id}");
                         req_id += 1;
-                        let cursor = queue_cursors.get(&(qcmd, qsub));
-                        ws.send(Message::Binary(
-                            pull_frame_with_cursor(qcmd, qsub, &id, cursor),
-                        ))
-                        .await?;
+                        let frame = pull_frame_with_cursor(qcmd, qsub, &id, queue_cursors.get(&(qcmd, qsub)));
+                        send!(Message::Binary(frame));
                         trace(format!("-> pull {qcmd}_{qsub} {id}"));
                     }
-                    for queued in pending_outbound.drain(..) {
-                        ws.send(Message::Binary(queued)).await?;
+                    for queued in std::mem::take(&mut pending_outbound) {
+                        send!(Message::Binary(queued));
                         trace("-> flushed queued outbound ws frame");
                     }
                     continue;
@@ -1312,6 +1869,7 @@ async fn run_once(
                 if let Some(cursor) = extract_queue_cursor(cmd, sub_cmd, &payload) {
                     queue_cursors.insert((cmd, sub_cmd), cursor);
                 }
+                let mut follow_ups: Vec<(Vec<u8>, String)> = Vec::new();
                 if cmd == CMD_HAS_MSG {
                     if let (Some(qid), Some(ids)) = (
                         payload.pointer("/data/queueId").cloned(),
@@ -1325,12 +1883,10 @@ async fn run_once(
                             "lastId": "1",
                             "reqId": id,
                         });
-                        let _ = ws
-                            .send(Message::Binary(
-                                encode_frame(CMD_GET_MSG, 0, 1, Some(&get_req)),
-                            ))
-                            .await;
-                        trace(format!("-> get_msg 570_0 {id}"));
+                        follow_ups.push((
+                            encode_frame(CMD_GET_MSG, 0, 1, Some(&get_req)),
+                            format!("-> get_msg 570_0 {id}"),
+                        ));
                     }
                 }
                 if payload.pointer("/data/more").and_then(|v| v.as_i64()) == Some(1) {
@@ -1346,12 +1902,10 @@ async fn run_once(
                         .unwrap_or_else(|| json!([]));
                     let id = format!("req_{req_id}");
                     req_id += 1;
-                    let _ = ws
-                        .send(Message::Binary(
-                            pull_next_frame(cmd, sub_cmd, &id, last_id, pre_ids),
-                        ))
-                        .await;
-                    trace(format!("-> pull next {qkey} {id}"));
+                    follow_ups.push((
+                        pull_next_frame(cmd, sub_cmd, &id, last_id, pre_ids),
+                        format!("-> pull next {qkey} {id}"),
+                    ));
                 }
                 if cmd == CMD_SYNC_REQUEST
                     || cmd == CMD_SYNC_ACK_DELETE
@@ -1361,7 +1915,11 @@ async fn run_once(
                     crate::logger::log_sync(&format!("WS về cmd={cmd}: {}", redacted_envelope_summary(&payload)));
                 }
                 if tx.send(WsEvent { cmd, sub_cmd, version, payload }).is_err() {
-                    return Ok("receiver dropped".into());
+                    return SocketExit::Closed(RECEIVER_DROPPED.into());
+                }
+                for (frame, note) in follow_ups {
+                    send!(Message::Binary(frame));
+                    trace(note);
                 }
             }
         }

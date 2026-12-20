@@ -5583,6 +5583,7 @@ impl ZaloGuiApp {
                                                     ));
                                                     if let Some(tx) = WORKER_TX.get() {
                                                         let _ = tx.send(WorkerCmd::DownloadFile {
+                                                            origin: self.stamp(),
                                                             url: furl.clone(),
                                                             file_name: fname.clone(),
                                                             download_dir: self
@@ -6278,6 +6279,64 @@ impl ZaloGuiApp {
                 ui.set_max_width(central_rect.width());
                 let header_narrow = central_rect.width() < 460.0;
                 let header_compact = central_rect.width() < 560.0;
+                let connection = crate::connection_state::board().view(
+                    &self.user_uin,
+                    self.active_account_epoch,
+                    worker::live_link_generation(),
+                );
+                if connection.banner.is_some() {
+                    let retry = egui::Frame::none()
+                        .inner_margin(Margin::symmetric(12.0, 6.0))
+                        .show(ui, |ui| {
+                            connection_banner::show_with(ui, pal, &connection, !self.account_switch_in_flight)
+                        })
+                        .inner;
+                    if let (Some(ticket), Some(tx)) = (retry, WORKER_TX.get()) {
+                        let _ = tx.send(WorkerCmd::ReconnectNow { ticket });
+                    }
+                } else if let Some(after) = connection.repaint_after {
+                    ctx.request_repaint_after(after);
+                }
+                let mut cancel_download = None;
+                let shown_stamp = self.stamp();
+                let shown_downloads: Vec<(u64, String)> = self
+                    .active_downloads
+                    .iter()
+                    .filter(|(_, d)| d.origin == shown_stamp)
+                    .map(|(id, d)| (*id, crate::download::progress_text(&d.file_name, d.received, d.total)))
+                    .collect();
+                if !shown_downloads.is_empty() {
+                    egui::ScrollArea::vertical()
+                        .id_salt("download_notices")
+                        .max_height(DOWNLOAD_NOTICES_MAX_HEIGHT)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for (id, text) in &shown_downloads {
+                                ui.push_id(("download_notice", *id), |ui| {
+                                    let row = Vec2::new(ui.available_width(), DOWNLOAD_NOTICE_ROW_HEIGHT);
+                                    let clicked = ui
+                                        .allocate_ui_with_layout(row, egui::Layout::top_down(egui::Align::Min), |ui| {
+                                            ui.set_max_height(DOWNLOAD_NOTICE_ROW_HEIGHT);
+                                            egui::Frame::none()
+                                                .inner_margin(Margin::symmetric(12.0, 4.0))
+                                                .show(ui, |ui| {
+                                                    controls::notice(ui, pal, controls::Tone::Info, text, Some("Hủy"))
+                                                })
+                                                .inner
+                                        })
+                                        .inner;
+                                    if clicked {
+                                        cancel_download = Some(*id);
+                                    }
+                                });
+                            }
+                        });
+                }
+                if let Some(id) = cancel_download {
+                    if let Some(tx) = WORKER_TX.get() {
+                        let _ = tx.send(WorkerCmd::CancelDownload { id });
+                    }
+                }
                 if let Some((thread_id, thread_name, thread_avatar, is_group, _msg_count, thread_vanish)) =
                     thread_meta
                 {
@@ -8627,8 +8686,14 @@ impl ZaloGuiApp {
                                 }
                                 BubbleAction::ResendUnsent => self.resend_unsent(&thread_id, &m.id),
                                 BubbleAction::DiscardUnsent => {
-                                    if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
-                                        crate::outgoing::take_unsent(t, &m.id);
+                                    let taken = self
+                                        .threads
+                                        .iter_mut()
+                                        .find(|t| t.id == thread_id)
+                                        .and_then(|t| crate::outgoing::take_unsent(t, &m.id));
+                                    if let Some(unsent) = taken {
+                                        let uin = self.user_uin.clone();
+                                        self.ack_outbox(&uin, unsent.client_message_id);
                                     }
                                 }
                                 BubbleAction::DeleteForMe => {
@@ -8733,14 +8798,20 @@ impl ZaloGuiApp {
                                         let url_clone = url.clone();
                                         let target_path = temp_path;
                                         std::thread::spawn(move || {
+                                            let Some(proxy) = applied_proxy_blocking() else {
+                                                crate::logger::log_sync("video download: applied proxy unknown, not connecting");
+                                                return;
+                                            };
                                             let rt = tokio::runtime::Builder::new_current_thread()
                                                 .enable_all()
                                                 .build();
                                             if let Ok(rt) = rt {
                                                 rt.block_on(async {
-                                                    let client = reqwest::Client::builder()
-                                                        .timeout(std::time::Duration::from_secs(60))
-                                                        .build();
+                                                    let client = crate::session::proxied_client_builder(proxy.as_deref())
+                                                        .and_then(|b| Ok(b.timeout(std::time::Duration::from_secs(60)).build()?));
+                                                    if client.is_err() {
+                                                        crate::logger::log_sync("video download: proxy_config");
+                                                    }
                                                     if let Ok(client) = client {
                                                         if let Ok(resp) = client.get(&url_clone).send().await {
                                                             if resp.status().is_success() {
@@ -8763,6 +8834,7 @@ impl ZaloGuiApp {
                                     ));
                                     if let Some(tx) = WORKER_TX.get() {
                                         let _ = tx.send(WorkerCmd::DownloadFile {
+                                            origin: self.stamp(),
                                             url,
                                             file_name,
                                             download_dir: self.settings.download_dir.clone(),
@@ -8831,7 +8903,11 @@ impl ZaloGuiApp {
                                     ));
                                     let download_dir = self.settings.download_dir.clone();
                                     std::thread::spawn(move || {
-                                        play_voice_attachment(&url, &file_name, &msg_id, &download_dir);
+                                        let Some(proxy) = applied_proxy_blocking() else {
+                                            crate::logger::log_sync("voice download: applied proxy unknown, not connecting");
+                                            return;
+                                        };
+                                        play_voice_attachment(&url, &file_name, &msg_id, &download_dir, proxy.as_deref());
                                     });
                                 }
                                 BubbleAction::Translate => {
@@ -11699,7 +11775,7 @@ fn render_quote_target(ui: &egui::Ui, rect: egui::Rect, scroll_pending: bool, co
 /// Download a voice/audio attachment to the OS temp dir and open it with the default
 /// player. Runs on a plain thread (called from the `PlayVoice` dispatch): never blocks
 /// the UI, never panics on network/OS errors — worst case the file is cached for "Lưu về máy".
-fn play_voice_attachment(url: &str, file_name: &str, msg_id: &str, download_dir: &str) {
+fn play_voice_attachment(url: &str, file_name: &str, msg_id: &str, download_dir: &str, proxy: Option<&str>) {
     let clean = crate::chat::resolve_attachment_file_name(Some(file_name), file_name, url);
     let bytes = std::thread::scope(|s| {
         s.spawn(|| {
@@ -11709,7 +11785,9 @@ fn play_voice_attachment(url: &str, file_name: &str, msg_id: &str, download_dir:
                 .ok()
                 .and_then(|rt| {
                     rt.block_on(async {
-                        let client = reqwest::Client::builder()
+                        let client = crate::session::proxied_client_builder(proxy)
+                            .map_err(|_| crate::logger::log_sync("voice download: proxy_config"))
+                            .ok()?
                             .timeout(std::time::Duration::from_secs(25))
                             .build()
                             .ok()?;
@@ -12684,13 +12762,11 @@ impl ZaloGuiApp {
                 String::new()
             };
             let screen = ctx.screen_rect();
-            egui::Area::new(egui::Id::new("reminder_due_banner"))
-                .order(egui::Order::Foreground)
-                .fixed_pos(Pos2::new(
-                    (screen.right() - 360.0).max(80.0),
-                    screen.bottom() - 92.0,
-                ))
-                .show(ctx, |ui| {
+            let painted = crate::message_reminder_ack::show_banner_area(
+                ctx,
+                egui::Id::new("reminder_due_banner"),
+                Pos2::new((screen.right() - 360.0).max(80.0), screen.bottom() - 92.0),
+                |ui| {
                     egui::Frame::none()
                         .fill(pal.bg_elevated)
                         .stroke(Stroke::new(1.0_f32, pal.primary))
@@ -12741,7 +12817,22 @@ impl ZaloGuiApp {
                                 }
                             });
                         });
-                });
+                },
+            );
+            let drawn = painted
+                && !self.is_parked_in_windows_tray()
+                && ctx.input(|i| i.viewport().minimized != Some(true));
+            let shown: Vec<i64> = items.iter().map(|r| r.id).collect();
+            if let Some((origin, ids)) =
+                self.reminder_acks.take_drawn(drawn, &shown, &self.user_uin, self.active_account_epoch)
+            {
+                let queued = WORKER_TX
+                    .get()
+                    .is_some_and(|tx| tx.send(WorkerCmd::AckReminders { origin, ids }).is_ok());
+                if !queued {
+                    crate::logger::log_error("gui::reminders", "ack not queued; the worker claims them again");
+                }
+            }
         }
         // Picker nhanh: +15m / +1h / tối nay 21h / mai 8h / tuỳ chọn.
         let mut save_at: Option<i64> = None;
@@ -13674,6 +13765,12 @@ fn esc_owned_by_overlay(ctx: &egui::Context) -> bool {
                 .any(|layer| matches!(layer.order, egui::Order::Middle | egui::Order::Foreground))
     })
 }
+
+/// Tallest the stack of download notices may grow (about three rows); more downloads scroll.
+const DOWNLOAD_NOTICES_MAX_HEIGHT: f32 = 132.0;
+
+/// Height of one download notice row, so a single notice never fills the whole stack.
+const DOWNLOAD_NOTICE_ROW_HEIGHT: f32 = 44.0;
 
 #[cfg(test)]
 mod composer_layout_tests {

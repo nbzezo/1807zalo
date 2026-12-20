@@ -1430,7 +1430,9 @@ fn wire_sender(value: Option<&Value>) -> Option<String> {
     }
 }
 
-fn server_message_id(message: &ChatMessage) -> Option<String> {
+/// Server id of `message` (`msgId`/`globalMsgId`), whichever wire id its `id` holds; `None`
+/// when it has none.
+pub fn server_message_id(message: &ChatMessage) -> Option<String> {
     let wire_server = wire_identity(message.wire_ref.server_id.as_ref());
     let client_id = client_message_id(message);
     if message.id.starts_with("out_")
@@ -2119,6 +2121,12 @@ pub fn deduplicate_threads(
         repair_thread_quote_replies(&mut t.messages);
     }
     *threads = merged;
+}
+
+/// Account whose media folders a request made with session `s` writes to: the account of the
+/// captured session, never the one active when the write happens.
+pub fn media_owner_uin(s: &Session) -> &str {
+    s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default()
 }
 
 fn active_uin_from_session() -> Option<String> {
@@ -3761,10 +3769,9 @@ pub async fn send_attachment_in_layout(
         // renders the sent photo immediately without an extra network round-trip.
         let cache_key = format!("thumb_{}", crate::crypto::md5_hex(&final_thumb));
         // Best effort: a failed cache write only costs one thumbnail re-download.
-        let _ = std::fs::copy(
-            file_path,
-            crate::account_manager::ensure_media_cache_dir().join(format!("{cache_key}.png")),
-        );
+        if let Some(dir) = crate::account_manager::ensure_media_cache_dir_for(media_owner_uin(s)) {
+            let _ = std::fs::copy(file_path, dir.join(format!("{cache_key}.png")));
+        }
 
         let msg_id = send_resp
             .get("data")
@@ -4531,8 +4538,9 @@ fn extract_meta_attr(tag: &str, attr_name: &str) -> Option<String> {
 }
 
 /// Scrape OpenGraph / Twitter Card / HTML `<meta>` tags directly from a webpage URL.
-pub async fn scrape_opengraph_metadata(url: &str) -> Option<LinkMetadata> {
-    let client = reqwest::Client::builder()
+pub async fn scrape_opengraph_metadata(url: &str, proxy_url: Option<&str>) -> Option<LinkMetadata> {
+    let client = crate::session::proxied_client_builder(proxy_url)
+        .ok()?
         .timeout(std::time::Duration::from_millis(3800))
         .redirect(reqwest::redirect::Policy::limited(5))
         .build()
@@ -4632,6 +4640,35 @@ fn is_placeholder_zalo_thumb(thumb: &str) -> bool {
         || thumb.contains("aHR0cHM6Ly9yZXMtemFsby56YWRuLnZuL3VwbG9hZC9tZWRpYS8yMDE5LzEwLzE1L2ZlZWRfdGh1bWJfbGlua19fMV9fMTU3MTEzMzEyMjc3OF85Mzc4MC5wbmc=")
 }
 
+/// Link previews fetched while composing, by account and URL, so a send reuses them instead of
+/// waiting on the network (E5).
+static COMPOSED_LINK_METADATA: std::sync::Mutex<
+    std::collections::VecDeque<(String, LinkMetadata)>,
+> = std::sync::Mutex::new(std::collections::VecDeque::new());
+const COMPOSED_LINK_METADATA_CAP: usize = 64;
+
+fn composed_key(uin: &str, url: &str) -> String {
+    format!("{uin}\u{1f}{}", url.trim())
+}
+
+/// Keep a preview fetched while composing (most recent 64).
+pub fn remember_composed_link_metadata(uin: &str, meta: &LinkMetadata) {
+    let key = composed_key(uin, &meta.url);
+    let mut cache = COMPOSED_LINK_METADATA.lock().unwrap_or_else(|e| e.into_inner());
+    cache.retain(|(k, _)| *k != key);
+    cache.push_back((key, meta.clone()));
+    while cache.len() > COMPOSED_LINK_METADATA_CAP {
+        cache.pop_front();
+    }
+}
+
+/// The preview fetched while composing `url` in account `uin`, if any.
+pub fn composed_link_metadata(uin: &str, url: &str) -> Option<LinkMetadata> {
+    let key = composed_key(uin, url);
+    let cache = COMPOSED_LINK_METADATA.lock().unwrap_or_else(|e| e.into_inner());
+    cache.iter().rev().find(|(k, _)| *k == key).map(|(_, m)| m.clone())
+}
+
 /// Parse rich link metadata (`title`, `desc`, `thumb`, `src`) via Zalo's `/api/message/parselink`
 /// (`cmd 11285`) combined with direct OpenGraph HTML scraping fallback.
 pub async fn parse_link_metadata(s: &Session, raw_url: &str) -> Result<LinkMetadata> {
@@ -4697,7 +4734,7 @@ pub async fn parse_link_metadata(s: &Session, raw_url: &str) -> Result<LinkMetad
     }
 
     if meta.title.is_empty() || meta.thumb.is_empty() || meta.desc.is_empty() {
-        if let Some(og) = scrape_opengraph_metadata(&url).await {
+        if let Some(og) = scrape_opengraph_metadata(&url, s.proxy_url.as_deref()).await {
             if meta.title.is_empty() && !og.title.is_empty() {
                 meta.title = og.title;
             }
@@ -4741,6 +4778,25 @@ pub async fn send_link_message_with_client_id(
     is_group: bool,
     now: u64,
 ) -> Result<Value> {
+    send_link_message_guarded(s, to_id, text, meta, is_group, now, || async { true }).await
+}
+
+/// [`send_link_message_with_client_id`] that asks `may_fall_back` right before the plain text
+/// fallback request; when it answers false (for instance the account changed while the link
+/// request ran) no text is sent and the link refusal is returned.
+pub async fn send_link_message_guarded<F, Fut>(
+    s: &Session,
+    to_id: &str,
+    text: &str,
+    meta: &LinkMetadata,
+    is_group: bool,
+    now: u64,
+    may_fall_back: F,
+) -> Result<Value>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
@@ -4841,10 +4897,17 @@ pub async fn send_link_message_with_client_id(
 
     match res {
         Ok(v) => Ok(v),
+        Err(err) if !crate::outgoing::link_fallback_allowed(&err) => {
+            crate::logger::log_error(
+                "chat::send_link_message",
+                &format!("sendlink outcome unknown ({err:?}); no text fallback, it could deliver twice"),
+            );
+            Err(err)
+        }
         Err(err) => {
             crate::logger::log_error(
                 "chat::send_link_message",
-                &format!("sendlink failed ({err:?}), falling back to text message with URL"),
+                &format!("sendlink refused ({err:?}), falling back to text message with URL"),
             );
             let fallback_text = if msg_str.contains(meta.url.as_str()) {
                 msg_str.to_string()
@@ -4853,6 +4916,10 @@ pub async fn send_link_message_with_client_id(
             } else {
                 format!("{msg_str}\n{}", meta.url)
             };
+            if !may_fall_back().await {
+                crate::logger::log_error("chat::send_link_message", "text fallback dropped: account changed");
+                return Err(err);
+            }
             if is_group {
                 send_group_message_with_client_id(s, to_id, &fallback_text, now).await
             } else {
@@ -4988,11 +5055,12 @@ pub struct StickerItem {
 /// Fetch the complete Zalo Sticker Store catalog (`getStickerCatsV2` -> `getAllCate` in `compact-app-pc.js:14288962`).
 ///
 /// Returns ~390 official Zalo sticker packs sorted by newest/featured first and caches them to
-/// `store_packs.json` in the active account's media cache.
+/// `store_packs.json` in the media cache of the account that owns `s` (the captured session's
+/// account, not the active one); nothing is cached when that account has no usable uin.
 pub async fn fetch_sticker_store_packs(s: &Session) -> Result<Vec<StickerPackInfo>> {
-    let cache_dir = crate::account_manager::ensure_media_cache_dir();
-    let cache_path = cache_dir.join("store_packs.json");
-    if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
+    let cache_path = crate::account_manager::ensure_media_cache_dir_for(media_owner_uin(s))
+        .map(|dir| dir.join("store_packs.json"));
+    if let Some(Ok(raw_cache)) = cache_path.as_ref().map(std::fs::read_to_string) {
         if let Ok(cached) = serde_json::from_str::<Vec<StickerPackInfo>>(&raw_cache) {
             if cached.len() >= 20 {
                 return Ok(cached);
@@ -5094,7 +5162,9 @@ pub async fn fetch_sticker_store_packs(s: &Session) -> Result<Vec<StickerPackInf
     // Sort newest packs first (`id` descending) so modern Zalo packs appear at the top of the store
     packs.sort_by_key(|a| std::cmp::Reverse(a.id));
     if let Ok(txt) = serde_json::to_string(&packs) {
-        let _ = std::fs::write(&cache_path, txt);
+        if let Some(path) = &cache_path {
+            let _ = std::fs::write(path, txt);
+        }
     }
     Ok(packs)
 }
@@ -5116,9 +5186,9 @@ pub async fn fetch_sticker_pack_items(
             .collect());
     }
 
-    let cache_dir = crate::account_manager::ensure_media_cache_dir();
-    let cache_path = cache_dir.join(format!("pack_{cate_id}.json"));
-    if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
+    let cache_path = crate::account_manager::ensure_media_cache_dir_for(media_owner_uin(s))
+        .map(|dir| dir.join(format!("pack_{cate_id}.json")));
+    if let Some(Ok(raw_cache)) = cache_path.as_ref().map(std::fs::read_to_string) {
         if let Ok(cached) = serde_json::from_str::<Vec<StickerItem>>(&raw_cache) {
             if !cached.is_empty() {
                 return Ok(cached);
@@ -5169,7 +5239,9 @@ pub async fn fetch_sticker_pack_items(
 
     if !items.is_empty() {
         if let Ok(txt) = serde_json::to_string(&items) {
-            let _ = std::fs::write(&cache_path, txt);
+            if let Some(path) = &cache_path {
+                let _ = std::fs::write(path, txt);
+            }
         }
     }
     Ok(items)
@@ -5298,9 +5370,9 @@ pub fn canonical_vn_sticker_queries(keyword: &str) -> Vec<String> {
 /// Includes both normalized accented/raw forms and ASCII-folded forms so typing accented or
 /// unaccented Vietnamese triggers suggestions reliably.
 pub async fn fetch_sticker_suggest_keywords(s: &Session) -> Result<Vec<String>> {
-    let cache_dir = crate::account_manager::ensure_media_cache_dir();
-    let cache_path = cache_dir.join("suggest_keywords_v2.json");
-    if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
+    let cache_path = crate::account_manager::ensure_media_cache_dir_for(media_owner_uin(s))
+        .map(|dir| dir.join("suggest_keywords_v2.json"));
+    if let Some(Ok(raw_cache)) = cache_path.as_ref().map(std::fs::read_to_string) {
         if let Ok(cached) = serde_json::from_str::<Vec<String>>(&raw_cache) {
             if cached.len() >= 100 {
                 return Ok(cached);
@@ -5358,7 +5430,9 @@ pub async fn fetch_sticker_suggest_keywords(s: &Session) -> Result<Vec<String>> 
     }
     if !kws.is_empty() {
         if let Ok(txt) = serde_json::to_string(&kws) {
-            let _ = std::fs::write(&cache_path, txt);
+            if let Some(path) = &cache_path {
+                let _ = std::fs::write(path, txt);
+            }
         }
     }
     Ok(kws)
@@ -5502,9 +5576,9 @@ pub async fn search_stickers_by_keyword(s: &Session, keyword: &str) -> Result<Ve
     if kw.is_empty() {
         return Ok(Vec::new());
     }
-    let cache_dir = crate::account_manager::ensure_media_cache_dir();
-    let cache_path = cache_dir.join(format!("suggest_v2_{}.json", crate::crypto::md5_hex(&kw)));
-    if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
+    let cache_path = crate::account_manager::ensure_media_cache_dir_for(media_owner_uin(s))
+        .map(|dir| dir.join(format!("suggest_v2_{}.json", crate::crypto::md5_hex(&kw))));
+    if let Some(Ok(raw_cache)) = cache_path.as_ref().map(std::fs::read_to_string) {
         if let Ok(cached) = serde_json::from_str::<Vec<StickerItem>>(&raw_cache) {
             if !cached.is_empty() {
                 return Ok(cached);
@@ -5602,7 +5676,9 @@ pub async fn search_stickers_by_keyword(s: &Session, keyword: &str) -> Result<Ve
 
     if !out.is_empty() {
         if let Ok(txt) = serde_json::to_string(&out) {
-            let _ = std::fs::write(&cache_path, txt);
+            if let Some(path) = &cache_path {
+                let _ = std::fs::write(path, txt);
+            }
         }
     }
     Ok(out)
@@ -8361,7 +8437,17 @@ pub async fn poll_new_messages(
     state: &mut PollState,
     threads: &mut Vec<Thread>,
 ) -> Result<()> {
-    poll_messages_and_previews(s, state, threads, true).await
+    poll_messages_and_previews(s, state, threads, true, true).await
+}
+
+/// [`poll_new_messages`] that writes nothing: no history database, no thread cache (the
+/// Telegram bridge dry run).
+pub async fn poll_new_messages_without_saving(
+    s: &Session,
+    state: &mut PollState,
+    threads: &mut Vec<Thread>,
+) -> Result<()> {
+    poll_messages_and_previews(s, state, threads, true, false).await
 }
 
 pub(crate) async fn poll_gui_messages(
@@ -8369,7 +8455,7 @@ pub(crate) async fn poll_gui_messages(
     state: &mut PollState,
     threads: &mut Vec<Thread>,
 ) -> Result<()> {
-    poll_messages_and_previews(s, state, threads, false).await
+    poll_messages_and_previews(s, state, threads, false, true).await
 }
 
 async fn poll_messages_and_previews(
@@ -8377,6 +8463,7 @@ async fn poll_messages_and_previews(
     state: &mut PollState,
     threads: &mut Vec<Thread>,
     preload_group_history: bool,
+    save: bool,
 ) -> Result<()> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
@@ -8452,7 +8539,7 @@ async fn poll_messages_and_previews(
     resolve_thread_names(s, threads).await;
     threads.retain(|t| !t.messages.is_empty() || !t.name.starts_with("Người dùng "));
     deduplicate_threads(threads, None);
-    if let Some(uin) = self_uin.as_deref() {
+    if let Some(uin) = self_uin.as_deref().filter(|_| save) {
         let _ = persist_account_threads_and_summary(uin, threads, false);
     }
     Ok(())

@@ -119,7 +119,7 @@ fn bitmap_paste_decodes_on_worker_and_only_cleans_generated_temporary() {
     let worker = include_str!("../src/gui/worker.rs");
     let messages = include_str!("../src/gui/messages.rs");
     assert!(ui.contains("paste && paths.is_empty() && clipboard_has_image()"));
-    assert!(!ui.contains("read_clipboard_image_to_png()"));
+    assert!(!ui.contains("read_clipboard_image_to_png("));
     let pick = worker
         .split(
             "WorkerCmd::PickNoteAttachments { task, account, nonce, mode, paths, clipboard_image } => {",
@@ -130,7 +130,7 @@ fn bitmap_paste_decodes_on_worker_and_only_cleans_generated_temporary() {
         .next()
         .unwrap_or_default();
     let spawn = pick.find("spawn_blocking");
-    let decode = pick.find("read_clipboard_image_to_png()");
+    let decode = pick.find("read_clipboard_image_to_png(&account)");
     assert!(spawn.is_some_and(|s| decode.is_some_and(|d| s < d)));
     assert!(pick.contains("if let Some(path) = temporary"));
     assert!(pick.contains("std::fs::remove_file(path)"));
