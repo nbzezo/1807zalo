@@ -48,6 +48,93 @@ pub fn bridge_dir(data_dir: &std::path::Path, thread_id: &str) -> PathBuf {
     data_dir.join("bridge").join(safe)
 }
 
+/// Cache root of account `uin` under `data_dir` (`<data>/accounts/<uin>`), so two accounts never
+/// share a conversation folder. `None` for an empty or unsafe uin.
+#[must_use]
+pub fn account_bridge_root(data_dir: &std::path::Path, uin: &str) -> Option<PathBuf> {
+    crate::account_manager::is_safe_uin(uin).then(|| data_dir.join("accounts").join(uin))
+}
+
+/// A Telegram file written for upload to Zalo and registered in `bridge_files`.
+#[derive(Debug, Clone)]
+pub struct StagedUpload {
+    pub msg_id: String,
+    pub path: PathBuf,
+}
+
+/// File name of an upload buffer: the last component of `name` with anything but letters,
+/// digits, `.`, `-` and `_` replaced, no leading dot; `file.bin` when nothing is left.
+fn upload_file_name(name: &str) -> String {
+    let last = name.rsplit(['/', '\\', ':']).next().unwrap_or("");
+    let cleaned: String = last
+        .chars()
+        .map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+        .collect();
+    let cleaned = cleaned.trim_start_matches('.');
+    if cleaned.is_empty() {
+        "file.bin".to_string()
+    } else {
+        cleaned.to_string()
+    }
+}
+
+/// Register then write the buffer of Telegram message `tg_message` (chat id, message id) for upload to
+/// the Zalo conversation `thread_id`, under `root` (see [`account_bridge_root`]). The row is in
+/// progress, so the quota never evicts it, and a conversation delete finds it if the upload never
+/// finishes.
+///
+/// # Errors
+/// Returns the quota, SQLite or file error; nothing is left registered or written then.
+pub fn stage_tg_upload(
+    store: &mut crate::store::MessageStore,
+    root: &std::path::Path,
+    quota_bytes: u64,
+    thread_id: &str,
+    tg_message: (i64, i64),
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<StagedUpload> {
+    let (tg_chat, tg_msg_id) = tg_message;
+    ensure_quota(store, quota_bytes, bytes.len() as u64)?;
+    let dir = bridge_dir(root, thread_id);
+    std::fs::create_dir_all(&dir)?;
+    let staged = StagedUpload {
+        msg_id: format!("ztg-{tg_chat}-{tg_msg_id}"),
+        path: dir.join(format!("tg_{tg_msg_id}_{}", upload_file_name(file_name))),
+    };
+    store.bridge_file_put(&BridgeFile {
+        msg_id: staged.msg_id.clone(),
+        thread_id: thread_id.to_string(),
+        path: staged.path.to_string_lossy().to_string(),
+        bytes: bytes.len() as u64,
+        done: false,
+        last_access: crate::login::unix_now(),
+        ..BridgeFile::default()
+    })?;
+    if let Err(e) = std::fs::write(&staged.path, bytes) {
+        let _ = std::fs::remove_file(&staged.path);
+        let _ = store.bridge_file_delete(&staged.msg_id);
+        return Err(e.into());
+    }
+    Ok(staged)
+}
+
+/// Remove an upload buffer once its upload ended (sent or failed), then its row. A file that
+/// cannot be removed keeps its row, so a conversation delete can still clean it.
+pub fn finish_tg_upload(store: &mut crate::store::MessageStore, staged: &StagedUpload) {
+    match std::fs::remove_file(&staged.path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => {
+            crate::logger::log_error("tg_bridge::finish_tg_upload", "could not remove an upload buffer");
+            return;
+        }
+    }
+    if store.bridge_file_delete(&staged.msg_id).is_err() {
+        crate::logger::log_error("tg_bridge::finish_tg_upload", "could not unregister an upload buffer");
+    }
+}
+
 /// Directories a conversation's registered cache files may be in: its own and, for a group, the
 /// legacy prefixed names older versions used before group ids were made canonical.
 #[must_use]
@@ -114,17 +201,35 @@ fn lexical(path: &std::path::Path) -> Option<Vec<String>> {
 /// so dirs under both `root` and its canonical form count. Returns how many files were removed; anything refused or failing
 /// is logged and left in place.
 pub fn remove_cache_files(root: &std::path::Path, thread_id: &str, is_group: bool, paths: &[String]) -> usize {
-    let bridge_root = root.join("bridge");
-    if !is_plain_dir(&bridge_root) {
+    remove_cache_files_in(&[root.to_path_buf()], thread_id, is_group, paths)
+}
+
+/// [`remove_cache_files`] for account `uin`: its own cache root (see [`account_bridge_root`])
+/// and the shared `data_dir` older versions wrote to. Relative paths resolve against `data_dir`.
+pub fn remove_account_cache_files(data_dir: &std::path::Path, uin: &str, thread_id: &str, is_group: bool, paths: &[String]) -> usize {
+    let mut roots = vec![data_dir.to_path_buf()];
+    roots.extend(account_bridge_root(data_dir, uin));
+    remove_cache_files_in(&roots, thread_id, is_group, paths)
+}
+
+fn remove_cache_files_in(base: &[PathBuf], thread_id: &str, is_group: bool, paths: &[String]) -> usize {
+    let mut roots = Vec::new();
+    for root in base {
+        if !is_plain_dir(&root.join("bridge")) {
+            continue;
+        }
+        roots.push(root.clone());
+        if let Ok(canonical) = std::fs::canonicalize(root) {
+            roots.push(canonical);
+        }
+    }
+    if roots.is_empty() {
         if !paths.is_empty() {
             crate::logger::log_error("tg_bridge::remove_cache_files", "bridge directory is not a plain directory; nothing removed");
         }
         return 0;
     }
-    let mut roots = vec![root.to_path_buf()];
-    if let Ok(canonical) = std::fs::canonicalize(root) {
-        roots.push(canonical);
-    }
+    let root = &roots[0];
     let dirs: Vec<(PathBuf, Vec<String>)> = roots
         .iter()
         .flat_map(|r| cache_dirs(r, thread_id, is_group))
@@ -865,6 +970,12 @@ async fn run_bridge_loop_inner(
     media: bool,
 ) -> Result<()> {
     let data_dir = std::fs::canonicalize(&data_dir).unwrap_or(data_dir);
+    let account_root = account_bridge_root(&data_dir, session.login.as_ref().map_or("", |l| l.uin.as_str()));
+    let media = media && account_root.is_some();
+    if account_root.is_none() {
+        eprintln!("[bridge] no signed-in account: file transfer off");
+    }
+    let cache_root = account_root.unwrap_or_else(|| data_dir.clone());
     let token = std::env::var("TELEGRAM_BOT_TOKEN")
         .unwrap_or_default();
     if token.trim().is_empty() && !dry_run {
@@ -971,7 +1082,7 @@ async fn run_bridge_loop_inner(
                         continue;
                     }
                     if let Ok(mut store) = crate::store::MessageStore::open(&db_path) {
-                        match forward_zalo_to_tg(&mut store, &data_dir, quota_bytes, target, &t, m, media).await {
+                        match forward_zalo_to_tg(&mut store, &cache_root, quota_bytes, target, &t, m, media).await {
                             Ok(jobs) => {
                                 if !jobs.is_empty() {
                                     batch.push((t.id.clone(), m.id.clone(), jobs));
@@ -1072,26 +1183,21 @@ async fn run_bridge_loop_inner(
                                             if let Ok(bytes) = by.bytes().await {
                                                 // quota check via temp store handle
                                                 if let Ok(mut store) = crate::store::MessageStore::open(&db_path) {
-                                                    let dir = bridge_dir(&data_dir, ztid);
-                                                    let _ = std::fs::create_dir_all(&dir);
-                                                    let dest = dir.join(format!("tg_{}_{fname}", msg.message_id));
-                                                    // rough quota: file size
-                                                    match ensure_quota(&mut store, quota_bytes, bytes.len() as u64) {
-                                                        Ok(()) => {
-                                                            if std::fs::write(&dest, &bytes).is_ok() {
-                                                                let th = threads.iter().find(|t| &t.id == ztid);
-                                                                let is_group = th.map(|t| t.is_group).unwrap_or(false);
-                                                                let cap = body.clone();
-                                                                match crate::chat::send_attachment(&session, ztid, is_group, &dest, &cap).await {
-                                                                    Ok(_) => {
-                                                                        println!("[bridge] TG->Z file {} ok", msg.message_id);
-                                                                        attachment = Some(true);
-                                                                    }
-                                                                    Err(e) => eprintln!("[bridge] TG->Z file FAIL: {e}"),
+                                                    match stage_tg_upload(&mut store, &cache_root, quota_bytes, ztid, (msg.chat.id, msg.message_id), &fname, &bytes) {
+                                                        Ok(staged) => {
+                                                            let th = threads.iter().find(|t| &t.id == ztid);
+                                                            let is_group = th.map(|t| t.is_group).unwrap_or(false);
+                                                            let cap = body.clone();
+                                                            match crate::chat::send_attachment(&session, ztid, is_group, &staged.path, &cap).await {
+                                                                Ok(_) => {
+                                                                    println!("[bridge] TG->Z file {} ok", msg.message_id);
+                                                                    attachment = Some(true);
                                                                 }
+                                                                Err(e) => eprintln!("[bridge] TG->Z file FAIL: {e}"),
                                                             }
+                                                            finish_tg_upload(&mut store, &staged);
                                                         }
-                                                        Err(e) => eprintln!("[bridge] quota refuse: {e}"),
+                                                        Err(e) => eprintln!("[bridge] TG->Z file not staged: {e}"),
                                                     }
                                                 }
                                             }

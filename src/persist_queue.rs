@@ -245,7 +245,7 @@ pub fn delete_and_clean(
     before_commit: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<crate::store::ConversationDeleteReport> {
     let report = store.delete_conversation_data(account_id, thread_id, is_group, before_commit)?;
-    crate::tg_bridge::remove_cache_files(root, thread_id, is_group, &report.bridge_paths);
+    crate::tg_bridge::remove_account_cache_files(root, account_id, thread_id, is_group, &report.bridge_paths);
     Ok(report)
 }
 
