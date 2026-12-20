@@ -820,75 +820,15 @@ pub fn parse_github_release_value(
 }
 
 /// Dispatch a non-blocking native OS desktop notification announcing a new GitHub release.
+///
+/// Delegates to the shared banner backend, which hands the GitHub-supplied text to
+/// the OS as data (environment variables on Windows), never interpolated into a command.
 pub fn notify_os_new_update(latest_version: &str, current_version: &str, release_notes: &str) {
     let title = "1807zalo — Đã có phiên bản mới".to_owned();
     let changes: Vec<_> = crate::release_notes::groups(release_notes).into_iter().flat_map(|(_, lines)| lines).take(4).collect();
     let body = format!("Phiên bản mới v{latest_version} (đang dùng v{current_version}).\n{}", if changes.is_empty() { "Chưa có mô tả. Mở ứng dụng để xem trang phát hành.".into() } else { changes.join("\n") });
 
-    #[cfg(target_os = "macos")]
-    {
-        let esc_title = title.replace('\\', "\\\\").replace('"', "\\\"");
-        let esc_body = body.replace('\\', "\\\\").replace('"', "\\\"");
-        let script = format!(
-            "display notification \"{esc_body}\" with title \"{esc_title}\" sound name \"Glass\""
-        );
-        let _ = std::process::Command::new("osascript")
-            .args(["-e", &script])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        let _ = std::process::Command::new("notify-send")
-            .args([
-                "-a",
-                "1807zalo",
-                "-i",
-                "software-update-available",
-                &title,
-                &body,
-            ])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let esc_title = title.replace('\'', "''");
-        let esc_body = body.replace('\'', "''");
-        let ps_script = format!(
-            "Add-Type -AssemblyName System.Windows.Forms; \
-             $n = New-Object System.Windows.Forms.NotifyIcon; \
-             $n.Icon = [System.Drawing.SystemIcons]::Information; \
-             $n.BalloonTipTitle = '{esc_title}'; \
-             $n.BalloonTipText = '{esc_body}'; \
-             $n.Visible = $true; \
-             $n.ShowBalloonTip(6000); \
-             Start-Sleep -Seconds 6; \
-             $n.Dispose();"
-        );
-        let _ = std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                &ps_script,
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
-    }
+    crate::os_notify::notify_update(&title, &body);
 }
 
 #[cfg(test)]
