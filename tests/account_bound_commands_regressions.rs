@@ -232,9 +232,9 @@ fn switch_commits_disk_before_replacing_the_session_and_publishing() {
 #[test]
 fn expiry_paths_only_sign_out_their_own_account() {
     let worker = src("src/gui/worker.rs");
-    assert_eq!(worker.matches("expire_if_current(&session_clone, &origin).await").count(), 3);
-    assert_eq!(worker.matches("expire_if_current_gen(&session_clone, &origin, &gen).await").count(), 1, "the text send also needs its own credentials");
-    assert_eq!(worker.matches("if expire_if_current(&session_clone, &origin).await {").count(), 2);
+    assert!(!worker.contains("expire_if_current(&"), "every expiry also checks its poll generation");
+    assert_eq!(worker.matches("expire_if_current_gen(&session_clone, &origin, &gen).await").count(), 4, "each caller passes its own credentials");
+    assert_eq!(worker.matches("if expire_if_current_gen(&session_clone, &origin, &gen).await {").count(), 2);
     assert!(!worker.contains("let _ = tx.send(WorkerCmd::RequestQr);"), "expiry asks for ReloginAfterExpiry");
     assert!(!worker.contains("GuiEvent::SessionExpired("), "SessionExpired carries its origin");
     let gate = between(&worker, "WorkerCmd::ReloginAfterExpiry { origin } => {", "other => other,");

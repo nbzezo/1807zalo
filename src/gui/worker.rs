@@ -1744,31 +1744,6 @@ fn send_origin(cmd: &WorkerCmd) -> Option<&crate::account_manager::AccountStamp>
     }
 }
 
-/// Mark the live session expired and log out, but only while it still belongs to `origin`, so a
-/// failure of account A can never sign out account B. Also marks A's saved snapshot expired.
-pub(super) async fn expire_if_current(
-    session: &std::sync::Arc<tokio::sync::Mutex<Session>>,
-    origin: &crate::account_manager::AccountStamp,
-) -> bool {
-    let mut sl = session.lock().await;
-    let live = sl.login.as_ref().map(|l| l.uin.as_str());
-    if !crate::account_bind::may_act(origin, live, &crate::account_manager::active_stamp()) {
-        return false;
-    }
-    sl.mark_expired();
-    let _ = sl.save_to_file("session.json");
-    if let Some(at) = sl.expired_at {
-        if let Err(e) = crate::account_manager::mark_saved_snapshot_expired_in(std::path::Path::new("."), &origin.uin, at) {
-            crate::logger::log_error("worker::expire", &format!("saved snapshot not marked: {e}"));
-            crate::account_manager::note_unmarked_expiry(&origin.uin, at);
-        }
-    }
-    LOGIN_ATTEMPTS.clear_installed(&mut sl);
-    sl.logout();
-    replace_poll_generation();
-    true
-}
-
 /// Retry presses forwarded from the command loop to the `zpw_ws` supervisor.
 static WS_RETRY_TX: std::sync::OnceLock<
     tokio::sync::mpsc::Sender<crate::connection_state::RetryTicket>,
@@ -1890,10 +1865,12 @@ async fn confirm_ws_rejection(
     }
 }
 
-/// [`expire_if_current`] that also requires `gen` to be the live poll generation, checked
-/// under the session lock: a verdict about earlier credentials of the same account can never
-/// sign out credentials installed after the check started.
-async fn expire_if_current_gen(
+/// Mark the live session expired and log out, but only while it still belongs to `origin` and
+/// `gen` is still the live poll generation, both checked under the session lock: a failure of
+/// account A never signs out account B, and a verdict about earlier credentials of the same
+/// account never signs out credentials installed after the request started. Also marks A's
+/// saved snapshot expired.
+pub(super) async fn expire_if_current_gen(
     session: &std::sync::Arc<tokio::sync::Mutex<Session>>,
     origin: &crate::account_manager::AccountStamp,
     gen: &std::sync::Arc<tokio::sync::Mutex<crate::chat::PollState>>,
@@ -5600,7 +5577,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 expected_uin.clone(),
                                                 req_epoch,
                                             );
-                                            if expire_if_current(&session_clone, &origin).await {
+                                            if expire_if_current_gen(&session_clone, &origin, &gen).await {
                                                 let _ = gui_tx_clone.send(GuiEvent::SessionExpired {
                                                     origin: origin.clone(),
                                                     reason: "Phiên đăng nhập (zpw_sek) đã hết hạn trên máy chủ Zalo".into(),
@@ -5982,7 +5959,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                     account_uin.clone(),
                                                     poll_epoch,
                                                 );
-                                                if expire_if_current(&session_clone, &origin).await {
+                                                if expire_if_current_gen(&session_clone, &origin, &gen).await {
                                                     let _ = gui_tx_clone.send(GuiEvent::SessionExpired {
                                                         origin: origin.clone(),
                                                         reason: "Phiên đăng nhập (zpw_sek) đã hết hạn".into(),
@@ -8074,7 +8051,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             }
                             tokio::spawn(async move {
-                                let s = session_clone.lock().await.clone();
+                                let (s, gen) = {
+                                    let g = session_clone.lock().await;
+                                    (g.clone(), POLL_STATE.current())
+                                };
                                 if stale_origin(&s, &origin, "sticker send") {
                                     return;
                                 }
@@ -8123,7 +8103,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         if crate::session::SessionStatus::from_error(&e)
                                             == crate::session::SessionStatus::Expired
                                             && !QR_LOGIN_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
-                                            && expire_if_current(&session_clone, &origin).await
+                                            && expire_if_current_gen(&session_clone, &origin, &gen).await
                                             {
                                                 let _ = gui_tx_clone.send(GuiEvent::SessionExpired {
                                                     origin: origin.clone(),
