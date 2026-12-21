@@ -663,8 +663,9 @@ fn should_upgrade_oa_card(
             && existing.is_some_and(|e| e.description != incoming.description))
 }
 
-/// `execute` through the connection's statement cache: the upsert path runs the same long
-/// statements for every message of a batch, and compiling them dominated its cost.
+/// `execute` through the connection's statement cache: the upsert paths run the same long
+/// statements for every message and every thread row of a batch, and compiling them dominated
+/// their cost.
 fn cached_execute<P: rusqlite::Params>(conn: &Connection, sql: &str, params: P) -> rusqlite::Result<usize> {
     conn.prepare_cached(sql)?.execute(params)
 }
@@ -4106,7 +4107,7 @@ impl MessageStore {
             // Sentinel: negative keeps the CASE on the stored value.
             (-1, -1)
         };
-        conn.execute(
+        cached_execute(conn,
             concat!("INSERT INTO threads (thread_id, name, is_group, last_ts, vanish_duration_sec, vanish_started_at_sec, last_read_msg_id, contact_name)
              VALUES (?1, ?2, ?3, ?4, CASE WHEN ?5 < 0 THEN 0 ELSE ?5 END, CASE WHEN ?6 < 0 THEN 0 ELSE ?6 END, ?7, ?8)
              ON CONFLICT(thread_id) DO UPDATE SET
@@ -4278,7 +4279,7 @@ impl MessageStore {
             return Ok(());
         }
         if duration_sec > 0 {
-            conn.execute(
+            cached_execute(conn,
                 "INSERT INTO thread_vanish (thread_id, duration_sec, started_at_sec)
                  VALUES (?1, ?2, ?3)
                  ON CONFLICT(thread_id) DO UPDATE SET duration_sec = excluded.duration_sec,
@@ -4286,7 +4287,7 @@ impl MessageStore {
                 params![thread_id, duration_sec, started_at_sec],
             )?;
         } else {
-            let _ = conn.execute(
+            let _ = cached_execute(conn,
                 "DELETE FROM thread_vanish WHERE thread_id = ?1",
                 params![thread_id],
             );

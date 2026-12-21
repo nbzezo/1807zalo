@@ -1,0 +1,23 @@
+# P2b – sau khi sửa (upsert_thread_on_conn qua prepare_cached), release, 3 lần
+# cargo test --release --locked --test persist_dirty_baseline -- --ignored --nocapture
+## lần 1
+p2[new_message_busy_thread,threads=200,busy_msgs=500] old_plan_us=163 old_write_us=1867 old_sent=515 new_plan_us=123 new_write_us=28 new_sent=1
+p2[whole_list,threads=200,busy_msgs=500] old_plan_us=1887 old_write_us=16500 old_sent=4525 new_plan_us=1308 new_write_us=1573 new_sent=200
+p2[new_message_busy_thread,threads=200,busy_msgs=2000] old_plan_us=635 old_write_us=7112 old_sent=2015 new_plan_us=503 new_write_us=65 new_sent=1
+p2[whole_list,threads=200,busy_msgs=2000] old_plan_us=2688 old_write_us=22251 old_sent=6025 new_plan_us=1666 new_write_us=1572 new_sent=200
+p2[new_message_busy_thread,threads=2000,busy_msgs=2000] old_plan_us=727 old_write_us=7384 old_sent=2015 new_plan_us=619 new_write_us=67 new_sent=1
+p2[whole_list,threads=2000,busy_msgs=2000] old_plan_us=23701 old_write_us=168727 old_sent=42025 new_plan_us=14016 new_write_us=16870 new_sent=2000
+## lần 2
+p2[new_message_busy_thread,threads=200,busy_msgs=500] old_plan_us=173 old_write_us=1913 old_sent=515 new_plan_us=120 new_write_us=26 new_sent=1
+p2[whole_list,threads=200,busy_msgs=500] old_plan_us=2131 old_write_us=16942 old_sent=4525 new_plan_us=1313 new_write_us=1566 new_sent=200
+p2[new_message_busy_thread,threads=200,busy_msgs=2000] old_plan_us=840 old_write_us=7226 old_sent=2015 new_plan_us=514 new_write_us=67 new_sent=1
+p2[whole_list,threads=200,busy_msgs=2000] old_plan_us=2887 old_write_us=22530 old_sent=6025 new_plan_us=1805 new_write_us=1649 new_sent=200
+p2[new_message_busy_thread,threads=2000,busy_msgs=2000] old_plan_us=774 old_write_us=7410 old_sent=2015 new_plan_us=639 new_write_us=77 new_sent=1
+p2[whole_list,threads=2000,busy_msgs=2000] old_plan_us=21994 old_write_us=165095 old_sent=42025 new_plan_us=14167 new_write_us=16719 new_sent=2000
+## lần 3
+p2[new_message_busy_thread,threads=200,busy_msgs=500] old_plan_us=141 old_write_us=1837 old_sent=515 new_plan_us=121 new_write_us=27 new_sent=1
+p2[whole_list,threads=200,busy_msgs=500] old_plan_us=1799 old_write_us=16628 old_sent=4525 new_plan_us=1331 new_write_us=1590 new_sent=200
+p2[new_message_busy_thread,threads=200,busy_msgs=2000] old_plan_us=639 old_write_us=7109 old_sent=2015 new_plan_us=514 new_write_us=63 new_sent=1
+p2[whole_list,threads=200,busy_msgs=2000] old_plan_us=2394 old_write_us=22341 old_sent=6025 new_plan_us=1701 new_write_us=1587 new_sent=200
+p2[new_message_busy_thread,threads=2000,busy_msgs=2000] old_plan_us=620 old_write_us=7421 old_sent=2015 new_plan_us=663 new_write_us=75 new_sent=1
+p2[whole_list,threads=2000,busy_msgs=2000] old_plan_us=21489 old_write_us=167358 old_sent=42025 new_plan_us=13664 new_write_us=16630 new_sent=2000
