@@ -4933,7 +4933,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     history_wipe_gen
                         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     crate::chat::with_account_storage_lock(|| {
-                        crate::persist_queue::discard_thread_list();
+                        crate::persist_queue::discard_thread_list(&cur_uin);
                         if crate::account_manager::is_safe_uin(&cur_uin) {
                             let db = crate::store::db_path_for_account(&cur_uin);
                             let _ = std::fs::remove_file(&db);
