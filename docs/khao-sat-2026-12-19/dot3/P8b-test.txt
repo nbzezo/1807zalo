@@ -17,3 +17,7 @@ Kiểm chéo Windows (mới thêm ở chặng này, cài mingw-w64 + rust-std x8
   cargo check --lib --target x86_64-pc-windows-gnu: trước khi sửa 2 lỗi E0268 (xem P8b-tomtat.md), sau khi sửa đạt.
   cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings: đạt.
   macOS: không biên dịch chéo được; đã quét tay các khối cfg(target_os = "macos") của gui.rs/worker.rs.
+
+CI Windows (MSVC) trên bfdcaf6: lỗi tests/mention_draft_regressions.rs, vì khẳng định mới đọc account_state.rs bằng
+include_str! mà không chuẩn hoá CRLF (checkout Windows dùng CRLF). Đã sửa bằng .replace("\r\n", "\n") như các test khác.
+Kiểm bằng worktree giả lập checkout Windows (core.autocrlf=true, mọi tệp CRLF): cargo test --tests 1751 đạt / 0 lỗi.
