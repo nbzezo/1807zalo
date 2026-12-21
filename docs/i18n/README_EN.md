@@ -2,109 +2,157 @@
 
 **[Tiếng Việt](../../README.md)** · **[English](README_EN.md)** · **[한국어](README_KO.md)** · **[日本語](README_JA.md)** · **[简体中文](README_ZH.md)**
 
-A lightweight, pure **Rust** Zalo Desktop client (`eframe`/`egui` + `ratatui`) communicating directly with Zalo Web/PC APIs and WebSockets — **zero Electron, zero Chromium, zero Node.js**.
+[![Release](https://img.shields.io/github/v/release/nbzezo/1807zalo?label=release)](https://github.com/nbzezo/1807zalo/releases/latest)
+[![CI](https://github.com/nbzezo/1807zalo/actions/workflows/ci.yml/badge.svg)](https://github.com/nbzezo/1807zalo/actions/workflows/ci.yml)
+[![Website](https://img.shields.io/badge/website-nbzezo.github.io%2F1807zalo-0068FF.svg)](https://nbzezo.github.io/1807zalo/)
+[![Platform](https://img.shields.io/badge/platform-Windows-blue.svg)](https://github.com/nbzezo/1807zalo/releases/latest)
+[![Rust](https://img.shields.io/badge/rust-stable-orange.svg)](https://www.rust-lang.org/)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](../../LICENSE-MIT)
 
-- **Quick Links:** [Website](https://ctdozlite.ctdo.net/) · [GitHub Releases](https://github.com/nbzezo/1807zalo/releases) · [Install Guide](../CAI_DAT.md)
-- **Before Opening an Issue:** [Features & Limits](../TINH_NANG.md) · [Known Issues](../DA_BIET.md) · [Troubleshooting](../KHAC_PHUC_SU_CO.md)
+A Zalo desktop client written in **Rust** (`eframe`/`egui`, with a terminal UI in `ratatui`). It talks directly to the Zalo Web/PC APIs and WebSocket: **no Electron, no Chromium, no Node.js**. Besides messaging, it has **Notes** and **Tasks** linked to conversations.
 
-![Important Legal Disclaimer & IP Notice](../assets/warning-en.svg)
+`1807zalo` is an independent fork of [`ctdoteam1110/ctdozlite`](https://github.com/ctdoteam1110/ctdozlite) (formerly `ctdozlite`, renamed in `v0.3.0`). The app interface and the linked documents are in Vietnamese.
+
+- **Download:** [Latest release](https://github.com/nbzezo/1807zalo/releases/latest) · [Install guide](../CAI_DAT.md) · [Quick start](../BAT_DAU_NHANH.md)
+- **Before opening an issue:** [Features & limits](../TINH_NANG.md) · [Known issues](../DA_BIET.md) · [Troubleshooting](../KHAC_PHUC_SU_CO.md)
 
 > [!CAUTION]
-> **Disclaimer:** Developed strictly for educational and protocol-interoperability research. **100% non-commercial** (no fees, ads, or telemetry) and **not affiliated with VNG Corporation or Zalo**. Full legal & 72h takedown terms in [Legal & Acknowledgements](#-legal--acknowledgements).
+> **Disclaimer:** This project is for education and protocol interoperability research only. It is **non-commercial** (no fees, no ads, no data collection) and **not affiliated with VNG / Zalo**. See [Legal & acknowledgements](#legal--acknowledgements).
 
-![1807zalo Native UI on Windows](../assets/demo-windows.png)
+## Screenshots
 
----
+| Messages | Notes |
+| :---: | :---: |
+| ![Group chat with the group info panel on the right](../assets/screenshots/chat.png) | ![Notes board in grid view with labels and quick note box](../assets/screenshots/ghi-chu.png) |
 
-## What's New in v0.1.8
+<sub>Captured from `v0.13.3` on Windows 11, light mode. Names, avatars and content are blurred.</sub>
 
-- **OpenH264 Call & Video Call Overhaul:** Native OpenH264 receive + PIP decoding (vertical streams up to 1080p), low-latency `640×480 @ 24fps` FIFO GOP webcam streaming, fixed TX/RX audio delay, full RTCP `SR+SDES`, TWCC feedback, Audio/Video NACK retransmission, Opus FEC, and Production Mode call-log redaction.
-- **Dedicated Direct Image Printing (`#277`):** Native print window with WYSIWYG preview, rotate/flip, DPI estimation, 8 paper sizes, `1`/`2`/`4`/`9`-up grids, Document mode, PNG export, and native Win32 GDI / CUPS `lp` printing.
-- **Sync, History & UI Stability Fixes:** Canonical `group_wire_id` migration ([#296](https://github.com/ctdoteam1110/ctdozlite/pull/296)), Sync V2 WebSocket recovery & `502` deduplication ([#295](https://github.com/ctdoteam1110/ctdozlite/pull/295)), restored group history across restarts ([#264](https://github.com/ctdoteam1110/ctdozlite/pull/264)), stable scroll anchor on message merges ([#270](https://github.com/ctdoteam1110/ctdozlite/pull/270)), preserved line breaks in plain-text bubbles ([#292](https://github.com/ctdoteam1110/ctdozlite/pull/292)), and off-thread Settings folder pickers ([#283](https://github.com/ctdoteam1110/ctdozlite/pull/283)).
-- **Previous `v0.1.7` Milestones:** Pure-Rust iOS Sync V2 ([#274](https://github.com/ctdoteam1110/ctdozlite/pull/274)), macOS `Cmd+V` clipboard fix ([#273](https://github.com/ctdoteam1110/ctdozlite/pull/273)), 2-way mute sync & `download_dir` ([#269](https://github.com/ctdoteam1110/ctdozlite/pull/269), [#275](https://github.com/ctdoteam1110/ctdozlite/pull/275)), `session_vault` encryption, SQLite v8 multi-account isolation, and 40+ format previews.
+## What's new
 
-## ⚡ Performance Snapshot (`v0.1.8`)
+Latest release: **[`v0.13.3`](https://github.com/nbzezo/1807zalo/releases/tag/v0.13.3)** (2026-12-21). Full history in the [CHANGELOG](../../CHANGELOG.md) (Vietnamese).
 
-| Metric (Windows 11, `--release`) | Official Electron Client | `1807zalo` (Rust Native) |
-| :--- | :--- | :--- |
-| **Idle RAM (Working Set)** | 1,800 – 1,975 MB | **~97 MB** *(Private: ~45 – 65 MB, >94% less RAM)* |
-| **Background Processes** | 7 processes | **1 single native process** |
-| **Cold Window Startup** | 2.5 – 4.0 s | **~0.04 – 0.15 s** |
-| **Runtime Dependencies** | Chromium + Node.js | **Pure native binary** (optional `ffmpeg` for video calls) |
+- **`0.13.x`**: Tasks get a **Board** view (drag cards between To do / In progress / Waiting / Done), quick add understands natural phrases ("3pm tomorrow", "next Friday", in Vietnamese), multi-select, right-click menu, `Ctrl+J` from any screen. The message connection reconnects on its own when it stalls; actions no longer land on another account if you switch accounts midway; logs no longer record sensitive data.
+- **`0.12.0`**: Sticky-Notes style notes: 12 paper colours, actions right on the card, undo, filters, drag-and-drop ordering, pin a note to the screen as its own window, `Ctrl+Shift+N` from any screen.
+- **`0.11.0`**: Smoother scrolling in long conversations (only messages near the viewport are drawn), "Load more" reads page by page, clicking a quote opens the original even if it is not loaded yet, in-chat search also covers older messages saved on disk.
+- **`0.6.0` – `0.10.0`**: Added **Notes** and **Tasks / Appointments** (list, day/week/month calendar, reminders, labels shared with conversations), floating detail windows, start with Windows, a "What's new" dialog after updating, sent messages appear at once with a "Sending…" state.
+- **`0.3.0` – `0.5.0`**: Renamed to `1807zalo` with a new logo, system font, conversation density, collapsible navigation bar, a consistent type scale, shortcuts (`Ctrl+K`, `Ctrl+/`), screen reader support.
 
----
+**Coming next** (merged into `main`, not released yet): a banner when the connection drops with a "Retry" button, proxy applied to the message connection too, file downloads with progress, a Cancel button and resume on flaky networks, messages sent in order and not lost when the app closes.
 
-## ✨ Key Highlights
+## Features
 
-- **Real-Time Messaging & Rich Media:** 1-on-1, Groups, My Cloud, quote-replies, forwarding, reactions (`❤️` hover bar), Group Polls, UTF-16 `@mention`, `Ctrl+V` / `Cmd+V` clipboard images, Vietnamese sticker auto-suggest, and built-in 40+ format PDF/SVG/Office/Archive/Code preview.
-- **Dual Mobile History Sync:** Pure-Rust iOS Sync V2 ([#274](https://github.com/ctdoteam1110/ctdozlite/pull/274), no Wasmtime required by default) with automatic fallback to Android Sync V1 (RSA-2048 + AES-256 + LZMA2).
-- **3-Tier Storage Manager & Multi-Account:** Per-account SQLite WAL (`accounts/<uin>_history.db`), separated **Media / Cache / System** storage breakdown, one-click cache cleanup, and storage folder relocation.
-- **4-Digit PIN App Lock & System Tray:** Quick lock (`Ctrl+L`), idle/sleep auto-lock, redacted notifications, and native Windows/Linux system tray support.
-- **Pure Rust 1-on-1 VoIP:** Native signaling, ZRTP handshake, `cpal` + `opus` audio, and H.264 RTP/RTCP video calls.
-- **GUI + TUI + Automation:** Desktop `egui` (Dark/Light) or terminal `ratatui` UI, local REST/MCP JSON-RPC 2.0 server, Rhai scripts, scheduled messages, and 2-way Telegram ↔ Zalo bridge.
+- **Messaging:** 1-1 chats, groups, My Cloud; reply with quote, forward, reactions, pin, recall, edit, polls, `@mentions`, scheduled messages, per-account auto-reply; paste images with `Ctrl+V`; preview PDF, Word, Excel, PowerPoint, CSV, archives and source code.
+- **Notes:** Text or checklist, colours, pin, labels, image and file attachments, create from a message, reminders, archive, trash, pin to screen.
+- **Tasks & appointments:** List by due date, Board view, day/week/month calendar, priority, labels, recurring tasks, reminders, linked to a conversation and its source message.
+- **History & search:** Sync history from your phone (pure-Rust Sync V2, with Sync V1 as fallback), a separate SQLite database per account, accent-insensitive Vietnamese search (SQLite FTS5).
+- **Multiple accounts:** Data, downloads and actions are kept per account; switch accounts without logging out.
+- **1-1 voice & video calls:** Audio with `cpal` + `opus`, H.264 video, no `ZaloCall.exe` needed.
+- **Security:** Login session encrypted on disk (DPAPI on Windows), PIN lock (`Ctrl+L`), auto-lock when idle, hide notification content.
+- **Automation:** Local REST/MCP (unread messages, send messages, send files, scheduled messages), Rhai scripts, Telegram ↔ Zalo bridge, AI assistant with an LLM endpoint of your choice.
+- **Interface:** Light/dark, system font, three density levels, keyboard shortcuts (`Ctrl+/` lists them all), NVDA/Narrator support; self-updates from GitHub Releases.
 
----
+Status of each feature: [docs/TINH_NANG.md](../TINH_NANG.md).
 
-## 📥 Installation & Quick Start
+## Installation
 
-Download prebuilt packages from **[GitHub Releases](https://github.com/nbzezo/1807zalo/releases)**:
+Download from **[GitHub Releases](https://github.com/nbzezo/1807zalo/releases/latest)** (Windows 10/11, x86_64):
 
-| OS | Package | Quick Start |
-| :--- | :--- | :--- |
-| **Windows** | `.exe` Setup / Portable `.exe` | Run installer or launch `1807zalo.exe` directly |
-| **macOS** | `.dmg` (`arm64`, `x86_64`, Universal) | Mount `.dmg` and drag `1807zalo.app` to `/Applications` |
-| **Linux** | `.deb`, `.rpm`, `.AppImage`, `.tar.gz` | Install via `apt`/`dnf` or `chmod +x` and run `.AppImage` |
-
-| CLI Command | Description |
+| File | Use |
 | :--- | :--- |
-| `1807zalo --gui` | Launch desktop GUI *(default)* |
-| `1807zalo --tui --qr` | Launch Terminal UI and request login QR immediately |
-| `1807zalo --data-dir <PATH> --gui` | Use a custom folder for session, DB, media, and cache |
-| `1807zalo --logout` | Clear saved local session and exit |
+| `1807zalo-<version>-setup-windows-x86_64.exe` | Installer: adds a Start menu shortcut and an uninstaller |
+| `1807zalo-<version>-portable-windows-x86_64.exe` | Portable, runs without installing |
+| `1807zalo-<version>-portable-windows-x86_64.zip` | Portable, zipped with the licence files |
+| `SHA256SUMS.txt` | Checksums to verify the downloads |
+
+Verify a checksum in PowerShell:
+
+```powershell
+Get-FileHash .\1807zalo-0.13.3-setup-windows-x86_64.exe -Algorithm SHA256
+```
+
+Once installed, the app checks GitHub Releases for new versions (Settings → App version).
+
+> [!NOTE]
+> Releases are Windows only. Linux (`.deb`, `.rpm`, `.AppImage`, `.tar.gz`) and macOS (`.dmg`) packages are not published; you can build from source as shown below.
+
+### Common command-line options
+
+| Command | What it does |
+| :--- | :--- |
+| `1807zalo` | Open the desktop UI (default) |
+| `1807zalo --tui --qr` | Open the terminal UI and log in with a QR code |
+| `1807zalo --data-dir <folder>` | Use a separate folder for the session, data, media and cache |
+| `1807zalo --print-data-dir` | Print the data folder in use |
+| `1807zalo --proxy <url>` | Connect through an HTTP or SOCKS5 proxy |
+| `1807zalo --check-update` | Check for a new version |
+| `1807zalo --dev` | Show the network diagnostics panel |
+| `1807zalo --logout` | Log out and delete the session stored on this machine |
+| `1807zalo --version` | Print the version |
+
+Shortcuts and other options: [docs/HUONG_DAN_SU_DUNG.md](../HUONG_DAN_SU_DUNG.md).
 
 <details>
-<summary><b>🛠️ Build from Source (Rust 1.75+ & CMake 3.15+)</b></summary>
+<summary><b>Build from source</b></summary>
+
+You need **Rust stable**, **CMake 3.15+** and a C/C++ compiler (to build `libopus` and `sqlite3` statically). With CMake 4.x, set `CMAKE_POLICY_VERSION_MINIMUM=3.5`.
+
+Windows (PowerShell):
+
+```powershell
+git clone https://github.com/nbzezo/1807zalo.git
+cd 1807zalo
+$env:CMAKE_POLICY_VERSION_MINIMUM = "3.5"
+cargo build --release --locked --bin 1807zalo
+```
+
+Output: `target\release\1807zalo.exe`.
+
+Linux (Ubuntu/Debian), not tested regularly:
 
 ```bash
-git clone https://github.com/ctdoteam1110/ctdozlite.git
-cd 1807zalo
+sudo apt install -y build-essential cmake pkg-config libasound2-dev libxcb-render0-dev \
+  libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libgtk-3-dev zenity xclip wl-clipboard
 CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --locked --bin 1807zalo
 ```
+
+Checks to run before sending a PR:
+
+```bash
+python -B scripts/check_invariants.py
+cargo test --locked
+cargo clippy --all-targets -- -D warnings
+```
+
 </details>
 
----
-
-## 🔒 Security & Data Privacy
-
-![Security Warning — Session Credentials & Privacy](../assets/security-en.svg)
+## Security & privacy
 
 > [!CAUTION]
-> - **Protect [`SESSION_SECURITY.md`](../../SESSION_SECURITY.md):** `session.json` (encrypted at rest from `v0.1.7` via `session_vault` — Windows DPAPI; machine/user-bound AEAD on macOS/Linux) stores live tokens (`zpw_sek`, `zpw_enk`, IMEI) granting immediate session access. **Never share, attach to Issues, or commit** `session.json`, `*.db`, `app_settings.json`, or `*.log`. If exposed, revoke the session immediately from Zalo Mobile (*Settings → Account & Security → Login History*).
-> - **Local-First Privacy:** By default, `1807zalo` connects only to official Zalo endpoints. Chat content is sent externally **only** if you explicitly enable the **AI Assistant** or **Telegram Bridge**.
+> - `session.json` (encrypted with `session_vault`) holds the login session `zpw_sek`, `zpw_enk` and the IMEI. **Never send, attach to an issue or commit** `session.json`, `*.db`, `app_settings.json` or `*.log`. If one leaks, open Zalo on your phone → *Settings → Account and security → Login history* and log that device out. Details: [SESSION_SECURITY.md](../../SESSION_SECURITY.md).
+> - The app only connects to Zalo servers and GitHub (to check for updates). Chat content reaches a third party only if you turn on the **AI assistant** or the **Telegram ↔ Zalo bridge** yourself.
 
----
+## Documentation
 
-## 🏆 Key Contributors
+All documents are in Vietnamese.
 
-| Contributor | GitHub | Key Contributions |
-| :--- | :--- | :--- |
-| **TIPC1110** | [@TIPC1110](https://github.com/TIPC1110) | Core architecture, VoIP engine, `egui` shell, Contacts/Feed, App Lock, 3-tier Storage Manager & releases |
-| **Đỗ Trung Thành** | [@thanhdo1110](https://github.com/thanhdo1110) | Modular GUI, Atom One Dark, MCP/REST API, Message Scheduler, Auto-Updater & 25+ Issue fixes |
-| **Thuong Tin** | [@thuongtin](https://github.com/thuongtin) | 10 PRs: `--data-dir`, macOS helpers, atomic session, media cache, updater, message identity & quote jump |
-| **Community Core** | [@cuongdm75](https://github.com/cuongdm75) · [@Fin12n](https://github.com/Fin12n) · [@hoanglong149](https://github.com/hoanglong149) · [@ngxccc](https://github.com/ngxccc) · [@TraiNguyenVan](https://github.com/TraiNguyenVan) · [@ducseul](https://github.com/ducseul) · [@gr219](https://github.com/gr219) · [@GrootTheDeveloper](https://github.com/GrootTheDeveloper) · [@minhngoc2512](https://github.com/minhngoc2512) · [@Leoaxo098](https://github.com/Leoaxo098) · [@ziq3](https://github.com/ziq3) · [@NamGTitm](https://github.com/NamGTitm) · [@Keinamvy](https://github.com/Keinamvy) · [@NguyenThoaizippro](https://github.com/NguyenThoaizippro) · [@thanhtrieunguyen](https://github.com/thanhtrieunguyen) | Pure-Rust Sync V2 (`#274`), macOS `Cmd+V`/`NSImage` (`#273`), mute sync & `download_dir` (`#269`, `#275`), Sync V2 / TUI LLM Agent / Telegram bridge (`@hoanglong149`), quote/forward/file cards, Linux IME, multi-account, Tray, Twemoji & Polls |
+| Document | Contents |
+| :--- | :--- |
+| [Features & limits](../TINH_NANG.md) | Actual status of each feature |
+| [Install](../CAI_DAT.md) · [Usage](../HUONG_DAN_SU_DUNG.md) · [Backup](../HUONG_DAN_SAO_LUU_ZALO.md) | Installation, SHA-256 check, shortcuts, command-line options, data backup |
+| [Architecture](../KIEN_TRUC_HE_THONG.md) · [Protocol](../GIAO_THUC_ZALO.md) · [UI design](../DESIGN.md) | UI/worker flow, SQLite WAL, parameter encryption, colours and type scale |
+| [Troubleshooting](../KHAC_PHUC_SU_CO.md) · [Telegram bridge](../CAU_TELEGRAM_ZALO.md) | Common error codes, bridge setup |
+| [AGENTS.md](../../AGENTS.md) · [SESSION_SECURITY.md](../../SESSION_SECURITY.md) | Contribution rules, security and automated checks |
 
-👉 Full hall of fame (**117+ contributors**): **[Contributors Wall](https://ctdozlite.ctdo.net/contributors.html)**.
+## Legal & acknowledgements
 
----
+`1807zalo` thanks **VNG Corporation** and the **Zalo** team for building a messaging platform used by tens of millions of people in Vietnam.
 
-## 🙏 Legal & Acknowledgements
+- **No trademark ownership, no redistribution of original code:** The app is an independent rewrite in Rust for protocol interoperability research. The project does not own the `Zalo` trademark (used only to describe compatibility) and does not ship any Zalo binaries or original assets.
+- **Third-party assets:** The image set in `src/assets/ami_fat_cat/` belongs to its original artist and will be removed as soon as the owner asks.
+- **Response within 72 hours:** Any legitimate request (removal, renaming, content changes) sent through [GitHub Issues](https://github.com/nbzezo/1807zalo/issues) gets a response within 72 hours.
 
-We thank **VNG Corporation** and the **Zalo** team for building the platform serving millions of users.
+**Upstream credit:** The core (protocol, voice/video calls, history sync, `egui` UI, REST/MCP) comes from [`ctdozlite`](https://github.com/ctdoteam1110/ctdozlite), built by **TIPC1110**, **Đỗ Trung Thành** and more than 100 contributors. Full list: [ctdozlite contributors](https://ctdozlite.ctdo.net/contributors.html).
 
-- **Independent Reimplementation & Trademarks:** Written from scratch in Rust via static protocol study for interoperability research. We claim no rights to the `Zalo` name/logo (used descriptively only) and redistribute no Zalo binaries in releases.
-- **Third-Party Assets:** UI test stickers in `src/assets/ami_fat_cat/` belong to their respective owners and will be **removed immediately** upon request. The legacy `web-bundle/` directory has been removed from this repository.
-- **72-Hour Takedown Commitment:** Legitimate requests from VNG Corporation, Zalo representatives, or rights holders via **GitHub Issues** or maintainer email will receive a response and action within **72 hours**.
+## License
 
-## 📜 License
-
-Dual-licensed under **[MIT](../../LICENSE-MIT) OR [Apache-2.0](../../LICENSE-APACHE)** for educational and systems-engineering research.
+Dual-licensed under **[MIT](../../LICENSE-MIT) OR [Apache-2.0](../../LICENSE-APACHE)**.

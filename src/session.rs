@@ -2165,6 +2165,16 @@ impl Session {
         Ok(open_payload(resp, self.session_key_bytes())?)
     }
 
+    /// Encoded `POST` for a message send: request as in [`Self::call_post_payload`], but a body
+    /// that does not decrypt comes back as the raw envelope ([`crate::api_call::open_sent_payload`]),
+    /// so a message the server took is never reported as a certain failure and sent again.
+    pub async fn call_post_sent(&self, base: &str, path: &str, body: &Value) -> Result<Value> {
+        use crate::api_call::{encoded_post_url, open_sent_payload};
+        let enc = self.encoded_params(body)?;
+        let resp = self.post_form(&encoded_post_url(base, path, &self.common_params()), format!("params={enc}")).await?;
+        Ok(open_sent_payload(resp, self.session_key_bytes()))
+    }
+
     /// Same as [`Self::get_encoded`] and fails on any non-zero `error_code`.
     pub async fn get_encoded_checked(&self, base_url: &str, body: &Value) -> Result<Value> {
         Self::check_api_error(self.get_encoded(base_url, body).await?)

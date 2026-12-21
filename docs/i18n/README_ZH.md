@@ -2,107 +2,157 @@
 
 **[Tiếng Việt](../../README.md)** · **[English](README_EN.md)** · **[한국어](README_KO.md)** · **[日本語](README_JA.md)** · **[简体中文](README_ZH.md)**
 
-纯 **Rust**（`eframe`/`egui` + `ratatui`）编写的超轻量 Zalo 桌面客户端，直接连接 Zalo Web/PC API 与 WebSocket —— **无 Electron、无 Chromium、无 Node.js**。
+[![Release](https://img.shields.io/github/v/release/nbzezo/1807zalo?label=release)](https://github.com/nbzezo/1807zalo/releases/latest)
+[![CI](https://github.com/nbzezo/1807zalo/actions/workflows/ci.yml/badge.svg)](https://github.com/nbzezo/1807zalo/actions/workflows/ci.yml)
+[![Website](https://img.shields.io/badge/website-nbzezo.github.io%2F1807zalo-0068FF.svg)](https://nbzezo.github.io/1807zalo/)
+[![Platform](https://img.shields.io/badge/platform-Windows-blue.svg)](https://github.com/nbzezo/1807zalo/releases/latest)
+[![Rust](https://img.shields.io/badge/rust-stable-orange.svg)](https://www.rust-lang.org/)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](../../LICENSE-MIT)
 
-- **快捷入口：** [项目官网](https://ctdozlite.ctdo.net/) · [GitHub Releases](https://github.com/nbzezo/1807zalo/releases) · [安装指南](../CAI_DAT.md)
-- **提交 Issue 前请查阅：** [功能与限制](../TINH_NANG.md) · [已知问题](../DA_BIET.md) · [故障排除](../KHAC_PHUC_SU_CO.md)
+用 **Rust** 编写的 Zalo 桌面客户端（`eframe`/`egui`，终端界面使用 `ratatui`）。直接连接 Zalo Web/PC 的 API 和 WebSocket：**不使用 Electron、Chromium 或 Node.js**。除了消息之外，还有与会话关联的**笔记**和**任务**功能。
 
-![重要声明 —— 免责条款与知识产权说明](../assets/warning-zh.svg)
+`1807zalo` 是从 [`ctdoteam1110/ctdozlite`](https://github.com/ctdoteam1110/ctdozlite) 独立出来的分支（原名 `ctdozlite`，自 `v0.3.0` 起改名）。应用界面和链接的文档均为越南语。
+
+- **下载：** [最新版本](https://github.com/nbzezo/1807zalo/releases/latest) · [安装指南](../CAI_DAT.md) · [快速上手](../BAT_DAU_NHANH.md)
+- **提交 Issue 之前：** [功能与限制](../TINH_NANG.md) · [已知问题](../DA_BIET.md) · [故障排除](../KHAC_PHUC_SU_CO.md)
 
 > [!CAUTION]
-> **免责声明：** 本项目仅用于技术学习与协议互操作性研究，**100% 非商业开源**（无收费、无广告、无遥测），且**与 VNG Corporation 或 Zalo 无任何关联**。72 小时响应下架承诺详见[法律声明与致谢](#-法律声明与致谢)。
+> **免责声明：** 本项目仅用于学习和协议兼容性研究，**非商业**（不收费、无广告、不收集数据），**与 VNG / Zalo 无关**。详见[法律声明与致谢](#法律声明与致谢)。
 
-![Windows 上的 1807zalo 原生界面](../assets/demo-windows.png)
+## 截图
 
----
+| 消息 | 笔记 |
+| :---: | :---: |
+| ![右侧带群组信息的群聊](../assets/screenshots/chat.png) | ![带标签和快速笔记框的网格视图笔记板](../assets/screenshots/ghi-chu.png) |
 
-## v0.1.8 更新亮点
+<sub>截自 Windows 11 浅色模式下的 `v0.13.3`。姓名、头像和内容已模糊处理。</sub>
 
-- **OpenH264 音视频通话全面升级：** 接收视频与画中画采用原生 OpenH264 解码（支持最高 1080p 竖屏），低延迟 `640×480 @ 24fps` 严格 FIFO 推流队列，修复收发音频延迟并新增 RTCP `SR+SDES`、TWCC 反馈、Audio/Video NACK 重传、Opus FEC 及正式版通话日志脱敏。
-- **内置直接打印图片窗口 (`#277`)：** 支持所见即所得预览、旋转/翻转、DPI 估算、8 种纸张尺寸、`1`/`2`/`4`/`9` 宫格排版、文档增强模式、导出 PNG 以及 Win32 GDI / CUPS `lp` 原生打印。
-- **同步、历史与界面稳定性修复：** 统一群组标识 `group_wire_id` 迁移 ([#296](https://github.com/ctdoteam1110/ctdozlite/pull/296))、Sync V2 WebSocket 重连恢复与 `502` 错误去重 ([#295](https://github.com/ctdoteam1110/ctdozlite/pull/295))、修复重启后群组历史隐藏问题 ([#264](https://github.com/ctdoteam1110/ctdozlite/pull/264))、消息合并时保持聊天滚动位置稳定 ([#270](https://github.com/ctdoteam1110/ctdozlite/pull/270))、保留纯文本气泡换行 ([#292](https://github.com/ctdoteam1110/ctdozlite/pull/292)) 及设置目录选择器后台线程化 ([#283](https://github.com/ctdoteam1110/ctdozlite/pull/283))。
-- **前置 `v0.1.7` 核心底座：** 纯 Rust iOS Sync V2 ([#274](https://github.com/ctdoteam1110/ctdozlite/pull/274))、macOS `Cmd+V` 剪贴板修复 ([#273](https://github.com/ctdoteam1110/ctdozlite/pull/273))、免打扰双向同步与 `download_dir` ([#269](https://github.com/ctdoteam1110/ctdozlite/pull/269), [#275](https://github.com/ctdoteam1110/ctdozlite/pull/275))、`session_vault` 本地加密、SQLite v8 隔离与 40+ 格式预览。
+## 新功能
 
-## ⚡ 实测性能对比 (`v0.1.8`)
+最新版本：**[`v0.13.3`](https://github.com/nbzezo/1807zalo/releases/tag/v0.13.3)**（2026-12-21）。完整记录见 [CHANGELOG](../../CHANGELOG.md)（越南语）。
 
-| 指标 (Windows 11, `--release`) | 官方 Electron 客户端 | `1807zalo` (Rust 原生) |
-| :--- | :--- | :--- |
-| **待机内存 (Working Set)** | 1,800 – 1,975 MB | **~97 MB** *(节省 >94%)* |
-| **后台进程数** | 7 个进程 | **单一原生进程 (1 个)** |
-| **窗口冷启动耗时** | 2.5 – 4.0 秒 | **~0.04 – 0.15 秒** |
-| **运行时依赖** | Chromium + Node.js | **纯原生二进制**（仅视频通话可选依赖 `ffmpeg`） |
+- **`0.13.x`**：任务新增**看板**视图（在 待办 / 进行中 / 等待 / 已完成 之间拖动卡片），快速添加能理解自然表达（如越南语的“明天下午 3 点”“下周五”），多选，右键菜单，在任何界面按 `Ctrl+J`。消息连接卡住时会自动重连；中途切换账号时操作不再落到其他账号；日志不再记录敏感数据。
+- **`0.12.0`**：便签风格的笔记：12 种纸张颜色，直接在卡片上操作，撤销，筛选，拖放排序，将笔记作为独立窗口贴在屏幕上，在任何界面按 `Ctrl+Shift+N`。
+- **`0.11.0`**：长会话滚动更流畅（只绘制屏幕附近的消息），“加载更多”按页读取，点击引用即使原消息尚未加载也能打开，会话内搜索也包括磁盘上保存的旧消息。
+- **`0.6.0` – `0.10.0`**：新增**笔记**和**任务 / 预约**（列表，日/周/月日历，提醒，与会话共用的标签），浮动详情窗口，随 Windows 启动，更新后显示“新功能”对话框，发出的消息立即以“发送中…”状态显示。
+- **`0.3.0` – `0.5.0`**：改名为 `1807zalo` 并换用新标志，跟随系统字体，会话密度，可折叠的导航栏，统一的字号体系，快捷键（`Ctrl+K`、`Ctrl+/`），屏幕阅读器支持。
 
----
+**即将发布**（已合并到 `main`，尚未发布）：断线时显示带“重试”按钮的横幅，代理也作用于消息连接，文件下载显示进度、可取消并在网络不稳定时续传，消息按顺序发送且关闭应用时不会丢失。
 
-## ✨ 核心功能亮点
+## 功能
 
-- **实时聊天与富媒体：** 单聊、群聊、我的云盘、引用回复、转发、表情回应、群投票（Polls）、UTF-16 `@提及`、`Ctrl+V` / `Cmd+V` 粘贴截图、越南语贴纸联想，以及内置 40+ 格式 PDF/SVG/Office/压缩包/代码预览。
-- **双端历史消息同步：** 纯 Rust 实现的 iOS Sync V2（`#274`，默认无需 Wasmtime），超时自动回退至 Android Sync V1（RSA-2048 + AES-256 + LZMA2）。
-- **三层存储管理与多账号：** 按账号隔离 SQLite WAL（`accounts/<uin>_history.db`），清晰拆分 **媒体 / 缓存 / 系统数据** 占用，支持一键清理缓存与迁移存储目录。
-- **4 位 PIN 应用锁与系统托盘：** 快捷锁定（`Ctrl+L`）、空闲/休眠自动上锁、锁屏隐藏通知内容，支持 Windows 与 Linux 原生托盘。
-- **纯 Rust 音视频通话与双界面：** 原生 ZRTP、Opus 音频与 H.264 视频通话；同时提供 `egui` 桌面界面与 `ratatui` 终端界面、本地 REST/MCP 服务、Rhai 脚本及 Telegram 双向桥接。
+- **消息：** 一对一聊天、群组、我的云；引用回复、转发、表情回应、置顶、撤回、编辑、投票、`@提及`、定时消息、按账号自动回复；用 `Ctrl+V` 粘贴图片；预览 PDF、Word、Excel、PowerPoint、CSV、压缩包和源代码。
+- **笔记：** 文本或清单，颜色，置顶，标签，图片和文件附件，从消息创建，提醒，归档，回收站，贴到屏幕。
+- **任务与预约：** 按截止日期的列表，看板视图，日/周/月日历，优先级，标签，重复任务，提醒，关联会话和原始消息。
+- **历史与搜索：** 从手机同步历史（纯 Rust 的 Sync V2，Sync V1 作为后备），每个账号独立的 SQLite 数据库，越南语无声调搜索（SQLite FTS5）。
+- **多账号：** 数据、下载和操作按账号分开；无需退出即可切换账号。
+- **一对一语音和视频通话：** 使用 `cpal` + `opus` 音频、H.264 视频，无需 `ZaloCall.exe`。
+- **安全：** 登录会话在磁盘上加密（Windows 使用 DPAPI），PIN 锁（`Ctrl+L`），空闲时自动锁定，隐藏通知内容。
+- **自动化：** 本地 REST/MCP（未读消息、发送消息、发送文件、定时消息），Rhai 脚本，Telegram ↔ Zalo 桥接，使用自选 LLM 端点的 AI 助手。
+- **界面：** 浅色/深色，跟随系统字体，三档密度，键盘快捷键（`Ctrl+/` 查看全部），支持 NVDA/讲述人；从 GitHub Releases 自动更新。
 
----
+各功能状态：[docs/TINH_NANG.md](../TINH_NANG.md)。
 
-## 📥 下载安装与常用命令
+## 安装
 
-前往 **[GitHub Releases](https://github.com/nbzezo/1807zalo/releases)** 下载对应系统的预编译包：
+从 **[GitHub Releases](https://github.com/nbzezo/1807zalo/releases/latest)** 下载（Windows 10/11，x86_64）：
 
-| 操作系统 | 安装包类型 | 使用方式 |
-| :--- | :--- | :--- |
-| **Windows** | `.exe` 安装版 / 便携版 `.exe` | 运行安装程序或直接打开 `1807zalo.exe` |
-| **macOS** | `.dmg` (`arm64`, `x86_64`, Universal) | 打开 `.dmg`，将 `1807zalo.app` 拖入 `/Applications` |
-| **Linux** | `.deb`, `.rpm`, `.AppImage`, `.tar.gz` | 使用包管理器安装，或 `chmod +x` 后直接运行 `.AppImage` |
-
-| 常用 CLI 参数 | 说明 |
+| 文件 | 用途 |
 | :--- | :--- |
-| `1807zalo --gui` | 启动桌面图形界面 *(默认)* |
-| `1807zalo --tui --qr` | 启动终端界面 (TUI) 并立即生成登录二维码 |
-| `1807zalo --data-dir <PATH> --gui` | 自定义会话、数据库、媒体与缓存目录 |
-| `1807zalo --logout` | 清除本地登录会话并退出 |
+| `1807zalo-<版本>-setup-windows-x86_64.exe` | 安装程序：添加开始菜单快捷方式和卸载程序 |
+| `1807zalo-<版本>-portable-windows-x86_64.exe` | 免安装，直接运行 |
+| `1807zalo-<版本>-portable-windows-x86_64.zip` | 免安装，与许可证文件一起压缩 |
+| `SHA256SUMS.txt` | 用于校验下载文件的校验和 |
+
+在 PowerShell 中校验：
+
+```powershell
+Get-FileHash .\1807zalo-0.13.3-setup-windows-x86_64.exe -Algorithm SHA256
+```
+
+安装后，应用会从 GitHub Releases 检查新版本（设置 → 应用版本）。
+
+> [!NOTE]
+> 发布版本仅支持 Windows。Linux（`.deb`、`.rpm`、`.AppImage`、`.tar.gz`）和 macOS（`.dmg`）安装包没有发布，可以按下面的方法从源代码构建。
+
+### 常用命令行选项
+
+| 命令 | 作用 |
+| :--- | :--- |
+| `1807zalo` | 打开桌面界面（默认） |
+| `1807zalo --tui --qr` | 打开终端界面并用二维码登录 |
+| `1807zalo --data-dir <文件夹>` | 为会话、数据、媒体和缓存使用单独的文件夹 |
+| `1807zalo --print-data-dir` | 显示正在使用的数据文件夹 |
+| `1807zalo --proxy <url>` | 通过 HTTP 或 SOCKS5 代理连接 |
+| `1807zalo --check-update` | 检查新版本 |
+| `1807zalo --dev` | 显示网络诊断面板 |
+| `1807zalo --logout` | 退出登录并删除本机保存的会话 |
+| `1807zalo --version` | 显示版本 |
+
+快捷键和其他选项：[docs/HUONG_DAN_SU_DUNG.md](../HUONG_DAN_SU_DUNG.md)。
 
 <details>
-<summary><b>🛠️ 从源码编译 (Rust 1.75+ & CMake 3.15+)</b></summary>
+<summary><b>从源代码构建</b></summary>
+
+需要 **Rust stable**、**CMake 3.15+** 和 C/C++ 编译器（用于静态构建 `libopus` 和 `sqlite3`）。使用 CMake 4.x 时，请设置 `CMAKE_POLICY_VERSION_MINIMUM=3.5`。
+
+Windows（PowerShell）：
+
+```powershell
+git clone https://github.com/nbzezo/1807zalo.git
+cd 1807zalo
+$env:CMAKE_POLICY_VERSION_MINIMUM = "3.5"
+cargo build --release --locked --bin 1807zalo
+```
+
+输出：`target\release\1807zalo.exe`。
+
+Linux（Ubuntu/Debian，未定期测试）：
 
 ```bash
-git clone https://github.com/ctdoteam1110/ctdozlite.git
-cd 1807zalo
+sudo apt install -y build-essential cmake pkg-config libasound2-dev libxcb-render0-dev \
+  libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libgtk-3-dev zenity xclip wl-clipboard
 CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --locked --bin 1807zalo
 ```
+
+提交 PR 前的检查：
+
+```bash
+python -B scripts/check_invariants.py
+cargo test --locked
+cargo clippy --all-targets -- -D warnings
+```
+
 </details>
 
----
-
-## 🔒 安全与数据隐私
-
-![安全警告 —— 会话密钥保护与本地数据隐私](../assets/security-zh.svg)
+## 安全与隐私
 
 > [!CAUTION]
-> - **保护会话凭证 ([`SESSION_SECURITY.md`](../../SESSION_SECURITY.md))：** 从 `v0.1.7` 起 `session.json` 由 `session_vault` 加密落盘（Windows DPAPI；macOS/Linux 绑定机器与用户的 AEAD 密钥），内含免密访问账号的 `zpw_sek`、`zpw_enk` 密钥。**严禁分享、附带至 Issue 或向 Git 提交** `session.json`、`*.db`、`app_settings.json`、`*.log`。若意外泄露，请立即在手机端 Zalo 远程退出登录。
-> - **本地优先隐私：** 默认仅连接 Zalo 官方服务器；仅当您主动启用 **AI 助手** 或 **Telegram 桥接** 时，对应数据才会发往您自行配置的服务。
+> - `session.json`（由 `session_vault` 加密）包含登录会话 `zpw_sek`、`zpw_enk` 和 IMEI。**切勿发送、附加到 Issue 或提交** `session.json`、`*.db`、`app_settings.json`、`*.log`。如果不慎泄露，请在手机上的 Zalo 中打开 *设置 → 账号与安全 → 登录记录*，将该设备退出登录。详情：[SESSION_SECURITY.md](../../SESSION_SECURITY.md)。
+> - 应用只连接 Zalo 服务器和 GitHub（用于检查更新）。只有在你自己开启 **AI 助手** 或 **Telegram ↔ Zalo 桥接** 时，聊天内容才会发送给第三方。
 
----
+## 文档
 
-## 🏆 核心贡献者 (Key Contributors)
+所有文档均为越南语。
 
-| 贡献者 | GitHub | 主要贡献 |
-| :--- | :--- | :--- |
-| **TIPC1110** | [@TIPC1110](https://github.com/TIPC1110) | 核心协议架构、VoIP 引擎、`egui` 框架、通讯录/动态、PIN 应用锁、三层存储管理与版本发布 |
-| **Đỗ Trung Thành** | [@thanhdo1110](https://github.com/thanhdo1110) | 模块化 GUI、Atom One Dark、MCP/REST API、定时消息、自动更新器及修复 25+ 项 Issue |
-| **Thuong Tin** | [@thuongtin](https://github.com/thuongtin) | 10 项 PR：`--data-dir`、macOS 辅助组件、原子会话写入、媒体缓存、消息唯一标识去重与引用跳转 |
-| **社区核心贡献** | [@cuongdm75](https://github.com/cuongdm75) · [@Fin12n](https://github.com/Fin12n) · [@hoanglong149](https://github.com/hoanglong149) · [@ngxccc](https://github.com/ngxccc) · [@TraiNguyenVan](https://github.com/TraiNguyenVan) · [@ducseul](https://github.com/ducseul) · [@gr219](https://github.com/gr219) · [@GrootTheDeveloper](https://github.com/GrootTheDeveloper) · [@minhngoc2512](https://github.com/minhngoc2512) · [@Leoaxo098](https://github.com/Leoaxo098) · [@ziq3](https://github.com/ziq3) · [@NamGTitm](https://github.com/NamGTitm) · [@Keinamvy](https://github.com/Keinamvy) · [@NguyenThoaizippro](https://github.com/NguyenThoaizippro) · [@thanhtrieunguyen](https://github.com/thanhtrieunguyen) | 纯 Rust Sync V2（`#274`）、macOS `Cmd+V`/`NSImage`（`#273`）、静音同步与 `download_dir`（`#269`、`#275`）、Sync V2 / TUI LLM 助手 / Telegram 桥接（`@hoanglong149`）、文件卡片/转发、Linux 输入法修复、多账号、托盘、Twemoji 与群投票 |
+| 文档 | 内容 |
+| :--- | :--- |
+| [功能与限制](../TINH_NANG.md) | 各功能的实际状态 |
+| [安装](../CAI_DAT.md) · [使用](../HUONG_DAN_SU_DUNG.md) · [备份](../HUONG_DAN_SAO_LUU_ZALO.md) | 安装、SHA-256 校验、快捷键、命令行选项、数据备份 |
+| [架构](../KIEN_TRUC_HE_THONG.md) · [协议](../GIAO_THUC_ZALO.md) · [界面设计](../DESIGN.md) | UI/工作线程流程、SQLite WAL、参数加密、配色与字号 |
+| [故障排除](../KHAC_PHUC_SU_CO.md) · [Telegram 桥接](../CAU_TELEGRAM_ZALO.md) | 常见错误码、桥接设置 |
+| [AGENTS.md](../../AGENTS.md) · [SESSION_SECURITY.md](../../SESSION_SECURITY.md) | 贡献规则、安全和自动检查 |
 
-👉 完整 **117+ 位贡献者荣誉榜**：**[Contributors Wall](https://ctdozlite.ctdo.net/contributors.html)**。
+## 法律声明与致谢
 
----
+`1807zalo` 感谢 **VNG Corporation** 和 **Zalo** 团队打造了服务越南数千万用户的即时通讯平台。
 
-## 🙏 法律声明与致谢
+- **不拥有商标，不再分发原始代码：** 本应用为协议兼容性研究而用 Rust 独立重写。本项目不拥有 `Zalo` 商标（仅用于说明兼容性），也不包含 Zalo 的二进制文件或原始资源。
+- **第三方资源：** `src/assets/ami_fat_cat/` 中的图片归原作者所有，所有者提出要求后会立即删除。
+- **72 小时内回应：** 通过 [GitHub Issues](https://github.com/nbzezo/1807zalo/issues) 提出的合法请求（删除、改名、修改内容）将在 72 小时内得到回应。
 
-衷心感谢 **VNG Corporation** 与 **Zalo** 团队打造了服务数千万用户的优秀即时通讯平台。
+**上游项目致谢：** 核心部分（协议、语音/视频通话、历史同步、`egui` 界面、REST/MCP）来自 [`ctdozlite`](https://github.com/ctdoteam1110/ctdozlite)，由 **TIPC1110**、**Đỗ Trung Thành** 和 100 多位贡献者共同打造。完整名单：[ctdozlite 贡献者](https://ctdozlite.ctdo.net/contributors.html)。
 
-- **独立重写与商标声明：** 所有代码均基于公开协议学习，使用 Rust 从零独立实现，发布包中不含任何 Zalo 专有二进制文件。`Zalo` 名称仅作协议兼容性的描述性说明。
-- **第三方素材与 72 小时处理承诺：** 测试贴纸 `src/assets/ami_fat_cat/` 归原权利人所有，如有要求将立即移除（旧版 `web-bundle/` 目录已从仓库彻底删除）；收到 VNG/Zalo 或权利人通过 **GitHub Issues** 或维护者邮箱提出的合法请求后，承诺在 **72 小时内响应并执行**。
+## 许可证
 
-## 📜 开源许可证
-
-基于 **[MIT](../../LICENSE-MIT) OR [Apache-2.0](../../LICENSE-APACHE)** 双重许可证分发，仅供学术交流与系统工程研究。
+采用 **[MIT](../../LICENSE-MIT) OR [Apache-2.0](../../LICENSE-APACHE)** 双许可证发布。

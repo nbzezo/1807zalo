@@ -1,0 +1,3 @@
+# P2b – cargo clippy --all-targets -- -D warnings
+    Finished `dev` profile [unoptimized] target(s) in 36.19s
+0 cảnh báo, mã thoát 0
