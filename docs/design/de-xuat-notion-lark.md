@@ -300,3 +300,25 @@ cần người dùng kiểm tra trên máy.
 | 3 | Mô hình khối (11 loại khối, đánh dấu chữ **đậm** / *nghiêng* / ~~gạch~~ / `mã`); menu “/”; gõ nhanh Markdown; Enter / Backspace tách, nối khối; menu ⋮⋮ (chuyển loại, lên / xuống, nhân bản, xóa); thẻ xem trước khối và tích việc ngay trên thẻ; `body` / `checklist_json` vẫn được ghi | Di chuyển khối bằng menu và Alt+Shift+↑/↓ thay cho kéo thả; định dạng chữ bằng phím tắt (Ctrl+B/I/E, Ctrl+Shift+X) thay cho thanh nổi; không lưu `preview_json`, xem trước tính từ khối | Màu khối; dán nhiều dòng thành nhiều khối; dán ảnh thành khối |
 | 4 | Trang con (đường dẫn trang cha, mục Trang con, thẻ cha hiện số trang con); Toàn trang = cửa sổ phóng to cạnh cây trang 260px (Về bảng thẻ, Trang mới, Đã ghim, cây nhiều cấp thu / mở); “Trên trang này” khi màn ≥ 1320px; số từ; trang con theo trang cha vào / ra thùng rác; Mô tả công việc dùng trình soạn khối | Xóa vĩnh viễn trang cha thì trang con thành trang gốc (không xóa theo) | Tìm trong mọi trang (Ctrl+P); lối tắt Ghi nhanh / Gần đây / Có nhắc lịch; kéo thả trong cây; biểu tượng trang; khối Zalo (trích tin nhắn) |
 | 5 | Dòng thời gian (Ngày / Tuần / Tháng, vạch Hôm nay, mốc, kéo thanh dời lịch, kéo hai đầu đổi bắt đầu / hạn, mũi tên phụ thuộc); Bộ lọc đã lưu; Gửi tóm tắt / một việc vào hội thoại (chỉ điền ô soạn, không tự gửi); phụ thuộc “Sau việc” | Việc chưa có ngày: bấm vào lưới để đặt hạn thay cho kéo vào lưới; chọn được mọi hội thoại, không chỉ nhóm | Dời việc A thì hỏi dời việc B theo |
+
+### 5.1 Đợt bổ sung (21/12/2026)
+
+Đã làm tiếp các mục “Chưa làm” ở bảng trên. Kiểm tra lại bằng clippy, `check_invariants.py` và
+toàn bộ `cargo test`; vẫn **chưa chạy thử giao diện bằng mắt**.
+
+| Mục | Cách làm |
+| :-- | :-- |
+| CL-27 lưu ngay | Việc đã lưu: ngăn chi tiết tự lưu sau 1 giây không sửa, không đóng ngăn; sửa trong lúc đang lưu vẫn được giữ và lưu ở lượt sau. Việc mới vẫn bấm “Tạo công việc”. Nút Lưu / Hủy giữ lại cho Ctrl+S và để đóng |
+| Kéo việc giữa các Mục | Khi danh sách nhóm theo Mục: kéo dòng việc thả vào Mục khác hoặc “Chưa xếp mục” |
+| Hoàn thành việc cha | Tích việc cha (dòng, thẻ Bảng thả vào Hoàn thành) còn việc con mở: hỏi “Chỉ việc này” / “Hoàn thành cả việc con” |
+| Bảng / Lịch theo danh sách | Bảng và Lịch chỉ hiện việc của danh sách đang mở |
+| Dời việc phụ thuộc | Kéo thanh việc A trên Dòng thời gian: nếu có việc chờ A thì hỏi “Chỉ dời việc này” / “Dời cả việc chờ” |
+| Dán nhiều dòng | Dán văn bản nhiều dòng thành nhiều khối, nhận tiền tố Markdown (`#`, `-`, `[ ]`, khối mã…) |
+| Tìm trong mọi trang | Ctrl+P trên màn Ghi chú: tìm tiêu đề và nội dung khối, ↑/↓ chọn, Enter mở ghi chú và đặt con trỏ vào khối khớp |
+| Kéo thả trong cây trang | Kéo trang thả lên trang khác để thành trang con; thả lên “Trang của tôi” để thành trang gốc; chặn thả tạo vòng |
+| Khối Zalo | Menu tin nhắn “Trích vào ghi chú đang mở”: thêm khối Tin nhắn Zalo (tên người gửi, “Mở tin gốc”) cuối ghi chú đang mở |
+
+Còn lại, chưa làm: dán ảnh thành khối (egui 0.29 chỉ đưa chữ khi dán, cần thêm đọc ảnh từ clipboard
+riêng cho từng hệ điều hành); kéo đổi bề rộng cột và các cột thêm; màu khối; biểu tượng trang; lối
+tắt Ghi nhanh / Gần đây / Có nhắc lịch trong cây trang; tự lưu khi đóng ngăn trong lúc đang lưu
+(hiện vẫn hỏi “Bỏ thay đổi?” nếu đóng ngay trong giây đang lưu).
