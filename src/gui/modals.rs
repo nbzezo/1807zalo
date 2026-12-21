@@ -123,6 +123,22 @@ fn settings_pill_btn(
     ui.add(btn).on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// Button pressed on a toast this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToastClick {
+    Dismiss,
+    Retry,
+    Undo,
+    Reveal,
+}
+
+/// What drawing one toast reported back to the queue.
+struct ToastCard {
+    height: f32,
+    hovered: bool,
+    click: Option<ToastClick>,
+}
+
 fn settings_card_frame(pal: &ThemePalette) -> egui::Frame {
     egui::Frame::none()
         .fill(pal.bg_elevated)
@@ -134,6 +150,35 @@ fn settings_card_frame(pal: &ThemePalette) -> egui::Frame {
         .inner_margin(Margin::symmetric(16.0, 12.0))
 }
 
+/// Temp-memory key holding the settings label a search result asked to scroll to.
+const SETTINGS_SCROLL_TARGET: &str = "settings_search_scroll_target";
+
+/// Scroll the settings body to this row when a search result picked `title`.
+pub(super) fn settings_scroll_anchor(ui: &mut egui::Ui, title: &str) {
+    let id = Id::new(SETTINGS_SCROLL_TARGET);
+    if ui.ctx().data(|d| d.get_temp::<&'static str>(id)).is_some_and(|t| t == title) {
+        ui.scroll_to_cursor(Some(Align::TOP));
+        ui.ctx().data_mut(|d| d.remove::<&'static str>(id));
+    }
+}
+
+/// `SettingsTab` of a search result (`settings_search` cannot see the private enum).
+fn settings_tab_from_search(tab: super::settings_search::SearchTab) -> SettingsTab {
+    use super::settings_search::SearchTab as S;
+    match tab {
+        S::General => SettingsTab::General,
+        S::Account => SettingsTab::Account,
+        S::Privacy => SettingsTab::Privacy,
+        S::Sync => SettingsTab::Sync,
+        S::DataStorage => SettingsTab::DataStorage,
+        S::Appearance => SettingsTab::Appearance,
+        S::Notifications => SettingsTab::Notifications,
+        S::Messages => SettingsTab::Messages,
+        S::Utilities => SettingsTab::Utilities,
+        S::Update => SettingsTab::Update,
+    }
+}
+
 fn settings_section_header(
     ui: &mut egui::Ui,
     width: f32,
@@ -142,6 +187,7 @@ fn settings_section_header(
     right_badge: Option<&str>,
     pal: &ThemePalette,
 ) {
+    settings_scroll_anchor(ui, title);
     ui.allocate_ui(Vec2::new(width, 20.0), |ui| {
         ui.set_width(width);
         ui.horizontal(|ui| {
@@ -199,6 +245,7 @@ fn settings_toggle_row(
     value: &mut bool,
     pal: &ThemePalette,
 ) -> egui::Response {
+    settings_scroll_anchor(ui, title);
     let text_w = (card_w - 56.0).max(140.0);
     let has_sub = subtitle.is_some_and(|s| !s.is_empty());
     let mut toggle_resp: Option<egui::Response> = None;
@@ -221,7 +268,7 @@ fn settings_toggle_row(
                 }
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                toggle_resp = Some(render_toggle_switch(ui, value, pal));
+                toggle_resp = Some(render_toggle_switch(ui, value, title, pal));
             });
         });
     });
@@ -236,6 +283,7 @@ fn settings_radio_row(
     subtitle: Option<&str>,
     pal: &ThemePalette,
 ) -> bool {
+    settings_scroll_anchor(ui, title);
     let text_w = (card_w - 42.0).max(140.0);
     let has_sub = subtitle.is_some_and(|s| !s.is_empty());
     let row_resp = clickable_full_row(ui, pal, |ui| {
@@ -281,6 +329,7 @@ fn settings_slider_row(
     display_text: &str,
     pal: &ThemePalette,
 ) -> bool {
+    settings_scroll_anchor(ui, title);
     let (min, max, step) = range;
     let mut changed = false;
     let enabled = ui.is_enabled();
@@ -1341,7 +1390,7 @@ impl ZaloGuiApp {
 
     pub(super) fn trigger_phone_sync(&mut self, ctx: &egui::Context) {
         if crate::history_sync::PHONE_SYNC_RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
-            self.show_toast("⚠️ Tiến trình đồng bộ điện thoại đang chạy");
+            self.show_toast_kind("⚠️ Tiến trình đồng bộ điện thoại đang chạy", super::toast::ToastKind::Warning);
             ctx.request_repaint();
             return;
         }
@@ -1372,8 +1421,9 @@ impl ZaloGuiApp {
             self.phone_sync_last_report = None;
             self.show_toast("📲 Đang gửi lại yêu cầu đồng bộ tới điện thoại…");
         } else {
-            self.show_toast(
+            self.show_toast_kind(
                 "⚠️ Tiến trình nền không khả dụng — không thể gửi lại yêu cầu đồng bộ",
+                super::toast::ToastKind::Warning,
             );
         }
         ctx.request_repaint();
@@ -1381,7 +1431,7 @@ impl ZaloGuiApp {
 
     pub(super) fn trigger_group_cloud_sync(&mut self, ctx: &egui::Context) {
         if crate::history_sync::RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
-            self.show_toast("⚠️ Tiến trình đồng bộ Nhóm & Cloud đang chạy");
+            self.show_toast_kind("⚠️ Tiến trình đồng bộ Nhóm & Cloud đang chạy", super::toast::ToastKind::Warning);
             ctx.request_repaint();
             return;
         }
@@ -2183,31 +2233,69 @@ impl ZaloGuiApp {
         if !super::toast_overlay_allows_standard_toast(is_locked) {
             return;
         }
-        let Some((ref text, ts)) = self.toast_notice else {
-            return;
-        };
-        let text = text.clone();
-        let reveal_path = if allow_interact {
-            self.toast_reveal_path.clone()
-        } else {
-            None
-        };
-        let kind = self.toast_kind;
-        let retry = if allow_interact { self.toast_retry.clone() } else { None };
-        let undo = if allow_interact { self.toast_undo.clone() } else { None };
-        let lifetime = super::toast::toast_lifetime_ms(kind, text.chars().count(), reveal_path.is_some() || undo.is_some());
-        let elapsed_ms = ts.elapsed().as_millis() as u64;
-        if lifetime.is_some_and(|l| elapsed_ms > l) {
-            self.clear_toast();
+        let now = ctx.input(|i| i.time);
+        self.toasts.expire(now, super::ToastAction::extends_lifetime);
+        if self.toasts.is_empty() {
             return;
         }
+        let newest_first: Vec<super::toast::ToastEntry<super::ToastAction>> =
+            self.toasts.entries().iter().rev().cloned().collect();
+        let mut stack_offset = 0.0_f32;
+        let mut picked: Option<(u64, ToastClick)> = None;
+        for entry in &newest_first {
+            let card = self.render_toast_card(ctx, pal, entry, now, stack_offset, allow_interact);
+            stack_offset += card.height + 8.0;
+            if card.hovered {
+                self.toasts.hold(entry.id, now);
+            }
+            if let Some(click) = card.click {
+                picked = Some((entry.id, click));
+            }
+        }
+        if let Some((id, click)) = picked {
+            let action = self.toasts.dismiss(id).and_then(|e| e.action);
+            match (click, action) {
+                (ToastClick::Retry, Some(super::ToastAction::Retry(retry))) => self.run_retry_action(retry),
+                (ToastClick::Undo, Some(super::ToastAction::Undo(undo))) => self.run_undo_action(undo),
+                (ToastClick::Reveal, Some(super::ToastAction::Reveal(path))) => {
+                    super::reveal_in_file_manager(&path);
+                }
+                _ => {}
+            }
+        }
+        ctx.request_repaint_after(Duration::from_millis(60));
+    }
+
+    /// Draw one queued toast `stack_offset` points away from the corner and report its height,
+    /// hover and which button was clicked.
+    fn render_toast_card(
+        &mut self,
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+        entry: &super::toast::ToastEntry<super::ToastAction>,
+        now: f64,
+        stack_offset: f32,
+        allow_interact: bool,
+    ) -> ToastCard {
+        let screen = ctx.screen_rect();
+        let text = entry.text.clone();
+        let kind = entry.kind;
+        let action = if allow_interact { entry.action.clone() } else { None };
+        let (retry, undo, reveal_path) = match action {
+            Some(super::ToastAction::Retry(r)) => (Some(r), None, None),
+            Some(super::ToastAction::Undo(u)) => (None, Some(u), None),
+            Some(super::ToastAction::Reveal(p)) => (None, None, Some(p)),
+            None => (None, None, None),
+        };
+        let lifetime = entry.lifetime_ms(super::ToastAction::extends_lifetime);
+        let elapsed_ms = entry.elapsed_ms(now);
         let slide = if self.settings.animations_enabled {
             let dur = (0.18 / self.settings.normalized_animation_speed()).max(0.05);
-            let raw = (ts.elapsed().as_secs_f32() / dur).clamp(0.0, 1.0);
+            let raw = ((now - entry.shown_at).max(0.0) as f32 / dur).clamp(0.0, 1.0);
             if raw < 1.0 {
                 ctx.request_repaint();
             }
-            self.anim_value(ctx, Id::new("floating_toast_slide"), raw, 0.08)
+            self.anim_value(ctx, Id::new(("floating_toast_slide", entry.id)), raw, 0.08)
         } else {
             ctx.request_repaint_after(Duration::from_millis(60));
             1.0
@@ -2227,7 +2315,11 @@ impl ZaloGuiApp {
             18.0
         };
         let lower = text.to_lowercase();
-        let (accent_col, badge_icon) = if kind == super::toast::ToastKind::Error
+        let (accent_col, badge_icon) = if kind == super::toast::ToastKind::Warning {
+            (pal.warning, lucide::INFO)
+        } else if kind == super::toast::ToastKind::Success {
+            (pal.accent_online, lucide::CHECK)
+        } else if kind == super::toast::ToastKind::Error
             || text.contains('⚠')
             || lower.contains("thất bại")
             || lower.contains("không thể")
@@ -2272,11 +2364,11 @@ impl ZaloGuiApp {
         let mut undo_clicked = false;
         let mut dismiss_clicked = false;
         let (toast_align, toast_offset) = if self.tasks_ui.open || self.notes_ui.open {
-            (egui::Align2::RIGHT_BOTTOM, Vec2::new(-16.0, -16.0 + slide_y))
+            (egui::Align2::RIGHT_BOTTOM, Vec2::new(-16.0, -16.0 - stack_offset + slide_y))
         } else {
-            (egui::Align2::RIGHT_TOP, Vec2::new(-16.0, top_gap - slide_y))
+            (egui::Align2::RIGHT_TOP, Vec2::new(-16.0, top_gap + stack_offset - slide_y))
         };
-        let area = egui::Area::new(Id::new("floating_toast_notice"))
+        let area = egui::Area::new(Id::new(("floating_toast_notice", entry.id)))
             .order(egui::Order::Tooltip)
             .anchor(toast_align, toast_offset)
             .interactable(true)
@@ -2470,42 +2562,22 @@ impl ZaloGuiApp {
             &text,
             kind == super::toast::ToastKind::Error,
         );
-        if dismiss_clicked {
-            self.clear_toast();
-            return;
-        }
-        if retry_clicked {
-            self.clear_toast();
-            if let Some(action) = retry {
-                self.run_retry_action(action);
-            }
-            return;
-        }
-        if undo_clicked {
-            self.clear_toast();
-            if let Some(action) = undo {
-                self.run_undo_action(action);
-            }
-            return;
-        }
-        if let Some(path) = reveal_path {
-            if reveal_clicked {
-                super::reveal_in_file_manager(&path);
-                self.clear_toast();
-                return;
-            }
-        }
-        if lifetime.is_some()
+        let click = if dismiss_clicked {
+            Some(ToastClick::Dismiss)
+        } else if retry_clicked {
+            Some(ToastClick::Retry)
+        } else if undo_clicked {
+            Some(ToastClick::Undo)
+        } else if reveal_clicked {
+            Some(ToastClick::Reveal)
+        } else {
+            None
+        };
+        let hovered = lifetime.is_some()
             && ctx
                 .input(|i| i.pointer.hover_pos())
-                .is_some_and(|p| area.response.rect.contains(p))
-        {
-            // Pause auto-dismiss while the user hovers to read the toast.
-            if let Some((_, ts)) = self.toast_notice.as_mut() {
-                *ts = std::time::Instant::now() - Duration::from_millis(800);
-            }
-        }
-        ctx.request_repaint_after(Duration::from_millis(60));
+                .is_some_and(|p| area.response.rect.contains(p));
+        ToastCard { height: area.response.rect.height(), hovered, click }
     }
 
     pub(super) fn render_phone_lookup_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
@@ -2874,7 +2946,7 @@ impl ZaloGuiApp {
         let dir_path = match pick {
             FolderPick::Picked(p) => p,
             FolderPick::LaunchFailed(e) => {
-                self.show_toast(format!("⚠️ {e}"));
+                self.show_toast_kind(format!("⚠️ {e}"), super::toast::ToastKind::Warning);
                 return;
             }
             FolderPick::Cancelled => return,
@@ -2899,7 +2971,7 @@ impl ZaloGuiApp {
                             dir_path.display()
                         ));
                     }
-                    Err(e) => self.show_toast(format!("⚠️ {e}")),
+                    Err(e) => self.show_toast_kind(format!("⚠️ {e}"), super::toast::ToastKind::Warning),
                 }
             }
             PickPurpose::MigrateDir | PickPurpose::MigrateFile => {
@@ -2960,6 +3032,91 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Mark settings dirty; the file is written once changes stay quiet for 300 ms (at most 1 s
+    /// after the first change), see `settings_search::SaveDebouncer`.
+    fn save_settings_soon(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        self.settings_save_debounce.mark(now);
+        if let Some(delay) = self.settings_save_debounce.delay_until_due(now) {
+            ctx.request_repaint_after(Duration::from_secs_f64(delay));
+        }
+    }
+
+    /// Write settings now and drop any pending coalesced write.
+    fn save_settings_now(&mut self) {
+        self.settings_save_debounce.take();
+        self.settings.save();
+    }
+
+    /// Write a pending coalesced settings change at once, e.g. before hiding to the tray where
+    /// frames may stop.
+    pub(super) fn flush_pending_settings(&mut self) {
+        if self.settings_save_debounce.is_pending() {
+            self.save_settings_now();
+        }
+    }
+
+    /// Run once per frame: write coalesced settings changes whose quiet period has passed.
+    pub(super) fn flush_settings_if_due(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        if self.settings_save_debounce.due(now) {
+            self.save_settings_now();
+        } else if let Some(delay) = self.settings_save_debounce.delay_until_due(now) {
+            ctx.request_repaint_after(Duration::from_secs_f64(delay));
+        }
+    }
+
+    /// Sidebar list of settings matching the search box; a click opens the tab and scrolls to
+    /// the matching row.
+    fn settings_search_results(&mut self, ui: &mut egui::Ui, w: f32, pal: &ThemePalette) {
+        use super::settings_search::{search, tab_title, NO_MATCH_TEXT, SEARCH_LIMIT};
+        let hits = search(&self.settings_search_query, SEARCH_LIMIT);
+        if hits.is_empty() {
+            ui.add_space(6.0);
+            ui.label(RichText::new(NO_MATCH_TEXT).role(TextRole::Caption).color(pal.text_muted));
+            return;
+        }
+        let label_font = role_font(TextRole::Label);
+        let tab_font = role_font(TextRole::Caption);
+        for hit in hits {
+            let tab = settings_tab_from_search(hit.tab);
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 40.0), Sense::click());
+            if self.settings_tab == tab || resp.hovered() {
+                ui.painter().rect_filled(
+                    rect,
+                    Rounding::same(8.0),
+                    if self.settings_tab == tab { pal.bg_selected } else { pal.bg_hover },
+                );
+            }
+            let text_w = (w - 20.0).max(40.0);
+            let shown = super::workspace::fit_text_to_width(ui, hit.label, &label_font, text_w);
+            ui.painter().text(
+                Pos2::new(rect.left() + 10.0, rect.top() + 12.0),
+                egui::Align2::LEFT_CENTER,
+                shown,
+                label_font.clone(),
+                pal.text_primary,
+            );
+            ui.painter().text(
+                Pos2::new(rect.left() + 10.0, rect.top() + 29.0),
+                egui::Align2::LEFT_CENTER,
+                tab_title(hit.tab),
+                tab_font.clone(),
+                pal.text_muted,
+            );
+            let spoken = format!("{}, {}", hit.label, tab_title(hit.tab));
+            if resp.on_hover_cursor(CursorIcon::PointingHand).named(&spoken).clicked() {
+                self.settings_tab = tab;
+                if tab == SettingsTab::DataStorage {
+                    crate::storage_manager::trigger_scan();
+                }
+                let label: &'static str = hit.label;
+                ui.ctx().data_mut(|d| d.insert_temp(Id::new(SETTINGS_SCROLL_TARGET), label));
+            }
+            ui.add_space(2.0);
+        }
+    }
+
     pub(super) fn render_settings_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         if !self.settings_modal_open {
             #[cfg(windows)]
@@ -2970,10 +3127,14 @@ impl ZaloGuiApp {
             return;
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.settings_modal_open = false;
-            self.app_lock_ui.reset_settings_drafts();
-            self.settings.save();
-            return;
+            if !self.settings_search_query.is_empty() {
+                self.settings_search_query.clear();
+            } else {
+                self.settings_modal_open = false;
+                self.app_lock_ui.reset_settings_drafts();
+                self.save_settings_now();
+                return;
+            }
         }
 
         let mut open = true;
@@ -3083,7 +3244,25 @@ impl ZaloGuiApp {
                                     Stroke::new(1.0_f32, hairline_col),
                                 );
 
-                                let nav_scroll_h = (win_h - header_h - footer_h).max(120.0);
+                                let search_h = 44.0_f32;
+                                ui.allocate_ui_with_layout(
+                                    Vec2::new(sidebar_w, search_h),
+                                    Layout::top_down(Align::Min),
+                                    |ui| {
+                                        ui.set_height(search_h);
+                                        egui::Frame::none()
+                                            .inner_margin(Margin::symmetric(10.0, 8.0))
+                                            .show(ui, |ui| {
+                                                ui.add(
+                                                    egui::TextEdit::singleline(&mut self.settings_search_query)
+                                                        .hint_text(super::settings_search::SEARCH_HINT)
+                                                        .desired_width((sidebar_w - 20.0).max(100.0)),
+                                                )
+                                                .named(super::settings_search::SEARCH_HINT);
+                                            });
+                                    },
+                                );
+                                let nav_scroll_h = (win_h - header_h - footer_h - search_h).max(120.0);
                                 let tab_w = (sidebar_w - 20.0).max(120.0);
                                 egui::ScrollArea::vertical()
                                     .id_salt("settings_sidebar_tabs_scroll")
@@ -3095,6 +3274,10 @@ impl ZaloGuiApp {
                                             .inner_margin(Margin::symmetric(10.0, 10.0))
                                             .show(ui, |ui| {
                                                 ui.set_width(tab_w);
+                                                if !self.settings_search_query.trim().is_empty() {
+                                                    self.settings_search_results(ui, tab_w, pal);
+                                                    return;
+                                                }
                                                 let groups: [&[(SettingsTab, &str, &str)]; 3] = [
                                                     &[
                                                         (SettingsTab::General, lucide::SETTINGS, "Cài đặt chung"),
@@ -3402,9 +3585,10 @@ impl ZaloGuiApp {
 
         self.apply_settings_actions(ctx, acts);
 
+        ctx.data_mut(|d| d.remove::<&'static str>(Id::new(SETTINGS_SCROLL_TARGET)));
         if !open {
             self.settings_modal_open = false;
-            self.settings.save();
+            self.save_settings_now();
         }
         if !self.settings_modal_open || self.settings_tab != SettingsTab::Privacy {
             self.app_lock_ui.reset_settings_drafts();
@@ -3510,9 +3694,9 @@ impl ZaloGuiApp {
                             if resp.lost_focus() {
                                 let norm = self.settings.translate_target.trim().to_ascii_lowercase();
                                 self.settings.translate_target = if norm.is_empty() { "vi".into() } else { norm };
-                                self.settings.save();
+                                self.save_settings_soon(ui.ctx());
                             } else if resp.changed() {
-                                self.settings.save();
+                                self.save_settings_soon(ui.ctx());
                             }
                         },
                     );
@@ -3551,7 +3735,7 @@ impl ZaloGuiApp {
                 pal,
             );
             if self.settings.close_to_tray != previous_close_to_tray {
-                self.settings.save();
+                self.save_settings_soon(ui.ctx());
             }
             settings_row_divider(ui, card_w, pal);
             settings_toggle_row(
@@ -3653,13 +3837,13 @@ impl ZaloGuiApp {
                                     if ui.selectable_label(self.settings.selected_mic_device.is_empty(), "Mặc định hệ thống").clicked() {
                                         self.settings.selected_mic_device.clear();
                                         crate::media::set_selected_mic_device("");
-                                        self.settings.save();
+                                        self.save_settings_soon(ui.ctx());
                                     }
                                     for m in &mics {
                                         if ui.selectable_label(self.settings.selected_mic_device == *m, m).clicked() {
                                             self.settings.selected_mic_device = m.clone();
                                             crate::media::set_selected_mic_device(m);
-                                            self.settings.save();
+                                            self.save_settings_soon(ui.ctx());
                                         }
                                     }
                                 });
@@ -3692,13 +3876,13 @@ impl ZaloGuiApp {
                                     if ui.selectable_label(self.settings.selected_camera_device.is_empty(), "Tự động (Camera đầu tiên)").clicked() {
                                         self.settings.selected_camera_device.clear();
                                         crate::media::set_selected_camera_device("");
-                                        self.settings.save();
+                                        self.save_settings_soon(ui.ctx());
                                     }
                                     for c in &cams {
                                         if ui.selectable_label(self.settings.selected_camera_device == *c, c).clicked() {
                                             self.settings.selected_camera_device = c.clone();
                                             crate::media::set_selected_camera_device(c);
-                                            self.settings.save();
+                                            self.save_settings_soon(ui.ctx());
                                         }
                                     }
                                 });
@@ -3721,7 +3905,7 @@ impl ZaloGuiApp {
                 let val = gain_f.round().clamp(0.0, 200.0) as u32;
                 self.settings.mic_gain_percent = val;
                 crate::media::set_mic_gain_percent(val);
-                self.settings.save();
+                self.save_settings_soon(ui.ctx());
             }
             settings_row_divider(ui, card_w, pal);
             ui.allocate_ui(Vec2::new(card_w, 22.0), |ui| {
@@ -4020,9 +4204,9 @@ impl ZaloGuiApp {
                     self.show_toast("✅ Đã xóa tài khoản đã lưu khỏi thiết bị.");
                 }
                 Err(e) => {
-                    self.show_toast(format!(
+                    self.show_toast_kind(format!(
                         "⚠️ Không thể xóa hết dữ liệu tài khoản: {e}"
-                    ));
+                    ), super::toast::ToastKind::Warning);
                 }
             }
             self.refresh_saved_credentials_cache();
@@ -4179,7 +4363,7 @@ impl ZaloGuiApp {
                     self.settings.block_delivered,
                     self.settings.block_seen,
                 );
-                self.settings.save();
+                self.save_settings_soon(ui.ctx());
             }
         });
 
@@ -4839,7 +5023,7 @@ impl ZaloGuiApp {
         settings_card_frame(pal).show(ui, |ui| {
             if ui.checkbox(&mut enabled, RichText::new("Tường nhà / Nhật ký bạn bè").role(TextRole::Body)).changed() {
                 self.settings.feed_enabled_by_uin.insert(self.user_uin.clone(), enabled);
-                self.settings.save();
+                self.save_settings_soon(ui.ctx());
                 if !enabled { self.clear_feed_state(); }
             }
             ui.label(RichText::new("Chỉ tải khi mở Nhật ký. Áp dụng cho tài khoản này.").role(TextRole::Caption).color(pal.text_secondary));
@@ -5184,7 +5368,7 @@ impl ZaloGuiApp {
                         {
                             self.settings.conversation_density = *level;
                             level.store(ui.ctx());
-                            self.settings.save();
+                            self.save_settings_soon(ui.ctx());
                             ui.ctx().request_repaint();
                         }
                     }
@@ -5193,12 +5377,12 @@ impl ZaloGuiApp {
 
             if font_changed {
                 crate::gui::theme::setup_custom_fonts_with_choice(ui.ctx(), &self.settings.font_family);
-                self.settings.save();
+                self.save_settings_soon(ui.ctx());
                 ui.ctx().request_repaint();
             }
             if scale_changed {
                 ui.ctx().set_zoom_factor(self.settings.normalized_font_scale());
-                self.settings.save();
+                self.save_settings_soon(ui.ctx());
                 ui.ctx().request_repaint();
             }
         });
@@ -5275,7 +5459,7 @@ impl ZaloGuiApp {
                     self.settings.animation_speed,
                 );
                 self.theme_dirty = true;
-                self.settings.save();
+                self.save_settings_soon(ui.ctx());
                 ui.ctx().request_repaint();
             }
         });
@@ -5633,7 +5817,7 @@ impl ZaloGuiApp {
                     ui.ctx().set_zoom_factor(1.0);
                     crate::gui::theme::setup_custom_fonts_with_choice(ui.ctx(), crate::gui::DEFAULT_FONT_CHOICE);
                     self.theme_dirty = true;
-                    self.settings.save();
+                    self.save_settings_soon(ui.ctx());
                     ui.ctx().request_repaint();
                     self.show_toast("Đã khôi phục cài đặt phông chữ và màu sắc về mặc định");
                 }
@@ -5641,7 +5825,7 @@ impl ZaloGuiApp {
 
             if color_changed {
                 self.theme_dirty = true;
-                self.settings.save();
+                self.save_settings_soon(ui.ctx());
                 ui.ctx().request_repaint();
             }
         });
@@ -5949,7 +6133,7 @@ impl ZaloGuiApp {
                     if mode == super::TrayBubbleMode::Off {
                         self.acct.thread_data.incoming_popup = None;
                     }
-                    self.settings.save();
+                    self.save_settings_soon(ui.ctx());
                 }
             }
         });
@@ -6019,7 +6203,7 @@ impl ZaloGuiApp {
                     if settings_btn_secondary(ui, "Khôi phục mặc định", pal).clicked() {
                         self.settings.quick_reply_items =
                             crate::gui::default_quick_reply_items();
-                        self.settings.save();
+                        self.save_settings_soon(ui.ctx());
                     }
                 });
             });
@@ -6080,12 +6264,12 @@ impl ZaloGuiApp {
                 ui.add_space(4.0);
             }
             if qr_changed {
-                self.settings.save();
+                self.save_settings_soon(ui.ctx());
             }
             if let Some(ri) = remove_idx {
                 if ri < self.settings.quick_reply_items.len() {
                     self.settings.quick_reply_items.remove(ri);
-                    self.settings.save();
+                    self.save_settings_soon(ui.ctx());
                 }
             }
             if self.settings.quick_reply_items.len() < 5 {
@@ -6133,7 +6317,7 @@ impl ZaloGuiApp {
                             .collect::<String>();
                         self.settings.quick_reply_items.push(text);
                         self.settings.quick_reply_draft.clear();
-                        self.settings.save();
+                        self.save_settings_soon(ui.ctx());
                     }
                 });
             }
@@ -6318,7 +6502,7 @@ impl ZaloGuiApp {
             )
             .changed()
             {
-                self.settings.save();
+                self.save_settings_soon(ui.ctx());
             }
             settings_row_divider(ui, card_w, pal);
             if settings_toggle_row(
@@ -6331,7 +6515,7 @@ impl ZaloGuiApp {
             )
             .changed()
             {
-                self.settings.save();
+                self.save_settings_soon(ui.ctx());
             }
             settings_row_divider(ui, card_w, pal);
             if settings_toggle_row(
@@ -6344,7 +6528,7 @@ impl ZaloGuiApp {
             )
             .changed()
             {
-                self.settings.save();
+                self.save_settings_soon(ui.ctx());
             }
             settings_row_divider(ui, card_w, pal);
             if settings_toggle_row(
@@ -6357,7 +6541,7 @@ impl ZaloGuiApp {
             )
             .changed()
             {
-                self.settings.save();
+                self.save_settings_soon(ui.ctx());
             }
             settings_row_divider(ui, card_w, pal);
             if settings_toggle_row(
@@ -6370,7 +6554,7 @@ impl ZaloGuiApp {
             )
             .changed()
             {
-                self.settings.save();
+                self.save_settings_soon(ui.ctx());
             }
             settings_row_divider(ui, card_w, pal);
             let spd_txt = format!("{:.1}x", self.settings.scroll_speed);
@@ -6383,7 +6567,7 @@ impl ZaloGuiApp {
                 &spd_txt,
                 pal,
             ) {
-                self.settings.save();
+                self.save_settings_soon(ui.ctx());
             }
         });
     }
@@ -6446,6 +6630,7 @@ impl ZaloGuiApp {
                 );
                 ui.vertical(|ui| {
                     ui.set_max_width(util_label_w);
+                    settings_scroll_anchor(ui, "Gợi ý nhắc tên");
                     ui.label(
                         RichText::new("Gợi ý nhắc tên")
                             .color(pal.text_primary)
@@ -6459,7 +6644,7 @@ impl ZaloGuiApp {
                     );
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    render_toggle_switch(ui, &mut self.settings.suggest_mentions, pal);
+                    render_toggle_switch(ui, &mut self.settings.suggest_mentions, "Gợi ý nhắc tên", pal);
                 });
             });
             settings_row_divider(ui, card_w, pal);
@@ -6479,6 +6664,7 @@ impl ZaloGuiApp {
                 );
                 ui.vertical(|ui| {
                     ui.set_max_width(util_label_w);
+                    settings_scroll_anchor(ui, "Tìm kiếm ảnh động GIF");
                     ui.label(
                         RichText::new("Tìm kiếm ảnh động GIF")
                             .color(pal.text_primary)
@@ -6492,7 +6678,7 @@ impl ZaloGuiApp {
                     );
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    render_toggle_switch(ui, &mut self.settings.enable_gif_search, pal);
+                    render_toggle_switch(ui, &mut self.settings.enable_gif_search, "Tìm kiếm ảnh động GIF", pal);
                 });
             });
             settings_row_divider(ui, card_w, pal);
@@ -6512,6 +6698,7 @@ impl ZaloGuiApp {
                 );
                 ui.vertical(|ui| {
                     ui.set_max_width(util_label_w);
+                    settings_scroll_anchor(ui, "Tìm nhãn dán theo từ khóa");
                     ui.label(
                         RichText::new("Tìm nhãn dán theo từ khóa")
                             .color(pal.text_primary)
@@ -6528,6 +6715,7 @@ impl ZaloGuiApp {
                     render_toggle_switch(
                         ui,
                         &mut self.settings.enable_sticker_keyword_search,
+                        "Tìm nhãn dán theo từ khóa",
                         pal,
                     );
                 });
@@ -6610,7 +6798,7 @@ impl ZaloGuiApp {
                             if self.settings.llm_model.trim().is_empty() {
                                 self.settings.llm_model = id;
                             }
-                            self.settings.save();
+                            self.save_settings_soon(ui.ctx());
                             self.show_toast("Đã đồng bộ endpoint từ opencode");
                         }
                     });
@@ -6646,7 +6834,7 @@ impl ZaloGuiApp {
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if settings_btn_primary(ui, "Lưu", pal).clicked() {
-                    self.settings.save();
+                    self.save_settings_soon(ui.ctx());
                     self.show_toast("Đã lưu cấu hình AI");
                 }
                 if settings_btn_secondary(ui, "Kiểm tra kết nối", pal).clicked() {
@@ -6980,7 +7168,7 @@ impl ZaloGuiApp {
                             );
                             if link_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                                 if let Err(e) = open_external_url(&info.html_url) {
-                                    self.show_toast(format!("Lỗi: {e}"));
+                                    self.show_toast_kind(format!("Lỗi: {e}"), super::toast::ToastKind::Warning);
                                 }
                             }
                         });
@@ -7013,7 +7201,7 @@ impl ZaloGuiApp {
                 worker::set_receive_beta_updates(
                     self.settings.receive_beta_updates,
                 );
-                self.settings.save();
+                self.save_settings_soon(ui.ctx());
                 self.update_info = None;
                 self.update_status.clear();
                 self.update_checking = WORKER_TX.get().is_some_and(|tx| {
@@ -7086,7 +7274,7 @@ impl ZaloGuiApp {
         if acts.spawn_multi_zalo {
             let profile = self.settings.multi_profile_name.trim().to_string();
             if profile.is_empty() {
-                self.show_toast("⚠️ Vui lòng nhập tên Profile (ví dụ: acc2)");
+                self.show_toast_kind("⚠️ Vui lòng nhập tên Profile (ví dụ: acc2)", super::toast::ToastKind::Warning);
             } else if let Ok(exe) = std::env::current_exe() {
                 let mut cmd = std::process::Command::new(exe);
                 cmd.arg("--gui").arg("--profile").arg(&profile);
@@ -7886,7 +8074,7 @@ impl ZaloGuiApp {
                                     now_ts,
                                 ) {
                                     Ok(ts) => schedule_at = Some(ts),
-                                    Err(e) => self.show_toast(format!("⚠️ {e}")),
+                                    Err(e) => self.show_toast_kind(format!("⚠️ {e}"), super::toast::ToastKind::Warning),
                                 }
                             }
                         });
@@ -7993,8 +8181,9 @@ impl ZaloGuiApp {
                         }
                         Ok(false) => {
                             self.refresh_scheduled_items();
-                            self.show_toast(
+                            self.show_toast_kind(
                                 "⚠️ Không thể cập nhật: tin nhắn đang gửi hoặc không còn trong hàng đợi.",
+                                super::toast::ToastKind::Warning,
                             );
                         }
                         Err(e) => {
@@ -11517,7 +11706,7 @@ impl ZaloGuiApp {
         if let Some(uin) = delete_uin {
             match crate::account_manager::delete_saved_account(&uin) {
                 Ok(()) => self.show_toast("Đã xóa tài khoản đã lưu khỏi thiết bị"),
-                Err(e) => self.show_toast(format!("⚠️ {e}")),
+                Err(e) => self.show_toast_kind(format!("⚠️ {e}"), super::toast::ToastKind::Warning),
             }
             self.refresh_saved_credentials_cache();
         }
@@ -12912,7 +13101,7 @@ impl ZaloGuiApp {
                                         .clicked()
                                     {
                                         if let Err(e) = open_external_url(&viewer.full_url) {
-                                            self.show_toast(format!("⚠️ {e}"));
+                                            self.show_toast_kind(format!("⚠️ {e}"), super::toast::ToastKind::Warning);
                                         }
                                     }
 

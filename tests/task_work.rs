@@ -274,5 +274,7 @@ fn ui_wiring_uses_bound_worker_snapshot_and_both_navigation_layouts() {
         workspace.matches("personal_tasks::draw_icon_task").count(),
         3
     );
-    assert!(workspace.contains("if self.tasks_ui.open { return; }"));
+    // P9b (U8): Ctrl+K, Ctrl+/ and Ctrl+1..6 now work on the Tasks page; only the
+    // conversation-list keys (Alt+arrows, Esc clearing the search) stay off there.
+    assert!(workspace.contains("let steps_allowed = super::navigation::thread_steps_allowed(page);"));
 }

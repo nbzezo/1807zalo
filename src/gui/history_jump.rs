@@ -99,7 +99,7 @@ impl ZaloGuiApp {
                 self.show_toast(crate::history_jump::too_far_message(target_ts));
             }
             JumpOutcome::Failed => {
-                self.show_toast("Không đọc được tin nhắn đã lưu trên máy. Hãy thử lại.");
+                self.show_toast_kind("Không đọc được tin nhắn đã lưu trên máy. Hãy thử lại.", super::toast::ToastKind::Warning);
             }
         }
     }

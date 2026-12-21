@@ -1918,10 +1918,12 @@ pub(super) fn load_default_emoji_textures(ctx: &egui::Context) -> HashMap<String
     map
 }
 
-/// Render an iOS/Zalo PC style rounded Toggle Switch in pure egui.
+/// Render an iOS/Zalo PC style rounded Toggle Switch in pure egui. Screen readers hear a
+/// checkbox named `label` with its on/off state.
 pub(super) fn render_toggle_switch(
     ui: &mut egui::Ui,
     value: &mut bool,
+    label: &str,
     pal: &ThemePalette,
 ) -> egui::Response {
     let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(36.0, 20.0), Sense::click());
@@ -1930,6 +1932,7 @@ pub(super) fn render_toggle_switch(
         *value = !*value;
         resp.mark_changed();
     }
+    super::a11y_widgets::describe_switch(&resp, label, *value);
     resp = resp.on_hover_cursor(CursorIcon::PointingHand);
 
     let bg = if *value {

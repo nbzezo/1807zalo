@@ -248,6 +248,33 @@ pub fn is_location_tombstone_text(text: &str) -> bool {
 }
 
 impl ChatMessage {
+    /// Return `true` when the message carries nothing to draw: a delete marker with no text,
+    /// or a row with blank text and no media, link, card, location, quote, or call payload.
+    /// Such rows must not render as an empty bubble.
+    pub fn is_blank_placeholder(&self) -> bool {
+        if !self.text.trim().is_empty() {
+            return false;
+        }
+        if self.kind == crate::message_model::MessageKind::Delete {
+            return true;
+        }
+        let has = |v: &Option<String>| v.as_deref().is_some_and(|s| !s.trim().is_empty());
+        self.kind != crate::message_model::MessageKind::System
+            && !self.id.starts_with("call_")
+            && self.sticker_id.is_none()
+            && !has(&self.link_url)
+            && !has(&self.link_title)
+            && !has(&self.link_desc)
+            && !has(&self.link_thumb)
+            && !has(&self.photo_original_url)
+            && !has(&self.backup_media_ref)
+            && !has(&self.reply_to_id)
+            && self.location.is_none()
+            && self.oa_card.is_none()
+            && self.media_group.is_none()
+            && self.history_source.is_none()
+    }
+
     /// Resolve geographic location metadata from either the structured `location`
     /// field or a conservative fallback parse of `text` / `link_url`.
     ///
