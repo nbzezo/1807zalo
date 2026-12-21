@@ -40,7 +40,7 @@ fn every_send_command_carries_its_account() {
         let gate = between(&worker, "fn send_origin(cmd: &WorkerCmd)", "\n}\n");
         assert!(gate.contains(&format!("WorkerCmd::{v} {{ origin, .. }}")), "{v} in send_origin");
     }
-    let loop_gate = between(&worker, "if let Some(origin) = send_origin(&cmd) {", "match cmd {");
+    let loop_gate = between(&worker, "if let Some(origin) = send_origin(&cmd) {", "handle_worker_cmd(&mut cx, cmd).await;");
     assert!(loop_gate.contains("*origin != crate::account_manager::active_stamp()"));
     assert!(loop_gate.contains("SWITCH_IN_PROGRESS.load("));
     assert!(loop_gate.contains("remove_file(voice_path)"), "a dropped voice note is cleaned up");
@@ -157,10 +157,10 @@ fn round_three_fixes() {
     let ok = between(&worker, "let _ = gui_tx.send(GuiEvent::AccountSwitched {", "WorkerCmd::WipeLocalData");
     assert!(!ok.contains("finish_switch("), "the worker keeps the flag up after a successful switch");
     let gui = src("src/gui.rs");
-    let applied = between(&gui, "GuiEvent::AccountSwitched {\n                    uin,", "let switch_now = crate::login::unix_now();");
+    let applied = between(&gui, "GuiEvent::AccountSwitched {\n                uin,", "let switch_now = crate::login::unix_now();");
     assert!(applied.contains("crate::account_bind::finish_switch(seq);"), "the GUI lowers it once applied");
     // A stale event ends its own switch; finish_switch keeps the flag up while a newer one is queued.
-    assert!(between(applied, "if epoch < self.active_account_epoch", "continue;").contains("finish_switch(seq)"), "a stale event ends only its own switch");
+    assert!(between(applied, "if epoch < self.active_account_epoch", "return EventFlow::Next;").contains("finish_switch(seq)"), "a stale event ends only its own switch");
     assert!(gui.contains("GuiEvent::SendProgress { ref origin, .. } if !crate::account_bind::result_applies("));
     assert!(!worker.contains("GuiEvent::StatusUpdate(format!(\n                                        \"⏳ Đang tải lên"));
     assert!(worker.contains("unmarked.push((origin.clone(), db_path.clone(), item.id,"));
@@ -168,5 +168,5 @@ fn round_three_fixes() {
     let df = between(&worker, "fn dropped_send_failure(cmd: &WorkerCmd)", "\n}\n");
     assert!(df.contains("client_id.unwrap_or_else(crate::chat::next_client_message_id)"), "sends without echo still return their text");
     let failed = between(&gui, "GuiEvent::AccountSwitchFailed { message, current } => {", "if self.login_in_progress");
-    assert!(failed.contains("self.loading_link_previews.clear();"));
+    assert!(failed.contains("self.acct.composer.loading_link_previews.clear();"));
 }

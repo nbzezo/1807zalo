@@ -122,7 +122,7 @@ fn auto_reply_and_call_turns_come_from_the_poll_that_saw_them() {
     assert!(send[..400].contains("session_for_turn(&session_clone, &origin, &turn, \"auto-reply send\")"));
     assert!(w.contains("WorkerCmd::SendAutoReply { origin: origin.clone(), turn: turn.clone(), to_id, text, is_group }"));
     assert_eq!(w.matches("auto_reply_incoming(\n").count(), 2);
-    assert!(w.contains("&ws_turn,\n") && w.contains("&gen,\n                                                        &temp_threads,"));
+    assert!(w.contains("&ws_turn,\n") && w.contains("&gen,\n                                        &temp_threads,"));
     assert!(w.contains("let ws_link_gen = l.identity.generation;"));
     assert!(w.contains("ws_link_gen,\n                                                    voip_ev,"));
     assert!(w.contains("ctrl_turn,\n                                            ev,"));

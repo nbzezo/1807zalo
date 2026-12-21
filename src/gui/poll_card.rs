@@ -69,13 +69,13 @@ impl ZaloGuiApp {
             }
         };
         for (poll_id, ts) in fetches {
-            let st = self.polls.entry(poll_id.clone()).or_default();
+            let st = self.acct.thread_data.polls.entry(poll_id.clone()).or_default();
             st.loading = true;
             st.seen_event_ts = st.seen_event_ts.max(ts);
             send(WorkerCmd::FetchPoll { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), poll_id });
         }
         for (poll_id, action) in actions {
-            let st = self.polls.entry(poll_id.clone()).or_default();
+            let st = self.acct.thread_data.polls.entry(poll_id.clone()).or_default();
             match action {
                 PollCardAction::Fetch => {
                     st.loading = true;

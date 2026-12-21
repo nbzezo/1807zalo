@@ -424,9 +424,9 @@ impl ZaloGuiApp {
             }
             Ok(TaskReply::Listed(tasks)) => {
                 self.tasks_ui.tasks = tasks;
-                if self.shared_labels.ready {
+                if self.acct.profile.shared_labels.ready {
                     self.tasks_ui.filter.labels.retain(|id| {
-                        self.shared_labels
+                        self.acct.profile.shared_labels
                             .catalog
                             .iter()
                             .any(|label| label.id == *id)
@@ -631,7 +631,7 @@ impl ZaloGuiApp {
             return Err("Đang xử lý công việc khác. Thử lại sau giây lát.".into());
         }
         let now = chrono::Local::now().naive_local();
-        let labels: Vec<(i64, &str)> = self.shared_labels.catalog.iter().map(|label| (label.id, label.name.as_str())).collect();
+        let labels: Vec<(i64, &str)> = self.acct.profile.shared_labels.catalog.iter().map(|label| (label.id, label.name.as_str())).collect();
         let parsed = super::task_quick_add::parse_at(text, now, &labels, read_when);
         if parsed.title.is_empty() {
             return Err("Nhập tiêu đề công việc, rồi thêm ngày giờ, #nhãn hoặc !ưu tiên nếu cần.".into());
@@ -721,7 +721,7 @@ impl ZaloGuiApp {
                     cancel = true;
                 }
                 let text = self.tasks_ui.quick_text.trim().to_owned();
-                quick_preview(ui, pal, &self.shared_labels.catalog, &text, group_date, now, &mut self.tasks_ui.quick_when_off);
+                quick_preview(ui, pal, &self.acct.profile.shared_labels.catalog, &text, group_date, now, &mut self.tasks_ui.quick_when_off);
                 ui.horizontal(|ui| {
                     let ready = enabled && !text.is_empty();
                     if controls::primary_button(ui, pal, "Thêm", ready).on_hover_text("Enter").clicked() {
@@ -835,8 +835,8 @@ impl ZaloGuiApp {
         let grouping = &mut self.tasks_ui.grouping;
         let sort = &mut self.tasks_ui.sort;
         let filter = &mut self.tasks_ui.filter;
-        let catalog = &self.shared_labels.catalog;
-        let threads = &self.threads;
+        let catalog = &self.acct.profile.shared_labels.catalog;
+        let threads = &self.acct.thread_data.threads;
         let thread_query = &mut self.tasks_ui.thread_query;
         let active = usize::from(!filter.states.is_empty())
             + usize::from(!filter.priorities.is_empty())
@@ -958,12 +958,12 @@ impl ZaloGuiApp {
         let grouping = self.tasks_ui.grouping;
         let sort = self.tasks_ui.sort;
         let rows: Vec<TaskRowRef> = {
-            let threads = &self.threads;
+            let threads = &self.acct.thread_data.threads;
             let thread_name = |id: &str| threads.iter().find(|thread| thread.id == id).map(|thread| thread.name.clone());
             let tasks = &self.tasks_ui.tasks;
             let mut rows: Vec<TaskRowRef> = rows
                 .into_iter()
-                .map(|(index, at)| TaskRowRef::new(tasks, index, at, grouping, now, &self.shared_labels.catalog, &thread_name))
+                .map(|(index, at)| TaskRowRef::new(tasks, index, at, grouping, now, &self.acct.profile.shared_labels.catalog, &thread_name))
                 .collect();
             rows.sort_by(|a, b| board::compare_groups(&a.key, &b.key).then_with(|| board::compare_tasks(a.task(tasks), b.task(tasks), sort)));
             rows
@@ -1066,7 +1066,7 @@ impl ZaloGuiApp {
     fn row_env<'a>(&'a self, pal: &'a ThemePalette, pickable: bool) -> RowEnv<'a> {
         RowEnv {
             pal,
-            labels: &self.shared_labels.catalog,
+            labels: &self.acct.profile.shared_labels.catalog,
             loading: self.tasks_ui.loading,
             open_id: self.tasks_ui.editor.as_ref().and_then(|editor| editor.task.id),
             picked: &self.tasks_ui.picked,
@@ -1200,7 +1200,7 @@ impl ZaloGuiApp {
         let mut delete = false;
         let mut clear = false;
         let mut pick_page = false;
-        let catalog = &self.shared_labels.catalog;
+        let catalog = &self.acct.profile.shared_labels.catalog;
         egui::Area::new(Id::new("task_bulk_bar"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -20.0))
@@ -1303,8 +1303,8 @@ impl ZaloGuiApp {
         }
         let in_chat = !self.tasks_ui.open && !self.notes_ui.open;
         let thread = self
-            .threads
-            .get(self.selected_thread_index)
+            .acct.thread_data.threads
+            .get(self.acct.thread_data.selected_thread_index)
             .filter(|thread| in_chat && !self.is_thread_hidden(&thread.id, thread.presentation.hidden))
             .map(|thread| RelatedParty {
                 kind: if thread.is_group { RelatedKind::Group } else { RelatedKind::Person },
@@ -1355,7 +1355,7 @@ impl ZaloGuiApp {
                     submit = Some(ui.input(|input| input.modifiers.shift));
                 }
                 let text = capture.text.trim().to_owned();
-                quick_preview(ui, pal, &self.shared_labels.catalog, &text, None, now, &mut capture.when_off);
+                quick_preview(ui, pal, &self.acct.profile.shared_labels.catalog, &text, None, now, &mut capture.when_off);
                 if let Some(thread) = &capture.thread {
                     outlined_checkbox(ui, &mut capture.link, format!("Gắn với hội thoại “{}”", note_board::preview(&thread.display_name, 40)));
                 }

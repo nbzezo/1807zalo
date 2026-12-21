@@ -244,10 +244,10 @@ fn expiry_paths_only_sign_out_their_own_account() {
 #[test]
 fn refresh_results_are_stamped_and_never_a_login() {
     let worker = src("src/gui/worker.rs");
-    let refresh = between(&worker, "ref cmd @ (WorkerCmd::RefreshThreads | WorkerCmd::RefreshThreadsManual) => {", "manual,\n                                        });");
+    let refresh = between(&worker, "ref cmd @ (WorkerCmd::RefreshThreads | WorkerCmd::RefreshThreadsManual) => {", "manual,\n                        });");
     assert!(!refresh.contains("GuiEvent::LoginSuccess"), "refresh must not emit LoginSuccess");
     assert!(refresh.contains("GuiEvent::SessionRefreshed {"));
-    assert!(refresh.contains("GuiEvent::RefreshFinished {\n                                            origin:"));
+    assert!(refresh.contains("GuiEvent::RefreshFinished {\n                            origin:"));
     let gui = src("src/gui.rs");
     assert!(gui.contains("GuiEvent::LoginSuccess { .. } if self.account_switch_in_flight => {"));
 }
@@ -280,9 +280,9 @@ fn every_send_entry_point_is_gated_while_switching() {
     assert!(ws.contains("if test_req && !self.send_gate_closed() {"));
     assert_eq!(ws.matches("GuiEvent::ThreadScriptRunResult {\n                    origin,").count(), 2);
     assert!(gui.contains("let origin = crate::account_manager::AccountStamp::new(uin.clone(), epoch);"));
-    assert!(gui.contains("&& !self.account_switch_in_flight\n                    {"));
+    assert!(gui.contains("&& !self.account_switch_in_flight\n                {"));
     assert!(gui.contains("if !background_send_allowed(origin) {"));
-    assert!(between(&ws, "pub(super) fn finish_voice_recording(", "self.voice_recorder.take()").contains("send_gate_closed"));
+    assert!(between(&ws, "pub(super) fn finish_voice_recording(", "self.acct.composer.voice_recorder.take()").contains("send_gate_closed"));
     assert_eq!(stickers.matches("self.send_gate_closed()").count(), 2);
     assert!(modals.contains("if submit_share && !self.send_gate_closed() {"));
     assert!(between(&modals, "let action_send_now = ", "cancel_scheduled_message").contains("send_gate_closed"));
@@ -297,8 +297,8 @@ fn failed_switch_reconciles_and_stale_switched_ends_the_switch() {
     assert!(failed.contains("self.qr_state = QrVisualState::ExpiredOrFailed;"));
     let rec = between(&gui, "fn reconcile_after_failed_switch(", "\n    }\n");
     assert!(rec.contains("self.queue_switch(current.uin);") && rec.contains("self.switch_reconcile_tried"));
-    let switched = between(&gui, "GuiEvent::AccountSwitched {\n                    uin,", "let prev_uin = self.user_uin.clone();");
-    assert!(switched.contains("self.account_switch_in_flight = false;\n                        self.switch_reconcile_tried = false;\n                        self.deferred_incoming_call = None;\n                        self.replay_switch_held();\n                        continue;"));
+    let switched = between(&gui, "GuiEvent::AccountSwitched {\n                uin,", "let prev_uin = self.user_uin.clone();");
+    assert!(switched.contains("self.account_switch_in_flight = false;\n                    self.switch_reconcile_tried = false;\n                    self.deferred_incoming_call = None;\n                    self.replay_switch_held();\n                    return EventFlow::Next;"));
     let queue = between(&gui, "fn queue_switch(", "fn reconcile_after_failed_switch(");
     let raise = queue.find("crate::account_bind::raise_switch()").unwrap();
     let send = queue.find("WorkerCmd::SwitchAccount").unwrap();
@@ -340,7 +340,7 @@ fn round_two_wiring() {
     let script = between(&worker, "for o in res.outbox {", "WorkerCmd::SendMessage {");
     assert!(script.contains("active_stamp() != origin"), "interval outbox rechecks the activation");
     let gui = src("src/gui.rs");
-    assert!(gui.contains("GuiEvent::ThreadScriptRunResult { origin, .. }\n                    if !crate::account_bind::result_applies("));
+    assert!(gui.contains("GuiEvent::ThreadScriptRunResult { origin, .. }\n                if !crate::account_bind::result_applies("));
     let rec = between(&gui, "fn reconcile_after_failed_switch(", "\n    }\n");
     assert!(rec.contains("current.uin == self.user_uin && self.is_logged_in"));
     assert_eq!(rec.matches("self.sign_out_ui_and_request_qr();").count(), 2);

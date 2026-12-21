@@ -1,6 +1,6 @@
 ```
 Việc: P9b – Trải nghiệm (U3 thông báo, U8 điều hướng – lát nhỏ, U9 Cài đặt, U12 công tắc; U11 để lại)
-Nhánh: ux/dot3-p9b (tách từ: main ade2c9a; đã tua nhanh lên main e9e8af0, có PR #12, #13; chưa commit)
+Nhánh: ux/dot3-p9b (tách từ: main ade2c9a; tua nhanh lên e9e8af0; gộp main 0e5a452 có P8 chặng 2)
 ```
 
 ## Tệp đã đổi
@@ -32,7 +32,7 @@ Sửa test có sẵn (có chủ đích): `tests/task_work.rs`. Dòng ghim `if se
 
 - Đỏ trước: `P9b-red.txt` (API chưa có).
 - `check_invariants.py`: 0 vi phạm (`P9b-invariants.txt`). R7 giảm từ 33 xuống 31 `Instant::now()` (trần giữ 33).
-- `cargo test --locked`: 1.782 đạt, 0 lỗi, 11 bỏ qua (`P9b-test.txt`).
+- `cargo test --locked`: 1.782 đạt, 0 lỗi, 11 bỏ qua (`P9b-test.txt`). Sau khi gộp main: 1.790 đạt.
 - `cargo clippy`: 0 cảnh báo (mốc ban đầu: 0) (`P9b-clippy.txt`).
 - Lần chạy đầu có 2 test ghim nguồn đỏ: `account_reset_regressions` và `note_autosave`. Đã sửa mã để giữ mốc: giữ `clear_toast()`, giữ chốt lưu ghi chú ở đầu `nav_toggle_contacts`. Không sửa hai test này.
 - Đột biến: 26/26 bị bắt (`P9b-dot-bien.txt`). Lần đầu sót 2 (xếp hạng "bắt đầu bằng", `dismiss` theo id); đã thêm test.
@@ -50,6 +50,18 @@ Rủi ro, cũng đã sửa:
 - thay đổi đang chờ ghi khi ẩn xuống khay.
 
 Ghi nhận, không sửa: khi khoá máy có bật "ẩn nội dung", mọi thông báo đều là "Thông báo mới" nên gộp thành một.
+
+## Gộp main (P8 chặng 2, PR #14)
+
+- Xung đột ở `gui.rs`, `workspace.rs` và `dot3-tien-do.md`.
+- Giữ logic P9b, đổi sang đường dẫn trường mới (`self.acct.thread_data.threads`, `self.acct.profile.send2me_id`, `self.acct.dialogs.*`).
+- Phần thân `handle_events` cũ lấy theo `main`, rồi áp lại một lời gọi chuyển sang mức Cảnh báo. Vẫn đủ 24 lời gọi.
+- `tests/page_navigation_regressions.rs`: đổi tên trường trong hai chuỗi ghim nguồn.
+- Sau khi gộp:
+  - invariants 0 vi phạm;
+  - clippy 0 cảnh báo;
+  - test 1.790 đạt, 0 lỗi.
+- Không chạy lại kiểm thử đột biến: các module thuần (`toast.rs`, `settings_search.rs`, `navigation.rs`, `a11y_widgets.rs`) không đổi khi gộp.
 
 ## Kiểm kê, thiết kế, quyết định
 

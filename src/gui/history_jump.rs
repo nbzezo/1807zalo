@@ -23,15 +23,15 @@ impl ZaloGuiApp {
             self.history_jump.set_return_point(thread_id, &from);
         }
         self.filter_starred_only = false;
-        self.in_chat_search_open = false;
-        self.in_chat_search_query.clear();
-        self.quote_jump = Some(QuoteJump::new(thread_id, reference, highlight_secs));
+        self.acct.dialogs.in_chat_search_open = false;
+        self.acct.dialogs.in_chat_search_query.clear();
+        self.acct.thread_data.quote_jump = Some(QuoteJump::new(thread_id, reference, highlight_secs));
     }
 
     fn request_stored_message(&mut self, thread_id: &str, reference: &str, from: Option<String>) {
         let Some(thread) = self
-            .threads
-            .get(self.selected_thread_index)
+            .acct.thread_data.threads
+            .get(self.acct.thread_data.selected_thread_index)
             .filter(|t| t.id == thread_id)
         else {
             return;
@@ -63,7 +63,7 @@ impl ZaloGuiApp {
         request: crate::history_jump::JumpRequest,
         outcome: JumpOutcome,
     ) {
-        let Some(thread_id) = self.threads.get(self.selected_thread_index).map(|t| t.id.clone()) else {
+        let Some(thread_id) = self.acct.thread_data.threads.get(self.acct.thread_data.selected_thread_index).map(|t| t.id.clone()) else {
             return;
         };
         let Some(done) = self.history_jump.finish(
@@ -79,7 +79,7 @@ impl ZaloGuiApp {
         match outcome {
             JumpOutcome::Loaded { thread, .. } => {
                 ensure_cjk_font(ctx, thread_texts(std::slice::from_ref(&*thread)));
-                if let Some(selected) = self.threads.get_mut(self.selected_thread_index) {
+                if let Some(selected) = self.acct.thread_data.threads.get_mut(self.acct.thread_data.selected_thread_index) {
                     crate::chat::merge_thread_into(selected, *thread, true);
                     crate::history_coverage::note_changed(&thread_id);
                 }

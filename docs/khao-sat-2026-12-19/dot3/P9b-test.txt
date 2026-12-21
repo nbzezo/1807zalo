@@ -8,3 +8,6 @@ Test mới:
   switch_a11y_regressions: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 Lần chạy trước khi sửa (nền ade2c9a): 2 test ghim nguồn đỏ (account_reset_regressions, note_autosave), đã sửa mã để giữ mốc, không sửa test.
 TEST_EXIT=0
+
+# Sau khi gộp origin/main 0e5a452 (PR #14, P8 chặng 2): cargo test --locked --no-fail-fast
+Tổng: 1790 đạt, 0 lỗi, 11 bỏ qua (chạy lại page_navigation_regressions sau khi đổi tên trường trong test ghim nguồn: 6/6 đạt).

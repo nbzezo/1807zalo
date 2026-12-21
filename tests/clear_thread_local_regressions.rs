@@ -134,7 +134,7 @@ fn results_are_filtered_reported_and_restored() {
     let event = after(&gui, "GuiEvent::LocalThreadCleared { origin: _, op_id, kind: _, result, tombstone } => {", 250);
     assert!(event.contains("self.finish_clear(op_id, result)"));
     let handler = after(&gui, "fn finish_clear(", 2500);
-    assert!(handler.contains("self.pending_clears.remove(&op_id)"));
+    assert!(handler.contains("self.acct.dialogs.pending_clears.remove(&op_id)"));
     assert!(handler.contains("restore_cleared_messages("), "a failed clear puts the messages back");
     assert!(handler.contains("clear_fail_text(") && handler.contains("leave_local_fail_text("));
     let send = after(&gui, "fn send_clear_job(", 1500);
@@ -142,7 +142,11 @@ fn results_are_filtered_reported_and_restored() {
     assert!(send.contains("is_some_and(|tx| tx.send("), "a job that cannot reach the worker fails at once");
     let reset = after(&gui, "fn reset_account_scoped_state(", 12000);
     let reset = &reset[..reset.find("\n    }\n").expect("end of fn")];
-    assert!(reset.contains("self.pending_clears.clear();"));
+    // P8: pending clears belong to the dialogs group, reset as a whole by its Default.
+    assert!(reset.contains("self.acct.dialogs = account_state::OpenDialogsState::default();"));
+    let state = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui/account_state.rs")).expect("account_state.rs");
+    let dialogs = &state[state.find("pub(crate) struct OpenDialogsState {").expect("dialogs group")..];
+    assert!(dialogs[..dialogs.find("\n}").expect("end")].contains(" pending_clears:"));
 }
 
 #[test]

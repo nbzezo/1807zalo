@@ -71,8 +71,8 @@ fn workspace_wiring() {
     assert!(!body.contains("t.name.contains(\"Cloud của tôi\")"));
     let start = src.find("fn cloud_thread_index(").expect("fn");
     let body: String = src[start..].chars().take(600).collect();
-    assert!(body.contains("t.id == self.send2me_id"));
+    assert!(body.contains("t.id == self.acct.profile.send2me_id"));
     let start = src.find("fn current_page(&self)").expect("fn");
     let body: String = src[start..].chars().take(900).collect();
-    assert!(body.contains("is_cloud_thread(t, &self.send2me_id)"));
+    assert!(body.contains("is_cloud_thread(t, &self.acct.profile.send2me_id)"));
 }

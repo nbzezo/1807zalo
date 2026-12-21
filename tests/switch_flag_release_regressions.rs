@@ -103,11 +103,11 @@ fn every_switch_outcome_ends_its_own_switch() {
     assert!(raise < send, "producers stop before the switch is queued");
     assert!(queue.contains("crate::account_bind::finish_switch(seq);"), "a switch that was never queued ends");
 
-    let applied = between(&gui, "GuiEvent::AccountSwitched {\n                    uin,", "let switch_now = crate::login::unix_now();");
-    assert!(applied.contains("mut threads,\n                    seq,"), "{applied}");
-    let stale = between(applied, "if epoch < self.active_account_epoch", "continue;");
+    let applied = between(&gui, "GuiEvent::AccountSwitched {\n                uin,", "let switch_now = crate::login::unix_now();");
+    assert!(applied.contains("mut threads,\n                seq,"), "{applied}");
+    let stale = between(applied, "if epoch < self.active_account_epoch", "return EventFlow::Next;");
     assert!(stale.contains("crate::account_bind::finish_switch(seq);"), "a stale event still ends its switch: {stale}");
-    let rest = &applied[applied.find("continue;").expect("stale branch")..];
+    let rest = &applied[applied.find("return EventFlow::Next;").expect("stale branch")..];
     let install = rest.find("set_active_uin(&self.user_uin)").expect("install");
     let release = rest.find("crate::account_bind::finish_switch(seq);").expect("release");
     assert!(install < release, "the flag drops only after the identity is installed");
@@ -117,7 +117,7 @@ fn every_switch_outcome_ends_its_own_switch() {
 
     let worker = src("src/gui/worker.rs");
     let arm = between(&worker, "WorkerCmd::SwitchAccount { target_uin, seq } => {", "WorkerCmd::WipeLocalData => {");
-    let failed = between(arm, "Err(e) => {\n                                    crate::account_bind::finish_switch(seq);", "GuiEvent::AccountSwitchFailed {");
+    let failed = between(arm, "Err(e) => {\n                    crate::account_bind::finish_switch(seq);", "GuiEvent::AccountSwitchFailed {");
     assert!(!failed.is_empty());
     assert_eq!(arm.matches("finish_switch(").count(), 1, "the worker releases only on failure");
     assert!(arm.contains("GuiEvent::AccountSwitched {"), "{arm}");

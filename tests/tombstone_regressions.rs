@@ -349,9 +349,9 @@ fn gui_wires_the_filter_into_every_batch_and_absorbs_results() {
     let gui = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui.rs")).unwrap().replace("\r\n", "\n");
     let wrapper = gui.split("fn without_pending_deletes(").nth(1).unwrap();
     assert!(wrapper[..400].contains("self.drop_tombstoned(&mut threads);"), "every normalised batch is filtered first");
-    assert!(gui.contains("let mut threads = threads;\n                    self.drop_tombstoned(&mut threads);"), "phone sync results are filtered");
-    assert!(gui.contains("GuiEvent::LocalThreadCleared { origin: _, op_id, kind: _, result, tombstone } => {\n                    self.absorb_tombstone(&tombstone);"));
-    assert!(gui.contains("GuiEvent::LocalThreadDeleted { origin, op_id, result, tombstone } => {\n                    self.absorb_tombstone(&tombstone);"));
+    assert!(gui.contains("let mut threads = threads;\n                self.drop_tombstoned(&mut threads);"), "phone sync results are filtered");
+    assert!(gui.contains("GuiEvent::LocalThreadCleared { origin: _, op_id, kind: _, result, tombstone } => {\n                self.absorb_tombstone(&tombstone);"));
+    assert!(gui.contains("GuiEvent::LocalThreadDeleted { origin, op_id, result, tombstone } => {\n                self.absorb_tombstone(&tombstone);"));
     assert!(gui.contains("self.tombstones.0 = None;"), "a backup restore reloads the marks");
 }
 
