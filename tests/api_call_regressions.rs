@@ -83,7 +83,7 @@ fn a_refused_plain_response_stays_distinct_from_an_inner_code() {
 
 #[test]
 fn the_social_profile_group_uses_the_shared_call() {
-    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/feed.rs")).unwrap_or_default();
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/feed.rs")).unwrap_or_default().replace("\r\n", "\n");
     let start = src.find("pub async fn get_my_social_profile").unwrap_or(0);
     let end = src.find("pub async fn fetch_timeline_feed").unwrap_or(0);
     assert!(start > 0 && end > start, "functions not found");
@@ -108,7 +108,7 @@ fn a_refused_call_keeps_its_session_status() {
 
 #[test]
 fn profile_calls_still_require_a_zero_code() {
-    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/feed.rs")).unwrap_or_default();
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/feed.rs")).unwrap_or_default().replace("\r\n", "\n");
     let start = src.find("pub async fn get_my_social_profile").unwrap_or(0);
     let end = src.find("pub async fn get_my_social_avatar_list").unwrap_or(0);
     let group = &src[start..end];

@@ -56,8 +56,8 @@ fn search_has_three_outcomes() {
 
 #[test]
 fn the_gui_keeps_ids_and_states() {
-    let gui = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui.rs")).unwrap_or_default();
-    let ws = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui/workspace.rs")).unwrap_or_default();
+    let gui = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui.rs")).unwrap_or_default().replace("\r\n", "\n");
+    let ws = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui/workspace.rs")).unwrap_or_default().replace("\r\n", "\n");
     assert!(gui.contains("msg_id: sm.msg_id"), "the SQLite hit keeps its id");
     assert!(gui.contains("self.message_search.fail(query)"), "a read error is shown, not hidden as no result");
     assert!(ws.contains("self.open_message(&hit_tid, hit_msg_id"), "a click opens that message");

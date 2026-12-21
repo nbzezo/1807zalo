@@ -78,8 +78,8 @@ fn results_apply_only_to_the_turn_that_asked() {
 #[test]
 fn the_display_refreshes_go_through_the_store_writer() {
     // Supplementary source check: the four refreshes no longer open SQLite on the UI thread.
-    let gui = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui.rs")).unwrap();
-    let labels = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui/shared_labels.rs")).unwrap();
+    let gui = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui.rs")).unwrap().replace("\r\n", "\n");
+    let labels = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui/shared_labels.rs")).unwrap().replace("\r\n", "\n");
     for (text, name) in [
         (&gui, "fn refresh_scheduled_items(&mut self)"),
         (&gui, "fn refresh_saved_items(&mut self)"),
@@ -107,7 +107,7 @@ fn only_the_worker_refresh_announces_an_auto_send() {
 
 #[test]
 fn the_worker_refresh_asks_for_the_announcement() {
-    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui.rs")).unwrap_or_default();
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui.rs")).unwrap_or_default().replace("\r\n", "\n");
     let at = src.find("GuiEvent::ScheduledListUpdated { .. } => {").unwrap_or(0);
     assert!(at > 0, "handler not found");
     let body = &src[at..at + 400.min(src.len() - at)];

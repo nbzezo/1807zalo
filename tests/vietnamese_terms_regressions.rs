@@ -1,7 +1,7 @@
 //! U10: user-facing labels say things in Vietnamese instead of internal English terms.
 
 fn src(path: &str) -> String {
-    std::fs::read_to_string(format!("{}/{path}", env!("CARGO_MANIFEST_DIR"))).unwrap_or_default()
+    std::fs::read_to_string(format!("{}/{path}", env!("CARGO_MANIFEST_DIR"))).unwrap_or_default().replace("\r\n", "\n")
 }
 
 #[test]
