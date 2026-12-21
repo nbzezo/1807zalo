@@ -78,6 +78,14 @@ Làm theo phương án B trong `thiet-ke-loi-dang-nhap.md`, với các quyết �
 | `cargo test --locked --no-fail-fast` | 1872 đạt / 0 lỗi / 14 bỏ qua | `L1c-test.txt` |
 | `cargo clippy --all-targets -D warnings` | đạt trên Linux và `x86_64-pc-windows-gnu` | `L1c-clippy.txt` |
 
+## Đính chính về log
+
+`crate::logger::log_error` chỉ ghi khi app chạy với `--dev` hoặc `-v`, và chỉ ghi vào danh sách trong bộ nhớ (bảng log của chế độ dev). Vì vậy câu "detail ghi log" ở trên **chỉ đúng ở chế độ dev**.
+
+Ở bản thường, phần chi tiết chỉ lấy được qua nút "Sao chép chi tiết kỹ thuật". Đây cũng là cách đề xuất để lấy bằng chứng cho L3, xem `huong-dan-bat-ma-loi-dang-nhap.md`.
+
+Nếu muốn ghi chi tiết ra tệp ở cả bản thường, cần chủ dự án quyết thêm (Q-L1c-1). Chi tiết đã được che URL và giới hạn 300 ký tự.
+
 ## Chưa kiểm được
 
 - **Chưa chạy app thật**, nên chưa có ảnh chụp màn hình. Phiên cloud không có tài khoản Zalo. Hai việc cần chủ dự án làm trên Windows:
