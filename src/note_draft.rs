@@ -5,6 +5,7 @@ use anyhow::{bail, Result};
 
 pub const AUTOSAVE_DELAY_MS: u64 = 650;
 
+#[derive(Clone)]
 pub struct NoteDraft {
     pub note: PersonalNote,
     pub dirty: bool,

@@ -13,6 +13,7 @@ Phiên cloud Linux: không có tài khoản Zalo, `session.json` hay DB thật. 
 | P4 – DB khỏi luồng giao diện | `b8150e8` | 40 chỗ mở SQLite từ luồng giao diện; 0,7–0,9 ms mỗi lần làm mới | 36 chỗ (ratchet R15). Bốn lần làm mới chỉ đọc chạy trên `store_jobs`. | `dot3/P4-*` |
 | P4 đợt 2 | `2ea6a42` | 36 chỗ mở SQLite từ luồng giao diện | 32 chỗ. Ghi "Đã lưu" (sao, bỏ lưu, ghi chú/hạn) qua `store_jobs`; "Lịch sử sửa" đọc qua `store_reads` | `dot3/P4b-*` |
 | P4 đợt 3 | (PR) | 32 chỗ; làm mới nháp có thể khôi phục nháp vừa xoá | 26 chỗ. Nháp, nhắc hẹn, theo dõi từ khoá nhóm qua `store_reads`/`store_jobs`; sổ ghi thay đổi chặn lượt đọc cũ ghi đè | `dot3/P4c-*` |
+| P4 đợt 4 | (PR) | 26 chỗ | 13 chỗ. Lịch gửi, nhắc hẹn, ghi chú nhóm, xác nhận xoá hội thoại, thao tác bảng ghi chú cá nhân chạy trên luồng ghi; nút chờ lượt ghi trước để không xếp trùng | `dot3/P4d-*` |
 | P9 – trải nghiệm (U4, U10) | `d555cd5` | Tìm kiếm gộp tin trùng chữ ở hai hội thoại; bấm không tới đúng tin; lỗi đọc DB hiện như "không tìm thấy" | Giữ `msg_id`; có 3 trạng thái; bấm mở đúng tin; đổi một số nhãn sang tiếng Việt | `dot3/P9-*` |
 | P7 – hàm gọi API (lát đầu) | `00b5676` | 89 chỗ tự giải mã, lỗi giải mã bị nuốt | `ApiError` có kiểu; `Session::call_get`/`call_post`; nhóm hồ sơ mạng xã hội đã chuyển; gói tin giữ nguyên từng byte | `dot3/P7-*` |
 | P7 đợt 2 | `80836c7` | 85 chỗ tự giải mã; lỗi mạng mất nguyên nhân gốc khi qua `ApiError` | 78 chỗ; nhóm kết bạn (7 lời gọi) qua lời gọi chung; lỗi mạng giữ nguyên nguyên nhân | `dot3/P7b-*` |
@@ -32,6 +33,7 @@ Phản biện độc lập bằng subagent (đưa mã, không đưa kết luận
 - **P5:** 6 điểm. Một lỗi thật ở nhánh bí danh khi gộp lô đã được thiết kế lại.
 - **P4:** 1 lỗi thật, đã sửa: mất chuông và thông báo "Đã gửi tự động" khi làm mới thành bất đồng bộ.
 - **P4 đợt 3:** 1 lỗi thật, đã sửa: sổ ghi thay đổi nháp bị đặt lại về 0 khi xoá dữ liệu máy; nay nằm ngoài trạng thái theo tài khoản.
+- **P4 đợt 4:** 1 lỗi thật, đã sửa: bấm "Hẹn giờ" hai lần trước khi lượt ghi đầu xong có thể xếp và gửi hai tin. Thêm 4 điểm nhỏ đã sửa (nhắc hẹn trùng, "Gửi ngay" theo danh sách cũ, chặn thao tác bảng quá rộng, mở ghi chú đang lưu dở).
 - **P7:** gói tin và mã hoá được xác nhận không đổi. Hai điểm hành vi đã sửa: giữ `SessionError` để nhận ra hết phiên, và giữ điều kiện `error_code == 0`.
 
 ## 2. Việc hoãn
@@ -44,7 +46,7 @@ Phản biện độc lập bằng subagent (đưa mã, không đưa kết luận
 | P9: U11 (vẽ lại 16 ms khi giữ Ctrl/Shift) | Mẹo dán ảnh chỉ có trên Windows; không kiểm được độ trễ dán trên Linux. | Đo trên Windows. |
 | P9: U12 (công tắc cho trình đọc màn hình) | Cần trình đọc màn hình để kiểm. | — |
 | "Workspace nhóm" | Hai test có sẵn dùng chuỗi này làm mốc; đổi cần sửa test. | Chủ dự án quyết. |
-| P4 phần còn lại (26 chỗ) | Lịch gửi (4), huỷ lịch, đếm khi xoá hội thoại, `save_reminder_at`, ghi chú cá nhân (13), nhãn chung (2), tra số điện thoại, `new`, `flush_group_note_pending`. | Thiết kế lại người gọi; R15 giữ ratchet. |
+| P4 phần còn lại (13 chỗ) | "Gửi ngay" lịch hẹn, ghi chú cá nhân (8: lưu/flush làm cổng chặn, đọc danh sách, ngăn soạn), cửa sổ ghi chú dán, nhãn chung (2), tra số điện thoại, `new`. Lý do từng chỗ: `dot3/P4d-tomtat.md`. Lưu ghi chú nhóm tự động còn dùng luồng riêng ngoài hàng đợi chung (có từ trước). | Thiết kế lại người gọi; R15 giữ ratchet. |
 | P7 phần còn lại | Điểm xử lý hết phiên duy nhất có kiểm dấu tài khoản và xô token đụng `worker.rs` (P8, nhóm A/B). Còn 32 chỗ chưa chuyển (sau P7f; còn tải tệp, gửi nhiều bước, đồng bộ điện thoại, nhãn dán, đọc tin/nhóm có đường `plain_params` dự phòng). | Chuyển từng nhóm; `ApiError::is_auth()` là móc sẵn. |
 
 ## 3. Chủ máy cần đo hoặc kiểm trên Windows

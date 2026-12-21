@@ -34,6 +34,9 @@ pub enum StoreReadKind {
     /// Keyword watches of one group, read after an add (`added`, to report a failed save) or a
     /// removal queued just before.
     GroupWatch { thread_id: String, added: Option<String> },
+    /// Messages still scheduled for a conversation the user asked to delete, for the confirm
+    /// dialog. Carries the dialog's other fields back.
+    DeleteThreadConfirm { thread_id: String, thread_name: String, is_group: bool, last_msg_id: String },
 }
 
 /// The rows read for one [`StoreReadKind`].
@@ -46,6 +49,7 @@ pub enum StoreRead {
     EditHistory { msg_id: String, rows: Vec<MessageEditRecord> },
     DraftsReminders { change_mark: u64, drafts: LoadedDrafts, reminders: Vec<ReminderItem> },
     GroupWatch { thread_id: String, added: Option<String>, keywords: Vec<String> },
+    DeleteThreadConfirm { thread_id: String, thread_name: String, is_group: bool, last_msg_id: String, scheduled: usize },
 }
 
 /// Run `kind` against `store` for `account`.
@@ -75,6 +79,10 @@ pub fn run(kind: StoreReadKind, store: &MessageStore, account: &str) -> Result<S
         StoreReadKind::GroupWatch { thread_id, added } => {
             let keywords = store.list_group_watch(&thread_id);
             StoreRead::GroupWatch { thread_id, added, keywords }
+        }
+        StoreReadKind::DeleteThreadConfirm { thread_id, thread_name, is_group, last_msg_id } => {
+            let scheduled = crate::scheduler::count_cancellable_for_thread(&store.conn, &thread_id, is_group)?;
+            StoreRead::DeleteThreadConfirm { thread_id, thread_name, is_group, last_msg_id, scheduled }
         }
         StoreReadKind::LabelUsage => {
             StoreRead::LabelUsage(crate::labels::Labels::new(&store.conn, account)?.usage()?)
