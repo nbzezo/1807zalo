@@ -524,7 +524,10 @@ fn production_paths_use_the_conversation_policy() {
     assert!(inner.contains("let data_dir = std::fs::canonicalize(&data_dir).unwrap_or(data_dir);"), "cache paths registered under the canonical data dir");
     let ws = src("src/gui/workspace.rs");
     assert!(ws.contains("crate::thread_delete::confirm_text(del_scheduled)"));
-    assert!(ws.contains("crate::scheduler::count_cancellable_for_thread(&st.conn, &tid, is_group)"));
+    // P4d: the count is read on the store writer (`DeleteThreadConfirm`), still per conversation kind.
+    let reads = src("src/store_reads.rs");
+    assert!(reads.contains("crate::scheduler::count_cancellable_for_thread(&store.conn, &thread_id, is_group)"));
+    assert!(between(&ws, "ThreadCtxAction::DeleteConv(tid, tname, is_group, last_msg_id) => {", "ThreadCtxAction::LeaveGroup").contains("StoreReadKind::DeleteThreadConfirm"));
     assert!(ws.contains("is_group: del_is_group,"));
     let modals = src("src/gui/modals.rs");
     assert!(modals.contains("let shown = crate::saved_view::view(&item);"));

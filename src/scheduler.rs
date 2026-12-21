@@ -6,7 +6,7 @@
 
 use anyhow::Result;
 use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_DB_PATH: &str = "zalo_history.db";
@@ -383,6 +383,23 @@ pub fn schedule_message(
     )
 }
 
+/// [`schedule_message`] on an open connection (the store writer thread's).
+///
+/// # Errors
+/// Returns the validation error or the SQLite error of the insert.
+pub fn schedule_message_on(
+    conn: &Connection,
+    thread_id: &str,
+    thread_name: &str,
+    is_group: bool,
+    text: &str,
+    deliver_at: i64,
+    now_ts: i64,
+) -> Result<ScheduledMessage> {
+    validate_scheduled_message(thread_id, text, deliver_at, now_ts)?;
+    insert_scheduled_message(conn, thread_id, thread_name, is_group, text, deliver_at, now_ts)
+}
+
 pub(crate) fn validate_scheduled_message(
     thread_id: &str,
     text: &str,
@@ -507,11 +524,24 @@ pub fn update_scheduled_message(
     new_text: &str,
     new_deliver_at: i64,
 ) -> Result<bool> {
+    let conn = open_scheduler_db(db_path)?;
+    update_scheduled_message_on(&conn, id, new_text, new_deliver_at)
+}
+
+/// [`update_scheduled_message`] on an open connection (the store writer thread's).
+///
+/// # Errors
+/// Returns an error for blank text or the SQLite error of the update.
+pub fn update_scheduled_message_on(
+    conn: &Connection,
+    id: i64,
+    new_text: &str,
+    new_deliver_at: i64,
+) -> Result<bool> {
     let trimmed = new_text.trim();
     if trimmed.is_empty() {
         anyhow::bail!("Nội dung tin nhắn hẹn giờ không được để trống");
     }
-    let conn = open_scheduler_db(db_path)?;
     let updated = conn.execute(
         "UPDATE scheduled_messages
          SET text = ?1, deliver_at = ?2, status = 'pending', error_msg = ''
@@ -544,6 +574,37 @@ pub fn cancel_scheduled_message_on(conn: &Connection, id: i64) -> Result<bool> {
         }
     }
     Ok(changed > 0)
+}
+
+/// "Gửi ngay": remove a waiting message and return it as stored, so the send uses the text
+/// and conversation in the database, not a list shown before a queued edit landed.
+/// `Ok(None)`: nothing left that could be sent. Errors while the message is being sent.
+///
+/// # Errors
+/// Returns the SQLite error, or an error while the message is being sent.
+pub fn take_scheduled_for_send(db_path: &str, id: i64) -> Result<Option<ScheduledMessage>> {
+    let conn = open_scheduler_db(db_path)?;
+    take_scheduled_for_send_on(&conn, id)
+}
+
+/// [`take_scheduled_for_send`] on an open connection.
+///
+/// # Errors
+/// Returns the SQLite error, or an error while the message is being sent.
+pub fn take_scheduled_for_send_on(conn: &Connection, id: i64) -> Result<Option<ScheduledMessage>> {
+    let row = conn
+        .query_row(
+            "SELECT id, thread_id, thread_name, is_group, text, deliver_at, created_at, status, error_msg
+             FROM scheduled_messages WHERE id = ?1 AND status IN ('pending', 'failed')",
+            params![id],
+            map_scheduled_row,
+        )
+        .optional()?;
+    if cancel_scheduled_message_on(conn, id)? {
+        Ok(row)
+    } else {
+        Ok(None)
+    }
 }
 
 /// Atomically claim all scheduled messages whose `deliver_at <= now_ts` and `status = 'pending'`.

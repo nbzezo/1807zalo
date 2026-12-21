@@ -8194,70 +8194,30 @@ impl ZaloGuiApp {
             }
         }
         let sched_db = crate::store::db_path_for_account(&self.user_uin);
-        if let Some(target_ts) = schedule_at {
+        if let Some(target_ts) = schedule_at.filter(|_| !self.dialog_write_busy()) {
             let text = self.acct.composer.input_message.trim().to_string();
             if text.is_empty() {
                 self.show_toast("Vui lòng nhập nội dung tin nhắn trước khi hẹn giờ");
             } else if let Some((tid, tname, is_group)) = cur_thread {
-                if let Some(edit_id) = self.acct.dialogs.schedule_editing_id.take() {
-                    match crate::scheduler::update_scheduled_message(
-                        &sched_db,
-                        edit_id,
-                        &text,
-                        target_ts,
-                    ) {
-                        Ok(true) => {
-                            self.acct.composer.input_message.clear();
-                            self.refresh_scheduled_items();
-                            self.show_toast(format!(
-                                "✅ Đã cập nhật lịch gửi lúc {}",
-                                crate::scheduler::format_schedule_time(target_ts)
-                            ));
-                        }
-                        Ok(false) => {
-                            self.refresh_scheduled_items();
-                            self.show_toast_kind(
-                                "⚠️ Không thể cập nhật: tin nhắn đang gửi hoặc không còn trong hàng đợi.",
-                                super::toast::ToastKind::Warning,
-                            );
-                        }
-                        Err(e) => {
-                            self.show_error_toast(format!("⚠️ Lỗi cập nhật lịch hẹn: {e}"), None);
-                        }
+                if let Some(edit_id) = self.acct.dialogs.schedule_editing_id {
+                    let kind = crate::store_writes::StoreWriteKind::ScheduleUpdate { id: edit_id, text, deliver_at: target_ts };
+                    if self.queue_dialog_write(kind) {
+                        self.acct.dialogs.schedule_editing_id = None;
                     }
                 } else {
-                    match crate::scheduler::schedule_message(
-                        &sched_db,
-                        &tid,
-                        &tname,
+                    self.queue_dialog_write(crate::store_writes::StoreWriteKind::ScheduleAdd {
+                        thread_id: tid,
+                        thread_name: tname,
                         is_group,
-                        &text,
-                        target_ts,
+                        text,
+                        deliver_at: target_ts,
                         now_ts,
-                    ) {
-                        Ok(_) => {
-                            self.acct.composer.input_message.clear();
-                            self.refresh_scheduled_items();
-                            self.show_toast(format!(
-                                "✅ Đã hẹn giờ gửi tới {tname} lúc {}",
-                                crate::scheduler::format_schedule_time(target_ts)
-                            ));
-                        }
-                        Err(e) => {
-                            self.show_error_toast(format!("⚠️ Lỗi đặt lịch hẹn giờ: {e}"), None);
-                        }
-                    }
+                    });
                 }
             }
         }
         if let Some(id) = action_cancel {
-            let cancelled = crate::scheduler::cancel_scheduled_message(&sched_db, id);
-            match cancelled {
-                Ok(true) => self.show_toast("Đã hủy tin nhắn hẹn giờ"),
-                Ok(false) => self.show_toast("Không tìm thấy tin nhắn có thể hủy"),
-                Err(error) => self.show_toast(error.to_string()),
-            }
-            self.refresh_scheduled_items();
+            self.queue_dialog_write(crate::store_writes::StoreWriteKind::ScheduleCancel { id });
         }
         if let Some(item) = action_edit {
             self.acct.composer.input_message = item.text;
@@ -8265,10 +8225,11 @@ impl ZaloGuiApp {
             self.schedule_custom_input = crate::scheduler::format_schedule_time(item.deliver_at);
         }
         let action_send_now = if action_send_now.is_some() && self.send_gate_closed() { None } else { action_send_now };
-        if let Some(item) = action_send_now {
-            match crate::scheduler::cancel_scheduled_message(&sched_db, item.id) {
-                Ok(true) => {}
-                Ok(false) => {
+        let action_send_now = if action_send_now.is_some() && self.dialog_write_busy() { None } else { action_send_now };
+        if let Some(shown) = action_send_now {
+            let item = match crate::scheduler::take_scheduled_for_send(&sched_db, shown.id) {
+                Ok(Some(item)) => item,
+                Ok(None) => {
                     self.show_toast("Không tìm thấy tin nhắn có thể gửi");
                     return;
                 }
@@ -8276,7 +8237,7 @@ impl ZaloGuiApp {
                     self.show_toast(error.to_string());
                     return;
                 }
-            }
+            };
             self.refresh_scheduled_items();
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::SendMessage {

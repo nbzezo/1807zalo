@@ -3443,13 +3443,12 @@ impl ZaloGuiApp {
                             self.acct.dialogs.schedule_modal_open = true;
                         }
                         ThreadCtxAction::DeleteConv(tid, tname, is_group, last_msg_id) => {
-                            let scheduled = crate::store::MessageStore::open(
-                                &crate::store::db_path_for_account(&self.user_uin),
-                            )
-                            .and_then(|st| crate::scheduler::count_cancellable_for_thread(&st.conn, &tid, is_group))
-                            .ok();
-                            self.acct.dialogs.pending_delete_thread =
-                                Some((tid, tname, is_group, last_msg_id, scheduled));
+                            self.request_store_read(crate::store_reads::StoreReadKind::DeleteThreadConfirm {
+                                thread_id: tid,
+                                thread_name: tname,
+                                is_group,
+                                last_msg_id,
+                            });
                         }
                         ThreadCtxAction::LeaveGroup(idx, tid, tname) => {
                             self.acct.dialogs.pending_leave_group = Some((idx, tid, tname));
@@ -9719,13 +9718,7 @@ impl ZaloGuiApp {
                                 });
                             });
                         if let Some(cid) = cancel_sched_id {
-                            let db = crate::store::db_path_for_account(&self.user_uin);
-                            match crate::scheduler::cancel_scheduled_message(&db, cid) {
-                                Ok(true) => self.show_toast("Đã hủy tin nhắn hẹn giờ"),
-                                Ok(false) => self.show_toast("Không tìm thấy tin nhắn có thể hủy"),
-                                Err(error) => self.show_toast(error.to_string()),
-                            }
-                            self.refresh_scheduled_items();
+                            self.queue_dialog_write(crate::store_writes::StoreWriteKind::ScheduleCancel { id: cid });
                         }
                         if open_sched_mgr {
                             self.acct.dialogs.schedule_modal_open = true;
@@ -13113,30 +13106,23 @@ impl ZaloGuiApp {
         self.refresh_draft_reminder_cache();
     }
 
-    /// Lưu 1 reminder vào SQLite (gọi từ picker/modal). Trả `Ok(())` hoặc message lỗi.
+    /// Queue a reminder for the picked message on the store writer (from the picker or modal).
+    /// The picker closes and the toast shows when the write is back; `Err` only when nothing
+    /// was queued.
     pub(super) fn save_reminder_at(&mut self, due_at: i64) -> Result<(), String> {
         let (thread_id, msg_id, preview) = match self.acct.dialogs.remind_pick_msg.clone() {
             Some(v) => v,
             None => return Err("Chưa chọn tin nhắn để nhắc".into()),
         };
         let now_sec = crate::login::unix_now();
-        let db = crate::store::db_path_for_account(&self.user_uin);
-        match crate::store::MessageStore::open(&db) {
-            Ok(mut st) => match st.add_reminder(&thread_id, &msg_id, due_at, &preview, now_sec) {
-                Ok(_) => {
-                    self.acct.dialogs.remind_pick_msg = None;
-                    self.acct.dialogs.remind_custom_open = false;
-                    self.acct.dialogs.remind_custom_input.clear();
-                    self.refresh_draft_reminder_cache();
-                    self.show_toast(format!(
-                        "⏰ Sẽ nhắc lại lúc {}",
-                        crate::scheduler::format_reminder_time(due_at, now_sec)
-                    ));
-                    Ok(())
-                }
-                Err(e) => Err(e.to_string()),
-            },
-            Err(e) => Err(e.to_string()),
+        if self.acct.dialogs.store_writes_in_flight > 0 {
+            return Err("Đang lưu thao tác trước. Hãy thử lại sau giây lát.".into());
+        }
+        let kind = crate::store_writes::StoreWriteKind::ReminderAdd { thread_id, msg_id, due_at, preview, now_sec };
+        if self.queue_dialog_write(kind) {
+            Ok(())
+        } else {
+            Err("Tài khoản hiện tại không hợp lệ".into())
         }
     }
 

@@ -201,8 +201,12 @@ fn progress_and_failures_of_a_replaced_attempt_are_dropped_when_consumed() {
     attempts.invalidate();
     let password = attempts.begin();
     assert!(accept_login_attempt_event(&attempts, queued_failure).is_none(), "a QR failure cannot clear the newer attempt's progress");
-    match accept_login_attempt_event(&attempts, tagged(password, GuiEvent::LoginFailed("sai".into()))) {
-        Some(GuiEvent::LoginFailed(msg)) => assert_eq!(msg, "sai"),
+    let sai = zalo_rust::login_error::LoginFailure {
+        kind: zalo_rust::login_error::LoginFailureKind::Rejected { code: 1 },
+        detail: "sai".into(),
+    };
+    match accept_login_attempt_event(&attempts, tagged(password, GuiEvent::LoginFailed(sai.clone()))) {
+        Some(GuiEvent::LoginFailed(failure)) => assert_eq!(failure, sai),
         _ => panic!("the current attempt's event is delivered unwrapped"),
     }
     assert!(
@@ -225,7 +229,7 @@ async fn installed_success_is_delivered_even_when_a_password_attempt_starts_and_
     attempts.invalidate();
     let b = attempts.begin();
     assert_eq!(delivered_uin(accept_login_attempt_event(&attempts, queued)).as_deref(), Some("100"), "GUI signs in as the installed A");
-    let failed = accept_login_attempt_event(&attempts, tagged(b, GuiEvent::LoginFailed("sai mật khẩu".into())));
+    let failed = accept_login_attempt_event(&attempts, tagged(b, GuiEvent::LoginFailed(zalo_rust::login_error::LoginFailure::account_info_missing())));
     assert!(matches!(failed, Some(GuiEvent::LoginFailed(_))), "B's failure is shown (it only clears progress)");
     assert_eq!(shared.lock().await.uin, "100", "the worker is still A, like the GUI");
 }
