@@ -287,6 +287,10 @@ pub struct UnreadThreadSummary {
 }
 
 /// FTS5 index over `messages.text` / `messages.sender_name`, keyed by `messages.rowid`.
+/// Guard on `messages_fts_au`: an UPDATE that leaves both indexed columns as they were does not
+/// rewrite the FTS row. Also the marker [`MessageStore::ensure_fts_update_trigger`] looks for.
+const FTS_AU_WHEN: &str = "WHEN OLD.text IS NOT NEW.text OR OLD.sender_name IS NOT NEW.sender_name";
+
 const FTS_TABLE: &str = "messages_fts";
 
 /// Columns every history read hydrates, in `StoredMessage` field order.
@@ -340,6 +344,20 @@ pub const HISTORY_UNDATED_SQL: &str = concat!(
     history_columns!(),
     " FROM messages WHERE thread_id = ?1 AND ts <= 0"
 );
+
+/// `CREATE TRIGGER` for `messages_fts_au`, shared by the first creation and the upgrade.
+fn fts_au_trigger_sql() -> String {
+    format!(
+        "CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE OF text, sender_name ON messages
+         {FTS_AU_WHEN} BEGIN
+             DELETE FROM {FTS_TABLE} WHERE rowid = OLD.rowid;
+             INSERT INTO {FTS_TABLE}(rowid, body, sender)
+             VALUES (NEW.rowid, {body_new}, {sender_new});
+         END;",
+        body_new = fts_fold_sql("NEW.text"),
+        sender_new = fts_fold_sql("NEW.sender_name"),
+    )
+}
 
 /// SQL expression folding `đ`/`Đ` to `d` (the FTS5 `unicode61` tokenizer strips every other
 /// Vietnamese diacritic itself but treats `đ` as a distinct letter).
@@ -640,6 +658,33 @@ fn should_upgrade_oa_card(
     incoming_richness > existing_richness
         || (incoming_richness == existing_richness
             && existing.is_some_and(|e| e.description != incoming.description))
+}
+
+/// `execute` through the connection's statement cache: the upsert path runs the same long
+/// statements for every message of a batch, and compiling them dominated its cost.
+fn cached_execute<P: rusqlite::Params>(conn: &Connection, sql: &str, params: P) -> rusqlite::Result<usize> {
+    conn.prepare_cached(sql)?.execute(params)
+}
+
+/// `query_row` through the connection's statement cache (see [`cached_execute`]).
+fn cached_query_row<T, P, F>(conn: &Connection, sql: &str, params: P, f: F) -> rusqlite::Result<T>
+where
+    P: rusqlite::Params,
+    F: FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+{
+    conn.prepare_cached(sql)?.query_row(params, f)
+}
+
+/// Whether two stored payloads hold the same JSON value. The merge re-serialises with sorted
+/// keys, so an unchanged payload would otherwise differ from the stored text only in key order.
+fn same_json_value(a: &str, b: &str) -> bool {
+    match (
+        serde_json::from_str::<serde_json::Value>(a.trim()),
+        serde_json::from_str::<serde_json::Value>(b.trim()),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
 }
 
 fn merge_raw_json_preserving_oa_card(existing_raw: &str, incoming_raw: &str) -> String {
@@ -1114,6 +1159,7 @@ impl MessageStore {
     /// because `VACUUM` may renumber the implicit rowids of a table with a TEXT primary key.
     fn ensure_fts_schema(conn: &Connection) {
         if Self::table_exists(conn, FTS_TABLE).unwrap_or(false) {
+            Self::ensure_fts_update_trigger(conn);
             return;
         }
         let result = (|| -> Result<()> {
@@ -1129,15 +1175,12 @@ impl MessageStore {
                  CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON messages BEGIN
                      DELETE FROM {FTS_TABLE} WHERE rowid = OLD.rowid;
                  END;
-                 CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE OF text, sender_name ON messages BEGIN
-                     DELETE FROM {FTS_TABLE} WHERE rowid = OLD.rowid;
-                     INSERT INTO {FTS_TABLE}(rowid, body, sender)
-                     VALUES (NEW.rowid, {body_new}, {sender_new});
-                 END;
+                 {au_trigger}
                  INSERT INTO {FTS_TABLE}(rowid, body, sender)
                      SELECT rowid, {body_m}, {sender_m} FROM messages;",
                 body_new = fts_fold_sql("NEW.text"),
                 sender_new = fts_fold_sql("NEW.sender_name"),
+                au_trigger = fts_au_trigger_sql(),
                 body_m = fts_fold_sql("text"),
                 sender_m = fts_fold_sql("sender_name"),
             ));
@@ -1154,6 +1197,45 @@ impl MessageStore {
         })();
         if let Err(error) = result {
             crate::logger::log_error("store::fts", &format!("FTS5 index unavailable: {error}"));
+        }
+    }
+
+    /// Replace a `messages_fts_au` trigger created before [`FTS_AU_WHEN`] existed. The trigger keeps
+    /// its name, so an older app version neither duplicates nor recreates it; no data is rewritten,
+    /// which is why `user_version` is not bumped. A missing trigger is left alone. Failure (for
+    /// example a busy writer on another connection) is logged and retried on the next open.
+    fn ensure_fts_update_trigger(conn: &Connection) {
+        let result = (|| -> Result<()> {
+            conn.execute_batch("SAVEPOINT ensure_messages_fts_au")?;
+            let swapped = (|| -> Result<()> {
+                let sql: Option<String> = conn
+                    .query_row(
+                        "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'messages_fts_au'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if sql.is_some_and(|sql| !sql.contains(FTS_AU_WHEN)) {
+                    conn.execute_batch(&format!(
+                        "DROP TRIGGER messages_fts_au; {}",
+                        fts_au_trigger_sql()
+                    ))?;
+                }
+                Ok(())
+            })();
+            match swapped {
+                Ok(()) => conn.execute_batch("RELEASE ensure_messages_fts_au")?,
+                Err(error) => {
+                    let _ = conn.execute_batch(
+                        "ROLLBACK TO ensure_messages_fts_au; RELEASE ensure_messages_fts_au",
+                    );
+                    return Err(error);
+                }
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            crate::logger::log_error("store::fts", &format!("FTS update trigger not upgraded: {error}"));
         }
     }
 
@@ -3332,8 +3414,7 @@ impl MessageStore {
         let incoming_cli = stored_cli_msg_id(&msg.msg_id, &msg.raw_json);
 
         let mut target_msg_id = msg.msg_id.clone();
-        let same_thread_exact: Option<String> = conn
-            .query_row(
+        let same_thread_exact: Option<String> = cached_query_row(conn,
                 "SELECT msg_id FROM messages WHERE msg_id = ?1 AND thread_id = ?2 LIMIT 1",
                 params![&target_msg_id, thread_id],
                 |r| r.get(0),
@@ -3341,14 +3422,14 @@ impl MessageStore {
             .optional()?;
         if same_thread_exact.is_none() && !is_incoming_undo && !is_tombstone {
             let alias_id: Option<(String, String, i64, String)> = if !incoming_cli.is_empty() {
-                conn.query_row(
+                cached_query_row(conn,
                     CLI_ALIAS_LOOKUP_SQL,
                     params![thread_id, &incoming_cli, &target_msg_id],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .optional()?
             } else {
-                conn.query_row(
+                cached_query_row(conn,
                     CLI_EXACT_LOOKUP_SQL,
                     params![thread_id, &target_msg_id],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -3361,8 +3442,7 @@ impl MessageStore {
                     && is_canonical_server_msg_id(&target_msg_id)
                     && !trimmed.is_empty() =>
                 {
-                    let cand = conn
-                        .query_row(
+                    let cand = cached_query_row(conn,
                             "SELECT msg_id, COALESCE(text, ''), COALESCE(ts, 0), COALESCE(raw_json, '')
                              FROM messages
                              WHERE thread_id = ?1
@@ -3394,12 +3474,12 @@ impl MessageStore {
                 None => None,
             };
             if let Some((existing_id, _, _, _)) = alias_id {
-                let global_target_taken: bool = conn.query_row(
+                let global_target_taken: bool = cached_query_row(conn,
                     "SELECT EXISTS(SELECT 1 FROM messages WHERE msg_id = ?1)",
                     params![&target_msg_id],
                     |r| r.get(0),
                 )?;
-                let existing_fk: bool = conn.query_row(
+                let existing_fk: bool = cached_query_row(conn,
                     "SELECT EXISTS(SELECT 1 FROM backup_media WHERE msg_id = ?1)
                             OR EXISTS(SELECT 1 FROM backup_unknown_records WHERE msg_id = ?1)",
                     params![&existing_id],
@@ -3421,7 +3501,7 @@ impl MessageStore {
                             .unwrap_or("")
                             .to_string()
                     };
-                    conn.execute(
+                    cached_execute(conn,
                         "UPDATE messages
                          SET msg_id = ?1,
                              cli_msg_id = CASE WHEN COALESCE(cli_msg_id, '') = '' THEN ?2 ELSE cli_msg_id END,
@@ -3435,7 +3515,7 @@ impl MessageStore {
             }
         }
 
-        let rows = conn.execute(
+        let rows = cached_execute(conn,
             "INSERT OR IGNORE INTO messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json, cli_msg_id)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
@@ -3453,14 +3533,14 @@ impl MessageStore {
         )?;
         if rows == 0 {
             if !incoming_cli.is_empty() {
-                conn.execute(
+                cached_execute(conn,
                     "UPDATE messages SET cli_msg_id = ?1
                      WHERE msg_id = ?2 AND thread_id = ?3 AND COALESCE(cli_msg_id, '') = ''",
                     params![&incoming_cli, &target_msg_id, thread_id],
                 )?;
             }
             if is_tombstone {
-                conn.execute(
+                cached_execute(conn,
                     "UPDATE messages SET raw_json = ?1, msg_type = ?2, text = ?4,
                          startup_snapshot_json = '' WHERE msg_id = ?3 AND thread_id = ?5",
                     params![
@@ -3472,7 +3552,7 @@ impl MessageStore {
                     ],
                 )?;
             } else if is_incoming_undo {
-                conn.execute(
+                cached_execute(conn,
                     "UPDATE messages
                      SET text = '[Tin nhắn đã thu hồi]', msg_type = 'chat.undo', raw_json = '{}'
                      WHERE msg_id = ?1
@@ -3481,7 +3561,7 @@ impl MessageStore {
                        AND raw_json NOT LIKE '%\"vanished\":true%'",
                     params![&target_msg_id, thread_id],
                 )?;
-                conn.execute(
+                cached_execute(conn,
                     "UPDATE messages
                      SET text = '[Đã thu hồi] ' || text
                      WHERE msg_id = ?1
@@ -3494,8 +3574,7 @@ impl MessageStore {
                     params![&target_msg_id, thread_id],
                 )?;
             } else if !msg.raw_json.is_empty() {
-                let existing_raw = conn
-                    .query_row(
+                let existing_raw = cached_query_row(conn,
                         "SELECT COALESCE(raw_json, '') FROM messages
                          WHERE msg_id = ?1 AND thread_id = ?2 LIMIT 1",
                         params![&target_msg_id, thread_id],
@@ -3504,45 +3583,104 @@ impl MessageStore {
                     .optional()?
                     .unwrap_or_default();
                 let merged_raw = merge_raw_json_preserving_oa_card(&existing_raw, &msg.raw_json);
-                conn.execute(
-                    "UPDATE messages
-                     SET raw_json = CASE
-                             WHEN json_valid(raw_json) AND json_valid(?1) THEN
-                                 CASE WHEN json_type(raw_json, '$.backup_wire') = 'object'
+                let merged_raw = if same_json_value(&existing_raw, &merged_raw) {
+                    existing_raw
+                } else {
+                    merged_raw
+                };
+                let needs_write: bool = cached_query_row(conn,
+                        "SELECT COALESCE(n.raw_json IS NOT n.cur_raw_json
+                                OR n.msg_type IS NOT n.cur_msg_type
+                                OR n.text IS NOT n.cur_text
+                                OR (n.cur_is_outgoing = 1
+                                    AND (n.msg_type IN ('chat.undo', 'undo')
+                                         OR TRIM(n.text) = '[Tin nhắn đã thu hồi]')), 0)
+                         FROM (
+                         SELECT CASE
+                             WHEN json_valid(cur.raw_json) AND json_valid(?1) THEN
+                                 CASE WHEN json_type(cur.raw_json, '$.backup_wire') = 'object'
                                             AND json_type(?1) = 'object'
-                                      THEN json_set(?1, '$.backup_wire', json_extract(raw_json, '$.backup_wire'))
+                                      THEN json_set(?1, '$.backup_wire', json_extract(cur.raw_json, '$.backup_wire'))
                                       ELSE ?1 END
                              ELSE ?1
-                         END,
-                         msg_type = CASE
-                             WHEN ?2 = 'chat.text' AND json_valid(raw_json) THEN
-                                 CASE WHEN json_type(raw_json, '$.backup_wire') = 'object'
-                                      THEN msg_type ELSE ?2 END
+                         END AS raw_json,
+                         CASE
+                             WHEN ?2 = 'chat.text' AND json_valid(cur.raw_json) THEN
+                                 CASE WHEN json_type(cur.raw_json, '$.backup_wire') = 'object'
+                                      THEN cur.msg_type ELSE ?2 END
                              ELSE ?2
-                         END,
-                         text = CASE
+                         END AS msg_type,
+                         CASE
                              WHEN TRIM(?4) LIKE '[Đã thu hồi]%' THEN
                                  CASE
                                      WHEN LENGTH(TRIM(?4)) > 14 THEN ?4
-                                     WHEN TRIM(text) != '' AND TRIM(text) != '[Tin nhắn đã thu hồi]' AND TRIM(text) NOT LIKE '[Đã thu hồi]%'
-                                         THEN '[Đã thu hồi] ' || text
-                                     ELSE text
+                                     WHEN TRIM(cur.text) != '' AND TRIM(cur.text) != '[Tin nhắn đã thu hồi]' AND TRIM(cur.text) NOT LIKE '[Đã thu hồi]%'
+                                         THEN '[Đã thu hồi] ' || cur.text
+                                     ELSE cur.text
                                  END
-                             WHEN TRIM(text) = '[Tin nhắn đã thu hồi]' AND TRIM(?4) != ''
+                             WHEN TRIM(cur.text) = '[Tin nhắn đã thu hồi]' AND TRIM(?4) != ''
                                  THEN '[Đã thu hồi] ' || ?4
-                             WHEN TRIM(text) LIKE '[Đã thu hồi]%' AND LENGTH(TRIM(text)) > 14
-                                 THEN text
-                             WHEN TRIM(text) LIKE '[Đã thu hồi]%' AND TRIM(?4) != ''
+                             WHEN TRIM(cur.text) LIKE '[Đã thu hồi]%' AND LENGTH(TRIM(cur.text)) > 14
+                                 THEN cur.text
+                             WHEN TRIM(cur.text) LIKE '[Đã thu hồi]%' AND TRIM(?4) != ''
                                  THEN '[Đã thu hồi] ' || ?4
                              WHEN TRIM(?4) != '' THEN ?4
-                             ELSE text
-                         END
-                     WHERE msg_id = ?3 AND thread_id = ?5
-                       AND raw_json NOT LIKE '%\"vanished\":true%'",
-                    params![merged_raw, msg.msg_type, &target_msg_id, msg.text, thread_id],
-                )?;
+                             ELSE cur.text
+                         END AS text,
+                         cur.raw_json AS cur_raw_json,
+                         cur.msg_type AS cur_msg_type,
+                         cur.text AS cur_text,
+                         cur.is_outgoing AS cur_is_outgoing
+                         FROM messages AS cur
+                         WHERE cur.msg_id = ?3 AND cur.thread_id = ?5
+                           AND cur.raw_json NOT LIKE '%\"vanished\":true%'
+                         ) AS n",
+                        params![&merged_raw, msg.msg_type, &target_msg_id, msg.text, thread_id],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .unwrap_or(false);
+                if needs_write {
+                    cached_execute(conn,
+                        "UPDATE messages
+                         SET raw_json = CASE
+                                 WHEN json_valid(raw_json) AND json_valid(?1) THEN
+                                     CASE WHEN json_type(raw_json, '$.backup_wire') = 'object'
+                                                AND json_type(?1) = 'object'
+                                          THEN json_set(?1, '$.backup_wire', json_extract(raw_json, '$.backup_wire'))
+                                          ELSE ?1 END
+                                 ELSE ?1
+                             END,
+                             msg_type = CASE
+                                 WHEN ?2 = 'chat.text' AND json_valid(raw_json) THEN
+                                     CASE WHEN json_type(raw_json, '$.backup_wire') = 'object'
+                                          THEN msg_type ELSE ?2 END
+                                 ELSE ?2
+                             END,
+                             text = CASE
+                                 WHEN TRIM(?4) LIKE '[Đã thu hồi]%' THEN
+                                     CASE
+                                         WHEN LENGTH(TRIM(?4)) > 14 THEN ?4
+                                         WHEN TRIM(text) != '' AND TRIM(text) != '[Tin nhắn đã thu hồi]' AND TRIM(text) NOT LIKE '[Đã thu hồi]%'
+                                             THEN '[Đã thu hồi] ' || text
+                                         ELSE text
+                                     END
+                                 WHEN TRIM(text) = '[Tin nhắn đã thu hồi]' AND TRIM(?4) != ''
+                                     THEN '[Đã thu hồi] ' || ?4
+                                 WHEN TRIM(text) LIKE '[Đã thu hồi]%' AND LENGTH(TRIM(text)) > 14
+                                     THEN text
+                                 WHEN TRIM(text) LIKE '[Đã thu hồi]%' AND TRIM(?4) != ''
+                                     THEN '[Đã thu hồi] ' || ?4
+                                 WHEN TRIM(?4) != '' THEN ?4
+                                 ELSE text
+                             END
+                         WHERE msg_id = ?3 AND thread_id = ?5
+                           AND raw_json NOT LIKE '%\"vanished\":true%'",
+                        params![merged_raw, msg.msg_type, &target_msg_id, msg.text, thread_id],
+                    )?;
+                }
             } else if trimmed.starts_with("[Đã thu hồi]") {
-                conn.execute(
+                cached_execute(conn,
                     "UPDATE messages
                      SET text = CASE
                          WHEN LENGTH(TRIM(?2)) > 14 THEN ?2
@@ -3556,8 +3694,7 @@ impl MessageStore {
                 )?;
             }
             if !is_tombstone && !msg.sender_name.trim().is_empty() {
-                let existing_sname: String = conn
-                    .query_row(
+                let existing_sname: String = cached_query_row(conn,
                         "SELECT COALESCE(sender_name, '') FROM messages
                          WHERE msg_id = ?1 AND thread_id = ?2 LIMIT 1",
                         params![&target_msg_id, thread_id],
@@ -3566,7 +3703,7 @@ impl MessageStore {
                     .optional()?
                     .unwrap_or_default();
                 if should_upgrade_sender_name(&existing_sname, &msg.sender_name, msg.is_outgoing) {
-                    conn.execute(
+                    cached_execute(conn,
                         "UPDATE messages SET sender_name = ?1 WHERE msg_id = ?2 AND thread_id = ?3",
                         params![msg.sender_name.trim(), &target_msg_id, thread_id],
                     )?;
