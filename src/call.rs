@@ -1170,7 +1170,9 @@ pub async fn poll_control_events_full(
     s: &Session,
     state: &mut CtrlPollState,
 ) -> Result<PolledControlEvents> {
-    Ok(poll_control_events_raw(s, state).await?.apply())
+    let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+    let owner = crate::account_manager::AccountStamp::new(uin, crate::account_manager::account_epoch());
+    Ok(poll_control_events_raw(s, state).await?.apply(&owner))
 }
 
 /// One `lp_control` response that has advanced the cursor but has not been decoded yet:
@@ -1184,8 +1186,9 @@ pub struct RawControlPoll {
 }
 
 impl RawControlPoll {
-    /// Decode the batch, write its VoIP diagnostics and dispatch its file-done controls.
-    pub fn apply(self) -> PolledControlEvents {
+    /// Decode the batch, write its VoIP diagnostics and dispatch its file-done controls to the
+    /// uploads of the `owner` activation that fetched it.
+    pub fn apply(self, owner: &crate::account_manager::AccountStamp) -> PolledControlEvents {
         let events =
             decode_polled_control_events(&self.data_node, self.initial_cursor, self.received_at);
         if !self.initial_cursor && !events.voip.is_empty() {
@@ -1199,7 +1202,7 @@ impl RawControlPoll {
                 ),
             );
         }
-        crate::chat::dispatch_file_done_controls(&self.data_node);
+        crate::chat::dispatch_file_done_controls(owner, &self.data_node);
         events
     }
 }
@@ -2394,6 +2397,7 @@ pub fn build_callee_extend_data(
 enum CallEngineCmd {
     MakeCall {
         origin: crate::account_manager::AccountStamp,
+        turn: u64,
         partner_id: String,
         partner_name: String,
         is_video: bool,
@@ -2401,24 +2405,40 @@ enum CallEngineCmd {
     },
     AnswerCall {
         origin: crate::account_manager::AccountStamp,
+        turn: u64,
         call_id: Option<i64>,
         accept: bool,
         cam_start_off: bool,
     },
     SetMediaState {
         origin: crate::account_manager::AccountStamp,
+        turn: u64,
         is_on_mic: bool,
         is_on_cam: bool,
     },
     InviteGroupMembers {
         origin: crate::account_manager::AccountStamp,
+        turn: u64,
         user_ids: Vec<String>,
     },
     EndCall,
     /// Forget a call that belongs to an account that is no longer active, without signalling.
     DropStale,
     /// A VoIP control event polled or pushed for the account `origin`.
-    ControlEvent { origin: crate::account_manager::AccountStamp, ev: Value },
+    ControlEvent { origin: crate::account_manager::AccountStamp, turn: u64, ev: Value },
+}
+
+/// A2 (F-T7-5): a clone of the live session for a command of the turn `turn` (the session's
+/// poll generation when the command was issued), or `None` once that turn is over. A same-UIN
+/// relogin replaces the generation while holding the session lock, so comparing it in the same
+/// section the clone is taken in leaves no gap between the check and the clone.
+pub async fn session_for_turn(session: &Mutex<Session>, turn: u64, live_turn: fn() -> u64) -> Option<Session> {
+    let g = session.lock().await;
+    if live_turn() != turn {
+        crate::logger::log_error("call::stale_turn", "warning: dropped call command: session replaced");
+        return None;
+    }
+    Some(g.clone())
 }
 
 pub struct CallBridge {
@@ -2431,6 +2451,7 @@ impl CallBridge {
         session: Arc<Mutex<Session>>,
         gui_tx: crate::gui::GuiTx,
         egui_ctx: eframe::egui::Context,
+        live_turn: fn() -> u64,
     ) -> Self {
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<CallEngineCmd>();
         let active_call: Arc<Mutex<Option<PureRustCallState>>> = Arc::new(Mutex::new(None));
@@ -2447,6 +2468,7 @@ impl CallBridge {
                 match cmd {
                     CallEngineCmd::MakeCall {
                         origin: call_origin,
+                        turn,
                         partner_id,
                         partner_name,
                         is_video,
@@ -2467,6 +2489,9 @@ impl CallBridge {
 
                         let s_snap = {
                             let mut s_lock = session.lock().await;
+                            if live_turn() != turn {
+                                continue;
+                            }
                             let live_uin = s_lock.login.as_ref().map(|l| l.uin.as_str());
                             if !crate::account_bind::may_act(
                                 &call_origin,
@@ -3227,6 +3252,7 @@ impl CallBridge {
 
                     CallEngineCmd::AnswerCall {
                         origin,
+                        turn,
                         call_id: shown_call_id,
                         accept,
                         cam_start_off,
@@ -3241,7 +3267,9 @@ impl CallBridge {
                         if accept && owned_call_id.is_none() {
                             continue;
                         }
-                        let s_snap = session.lock().await.clone();
+                        let Some(s_snap) = session_for_turn(&session, turn, live_turn).await else {
+                            continue;
+                        };
                         if accept
                             && !crate::account_bind::may_act(
                                 &origin,
@@ -3650,10 +3678,13 @@ impl CallBridge {
 
                     CallEngineCmd::SetMediaState {
                         origin,
+                        turn,
                         is_on_mic,
                         is_on_cam,
                     } => {
-                        let s_snap = session.lock().await.clone();
+                        let Some(s_snap) = session_for_turn(&session, turn, live_turn).await else {
+                            continue;
+                        };
                         if !crate::account_bind::may_act(
                             &origin,
                             s_snap.login.as_ref().map(|l| l.uin.as_str()),
@@ -3759,11 +3790,13 @@ impl CallBridge {
                         }
                     }
 
-                    CallEngineCmd::InviteGroupMembers { origin, user_ids } => {
+                    CallEngineCmd::InviteGroupMembers { origin, turn, user_ids } => {
                         if user_ids.is_empty() {
                             continue;
                         }
-                        let s_snap = session.lock().await.clone();
+                        let Some(s_snap) = session_for_turn(&session, turn, live_turn).await else {
+                            continue;
+                        };
                         if !crate::account_bind::may_act(
                             &origin,
                             s_snap.login.as_ref().map(|l| l.uin.as_str()),
@@ -4001,7 +4034,7 @@ impl CallBridge {
                         }
                     }
 
-                    CallEngineCmd::ControlEvent { origin: event_origin, ev: voip_ctrl } => {
+                    CallEngineCmd::ControlEvent { origin: event_origin, turn: event_turn, ev: voip_ctrl } => {
                         if event_origin != crate::account_manager::active_stamp() {
                             continue;
                         }
@@ -4029,7 +4062,9 @@ impl CallBridge {
                                     .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
                             })
                             .unwrap_or(0);
-                        let s_snap = session.lock().await.clone();
+                        let Some(s_snap) = session_for_turn(&session, event_turn, live_turn).await else {
+                            continue;
+                        };
                         if !crate::account_bind::may_act(
                             &event_origin,
                             s_snap.login.as_ref().map(|l| l.uin.as_str()),
@@ -4139,6 +4174,7 @@ impl CallBridge {
                                         let _ =
                                             cmd_tx_inner.send(CallEngineCmd::ControlEvent {
                                                 origin: event_origin.clone(),
+                                                turn: event_turn,
                                                 ev: synth,
                                             });
                                     }
@@ -5045,14 +5081,15 @@ impl CallBridge {
     pub fn make_call(
         &self,
         origin: crate::account_manager::AccountStamp,
+        turn: u64,
         partner_id: &str,
         partner_name: &str,
-        _partner_avatar: Option<&str>,
         is_video: bool,
         is_group: bool,
     ) {
         let _ = self.cmd_tx.send(CallEngineCmd::MakeCall {
             origin,
+            turn,
             partner_id: partner_id.to_string(),
             partner_name: partner_name.to_string(),
             is_video,
@@ -5061,9 +5098,10 @@ impl CallBridge {
     }
 
     /// Accept (`true`) or decline (`false`) an incoming VoIP call.
-    pub fn answer_call(&self, origin: crate::account_manager::AccountStamp, call_id: Option<i64>, accept: bool, cam_start_off: bool) {
+    pub fn answer_call(&self, origin: crate::account_manager::AccountStamp, turn: u64, call_id: Option<i64>, accept: bool, cam_start_off: bool) {
         let _ = self.cmd_tx.send(CallEngineCmd::AnswerCall {
             origin,
+            turn,
             call_id,
             accept,
             cam_start_off,
@@ -5071,24 +5109,25 @@ impl CallBridge {
     }
 
     /// Update microphone/camera state (`12006` `/api/voicecall/conf`) during an active call.
-    pub fn set_media_state(&self, origin: crate::account_manager::AccountStamp, is_on_mic: bool, is_on_cam: bool) {
+    pub fn set_media_state(&self, origin: crate::account_manager::AccountStamp, turn: u64, is_on_mic: bool, is_on_cam: bool) {
         let _ = self.cmd_tx.send(CallEngineCmd::SetMediaState {
             origin,
+            turn,
             is_on_mic,
             is_on_cam,
         });
     }
 
     /// Invite additional group members (`12435` `/api/voicecall/group/adduser`) into an active group call.
-    pub fn invite_group_members(&self, origin: crate::account_manager::AccountStamp, user_ids: Vec<String>) {
+    pub fn invite_group_members(&self, origin: crate::account_manager::AccountStamp, turn: u64, user_ids: Vec<String>) {
         let _ = self
             .cmd_tx
-            .send(CallEngineCmd::InviteGroupMembers { origin, user_ids });
+            .send(CallEngineCmd::InviteGroupMembers { origin, turn, user_ids });
     }
 
     /// Process an incoming VoIP control event (`act_type == "voip"`) in pure Rust.
-    pub fn handle_control_event(&self, origin: crate::account_manager::AccountStamp, voip_ctrl: Value) {
-        let _ = self.cmd_tx.send(CallEngineCmd::ControlEvent { origin, ev: voip_ctrl });
+    pub fn handle_control_event(&self, origin: crate::account_manager::AccountStamp, turn: u64, voip_ctrl: Value) {
+        let _ = self.cmd_tx.send(CallEngineCmd::ControlEvent { origin, turn, ev: voip_ctrl });
     }
 
     /// Forget a call left over from the previous account after a switch (no server signalling:

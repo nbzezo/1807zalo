@@ -906,12 +906,16 @@ pub enum GuiEvent {
         kind: crate::persist_queue::ClearKind,
         /// The Vietnamese reason it failed.
         result: Result<(), String>,
+        /// Delete marks written (empty on failure).
+        tombstone: crate::tombstone::TombstoneRecord,
     },
     LocalThreadDeleted {
         origin: crate::account_manager::AccountStamp,
         op_id: u64,
         /// Scheduled messages cancelled, or the Vietnamese reason it failed.
         result: Result<usize, String>,
+        /// Delete marks written (empty on failure).
+        tombstone: crate::tombstone::TombstoneRecord,
     },
     /// The server did not confirm deleting a conversation that is already gone locally.
     ThreadServerDeleteFailed {
@@ -1239,8 +1243,17 @@ pub enum GuiEvent {
         height: u32,
         image: egui::ColorImage,
     },
-    TypingEventsReceived(Vec<crate::chat::TypingEvent>),
-    SeenEventsReceived(Vec<crate::chat::SeenEvent>),
+    /// Typing indicators received by the `origin` activation; dropped for any other.
+    TypingEventsReceived {
+        origin: crate::account_manager::AccountStamp,
+        events: Vec<crate::chat::TypingEvent>,
+    },
+    /// Seen receipts received by the `origin` activation; dropped for any other, since a thread
+    /// id (the peer UID) is shared between accounts.
+    SeenEventsReceived {
+        origin: crate::account_manager::AccountStamp,
+        events: Vec<crate::chat::SeenEvent>,
+    },
     SendFailed {
         origin: crate::account_manager::AccountStamp,
         /// Client ID of the send, empty when it has no local echo.
@@ -1270,7 +1283,7 @@ pub enum GuiEvent {
         avatar: Option<String>,
     },
     /// The server could not be reached: the session is intact, show it and retry (#21).
-    SessionUnreachable(String),
+    SessionUnreachable { origin: crate::account_manager::AccountStamp, reason: String },
     /// `zalo_history.db` + `threads_cache.json` were removed on request (#21).
     LocalDataWiped,
     /// The worker refused to wipe local data (queued writes did not finish); nothing was deleted.
@@ -2733,6 +2746,18 @@ fn changes_message_data(event: &GuiEvent) -> bool {
         )
 }
 
+/// Account and epoch of a thread batch that an account switch holds (see [`crate::switch_hold`]).
+fn held_batch_owner(event: &GuiEvent) -> Option<(&str, u64)> {
+    match event {
+        GuiEvent::StartupThreadsLoaded { account, epoch, .. }
+        | GuiEvent::SyncThreadsUpdated { account, epoch, .. }
+        | GuiEvent::ThreadsUpdated { account, epoch, .. }
+        | GuiEvent::LiveThreadsUpdated { account, epoch, .. } => Some((account.as_str(), *epoch)),
+        GuiEvent::HistoryThreadsLoaded { account_uin, epoch, .. } => Some((account_uin.as_str(), *epoch)),
+        _ => None,
+    }
+}
+
 /// Worker → GUI channel that wakes the UI on every send. The GUI no longer repaints on a
 /// 1.2 s timer, so an event sent without a repaint would sit unseen until the next mouse move.
 /// An attachment download the GUI shows a progress notice for.
@@ -3390,6 +3415,11 @@ pub struct ZaloGuiApp {
     next_thread_delete_op: u64,
     pending_clears: HashMap<u64, PendingClear>,
     next_clear_op: u64,
+    /// Delete marks of the active account (`(uin, epoch)` they were loaded for), mirroring the
+    /// SQLite triggers so deleted messages never come back into RAM.
+    tombstones: (Option<(String, u64)>, crate::tombstone::Tombstones),
+    /// Thread batches of the shown account held while a switch is in flight.
+    switch_held: crate::switch_hold::SwitchHold<GuiEvent>,
     /// Pending confirmation before leaving a group (`(idx, group_id, group_name)`).
     pub(crate) pending_leave_group: Option<(usize, String, String)>,
     /// Group poll cards (session-only), keyed by poll id.
@@ -3964,6 +3994,8 @@ impl ZaloGuiApp {
             next_thread_delete_op: 0,
             pending_clears: HashMap::new(),
             next_clear_op: 0,
+            tombstones: (None, crate::tombstone::Tombstones::default()),
+            switch_held: crate::switch_hold::SwitchHold::default(),
             pending_leave_group: None,
             polls: HashMap::new(),
             pin_tracker: crate::pin_pending::PinTracker::default(),
@@ -5661,7 +5693,11 @@ impl ZaloGuiApp {
 
     /// Hold back incoming copies of conversations whose delete is still running: their new
     /// messages are folded into the held copy, which comes back if the delete fails.
-    fn without_pending_deletes(&mut self, threads: Vec<Thread>) -> Vec<Thread> {
+    ///
+    /// Deleted messages (see [`crate::tombstone`]) are dropped first, so neither the list nor a
+    /// held copy ever gets them back.
+    fn without_pending_deletes(&mut self, mut threads: Vec<Thread>) -> Vec<Thread> {
+        self.drop_tombstoned(&mut threads);
         if self.pending_thread_deletes.is_empty() {
             return threads;
         }
@@ -5673,6 +5709,65 @@ impl ZaloGuiApp {
             }
         }
         kept
+    }
+
+    /// Delete marks of the active account, loaded from its database once per activation.
+    fn active_tombstones(&mut self) -> &crate::tombstone::Tombstones {
+        let key = (self.user_uin.clone(), self.active_account_epoch);
+        if self.tombstones.0.as_ref() != Some(&key) {
+            let path = crate::store::db_path_for_account(&self.user_uin);
+            let loaded = if self.user_uin.is_empty() || !std::path::Path::new(&path).exists() {
+                crate::tombstone::Tombstones::default()
+            } else {
+                match crate::store::MessageStore::open_read_only(&path).and_then(|s| s.tombstones()) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        crate::logger::log_error("tombstones", &format!("load failed: {e}"));
+                        crate::tombstone::Tombstones::default()
+                    }
+                }
+            };
+            self.tombstones = (Some(key), loaded);
+        }
+        &self.tombstones.1
+    }
+
+    /// Drop deleted messages (and closed conversations the list does not show) from a batch.
+    fn drop_tombstoned(&mut self, threads: &mut Vec<Thread>) {
+        if self.active_tombstones().is_empty() {
+            return;
+        }
+        let shown: HashSet<String> = self.threads.iter().map(|t| t.id.clone()).collect();
+        let dropped = self
+            .active_tombstones()
+            .filter_batch(threads, |id| shown.contains(id));
+        if dropped > 0 {
+            crate::logger::log_sync(&format!("tombstones: dropped {dropped} deleted messages from a batch"));
+        }
+    }
+
+    /// Fold in the marks of a finished delete, then drop what they cover from the list.
+    fn absorb_tombstone(&mut self, record: &crate::tombstone::TombstoneRecord) {
+        if record.thread_ids.is_empty() && record.keys.is_empty() {
+            return;
+        }
+        self.active_tombstones();
+        self.tombstones.1.absorb(record);
+        let marks = &self.tombstones.1;
+        let mut changed = false;
+        for t in self.threads.iter_mut().filter(|t| record.thread_ids.contains(&t.id)) {
+            let before = t.messages.len();
+            let id = t.id.clone();
+            t.messages.retain(|m| marks.admits_message(&id, m));
+            if t.messages.len() != before {
+                crate::tombstone::rebuild_preview(t);
+                crate::history_coverage::note_changed(&t.id);
+                changed = true;
+            }
+        }
+        if changed {
+            self.chat_data_version.bump();
+        }
     }
 
     /// Id of the selected thread, or an empty string when nothing is selected.
@@ -6380,7 +6475,23 @@ impl ZaloGuiApp {
         self.member_lookup.clear();
     }
 
+    /// Send the batches held during a switch that did not happen back through the event queue;
+    /// they still carry their account and epoch, so the usual checks apply again.
+    fn replay_switch_held(&mut self) {
+        let (held, dropped) = self.switch_held.take();
+        if dropped > 0 {
+            crate::logger::log_error("gui::account_switch", &format!("{dropped} held thread batches dropped for space"));
+        }
+        for event in held {
+            if self.event_tx.send(event).is_err() {
+                crate::logger::log_error("gui::account_switch", "could not replay a held thread batch");
+                break;
+            }
+        }
+    }
+
     fn reset_session_ui_after_logout(&mut self) {
+        self.switch_held.clear();
         self.flush_personal_note();
         let prev_uin = self.user_uin.clone();
         self.reset_backup_ui();
@@ -6566,6 +6677,7 @@ impl ZaloGuiApp {
     pub(super) fn reset_account_scoped_state(&mut self, why: crate::account_reset::ResetKind) {
         use crate::account_reset::{clears, ResetGroup};
         if clears(why, ResetGroup::ThreadData) {
+            self.switch_held.clear();
             self.threads.clear();
             self.selected_thread_index = 0;
             self.unread_counts.clear();
@@ -6912,6 +7024,14 @@ impl ZaloGuiApp {
                 _ => None,
             };
             let cur_epoch = crate::account_manager::account_epoch();
+            if self.account_switch_in_flight
+                && held_batch_owner(&event).is_some_and(|(account, epoch)| {
+                    crate::switch_hold::holds(account, epoch, &self.user_uin, self.active_account_epoch, cur_epoch)
+                })
+            {
+                self.switch_held.push(event);
+                continue;
+            }
             let event_matches_active = !self.account_switch_in_flight && !self.user_uin.is_empty();
             let event = match event {
                 GuiEvent::StartupThreadsLoaded {
@@ -7121,6 +7241,7 @@ impl ZaloGuiApp {
                     }
                 }
                 GuiEvent::BackupImportFinished { operation, result } => {
+                    self.tombstones.0 = None;
                     if !self.matches_backup_operation(&operation) {
                         continue;
                     }
@@ -7838,7 +7959,9 @@ impl ZaloGuiApp {
                     }
                     self.status_msg = format!("{reason} (Lịch sử tin nhắn vẫn được bảo toàn)");
                 }
-                GuiEvent::SessionUnreachable(reason) => {
+                GuiEvent::SessionUnreachable { ref origin, .. }
+                    if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::SessionUnreachable { reason, .. } => {
                     // Only the network failed: stay logged in, keep the thread list, and
                     // let the next poll retry (#21).
                     self.status_msg = format!("⚠️ {reason} — đang thử lại…");
@@ -7853,6 +7976,7 @@ impl ZaloGuiApp {
                     );
                 }
                 GuiEvent::LocalDataWiped => {
+                    self.tombstones.0 = None;
                     self.local_wipe_pending = false;
                     self.login_in_progress = false;
                     self.reset_backup_ui();
@@ -7886,6 +8010,9 @@ impl ZaloGuiApp {
                     self.status_msg = message.clone();
                     self.show_toast(message);
                     self.reconcile_after_failed_switch(current);
+                    if !self.account_switch_in_flight {
+                        self.replay_switch_held();
+                    }
                 }
                 GuiEvent::AccountSwitched {
                     uin,
@@ -7904,8 +8031,10 @@ impl ZaloGuiApp {
                         self.account_switch_in_flight = false;
                         self.switch_reconcile_tried = false;
                         self.deferred_incoming_call = None;
+                        self.replay_switch_held();
                         continue;
                     }
+                    self.switch_held.clear();
                     self.switch_reconcile_tried = false;
                     self.active_call = None;
                     self.ringing_call_id = None;
@@ -8380,6 +8509,19 @@ impl ZaloGuiApp {
                     msg_id,
                     ts,
                 } => {
+                    let removed: Vec<crate::tombstone::MessageKey> = self
+                        .threads
+                        .iter()
+                        .filter(|t| t.id == thread_id)
+                        .flat_map(|t| t.messages.iter())
+                        .filter(|m| !msg_id.is_empty() && (m.id == msg_id || m.storage_message_id() == msg_id))
+                        .map(crate::tombstone::message_key)
+                        .chain((!msg_id.is_empty()).then(|| crate::tombstone::MessageKey::new(msg_id.clone(), "")))
+                        .collect();
+                    self.active_tombstones();
+                    for key in &removed {
+                        self.tombstones.1.add_key(key);
+                    }
                     if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
                         t.messages.retain(|m| {
                             !((!msg_id.is_empty() && (m.id == msg_id || m.storage_message_id() == msg_id))
@@ -8470,11 +8612,13 @@ impl ZaloGuiApp {
                     self.status_msg = format!("Đã sửa tin nhắn lúc {}", crate::ui::clock());
                 }
                 GuiEvent::LocalThreadCleared { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
-                GuiEvent::LocalThreadCleared { origin: _, op_id, kind: _, result } => {
+                GuiEvent::LocalThreadCleared { origin: _, op_id, kind: _, result, tombstone } => {
+                    self.absorb_tombstone(&tombstone);
                     self.finish_clear(op_id, result);
                 }
                 GuiEvent::LocalThreadDeleted { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
-                GuiEvent::LocalThreadDeleted { origin, op_id, result } => {
+                GuiEvent::LocalThreadDeleted { origin, op_id, result, tombstone } => {
+                    self.absorb_tombstone(&tombstone);
                     if let Some(pending) = self.pending_thread_deletes.remove(&op_id) {
                         match crate::thread_delete::after_local(&result) {
                             crate::thread_delete::AfterLocal::DeleteOnServer(cancelled) => {
@@ -8619,7 +8763,8 @@ impl ZaloGuiApp {
                     if task { self.accept_task_attachments(ctx, account, nonce, items, errors); }
                     else { self.accept_note_attachments(ctx, account, nonce, items, errors); }
                 }
-                GuiEvent::TypingEventsReceived(evs) => {
+                GuiEvent::TypingEventsReceived { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::TypingEventsReceived { origin: _, events: evs } => {
                     for ev in evs {
                         if ev.is_typing {
                             let name = if let Some(t) =
@@ -8656,7 +8801,8 @@ impl ZaloGuiApp {
                     }
                     ctx.request_repaint();
                 }
-                GuiEvent::SeenEventsReceived(evs) => {
+                GuiEvent::SeenEventsReceived { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::SeenEventsReceived { origin: _, events: evs } => {
                     for ev in evs {
                         if let Some(t) = self.threads.iter_mut().find(|t| t.id == ev.thread_id) {
                             for m in t
@@ -9739,6 +9885,8 @@ impl ZaloGuiApp {
                         self.hydrated_threads.clear();
                         self.hydrating_threads.clear();
                     }
+                    let mut threads = threads;
+                    self.drop_tombstoned(&mut threads);
                     if !threads.is_empty() {
                         for mut nt in threads {
                             let is_pinned = crate::chat::is_valid_pinned_conversation_id(&nt.id)
@@ -13072,12 +13220,17 @@ impl ZaloGuiApp {
     ) {
         self.next_clear_op = self.next_clear_op.wrapping_add(1);
         let op_id = self.next_clear_op;
+        let held = crate::tombstone::HeldMessages::of(&messages);
+        let is_group = kind == crate::persist_queue::ClearKind::LeftGroup
+            || self.threads.iter().find(|t| t.id == thread_id).is_some_and(|t| t.is_group);
         self.pending_clears.insert(op_id, PendingClear { thread_id: thread_id.to_string(), kind, messages, preview });
         let job = crate::persist_queue::ClearJob {
             origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
             op_id,
             thread_id: thread_id.to_string(),
             kind,
+            is_group,
+            held,
         };
         if !WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::ClearThreadLocal(job)).is_ok()) {
             self.finish_clear(op_id, Err("chưa sẵn sàng lưu dữ liệu".to_string()));

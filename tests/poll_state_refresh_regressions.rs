@@ -107,7 +107,7 @@ fn refresh_path_snapshots_before_polling_and_installs_conditionally() {
         .find("let poll_snapshot = crate::chat::PollState::snapshot_if_idle(&gen);")
         .unwrap_or(usize::MAX);
     let poll = worker
-        .find("crate::chat::poll_gui_messages(&s, &mut fresh_ps, &mut list)")
+        .find("crate::chat::poll_gui_messages_without_saving(&s, &mut fresh_ps, &mut list)")
         .unwrap_or(0);
     let install = worker
         .find("ps.install_refreshed(poll_snapshot.as_ref(), fresh_ps)")

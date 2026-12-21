@@ -225,8 +225,9 @@ fn control_poll_is_a_consumer_and_drops_superseded_batches_before_side_effects()
     let ctrl = between(&w, "// 2) Background HTTP long-poll fallback", "// 3) Periodic GitHub Releases");
     assert!(!ctrl.contains("replace_poll_generation"), "the control loop never replaces state");
     assert!(!ctrl.contains("CtrlPollState::default()"), "the control loop never resets state");
-    let capture = between(ctrl, "let (s_snap, poll_stamp, gen) = {", "};");
+    let capture = between(ctrl, "let (s_snap, poll_stamp, gen, ctrl_turn) = {", "};");
     assert!(capture.contains("s_ctrl.lock().await"));
+    assert!(capture.contains("live_link_generation()"), "the turn is read with the stamp, under the session lock");
     assert!(capture.contains("crate::account_manager::active_stamp()"));
     assert!(capture.contains("CTRL_POLL_STATE.current()"));
     assert!(ctrl.contains("crate::call::poll_control_events_raw(&s_snap, &mut st)"));
@@ -237,7 +238,7 @@ fn control_poll_is_a_consumer_and_drops_superseded_batches_before_side_effects()
     assert!(fetch < check, "the generation is checked after the network request returns");
     let skipped = ctrl[check + guard.len()..].trim_start();
     assert!(skipped.starts_with("continue;\n"), "a rejected control batch is skipped entirely");
-    let applied = ctrl.find("let batch = raw.apply();").expect("decode only after the check");
+    let applied = ctrl.find("let batch = raw.apply(&poll_stamp);").expect("decode only after the check");
     assert!(check < applied);
     assert_eq!(ctrl.matches("raw.").count(), 1, "nothing of the raw batch is used before apply");
     for effect in [
@@ -260,18 +261,19 @@ fn raw_control_poll_does_not_dispatch_file_done() {
     for deferred in ["dispatch_file_done_controls", "trace_line(", "decode_polled_control_events", "extract_"] {
         assert!(!raw.contains(deferred), "raw poll must not run `{deferred}` before the generation check");
     }
-    let apply = between(&call, "pub fn apply(self) -> PolledControlEvents {", "\n    }\n");
-    assert!(apply.contains("decode_polled_control_events(") && apply.contains("trace_line(") && apply.contains("crate::chat::dispatch_file_done_controls(&self.data_node)"));
+    let apply = between(&call, "pub fn apply(self, owner: &crate::account_manager::AccountStamp) -> PolledControlEvents {", "\n    }\n");
+    assert!(apply.contains("decode_polled_control_events(") && apply.contains("trace_line(") && apply.contains("crate::chat::dispatch_file_done_controls(owner, &self.data_node)"));
     let full = between(&call, "pub async fn poll_control_events_full(", "\n}\n");
-    assert!(full.contains("poll_control_events_raw(s, state).await?.apply()"));
+    assert!(full.contains("poll_control_events_raw(s, state).await?.apply(&owner)"));
 }
 
 #[test]
 fn message_poll_and_refresh_drop_results_of_a_superseded_generation() {
     let w = worker();
     let poll = between(&w, "WorkerCmd::PollMessages {\n                            account_uin,", "WorkerCmd::SyncHistory { threads } => {");
-    let capture = between(poll, "let (s, gen) = {", "};");
-    assert!(capture.contains("session_clone.lock().await") && capture.contains("POLL_STATE.current()"));
+    assert!(poll.find("let (gen_id, gen) = POLL_STATE.current_with_id();").expect("gen") < poll.find("let s = {").expect("capture"));
+    let capture = between(poll, "let s = {", "};");
+    assert!(capture.contains("session_clone.lock().await") && capture.contains("if !POLL_STATE.is_current(&gen) {"), "the generation is still current where the session is cloned");
     assert!(poll.contains("let mut ps = gen.lock().await;"));
     let ok = poll.find("Ok(lp_resp) => {").expect("poll ok arm");
     let merge = poll.find("crate::chat::merge_previews_for_account(").expect("merge");
@@ -303,7 +305,7 @@ fn logins_and_phone_sync_use_the_current_generation() {
     for (start, what) in [("WorkerCmd::LoginPassword { phone, pass } => {", "password"), ("match crate::qr::confirm(&s_snap, &q).await {", "QR")] {
         let login = between(&w, start, "sync_mute_snapshot_for_session(");
         assert!(!login.contains("POLL_STATE.current()"), "{what}: the initial poll uses the generation captured at installation");
-        let poll = between(login, "if login_still_current(&session_clone, &poll_gen, &uin, login_epoch).await {", "crate::chat::poll_new_messages(");
+        let poll = between(login, "if login_still_current(&session_clone, &poll_gen, &uin, login_epoch).await {", "crate::chat::poll_new_messages_without_saving(");
         assert!(poll.contains("let mut ps = poll_gen.lock().await;"), "{what}: initial poll locks the installed generation");
         assert!(login.contains("&s, &mut ps, &mut list,") && !login.contains("PollState"), "{what}: initial poll uses no private cursor");
         let rest = between(&w, start, "WorkerCmd::SyncPhoneMessages {");

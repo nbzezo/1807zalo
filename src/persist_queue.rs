@@ -142,6 +142,15 @@ impl SummaryCache {
     }
 }
 
+/// Whether the activation `(uin, epoch)` is the active one, read inside the account storage
+/// lock by every queued write so a superseded turn never writes after a newer one (A2).
+pub fn turn_is_active(uin: &str, epoch: u64) -> bool {
+    crate::turn::stamp_is_active(
+        &crate::account_manager::AccountStamp::new(uin, epoch),
+        &crate::account_manager::active_stamp(),
+    )
+}
+
 /// Write a batch: messages to SQLite, then the thread list when it is complete.
 ///
 /// # Errors
@@ -152,6 +161,10 @@ pub fn write(batch: PersistBatch, cache: &mut SummaryCache) -> anyhow::Result<us
     }
     let PersistBatch { uin, epoch, full, threads, order, .. } = batch;
     crate::chat::with_account_storage_lock(|| {
+        if !turn_is_active(&uin, epoch) {
+            crate::logger::log_sync("persist: dropped a batch of a superseded account turn");
+            return Ok(0);
+        }
         let db_path = crate::store::db_path_for_account(&uin);
         let mut store = crate::store::MessageStore::open(&db_path)?;
         store.ensure_storage_owner(&uin)?;
@@ -173,6 +186,8 @@ pub struct DeleteJob {
     pub is_group: bool,
     /// IDs of every remaining thread in list order; the thread-list file follows it.
     pub order: Vec<String>,
+    /// Messages the GUI held for the conversation; storage marks them deleted too.
+    pub held: crate::tombstone::HeldMessages,
 }
 
 /// Why a conversation's local history is cleared.
@@ -193,6 +208,16 @@ pub struct ClearJob {
     pub op_id: u64,
     pub thread_id: String,
     pub kind: ClearKind,
+    pub is_group: bool,
+    /// Messages the GUI held for the conversation; storage marks them deleted too.
+    pub held: crate::tombstone::HeldMessages,
+}
+
+impl ClearJob {
+    /// Whether the conversation stays hidden while it has no message (left group).
+    pub fn hides_when_empty(&self) -> bool {
+        self.kind == ClearKind::LeftGroup
+    }
 }
 
 /// One item of the thread-persistence queue. Jobs run in the order they were queued, so a
@@ -245,19 +270,22 @@ pub fn apply_to_store(store: &mut crate::store::MessageStore, job: &PersistJob) 
     match job {
         PersistJob::Write(batch) => crate::store::persist_threads(store, &batch.threads).map(|_| ()),
         PersistJob::Delete(job) => store
-            .delete_conversation_data(&job.origin.uin, &job.thread_id, job.is_group, || Ok(()))
+            .delete_conversation_data_marked(&job.origin.uin, &job.thread_id, job.is_group, &job.held, || Ok(()))
             .map(|_| ()),
-        PersistJob::Clear(job) => store.delete_thread(&job.thread_id),
+        PersistJob::Clear(job) => store
+            .delete_thread_marked(&job.thread_id, job.is_group, job.hides_when_empty(), &job.held)
+            .map(|_| ()),
     }
 }
 
-/// Clear a conversation's local messages for the account of `job`. Store jobs queued earlier
-/// are drained first so none of them writes the messages back afterwards.
+/// Clear a conversation's local messages for the account of `job` and write its delete marks.
+/// Store jobs queued earlier are drained first so none of them writes the messages back
+/// afterwards. Returns the marks written.
 ///
 /// # Errors
 /// Returns an error for an unsafe UIN, when queued store jobs do not drain, or when SQLite fails;
 /// nothing is then deleted.
-pub fn clear(job: &ClearJob) -> anyhow::Result<()> {
+pub fn clear(job: &ClearJob) -> anyhow::Result<crate::tombstone::TombstoneRecord> {
     let uin = &job.origin.uin;
     if !crate::account_manager::is_safe_uin(uin) {
         anyhow::bail!("từ chối xoá dữ liệu khi thiếu UIN hợp lệ");
@@ -266,9 +294,12 @@ pub fn clear(job: &ClearJob) -> anyhow::Result<()> {
         anyhow::bail!("các thao tác lưu trước đó chưa xong");
     }
     crate::chat::with_account_storage_lock(|| {
+        if !turn_is_active(uin, job.origin.epoch) {
+            anyhow::bail!("tài khoản đã đổi");
+        }
         let mut store = crate::store::MessageStore::open(&crate::store::db_path_for_account(uin))?;
         store.ensure_storage_owner(uin)?;
-        store.delete_thread(&job.thread_id)
+        store.delete_thread_marked(&job.thread_id, job.is_group, job.hides_when_empty(), &job.held)
     })
 }
 
@@ -287,7 +318,23 @@ pub fn delete_and_clean(
     is_group: bool,
     before_commit: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<crate::store::ConversationDeleteReport> {
-    let report = store.delete_conversation_data(account_id, thread_id, is_group, before_commit)?;
+    delete_and_clean_marked(store, root, account_id, thread_id, is_group, &crate::tombstone::HeldMessages::default(), before_commit)
+}
+
+/// [`delete_and_clean`] that also marks the `held` messages the GUI had.
+///
+/// # Errors
+/// As [`delete_and_clean`].
+pub fn delete_and_clean_marked(
+    store: &mut crate::store::MessageStore,
+    root: &std::path::Path,
+    account_id: &str,
+    thread_id: &str,
+    is_group: bool,
+    held: &crate::tombstone::HeldMessages,
+    before_commit: impl FnOnce() -> anyhow::Result<()>,
+) -> anyhow::Result<crate::store::ConversationDeleteReport> {
+    let report = store.delete_conversation_data_marked(account_id, thread_id, is_group, held, before_commit)?;
     crate::tg_bridge::remove_account_cache_files(root, account_id, thread_id, is_group, &report.bridge_paths);
     Ok(report)
 }
@@ -295,13 +342,13 @@ pub fn delete_and_clean(
 /// Delete a conversation's local data with its related data, then rewrite the thread list
 /// without it. Store jobs queued earlier (drafts, edit history) are drained first so none of
 /// them writes the conversation back afterwards. Returns how many scheduled messages were
-/// cancelled.
+/// cancelled and the delete marks written.
 ///
 /// # Errors
 /// Returns an error for an unsafe UIN, when queued store jobs do not drain, or when SQLite fails.
 /// The SQLite rows are then unchanged; the thread-list file is written before the commit, so a
 /// failing commit can leave it without the conversation until the GUI's restore rewrites it.
-pub fn delete(job: &DeleteJob, cache: &mut SummaryCache) -> anyhow::Result<usize> {
+pub fn delete(job: &DeleteJob, cache: &mut SummaryCache) -> anyhow::Result<(usize, crate::tombstone::TombstoneRecord)> {
     let uin = &job.origin.uin;
     if !crate::account_manager::is_safe_uin(uin) {
         anyhow::bail!("từ chối xoá dữ liệu khi thiếu UIN hợp lệ");
@@ -311,6 +358,9 @@ pub fn delete(job: &DeleteJob, cache: &mut SummaryCache) -> anyhow::Result<usize
     }
     let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     crate::chat::with_account_storage_lock(|| {
+        if !turn_is_active(uin, job.origin.epoch) {
+            anyhow::bail!("tài khoản đã đổi");
+        }
         let db_path = crate::store::db_path_for_account(uin);
         let mut store = crate::store::MessageStore::open(&db_path)?;
         store.ensure_storage_owner(uin)?;
@@ -322,9 +372,11 @@ pub fn delete(job: &DeleteJob, cache: &mut SummaryCache) -> anyhow::Result<usize
                 stored
             }
         };
-        let report = delete_and_clean(&mut store, &root, uin, &job.thread_id, job.is_group, || write_thread_list(uin, &list))?;
+        let closed = store.closed_thread_ids()?;
+        let list: Vec<Thread> = list.into_iter().filter(|t| !closed.contains(&t.id)).collect();
+        let report = delete_and_clean_marked(&mut store, &root, uin, &job.thread_id, job.is_group, &job.held, || write_thread_list(uin, &list))?;
         cache.update(uin, job.origin.epoch, false, Vec::new(), &job.order);
-        Ok(report.cancelled_scheduled)
+        Ok((report.cancelled_scheduled, report.tombstone))
     })
 }
 

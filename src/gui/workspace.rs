@@ -10685,6 +10685,7 @@ impl ZaloGuiApp {
                         thread_id: del_tid.clone(),
                         is_group: del_is_group,
                         order: crate::persist_queue::list_order(&self.threads),
+                        held: crate::tombstone::HeldMessages::of(&pending.thread.messages),
                     };
                     let queued = WORKER_TX
                         .get()

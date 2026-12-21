@@ -29,7 +29,7 @@ fn count(db: &MessageStore, thread: &str) -> i64 {
 }
 
 fn clear_job(thread_id: &str, kind: ClearKind) -> PersistJob {
-    PersistJob::Clear(ClearJob { origin: AccountStamp::new("111", 1), op_id: 3, thread_id: thread_id.into(), kind })
+    PersistJob::Clear(ClearJob { origin: AccountStamp::new("111", 1), op_id: 3, thread_id: thread_id.into(), kind, is_group: false, held: Default::default() })
 }
 
 fn msg(id: &str) -> ChatMessage {
@@ -84,7 +84,7 @@ fn a_failing_clear_is_reported_and_rolled_back() {
 
 #[test]
 fn clear_refuses_an_unsafe_account() {
-    let job = ClearJob { origin: AccountStamp::new("../x", 1), op_id: 1, thread_id: "T".into(), kind: ClearKind::History };
+    let job = ClearJob { origin: AccountStamp::new("../x", 1), op_id: 1, thread_id: "T".into(), kind: ClearKind::History, is_group: false, held: Default::default() };
     assert!(clear(&job).is_err());
     let empty = ClearJob { origin: AccountStamp::new("", 1), ..job };
     assert!(clear(&empty).is_err());
@@ -131,7 +131,7 @@ fn the_gui_no_longer_deletes_in_a_detached_thread() {
 fn results_are_filtered_reported_and_restored() {
     let gui = src("src/gui.rs");
     assert!(gui.contains("GuiEvent::LocalThreadCleared { ref origin, .. } if !crate::account_bind::result_applies("));
-    let event = after(&gui, "GuiEvent::LocalThreadCleared { origin: _, op_id, kind: _, result } => {", 200);
+    let event = after(&gui, "GuiEvent::LocalThreadCleared { origin: _, op_id, kind: _, result, tombstone } => {", 250);
     assert!(event.contains("self.finish_clear(op_id, result)"));
     let handler = after(&gui, "fn finish_clear(", 2500);
     assert!(handler.contains("self.pending_clears.remove(&op_id)"));
@@ -148,7 +148,7 @@ fn results_are_filtered_reported_and_restored() {
 #[test]
 fn the_persist_thread_checks_the_account_and_reports_every_clear() {
     let w = src("src/gui/worker.rs");
-    let arm = after(&w, "crate::persist_queue::PersistJob::Clear(job) => {", 1200);
+    let arm = after(&w, "crate::persist_queue::PersistJob::Clear(job) => {", 1700);
     assert!(arm.contains("job.origin == crate::account_manager::active_stamp()"));
     assert!(arm.contains("crate::persist_queue::clear(&job)"));
     assert!(arm.contains("GuiEvent::LocalThreadCleared {"));

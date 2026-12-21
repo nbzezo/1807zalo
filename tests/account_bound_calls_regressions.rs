@@ -83,8 +83,8 @@ fn switching_is_refused_during_a_call() {
 #[test]
 fn control_events_carry_the_polled_account() {
     let call = src("src/call.rs");
-    assert!(call.contains("ControlEvent { origin: crate::account_manager::AccountStamp, ev: Value }"));
-    let arm = between(&call, "CallEngineCmd::ControlEvent { origin: event_origin, ev: voip_ctrl } => {", "let act =");
+    assert!(call.contains("ControlEvent { origin: crate::account_manager::AccountStamp, turn: u64, ev: Value }"));
+    let arm = between(&call, "CallEngineCmd::ControlEvent { origin: event_origin, turn: event_turn, ev: voip_ctrl } => {", "let act =");
     assert!(arm.contains("event_origin != crate::account_manager::active_stamp()"));
     assert!(!call.contains("origin: crate::account_manager::active_stamp(),"), "incoming state uses the event's stamp");
     let worker = src("src/gui/worker.rs");
@@ -104,7 +104,7 @@ fn answer_touches_only_the_call_it_was_asked_to_answer() {
 #[test]
 fn media_and_invites_check_the_session_they_use() {
     let call = src("src/call.rs");
-    for start in ["CallEngineCmd::SetMediaState {\n                        origin,", "CallEngineCmd::InviteGroupMembers { origin, user_ids } => {"] {
+    for start in ["CallEngineCmd::SetMediaState {\n                        origin,", "CallEngineCmd::InviteGroupMembers { origin, turn, user_ids } => {"] {
         let arm = between(&call, start, "let mut guard");
         assert!(arm.contains("crate::account_bind::may_act("), "{start}");
     }
@@ -144,7 +144,7 @@ fn answer_steps_recheck_the_owned_call() {
     let arm = between(&call, "CallEngineCmd::AnswerCall {\n                        origin,", "CallEngineCmd::SetMediaState {");
     assert!(arm.matches("call_still_owned(&active_clone, &owned).await").count() >= 6);
     assert!(arm.contains("if accept && !call_still_owned(&active_clone, &owned).await {"), "accepting 402 rechecked");
-    let snap = between(arm, "let s_snap = session.lock().await.clone();", "let owned =");
+    let snap = between(arm, "let Some(s_snap) = session_for_turn(&session, turn, live_turn).await else {", "let owned =");
     assert!(snap.contains("crate::account_bind::may_act("), "accepting checks the session it signals with");
     assert!(arm.contains(".filter(|st| shown_call_id.is_none_or(|id| id == st.call_id))"));
 }
