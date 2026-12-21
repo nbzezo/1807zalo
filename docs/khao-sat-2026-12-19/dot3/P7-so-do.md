@@ -27,3 +27,12 @@ Gói tin không đổi: test `urls_match_the_hand_built_ones_byte_for_byte` so U
 | Chỗ tự giải mã ngoài `session.rs` | 78 | 67 |
 | Chỗ tự mã hoá tham số | 70 | 59 |
 | Nhóm endpoint đã chuyển | 2 | 3 (thêm nhóm cài đặt hội thoại, 11 lời gọi) |
+
+## Đợt 4
+
+| | Sau đợt 3 | Sau đợt 4 |
+|---|---:|---:|
+| Chỗ tự giải mã ngoài `session.rs` | 67 | 52 |
+| Chỗ tự mã hoá tham số | 59 | 44 |
+| Nhóm endpoint đã chuyển | 3 | 4 (thêm nhóm gửi tin và trạng thái, 15 lời gọi trong 11 hàm) |
+| Hàm gửi tin coi giải mã hỏng là lỗi | — | 0 (6 hàm qua `call_post_sent`, giữ phong bì thô như cũ) |
