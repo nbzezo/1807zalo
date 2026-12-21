@@ -154,7 +154,10 @@ fn later_batches_fold_into_the_pending_one() {
     assert!(pending.full);
     assert_eq!(pending.threads.len(), 5);
     let bình = pending.threads.iter().find(|t| t.id == "200").expect("thread 200");
-    assert_eq!(bình.messages[0].id, "2002");
+    // P2: the later copy's fields win and the messages of both copies are kept.
+    assert_eq!(bình.preview, "mới");
+    assert_eq!(bình.messages.last().map(|m| m.id.as_str()), Some("2002"));
+    assert!(bình.messages.iter().any(|m| m.id == "2001"), "the earlier copy's messages stay");
     assert_eq!(pending.order[0], "200");
 
     let mut deltas = changed(vec![thread("100", "An", vec![])], &["100"]);
@@ -163,7 +166,10 @@ fn later_batches_fold_into_the_pending_one() {
     assert_eq!(list_order(&deltas.threads), ["100", "200"]);
     deltas.absorb(PersistBatch::full("123456789".into(), 7, vec![thread("300", "Chi", vec![])]));
     assert!(deltas.full);
-    assert_eq!(list_order(&deltas.threads), ["300"]);
+    // P2: a whole-list batch no longer carries every message, so the threads only the earlier
+    // batches had are kept (written before the later list) instead of being dropped.
+    assert_eq!(list_order(&deltas.threads), ["100", "200", "300"]);
+    assert_eq!(deltas.order, ["300"]);
 
     let other = PersistBatch::full("123456789".into(), 8, vec![]);
     assert!(!deltas.same_account(&other));

@@ -5,8 +5,9 @@
 //! order; the writer keeps the summaries of the rest for the thread-list file.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 
-use crate::chat::Thread;
+use crate::chat::{ChatMessage, Thread};
 
 /// Threads to write for one account.
 #[derive(Debug, Clone, Default)]
@@ -81,22 +82,475 @@ impl PersistBatch {
         self.uin == other.uin && self.epoch == other.epoch
     }
 
-    /// Fold a later batch of the same account into this one; the later copy of a thread wins.
+    /// Fold a later batch of the same account into this one. Each thread takes the later copy's
+    /// fields and keeps the messages of both copies, the later copy of a message winning: batches
+    /// carry only their dirty messages (P2), so replacing a thread or the whole list would drop
+    /// the earlier batch's changes. Merging gives the rows writing them one after the other would.
+    /// After a whole-list batch, threads only the earlier batch had come first, so when two ids
+    /// are stored as one thread the later copy is still written last.
     pub fn absorb(&mut self, later: Self) {
-        let tickets = self.tickets.saturating_add(later.tickets);
-        if later.full {
-            *self = later;
-            self.tickets = tickets;
-            return;
-        }
-        self.tickets = tickets;
-        for thread in later.threads {
-            match self.threads.iter_mut().find(|t| t.id == thread.id) {
-                Some(slot) => *slot = thread,
-                None => self.threads.push(thread),
+        self.tickets = self.tickets.saturating_add(later.tickets);
+        let Self { full, threads, order, .. } = later;
+        let mut earlier: Vec<Option<Thread>> = std::mem::take(&mut self.threads).into_iter().map(Some).collect();
+        let mut at: HashMap<String, usize> = HashMap::with_capacity(earlier.len());
+        for (i, t) in earlier.iter().enumerate() {
+            if let Some(t) = t {
+                at.entry(t.id.clone()).or_insert(i);
             }
         }
-        self.order = later.order;
+        let mut merged = Vec::with_capacity(earlier.len() + threads.len());
+        let mut appended = Vec::new();
+        for thread in threads {
+            let before = at.get(&thread.id).and_then(|&i| earlier.get_mut(i)).and_then(Option::take);
+            let thread = match before {
+                Some(before) => merge_thread(before, thread),
+                None => thread,
+            };
+            if full {
+                merged.push(thread);
+            } else if let Some(slot) = at.get(&thread.id).and_then(|&i| earlier.get_mut(i)) {
+                *slot = Some(thread);
+            } else {
+                appended.push(thread);
+            }
+        }
+        if full {
+            let mut threads: Vec<Thread> = earlier.into_iter().flatten().collect();
+            threads.append(&mut merged);
+            merged = threads;
+            self.full = true;
+        } else {
+            merged.extend(earlier.into_iter().flatten());
+            merged.extend(appended);
+        }
+        self.threads = merged;
+        self.order = order;
+    }
+}
+
+/// Batches between two reconciling writes (every message of every thread).
+pub const RECONCILE_EVERY_BATCHES: u32 = 200;
+/// Longest time between two reconciling writes.
+pub const RECONCILE_EVERY: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Key of a message in a thread: its stored `msg_id`, as [`crate::store::persist_threads`] picks it.
+fn message_key(thread_id: &str, m: &ChatMessage) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let id = m.storage_message_id();
+    if id.is_empty() {
+        format!("{thread_id}_{}", m.ts).hash(&mut hasher);
+    } else {
+        id.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// Feeds serialized bytes straight into a hasher, without building the JSON string.
+struct HashWriter<'a>(&'a mut std::collections::hash_map::DefaultHasher);
+
+impl std::io::Write for HashWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Hash the serde form of a nested value (enums, wire metadata, cards). `false` when it cannot
+/// be serialized.
+fn hash_serialized<T: serde::Serialize>(hasher: &mut std::collections::hash_map::DefaultHasher, value: &T) -> bool {
+    serde_json::to_writer(HashWriter(hasher), value).is_ok()
+}
+
+/// Fingerprint of every serialized field of `m`, a superset of what `StoredMessage::from`
+/// reads. Plain fields are hashed directly and nested ones through serde only when present,
+/// which costs less than copying the message. The destructuring names every field, so a new
+/// field does not compile until it is added here. `None` when a nested value cannot be
+/// serialized; such a message is always sent.
+fn message_print(m: &ChatMessage) -> Option<u64> {
+    let ChatMessage {
+        kind,
+        wire_ref,
+        unread_policy,
+        delivery,
+        id,
+        sender,
+        text,
+        time,
+        is_outgoing,
+        ts,
+        sticker_id,
+        sticker_cate_id,
+        sticker_type,
+        reply_to_id,
+        reply_to_sender,
+        reply_to_text,
+        reply_to_thumb,
+        reactions,
+        reaction_summaries,
+        reaction_snapshot,
+        reaction_authoritative_snapshot,
+        reaction_snapshot_fresh: _,
+        reaction_snapshot_provenance,
+        reaction_versions,
+        client_message_id,
+        is_pinned,
+        board_topic_id,
+        is_starred,
+        link_url,
+        link_title,
+        link_desc,
+        link_thumb,
+        photo_original_url,
+        link_src,
+        location,
+        oa_card,
+        history_source,
+        backup_media_ref,
+        backup_local_id,
+        resolved_mention_uids,
+        media_group,
+        media_size,
+        translation: _,
+        edited,
+    } = m;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (id, sender, text, time, is_outgoing, ts, edited).hash(&mut h);
+    (sticker_id, sticker_cate_id, sticker_type).hash(&mut h);
+    (reply_to_id, reply_to_sender, reply_to_text, reply_to_thumb).hash(&mut h);
+    (reactions, reaction_snapshot, reaction_authoritative_snapshot).hash(&mut h);
+    (client_message_id, is_pinned, board_topic_id, is_starred).hash(&mut h);
+    (link_url, link_title, link_desc, link_thumb, photo_original_url, link_src).hash(&mut h);
+    (backup_media_ref, backup_local_id, resolved_mention_uids, media_size).hash(&mut h);
+    let mut ok = hash_serialized(&mut h, kind) && hash_serialized(&mut h, delivery);
+    let policy_set = *unread_policy != crate::message_model::UnreadPolicy::default();
+    let provenance_set = *reaction_snapshot_provenance != crate::reactions::ReactionSnapshotProvenance::default();
+    (policy_set, provenance_set).hash(&mut h);
+    if policy_set {
+        ok &= hash_serialized(&mut h, unread_policy);
+    }
+    if provenance_set {
+        ok &= hash_serialized(&mut h, reaction_snapshot_provenance);
+    }
+    if *wire_ref != crate::message_model::WireMessageRef::default() {
+        ok &= hash_serialized(&mut h, wire_ref);
+    }
+    reaction_summaries.len().hash(&mut h);
+    if !reaction_summaries.is_empty() {
+        ok &= hash_serialized(&mut h, reaction_summaries);
+    }
+    reaction_versions.len().hash(&mut h);
+    if !reaction_versions.is_empty() {
+        ok &= hash_serialized(&mut h, reaction_versions);
+    }
+    (location.is_some(), oa_card.is_some(), history_source.is_some(), media_group.is_some()).hash(&mut h);
+    if let Some(v) = location {
+        ok &= hash_serialized(&mut h, v);
+    }
+    if let Some(v) = oa_card {
+        ok &= hash_serialized(&mut h, v);
+    }
+    if let Some(v) = history_source {
+        ok &= hash_serialized(&mut h, v);
+    }
+    if let Some(v) = media_group {
+        ok &= hash_serialized(&mut h, v);
+    }
+    ok.then(|| h.finish())
+}
+
+/// Fingerprint of the thread fields that change how its messages are stored.
+fn context_print(t: &Thread) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (&t.id, t.is_group, &t.name).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Hasher for keys that are already hashes (message keys): passes the value through.
+#[derive(Debug, Default, Clone, Copy)]
+struct KeyHasher(u64);
+
+impl Hasher for KeyHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(*b);
+        }
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.0 = n;
+    }
+}
+
+/// Message key → fingerprint, without hashing the keys a second time.
+type PrintMap = HashMap<u64, u64, std::hash::BuildHasherDefault<KeyHasher>>;
+
+/// What was last queued for one thread.
+#[derive(Debug, Default, Clone)]
+struct ThreadPrints {
+    context: u64,
+    messages: PrintMap,
+}
+
+/// What the GUI last queued for each message of each thread of one account turn, so a batch
+/// carries only the messages that changed since (P2). Every [`RECONCILE_EVERY_BATCHES`] batches,
+/// after [`RECONCILE_EVERY`], and first for each `(uin, epoch)`, a batch carries everything.
+#[derive(Debug, Default)]
+pub struct PersistLedger {
+    account: Option<(String, u64)>,
+    threads: HashMap<String, ThreadPrints>,
+    batches_since_reconcile: u32,
+    last_reconcile: Option<std::time::Instant>,
+}
+
+/// Fingerprints to remember once a planned batch is queued ([`PersistLedger::commit`]).
+#[derive(Debug)]
+pub struct LedgerUpdate {
+    account: (String, u64),
+    reconcile: bool,
+    whole_list: bool,
+    threads: Vec<(String, ThreadPrints)>,
+    at: std::time::Instant,
+}
+
+impl LedgerUpdate {
+    /// Whether the planned batch carries every message of every thread.
+    pub fn reconcile(&self) -> bool {
+        self.reconcile
+    }
+}
+
+impl PersistLedger {
+    /// Fingerprint `t` against what was last queued: the thread's new fingerprints and, per
+    /// message, whether it goes into the batch: changed, new, or the newest of the thread (the
+    /// thread-list summary and the stored `last_ts` read it). Copies of one message key all go, in list
+    /// order, so the last copy wins as in a full write.
+    fn scan(&self, t: &Thread) -> (ThreadPrints, Vec<bool>) {
+        let context = context_print(t);
+        let before = self.threads.get(&t.id).filter(|p| p.context == context);
+        let mut messages = PrintMap::with_capacity_and_hasher(t.messages.len(), Default::default());
+        let mut send = vec![false; t.messages.len()];
+        let mut shared_keys = false;
+        for (i, m) in t.messages.iter().enumerate() {
+            if !crate::store::is_persisted_message(m) {
+                continue;
+            }
+            let key = message_key(&t.id, m);
+            match message_print(m) {
+                Some(print) => {
+                    send[i] = before.and_then(|b| b.messages.get(&key)) != Some(&print);
+                    shared_keys |= messages.insert(key, print).is_some();
+                }
+                None => send[i] = true,
+            }
+        }
+        if shared_keys {
+            let mut seen: HashMap<u64, usize> = HashMap::new();
+            for (i, m) in t.messages.iter().enumerate().filter(|(_, m)| crate::store::is_persisted_message(m)) {
+                if let Some(earlier) = seen.insert(message_key(&t.id, m), i) {
+                    send[earlier] = true;
+                    send[i] = true;
+                }
+            }
+        }
+        let newest = t
+            .messages
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, m)| crate::clock::normalize_ts_ms(m.ts))
+            .map(|(i, _)| i);
+        let latest = t.messages.iter().enumerate().max_by_key(|(_, m)| m.ts).map(|(i, _)| i);
+        for i in newest.into_iter().chain(latest) {
+            if let Some(slot) = send.get_mut(i) {
+                *slot = true;
+            }
+        }
+        (ThreadPrints { context, messages }, send)
+    }
+
+    /// [`Self::plan`] at the current time.
+    pub fn plan_now(
+        &self,
+        uin: &str,
+        epoch: u64,
+        threads: &mut [Thread],
+        changed: Option<&HashSet<String>>,
+    ) -> Option<(PersistBatch, LedgerUpdate)> {
+        self.plan(uin, epoch, threads, changed, std::time::Instant::now())
+    }
+
+    /// Plan the batch for `threads`: only the threads in `changed`, or the whole list when it is
+    /// `None`. `None` back when there is nothing to send.
+    pub fn plan(
+        &self,
+        uin: &str,
+        epoch: u64,
+        threads: &mut [Thread],
+        changed: Option<&HashSet<String>>,
+        now: std::time::Instant,
+    ) -> Option<(PersistBatch, LedgerUpdate)> {
+        if changed.is_some_and(HashSet::is_empty) {
+            return None;
+        }
+        let account = (uin.to_string(), epoch);
+        let reconcile = self.account.as_ref() != Some(&account)
+            || self.batches_since_reconcile >= RECONCILE_EVERY_BATCHES
+            || self
+                .last_reconcile
+                .is_none_or(|at| now.saturating_duration_since(at) >= RECONCILE_EVERY);
+        let mut prints = Vec::new();
+        let batch = if reconcile {
+            for t in threads.iter() {
+                prints.push((t.id.clone(), self.scan(t).0));
+            }
+            PersistBatch::full(uin.to_string(), epoch, threads.to_vec())
+        } else {
+            let mut out = Vec::new();
+            for t in threads.iter_mut() {
+                if changed.is_some_and(|ids| !ids.contains(&t.id)) {
+                    continue;
+                }
+                let (fresh, send) = self.scan(t);
+                let mut copy = crate::chat::without_messages(t);
+                copy.messages = t
+                    .messages
+                    .iter()
+                    .zip(&send)
+                    .filter(|(_, send)| **send)
+                    .map(|(m, _)| m.clone())
+                    .collect();
+                out.push(copy);
+                prints.push((t.id.clone(), fresh));
+            }
+            match changed {
+                None => PersistBatch::full(uin.to_string(), epoch, out),
+                Some(_) => PersistBatch::changed(uin.to_string(), epoch, out, list_order(threads)),
+            }
+        };
+        let update = LedgerUpdate {
+            account,
+            reconcile,
+            whole_list: changed.is_none(),
+            threads: prints,
+            at: now,
+        };
+        Some((batch, update))
+    }
+
+    /// Remember the fingerprints of a planned batch once the queue took it. A whole-list batch
+    /// also forgets threads gone from the list, so one coming back is written again.
+    pub fn commit(&mut self, update: LedgerUpdate) {
+        let LedgerUpdate { account, reconcile, whole_list, threads, at } = update;
+        if reconcile || self.account.as_ref() != Some(&account) {
+            self.account = Some(account);
+            self.threads.clear();
+            self.batches_since_reconcile = 0;
+            self.last_reconcile = Some(at);
+        } else {
+            self.batches_since_reconcile = self.batches_since_reconcile.saturating_add(1);
+            if whole_list {
+                let listed: HashSet<&str> = threads.iter().map(|(id, _)| id.as_str()).collect();
+                self.threads.retain(|id, _| listed.contains(id.as_str()));
+            }
+        }
+        for (id, prints) in threads {
+            self.threads.insert(id, prints);
+        }
+    }
+
+    /// Forget everything (any account reset: switch, wipe, logout); the next batch reconciles.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Forget one thread (its history cleared or the conversation deleted), so every message it
+    /// holds again is written again.
+    pub fn forget_thread(&mut self, thread_id: &str) {
+        self.threads.remove(thread_id);
+    }
+}
+
+/// `later`'s copy of a thread over `earlier`'s: later fields, every message of both, the later
+/// copy of a message winning (the same rows as writing the two one after the other).
+fn merge_thread(earlier: Thread, mut later: Thread) -> Thread {
+    let newer: HashSet<u64> = later.messages.iter().map(|m| message_key(&later.id, m)).collect();
+    let mut messages: Vec<ChatMessage> = earlier
+        .messages
+        .into_iter()
+        .filter(|m| !newer.contains(&message_key(&earlier.id, m)))
+        .collect();
+    messages.append(&mut later.messages);
+    later.messages = messages;
+    later
+}
+
+/// Failed writes of a kept batch before it is dropped; the next reconciling write (at most
+/// [`RECONCILE_EVERY`] later) sends its messages again from RAM.
+pub const RETRY_LIMIT: u32 = 3;
+
+/// A batch whose write failed, kept by the writer and written again with the next batch of the
+/// same account turn and local-data generation, so its dirty messages are not lost.
+#[derive(Debug, Default)]
+pub struct RetryQueue {
+    kept: Option<PersistBatch>,
+    generation: u64,
+    failures: u32,
+}
+
+impl RetryQueue {
+    /// The batch to write now: `batch` folded over a kept batch of the same account turn and
+    /// `generation` (bumped when local data is wiped). Any other kept batch is dropped.
+    pub fn merge(&mut self, batch: PersistBatch, generation: u64) -> PersistBatch {
+        match self.kept.take() {
+            Some(mut kept) if kept.same_account(&batch) && self.generation == generation => {
+                kept.absorb(batch);
+                kept
+            }
+            _ => {
+                self.failures = 0;
+                batch
+            }
+        }
+    }
+
+    /// Keep a batch whose write failed. Its submissions were settled already. After
+    /// [`RETRY_LIMIT`] failures in a row it is dropped, so a batch that can never be written
+    /// does not hold back every later one.
+    pub fn keep(&mut self, mut batch: PersistBatch, generation: u64) {
+        batch.tickets = 0;
+        self.failures = self.failures.saturating_add(1);
+        if self.failures >= RETRY_LIMIT {
+            crate::logger::log_error("persist_threads", "dropped a batch that failed to write repeatedly");
+            self.kept = None;
+            self.failures = 0;
+            return;
+        }
+        self.generation = generation;
+        self.kept = Some(batch);
+    }
+
+    /// Note a successful write: the failure count starts over.
+    pub fn written(&mut self) {
+        self.failures = 0;
+    }
+
+    /// Drop one thread from the kept batch: its conversation was cleared or deleted.
+    pub fn forget_thread(&mut self, thread_id: &str) {
+        if let Some(kept) = self.kept.as_mut() {
+            kept.threads.retain(|t| t.id != thread_id);
+        }
+    }
+
+    /// The batch kept for the next write, if any.
+    pub fn kept(&self) -> Option<&PersistBatch> {
+        self.kept.as_ref()
     }
 }
 
@@ -156,21 +610,40 @@ pub fn turn_is_active(uin: &str, epoch: u64) -> bool {
 /// # Errors
 /// Returns an error for an unsafe UIN or when SQLite fails.
 pub fn write(batch: PersistBatch, cache: &mut SummaryCache) -> anyhow::Result<usize> {
-    if !crate::account_manager::is_safe_uin(&batch.uin) {
+    write_from(&mut Some(batch), cache)
+}
+
+/// [`write`] the batch in `slot`. It is taken out once written, or when it can never be
+/// (unsafe UIN, superseded account turn); on an SQLite error it stays in `slot`, so the writer
+/// can keep it for the next write ([`RetryQueue::keep`]).
+///
+/// # Errors
+/// Returns an error for an unsafe UIN or when SQLite fails.
+pub fn write_from(slot: &mut Option<PersistBatch>, cache: &mut SummaryCache) -> anyhow::Result<usize> {
+    let Some((uin, epoch)) = slot.as_ref().map(|b| (b.uin.clone(), b.epoch)) else {
+        return Ok(0);
+    };
+    if !crate::account_manager::is_safe_uin(&uin) {
+        *slot = None;
         anyhow::bail!("từ chối lưu dữ liệu khi thiếu UIN hợp lệ");
     }
-    let PersistBatch { uin, epoch, full, threads, order, .. } = batch;
     crate::chat::with_account_storage_lock(|| {
         if !turn_is_active(&uin, epoch) {
+            *slot = None;
             crate::logger::log_sync("persist: dropped a batch of a superseded account turn");
             return Ok(0);
         }
         let db_path = crate::store::db_path_for_account(&uin);
         let mut store = crate::store::MessageStore::open(&db_path)?;
         store.ensure_storage_owner(&uin)?;
-        let written = crate::store::persist_threads(&mut store, &threads)?;
-        if let Some(list) = cache.update(&uin, epoch, full, threads, &order) {
-            crate::chat::write_threads_cache_for(&uin, &list);
+        let written = match slot.as_ref() {
+            Some(batch) => crate::store::persist_threads(&mut store, &batch.threads)?,
+            None => 0,
+        };
+        if let Some(PersistBatch { full, threads, order, .. }) = slot.take() {
+            if let Some(list) = cache.update(&uin, epoch, full, threads, &order) {
+                crate::chat::write_threads_cache_for(&uin, &list);
+            }
         }
         Ok(written)
     })

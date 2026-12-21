@@ -1,0 +1,97 @@
+# P2 – đầu ra đỏ trước khi cài đặt (API khung giữ hành vi cũ: plan gửi cả hội thoại, absorb thay hẳn, RetryQueue không giữ gì)
+# cargo test --locked --test persist_dirty_messages (commit gốc e0b5e29 + khung API)
+test a_batch_that_never_reached_the_queue_leaves_its_messages_dirty ... ok
+test a_kept_batch_never_crosses_into_another_account_turn ... FAILED
+test a_later_copy_of_a_message_wins_when_batches_merge ... FAILED
+test a_thread_rename_or_kind_change_sends_all_its_messages ... ok
+test a_reconciling_write_comes_every_n_batches_and_after_ten_minutes ... FAILED
+test a_cleared_or_deleted_conversation_is_forgotten_by_the_ledger_and_the_retry ... FAILED
+test merged_batches_keep_every_dirty_message ... FAILED
+test messages_the_store_skips_are_not_marked_written ... ok
+test the_first_batch_of_an_account_reconciles_every_message ... FAILED
+test gui_and_worker_wire_the_ledger_and_the_retry ... FAILED
+test unchanged_messages_are_not_sent_to_the_writer_again ... FAILED
+test edited_recalled_vanished_renamed_reacted_and_new_messages_are_sent ... FAILED
+test a_failed_write_keeps_its_dirty_messages_for_the_next_write ... FAILED
+test the_reconciling_write_repairs_rows_the_store_lost ... FAILED
+
+failures:
+
+---- a_kept_batch_never_crosses_into_another_account_turn stdout ----
+
+thread 'a_kept_batch_never_crosses_into_another_account_turn' (24963) panicked at tests/persist_dirty_messages.rs:52:47:
+thread in batch
+
+---- a_later_copy_of_a_message_wins_when_batches_merge stdout ----
+
+thread 'a_later_copy_of_a_message_wins_when_batches_merge' (24964) panicked at tests/persist_dirty_messages.rs:231:5:
+assertion `left == right` failed
+  left: 1
+ right: 2
+
+---- a_reconciling_write_comes_every_n_batches_and_after_ten_minutes stdout ----
+
+thread 'a_reconciling_write_comes_every_n_batches_and_after_ten_minutes' (24965) panicked at tests/persist_dirty_messages.rs:318:9:
+assertion failed: !update.reconcile()
+
+---- a_cleared_or_deleted_conversation_is_forgotten_by_the_ledger_and_the_retry stdout ----
+
+thread 'a_cleared_or_deleted_conversation_is_forgotten_by_the_ledger_and_the_retry' (24961) panicked at tests/persist_dirty_messages.rs:306:29:
+kept
+
+---- merged_batches_keep_every_dirty_message stdout ----
+
+thread 'merged_batches_keep_every_dirty_message' (24969) panicked at tests/persist_dirty_messages.rs:198:5:
+already queued with the first batch
+
+---- the_first_batch_of_an_account_reconciles_every_message stdout ----
+
+thread 'the_first_batch_of_an_account_reconciles_every_message' (24971) panicked at tests/persist_dirty_messages.rs:82:5:
+assertion failed: batch.full
+
+---- gui_and_worker_wire_the_ledger_and_the_retry stdout ----
+
+thread 'gui_and_worker_wire_the_ledger_and_the_retry' (24968) panicked at tests/persist_dirty_messages.rs:357:47:
+the ledger plans the batch
+
+---- unchanged_messages_are_not_sent_to_the_writer_again stdout ----
+
+thread 'unchanged_messages_are_not_sent_to_the_writer_again' (24973) panicked at tests/persist_dirty_messages.rs:96:5:
+assertion failed: !update.reconcile()
+
+---- edited_recalled_vanished_renamed_reacted_and_new_messages_are_sent stdout ----
+
+thread 'edited_recalled_vanished_renamed_reacted_and_new_messages_are_sent' (24967) panicked at tests/persist_dirty_messages.rs:134:5:
+assertion `left == right` failed
+  left: ["1000000", "1000001", "1000002", "1000003", "1000004", "1000005", "1000006", "1000007", "1000008", "1000009", "1000010", "1000011", "1000012", "1000013", "1000014", "1000015", "1000016", "1000017", "1000018", "1000019", "1000020", "1000021", "1000022", "1000023", "1000024", "1000025", "1000026", "1000027", "1000028", "1000029", "1009999"]
+ right: ["1000001", "1000002", "1000003", "1000004", "1000005", "1000006", "1009999"]
+
+---- a_failed_write_keeps_its_dirty_messages_for_the_next_write stdout ----
+
+thread 'a_failed_write_keeps_its_dirty_messages_for_the_next_write' (24962) panicked at tests/persist_dirty_messages.rs:251:5:
+assertion failed: apply_to_store(&mut store, &job).is_err()
+
+---- the_reconciling_write_repairs_rows_the_store_lost stdout ----
+
+thread 'the_reconciling_write_repairs_rows_the_store_lost' (24972) panicked at tests/persist_dirty_messages.rs:343:5:
+assertion `left == right` failed: a partial batch does not rewrite unchanged rows
+  left: Some("tin 5")
+ right: None
+
+
+failures:
+    a_cleared_or_deleted_conversation_is_forgotten_by_the_ledger_and_the_retry
+    a_failed_write_keeps_its_dirty_messages_for_the_next_write
+    a_kept_batch_never_crosses_into_another_account_turn
+    a_later_copy_of_a_message_wins_when_batches_merge
+    a_reconciling_write_comes_every_n_batches_and_after_ten_minutes
+    edited_recalled_vanished_renamed_reacted_and_new_messages_are_sent
+    gui_and_worker_wire_the_ledger_and_the_retry
+    merged_batches_keep_every_dirty_message
+    the_first_batch_of_an_account_reconciles_every_message
+    the_reconciling_write_repairs_rows_the_store_lost
+    unchanged_messages_are_not_sent_to_the_writer_again
+
+test result: FAILED. 3 passed; 11 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `--test persist_dirty_messages`

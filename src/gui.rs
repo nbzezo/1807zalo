@@ -830,9 +830,6 @@ impl LocalHistoryRequest {
 }
 
 /// Select the most recent non-hidden conversation when startup loads sidebar summaries without message bodies.
-/// Changed-only persists between two full ones, so a skipped full batch heals itself.
-const FULL_PERSIST_EVERY: u32 = 200;
-
 pub fn startup_selected_thread_index(threads: &[Thread], hidden: &HashSet<String>) -> Option<usize> {
     let newest = |thread: &Thread| {
         crate::clock::normalize_ts_ms(
@@ -3596,9 +3593,8 @@ pub struct ZaloGuiApp {
     message_search: crate::message_search::MessageSearch,
     /// In-chat search over the open conversation's stored history (wave 4c.3).
     in_chat_db_search: crate::in_chat_db_search::InChatDbSearch,
-    /// Account and epoch of the last full persist; changed-only batches need one first.
-    persist_baseline: Option<(String, u64)>,
-    persist_changed_since_full: u32,
+    /// What was last queued for each message, so batches carry only changed messages (P2).
+    persist_ledger: crate::persist_queue::PersistLedger,
     #[cfg(target_os = "windows")]
     win_hwnd: usize,
     #[cfg(target_os = "windows")]
@@ -4127,8 +4123,7 @@ impl ZaloGuiApp {
             filter_check_frames: 0,
             message_search: crate::message_search::MessageSearch::default(),
             in_chat_db_search: crate::in_chat_db_search::InChatDbSearch::default(),
-            persist_baseline: None,
-            persist_changed_since_full: 0,
+            persist_ledger: crate::persist_queue::PersistLedger::default(),
             #[cfg(target_os = "windows")]
             win_hwnd: {
                 let hwnd = win32_frameless::find_window_hwnd();
@@ -6009,52 +6004,37 @@ impl ZaloGuiApp {
     /// socket control events (`pin_message` / `unpin_topic`) instead.
     fn maybe_refresh_board_pins(&mut self) {}
 
-    /// Persist every thread. Use [`Self::persist_changed_threads`] when the changed ones are known.
+    /// Persist the whole thread list. Use [`Self::persist_changed_threads`] when the changed
+    /// threads are known.
     fn persist_threads_async(&mut self) {
+        self.persist_planned(None);
+    }
+
+    /// Persist only the threads in `changed`.
+    fn persist_changed_threads(&mut self, changed: &HashSet<String>) {
+        self.persist_planned(Some(changed));
+    }
+
+    /// Queue the threads in `changed` (all when `None`) with only their messages that changed
+    /// since the last queued batch; the ledger decides when a batch reconciles everything
+    /// (first batch of an account turn, then every 200 batches or 10 minutes). The ledger
+    /// remembers the batch only once the queue took it; otherwise its messages stay dirty.
+    fn persist_planned(&mut self, changed: Option<&HashSet<String>>) {
         self.publish_known_threads();
         if self.account_switch_in_flight || !crate::account_manager::is_safe_uin(&self.user_uin) {
             return;
         }
-        let batch = crate::persist_queue::PersistBatch::full(
-            self.user_uin.clone(),
+        let Some((batch, update)) = self.persist_ledger.plan_now(
+            &self.user_uin,
             self.active_account_epoch,
-            self.threads.clone(),
-        );
+            &mut self.threads,
+            changed,
+        ) else {
+            return;
+        };
         if submit_persist_batch(batch) {
-            self.persist_baseline = Some((self.user_uin.clone(), self.active_account_epoch));
-            self.persist_changed_since_full = 0;
+            self.persist_ledger.commit(update);
         }
-    }
-
-    /// Persist only the threads in `changed`. Until a full batch went out for this account, and
-    /// every [`FULL_PERSIST_EVERY`] batches, the whole list is sent instead.
-    fn persist_changed_threads(&mut self, changed: &HashSet<String>) {
-        let baseline = Some((self.user_uin.clone(), self.active_account_epoch));
-        if self.persist_baseline != baseline || self.persist_changed_since_full >= FULL_PERSIST_EVERY {
-            self.persist_threads_async();
-            return;
-        }
-        self.publish_known_threads();
-        if changed.is_empty()
-            || self.account_switch_in_flight
-            || !crate::account_manager::is_safe_uin(&self.user_uin)
-        {
-            return;
-        }
-        let threads = self
-            .threads
-            .iter()
-            .filter(|t| changed.contains(&t.id))
-            .cloned()
-            .collect();
-        let batch = crate::persist_queue::PersistBatch::changed(
-            self.user_uin.clone(),
-            self.active_account_epoch,
-            threads,
-            crate::persist_queue::list_order(&self.threads),
-        );
-        submit_persist_batch(batch);
-        self.persist_changed_since_full += 1;
     }
 
     fn persist_thread(&mut self, thread_id: String) {
@@ -6676,6 +6656,7 @@ impl ZaloGuiApp {
 
     pub(super) fn reset_account_scoped_state(&mut self, why: crate::account_reset::ResetKind) {
         use crate::account_reset::{clears, ResetGroup};
+        self.persist_ledger.reset();
         if clears(why, ResetGroup::ThreadData) {
             self.switch_held.clear();
             self.threads.clear();
@@ -13224,6 +13205,7 @@ impl ZaloGuiApp {
         let is_group = kind == crate::persist_queue::ClearKind::LeftGroup
             || self.threads.iter().find(|t| t.id == thread_id).is_some_and(|t| t.is_group);
         self.pending_clears.insert(op_id, PendingClear { thread_id: thread_id.to_string(), kind, messages, preview });
+        self.persist_ledger.forget_thread(thread_id);
         let job = crate::persist_queue::ClearJob {
             origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
             op_id,

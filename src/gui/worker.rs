@@ -4325,23 +4325,33 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                     std::sync::mpsc::channel::<crate::persist_queue::PersistJob>();
                 let gui_tx_persist = gui_tx.clone();
                 let ctx_persist = egui_ctx.clone();
+                let wipe_gen_persist = std::sync::Arc::clone(&history_wipe_gen);
                 let _ = std::thread::Builder::new()
                     .name("persist-threads".into())
                     .spawn(move || {
                         let mut summaries = crate::persist_queue::SummaryCache::default();
+                        let mut retry = crate::persist_queue::RetryQueue::default();
                         let run = |job: crate::persist_queue::PersistJob,
-                                       summaries: &mut crate::persist_queue::SummaryCache| {
+                                       summaries: &mut crate::persist_queue::SummaryCache,
+                                       retry: &mut crate::persist_queue::RetryQueue| {
                             match job {
                                 crate::persist_queue::PersistJob::Write(batch) => {
                                     let tickets = batch.tickets;
                                     if persist_batch_is_active(&batch) {
-                                        if let Err(e) = crate::persist_queue::write(batch, summaries) {
-                                            crate::logger::log_error("persist_threads", &e.to_string());
+                                        let generation = wipe_gen_persist.load(std::sync::atomic::Ordering::SeqCst);
+                                        let mut slot = Some(retry.merge(batch, generation));
+                                        match crate::persist_queue::write_from(&mut slot, summaries) {
+                                            Ok(_) => retry.written(),
+                                            Err(e) => crate::logger::log_error("persist_threads", &e.to_string()),
+                                        }
+                                        if let Some(failed) = slot {
+                                            retry.keep(failed, generation);
                                         }
                                     }
                                     crate::persist_queue::note_settled(tickets);
                                 }
                                 crate::persist_queue::PersistJob::Clear(job) => {
+                                    retry.forget_thread(&job.thread_id);
                                     let marked = if job.origin == crate::account_manager::active_stamp() {
                                         crate::persist_queue::clear(&job).map_err(|_| {
                                             crate::logger::log_error("persist_threads::clear", "local clear failed and was rolled back");
@@ -4365,6 +4375,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     ctx_persist.request_repaint();
                                 }
                                 crate::persist_queue::PersistJob::Delete(job) => {
+                                    retry.forget_thread(&job.thread_id);
                                     let marked = if job.origin == crate::account_manager::active_stamp() {
                                         crate::persist_queue::delete(&job, summaries).map_err(|_| {
                                             crate::logger::log_error("persist_threads::delete", "local delete failed and was rolled back");
@@ -4392,7 +4403,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             crate::persist_queue::drain(
                                 first,
                                 || persist_rx.try_recv().ok(),
-                                |job| run(job, &mut summaries),
+                                |job| run(job, &mut summaries, &mut retry),
                             );
                         }
                     });
