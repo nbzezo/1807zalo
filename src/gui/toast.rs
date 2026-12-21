@@ -7,6 +7,8 @@ pub enum ToastKind {
     #[default]
     Info,
     Success,
+    /// Something went wrong but needs no action: warning colour, auto-dismissed after 8 s.
+    Warning,
     Error,
 }
 
@@ -18,11 +20,12 @@ pub const TOAST_DISMISS_TOOLTIP: &str = "Đóng thông báo";
 pub const TOAST_MASKED_TEXT: &str = "Thông báo mới";
 
 /// Auto-dismiss delay in milliseconds, or `None` when the toast must stay until dismissed.
-/// Errors never time out; other toasts keep the previous timings: 6 s with an action button,
-/// 4.8 s for long text (> 70 characters), 4 s otherwise.
+/// Errors never time out; warnings last 8 s; other toasts keep the previous timings: 6 s with
+/// an action button, 4.8 s for long text (> 70 characters), 4 s otherwise.
 pub fn toast_lifetime_ms(kind: ToastKind, text_chars: usize, has_action: bool) -> Option<u64> {
     match kind {
         ToastKind::Error => None,
+        ToastKind::Warning => Some(8000),
         ToastKind::Info | ToastKind::Success => Some(if has_action {
             6000
         } else if text_chars > 70 {
@@ -50,5 +53,120 @@ pub fn prepare_toast_payload<A>(
         (TOAST_MASKED_TEXT.to_string(), None)
     } else {
         (raw, action)
+    }
+}
+
+/// Most toasts on screen at once.
+pub const TOAST_MAX_VISIBLE: usize = 3;
+
+/// How far back a hovered toast's clock is held, in seconds (keeps its countdown paused).
+const HOLD_ELAPSED_SECS: f64 = 0.8;
+
+/// One toast in the queue. Times are seconds on the egui input clock (`InputState::time`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToastEntry<A> {
+    pub id: u64,
+    pub text: String,
+    pub kind: ToastKind,
+    pub action: Option<A>,
+    pub shown_at: f64,
+}
+
+impl<A> ToastEntry<A> {
+    /// Milliseconds the toast has been shown at `now` (0 if the clock went backwards).
+    pub fn elapsed_ms(&self, now: f64) -> u64 {
+        ((now - self.shown_at).max(0.0) * 1000.0).round() as u64
+    }
+
+    /// Auto-dismiss delay of this toast; `has_action` says whether its action shows a button
+    /// that lengthens the lifetime.
+    pub fn lifetime_ms(&self, has_action: impl Fn(&A) -> bool) -> Option<u64> {
+        let action = self.action.as_ref().is_some_and(has_action);
+        toast_lifetime_ms(self.kind, self.text.chars().count(), action)
+    }
+}
+
+/// Toasts on screen, oldest first. At most [`TOAST_MAX_VISIBLE`]; a full queue drops its oldest
+/// non-error toast (or the oldest error when all are errors), so a pinned error with "Thử lại"
+/// is never pushed out by an ordinary notice.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToastQueue<A> {
+    entries: Vec<ToastEntry<A>>,
+    next_id: u64,
+}
+
+impl<A> Default for ToastQueue<A> {
+    fn default() -> Self {
+        Self { entries: Vec::new(), next_id: 1 }
+    }
+}
+
+impl<A> ToastQueue<A> {
+    /// Show `text` and return its id. A toast with the same text and kind already on screen is
+    /// refreshed instead of stacking a duplicate: it moves to the newest slot, its clock restarts
+    /// and its action is replaced. When the queue is full the oldest non-error toast makes room;
+    /// a pinned error only ever makes room for a newer error, so a non-error toast arriving
+    /// while every slot holds an error is not shown (`None`).
+    pub fn push(
+        &mut self,
+        text: impl Into<String>,
+        kind: ToastKind,
+        action: Option<A>,
+        now: f64,
+    ) -> Option<u64> {
+        let text = text.into();
+        if let Some(pos) = self.entries.iter().position(|e| e.kind == kind && e.text == text) {
+            let mut same = self.entries.remove(pos);
+            same.shown_at = now;
+            same.action = action;
+            let id = same.id;
+            self.entries.push(same);
+            return Some(id);
+        }
+        while self.entries.len() >= TOAST_MAX_VISIBLE {
+            let victim = match self.entries.iter().position(|e| e.kind != ToastKind::Error) {
+                Some(pos) => pos,
+                None if kind == ToastKind::Error => 0,
+                None => return None,
+            };
+            self.entries.remove(victim);
+        }
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        self.entries.push(ToastEntry { id, text, kind, action, shown_at: now });
+        Some(id)
+    }
+
+    /// Remove the toast `id` and hand it back (for its action).
+    pub fn dismiss(&mut self, id: u64) -> Option<ToastEntry<A>> {
+        let pos = self.entries.iter().position(|e| e.id == id)?;
+        Some(self.entries.remove(pos))
+    }
+
+    /// Drop every toast whose lifetime has passed at `now`; errors never expire.
+    pub fn expire(&mut self, now: f64, has_action: impl Fn(&A) -> bool) {
+        self.entries.retain(|e| {
+            e.lifetime_ms(&has_action).is_none_or(|life| e.elapsed_ms(now) <= life)
+        });
+    }
+
+    /// Pause the countdown of toast `id` while the pointer rests on it.
+    pub fn hold(&mut self, id: u64, now: f64) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
+            e.shown_at = now - HOLD_ELAPSED_SECS;
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Toasts on screen, oldest first.
+    pub fn entries(&self) -> &[ToastEntry<A>] {
+        &self.entries
     }
 }
