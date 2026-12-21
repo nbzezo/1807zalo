@@ -520,6 +520,51 @@ pub fn format_call_init_error(err: &anyhow::Error) -> String {
     }
 }
 
+/// Wire value for `12006 /api/voicecall/conf` `isOnMic`. ZaloCall forwards `isMute` unchanged,
+/// so `1` = muted and `0` = mic active (`-1` = unchanged); see `docs/re-notes/08_video_call.md`.
+pub fn conf_is_on_mic_wire_value(is_on_mic: bool) -> i64 {
+    if is_on_mic {
+        0
+    } else {
+        1
+    }
+}
+
+/// Wire value for `12098 /api/voicecall/group/broadcast` `audioState` (`1` = mic active, `0` = muted).
+pub fn group_audio_state_wire_value(is_on_mic: bool) -> i64 {
+    if is_on_mic {
+        1
+    } else {
+        0
+    }
+}
+
+/// Request node for `12006` announcing the local camera/mic state to one call leg.
+pub fn conf_media_state_request(callee_id: &str, call_id: i64, is_on_cam: bool, is_on_mic: bool) -> Value {
+    json!({
+        "calleeId": callee_id,
+        "callId": call_id,
+        "isOnCam": if is_on_cam { 1 } else { 0 },
+        "isOnMic": conf_is_on_mic_wire_value(is_on_mic),
+        "data": ""
+    })
+}
+
+/// Build the request JSON payload for `/api/voicecall/conf` (`12006`); a missing `isOnMic`
+/// means the mic is active.
+pub fn build_conf_12006_body(n: &Value) -> Value {
+    json!({
+        "calleeId": n.get("calleeId").cloned().unwrap_or(json!("")),
+        "callId": n.get("callId").cloned().unwrap_or(json!(0)),
+        "isOnCam": n.get("isOnCam").cloned().unwrap_or(json!(0)),
+        "isOnMic": n
+            .get("isOnMic")
+            .cloned()
+            .unwrap_or(json!(conf_is_on_mic_wire_value(true))),
+        "data": n.get("data").cloned().unwrap_or(json!("")),
+    })
+}
+
 async fn dispatch_send_signal_inner(s: &Session, command: i64, n: &Value) -> Result<Value> {
     // Outbound-dial lock: `401`/`416` are the only commands that create a call record server-side,
     // so refusing them here covers the GUI, `call_probe` and any future caller in one place.
@@ -673,13 +718,7 @@ async fn dispatch_send_signal_inner(s: &Session, command: i64, n: &Value) -> Res
         }
         // 12006 -> `/api/voicecall/conf` (cam/mic toggle & audio-to-video upgrade)
         12006 => {
-            let body = json!({
-                "calleeId": n.get("calleeId").cloned().unwrap_or(json!("")),
-                "callId": n.get("callId").cloned().unwrap_or(json!(0)),
-                "isOnCam": n.get("isOnCam").cloned().unwrap_or(json!(0)),
-                "isOnMic": n.get("isOnMic").cloned().unwrap_or(json!(1)),
-                "data": n.get("data").cloned().unwrap_or(json!("")),
-            });
+            let body = build_conf_12006_body(n);
             voicecall_get(s, "/api/voicecall/conf", &body).await
         }
         // 12064 -> `/api/voicecall/requestsharescreen`
@@ -3767,20 +3806,15 @@ impl CallBridge {
                                         "hostCall": host_val,
                                         "userId": self_uid32 as u64,
                                         "callState": 3,
-                                        "audioState": if is_on_mic { 1 } else { 0 },
+                                        "audioState": group_audio_state_wire_value(is_on_mic),
                                         "videoState": if is_on_cam { 1 } else { 0 },
                                         "params": ""
                                     });
                                     let _ = dispatch_send_signal(&s_snap, 12098, &req_12098).await;
                                 }
                                 for (pid, cid) in targets {
-                                    let req_12006 = json!({
-                                        "calleeId": pid,
-                                        "callId": cid,
-                                        "isOnCam": if is_on_cam { 1 } else { 0 },
-                                        "isOnMic": if is_on_mic { 1 } else { 0 },
-                                        "data": ""
-                                    });
+                                    let req_12006 =
+                                        conf_media_state_request(&pid, cid, is_on_cam, is_on_mic);
                                     if crate::account_manager::active_stamp() != task_origin {
                                         return;
                                     }
@@ -4545,13 +4579,9 @@ impl CallBridge {
                                                     dispatch_send_signal(&s_snap, 408, &req_408)
                                                         .await;
                                                 if is_vid_now && crate::account_manager::active_stamp() == origin_408 {
-                                                    let req_12006 = json!({
-                                                        "calleeId": callee_id,
-                                                        "callId": call_id,
-                                                        "isOnCam": if cam_now { 1 } else { 0 },
-                                                        "isOnMic": 1,
-                                                        "data": ""
-                                                    });
+                                                    let req_12006 = conf_media_state_request(
+                                                        &callee_id, call_id, cam_now, true,
+                                                    );
                                                     let _ = dispatch_send_signal(
                                                         &s_snap, 12006, &req_12006,
                                                     )
