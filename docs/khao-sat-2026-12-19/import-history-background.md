@@ -51,3 +51,33 @@ Kết quả:
 - Chưa chạy app thật để thấy giao diện không đứng hình (sandbox không có màn hình). Phần giao diện chỉ được kiểm bằng kiểm mã nguồn và biên dịch.
 - Thoát app khi đang nhập: luồng nền bị dừng giữa chừng, SQLite tự rollback giao dịch đang mở; thư mục tạm còn lại được dọn sau 1 ngày (PR #9).
 - Xoá một hội thoại trong lúc nhập: nếu hội thoại đó có trong nguồn thì nó có thể xuất hiện lại. Chấp nhận được, vì người dùng đang yêu cầu nhập chính dữ liệu đó.
+
+## Bổ sung: chặn "Xoá tài khoản đã lưu" khi đang nhập nền
+
+Nhánh `fix/block-account-delete-during-import`, tách từ `main` ee6107f.
+
+Lỗ hổng: sau PR #19, người dùng có thể bấm xoá tài khoản đã lưu trong lúc việc nhập còn ghi DB của tài khoản đó. Có hai nút xoá: Cài đặt → tài khoản đã lưu, và màn hình đăng nhập. Việc nhập sẽ tạo lại `<uin>_history.db` sau khi đã xoá.
+
+Cách sửa: chặn ở tầng thấp nhất, không chỉ ở hai nút.
+- `history_import` giữ một sổ ghi các DB đang được nhập, khớp theo tên tệp `<uin>_history.db`.
+  - `spawn` đăng ký trước khi tạo luồng và gỡ sau khi callback trả về, nhờ guard `RunningImport` nên vẫn gỡ khi panic.
+  - `begin_import` công khai để test giả lập một lần nhập đang chạy.
+- `account_manager::delete_saved_account_in` kiểm sổ ghi trước khi xoá bất kỳ tệp nào và trả lỗi "Đang nhập lịch sử vào tài khoản này; hãy chờ nhập xong rồi xoá tài khoản".
+  - Cả hai nút trong `modals.rs` đều đã hiện lỗi của hàm này thành thông báo, nên không cần sửa giao diện.
+  - Mọi nơi gọi khác (TUI…) cũng được chặn.
+
+Không đụng `persist_queue`/`on_exit` (phiên P10), schema hay luồng mã hoá.
+
+Kiểm thử: `tests/account_delete_during_import.rs`, 4 ca:
+- xoá bị từ chối và không tệp nào bị đổi, xoá được sau khi lần nhập kết thúc;
+- nhập vào tài khoản khác không chặn;
+- `spawn` thật chặn đến lúc báo xong rồi tự gỡ;
+- cả hai nút đi qua `delete_saved_account`.
+
+Đỏ trên `main` ee6107f: ca `spawn` báo "the import is still registered when it reports", tức xoá vẫn chạy trong lúc nhập; hai ca dùng `begin_import` không biên dịch được.
+
+Kết quả:
+- `check_invariants`: 0 vi phạm.
+- `cargo clippy --all-targets -- -D warnings`: 0 cảnh báo.
+- `cargo test --locked --no-fail-fast`: 212 bộ, 1853 đạt, 0 lỗi, 12 bỏ qua.
+- Clippy cho đích windows-gnu: không chạy được, vì sandbox không có trình biên dịch C mingw mà các crate C cần. Mã mới không có `cfg` theo hệ điều hành. CI `windows-latest` sẽ kiểm.

@@ -962,11 +962,17 @@ fn remove_dir_all_if_exists(path: &Path) -> Result<bool> {
 }
 
 /// Delete a saved account and all of its isolated history/cache/sync files from `<data_dir>/accounts/`.
+///
+/// Refused, before anything is removed, while a background history import writes this
+/// account's database ([`crate::history_import::is_importing_into`]): it would recreate the file.
 pub fn delete_saved_account_in(data_dir: &Path, uin: &str) -> Result<()> {
     if !is_safe_uin(uin) {
         return Ok(());
     }
     let dir = accounts_dir_in(data_dir);
+    if crate::history_import::is_importing_into(&dir.join(format!("{uin}_history.db"))) {
+        anyhow::bail!("Đang nhập lịch sử vào tài khoản này; hãy chờ nhập xong rồi xoá tài khoản");
+    }
     let mut errors = Vec::<String>::new();
 
     let session_file = dir.join(format!("{uin}.json"));
