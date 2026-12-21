@@ -1,4 +1,6 @@
-use super::mention_draft::{extract_active_mention_query, replace_active_mention_in_text};
+use super::mention_draft::{
+    extract_active_mention_query, replace_active_mention_in_text, step_mention_selection,
+};
 use super::*;
 
 /// Computes the vertical height reserved for the central chat message ScrollArea
@@ -7797,6 +7799,27 @@ impl ZaloGuiApp {
                         }
                     }
 
+                    let mut mention_nav_moved = false;
+                    if !mention_candidates.is_empty()
+                        && !(self.ime_is_cjk && (self.ime_active || self.ime_just_committed))
+                        && ui.memory(|m| m.has_focus(composer_id))
+                    {
+                        let (up, down) = ui.input_mut(|i| {
+                            (
+                                i.consume_key(egui::Modifiers::NONE, Key::ArrowUp),
+                                i.consume_key(egui::Modifiers::NONE, Key::ArrowDown),
+                            )
+                        });
+                        let next = step_mention_selection(
+                            self.composer_mention_selected,
+                            mention_candidates.len(),
+                            up,
+                            down,
+                        );
+                        mention_nav_moved = up || down;
+                        self.composer_mention_selected = next;
+                    }
+
                     let contextual_stickers = if posting_restricted { Vec::new() } else { self.resolve_contextual_sticker_suggestions(ctx) };
                     let composer_link_preview = if posting_restricted {
                         None
@@ -10264,17 +10287,10 @@ impl ZaloGuiApp {
                                     let mut chosen_mention = None;
                                     if !mention_candidates.is_empty() && !is_ime_busy
                                         && (response.has_focus() || response.lost_focus()) {
-                                        let len = mention_candidates.len();
-                                        if self.composer_mention_selected >= len {
+                                        if self.composer_mention_selected >= mention_candidates.len() {
                                             self.composer_mention_selected = 0;
                                         }
-                                        if ui.input(|i| i.key_pressed(Key::ArrowUp)) {
-                                            self.composer_mention_selected =
-                                                (self.composer_mention_selected + len - 1) % len;
-                                        } else if ui.input(|i| i.key_pressed(Key::ArrowDown)) {
-                                            self.composer_mention_selected =
-                                                (self.composer_mention_selected + 1) % len;
-                                        } else if ui.input(|i| i.key_pressed(Key::Escape)) {
+                                        if ui.input(|i| i.key_pressed(Key::Escape)) {
                                             if let Some((_, ref q)) = active_mention_info {
                                                 self.dismissed_mention_suggest_for = Some(q.clone());
                                             }
@@ -10460,6 +10476,7 @@ impl ZaloGuiApp {
                             composer_frame.response.rect,
                             &mention_candidates,
                             self.composer_mention_selected,
+                            mention_nav_moved,
                             pal,
                         ) {
                             click_chosen_mention = Some(chosen);
@@ -12200,6 +12217,7 @@ impl ZaloGuiApp {
         composer_rect: Rect,
         candidates: &[MentionCandidate],
         selected_idx: usize,
+        scroll_to_selected: bool,
         pal: &ThemePalette,
     ) -> Option<String> {
         if candidates.is_empty() {
@@ -12267,6 +12285,9 @@ impl ZaloGuiApp {
                                         Vec2::new(ui.available_width(), item_h),
                                         Sense::click(),
                                     );
+                                    if is_sel && scroll_to_selected {
+                                        ui.scroll_to_rect(row_rect, None);
+                                    }
 
                                     if is_sel || row_resp.hovered() {
                                         ui.painter().rect_filled(

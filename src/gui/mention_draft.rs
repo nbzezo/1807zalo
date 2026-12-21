@@ -103,3 +103,19 @@ pub(crate) fn extract_active_mention_query(text: &str) -> Option<(usize, &str)> 
     }
     Some((at_idx, after))
 }
+
+/// Moves the highlighted row of the mention list one step, wrapping at both ends. The composer
+/// consumes the arrow keys before its multiline TextEdit runs, so ArrowUp cannot move the cursor
+/// in front of '@' and close the list.
+/// An out-of-range `selected` (the list shrank) restarts from the first row.
+pub(crate) fn step_mention_selection(selected: usize, len: usize, up: bool, down: bool) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    let selected = if selected >= len { 0 } else { selected };
+    match (up, down) {
+        (true, false) => (selected + len - 1) % len,
+        (false, true) => (selected + 1) % len,
+        _ => selected,
+    }
+}
