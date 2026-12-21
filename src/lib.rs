@@ -44,6 +44,7 @@ pub mod note_files;
 pub mod note_draft;
 pub mod login;
 pub mod login_attempt;
+pub mod login_error;
 pub mod media;
 pub mod message_edit;
 pub mod message_model;

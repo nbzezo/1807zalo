@@ -1,0 +1,6 @@
+# cargo clippy --locked --all-targets -- -D warnings (Linux)
+    Finished `dev` profile [unoptimized] target(s) in 59.50s
+EXIT 0
+# cargo clippy --locked --all-targets --target x86_64-pc-windows-gnu -- -D warnings
+    Finished `dev` profile [unoptimized] target(s) in 1m 02s
+EXIT 0
