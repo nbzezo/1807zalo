@@ -31,3 +31,4 @@
 | P9 | xong một phần | `dot3/P9-*`. Làm U4 (tìm kiếm giữ ID tin, 3 trạng thái) và U10 (từ ngữ). U3, U8, U9 chờ P8; U11, U12 không kiểm được trên Linux. |
 | P7 | xong lát đầu | `dot3/P7-*`. `ApiError` có kiểu, `Session::call_get`/`call_post`, nhóm hồ sơ mạng xã hội. Gói tin giống từng byte. Phản biện subagent: 2 điểm hành vi, đã sửa. |
 | Tài liệu | xong | KIEN_TRUC_HE_THONG (thêm mục mô hình đe doạ), DA_BIET sinh lại, AGENTS.md có R15. |
+| P4 đợt 2 | xong | `dot3/P4b-*`. R15 36 → 32: ghi "Đã lưu" qua `store_jobs`, đọc "Lịch sử sửa" qua `store_reads`. |
