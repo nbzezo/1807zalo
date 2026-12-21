@@ -11734,10 +11734,9 @@ pub async fn get_poll_detail(s: &Session, poll_id: &str) -> Result<crate::poll::
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
-    let params = s.encoded_params(&crate::poll::detail_params(poll_id, &s.imei))?;
-    let path = format!("/api/poll/detail?{}&params={params}", s.common_params());
-    let resp = s.get_endpoint("group_poll", &path).await?;
-    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let resp = s
+        .call_get_payload_at("group_poll", "/api/poll/detail", &crate::poll::detail_params(poll_id, &s.imei), "")
+        .await?;
     crate::poll::parse_poll_detail(&resp)
 }
 
@@ -11755,10 +11754,8 @@ pub async fn vote_poll(
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
-    let params = s.encoded_params(&crate::poll::vote_params(poll_id, option_ids, &s.imei))?;
-    let path = format!("/api/poll/vote?{}&params={params}", s.common_params());
-    let resp = s.get_endpoint("group_poll", &path).await?;
-    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let body = crate::poll::vote_params(poll_id, option_ids, &s.imei);
+    let resp = s.call_get_payload_at("group_poll", "/api/poll/vote", &body, "").await?;
     let data = crate::poll::poll_response_data(&resp)?;
     Ok(crate::poll::parse_options(&data).unwrap_or_default())
 }
@@ -11867,24 +11864,12 @@ pub async fn pin_message(
         }
         v
     };
-    let params = s.encoded_params(&body)?;
-    if is_group {
-        let url = format!(
-            "{}/api/board/topic/createv2?{}",
-            crate::endpoints::GROUP_BOARD,
-            s.common_params()
-        );
-        let resp = s.post_form(&url, format!("params={params}")).await?;
-        board_reject_nonzero(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+    let resp = if is_group {
+        s.call_post_sent(crate::endpoints::GROUP_BOARD, "/api/board/topic/createv2", &body).await?
     } else {
-        let url = format!(
-            "{}/api/friendboard/create?{}&params={params}",
-            crate::endpoints::FRIEND_BOARD,
-            s.common_params()
-        );
-        let resp = s.get(&url).await?;
-        board_reject_nonzero(s.maybe_decrypt(resp, s.session_key_bytes()).await)
-    }
+        s.call_get_sent(crate::endpoints::FRIEND_BOARD, "/api/friendboard/create", &body, "").await?
+    };
+    board_reject_nonzero(resp)
 }
 
 /// Unpin a chat message previously pinned with [`pin_message`].
@@ -11912,22 +11897,12 @@ pub async fn unpin_message(
     } else {
         json!({ "uid": grid, "topics": [topic_entry], "boardVersion": 0 })
     };
-    let params = s.encoded_params(&body)?;
-    let url = if is_group {
-        format!(
-            "{}/api/board/multi_unpin?{}&params={params}",
-            crate::endpoints::GROUP_BOARD,
-            s.common_params()
-        )
+    let (base, path) = if is_group {
+        (crate::endpoints::GROUP_BOARD, "/api/board/multi_unpin")
     } else {
-        format!(
-            "{}/api/friendboard/multi_unpin?{}&params={params}",
-            crate::endpoints::FRIEND_BOARD,
-            s.common_params()
-        )
+        (crate::endpoints::FRIEND_BOARD, "/api/friendboard/multi_unpin")
     };
-    let resp = s.get(&url).await?;
-    board_reject_nonzero(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+    board_reject_nonzero(s.call_get_payload(base, path, &body, "").await?)
 }
 
 /// One pinned board item as the server reports it.
@@ -12019,18 +11994,8 @@ fn board_trace(label: &str, detail: &str) {
     }
 }
 
-async fn board_get_json(s: &Session, url: &str) -> Result<Value> {
-    let resp = s.get(url).await?;
-    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
-    board_reject_nonzero(dec)
-}
-
-#[allow(dead_code)]
-async fn board_post_json(s: &Session, url: &str, body: &Value) -> Result<Value> {
-    let params = s.encoded_params(body)?;
-    let resp = s.post_form(url, format!("params={params}")).await?;
-    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
-    board_reject_nonzero(dec)
+async fn board_get_json(s: &Session, base: &str, path: &str, body: &Value) -> Result<Value> {
+    board_reject_nonzero(s.call_get_payload(base, path, body, "").await?)
 }
 
 /// Fetch the pinned board items of a conversation, so pins made elsewhere show up here too.
@@ -12052,66 +12017,45 @@ pub async fn list_board_topics(
 
     if is_group {
         let body = json!({ "groupId": grid, "boardVersion": 0, "imei": s.imei });
-        if let Ok(params) = s.encoded_params(&body) {
-            let url = format!(
-                "{}/api/board/pin/list?{}&params={params}",
-                crate::endpoints::GROUP_BOARD,
-                s.common_params()
-            );
-            match board_get_json(s, &url).await {
-                Ok(v) => {
-                    let topics = parse_board_topics(&v);
-                    board_trace("pin/list", &format!("ok topics={}", topics.len()));
-                    return Ok(topics);
-                }
-                Err(e) => {
-                    board_trace("pin/list", &format!("err {e}"));
-                    errors.push(format!("pin/list: {e}"));
-                }
+        match board_get_json(s, crate::endpoints::GROUP_BOARD, "/api/board/pin/list", &body).await {
+            Ok(v) => {
+                let topics = parse_board_topics(&v);
+                board_trace("pin/list", &format!("ok topics={}", topics.len()));
+                return Ok(topics);
+            }
+            Err(e) => {
+                board_trace("pin/list", &format!("err {e}"));
+                errors.push(format!("pin/list: {e}"));
             }
         }
         let body = json!({
             "group_id": grid, "board_type": 0, "page": 0, "count": 50,
             "last_id": 0, "last_type": 0, "imei": s.imei,
         });
-        if let Ok(params) = s.encoded_params(&body) {
-            let url = format!(
-                "{}/api/board/list?{}&params={params}",
-                crate::endpoints::GROUP_BOARD,
-                s.common_params()
-            );
-            match board_get_json(s, &url).await {
-                Ok(v) => {
-                    let topics = parse_board_topics(&v);
-                    board_trace("board/list", &format!("ok topics={}", topics.len()));
-                    return Ok(topics);
-                }
-                Err(e) => {
-                    board_trace("board/list", &format!("err {e}"));
-                    errors.push(format!("board/list: {e}"));
-                }
+        match board_get_json(s, crate::endpoints::GROUP_BOARD, "/api/board/list", &body).await {
+            Ok(v) => {
+                let topics = parse_board_topics(&v);
+                board_trace("board/list", &format!("ok topics={}", topics.len()));
+                return Ok(topics);
+            }
+            Err(e) => {
+                board_trace("board/list", &format!("err {e}"));
+                errors.push(format!("board/list: {e}"));
             }
         }
     } else {
         let body = json!({
             "uid": grid, "page": 0, "count": 50, "boardVersion": 0, "imei": s.imei,
         });
-        if let Ok(params) = s.encoded_params(&body) {
-            let url = format!(
-                "{}/api/friendboard/list?{}&params={params}",
-                crate::endpoints::FRIEND_BOARD,
-                s.common_params()
-            );
-            match board_get_json(s, &url).await {
-                Ok(v) => {
-                    let topics = parse_board_topics(&v);
-                    board_trace("friendboard/list", &format!("ok topics={}", topics.len()));
-                    return Ok(topics);
-                }
-                Err(e) => {
-                    board_trace("friendboard/list", &format!("err {e}"));
-                    errors.push(format!("friendboard/list: {e}"));
-                }
+        match board_get_json(s, crate::endpoints::FRIEND_BOARD, "/api/friendboard/list", &body).await {
+            Ok(v) => {
+                let topics = parse_board_topics(&v);
+                board_trace("friendboard/list", &format!("ok topics={}", topics.len()));
+                return Ok(topics);
+            }
+            Err(e) => {
+                board_trace("friendboard/list", &format!("err {e}"));
+                errors.push(format!("friendboard/list: {e}"));
             }
         }
         // `getListBoardOneOne`: GET, and everything except `objectData` sits inside that JSON
@@ -12121,22 +12065,15 @@ pub async fn list_board_topics(
             "last_id": 0, "last_type": 0,
         });
         let body = json!({ "objectData": object.to_string() });
-        if let Ok(params) = s.encoded_params(&body) {
-            let url = format!(
-                "{}/api/board/oneone/list?{}&params={params}",
-                crate::endpoints::GROUP_BOARD,
-                s.common_params()
-            );
-            match board_get_json(s, &url).await {
-                Ok(v) => {
-                    let topics = parse_board_topics(&v);
-                    board_trace("oneone/list", &format!("ok topics={}", topics.len()));
-                    return Ok(topics);
-                }
-                Err(e) => {
-                    board_trace("oneone/list", &format!("err {e}"));
-                    errors.push(format!("oneone/list: {e}"));
-                }
+        match board_get_json(s, crate::endpoints::GROUP_BOARD, "/api/board/oneone/list", &body).await {
+            Ok(v) => {
+                let topics = parse_board_topics(&v);
+                board_trace("oneone/list", &format!("ok topics={}", topics.len()));
+                return Ok(topics);
+            }
+            Err(e) => {
+                board_trace("oneone/list", &format!("err {e}"));
+                errors.push(format!("oneone/list: {e}"));
             }
         }
     }
