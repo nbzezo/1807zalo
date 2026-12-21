@@ -6,17 +6,38 @@ use zalo_rust::gui::navigation::{
 };
 
 fn flags(tasks: bool, notes: bool, feed: bool, contacts: bool, cloud: bool) -> PageFlags {
-    PageFlags { tasks, notes, feed, contacts, cloud }
+    PageFlags {
+        tasks,
+        notes,
+        feed,
+        contacts,
+        cloud,
+    }
 }
 
 #[test]
 fn current_page_follows_the_existing_priority() {
     assert_eq!(current_page(PageFlags::default()), Page::Messages);
-    assert_eq!(current_page(flags(false, false, false, false, true)), Page::Cloud);
-    assert_eq!(current_page(flags(false, false, false, true, true)), Page::Contacts);
-    assert_eq!(current_page(flags(false, false, true, true, true)), Page::Feed);
-    assert_eq!(current_page(flags(false, true, true, true, true)), Page::Notes);
-    assert_eq!(current_page(flags(true, true, true, true, true)), Page::Tasks);
+    assert_eq!(
+        current_page(flags(false, false, false, false, true)),
+        Page::Cloud
+    );
+    assert_eq!(
+        current_page(flags(false, false, false, true, true)),
+        Page::Contacts
+    );
+    assert_eq!(
+        current_page(flags(false, false, true, true, true)),
+        Page::Feed
+    );
+    assert_eq!(
+        current_page(flags(false, true, true, true, true)),
+        Page::Notes
+    );
+    assert_eq!(
+        current_page(flags(true, true, true, true, true)),
+        Page::Tasks
+    );
 }
 
 #[test]
@@ -40,7 +61,13 @@ fn feed_digit_does_nothing_when_feed_is_off_and_others_do_not_shift() {
 
 #[test]
 fn thread_steps_skip_only_the_tasks_page() {
-    for p in [Page::Messages, Page::Cloud, Page::Contacts, Page::Feed, Page::Notes] {
+    for p in [
+        Page::Messages,
+        Page::Cloud,
+        Page::Contacts,
+        Page::Feed,
+        Page::Notes,
+    ] {
         assert!(thread_steps_allowed(p), "{p:?}");
     }
     assert!(!thread_steps_allowed(Page::Tasks));
@@ -50,7 +77,9 @@ fn thread_steps_skip_only_the_tasks_page() {
 fn page_shortcut_is_new_and_listed() {
     assert_eq!(PAGE_SHORTCUT.keys, "Ctrl+1 … Ctrl+6");
     assert!(!EXISTING_SHORTCUTS.iter().any(|k| k.starts_with("Ctrl+1")));
-    assert!(!NAVIGATION_SHORTCUTS.iter().any(|s| s.keys == PAGE_SHORTCUT.keys));
+    assert!(!NAVIGATION_SHORTCUTS
+        .iter()
+        .any(|s| s.keys == PAGE_SHORTCUT.keys));
     assert!(CHEAT_SHEET.contains(&PAGE_SHORTCUT));
     assert!(PAGE_SHORTCUT.action.contains("Công việc"));
 }
@@ -58,7 +87,9 @@ fn page_shortcut_is_new_and_listed() {
 /// Source pins: shortcuts no longer stop on the Tasks page, and Cloud is found by id.
 #[test]
 fn workspace_wiring() {
-    let src = std::fs::read_to_string("src/gui/workspace.rs").expect("read workspace.rs");
+    let src = std::fs::read_to_string("src/gui/workspace.rs")
+        .expect("read workspace.rs")
+        .replace("\r\n", "\n");
     let start = src.find("fn handle_navigation_shortcuts(").expect("fn");
     let body: String = src[start..].chars().take(4000).collect();
     assert!(!body.contains("if self.tasks_ui.open { return; }"));

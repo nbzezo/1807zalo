@@ -6,7 +6,10 @@ use zalo_rust::gui::settings_search::{
 };
 
 fn labels(query: &str) -> Vec<&'static str> {
-    search(query, SEARCH_LIMIT).into_iter().map(|e| e.label).collect()
+    search(query, SEARCH_LIMIT)
+        .into_iter()
+        .map(|e| e.label)
+        .collect()
 }
 
 #[test]
@@ -37,7 +40,12 @@ fn label_prefix_ranks_first_and_ties_keep_index_order() {
     let order: Vec<usize> = hits
         .iter()
         .filter(|l| l.to_lowercase().starts_with("đồng bộ"))
-        .map(|l| SETTINGS_INDEX.iter().position(|e| e.label == *l).unwrap_or(usize::MAX))
+        .map(|l| {
+            SETTINGS_INDEX
+                .iter()
+                .position(|e| e.label == *l)
+                .unwrap_or(usize::MAX)
+        })
         .collect();
     let mut sorted = order.clone();
     sorted.sort_unstable();
@@ -74,11 +82,18 @@ fn every_tab_has_entries_and_labels_are_unique_per_tab() {
         SearchTab::Utilities,
         SearchTab::Update,
     ] {
-        assert!(SETTINGS_INDEX.iter().any(|e| e.tab == tab), "{tab:?} has no entry");
+        assert!(
+            SETTINGS_INDEX.iter().any(|e| e.tab == tab),
+            "{tab:?} has no entry"
+        );
     }
     for (i, a) in SETTINGS_INDEX.iter().enumerate() {
         for b in &SETTINGS_INDEX[i + 1..] {
-            assert!(!(a.tab == b.tab && a.label == b.label), "duplicate {}", a.label);
+            assert!(
+                !(a.tab == b.tab && a.label == b.label),
+                "duplicate {}",
+                a.label
+            );
         }
     }
 }
@@ -87,20 +102,35 @@ fn every_tab_has_entries_and_labels_are_unique_per_tab() {
 /// cannot leave a stale search entry behind.
 #[test]
 fn every_indexed_label_exists_in_the_settings_source() {
-    let modals = std::fs::read_to_string("src/gui/modals.rs").expect("read modals.rs");
-    let lock = std::fs::read_to_string("src/gui/app_lock_ui.rs").expect("read app_lock_ui.rs");
+    let modals = std::fs::read_to_string("src/gui/modals.rs")
+        .expect("read modals.rs")
+        .replace("\r\n", "\n");
+    let lock = std::fs::read_to_string("src/gui/app_lock_ui.rs")
+        .expect("read app_lock_ui.rs")
+        .replace("\r\n", "\n");
     let src = format!("{modals}{lock}");
     for e in SETTINGS_INDEX {
-        assert!(src.contains(&format!("\"{}\"", e.label)), "label not in source: {}", e.label);
+        assert!(
+            src.contains(&format!("\"{}\"", e.label)),
+            "label not in source: {}",
+            e.label
+        );
     }
 }
 
 /// Completeness pin: every literal section title in a `settings_tab_*` function is searchable.
 #[test]
 fn every_settings_section_title_is_indexed() {
-    let src = std::fs::read_to_string("src/gui/modals.rs").expect("read modals.rs");
-    let start = src.find("fn settings_tab_general(").expect("settings_tab_general");
-    let end = start + src[start..].find("fn render_hidden_pin_modal(").expect("end marker");
+    let src = std::fs::read_to_string("src/gui/modals.rs")
+        .expect("read modals.rs")
+        .replace("\r\n", "\n");
+    let start = src
+        .find("fn settings_tab_general(")
+        .expect("settings_tab_general");
+    let end = start
+        + src[start..]
+            .find("fn render_hidden_pin_modal(")
+            .expect("end marker");
     let body = &src[start..end];
     let mut missing = Vec::new();
     for (pos, _) in body.match_indices("settings_section_header(") {
@@ -113,7 +143,10 @@ fn every_settings_section_title_is_indexed() {
             missing.push(title.to_string());
         }
     }
-    assert!(missing.is_empty(), "section titles missing from the index: {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "section titles missing from the index: {missing:?}"
+    );
 }
 
 #[test]
@@ -165,8 +198,12 @@ fn debouncer_flushes_when_the_clock_goes_backwards() {
 /// explicit `settings_scroll_anchor(ui, "<label>")`.
 #[test]
 fn every_indexed_label_has_a_scroll_anchor() {
-    let modals = std::fs::read_to_string("src/gui/modals.rs").expect("read modals.rs");
-    let lock = std::fs::read_to_string("src/gui/app_lock_ui.rs").expect("read app_lock_ui.rs");
+    let modals = std::fs::read_to_string("src/gui/modals.rs")
+        .expect("read modals.rs")
+        .replace("\r\n", "\n");
+    let lock = std::fs::read_to_string("src/gui/app_lock_ui.rs")
+        .expect("read app_lock_ui.rs")
+        .replace("\r\n", "\n");
     let src = format!("{modals}{lock}");
     let helpers = [
         "settings_section_header(",
@@ -183,7 +220,9 @@ fn every_indexed_label_has_a_scroll_anchor() {
                 chars[chars.len().saturating_sub(200)..].iter().collect()
             };
             helpers.iter().any(|h| {
-                before.rfind(h).is_some_and(|at| !before[at..].contains(';'))
+                before
+                    .rfind(h)
+                    .is_some_and(|at| !before[at..].contains(';'))
             })
         });
         assert!(explicit || via_helper, "no scroll anchor for {}", e.label);
@@ -194,13 +233,20 @@ fn every_indexed_label_has_a_scroll_anchor() {
 /// every frame and before hiding to the tray.
 #[test]
 fn settings_tabs_use_the_debounced_save() {
-    let src = std::fs::read_to_string("src/gui/modals.rs").expect("read modals.rs");
+    let src = std::fs::read_to_string("src/gui/modals.rs")
+        .expect("read modals.rs")
+        .replace("\r\n", "\n");
     let start = src.find("    fn settings_tab_general(").expect("first tab");
-    let end = start + src[start..].find("fn apply_settings_actions(").expect("after last tab");
+    let end = start
+        + src[start..]
+            .find("fn apply_settings_actions(")
+            .expect("after last tab");
     let tabs = &src[start..end];
     assert!(!tabs.contains("self.settings.save()"));
     assert!(tabs.matches("self.save_settings_soon(ui.ctx());").count() >= 30);
-    let gui = std::fs::read_to_string("src/gui.rs").expect("read gui.rs");
+    let gui = std::fs::read_to_string("src/gui.rs")
+        .expect("read gui.rs")
+        .replace("\r\n", "\n");
     assert!(gui.contains("        self.flush_settings_if_due(ctx);\n"));
     assert_eq!(gui.matches("self.flush_pending_settings();").count(), 4);
 }
@@ -209,7 +255,9 @@ fn settings_tabs_use_the_debounced_save() {
 fn a_label_starting_with_the_query_beats_an_earlier_label_containing_it() {
     let hits = labels("thông báo");
     let prefix = hits.iter().position(|l| *l == "Thông báo tin nhắn mới");
-    let inner = hits.iter().position(|l| *l == "Ẩn nội dung thông báo khi đang khoá");
+    let inner = hits
+        .iter()
+        .position(|l| *l == "Ẩn nội dung thông báo khi đang khoá");
     assert_eq!(prefix, Some(0), "{hits:?}");
     assert!(inner.is_some_and(|i| i > 0), "{hits:?}");
 }

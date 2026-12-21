@@ -15,7 +15,10 @@ fn switch_node(on: bool, label: &str) -> (Role, Option<String>, Option<Toggled>)
             id = Some(egui::accesskit::NodeId(resp.id.value()));
         });
     });
-    let tree = out.platform_output.accesskit_update.expect("accesskit is enabled");
+    let tree = out
+        .platform_output
+        .accesskit_update
+        .expect("accesskit is enabled");
     let node = tree
         .nodes
         .iter()
@@ -38,18 +41,28 @@ fn switch_is_a_named_checkbox_with_state() {
 /// Source pins: the shared switch announces itself and every caller passes a label.
 #[test]
 fn every_switch_call_passes_a_label() {
-    let theme = std::fs::read_to_string("src/gui/theme.rs").expect("read theme.rs");
+    let theme = std::fs::read_to_string("src/gui/theme.rs")
+        .expect("read theme.rs")
+        .replace("\r\n", "\n");
     let start = theme.find("fn render_toggle_switch(").expect("fn");
     let body: String = theme[start..].chars().take(900).collect();
     assert!(body.contains("label: &str"));
     assert!(body.contains("describe_switch("));
     for file in ["src/gui/modals.rs", "src/gui/app_lock_ui.rs"] {
-        let src = std::fs::read_to_string(file).expect("read source");
-        assert!(src.contains("render_toggle_switch("), "{file}: no switch found");
+        let src = std::fs::read_to_string(file)
+            .expect("read source")
+            .replace("\r\n", "\n");
+        assert!(
+            src.contains("render_toggle_switch("),
+            "{file}: no switch found"
+        );
         for (pos, _) in src.match_indices("render_toggle_switch(") {
             let call: String = src[pos..].chars().take(260).collect();
             let args = call.split(')').next().unwrap_or("");
-            assert!(args.matches(',').count() >= 3, "{file}: switch without label: {args}");
+            assert!(
+                args.matches(',').count() >= 3,
+                "{file}: switch without label: {args}"
+            );
         }
     }
 }

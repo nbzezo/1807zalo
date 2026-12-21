@@ -110,3 +110,7 @@ Job Windows (MSVC) đỏ với `dead_code` ở `flush_pending_settings`. Lý do:
 Đã thêm lệnh ghi ngay vào hai đường ẩn cửa sổ của Windows: thu nhỏ (`WindowsCloseAction::Minimize`) và cất xuống khay (`WindowsCloseAction::Park`). Hành vi nay giống Linux/macOS. Test ghim số chỗ gọi tăng từ 2 lên 4.
 
 Máy này không kiểm chéo được đích Windows, vì `ring` cần MSVC. Kết quả trên Windows chờ CI.
+
+Lần chạy thứ hai của job Windows đỏ ở `settings_tabs_use_the_debounced_save`. Test ghim chuỗi có `\n`, nhưng trên Windows mã nguồn được checkout với CRLF.
+
+Các test ghim nguồn mới nay chuẩn hoá `\r\n` → `\n` khi đọc tệp, giống cách main 36133c2 đã làm. Đã tái hiện trên Linux bằng cách chuyển tạm 5 tệp nguồn sang CRLF: trước khi sửa thì đỏ, sau khi sửa thì cả 4 tệp test xanh.
