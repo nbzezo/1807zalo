@@ -3442,6 +3442,9 @@ pub struct ZaloGuiApp {
     /// Row layout and reading position of the culled chat list.
     chat_cull: chat_culling::ChatCullView,
     local_history_sequence: u64,
+    /// In-memory draft changes, so a draft read queued before one cannot undo it. Lives outside
+    /// the per-account state, so its marks keep growing across resets.
+    draft_change_log: crate::thread_draft::DraftChangeLog,
     /// Jumps to stored messages that are not in RAM (wave 4c.2), and the way back.
     history_jump: crate::history_jump::JumpState,
     /// Twemoji textures painted over emoji glyphs at the end of each frame.
@@ -3871,6 +3874,7 @@ impl ZaloGuiApp {
             chat_render_window: (String::new(), CHAT_RENDER_STEP),
             chat_cull: chat_culling::ChatCullView::default(),
             local_history_sequence: 0,
+            draft_change_log: Default::default(),
             history_jump: crate::history_jump::JumpState::default(),
             color_emoji: Default::default(),
             ime_active: false,
@@ -4826,6 +4830,34 @@ impl ZaloGuiApp {
             (_, Ok(StoreRead::EditHistory { msg_id, rows })) => {
                 self.acct.thread_data.edit_history_cache.insert(msg_id, rows);
             }
+            (_, Ok(StoreRead::DraftsReminders { change_mark, drafts, reminders })) => {
+                crate::thread_draft::apply_loaded_drafts(
+                    &mut crate::thread_draft::DraftMaps {
+                        text: &mut self.acct.drafts.draft_map,
+                        reply: &mut self.acct.drafts.draft_reply_map,
+                        threads: &mut self.acct.drafts.draft_threads,
+                    },
+                    drafts,
+                    &self.draft_change_log,
+                    change_mark,
+                );
+                self.acct.saved.reminder_items = reminders;
+            }
+            (_, Ok(StoreRead::GroupWatch { thread_id, added, keywords })) => {
+                if added.is_some_and(|kw| crate::store_reads::watch_list_lacks(&keywords, &kw)) {
+                    self.show_toast_kind("Từ khóa đã có hoặc lưu thất bại", toast::ToastKind::Warning);
+                }
+                self.acct.workspace.group_watch_cache.insert(thread_id, keywords);
+            }
+            (StoreReadKind::GroupWatch { added, .. }, Err(_)) => {
+                if added.is_some() {
+                    self.show_toast_kind("Từ khóa đã có hoặc lưu thất bại", toast::ToastKind::Warning);
+                }
+            }
+            (StoreReadKind::DraftsReminders { .. }, Err(_)) => {
+                self.acct.drafts.draft_threads.clear();
+                self.acct.saved.reminder_items.clear();
+            }
             (StoreReadKind::EditHistory { msg_id }, Err(_)) => {
                 self.acct.thread_data.edit_history_cache.insert(msg_id, Vec::new());
             }
@@ -4841,6 +4873,7 @@ impl ZaloGuiApp {
     fn forget_deleted_thread_data(&mut self, thread_id: &str) {
         self.refresh_scheduled_items();
         self.refresh_saved_items();
+        self.draft_change_log.note_change(thread_id);
         self.refresh_draft_reminder_cache();
         self.acct.drafts.draft_map.remove(thread_id);
         self.acct.drafts.draft_reply_map.remove(thread_id);
@@ -5061,7 +5094,8 @@ impl ZaloGuiApp {
 
     /// [`Self::persist_draft`] for a thread whose unsent text is being restored: what the store
     /// writer saved for it is kept, and typed text is added after it.
-    fn merge_persist_draft(&self, row: crate::thread_draft::PersistDraft) {
+    fn merge_persist_draft(&mut self, row: crate::thread_draft::PersistDraft) {
+        self.draft_change_log.note_change(&row.thread_id);
         let db = crate::store::db_path_for_account(&self.user_uin);
         let now = crate::login::unix_now();
         crate::store_jobs::shared().submit(db, "gui::merge_draft", move |st| {
@@ -5069,7 +5103,8 @@ impl ZaloGuiApp {
         });
     }
 
-    fn persist_draft(&self, row: crate::thread_draft::PersistDraft) {
+    fn persist_draft(&mut self, row: crate::thread_draft::PersistDraft) {
+        self.draft_change_log.note_change(&row.thread_id);
         let db = crate::store::db_path_for_account(&self.user_uin);
         let now = crate::login::unix_now();
         crate::store_jobs::shared().submit(db, "gui::save_draft", move |st| {
@@ -5124,6 +5159,7 @@ impl ZaloGuiApp {
 
     /// Forget the draft of a thread (RAM now, SQLite in the background).
     fn clear_draft(&mut self, thread_id: &str) {
+        self.draft_change_log.note_change(thread_id);
         self.acct.drafts.draft_map.remove(thread_id);
         self.acct.drafts.draft_reply_map.remove(thread_id);
         self.acct.drafts.draft_threads.remove(thread_id);
@@ -5137,6 +5173,7 @@ impl ZaloGuiApp {
     /// is deleted only if it is the text just sent, so the restored draft written meanwhile by
     /// the store writer survives a send of other text.
     fn clear_sent_draft_during_recovery(&mut self, thread_id: &str, sent: &str) {
+        self.draft_change_log.note_change(thread_id);
         self.acct.drafts.draft_map.remove(thread_id);
         self.acct.drafts.draft_reply_map.remove(thread_id);
         self.acct.drafts.draft_threads.remove(thread_id);
@@ -5329,6 +5366,7 @@ impl ZaloGuiApp {
         };
         let thread = self.acct.thread_data.threads.remove(removal.pos);
         self.acct.thread_data.thread_list_cache = None;
+        self.draft_change_log.note_change(thread_id);
         let mut draft_text = self.acct.drafts.draft_map.remove(thread_id);
         let mut draft_reply = self.acct.drafts.draft_reply_map.remove(thread_id);
         let mut had_draft = self.acct.drafts.draft_threads.remove(thread_id);
@@ -5401,6 +5439,7 @@ impl ZaloGuiApp {
             self.acct.thread_data.threads.insert(pos, thread);
             self.acct.thread_data.thread_list_cache = None;
         }
+        self.draft_change_log.note_change(&tid);
         if let Some(text) = draft_text {
             self.acct.drafts.draft_map.insert(tid.clone(), text);
         }
@@ -5725,29 +5764,8 @@ impl ZaloGuiApp {
 
     /// Tải lại badge nháp + list reminder từ DB acc hiện tại (WaveA1).
     pub(super) fn refresh_draft_reminder_cache(&mut self) {
-        let db = crate::store::db_path_for_account(&self.user_uin);
-        if let Ok(store) = crate::store::MessageStore::open(&db) {
-            self.acct.drafts.draft_threads = store.list_draft_threads().into_iter().collect();
-            self.acct.saved.reminder_items = store.list_reminders();
-        } else {
-            self.acct.drafts.draft_threads.clear();
-            self.acct.saved.reminder_items.clear();
-        }
-        // Nạp nháp RAM từ DB cho các thread chưa có (mở app lại vẫn giữ nháp).
-        if let Ok(store) = crate::store::MessageStore::open(&db) {
-            for tid in self.acct.drafts.draft_threads.clone() {
-                if !self.acct.drafts.draft_map.contains_key(&tid) {
-                    if let Some(d) = store.get_draft(&tid) {
-                        if !d.text.is_empty() {
-                            self.acct.drafts.draft_map.insert(tid.clone(), d.text);
-                        }
-                        if !d.reply_ref.is_empty() {
-                            self.acct.drafts.draft_reply_map.insert(tid, d.reply_ref);
-                        }
-                    }
-                }
-            }
-        }
+        let change_mark = self.draft_change_log.mark();
+        self.request_store_read(crate::store_reads::StoreReadKind::DraftsReminders { change_mark });
     }
 
     /// Nhảy tới tin của reminder (đổi thread giữ nháp + QuoteJump highlight) (WaveA1).
