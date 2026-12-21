@@ -11,6 +11,11 @@
 #define MyAppPublisher "ctdoteam1110"
 #define MyAppURL "https://github.com/nbzezo/1807zalo"
 #define MyAppExeName "1807zalo.exe"
+; Cargo target directory. package-local.ps1 passes /DMyAppTargetDir=<dir> when
+; CARGO_TARGET_DIR points elsewhere; CI keeps the in-repo default.
+#ifndef MyAppTargetDir
+#define MyAppTargetDir "..\..\target"
+#endif
 
 [Setup]
 AppId={{8F4E2D1A-9C3B-4E7F-A6D5-1B2C3D4E5F60}
@@ -54,7 +59,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#MyAppTargetDir}\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
