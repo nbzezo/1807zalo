@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Giao diện
+
+- **Logo mới tông cam đồng**: Icon ứng dụng đổi sang logo Zalo màu cam đồng, chuyển màu chéo từ cam (#DA4C00) ở góc trên trái sang đồng sẫm ở góc dưới phải; bong bóng và chữ vẫn trắng. Ở cỡ nhỏ (thanh tiêu đề, khay hệ thống, icon ≤ 48px) chỉ giữ chữ "Z" phóng to cho dễ nhìn. Áp dụng cho cửa sổ, taskbar (kể cả badge tin chưa đọc), khay hệ thống, file `.exe` và các gói `.deb`/`.rpm`/AppImage/DMG. Logo được tạo lại bằng `scripts/generate_logo.py` từ logo Zalo gốc.
+
 ## [0.14.1] - 2026-12-21
 
 ### Cải thiện
