@@ -106,3 +106,19 @@ fn a_bare_at_sign_is_not_mistaken_for_a_dismissed_query() {
     assert!(gui.contains("dismissed_mention_suggest_for: Option<String>"));
     assert!(gui.contains("dismissed_mention_suggest_for: None,"));
 }
+
+#[test]
+fn arrow_keys_step_mention_selection_with_wrap() {
+    use mention_draft::step_mention_selection as step;
+    assert_eq!(step(0, 5, false, true), 1);
+    assert_eq!(step(4, 5, false, true), 0);
+    assert_eq!(step(0, 5, true, false), 4);
+    assert_eq!(step(3, 5, true, false), 2);
+    assert_eq!(step(2, 5, false, false), 2);
+    assert_eq!(step(2, 5, true, true), 2);
+    // The list shrank under the old selection: restart from the first row.
+    assert_eq!(step(9, 3, false, false), 0);
+    assert_eq!(step(9, 3, false, true), 1);
+    assert_eq!(step(0, 0, true, false), 0);
+    assert_eq!(step(0, 1, false, true), 0);
+}
