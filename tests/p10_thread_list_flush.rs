@@ -360,26 +360,54 @@ fn a_backlog_that_never_empties_does_not_hold_the_list_back() {
         .unwrap();
     }
     drop(tx);
-    let seen = std::sync::Arc::new(Mutex::new(None::<Duration>));
+
+    // Measured against the staged list's own due time, in jobs rather than milliseconds: the
+    // first SQLite write (creating the database) may take any time on a slow runner, and it runs
+    // before the list is staged, so it is not part of the window.
+    #[derive(Default)]
+    struct Seen {
+        due: Option<Instant>,
+        runs_after_due: usize,
+        written: Option<(Instant, usize)>,
+        runs_left: usize,
+    }
+    let seen = std::sync::Arc::new(Mutex::new(Seen::default()));
     let seen_in = std::sync::Arc::clone(&seen);
-    let start = Instant::now();
     let handle = std::thread::spawn(move || {
         let mut cache = SummaryCache::default();
         serve(&rx, |job| {
+            let started = Instant::now();
             if let PersistJob::Write(batch) = job {
                 let mut slot = Some(batch);
                 let _ = write_from(&mut slot, &mut cache);
             }
             std::thread::sleep(Duration::from_millis(50));
-            let mut first = seen_in.lock().unwrap();
-            if first.is_none() && on_disk(UIN).is_some() {
-                *first = Some(start.elapsed());
+            let mut s = seen_in.lock().unwrap();
+            if s.written.is_some() {
+                s.runs_left += 1;
+                return;
+            }
+            if s.due.is_some_and(|due| started >= due) {
+                s.runs_after_due += 1;
+            }
+            if on_disk(UIN).is_some() {
+                let runs = s.runs_after_due;
+                s.written = Some((Instant::now(), runs));
+            } else if s.due.is_none() {
+                s.due = thread_list_flush_in().map(|left| Instant::now() + left);
             }
         });
     });
     handle.join().unwrap();
-    let first = seen.lock().unwrap().expect("the list was written while jobs were still queued");
-    assert!(first < THREAD_LIST_FLUSH_EVERY + Duration::from_millis(800), "written within the window: {first:?}");
+    let s = seen.lock().unwrap();
+    let due = s.due.expect("the first batch staged the list");
+    let (written_at, runs) = s.written.expect("the list was written while jobs were still queued");
+    assert!(s.runs_left > 0, "jobs were still queued when the list was written");
+    assert!(written_at >= due, "the list is not written before it is due");
+    // The writer checks the due list before taking each job; a write batch is held until the
+    // next clear, which runs right after it, so the list shows by the second job started after
+    // the due time at the latest.
+    assert!(runs <= 2, "written by the second job after the due time, not after {runs}");
 }
 
 #[test]
