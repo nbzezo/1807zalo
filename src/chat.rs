@@ -702,6 +702,13 @@ impl ChatMessage {
         changed
     }
 
+    /// URL to play this voice note from: the AAC/M4A copy kept in `history_source` when
+    /// `link_url` is missing or the AMR original (which the OS player cannot open), else `link_url`.
+    /// Also covers rows cached before the parser preferred the AAC copy.
+    pub fn voice_playback_url(&self) -> Option<String> {
+        voice_playback_url_from(self.link_url.as_deref(), self.history_source.as_ref())
+    }
+
     /// Repair cached media metadata without changing captions or signed URL bytes.
     pub fn hydrate_media_metadata(&mut self) -> bool {
         if self.text == "[Tin nhắn đã thu hồi]" {
@@ -9088,6 +9095,154 @@ pub fn resolve_attachment_file_name(title: Option<&str>, text: &str, url: &str) 
     }
 }
 
+/// True when `url` is served by a Zalo voice CDN host (`f1-voice-talk.zdn.vn`,
+/// `f2-voice-aac-dl.zdn.vn`, ...). Only the real host is checked (after any `user:pass@` and
+/// before any port), so a voice host name in a path, in the user info or a look-alike domain
+/// does not count.
+pub fn is_zalo_voice_cdn_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    let Some(rest) = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host_port = authority.rsplit('@').next().unwrap_or_default();
+    let host = host_port.split(':').next().unwrap_or_default();
+    let trusted_domain = host.ends_with(".zdn.vn")
+        || host.ends_with(".zadn.vn")
+        || host.ends_with(".zalo.me")
+        || host.ends_with(".zaloapp.com");
+    trusted_domain
+        && (host.contains("-voice-") || host.starts_with("voice.") || host.contains(".voice."))
+}
+
+const VOICE_AUDIO_EXTENSIONS: [&str; 7] = ["aac", "amr", "m4a", "mp3", "ogg", "opus", "wav"];
+
+/// Lower-case audio extension of `url`'s path (`aac`, `amr`, ...), if it has a known one.
+fn voice_url_audio_extension(url: &str) -> Option<&'static str> {
+    let path = url.trim().split(['?', '#']).next().unwrap_or_default();
+    let last = path.rsplit('/').next().unwrap_or_default();
+    let (_, ext) = last.rsplit_once('.')?;
+    let ext = ext.to_ascii_lowercase();
+    VOICE_AUDIO_EXTENSIONS.iter().copied().find(|e| *e == ext)
+}
+
+fn is_http_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://")
+}
+
+/// First non-empty http(s) URL under `keys` in `source`, its embedded `params`, or its first
+/// `meta.attachsList` entry.
+fn voice_source_url(source: &Value, keys: &[&str]) -> Option<String> {
+    let params = source.get("params").and_then(parse_embedded_json);
+    let attachment = source
+        .get("meta")
+        .and_then(|m| m.get("attachsList"))
+        .and_then(Value::as_array)
+        .and_then(|a| a.first());
+    let found = [Some(source), params.as_ref(), attachment]
+        .into_iter()
+        .flatten()
+        .find_map(|node| pick_str(node, keys).filter(|u| is_http_url(u)));
+    found
+}
+
+/// See [`ChatMessage::voice_playback_url`].
+fn voice_playback_url_from(link_url: Option<&str>, source: Option<&Value>) -> Option<String> {
+    let current = link_url.map(str::trim).filter(|u| !u.is_empty());
+    let needs_copy = current.is_none_or(|u| voice_url_audio_extension(u) == Some("amr"));
+    if needs_copy {
+        if let Some(copy) = source.and_then(|s| voice_source_url(s, &["m4a", "m4aUrl", "aac"])) {
+            return Some(copy);
+        }
+    }
+    current
+        .map(str::to_owned)
+        .or_else(|| source.and_then(|s| voice_source_url(s, &["href", "voiceUrl"])))
+}
+
+/// Zalo sends voice durations in milliseconds; values up to 600 are taken as seconds already.
+fn voice_duration_number_secs(val: &Value) -> Option<u64> {
+    let raw = match val {
+        Value::Number(n) => n
+            .as_u64()
+            .or_else(|| n.as_f64().filter(|f| *f > 0.0).map(|f| f.round() as u64)),
+        Value::String(s) => s
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|f| *f > 0.0)
+            .map(|f| f.round() as u64),
+        _ => None,
+    }?;
+    let secs = if raw > 600 {
+        raw.saturating_add(500) / 1000
+    } else {
+        raw
+    };
+    (secs > 0).then_some(secs)
+}
+
+/// Voice note duration in whole seconds from `duration_ms`/`duration`/`dur`/`time`, read on
+/// `val` itself or inside its `params` (a JSON string or an object).
+pub fn voice_duration_secs_from_value(val: &Value) -> Option<u64> {
+    const KEYS: [&str; 4] = ["duration_ms", "duration", "dur", "time"];
+    let from = |node: &Value| {
+        KEYS.iter()
+            .find_map(|k| node.get(*k).and_then(voice_duration_number_secs))
+    };
+    from(val).or_else(|| {
+        val.get("params")
+            .and_then(parse_embedded_json)
+            .as_ref()
+            .and_then(from)
+    })
+}
+
+/// File name a voice note is saved under before the OS player opens it. Its extension follows
+/// the audio type of `url`, so the player can open the AAC copy even when `file_name` came from
+/// the AMR original or from a title such as "Tin nhắn thoại (00:03)". `msg_id` comes from the
+/// server, so it is reduced to one plain path segment.
+pub fn voice_playback_file_name(msg_id: &str, file_name: &str, url: &str) -> String {
+    let msg_id: String = msg_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    let mut base = if file_name.trim().is_empty() {
+        format!("voice_{msg_id}")
+    } else {
+        let clean = resolve_attachment_file_name(Some(file_name), file_name, url);
+        format!("voice_{msg_id}_{clean}")
+    };
+    let current_ext = base
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .filter(|e| VOICE_AUDIO_EXTENSIONS.contains(&e.as_str()));
+    let ext = match (voice_url_audio_extension(url), current_ext) {
+        (Some(url_ext), Some(_)) => {
+            if let Some((stem, _)) = base.rsplit_once('.') {
+                base = stem.to_string();
+            }
+            url_ext.to_string()
+        }
+        (Some(url_ext), None) => url_ext.to_string(),
+        (None, Some(_)) => return base,
+        (None, None) => "m4a".to_string(),
+    };
+    format!("{base}.{ext}")
+}
+
+/// Voice content is a URL or an opaque id, never a caption, so it shows as "[Tin nhắn thoại]".
+fn is_raw_voice_text(text: &str) -> bool {
+    let t = text.trim();
+    t.is_empty()
+        || is_http_url(t)
+        || (t.chars().count() > 20 && !t.contains(char::is_whitespace) && !t.starts_with('['))
+}
+
 pub(crate) fn is_video_file_extension(ext: &str) -> bool {
     matches!(
         ext.trim().trim_start_matches('.').to_ascii_lowercase().as_str(),
@@ -10105,7 +10260,8 @@ pub(crate) fn parse_chat_message_for_account(
 
     // Voice & Video ưu tiên trước file: params voice/video có fileSize khiến extract_link_info
     // gán nhầm "Tập tin Zalo" (tin thoại/video hiện thành [Tập tin] token).
-    let is_voice_msg = matches!(msg_type.as_str(), "chat.voice" | "voice" | "3");
+    let is_voice_msg = matches!(msg_type.as_str(), "chat.voice" | "voice" | "3")
+        || (!is_location_type && link_url.as_deref().is_some_and(is_zalo_voice_cdn_url));
     if is_voice_msg {
         link_src = Some("Thoại Zalo".to_string());
     }
@@ -10570,14 +10726,24 @@ pub(crate) fn parse_chat_message_for_account(
     // Voice: giữ params (duration/waveform/m4a) vào history_source để bubble
     // thoại hiển thị duration + waveform + nút chuyển thành chữ.
     let history_source = if is_voice_msg {
-        raw_content_val.and_then(|rv| {
-            let params_str = rv.get("params").and_then(Value::as_str)?;
-            let mut params: Value = serde_json::from_str(params_str.trim()).ok()?;
+        raw_content_val.and_then(parse_embedded_json).and_then(|rv| {
+            let Some(mut params) = rv
+                .get("params")
+                .and_then(parse_embedded_json)
+                .filter(Value::is_object)
+            else {
+                return rv.is_object().then_some(rv);
+            };
             if let Some(obj) = params.as_object_mut() {
                 // Giữ cả href để bubble biết URL gốc.
                 if obj.get("href").is_none() {
                     if let Some(h) = rv.get("href").and_then(Value::as_str) {
                         obj.insert("href".into(), Value::String(h.to_string()));
+                    }
+                }
+                if obj.get("duration").is_none() {
+                    if let Some(d) = rv.get("duration") {
+                        obj.insert("duration".into(), d.clone());
                     }
                 }
             }
@@ -10586,6 +10752,28 @@ pub(crate) fn parse_chat_message_for_account(
     } else {
         None
     };
+
+    if is_voice_msg {
+        link_url = voice_playback_url_from(link_url.as_deref(), history_source.as_ref());
+        link_src = Some("Thoại Zalo".to_string());
+        link_thumb = None;
+        if is_raw_voice_text(&content) {
+            content = "[Tin nhắn thoại]".to_string();
+        }
+        let title_needs_clean = link_title.as_deref().is_none_or(|t| {
+            let t = t.trim();
+            t.is_empty() || t == "Video" || is_raw_voice_text(t)
+        });
+        if title_needs_clean {
+            let dur_secs = history_source
+                .as_ref()
+                .and_then(voice_duration_secs_from_value);
+            link_title = Some(match dur_secs {
+                Some(s) => format!("Tin nhắn thoại ({:02}:{:02})", s / 60, s % 60),
+                None => "Tin nhắn thoại".to_string(),
+            });
+        }
+    }
 
     let parsed_client_id = if is_undo_type {
         undo_client_id
