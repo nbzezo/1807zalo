@@ -1712,7 +1712,7 @@ pub fn emoji_to_tex_key(emoji: &str) -> &'static str {
 }
 
 pub(super) const APP_ICON_PNG: &[u8] = include_bytes!("../assets/app_icon.png");
-/// Wordmark-free glyph of the icon for sizes where "1807" would be unreadable (title bar, tray).
+/// Single-letter "Z" glyph of the icon for sizes where the "Zalo" wordmark would be unreadable (title bar, tray).
 pub(super) const APP_ICON_SMALL_PNG: &[u8] = include_bytes!("../assets/app_icon_small.png");
 
 /// Decode the embedded 256x256 RGBA application icon for the OS window/taskbar (`ViewportBuilder::with_icon`).
