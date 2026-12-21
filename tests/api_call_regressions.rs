@@ -76,9 +76,9 @@ fn auth_codes_are_recognised() {
 fn a_refused_plain_response_stays_distinct_from_an_inner_code() {
     use zalo_rust::api_call::classify_send_error;
     let sent: anyhow::Error = zalo_rust::session::SessionError::new(600, "hết phiên").into();
-    assert_eq!(classify_send_error(&sent), ApiError::Rejected { code: 600, message: "hết phiên".into() });
+    assert_eq!(classify_send_error(sent), ApiError::Rejected { code: 600, message: "hết phiên".into() });
     let net = anyhow::anyhow!("HTTP 502 from p.example/api (0 bytes)");
-    assert!(matches!(classify_send_error(&net), ApiError::Transport(_)));
+    assert!(matches!(classify_send_error(net), ApiError::Transport(_)));
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn a_refused_call_keeps_its_session_status() {
     let inner = ApiError::Api { code: -102, message: "x".into() }.into_anyhow();
     assert_eq!(SessionStatus::from_error(&inner), SessionStatus::from_error_code(-102));
     let net = ApiError::Transport("timed out".into()).into_anyhow();
-    assert_eq!(net.to_string(), ApiError::Transport("timed out".into()).to_string());
+    assert_eq!(net.to_string(), "timed out", "the original send error comes back unchanged");
 }
 
 #[test]

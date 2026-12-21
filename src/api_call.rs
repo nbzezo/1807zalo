@@ -5,7 +5,40 @@
 //! one carrying a non-zero `error_code`, is a typed [`ApiError`] instead of a raw envelope
 //! the caller has to second-guess. `Session::call_get` / `Session::call_post` use these.
 
+use std::sync::Arc;
+
 use serde_json::Value;
+
+/// The error `Session::send` returned, kept whole so its cause chain (for example a
+/// `reqwest::Error`) still reaches callers that look for it.
+#[derive(Debug, Clone)]
+pub struct SendFailure(Arc<anyhow::Error>);
+
+impl SendFailure {
+    fn into_anyhow(self) -> anyhow::Error {
+        Arc::try_unwrap(self.0).unwrap_or_else(|shared| anyhow::anyhow!("{shared:#}"))
+    }
+}
+
+impl From<&str> for SendFailure {
+    fn from(message: &str) -> Self {
+        Self(Arc::new(anyhow::anyhow!("{message}")))
+    }
+}
+
+impl PartialEq for SendFailure {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || format!("{:#}", self.0) == format!("{:#}", other.0)
+    }
+}
+
+impl Eq for SendFailure {}
+
+impl std::fmt::Display for SendFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#}", self.0)
+    }
+}
 
 /// Why an API call did not return data.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,7 +46,7 @@ pub enum ApiError {
     /// No session key yet.
     NotLoggedIn,
     /// The request did not get a usable HTTP answer (connection, timeout, HTTP status).
-    Transport(String),
+    Transport(SendFailure),
     /// `data` was encrypted but could not be decrypted to JSON.
     Decrypt(String),
     /// The plain response carried a non-zero `error_code`, so `Session::send` refused it.
@@ -38,6 +71,7 @@ impl ApiError {
             Self::Api { code, message } | Self::Rejected { code, message } => {
                 crate::session::SessionError::new(code, message).into()
             }
+            Self::Transport(failure) => failure.into_anyhow(),
             other => anyhow::Error::new(other),
         }
     }
@@ -74,24 +108,35 @@ pub fn encoded_post_url(base: &str, path: &str, common: &str) -> String {
     format!("{base}{path}?{common}")
 }
 
-/// Decrypt `data` the way `Session::maybe_decrypt` does, then check `error_code`.
+/// `configured`, or `fallback` when it is empty, without trailing slashes.
+pub fn api_host<'a>(configured: &'a str, fallback: &'a str) -> &'a str {
+    if configured.is_empty() { fallback } else { configured }.trim_end_matches('/')
+}
+
+/// Decrypt `data` the way `Session::maybe_decrypt` does, leaving `error_code` to the caller.
 ///
 /// # Errors
-/// [`ApiError::Decrypt`] when `data` looks encrypted but does not decrypt to JSON;
-/// [`ApiError::Api`] when the (decrypted) envelope has a non-zero `error_code`.
-pub fn open_envelope(resp: Value, key: &[u8]) -> Result<Value, ApiError> {
+/// [`ApiError::Decrypt`] when `data` looks encrypted but does not decrypt to JSON.
+pub fn open_payload(resp: Value, key: &[u8]) -> Result<Value, ApiError> {
     let encrypted = match resp.get("data").and_then(Value::as_str) {
         Some(b64) if !b64.is_empty() && !b64.starts_with('{') && !key.is_empty() => Some(b64),
         _ => None,
     };
-    let opened = match encrypted {
-        None => resp,
+    match encrypted {
+        None => Ok(resp),
         Some(b64) => {
             let plain = crate::crypto::decode_aes(key, b64).map_err(|e| ApiError::Decrypt(e.to_string()))?;
-            serde_json::from_str::<Value>(&plain)
-                .map_err(|e| ApiError::Decrypt(format!("not JSON ({e})")))?
+            serde_json::from_str::<Value>(&plain).map_err(|e| ApiError::Decrypt(format!("not JSON ({e})")))
         }
-    };
+    }
+}
+
+/// [`open_payload`], then a non-zero `error_code` becomes [`ApiError::Api`].
+///
+/// # Errors
+/// [`ApiError::Decrypt`] as in [`open_payload`]; [`ApiError::Api`] for a non-zero code.
+pub fn open_envelope(resp: Value, key: &[u8]) -> Result<Value, ApiError> {
+    let opened = open_payload(resp, key)?;
     match opened.get("error_code").and_then(Value::as_i64) {
         Some(code) if code != 0 => Err(ApiError::Api {
             code,
@@ -106,9 +151,9 @@ pub fn open_envelope(resp: Value, key: &[u8]) -> Result<Value, ApiError> {
 }
 
 /// Sort an error from `Session::get` / `post_form` into [`ApiError`].
-pub fn classify_send_error(err: &anyhow::Error) -> ApiError {
+pub fn classify_send_error(err: anyhow::Error) -> ApiError {
     match err.downcast_ref::<crate::session::SessionError>() {
         Some(e) => ApiError::Rejected { code: e.code, message: e.message.clone() },
-        None => ApiError::Transport(err.to_string()),
+        None => ApiError::Transport(SendFailure(Arc::new(err))),
     }
 }

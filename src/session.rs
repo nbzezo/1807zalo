@@ -2107,7 +2107,7 @@ impl Session {
         use crate::api_call::{classify_send_error, encoded_get_url, open_envelope, ApiError};
         let enc = self.encoded_params(body).map_err(|_| ApiError::NotLoggedIn)?;
         let url = encoded_get_url(base, path, &self.common_params(), &enc, tail);
-        let resp = self.get(&url).await.map_err(|e| classify_send_error(&e))?;
+        let resp = self.get(&url).await.map_err(classify_send_error)?;
         open_envelope(resp, self.session_key_bytes())
     }
 
@@ -2122,8 +2122,27 @@ impl Session {
         use crate::api_call::{classify_send_error, encoded_post_url, open_envelope, ApiError};
         let enc = self.encoded_params(body).map_err(|_| ApiError::NotLoggedIn)?;
         let url = encoded_post_url(base, path, &self.common_params());
-        let resp = self.post_form(&url, format!("params={enc}")).await.map_err(|e| classify_send_error(&e))?;
+        let resp = self.post_form(&url, format!("params={enc}")).await.map_err(classify_send_error)?;
         open_envelope(resp, self.session_key_bytes())
+    }
+
+    /// Encoded `GET` like [`Self::call_get`] that leaves `error_code` to the caller. Errors
+    /// from encoding and sending come back unchanged; a payload that does not decrypt is
+    /// [`crate::api_call::ApiError::Decrypt`].
+    pub async fn call_get_payload(&self, base: &str, path: &str, body: &Value, tail: &str) -> Result<Value> {
+        use crate::api_call::{encoded_get_url, open_payload};
+        let enc = self.encoded_params(body)?;
+        let resp = self.get(&encoded_get_url(base, path, &self.common_params(), &enc, tail)).await?;
+        Ok(open_payload(resp, self.session_key_bytes())?)
+    }
+
+    /// Encoded `POST` like [`Self::call_post`] that leaves `error_code` to the caller; errors
+    /// as in [`Self::call_get_payload`].
+    pub async fn call_post_payload(&self, base: &str, path: &str, body: &Value) -> Result<Value> {
+        use crate::api_call::{encoded_post_url, open_payload};
+        let enc = self.encoded_params(body)?;
+        let resp = self.post_form(&encoded_post_url(base, path, &self.common_params()), format!("params={enc}")).await?;
+        Ok(open_payload(resp, self.session_key_bytes())?)
     }
 
     /// Same as [`Self::get_encoded`] and fails on any non-zero `error_code`.
