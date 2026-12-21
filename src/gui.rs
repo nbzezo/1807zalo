@@ -55,6 +55,7 @@ mod thread_visibility;
 mod feed_lifecycle;
 mod shared_labels;
 mod personal_notes;
+mod note_block_editor;
 mod note_stickies;
 mod personal_tasks;
 mod release_updates;

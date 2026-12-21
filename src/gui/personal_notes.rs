@@ -61,6 +61,8 @@ pub(super) struct NotesUi {
     /// Relative path of the image open in the viewer, for ←/→ stepping.
     image_current: Option<String>,
     focus_check: Option<usize>,
+    /// Focus and "/" menu of the block editor.
+    blocks_ui: super::note_block_editor::BlockEditorUi,
     /// Toggles of the "Lọc" popover.
     filter: NoteFilter,
     /// Card being dragged to a new place on the board.
@@ -96,7 +98,12 @@ enum CardAction {
     Color(NoteColor),
     /// Alt+arrow reorder within the card's group.
     Move(KeyStep),
+    /// Tick or untick the to-do block at this index.
+    Check(usize),
 }
+
+/// Blocks shown on a board card before the rest is left to the editor.
+const CARD_PREVIEW_BLOCKS: usize = 8;
 
 struct NoteReminderPopup {
     request: crate::note_reminder_work::ReminderRequest,
@@ -1587,6 +1594,12 @@ impl ZaloGuiApp {
             CardAction::Archive => changed.archived = true,
             CardAction::Trash => changed.deleted_at_ms = Some(now_ms),
             CardAction::Color(color) => changed.color = color,
+            CardAction::Check(index) => {
+                let mut blocks = note.content_blocks();
+                let Some(block) = blocks.get_mut(index) else { return; };
+                block.checked = !block.checked;
+                changed.set_blocks(blocks);
+            }
         }
         let toast = match action {
             CardAction::Restore => CardSaveToast::Restored,
@@ -2224,69 +2237,33 @@ impl ZaloGuiApp {
                                 self.notes_ui.focus_editor = false;
                             }
                         });
-                        let body = ui.add(
-                            egui::TextEdit::multiline(&mut draft.note.body)
-                                .frame(false)
-                                .hint_text("Ghi chú…")
-                                .desired_rows(6)
-                                .desired_width(ui.available_width()),
-                        )
-                        .named("Nội dung ghi chú");
-                        if self.notes_ui.focus_body {
-                            body.request_focus();
-                            self.notes_ui.focus_body = false;
-                        }
+                        let original = draft.note.content_blocks();
+                        let mut blocks = original.clone();
                         if !draft.note.checklist.is_empty() {
                             let done = draft.note.checklist.iter().filter(|item| item.checked).count();
                             let total = draft.note.checklist.len();
                             ui.horizontal(|ui| {
-                                controls::section_header(ui, pal, "Checklist", None, None);
-                                ui.label(RichText::new(format!("{done}/{total}")).role(TextRole::Caption).color(pal.text_muted));
-                            });
-                            controls::progress_bar(ui, pal, done, total);
-                        }
-                        let mut remove = None;
-                        let mut insert_after = None;
-                        let focus = self.notes_ui.focus_check.take();
-                        for (index, item) in draft.note.checklist.iter_mut().enumerate() {
-                            ui.push_id(index, |ui| {
-                                ui.horizontal(|ui| {
-                                    outlined_checkbox(ui, &mut item.checked, "").named("Hoàn thành mục");
-                                    let row = Vec2::new(ui.available_width(), 30.0);
-                                    ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if controls::icon_button(ui, pal, lucide::X, "Gỡ mục checklist", true).clicked() {
-                                            remove = Some(index);
-                                        }
-                                        let text = ui.add(
-                                            egui::TextEdit::singleline(&mut item.text)
-                                                .id(Id::new(("note_check_item", nonce, index)))
-                                                .frame(false)
-                                                .hint_text("Mục cần làm")
-                                                .desired_width(ui.available_width()),
-                                        )
-                                        .named("Nội dung mục");
-                                        if focus == Some(index) {
-                                            text.request_focus();
-                                        }
-                                        if text.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
-                                            insert_after = Some(index);
-                                        }
-                                        if item.checked && !text.has_focus() {
-                                            ui.painter().hline(text.rect.x_range(), text.rect.center().y, Stroke::new(1.0_f32, pal.text_muted));
-                                        }
-                                    });
-                                });
+                                ui.label(RichText::new(format!("Việc cần làm {done}/{total}")).role(TextRole::Caption).color(pal.text_muted));
+                                controls::progress_bar(ui, pal, done, total);
                             });
                         }
-                        if let Some(index) = remove {
-                            draft.note.checklist.remove(index);
-                        } else if let Some(index) = insert_after {
-                            draft.note.checklist.insert(index + 1, ChecklistItem::default());
-                            self.notes_ui.focus_check = Some(index + 1);
+                        if self.notes_ui.focus_body {
+                            self.notes_ui.blocks_ui.focus_end(0);
+                            self.notes_ui.focus_body = false;
                         }
-                        if !draft.note.checklist.is_empty() && controls::text_button(ui, pal, Some(lucide::PLUS), "Mục mới · Enter thêm dòng tiếp", true).clicked() {
-                            draft.note.checklist.push(ChecklistItem::default());
-                            self.notes_ui.focus_check = Some(draft.note.checklist.len() - 1);
+                        if let Some(item) = self.notes_ui.focus_check.take() {
+                            let todo = blocks.iter().enumerate().filter(|(_, block)| block.kind == crate::note_blocks::BlockKind::Todo).nth(item).map(|(at, _)| at);
+                            if let Some(at) = todo {
+                                self.notes_ui.blocks_ui.focus_end(at);
+                            }
+                        }
+                        ui.scope(|ui| {
+                            ui.set_max_width(ui.available_width());
+                            super::note_block_editor::block_editor(ui, pal, &mut blocks, &mut self.notes_ui.blocks_ui, Id::new(("note_blocks", nonce)));
+                        });
+                        let untouched = original.is_empty() && blocks.len() == 1 && blocks[0] == crate::note_blocks::NoteBlock::default();
+                        if blocks != original && !untouched {
+                            draft.note.set_blocks(blocks);
                         }
                         let attached: Vec<_> = self.acct.profile.shared_labels.catalog.iter().filter(|label| draft.note.label_ids.contains(&label.id)).collect();
                         if !attached.is_empty() || draft.note.reminder.is_some() {
@@ -2521,9 +2498,14 @@ impl ZaloGuiApp {
                     }
                 });
                 menu_open |= labels.open;
-                if controls::icon_button(ui, pal, lucide::SQUARE_CHECK, "Thêm checklist", live).clicked() {
-                    draft.note.checklist.push(ChecklistItem::default());
-                    self.notes_ui.focus_check = Some(draft.note.checklist.len() - 1);
+                if controls::icon_button(ui, pal, lucide::SQUARE_CHECK, "Thêm việc cần làm", live).clicked() {
+                    let mut blocks = draft.note.content_blocks();
+                    if blocks.last().is_some_and(|block| block.kind == crate::note_blocks::BlockKind::Text && block.text.is_empty()) {
+                        blocks.pop();
+                    }
+                    blocks.push(crate::note_blocks::NoteBlock::new(crate::note_blocks::BlockKind::Todo, ""));
+                    self.notes_ui.blocks_ui.focus_end(blocks.len() - 1);
+                    draft.note.set_blocks(blocks);
                 }
                 let colors = controls::icon_popover(ui, pal, lucide::PALETTE, "Màu nền", draft.note.color != NoteColor::Default, live, |ui| {
                     note_color_swatches(ui, pal, &mut draft.note.color);
@@ -3004,6 +2986,7 @@ impl NoteCard<'_> {
         let reveal_id = card_id.with("reveal");
         let reveal = ui.data(|data| data.get_temp::<bool>(reveal_id)).unwrap_or(false);
         let mut toolbar_focus = false;
+        let mut todo_boxes: Vec<(Rect, usize)> = Vec::new();
         let background = ui.painter().add(egui::Shape::Noop);
         if self.dragging {
             ui.multiply_opacity(0.45);
@@ -3023,31 +3006,11 @@ impl NoteCard<'_> {
                     ui.add(egui::Label::new(text).wrap());
                 });
             }
-            let body = super::note_board::preview(note.body.trim(), 280);
-            if !body.is_empty() {
-                ui.add(egui::Label::new(RichText::new(body).role(TextRole::Body).color(ink)).wrap());
-            }
             if title.is_empty() && note.body.trim().is_empty() && note.checklist.is_empty() {
                 ui.label(RichText::new("Ghi chú trống").role(TextRole::Body).color(ink_faint));
             }
-            for item in note.checklist.iter().take(5) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-                    if item.checked {
-                        ui.painter().rect_filled(rect, Rounding::same(4.0), ink_faint);
-                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, lucide::CHECK, icon_font(10.0), fill);
-                    } else {
-                        ui.painter().rect_stroke(rect, Rounding::same(4.0), Stroke::new(1.2_f32, ink_soft));
-                    }
-                    let text = RichText::new(super::note_board::preview(&item.text, 80)).role(TextRole::Label);
-                    let text = if item.checked { text.strikethrough().color(ink_faint) } else { text.color(ink) };
-                    ui.add(egui::Label::new(text).truncate());
-                });
-            }
-            if note.checklist.len() > 5 {
-                ui.label(RichText::new(format!("+{} mục", note.checklist.len() - 5)).role(TextRole::Caption).color(ink_faint));
-            }
+            let colors = super::note_block_editor::PreviewInk { ink, soft: ink_soft, faint: ink_faint, paper: fill, code_bg: with_alpha(ink, 22) };
+            todo_boxes = super::note_block_editor::block_preview(ui, &note.content_blocks(), colors, CARD_PREVIEW_BLOCKS);
             let attached: Vec<_> = self.labels.iter().filter(|label| note.label_ids.contains(&label.id)).collect();
             if self.reminder.is_some() || !note.attachments.is_empty() || !attached.is_empty() {
                 ui.horizontal_wrapped(|ui| {
@@ -3199,8 +3162,16 @@ impl NoteCard<'_> {
             ui.data_mut(|data| data.insert_temp(reveal_id, show_toolbar));
             ui.ctx().request_repaint();
         }
+        let pointer = ui.input(|input| input.pointer.interact_pos());
+        let on_box = pointer.and_then(|at| todo_boxes.iter().find(|(rect, _)| rect.contains(at)).map(|(_, index)| *index));
+        if on_box.is_some() && self.view == NoteView::All {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
         if action.is_none() && response.clicked() {
-            action = Some(CardAction::Open);
+            action = Some(match on_box {
+                Some(index) if self.view == NoteView::All => CardAction::Check(index),
+                _ => CardAction::Open,
+            });
         }
         CardOutcome { action, rect, drag_started: response.drag_started() }
     }

@@ -5,6 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::labels::{self, LabelTarget, Labels};
+use crate::note_blocks::{self, NoteBlock};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChecklistItem {
@@ -125,6 +126,11 @@ pub struct PersonalNote {
     pub source: Option<MessageSource>,
     pub attachments: Vec<NoteAttachment>,
     pub label_ids: Vec<i64>,
+    /// Content as blocks; `body` and `checklist` are derived from it (see
+    /// [`crate::note_blocks`]). Empty on a note never opened in the block editor.
+    pub blocks: Vec<NoteBlock>,
+    /// The note this one is a subpage of.
+    pub parent_id: Option<i64>,
 }
 
 impl PersonalNote {
@@ -147,7 +153,22 @@ impl PersonalNote {
             source: None,
             attachments: Vec::new(),
             label_ids: Vec::new(),
+            blocks: Vec::new(),
+            parent_id: None,
         })
+    }
+
+    /// Replace the content with `blocks`, deriving `body` and `checklist` from them.
+    pub fn set_blocks(&mut self, blocks: Vec<NoteBlock>) {
+        self.body = note_blocks::to_body(&blocks);
+        self.checklist = note_blocks::checklist(&blocks);
+        self.blocks = blocks;
+    }
+
+    /// The blocks to edit or show: the stored ones when they still agree with `body` and
+    /// `checklist`, otherwise read from those.
+    pub fn content_blocks(&self) -> Vec<NoteBlock> {
+        note_blocks::reconcile(&self.blocks, &self.body, &self.checklist)
     }
 }
 
@@ -221,6 +242,14 @@ pub fn apply_schema(conn: &Connection) -> Result<()> {
         .exists([])?;
     if !has_sort_key {
         conn.execute_batch("ALTER TABLE personal_notes ADD COLUMN sort_key REAL;")?;
+    }
+    for (column, kind) in [("blocks_json", "TEXT"), ("parent_id", "INTEGER")] {
+        let exists = conn
+            .prepare("SELECT 1 FROM pragma_table_info('personal_notes') WHERE name=?1")?
+            .exists([column])?;
+        if !exists {
+            conn.execute_batch(&format!("ALTER TABLE personal_notes ADD COLUMN {column} {kind};"))?;
+        }
     }
     Ok(())
 }
@@ -537,6 +566,8 @@ impl<'a> PersonalNotes<'a> {
             validate_attachment(attachment)?;
         }
         let mut note = draft.clone();
+        note.blocks = note.content_blocks();
+        note_blocks::validate(&note.blocks)?;
         if note.deleted_at_ms.is_some() {
             note.reminder = None;
         }
@@ -555,6 +586,12 @@ impl<'a> PersonalNotes<'a> {
             bail!("Phiên bản ghi chú không hợp lệ");
         }
         let tx = self.conn.unchecked_transaction()?;
+        if let Some(parent) = note.parent_id {
+            if !check_parent(&tx, self.account, note.id, parent)? {
+                note.parent_id = None;
+            }
+        }
+        let blocks_json = serde_json::to_string(&note.blocks)?;
         if let Some(id) = note.id {
             let created: Option<(i64, i64)> = tx
                 .query_row(
@@ -572,7 +609,8 @@ impl<'a> PersonalNotes<'a> {
             tx.execute(
                 "UPDATE personal_notes SET revision=?3,title=?4,body=?5,
                 checklist_json=?6,color_json=?7,pinned=?8,archived=?9,deleted_at_ms=?10,
-                updated_at_ms=?11,reminder_json=?12,source_json=?13 WHERE account_id=?1 AND id=?2",
+                updated_at_ms=?11,reminder_json=?12,source_json=?13,blocks_json=?14,parent_id=?15
+                WHERE account_id=?1 AND id=?2",
                 params![
                     self.account,
                     id,
@@ -592,20 +630,24 @@ impl<'a> PersonalNotes<'a> {
                     note.source
                         .as_ref()
                         .map(serde_json::to_string)
-                        .transpose()?
+                        .transpose()?,
+                    blocks_json,
+                    note.parent_id
                 ],
             )?;
         } else {
             note.created_at_ms = now_ms;
             note.updated_at_ms = now_ms;
             tx.execute("INSERT INTO personal_notes(account_id,revision,title,body,checklist_json,
-                color_json,pinned,archived,deleted_at_ms,created_at_ms,updated_at_ms,reminder_json,source_json)
-                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?10,?11,?12)",
+                color_json,pinned,archived,deleted_at_ms,created_at_ms,updated_at_ms,reminder_json,source_json,
+                blocks_json,parent_id)
+                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?10,?11,?12,?13,?14)",
                 params![self.account,note.revision,note.title,note.body,
                     serde_json::to_string(&note.checklist)?,serde_json::to_string(&note.color)?,
                     note.pinned,note.archived,note.deleted_at_ms,now_ms,
                     note.reminder.as_ref().map(serde_json::to_string).transpose()?,
-                    note.source.as_ref().map(serde_json::to_string).transpose()?])?;
+                    note.source.as_ref().map(serde_json::to_string).transpose()?,
+                    blocks_json, note.parent_id])?;
             note.id = Some(tx.last_insert_rowid());
         }
         let id = note.id.ok_or_else(|| anyhow::anyhow!("Thiếu mã ghi chú"))?;
@@ -658,14 +700,15 @@ impl<'a> PersonalNotes<'a> {
     fn load_snapshot(&self, id: i64) -> Result<Option<PersonalNote>> {
         let row = self.conn.query_row(
             "SELECT revision,title,body,checklist_json,color_json,pinned,archived,deleted_at_ms,
-             created_at_ms,updated_at_ms,reminder_json,source_json FROM personal_notes
+             created_at_ms,updated_at_ms,reminder_json,source_json,blocks_json,parent_id FROM personal_notes
              WHERE account_id=?1 AND id=?2", params![self.account,id], |r| {
-                Ok((r.get::<_,i64>(0)?, r.get::<_,String>(1)?,r.get::<_,String>(2)?,
+                Ok(((r.get::<_,i64>(0)?, r.get::<_,String>(1)?,r.get::<_,String>(2)?,
                     r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,bool>(5)?,r.get::<_,bool>(6)?,
                     r.get::<_,Option<i64>>(7)?,r.get::<_,i64>(8)?,r.get::<_,i64>(9)?,
-                    r.get::<_,Option<String>>(10)?,r.get::<_,Option<String>>(11)?))
+                    r.get::<_,Option<String>>(10)?,r.get::<_,Option<String>>(11)?),
+                    (r.get::<_,Option<String>>(12)?, r.get::<_,Option<i64>>(13)?)))
             }).optional()?;
-        let Some((
+        let Some(((
             revision,
             title,
             body,
@@ -678,7 +721,7 @@ impl<'a> PersonalNotes<'a> {
             updated_at_ms,
             reminder,
             source,
-        )) = row
+        ), (blocks_json, parent_id))) = row
         else {
             return Ok(None);
         };
@@ -717,6 +760,13 @@ impl<'a> PersonalNotes<'a> {
             source: source.as_deref().map(serde_json::from_str).transpose()?,
             attachments,
             label_ids,
+            blocks: Vec::new(),
+            parent_id,
+        })
+        .map(|mut note| {
+            let stored: Vec<NoteBlock> = blocks_json.as_deref().and_then(|json| serde_json::from_str(json).ok()).unwrap_or_default();
+            note.blocks = note_blocks::reconcile(&stored, &note.body, &note.checklist);
+            note
         }))
     }
 
@@ -882,7 +932,39 @@ impl<'a> PersonalNotes<'a> {
             params![self.account, id],
         )?;
         Labels::new(&tx, self.account)?.clear_links(LabelTarget::Note, &id.to_string())?;
+        tx.execute(
+            "UPDATE personal_notes SET parent_id=NULL WHERE account_id=?1 AND parent_id=?2",
+            params![self.account, id],
+        )?;
         tx.commit()?;
         Ok(())
     }
+}
+
+/// A note may be a subpage of another note of the same account, never of itself or of one
+/// of its own subpages. `false` when the parent is gone: the note then becomes a top page.
+fn check_parent(conn: &Connection, account: &str, id: Option<i64>, parent: i64) -> Result<bool> {
+    let mut current = Some(parent);
+    let mut steps = 0;
+    while let Some(at) = current {
+        if Some(at) == id {
+            bail!("Không thể đặt ghi chú làm trang con của chính nó.");
+        }
+        let row: Option<Option<i64>> = conn
+            .query_row(
+                "SELECT parent_id FROM personal_notes WHERE account_id=?1 AND id=?2",
+                params![account, at],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(next) = row else {
+            return Ok(false);
+        };
+        current = next;
+        steps += 1;
+        if steps > 64 {
+            bail!("Cây trang quá sâu.");
+        }
+    }
+    Ok(true)
 }

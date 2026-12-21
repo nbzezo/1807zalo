@@ -1460,7 +1460,7 @@ impl MessageStore {
             9 => {
                 Self::migrate_v9_canonical_group_thread_ids(conn)?;
             }
-            10 | 11 => {}
+            10..=12 => {}
             other => anyhow::bail!("unknown schema step {other} (from v{from})"),
         }
         Ok(())
