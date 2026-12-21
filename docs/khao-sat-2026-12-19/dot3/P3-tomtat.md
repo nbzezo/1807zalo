@@ -1,5 +1,5 @@
 Việc: P3 – Migration có phiên bản cho mọi bảng (D3)
-Nhánh: perf/dot3-p3 (tách từ: main 503299e). Chưa commit, chưa push.
+Nhánh: perf/dot3-p3 (tách từ: main 503299e), đã gộp perf/dot3-p1 (PR #7, c306d3f) bằng merge. **Phải merge sau PR #7.**
 Tệp đã đổi:
 - src/store_migration.rs (mới): `SCHEMA_VERSION = 10`, bảng bước `STEPS`, `step_applies`, `needs_backup`, `MigrationReport`, sao lưu (`ensure_backup`, `backup_path_for`, `backup_files_for`, `remove_backups_for`), `migrate_db_file`, `prepare_account_db`, `is_current`
 - src/store.rs: `MessageStore::migrate()` (đường nhanh chỉ đọc `user_version`), `run_ladder` (một `BEGIN IMMEDIATE`), `create_current_schema`, `apply_step` (các bước v1…v9 cũ giữ nguyên nội dung, thêm v10); trường `db_path`
@@ -13,7 +13,7 @@ Kiểm thử đã thêm/đổi:
 - tests/canonical_group_id_regressions.rs, tests/storage_isolation_regressions.rs: khẳng định `user_version` sau khi nâng từ 9 → 10.
 Kết quả:
   check_invariants.py: đạt, 0 vi phạm (P3-invariants.txt). Lần đầu vượt R6 (thêm 7 chú thích `//`); đã chuyển thành doc comment hoặc bỏ.
-  cargo test --locked --no-fail-fast: 1683 đạt / 0 lỗi / 10 bỏ qua (P3-test.txt). Mốc trước P3: 1669 đạt (suy ra: tổng trừ 14 ca mới; không chạy lại trên main).
+  cargo test --locked --no-fail-fast: 1692 đạt / 0 lỗi / 10 bỏ qua sau khi gộp P1 (P3-test.txt). Trước khi gộp P1: 1683. Mốc trước P3: 1669 đạt (suy ra: tổng trừ 14 ca mới; không chạy lại trên main).
   cargo clippy --all-targets -D warnings: 0 cảnh báo (P3-clippy.txt; mốc 0).
   Đỏ trước khi sửa: P3-red.txt (giai đoạn 1: chưa có API; giai đoạn 2: khung API giữ hành vi cũ, 10/11 ca đỏ).
 Bảng kiểm kê: P3-kiem-ke.md. Thiết kế: P3-thiet-ke.md.
@@ -29,9 +29,10 @@ Khác với kế hoạch:
 - Các lời gọi lười `ensure_script_schema`, `ensure_draft_reminder_schema`, `ensure_edit_history_schema`, `storage_meta` trong từng hàm vẫn giữ, vì còn đường `open_no_migrate` (MCP, tra cứu nền) không qua thang.
 - `Labels::migrate_legacy` (nhãn từ cài đặt vào DB) không đổi: đó là di chuyển dữ liệu theo tài khoản, có dấu trong bảng, đang chạy ở luồng giao diện (thuộc P4).
 Quyết định: tăng `user_version` 9 → 10. Bản app cũ (≤ 0.13.x) mở DB đã nâng sẽ báo "Phiên bản dữ liệu mới hơn ứng dụng", như mọi lần tăng trước. Không tăng thì không có mốc để bỏ việc tạo bảng mỗi lần mở mà không thêm cờ ngoài `user_version`. Bước 10 chỉ thêm bảng; ai cần quay về bản cũ có thể đặt `PRAGMA user_version = 9`.
-Phối hợp với P1 (điểm có thể xung đột):
-- `SCHEMA_VERSION` và `STEPS` trong `src/store_migration.rs`; khối `match` trong `MessageStore::apply_step`; test khẳng định số phiên bản (`tests/canonical_group_id_regressions.rs`, `tests/storage_isolation_regressions.rs`, `the_steps_are_ordered_and_end_at_the_current_version` khẳng định đúng 10).
-- Cách ghép P1: thêm bước 11 `rewrites_data: false` (xoá rồi tạo lại `messages_fts_au` có `WHEN`), bước đó phải không làm gì khi chưa có `messages_fts` và không được làm hỏng cả thang khi FTS5 lỗi. P3 không đổi `ensure_fts_schema` (chữ ký và nội dung giữ nguyên). Nếu P1 vào trước và đã dùng số 10, P3 đổi bước mốc của mình thành 11.
+Phối hợp với P1 (đã gộp):
+- P1 không thêm bước vào thang: nó thay trigger `messages_fts_au` (thêm `WHEN`) mỗi lần mở qua `ensure_fts_update_trigger`, được gọi trong `ensure_fts_schema`. `MessageStore::migrate` gọi `ensure_fts_schema` ở cả nhánh chạy thang lẫn đường nhanh, nên trigger mới được áp ở mọi lần mở. `SCHEMA_VERSION` vẫn 10.
+- Gộp tự động `src/store.rs`; gộp tay `dot3-tien-do.md` (giữ cả dòng P1 và P3). Sau gộp ba lệnh kiểm tra xanh.
+- Về sau, thay đổi schema của các module trong thang phải thêm bước mới (xem doc của `src/store_migration.rs`).
 Thay đổi hành vi người dùng thấy được:
 - Lần đầu mở bản mới với DB < v9: có tệp `accounts/<uin>_history.db.v<N>.bak` (cỡ bằng DB) cạnh DB; bị xoá khi xoá tài khoản hoặc xoá dữ liệu cục bộ.
 - Nâng cấp lỗi khi kích hoạt tài khoản: dòng trạng thái "⚠️ Không nâng cấp được dữ liệu của tài khoản này; lịch sử có thể chưa hiện đủ."
@@ -40,8 +41,8 @@ Chưa kiểm được:
 - Chạy app thật trên Windows (thời gian sao lưu DB lớn trên ổ chậm, khoá tệp của phần mềm diệt virus khi đổi tên).
 - Chưa đo thời gian `MessageStore::open` trước/sau (lợi ích dự kiến: bỏ 4 hàm tạo schema, 2 transaction mỗi lần mở DB hiện hành).
 - Vẫn có thể có lần mở trên luồng giao diện tới trước bước kích hoạt và tự chạy thang (cùng mã, an toàn, nhưng chặn giao diện trong lúc sao lưu/nâng). Bước kích hoạt chạy trước khi nạp danh sách hội thoại nên khả năng này thấp.
-Câu hỏi cho chủ dự án:
-1. Đồng ý tăng `user_version` lên 10 (bản cũ không mở được DB đã nâng)? Mặc định: đồng ý.
-2. Sao lưu lỗi (đĩa đầy…) thì chặn nâng cấp và lịch sử không mở được cho tới khi sao lưu được. Giữ chặt như vậy, hay cho nâng không sao lưu kèm cảnh báo? Mặc định: giữ chặt.
-3. Chấp nhận sửa test dò chuỗi trong `tests/personal_notes.rs` thành kiểm hành vi?
-Chờ duyệt để commit: có (commit + push nhánh `perf/dot3-p3`, mở PR vào `main`).
+Quyết định của chủ dự án:
+1. Tăng `user_version` lên 10: đồng ý.
+2. Sao lưu lỗi thì chặn nâng cấp: giữ chặt.
+3. Sửa test trong `tests/personal_notes.rs`: chấp nhận.
+4. Commit + push `perf/dot3-p3`, mở PR vào `main` sau PR #7: đồng ý.
