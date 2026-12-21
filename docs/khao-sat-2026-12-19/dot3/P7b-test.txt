@@ -1,0 +1,2706 @@
+   Compiling zalo1807 v0.13.2 (/home/user/1807zalo)
+    Finished `test` profile [unoptimized] target(s) in 1m 19s
+     Running unittests src/lib.rs (target/debug/deps/zalo_rust-6b366370373b0c50)
+
+running 47 tests
+test chat::attachment_tests::attachment_file_extension_handles_size_suffix_and_edge_cases ... ok
+test chat::attachment_tests::resolve_attachment_file_name_keeps_legitimate_parentheses ... ok
+test chat::attachment_tests::resolve_attachment_file_name_strips_trailing_size_suffix ... ok
+test chat::recall_payload_tests::restored_recall_uses_live_client_id_when_archive_has_none ... ok
+test doc_preview::tests::docx_preview_accepts_entry_at_limit ... ok
+test doc_preview::tests::docx_preview_charges_larger_declared_size_to_total ... ok
+test chat::recall_payload_tests::restored_recall_rejects_conflicting_client_ids ... ok
+test doc_preview::tests::docx_preview_stops_reading_at_one_byte_over_limit ... ok
+test doc_preview::tests::extract_ooxml_thumbnail_reads_embedded_cover_image ... ok
+test doc_preview::tests::docx_preview_rejects_entry_one_byte_over_limit ... ok
+test doc_preview::tests::json_preview_pretty_prints_minified_payload ... ok
+test doc_preview::tests::hayro_pdf_visual_preview_renders_valid_png ... ok
+test doc_preview::tests::spreadsheet_preview_rejects_corrupt_entry_during_preflight ... ok
+test doc_preview::tests::pptx_preview_rejects_slides_over_total_limit ... ok
+test doc_preview::tests::snippet_lines_skips_leading_blank_lines ... ok
+test doc_preview::tests::resvg_svg_visual_preview_renders_valid_png ... ok
+test doc_preview::tests::spreadsheet_preview_rejects_zip_over_total_limit_for_all_spreadsheet_extensions ... ok
+test doc_preview::tests::xls_preview_reads_ole_workbook ... ok
+test doc_preview::tests::xlsx_preview_reads_named_sheet_through_calamine ... ok
+test doc_preview::tests::xlsx_preview_keeps_raw_xml_fallback ... ok
+test gui::messages::preview_tests::clipboard_paste_gate_allows_second_deliberate_paste_after_window ... ok
+test doc_preview::tests::zip_archive_preview_lists_entries_and_ratio ... ok
+test gui::messages::preview_tests::clipboard_paste_gate_deduplicates_egui_paste_then_win32_edge ... ok
+test gui::messages::preview_tests::clipboard_paste_gate_deduplicates_win32_edge_then_egui_paste ... ok
+test gui::messages::preview_tests::clipboard_paste_gate_resets_win32_edge_when_unfocused ... ok
+test gui::messages::preview_tests::classify_and_preview_doc_handles_size_suffixed_outgoing_titles ... ok
+test gui::messages::preview_tests::doc_preview_card_shows_limit_error_and_opens_next_document ... ok
+test gui::messages::preview_tests::clipboard_paste_ignores_key_repeat_events ... ok
+test gui::messages::preview_tests::clipboard_paste_triggers_on_macos_cmd_v ... ok
+test gui::messages::sanitize_marker_tests::keeps_line_breaks_and_blank_lines ... ok
+test gui::messages::sanitize_marker_tests::rewrites_markers_without_touching_separators ... ok
+test gui::stickers::sticker_popover_layout_tests::compact_layout_uses_4_cols_inside_standard_window ... ok
+test gui::stickers::sticker_popover_layout_tests::expanded_layout_uses_6_cols_and_grows_within_screen ... ok
+test gui::stickers::sticker_popover_layout_tests::narrow_pane_layout_never_clips_or_overflows ... ok
+test gui::tray_bubble_tests::simple_tray_notification_formats_unread_count ... ok
+test gui::tray_bubble_tests::tray_bubble_mode_serde_roundtrip ... ok
+test gui::tray_bubble_tests::push_thread_chat_notification_respects_tray_bubble_mode ... ok
+test gui::tray_bubble_tests::app_settings_tray_defaults_and_roundtrip ... ok
+test gui::workspace::composer_layout_tests::composer_layout_stays_within_central_bounds_across_widths ... ok
+test single_instance::tests::acquire_succeeds_when_lock_and_socket_files_are_stale ... ok
+test single_instance::tests::acquire_succeeds_when_previous_holder_released ... ok
+test gui::worker::streaming_download_tests::stream_response_to_unique_file_removes_partial_file_on_truncated_stream ... ok
+test single_instance::tests::notify_running_fails_when_nobody_listens ... ok
+test updater::prerelease_tests::prerelease_beta_respects_opt_in_channel ... ok
+test single_instance::tests::second_acquire_is_refused_when_first_is_held ... ok
+test single_instance::tests::notify_running_triggers_show_when_primary_listens ... ok
+test gui::worker::streaming_download_tests::stream_response_to_unique_file_writes_multi_chunk_and_deduplicates_name ... ok
+
+test result: ok. 47 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running unittests src/main.rs (target/debug/deps/1807zalo-c9ee153c29fe09f0)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/call_probe.rs (target/debug/deps/call_probe-5d28d113198e7d4c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/compare.rs (target/debug/deps/compare-23f2bff533f61ca0)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/db_stats.rs (target/debug/deps/db_stats-2c20428ef297b91f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/decrypt_capture.rs (target/debug/deps/decrypt_capture-c2ef4d709b3ecdd6)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/probe_media.rs (target/debug/deps/probe_media-60bd3841d92499e8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/sync_probe.rs (target/debug/deps/sync_probe-2f3a67d198fcb25c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/test_fetch.rs (target/debug/deps/test_fetch-18e9da7ea0669f9a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/test_qr_tag.rs (target/debug/deps/test_qr_tag-0b14d7fc8a048458)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/view_feed.rs (target/debug/deps/view_feed-4993bb1c76d016a1)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/a11y_label_regressions.rs (target/debug/deps/a11y_label_regressions-59494baa1029ef85)
+
+running 4 tests
+test bubble_reads_sender_time_text_and_status ... ok
+test announcements_respect_notification_masking ... ok
+test group_row_reads_name_unread_time_and_preview ... ok
+test row_skips_empty_parts_and_never_doubles_the_group_prefix ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/accesskit_focus.rs (target/debug/deps/accesskit_focus-53ed7d2d435c5e5a)
+
+running 2 tests
+test focus_on_a_painted_widget_is_kept ... ok
+test focus_on_an_unpainted_widget_falls_back_to_the_root ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/account_bound_calls_regressions.rs (target/debug/deps/account_bound_calls_regressions-32817878b2ff48b2)
+
+running 15 tests
+test answer_touches_only_the_call_it_was_asked_to_answer ... ok
+test answer_steps_recheck_the_owned_call ... ok
+test call_state_and_engine_commands_are_stamped_and_checked ... ok
+test cancelled_dials_stop_before_every_signal ... ok
+test answers_name_the_call_on_screen ... ok
+test call_history_lines_are_stamped_notices_not_sent_messages ... ok
+test media_and_invites_check_the_session_they_use ... ok
+test hung_up_dials_never_install_or_publish ... ok
+test incoming_calls_carry_their_account ... ok
+test control_events_carry_the_polled_account ... ok
+test round_three_guards ... ok
+test switching_is_refused_during_a_call ... ok
+test stale_call_windows_and_dialing_during_a_switch ... ok
+test switching_clears_leftover_calls_and_defers_the_new_accounts_ring ... ok
+test worker_drops_stale_call_commands ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/account_bound_commands_regressions.rs (target/debug/deps/account_bound_commands_regressions-6724a4de2cbdc3b1)
+
+running 19 tests
+test expiry_paths_only_sign_out_their_own_account ... ok
+test current_account_must_be_saved_strictly ... ok
+test expiry_marks_the_saved_snapshot ... ok
+test may_act_requires_same_activation_and_session_owner ... ok
+test migration_runs_before_the_snapshot_is_overwritten ... ok
+test failed_switch_reconciles_and_stale_switched_ends_the_switch ... ok
+test results_apply_by_stamp_only ... ok
+test refresh_results_are_stamped_and_never_a_login ... ok
+test every_send_entry_point_is_gated_while_switching ... ok
+test sends_are_refused_while_switching ... ok
+test scheduler_checks_the_stamp_before_claiming ... ok
+test stale_tick_releases_unstarted_claims ... ok
+test step_gate_stops_at_the_first_stale_step_and_reports_the_rest ... ok
+test round_two_wiring ... ok
+test switch_commits_disk_before_replacing_the_session_and_publishing ... ok
+test switch_errors_shown_to_users_are_vietnamese ... ok
+test invalid_targets_are_rejected_before_anything_changes ... ok
+test unmarked_expiry_is_retried_before_switching_back ... ok
+test staging_changes_nothing_until_commit ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/account_bound_message_ops_regressions.rs (target/debug/deps/account_bound_message_ops_regressions-b71cd8cff265211b)
+
+running 10 tests
+test every_message_op_result_is_stamped_and_filtered ... ok
+test edit_checks_before_recall_and_before_resend ... ok
+test optimistic_ops_are_rolled_back_when_dropped ... ok
+test op_errors_are_shown_only_to_their_account ... ok
+test every_message_op_carries_its_account_and_is_gated ... ok
+test round_two_fixes ... ok
+test round_three_fixes ... ok
+test round_one_fixes ... ok
+test stopped_text_never_overwrites_a_draft ... ok
+test gui_stamps_every_message_op ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/account_bound_sends_regressions.rs (target/debug/deps/account_bound_sends_regressions-ff03fbd1841f2c0f)
+
+running 9 tests
+test api_refuses_sends_while_switching_or_for_another_account ... ok
+test local_api_maps_refusals_to_409 ... ok
+test every_send_command_carries_its_account ... ok
+test every_send_result_carries_and_is_filtered_by_its_account ... ok
+test round_one_fixes ... ok
+test round_three_fixes ... ok
+test send_tasks_recheck_the_account_after_taking_the_session ... ok
+test round_two_fixes ... ok
+test gui_and_background_producers_stamp_their_sends ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/account_bound_thread_ops_regressions.rs (target/debug/deps/account_bound_thread_ops_regressions-00e4bc77b3c891c1)
+
+running 6 tests
+test dropped_user_actions_say_so ... ok
+test round_two_fixes ... ok
+test round_one_fixes ... ok
+test every_thread_op_carries_its_account_and_is_gated ... ok
+test thread_op_results_are_stamped_and_filtered ... ok
+test every_producer_stamps_thread_ops ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+     Running tests/account_migration_safety.rs (target/debug/deps/account_migration_safety-6c8a1c810be5b273)
+
+running 3 tests
+test invalid_database_does_not_delete_source_or_publish_destination ... ok
+test thread_copy_failure_keeps_history_and_does_not_publish_database ... ok
+test migration_includes_wal_and_preserves_original_and_rowids ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/account_reset_regressions.rs (target/debug/deps/account_reset_regressions-d475c906be16475a)
+
+running 8 tests
+test local_wipe_clears_local_data_but_keeps_the_signed_in_profile ... ok
+test drafts_composer_and_dialogs_are_cleared_by_the_three_resetting_kinds ... ok
+test same_account_refresh_keeps_drafts_composer_and_everything_else ... ok
+test identity_change_and_sign_out_clear_every_group ... ok
+test same_account_sign_in_saves_group_notes_before_the_reset ... ok
+test reset_closes_account_bound_prompts_toasts_and_search ... ok
+test no_hand_copied_clear_blocks_remain_in_transitions ... ok
+test transitions_call_the_shared_reset ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/account_stamp_regressions.rs (target/debug/deps/account_stamp_regressions-f270b15393a66fb8)
+
+running 6 tests
+test stamp_rejects_empty_uin_on_either_side ... ok
+test stamp_rejects_other_epoch ... ok
+test stamp_matches_same_uin_and_epoch ... ok
+test stamp_rejects_other_uin ... ok
+test switching_a_to_b_to_a_invalidates_old_stamps ... ok
+test worker_activation_check_goes_through_the_stamp ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/api_auth_and_scheduled_tools_regressions.rs (target/debug/deps/api_auth_and_scheduled_tools_regressions-2a6731e0b725e0d8)
+
+running 5 tests
+test bearer_auth_ignores_the_request_line_and_empty_tokens ... ok
+test bearer_auth_accepts_only_the_exact_token ... ok
+test mcp_lists_the_scheduled_message_tools ... ok
+test mcp_unread_mark_read_and_send_file_tools_validate_before_network ... ok
+test mcp_scheduled_tools_list_cancel_and_respect_thread_binding ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/api_call_friend_regressions.rs (target/debug/deps/api_call_friend_regressions-ec952906bb9ed2e6)
+
+running 4 tests
+test a_transport_error_keeps_its_cause ... ok
+test the_payload_keeps_a_non_zero_code_for_the_caller ... ok
+test the_host_falls_back_and_drops_trailing_slashes ... ok
+test the_friend_group_uses_the_shared_call ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/api_call_regressions.rs (target/debug/deps/api_call_regressions-55bbbb12743dfc46)
+
+running 10 tests
+test a_non_zero_code_is_typed_even_inside_the_encrypted_payload ... ok
+test a_failed_decrypt_is_an_error_not_an_empty_result ... ok
+test a_refused_call_keeps_its_session_status ... ok
+test an_encrypted_envelope_is_opened ... ok
+test a_refused_plain_response_stays_distinct_from_an_inner_code ... ok
+test auth_codes_are_recognised ... ok
+test plain_envelopes_pass_through ... ok
+test profile_calls_still_require_a_zero_code ... ok
+test urls_match_the_hand_built_ones_byte_for_byte ... ok
+test the_social_profile_group_uses_the_shared_call ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/api_mcp_regressions.rs (target/debug/deps/api_mcp_regressions-10052920d2a3fb6c)
+
+running 8 tests
+test local_http_requires_an_api_token_before_listening ... ok
+test configured_scheduled_database_open_failure_is_operational ... ok
+test read_http_request_rejects_oversized_and_malformed_content_length ... ok
+test scheduled_reads_leave_schema_uninitialized ... ok
+test read_http_request_reassembles_split_header_and_chunked_body_writes ... ok
+test send_uses_session_and_thread_validation_with_a_bound_history ... ok
+test configured_history_requires_its_owner ... ok
+test dynamic_rest_and_mcp_track_account_switches_and_logout_isolation ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/archived_chat_regressions.rs (target/debug/deps/archived_chat_regressions-7906afe0181c8e84)
+
+running 89 tests
+test accepts_status_read_when_started_after_write_completion ... ok
+test accepts_archived_snapshot_when_version_is_initial_equal_or_newer ... ok
+test accepts_status_update_when_envelope_reports_error_code_zero ... ok
+test accepts_account_event_when_uin_and_activation_generation_match ... ok
+test allows_itemless_list_sync_when_no_resync_is_pending_and_version_is_fresh ... ok
+test allows_item_bearing_list_sync_when_version_satisfies_current_and_pending_resync ... ok
+test builds_list_params_when_version_and_imei_are_provided ... ok
+test builds_status_update_params_when_toggling_split_inbox ... ok
+test applies_resync_snapshot_when_snapshot_version_matches_ack_version_with_items ... ok
+test builds_archive_group_params_when_archiving_group_thread ... ok
+test cancels_pending_resync_when_activation_generation_changes ... ok
+test clears_need_sync_when_update_response_flags_are_false ... ok
+test coalesces_resync_retry_spawn_when_retry_loop_is_already_running ... ok
+test builds_unarchive_direct_params_when_moving_direct_thread_to_priority ... ok
+test defaults_split_setting_to_false_when_account_has_no_saved_entry ... ok
+test defaults_split_setting_to_false_when_uin_is_missing_or_empty ... ok
+test disambiguates_group_from_direct_ids_when_checking_archived_membership ... ok
+test emits_direct_status_events_when_subsequent_cursor_poll_contains_status_update ... ok
+test excludes_archived_threads_from_priority_direct_and_groups_when_split_is_enabled ... ok
+test excludes_malformed_empty_dns_label_hosts_when_validating_label_origin ... ok
+test excludes_non_zalo_and_http_label_hosts_when_applied_via_service_map ... ok
+test excludes_non_zalo_and_http_label_hosts_when_remembered_or_assigned_directly ... ok
+test excludes_non_zalo_and_http_label_hosts_when_healing_from_verified ... ok
+test extracts_status_controls_when_ws_payload_has_object_and_stringified_data ... ok
+test extracts_archived_chat_controls_when_ws_payload_has_object_and_stringified_data ... ok
+test falls_back_to_verified_wpa_chat_when_wpa_chat_slot_is_empty ... ok
+test flags_status_resync_without_applying_replay_when_initial_cursor_poll_contains_status_update ... ok
+test ignores_malformed_archived_control_data_when_content_is_stringified_or_invalid ... ok
+test ignores_late_superseded_split_completion_when_newer_toggle_already_confirmed ... ok
+test ignores_malformed_status_control_data_when_content_is_stringified_or_invalid ... ok
+test ignores_stale_mark_pending_when_activation_generation_has_advanced ... ok
+test ignores_stale_record_pending_when_activation_generation_has_advanced ... ok
+test ignores_stale_reset_for_activation_when_activation_generation_has_advanced ... ok
+test ignores_stale_retry_finish_when_newer_retry_loop_is_active ... ok
+test includes_archived_threads_and_excludes_hidden_other_when_search_query_is_active ... ok
+test includes_archived_threads_in_standard_tabs_when_split_is_disabled ... ok
+test keeps_pending_split_choice_when_earlier_toggle_succeeds_before_newer_toggle_finishes ... ok
+test includes_valid_zalo_label_fallback_when_service_map_provides_https_zalo_host ... ok
+test includes_verified_label_and_wpa_chat_hosts_when_domains_are_initialized ... ok
+test keeps_resync_eval_pending_when_snapshot_omits_items ... ok
+test keeps_resync_pending_when_completed_snapshot_is_older_than_raised_required_version ... ok
+test keeps_resync_state_pending_when_completed_without_items ... ok
+test matches_only_non_hidden_archived_threads_when_other_tab_is_selected ... ok
+test parses_and_deduplicates_items_when_archived_list_response_is_valid ... ok
+test parses_archived_list_when_data_is_stringified_json ... ok
+test parses_archived_update_when_data_is_stringified_json ... ok
+test parses_status_setting_when_data_is_stringified_json ... ok
+test parses_status_setting_when_payload_is_flat_or_nested ... ok
+test preserves_archived_chat_controls_when_initial_cursor_poll_arrives ... ok
+test preserves_pending_move_in_ui_when_fresh_snapshot_arrives_before_move_completes ... ok
+test prevents_duplicate_retry_spawn_when_uncancelled_retry_loop_is_still_active ... ok
+test records_pending_resync_without_spawning_retry_when_follow_up_get_is_in_flight ... ok
+test rejects_account_event_when_active_account_switches_to_another_uin ... ok
+test rejects_archived_list_when_nested_data_error_code_is_nonzero ... ok
+test rejects_archived_list_when_response_is_not_a_json_object ... ok
+test rejects_archived_list_when_stringified_data_contains_an_error ... ok
+test omits_zpw_sek_cookie_when_label_domain_uses_http_or_non_zalo_host ... ok
+test rejects_archived_list_when_top_level_error_code_is_nonzero ... ok
+test rejects_archived_snapshot_when_version_is_older_than_current ... ok
+test rejects_archived_update_when_error_code_is_nonzero ... ok
+test rejects_archived_update_when_response_is_not_a_json_object ... ok
+test rejects_archived_update_when_stringified_data_contains_an_error ... ok
+test rejects_overlapping_status_read_when_write_completion_bumps_epoch ... ok
+test rejects_resync_snapshot_when_snapshot_version_is_older_than_ack_version ... ok
+test rejects_stale_same_uin_event_when_activation_generation_advances_after_roundtrip_switch ... ok
+test rejects_stale_synced_snapshot_in_thread_update_when_ack_version_is_newer ... ok
+test rejects_status_response_when_stringified_data_contains_an_error ... ok
+test rejects_status_setting_when_error_code_is_nonzero ... ok
+test rejects_status_setting_when_response_is_not_a_json_object ... ok
+test rejects_status_update_when_envelope_reports_nonzero_error_code ... ok
+test rejects_status_update_when_response_is_not_a_json_object ... ok
+test rejects_update_params_when_thread_id_is_empty_or_zero ... ok
+test removes_group_and_clears_pending_baseline_when_group_left_for_active_account ... ok
+test replaces_poisoned_label_slot_when_service_map_supplies_valid_https_zalo_host ... ok
+test restores_per_account_split_setting_when_account_has_saved_entry ... ok
+test returns_empty_item_list_when_archived_list_contains_empty_array ... ok
+test returns_empty_string_when_raw_archived_item_id_is_zero_or_blank ... ok
+test returns_none_items_when_archived_list_omits_items_field ... ok
+test returns_none_when_status_setting_field_is_absent ... ok
+test rolls_back_split_setting_to_confirmed_enabled_when_earlier_enable_succeeds_and_later_disable_fails ... ok
+test rolls_back_split_setting_to_synced_value_when_server_sync_arrives_during_failing_toggle ... ok
+test rolls_back_thread_to_other_when_earlier_archive_succeeds_and_later_unarchive_fails ... ok
+test rolls_back_thread_to_snapshot_membership_when_fresh_snapshot_arrives_during_failing_move ... ok
+test sets_need_sync_when_update_response_contains_need_sync_or_need_resync ... ok
+test strips_group_prefixes_when_normalizing_raw_archived_item_ids ... ok
+test sums_only_non_hidden_archived_unread_counts_when_counting_other_inbox_unread ... ok
+test suppresses_itemless_list_sync_when_resync_is_pending ... ok
+test seeds_zpw_sek_cookie_when_label_domain_is_valid_https_zalo_host ... ok
+test executes_queued_mutations_in_fifo_order_when_earlier_operation_takes_longer ... ok
+
+test result: ok. 89 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/auto_reply_regressions.rs (target/debug/deps/auto_reply_regressions-7e325ec8bd732e05)
+
+running 17 tests
+test an_account_never_exceeds_the_per_minute_cap ... ok
+test a_message_without_a_server_id_gets_no_reply ... ok
+test a_broken_account_file_is_neither_replaced_nor_migrated_over ... ok
+test distinct_server_messages_sharing_a_client_id_are_not_merged ... ok
+test an_unreadable_account_file_is_not_migrated_over ... ok
+test a_missing_account_file_starts_from_a_copy_of_the_shared_rules ... ok
+test history_from_before_the_account_was_seen_gets_no_reply ... ok
+test an_existing_account_file_wins_over_the_shared_rules ... ok
+test incoming_has_no_debug_that_could_print_message_text ... ok
+test outgoing_and_unmatched_messages_get_nothing ... ok
+test rules_belong_to_one_account ... ok
+test history_does_not_fill_the_dedupe_set_and_evict_an_answered_message ... ok
+test the_socket_and_http_copies_of_one_message_share_one_key ... ok
+test the_same_message_is_answered_once_across_polls_and_the_socket ... ok
+test timestamps_in_seconds_or_milliseconds_are_compared_alike ... ok
+test two_auto_repliers_cannot_ping_pong ... ok
+test socket_and_poll_share_one_hook_that_queues_plain_text_auto_replies ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/autostart.rs (target/debug/deps/autostart-dbba4d765cd0e7e8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/backup_crypto.rs (target/debug/deps/backup_crypto-54b02b5e017dd7cf)
+
+running 55 tests
+test accepts_regular_archive_entries ... ok
+test automatic_recovery_selects_only_a_verified_candidate ... ok
+test archive_import_recovers_group_prefixed_jxl ... ok
+test archive_import_preserves_existing_message_state_when_recovering_media ... ok
+test archive_import_stores_matched_jxl_with_its_message ... ok
+test cancelled_backup_import_does_not_write_messages_or_leave_staging ... ok
+test both_imports_reject_changed_archive_bytes ... ok
+test bound_history_is_not_exposed_by_local_api_when_logged_out ... ok
+test cancellation_after_message_writes_rolls_back_everything ... ok
+test colliding_existing_message_is_preserved_and_backup_message_is_idempotent ... ok
+test decrypts_complete_archive_and_removes_padding ... ok
+test decodes_jpeg_xl_backup_image ... ok
+test desktop_photo_variant_seven_is_renderable_as_a_photo ... ok
+test desktop_sender_can_be_account_id_instead_of_zero ... ok
+test desktop_system_record_without_sender_is_preserved ... ok
+test desktop_text_record_keeps_thread_id_and_server_time ... ok
+test desktop_type_four_is_a_sticker_not_a_video ... ok
+test desktop_video_cache_matches_exact_message_identity ... ok
+test desktop_video_is_labeled_for_attachment_display ... ok
+test decrypts_across_multiple_chunks_with_short_reads ... ok
+test desktop_archive_rejects_a_different_account_before_writing ... ok
+test duplicate_message_records_with_different_media_do_not_abort_import ... ok
+test existing_unbound_history_is_not_claimed_by_an_unverified_account ... ok
+test encrypted_import_reports_progress_without_leaking_records ... ok
+test history_profile_rejects_a_different_account ... ok
+test group_photo_does_not_select_direct_chat_variant ... ok
+test encrypted_desktop_backup_imports_through_private_staging ... ok
+test import_summary_counts_added_missing_and_unsupported_records ... ok
+test matches_desktop_media_name_only_when_message_identity_and_url_hash_agree ... ok
+test matches_group_media_only_when_group_id_and_url_match ... ok
+test matches_independent_aes_cbc_known_answer ... ok
+test imported_messages_with_distinct_ids_are_not_collapsed_on_load ... ok
+test imported_image_is_available_after_history_reload ... ok
+test merge_rolls_back_when_record_has_unknown_conversation ... ok
+test merging_backup_records_is_idempotent_and_preserves_existing_messages ... ok
+test recognizes_valid_v2_tar_header ... ok
+test record_without_server_time_is_retained_without_inventing_a_timestamp ... ok
+test opening_up_to_date_store_does_not_require_a_writer_lock ... ok
+test recovered_media_survives_merge_with_existing_live_message ... ok
+test rejects_archive_missing_end_markers ... ok
+test rejects_corrupt_or_truncated_header ... ok
+test rejects_duplicate_archive_destinations ... ok
+test rejects_invalid_backup_image ... ok
+test rejects_invalid_padding_and_partial_blocks ... ok
+test rejects_symlink_entries ... ok
+test rejects_windows_path_separator_in_archive_name ... ok
+test rejects_wrong_account_value ... ok
+test recovered_attachment_can_be_streamed_from_store ... ok
+test saved_photo_uses_original_url_match_even_when_thumbnail_is_larger ... ok
+test unknown_desktop_message_is_preserved_for_later_recovery ... ok
+test unsupported_backup_record_survives_normal_message_updates ... ok
+test validated_desktop_archive_merges_conversations_and_messages ... ok
+test concurrent_opens_can_upgrade_existing_history_safely ... ok
+test oversized_photo_keeps_original_and_stores_a_bounded_preview ... ok
+test shared_asset_copies_count_toward_projected_storage_budget ... ok
+
+test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.06s
+
+     Running tests/backup_store_regressions.rs (target/debug/deps/backup_store_regressions-df47f16108dd2f9b)
+
+running 8 tests
+test delete_for_me_resolves_a_restored_storage_alias_within_its_conversation ... ok
+test expiring_restored_media_removes_only_the_tombstoned_attachment ... ok
+test delete_for_me_limits_id_deletion_to_one_conversation_and_message ... ok
+test opening_a_newer_database_leaves_its_journal_mode_unchanged ... ok
+test hydration_restores_wire_identity_only_when_the_local_id_matches ... ok
+test persisting_restored_file_keeps_its_kind_even_with_a_generic_snapshot ... ok
+test single_thread_hydration_keeps_distinct_restored_ids_with_matching_content ... ok
+test migrating_v5_keeps_active_attachments_and_removes_recalled_ones ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/bridge_account_cache_regressions.rs (target/debug/deps/bridge_account_cache_regressions-29a81cbb40eee90c)
+
+running 7 tests
+test an_upload_in_progress_is_never_evicted_by_the_quota ... ok
+test a_staged_upload_is_registered_and_removed_when_done ... ok
+test each_account_has_its_own_bridge_root ... ok
+test the_bridge_writes_through_the_account_root ... ok
+test delete_cleans_legacy_shared_files_but_never_another_accounts_folder ... ok
+test a_hostile_file_name_stays_inside_the_conversation_folder ... ok
+test deleting_the_conversation_removes_a_leftover_upload_buffer ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/call_signal_failover_regressions.rs (target/debug/deps/call_signal_failover_regressions-8c1712b0102bf3c2)
+
+running 6 tests
+test failover_needs_the_same_activation_and_the_same_session_account ... ok
+test a_refused_guard_stops_before_the_next_host ... ok
+test an_unguarded_request_still_tries_every_host ... ok
+test an_allowed_second_host_answers_and_stops_the_loop ... ok
+test the_guard_is_asked_before_every_later_host ... ok
+test voicecall_requests_go_through_the_guarded_failover ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/call_signaling_regressions.rs (target/debug/deps/call_signaling_regressions-0bce25f862ffa4f1)
+
+running 5 tests
+test requestcall_401_media_path_keeps_exact_seven_keys ... ok
+test requestcall_401_supports_legacy_type_key_and_default_voice ... ok
+test format_call_init_error_redacts_encrypted_params_and_summarizes_transport ... ok
+test requestcall_401_preserves_video_type_request ... ok
+test voice_call_candidates_include_primary_and_fallback_trusted_hosts ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/call_ui_and_qr_regressions.rs (target/debug/deps/call_ui_and_qr_regressions-31bd3c2bdc78e1bd)
+
+running 5 tests
+test call_bottom_panel_heights_leave_margin_for_controls ... ok
+test call_top_bar_layout_fits_narrow_and_wide_viewports ... ok
+test call_incoming_columns_never_overlap_across_widths ... ok
+test qr_auth_candidates_include_primary_and_chat_fallback_deduped ... ok
+test qr_transport_error_redacts_secrets_and_preserves_cause_chain ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/canonical_group_id_regressions.rs (target/debug/deps/canonical_group_id_regressions-20d3aebb7ed8d478)
+
+running 5 tests
+test deduplicate_threads_merges_bare_and_prefixed_group_without_avatar ... ok
+test sync2_group_partition_and_conv_normalize_to_bare_numeric_gid ... ok
+test canonical_group_and_wire_id_helpers_strip_and_format_once ... ok
+test upsert_sync_batch_against_prefixed_group_writes_canonical_bare_gid ... ok
+test sqlite_v8_to_v9_migration_merges_duplicate_groups_and_is_idempotent ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/chat_culling_headless.rs (target/debug/deps/chat_culling_headless-66e668088c39d652)
+
+running 13 tests
+test case4_row_above_grows_and_the_anchor_stays ... ok
+test case3_insert_rows_at_top_keeps_the_anchor ... ok
+test case2_draws_about_the_viewport_plus_overscan ... ok
+test case6_history_image_and_new_message_in_one_frame_keep_the_anchor ... ok
+test case5_new_message_at_bottom_stays_at_bottom ... ok
+test case7_jump_to_far_unmeasured_row_lands_within_three_frames ... ok
+test case8b_click_held_across_frames_keeps_culling_and_rows_in_place ... ok
+test case9_row_with_open_menu_is_drawn_when_scrolled_out ... ok
+test should_cull_waits_for_a_decided_drag ... ok
+test case8_held_button_or_selection_draws_every_row ... ok
+test single_pass_budget_still_converges ... ok
+test wheel_input_is_not_undone_while_rows_get_measured ... ok
+test case1_total_height_matches_full_drawing_once_measured ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/chat_list_baseline.rs (target/debug/deps/chat_list_baseline-1383145d72390c13)
+
+running 2 tests
+test chat_list_baseline ... ignored, Run explicitly in release mode to measure the synthetic chat-list baseline
+test chat_rows_culling_baseline ... ignored, Run explicitly in release mode to measure row culling (wave 4b)
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ci_workflow_regressions.rs (target/debug/deps/ci_workflow_regressions-1954cc1b20deb430)
+
+running 2 tests
+test the_job_slice_stops_at_a_following_job ... ok
+test pull_requests_run_a_linux_and_a_windows_job_that_both_block ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/clear_thread_local_regressions.rs (target/debug/deps/clear_thread_local_regressions-ebb71ee58f416096)
+
+running 9 tests
+test a_failed_clear_puts_old_messages_back_with_new_ones_after ... ok
+test a_clear_runs_after_the_writes_queued_before_it_and_before_later_ones ... ok
+test clear_refuses_an_unsafe_account ... ok
+test failure_texts_are_vietnamese_and_name_the_cause ... ok
+test the_gui_no_longer_deletes_in_a_detached_thread ... ok
+test results_are_filtered_reported_and_restored ... ok
+test the_persist_thread_checks_the_account_and_reports_every_clear ... ok
+test a_queued_write_cannot_bring_cleared_messages_back ... ok
+test a_failing_clear_is_reported_and_rolled_back ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/clipboard_image_file.rs (target/debug/deps/clipboard_image_file-a4da891e7f4268bc)
+
+running 1 test
+test png_round_trip_and_existing_source_is_never_overwritten ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cloud_list_visibility.rs (target/debug/deps/cloud_list_visibility-74c3c05f4106abad)
+
+running 4 tests
+test cloud_only_pin_has_zero_visible_pins_without_mutating_saved_pins ... ok
+test cloud_is_hidden_until_searching ... ok
+test unknown_cloud_id_never_hides_a_row ... ok
+test account_change_uses_only_current_cloud_id ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/composer_layout_regressions.rs (target/debug/deps/composer_layout_regressions-0a6a72fea7a46cd5)
+
+running 12 tests
+test composer_always_stays_inside_the_window ... ok
+test chat_from_290px_shows_all_seven_buttons_without_a_menu ... ok
+test chat_268px_keeps_five_buttons_and_a_menu_with_hd_and_schedule ... ok
+test header_buttons_overflow_in_the_agreed_order ... ok
+test composer_lines_are_capped_at_five ... ok
+test header_title_keeps_140px_at_common_widths ... ok
+test drawer_and_audio_buttons_never_overflow ... ok
+test short_titles_need_less_room ... ok
+test threads_without_calls_still_fit ... ok
+test measured_composer_height_wins_over_the_estimate ... ok
+test toolbar_always_fits_one_row_and_keeps_the_sticker_button ... ok
+test hidden_buttons_keep_the_left_to_right_order ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/connection_state_regressions.rs (target/debug/deps/connection_state_regressions-059ffa22729943a6)
+
+running 25 tests
+test a_fast_http_verdict_during_cooldown_still_shows_the_banner_on_time ... ok
+test a_late_verdict_never_overwrites_a_recovery ... ok
+test a_late_verdict_never_overwrites_a_newer_refusal ... ok
+test a_refused_session_offers_no_retry ... ok
+test a_late_verdict_never_reaches_a_replacement_switch_or_sign_out ... ok
+test a_reconnect_wakes_the_gui_again_when_it_turns_into_offline ... ok
+test a_same_uin_replacement_hides_the_old_links_banner_and_starts_fresh ... ok
+test an_attempt_in_progress_offers_no_retry ... ok
+test banner_appears_only_after_three_seconds ... ok
+test a_visible_banner_does_not_disappear_when_it_turns_into_offline ... ok
+test a_verdict_applies_once_to_its_own_refusal ... ok
+test confirmed_expiry_is_left_to_the_login_screen_and_sticks ... ok
+test outage_start_survives_attempts_and_state_changes ... ok
+test recovery_before_the_threshold_never_shows_a_banner ... ok
+test retry_only_cuts_the_backoff_the_press_was_about ... ok
+test snapshot_fields_are_plain_data ... ok
+test texts_are_vietnamese_and_honest ... ok
+test the_board_only_shows_the_activation_on_screen ... ok
+test the_next_repaint_is_due_at_each_threshold ... ok
+test no_banner_takes_no_space ... ok
+test the_retry_ticket_names_the_generation_and_the_backoff ... ok
+test thresholds_match_the_design ... ok
+test an_idle_gui_schedules_the_next_threshold_itself ... ok
+test the_retry_button_follows_the_ticket_and_the_switch_guard ... ok
+test the_banner_is_one_line_of_fixed_height_in_any_window ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/data_directory_cli.rs (target/debug/deps/data_directory_cli-c1c8f8a72b7bdb60)
+
+running 4 tests
+test relative_storage_is_private_and_unrelated_cwd_state_is_untouched ... ok
+test default_cli_storage_and_version_does_not_prepare_storage ... ok
+test explicit_storage_is_stable_and_invalid_directory_fails_before_network ... ok
+test malformed_storage_options_fail_before_startup ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/data_sched_regressions.rs (target/debug/deps/data_sched_regressions-b8c29a034ec3b3b2)
+
+running 7 tests
+test deleting_an_account_removes_an_interrupted_startup_snapshot ... ok
+test issue233_relocate_preserves_source_and_dest_on_file_conflict ... ok
+test issue230_write_unique_file_atomic_handles_concurrent_same_name ... ok
+test issue233_relocate_moves_media_and_cache_cleanly ... ok
+test issue233_relocate_rejects_nested_and_parent_paths_preserving_source ... ok
+test issue235_delete_saved_account_in_handles_absent_and_unlocked_accounts ... ok
+test issue234_recover_stale_sending_messages_marks_failed_and_allows_edit ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/delete_conversation_data_regressions.rs (target/debug/deps/delete_conversation_data_regressions-c53a460f27ca6b87)
+
+running 14 tests
+test a_file_registered_under_the_canonical_data_dir_is_found_from_another_spelling ... ok
+test a_linked_cache_file_is_refused_and_its_target_kept ... ok
+test a_database_without_the_optional_tables_still_deletes ... ok
+test confirmation_and_success_texts ... ok
+test a_failed_step_before_commit_rolls_every_table_back ... ok
+test a_saved_item_whose_original_is_gone_says_so ... ok
+test an_edit_or_reminder_owned_by_another_thread_is_kept ... ok
+test only_registered_files_inside_the_thread_cache_are_removed ... ok
+test delete_thread_keeps_its_old_scope ... ok
+test every_related_table_follows_its_policy_and_the_control_is_intact ... ok
+test redirected_cache_directories_and_linked_files_are_refused ... ok
+test legacy_group_ids_of_scheduled_messages_are_matched_by_conversation_type ... ok
+test production_cleanup_removes_files_only_after_commit ... ok
+test production_paths_use_the_conversation_policy ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/delete_thread_regressions.rs (target/debug/deps/delete_thread_regressions-d35fc8bd72b7204c)
+
+running 16 tests
+test deleting_the_open_conversation_opens_its_visible_neighbour ... ok
+test gui_deletes_locally_first_and_never_by_stale_index ... ok
+test messages_arriving_during_a_pending_delete_are_kept_for_rollback ... ok
+test overlapping_failed_deletes_come_back_in_their_places ... ok
+test a_failed_step_before_commit_rolls_the_whole_delete_back ... ok
+test queue_flushes_earlier_writes_before_a_delete_and_keeps_order ... ok
+test delete_thread_is_atomic_and_reports_failure ... ok
+test removal_keeps_the_open_conversation_by_id ... ok
+test server_is_called_only_after_a_successful_local_delete ... ok
+test server_outcome_needs_an_explicit_success ... ok
+test delete_thread_leaves_other_threads_and_search_clean ... ok
+test worker_reports_local_and_server_results ... ok
+test store_delete_runs_in_one_transaction_without_ignored_errors ... ok
+test queue_driven_by_drain_cannot_resurrect_a_deleted_thread ... ok
+test queued_write_before_delete_cannot_bring_the_thread_back ... ok
+test write_after_delete_does_not_contain_the_thread ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/design_doc_sync.rs (target/debug/deps/design_doc_sync-9f7e487f476a145b)
+
+running 4 tests
+test typography_matches_the_type_scale ... ok
+test every_token_is_documented ... ok
+test typography_section_states_the_minimum_size ... ok
+test every_documented_color_matches_the_token ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/download_dir_regressions.rs (target/debug/deps/download_dir_regressions-fdaaef0b2472a648)
+
+running 13 tests
+test creates_unique_numbered_file_when_filename_collides ... ok
+test falls_back_to_os_downloads_dir_when_config_empty_or_whitespace ... ok
+test formats_explorer_select_arg_when_path_has_spaces_slashes_or_verbatim_prefix ... ok
+test auto_creates_nested_dir_when_configured_dir_missing ... ok
+test fails_without_creating_dest_when_cached_copy_target_is_file ... ok
+test copies_cached_video_flat_without_overwrite_when_custom_dir_configured ... ok
+test rejects_explorer_select_arg_when_path_empty_or_contains_quote ... ok
+test returns_explicit_error_when_configured_path_is_existing_file ... ok
+test resolves_custom_dir_when_configured_with_surrounding_whitespace ... ok
+test rejects_unsafe_filename_when_traversal_or_separator_passed ... ok
+test strips_windows_path_prefix_when_url_has_backslashes_and_hint_empty ... ok
+test sanitizes_traversal_filename_when_saving_media_or_attachment ... ok
+test keeps_internal_storage_cache_separate_when_user_download_dir_changes ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/download_regressions.rs (target/debug/deps/download_regressions-4c2fbb076a9e5a33)
+
+running 25 tests
+test a_download_runs_only_for_the_account_and_session_generation_it_was_accepted_in ... ok
+test a_body_shorter_than_announced_is_never_published ... ok
+test a_broken_stream_resumes_with_range_and_if_range ... ok
+test a_stalled_body_without_resume_support_is_an_error_and_leaves_nothing ... ok
+test a_resumed_segment_that_ends_early_is_never_published ... ok
+test a_slow_download_longer_than_the_old_total_limit_completes ... ok
+test cancel_ends_the_wait_for_headers_at_once ... ok
+test cancel_after_the_last_byte_is_honoured_before_publishing ... ok
+test an_aborted_task_removes_its_files_and_its_registration ... ok
+test cancel_during_a_hung_resume_request_stops_at_once ... ok
+test constants_match_the_plan ... ok
+test content_range_parsing_is_complete_and_strict ... ok
+test disk_failures_are_terminal_and_never_resumed ... ok
+test errors_never_show_their_text_in_debug_output ... ok
+test cancel_while_reading_stops_at_once_and_leaves_nothing ... ok
+test http_errors_reserve_nothing ... ok
+test notice_text_stays_short ... ok
+test existing_files_and_part_files_are_never_overwritten_or_deleted ... ok
+test failed_and_stalled_resume_requests_give_up_after_the_limit ... ok
+test reserve_creates_both_files_fresh_and_its_guard_removes_only_them ... ok
+test the_registry_cancels_one_or_all_downloads ... ok
+test response_headers_that_never_come_stop_after_the_idle_limit ... ok
+test without_a_strong_etag_a_broken_download_is_never_resumed ... ok
+test unsafe_resume_answers_are_refused_and_nothing_is_published ... ok
+test each_download_notice_gets_a_bounded_row ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/edit_message_regressions.rs (target/debug/deps/edit_message_regressions-69e183c1898dea24)
+
+running 16 tests
+test can_edit_needs_a_confirmed_server_id ... ok
+test editing_another_message_keeps_both_texts ... ok
+test client_only_identity_is_not_editable ... ok
+test edit_commit_no_longer_ignores_the_recall_result ... ok
+test no_text_is_ever_lost ... ok
+test only_a_clean_recall_sends_the_replacement ... ok
+test only_an_explicit_zero_error_code_is_a_successful_recall ... ok
+test other_thread_gets_the_text_in_its_draft ... ok
+test recall_failures_reopen_the_edit_in_the_same_thread ... ok
+test replacement_send_also_needs_an_explicit_success ... ok
+test resend_failure_puts_the_text_in_the_composer ... ok
+test toasts_match_the_plan ... ok
+test empty_submit_reaches_the_edit_cancel_branch ... ok
+test edit_mode_never_sends_attachments_or_stickers ... ok
+test gui_wires_edit_failures ... ok
+test unchanged_edit_sends_nothing_and_keeps_composer_state ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/exit_flush_regressions.rs (target/debug/deps/exit_flush_regressions-9b90344572e59635)
+
+running 3 tests
+test every_unfinished_write_is_reported ... ok
+test the_warning_is_vietnamese ... ok
+test on_exit_checks_both_queues_and_warns ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/expire_generation_regressions.rs (target/debug/deps/expire_generation_regressions-02cc65a41ab9a985)
+
+running 4 tests
+test the_generation_check_happens_inside_the_session_lock ... ok
+test every_expiry_caller_passes_its_own_generation ... ok
+test the_sticker_send_captures_its_generation_with_its_snapshot ... ok
+test the_account_only_expiry_no_longer_exists ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/expiry_marker_regressions.rs (target/debug/deps/expiry_marker_regressions-8e6f6ef1fb98eabe)
+
+running 9 tests
+test a_fresh_login_clears_the_marker ... ok
+test a_restart_with_an_unmarked_session_file_still_sees_the_expiry ... ok
+test deleting_a_saved_account_removes_its_marker ... ok
+test the_app_wires_the_marker_into_startup_login_and_expiry ... ok
+test recording_marks_both_the_marker_and_the_snapshot ... ok
+test unsafe_account_ids_never_reach_the_file_system ... ok
+test the_marker_is_written_even_when_the_snapshot_cannot_be_marked ... ok
+test saving_the_snapshot_from_an_unmarked_session_keeps_the_mark ... ok
+test switching_back_to_an_account_with_a_marker_is_refused ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/feed_lifecycle.rs (target/debug/deps/feed_lifecycle-51e966df9ef09968)
+
+running 6 tests
+test disabled_start_and_queued_command_do_no_work ... ok
+test account_and_epoch_changes_revoke_old_requests ... ok
+test active_request_finishes_normally_and_cancel_is_sticky ... ok
+test cancellation_drops_inflight_work_before_later_steps ... ok
+test rapid_reenable_never_accepts_an_old_result ... ok
+test ui_gates_scan_and_render_before_feed_work ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/floating_pane.rs (target/debug/deps/floating_pane-3b838f5750042069)
+
+running 7 tests
+test a_window_grown_across_the_screen_comes_back_narrow_and_off_the_rail ... ok
+test first_open_is_centered_in_the_page_not_the_screen ... ok
+test a_window_dragged_off_the_page_is_moved_back_inside ... ok
+test maximized_contents_stay_in_a_readable_column ... ok
+test restore_keeps_the_last_place_and_size ... ok
+test small_pages_keep_the_window_inside_even_below_its_minimum ... ok
+test unusable_saved_rects_fall_back_to_the_default ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/focus_ring_regressions.rs (target/debug/deps/focus_ring_regressions-717bc453da5aa235)
+
+running 3 tests
+test modality_follows_the_latest_input ... ok
+test ring_shows_only_for_keyboard_focus ... ok
+test ring_geometry_matches_the_plan ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/font_icon_and_shortcut_regressions.rs (target/debug/deps/font_icon_and_shortcut_regressions-5e3e1311b1ecdcf4)
+
+running 12 tests
+test code_block_copy_button_is_labelled_in_vietnamese ... ok
+test conversation_navigation::new_shortcuts_do_not_reuse_existing_keys ... ok
+test conversation_navigation::empty_list_goes_nowhere ... ok
+test conversation_navigation::no_current_row_starts_from_the_matching_end ... ok
+test conversation_navigation::no_unread_threads_means_no_unread_step ... ok
+test conversation_navigation::quick_switch_ignores_diacritics_and_case ... ok
+test conversation_navigation::steps_stop_at_both_ends_of_the_list ... ok
+test conversation_navigation::unread_steps_skip_read_threads ... ok
+test fonts_without_private_use_glyphs_are_left_alone ... ok
+test nothing_to_migrate_on_a_clean_profile ... ok
+test legacy_shortcuts_are_planned_by_location ... ok
+test private_use_glyphs_are_dropped_and_text_glyphs_kept ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/frame_event_budget_baseline.rs (target/debug/deps/frame_event_budget_baseline-081f494bfce08f5b)
+
+running 1 test
+test live_pass_fixed_cost_and_login_screen_work ... ignored, Run explicitly to print the P5 measurements
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/frame_event_budget_regressions.rs (target/debug/deps/frame_event_budget_regressions-25edbe5b21b93275)
+
+running 14 tests
+test batches_of_another_account_or_turn_or_kind_are_not_folded ... ok
+test a_batch_with_an_unlisted_or_aliased_conversation_is_not_folded ... ok
+test batches_of_another_account_turn_are_not_folded ... ok
+test budget_stops_after_the_deadline_once_something_was_handled ... ok
+test budget_always_lets_the_first_event_through ... ok
+test cache_drops_a_load_overtaken_by_an_invalidation ... ok
+test cache_refreshes_after_the_interval ... ok
+test cache_reloads_when_the_current_account_changes ... ok
+test cache_requests_one_load_and_serves_it ... ok
+test cache_retries_after_a_lost_load ... ok
+test folding_stops_at_the_cap_and_at_an_empty_queue ... ok
+test listed_batches_of_one_turn_fold_in_order ... ok
+test consecutive_batches_fold_in_order_and_keep_every_item ... ok
+test default_budget_is_half_a_60hz_frame ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fts_search_and_unread_regressions.rs (target/debug/deps/fts_search_and_unread_regressions-f3c6d3f8b406643a)
+
+running 6 tests
+test match_expression_folds_d_and_quotes_prefix_terms ... ok
+test send_file_paths_are_confined_to_allowed_roots ... ok
+test advanced_search_uses_fts_for_words_and_keeps_operators ... ok
+test fts_index_is_created_backfilled_and_kept_in_sync ... ok
+test unread_threads_follow_numeric_read_points ... ok
+test fts_backfills_existing_rows_on_upgrade ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/generation_cell_regressions.rs (target/debug/deps/generation_cell_regressions-dfc27a6b1f85885c)
+
+running 11 tests
+test batch_applies_only_to_the_current_generation_of_the_active_account ... ok
+test control_poll_is_a_consumer_and_drops_superseded_batches_before_side_effects ... ok
+test generation_changes_never_await_a_poll_lock ... ok
+test logout_aborts_pending_logins_before_locking_the_session ... ok
+test every_generation_change_replaces_both_states_inside_the_session_lock ... ok
+test raw_control_poll_does_not_dispatch_file_done ... ok
+test replace_does_not_wait_for_a_poll_holding_the_old_generation ... ok
+test writers_of_one_generation_are_serialized_without_lost_updates ... ok
+test message_poll_and_refresh_drop_results_of_a_superseded_generation ... ok
+test logins_and_phone_sync_use_the_current_generation ... ok
+test poll_states_are_generation_cells_replaced_by_one_helper ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/glyph_coverage_regressions.rs (target/debug/deps/glyph_coverage_regressions-7e33a305761951e7)
+
+running 3 tests
+test light_mode_is_linear ... ok
+test out_of_range_coverage_is_clamped ... ok
+test dark_mode_lifts_fringe ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/group_privacy_toggle_regressions.rs (target/debug/deps/group_privacy_toggle_regressions-0c616a7ceefcc3f3)
+
+running 19 tests
+test display_rules ... ok
+test clear_forgets_everything ... ok
+test failed_wipe_keeps_saves_in_flight_and_rereads_deferred_ones ... ok
+test other_account_result_is_ignored ... ok
+test read_error_becomes_failed ... ok
+test reopening_the_section_reads_again ... ok
+test reopening_while_saving_reads_again_after_the_write ... ok
+test save_failure_reloads_instead_of_assuming_the_target ... ok
+test save_only_starts_from_a_known_value ... ok
+test save_success_flips_to_target ... ok
+test stale_or_foreign_save_result_is_ignored ... ok
+test stale_sequence_is_ignored ... ok
+test toggle_never_flips_before_the_write_lands ... ok
+test unseen_thread_loads_once_while_visible ... ok
+test reads_wait_for_the_wipe_and_duplicate_wipes_are_refused ... ok
+test wipe_waits_for_queued_writes_and_blocks_privacy_writes ... ok
+test privacy_flag_defaults_off_and_round_trips_in_sqlite ... ok
+test checked_read_reports_query_errors ... ok
+test workspace_section_no_longer_opens_the_store ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/held_send_result_regressions.rs (target/debug/deps/held_send_result_regressions-2e43843ef0c7c9a8)
+
+running 6 tests
+test confirmation_on_held_copy_survives_a_failed_delete ... ok
+test failure_on_held_copy_marks_the_echo ... ok
+test held_copy_is_found_by_id_then_by_echo ... ok
+test owner_index_matches_thread_of_rules ... ok
+test shown_thread_wins_and_is_not_marked_held ... ok
+test gui_send_results_reach_held_copies_and_never_persist_them ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/history_cursor_pages.rs (target/debug/deps/history_cursor_pages-bf6e33eaaad636c6)
+
+running 9 tests
+test cursor_follows_the_last_row_read_not_ram ... ok
+test cli_msg_id_lookups_use_partial_index ... ok
+test only_explicit_load_more_with_a_trusted_cursor_reads_a_page ... ok
+test history_page_queries_use_thread_index_without_temp_sort ... ok
+test exact_multiple_ends_with_an_empty_reached_start_page ... ok
+test undated_rows_come_once_with_the_first_page_only ... ok
+test paging_to_the_start_hydrates_the_same_messages_as_the_old_window ... ok
+test a_gui_trim_stops_the_cursor_even_after_new_messages_lift_the_count ... ok
+test walking_30000_rows_in_pages_of_297_reads_each_row_once_in_order ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.89s
+
+     Running tests/history_pagination_regressions.rs (target/debug/deps/history_pagination_regressions-016585b41b1ed245)
+
+running 14 tests
+test decide_history_load_outcome_never_locks_out_on_transient_error ... ok
+test decide_history_load_outcome_uses_raw_rows_for_local_exhaustion_and_silences_dm_auto_hydrate ... ok
+test history_window_edge_only_trusts_a_full_successful_read ... ok
+test hydrate_single_thread_returns_raw_rows_before_ram_dedup ... ok
+test local_db_window_escalates_past_duplicate_window_and_resets_on_progress ... ok
+test next_cloud_page_action_continues_when_page_has_no_new_messages_but_cursor_advances ... ok
+test count_messages_tracks_total_rows_beyond_page_limit ... ok
+test oldest_server_msg_id_skips_local_synthetic_ids ... ok
+test should_auto_hydrate_thread_hydrates_dm_once_then_stops_on_subsequent_clicks ... ok
+test should_auto_hydrate_thread_hydrates_first_open_past_preload_count ... ok
+test trim_below_window_keeps_untimed_rows_and_reads_seconds_as_milliseconds ... ok
+test history_persist_preserves_stored_vanish_and_read_point ... ok
+test oldest_msg_id_skips_zero_and_synthetic_ids ... ok
+test history_load_trims_a_stale_block_held_below_the_window ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/hit_target_regressions.rs (target/debug/deps/hit_target_regressions-90099435f1c61d28)
+
+running 4 tests
+test only_the_short_axis_grows ... ok
+test large_enough_rects_are_untouched ... ok
+test minimum_target_is_the_wcag_aa_size ... ok
+test small_rects_grow_around_their_center ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/hydrate_match_index.rs (target/debug/deps/hydrate_match_index-6f8ffae92a172ec0)
+
+running 5 tests
+test first_match_prefers_the_earliest_position ... ok
+test ts_close_matches_the_old_five_second_rule ... ok
+test index_picks_the_same_message_as_the_linear_scan_for_stored_rows ... ok
+test hydrating_near_duplicate_rows_still_merges_them ... ok
+test index_picks_the_same_message_as_the_linear_scan_for_tombstones ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/image_print_regressions.rs (target/debug/deps/image_print_regressions-b5e622c4ad134647)
+
+running 11 tests
+test fill_full_page_fills_entire_canvas_and_center_crops_without_distortion ... ok
+test effective_print_dpi_and_all_paper_sizes_are_consistent ... ok
+test fit_in_page_keeps_entire_image_centered_within_margins_without_cropping ... ok
+test multi_up_grid_scale_and_alignment_place_tiles_within_bounds ... ok
+test legacy_print_options_json_deserializes_with_safe_defaults ... ok
+test decode_and_bottom_up_bgra_composite_alpha_onto_white ... ok
+test paper_size_and_auto_orientation_match_image_aspect ... ok
+test parse_lpstat_output_extracts_default_and_printers_sorted ... ok
+test print_options_serde_defaults_and_copies_clamping ... ok
+test transforms_rotate_flip_and_color_modes_produce_expected_pixels ... ok
+test render_page_png_bytes_applies_margins_for_fit_and_bleed_for_full_page ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.58s
+
+     Running tests/ime_commit_integration.rs (target/debug/deps/ime_commit_integration-b3f52d6e23305b80)
+
+running 2 tests
+test linux::commit_without_preedit_is_inserted ... ok
+test commit_is_dropped_when_no_composition_started ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/in_chat_db_search.rs (target/debug/deps/in_chat_db_search-f13eaeab42475fd8)
+
+running 11 tests
+test continue_is_offered_only_while_older_rows_remain ... ok
+test matching_follows_the_ram_filter_for_short_folded_and_punctuated_queries ... ok
+test hits_already_in_ram_are_left_to_the_chat_view ... ok
+test stale_replies_are_dropped ... ok
+test search_page_reads_the_thread_index_without_sorting ... ok
+test starred_filter_reads_saved_items ... ok
+test substring_123_finds_the_same_three_messages_as_ram ... ok
+test starred_filter_survives_reopening_the_store ... ok
+test the_row_budget_reports_progress_with_a_date ... ok
+test batches_continue_without_gaps_or_repeats ... ok
+test first_batch_latency_at_10000_messages ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.09s
+
+     Running tests/in_chat_filter.rs (target/debug/deps/in_chat_filter-379b4478ea4218a2)
+
+running 7 tests
+test data_version_moves_on_bumps_and_on_unannounced_changes ... ok
+test cache_is_reused_until_its_key_or_the_data_changes ... ok
+test filtering_starts_with_a_query_or_the_star_flag ... ok
+test prepared_query_matches_exactly_like_the_allocating_one ... ok
+test visible_rows_cover_the_tail_or_the_picked_list ... ok
+test filter_results_equal_the_old_filter_with_and_without_stars ... ok
+test a_change_deep_in_history_is_seen_within_a_full_check_period ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/load_around_message.rs (target/debug/deps/load_around_message-6e4ec2e2b501ceba)
+
+running 12 tests
+test block_plan_sizes ... ok
+test late_replies_are_dropped ... ok
+test lookups_use_indexes ... ok
+test echo_and_server_row_of_one_message_count_once ... ok
+test missing_targets_and_other_conversations_do_not_match ... ok
+test target_is_found_by_msg_id_client_id_and_local_echo ... ok
+test count_between_is_exclusive_and_per_thread ... ok
+test two_messages_sharing_an_id_are_ambiguous ... ok
+test undated_target_loads_with_the_newest_page ... ok
+test without_a_stored_anchor_the_block_starts_at_the_newest_row ... ok
+test block_joins_the_target_to_the_gui_rows_without_gaps_or_duplicates ... ok
+test the_block_is_capped_at_3000_rows ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+     Running tests/location_map_integration.rs (target/debug/deps/location_map_integration-a82f6127b002ab76)
+
+running 34 tests
+test fetch_and_stitch_map_preview_produces_exact_viewport_dimensions ... ok
+test decode_map_tile_png_rejects_non_png_formats ... ok
+test fetch_map_tile_bounded_ignores_symlink_in_cache_dir ... ok
+test location_unit_tests::extract_location_from_wire_rejects_generic_xy_on_non_location_types ... ok
+test location_unit_tests::extract_location_from_wire_handles_nested_params_and_aliases ... ok
+test location_unit_tests::parse_diacritic_case_whitespace_and_signed_variants ... ok
+test location_unit_tests::parse_geo_uri_and_map_urls ... ok
+test location_unit_tests::parse_geo_uri_is_linear_on_repeated_prefixes ... ignored, wall-clock bound flakes on a loaded machine; run with --ignored on an idle one
+test location_unit_tests::parse_labeled_location_preserves_place_name ... ok
+test location_unit_tests::parse_map_url_rejects_spoofed_hosts ... ok
+test location_unit_tests::parse_nfd_vietnamese_and_multi_geo_uri ... ok
+test location_unit_tests::parse_standard_vietnamese_coordinate_text ... ok
+test location_unit_tests::parse_vietnamese_coord_clause_is_linear_on_unclosed_parens ... ignored, wall-clock bound flakes on a loaded machine; run with --ignored on an idle one
+test location_unit_tests::reject_non_location_text_and_invalid_coords ... ok
+test location_unit_tests::url_builders_and_cache_paths_are_safe_and_canonical ... ok
+test location_unit_tests::web_mercator_known_answer_vectors_and_boundary_clamping ... ok
+test map_tile_fetch_handles_http_errors_oversize_and_corrupt_bodies ... ok
+test hydrate_single_thread_restores_structured_location_metadata ... ok
+test map_tile_fetch_sends_osm_user_agent_zero_cookies_and_caches_to_disk ... ok
+test merge_message_metadata_enriches_existing_location_fields ... ok
+test map_tile_redirect_never_sends_cookie_referer_or_origin ... ok
+test prune_map_tile_cache_enforces_count_size_and_ttl_and_skips_symlinks ... ok
+test location_unit_tests::stitch_tiles_centered_places_target_coordinate_at_canvas_center ... ok
+test resolved_location_ignores_vanished_and_deleted_placeholders ... ok
+test partial_tile_failure_returns_error_so_preview_stays_retryable ... ok
+test recalled_location_message_stays_recalled_after_sqlite_restart ... ok
+test sqlite_hydration_ignores_deleted_and_vanished_location_tombstones ... ok
+test tui_location_body_preserves_surrounding_text_and_label_mismatch ... ok
+test vanished_location_message_clears_location_and_is_not_openable_in_tui ... ok
+test wire_location_skips_invalid_href_and_uses_map_url_alias ... ok
+test wire_location_with_thumb_and_href_is_not_misclassified ... ok
+test sqlite_roundtrip_preserves_structured_location_and_hydrates_legacy_text_rows ... ok
+test decode_map_tile_png_rejects_oversized_dimensions_and_decompression_bomb ... ok
+test truncated_png_disk_cache_is_evicted_and_refetched ... ok
+
+test result: ok. 32 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/log_redaction_regressions.rs (target/debug/deps/log_redaction_regressions-25787ab0f2a722f0)
+
+running 9 tests
+test envelope_summary_never_echoes_string_values_of_known_fields ... ok
+test auth_rejection_keeps_code_and_length_only ... ok
+test bridge_errors_drop_the_token_url ... ok
+test header_names_only ... ok
+test envelope_summary_keeps_only_shape ... ok
+test url_host_and_path_drops_query_and_userinfo ... ok
+test tg_client_debug_hides_token ... ok
+test session_source_logs_without_query_or_bodies ... ok
+test socket_source_no_longer_formats_payloads_into_errors ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/login_attempt_regressions.rs (target/debug/deps/login_attempt_regressions-28cfb9d70c7b6678)
+
+running 13 tests
+test a_new_qr_request_discards_a_queued_success_before_and_after_the_clear ... ok
+test install_and_generation_capture_are_atomic_for_each_attempt ... ok
+test install_runs_while_the_session_guard_is_held ... ok
+test an_older_attempt_cannot_publish_before_the_newer_one_either ... ok
+test installed_success_is_delivered_even_when_a_password_attempt_starts_and_fails ... ok
+test login_info_config_must_be_an_object ... ok
+test newer_attempt_wins_even_when_the_older_finishes_last ... ok
+test progress_and_failures_of_a_replaced_attempt_are_dropped_when_consumed ... ok
+test same_uin_relogin_is_decided_by_attempt_not_by_account ... ok
+test success_is_published_inside_the_guarded_section_in_installation_order ... ok
+test switch_logout_or_wipe_supersedes_a_pending_attempt ... ok
+test switch_interleaving_never_leaves_the_marker_on_the_wrong_session ... ok
+test the_lock_is_free_while_authentication_is_suspended ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/login_layout_regressions.rs (target/debug/deps/login_layout_regressions-32a13e4b785c4279)
+
+running 6 tests
+test format_qr_error_summary_strips_boilerplate_and_classifies_causes ... ok
+test format_qr_remaining_formats_mm_ss ... ok
+test narrow_widths_collapse_to_single_column_without_overflow ... ok
+test desktop_widths_use_two_column_split_within_bounds ... ok
+test non_finite_or_zero_viewports_do_not_panic ... ok
+test blur_qr_color_image_reduces_module_contrast_and_preserves_size ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/login_lock_regressions.rs (target/debug/deps/login_lock_regressions-a3cc6cbc3ab54735)
+
+running 7 tests
+test password_login_works_on_a_copy ... ok
+test password_login_without_login_info_reports_failure ... ok
+test qr_login_works_on_a_copy ... ok
+test switch_logout_forget_and_wipe_supersede_pending_logins ... ok
+test stale_attempts_cannot_send_progress_or_failure ... ok
+test login_events_carry_their_attempt_and_the_gui_checks_it_first ... ok
+test every_session_clear_forgets_the_installed_attempt_under_the_lock ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/macos_ui_regressions.rs (target/debug/deps/macos_ui_regressions-133192a0500b37c8)
+
+running 5 tests
+test collapsible_nav_slides_between_rail_and_source_list ... ok
+test labeled_source_list_only_on_wide_windows ... ok
+test bubble_corners_tighten_on_the_sender_side_inside_a_cluster ... ok
+test window_controls_follow_platform_with_env_override ... ok
+test macos_palettes_keep_aa_text_contrast_in_both_modes ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/media_audio_latency_regressions.rs (target/debug/deps/media_audio_latency_regressions-632014bd92274573)
+
+running 6 tests
+test capture_buffer_bounds_tx_backlog_below_120ms ... ok
+test playback_buffer_caps_massive_startup_burst_to_target_window ... ok
+test playback_buffer_crossfades_overflow_splice_without_hard_step ... ok
+test stale_media_datagram_classifier_drops_rtp_and_preserves_control_and_rtcp ... ok
+test capture_resampler_preserves_exact_duration_across_rates ... ok
+test playback_resampler_drains_at_exact_realtime_rate_across_output_rates ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/media_owner_regressions.rs (target/debug/deps/media_owner_regressions-7d73753e1c9ec87a)
+
+running 7 tests
+test an_empty_or_unsafe_owner_has_no_media_folder ... ok
+test a_switch_between_capture_and_write_keeps_the_owner_folder ... ok
+test two_accounts_map_to_their_own_folders ... ok
+test a_session_names_the_owner_of_its_media ... ok
+test every_gui_fetch_carries_the_gui_media_scope ... ok
+test worker_and_chat_writes_use_the_request_owner ... ok
+test clipboard_screenshot_and_legacy_avatar_use_the_owner_folder ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/media_resources_regressions.rs (target/debug/deps/media_resources_regressions-f75285b4d5919ddb)
+
+running 9 tests
+test bounded_status_and_cancellation ... ok
+test chunked_overflow_and_offline_are_distinct ... ok
+test lru_accounting_evicts_and_touches ... ok
+test existing_partial_is_not_deleted ... ok
+test identity_and_account_isolation ... ok
+test prune_removes_cache_only_and_preserves_saved_originals ... ok
+test streams_atomic_private_original ... ok
+test queue_bounds_active_jobs ... ok
+test cancellation_removes_partial_without_publication ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/media_rtcp_nack_regressions.rs (target/debug/deps/media_rtcp_nack_regressions-c1dda84224627346)
+
+running 7 tests
+test rx_stats_computes_rfc3550_interarrival_jitter_and_loss ... ok
+test parse_rtcp_nack_extracts_pid_and_blp_from_compound_sr_sdes_nack ... ok
+test twcc_rtp_header_extension_roundtrips_with_opus_and_voip_log_parsers ... ok
+test video_nack_cache_supports_256_slot_window_and_cooldown ... ok
+test audio_rtcp_sr_sdes_matches_wire_layout_and_roundtrips_with_voip_log ... ok
+test twcc_feedback_tracker_builds_valid_rfc_pt205_fmt15_with_losses_deltas_and_wrap ... ok
+test audio_nack_cache_retrieves_recent_packets_and_enforces_cooldown_and_wrap ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/mem_compact_regressions.rs (target/debug/deps/mem_compact_regressions-4cafd190c47c3e20)
+
+running 6 tests
+test inactive_thread_trim_preserves_active_and_keeps_newest_inactive_messages ... ok
+test resource_lru_shrinks_without_evicting_protected_entries ... ok
+test compact_text_compresses_synthetic_zalo_json_and_round_trips ... ok
+test compressed_text_cache_enforces_entry_and_byte_budgets ... ok
+test zstd_decompression_respects_output_limits ... ok
+test message_store_bounds_cache_and_compact_maintenance_succeeds_in_memory ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/member_lookup.rs (target/debug/deps/member_lookup-e9791c649a09358d)
+
+running 3 tests
+test another_account_or_group_rebuilds_and_clear_forgets ... ok
+test lookup_is_reused_until_a_contact_or_member_changes ... ok
+test maps_equal_the_per_frame_build_they_replace ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/mention_draft_regressions.rs (target/debug/deps/mention_draft_regressions-abee1e620443e75e)
+
+running 7 tests
+test confirmed_vietnamese_name_does_not_reopen_after_more_text ... ok
+test clearing_sending_and_switching_owner_forget_confirmations ... ok
+test edits_shift_or_invalidate_mentions_and_new_at_is_independent ... ok
+test legacy_query_reproduces_reopening_but_confirmed_range_suppresses_it ... ok
+test a_bare_at_sign_is_not_mistaken_for_a_dismissed_query ... ok
+test replacement_preserves_quote_body_suffix_and_places_cursor_after_space ... ok
+test both_notification_variants_are_created_without_activation ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/message_identity_integration.rs (target/debug/deps/message_identity_integration-aab83e9a5b17c53f)
+
+running 25 tests
+test ambiguous_client_reference_does_not_consume_pending_rows ... ok
+test distinct_server_ids_survive_when_text_and_time_match ... ok
+test differing_direction_or_wire_sender_does_not_merge ... ok
+test invalid_numeric_wire_ids_do_not_establish_identity ... ok
+test group_history_preserves_distinct_server_ids_when_text_and_time_match ... ok
+test client_only_packets_are_idempotent_in_previews_and_group_history ... ok
+test distinct_wire_server_ids_survive_when_legacy_client_alias_collides ... ok
+test live_echo_merges_into_an_existing_restored_row ... ok
+test merging_restored_media_does_not_revive_a_recalled_outgoing_message ... ok
+test merging_restored_media_does_not_revive_a_vanished_message ... ok
+test pending_echo_reconciles_when_client_reference_matches_exactly ... ok
+test missing_or_conflicting_identity_never_falls_back_to_text ... ok
+test legacy_stored_client_id_reconciles_without_changing_canonical_id ... ok
+test recalled_incoming_message_keeps_its_restored_media ... ok
+test preview_parser_retains_legacy_id_and_explicit_wire_namespaces ... ok
+test render_window_grows_only_by_rows_newer_than_its_newest ... ok
+test previews_preserve_distinct_server_ids_and_reconcile_exact_client_echoes ... ok
+test render_window_keeps_its_size_for_a_thread_that_was_empty ... ok
+test restored_alias_uses_wire_server_id_for_actions ... ok
+test restored_row_does_not_merge_across_conflicting_wire_server_ids ... ok
+test restored_row_enriches_live_row_without_replacing_action_id ... ok
+test restored_wire_enriches_a_unique_legacy_client_only_row ... ok
+test wire_identity_reconciles_and_metadata_enrichment_is_idempotent ... ok
+test render_window_ignores_rows_filling_gaps_below_its_top ... ok
+test repeated_large_merge_preserves_distinct_messages ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+     Running tests/message_reminder_ack_regressions.rs (target/debug/deps/message_reminder_ack_regressions-bca9c5265ee6af42)
+
+running 10 tests
+test a_switched_account_or_a_new_sign_in_of_the_same_uin_acknowledges_nothing ... ok
+test a_reclaim_while_hidden_adds_nothing_twice ... ok
+test an_unacknowledged_reminder_comes_back ... ok
+test nothing_is_acknowledged_until_a_frame_really_draws_the_banner ... ok
+test a_reminder_dropped_before_drawing_is_shown_again_after_the_reclaim_delay ... ok
+test only_the_reminders_on_the_banner_are_acknowledged ... ok
+test claim_errors_are_reported_not_swallowed ... ok
+test claiming_does_not_delete_and_acknowledging_does ... ok
+test the_banner_counts_as_drawn_only_after_its_sizing_pass ... ok
+test only_claimed_reminders_are_acknowledged_and_not_yet_due_stay_untouched ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/message_search.rs (target/debug/deps/message_search-3f7e145a6e04eb16)
+
+running 5 tests
+test each_settled_query_is_searched_once ... ok
+test database_hits_follow_memory_hits_without_repeats ... ok
+test late_results_for_an_old_query_are_dropped ... ok
+test database_hits_stop_at_the_limit ... ok
+test search_waits_for_a_pause_in_typing ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/message_search_states.rs (target/debug/deps/message_search_states-c8623e6a071a5361)
+
+running 4 tests
+test search_has_three_outcomes ... ok
+test the_same_text_in_two_threads_is_two_hits ... ok
+test a_hit_without_id_falls_back_to_thread_and_text ... ok
+test the_gui_keeps_ids_and_states ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/mute_sync_regressions.rs (target/debug/deps/mute_sync_regressions-f2fed18ba06866c7)
+
+running 11 tests
+test decode_polled_control_events_requests_mute_resync_when_initial_cursor_has_only_expired_set ... ok
+test decode_polled_control_events_preserves_mute_events_when_cursor_is_live ... ok
+test extract_mute_controls_emits_unmute_when_act_is_unset ... ok
+test decode_polled_control_events_requests_mute_resync_when_initial_cursor_has_mute ... ok
+test extract_mute_controls_ignores_expired_set_event_when_timed_mute_in_past ... ok
+test extract_mute_controls_keeps_muted_when_set_event_has_mute_mode_two ... ok
+test extract_mute_map_drops_entry_when_timed_mute_expired_on_server ... ok
+test extract_mute_map_keeps_entry_when_mute_mode_is_not_one ... ok
+test extract_mute_map_uses_server_remaining_time_when_start_time_is_zero ... ok
+test has_mute_control_items_returns_false_when_no_mute_controls_present ... ok
+test merge_mute_metadata_marks_group_and_dm_muted_when_mute_mode_is_two ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/note_autosave.rs (target/debug/deps/note_autosave-9f38105e7a65a8c3)
+
+running 7 tests
+test debounce_resets_on_edit_and_handles_clock_reversal ... ok
+test failed_autosave_keeps_content_and_stops_automatic_retry_until_edit ... ok
+test account_guard_runs_even_for_clean_draft_and_never_calls_wrong_store ... ok
+test deleted_label_requires_explicit_removal_without_losing_text ... ok
+test failed_close_or_switch_can_retry_same_draft_without_duplicate_id ... ok
+test stale_revision_keeps_draft_instead_of_overwriting_newer_content ... ok
+test account_exit_and_navigation_paths_use_flush_guard ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/note_board.rs (target/debug/deps/note_board-fcecd692a80c2f05)
+
+running 8 tests
+test pages_cover_large_board_once_and_recover_after_filtering ... ok
+test file_input_routes_to_note_worker_and_keeps_plain_text_paste ... ok
+test board_switch_guard_and_close_control_follow_scroll_content ... ok
+test preview_retry_errors_do_not_replace_attachment_errors ... ok
+test previews_bound_long_unicode_without_changing_original ... ok
+test preview_requests_and_retained_textures_are_bounded ... ok
+test bitmap_paste_decodes_on_worker_and_only_cleans_generated_temporary ... ok
+test reopened_previews_use_worker_and_check_owner_nonce_and_live_attachment ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/note_board_quick_notes.rs (target/debug/deps/note_board_quick_notes-c7be30dda957d3db)
+
+running 8 tests
+test filter_needs_every_toggle_and_counts_them ... ok
+test edited_caption_shortens_by_distance ... ok
+test reorder_helpers_move_within_bounds ... ok
+test paper_colors_load_old_names_and_stay_readable ... ok
+test manual_order_survives_edits_and_keeps_revisions ... ok
+test stickies_round_trip_and_leave_with_the_note ... ok
+test undo_of_trash_brings_back_the_reminder ... ok
+test sort_key_column_is_added_to_older_databases ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/note_conversation_files.rs (target/debug/deps/note_conversation_files-a1a5e285b8a1d394)
+
+running 6 tests
+test live_recall_missing_duplicate_and_changed_type_are_revalidated ... ok
+test snapshot_excludes_recalled_text_and_keeps_photo_voice_client_references ... ok
+test gui_chooser_owns_input_and_uses_existing_draft_autosave ... ok
+test stale_owner_nonce_trash_and_forged_source_never_mutate ... ok
+test select_search_and_save_only_reference_preserves_existing_draft ... ok
+test failed_save_keeps_selected_reference_for_retry_without_duplicate_note ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/note_files.rs (target/debug/deps/note_files-fda386d696fed507)
+
+running 12 tests
+test copies_survive_original_move_and_are_account_owned ... ok
+test archive_trash_and_shared_references_survive_until_last_commit ... ok
+test cleanup_refuses_transactions_other_accounts_and_malicious_names ... ok
+test discard_draft_retains_persisted_and_other_live_draft_copies ... ok
+test cleanup_warning_keeps_committed_revision_and_can_retry_without_save ... ok
+test malformed_database_reference_blocks_cleanup_without_deleting ... ok
+test draft_removed_before_first_save_waits_for_commit_and_retries ... ok
+test failed_save_retains_copies_and_retry_cleans_only_after_commit ... ok
+test failed_delete_and_unrelated_unsaved_copies_are_retained ... ok
+test text_only_draft_does_not_need_or_create_a_file_root ... ok
+test symlink_roots_sources_and_owned_leaves_are_rejected ... ok
+test task_reference_protects_owned_copy_until_task_removal_commits ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/note_history.rs (target/debug/deps/note_history-fdc8819984914bb9)
+
+running 11 tests
+test history_admission_survives_cancel_and_reopen_until_old_blocking_read_ends ... ok
+test filters_tombstones_malformed_oversized_and_unverified_urls ... ok
+test dense_pages_cap_results_and_distinguish_identical_names ... ok
+test live_state_vetoes_recall_type_changes_and_ambiguous_references ... ok
+test repeated_search_refresh_cancel_reopen_and_owner_change_reject_old_replies ... ok
+test reply_revalidates_live_source_after_blocking_read_and_preserves_draft_on_failure ... ok
+test searches_metadata_unicode_outside_ram_and_saves_only_reference ... ok
+test thread_scope_literal_search_and_client_reference_are_preserved ... ok
+test selection_rereads_current_store_and_owner_nonce ... ok
+test worker_catalog_merges_persisted_threads_without_loading_messages ... ok
+test bounded_sparse_scan_and_tied_timestamp_pagination_never_skip ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+     Running tests/note_image.rs (target/debug/deps/note_image-99e61ebcec7757c4)
+
+running 2 tests
+test note_viewer_is_local_guarded_and_does_not_close_editor_on_escape ... ok
+test viewer_decodes_owned_copy_bounds_output_and_rejects_bad_input ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+     Running tests/note_image_work.rs (target/debug/deps/note_image_work-44de41b75466150f)
+
+running 6 tests
+test cancelled_queued_requests_never_start_and_reopen_is_independent ... ok
+test cancelling_waiter_does_not_wait_for_busy_decoder ... ok
+test preview_batch_stops_between_images_and_preserves_failure_and_budget ... ok
+test reopen_waits_for_uninterruptible_decode_and_discards_old_result ... ok
+test dropping_async_wait_keeps_admission_until_blocking_work_finishes ... ok
+test gui_invalidates_image_work_only_at_editor_identity_boundaries ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/note_message.rs (target/debug/deps/note_message-d3a2ce5b72536471)
+
+running 8 tests
+test account_and_trash_rejection_leave_target_untouched ... ok
+test file_import_contains_only_reference_and_name_even_with_expired_url ... ok
+test gui_import_guard_precedes_save_and_retains_forced_identity_edits ... ok
+test recalled_vanished_and_missing_ids_reject_but_client_id_is_usable ... ok
+test unchanged_or_reverted_import_does_not_block_exit_after_expiry ... ok
+test forced_identity_recovery_keeps_edits_and_source_under_original_owner ... ok
+test edited_text_round_trip_and_multiple_sources_preserve_existing_content ... ok
+test failed_commit_retains_edited_import_then_retry_saves_once ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/note_reminder_work.rs (target/debug/deps/note_reminder_work-a1bb7a4041c9185f)
+
+running 10 tests
+test activation_rejects_stale_scope_and_close_or_suspend_cancels_queued_open ... ok
+test account_epoch_login_switch_and_invalidation_gate_results ... ok
+test activation_read_is_invalid_after_new_dirty_save_and_retry_vetoes_trash ... ok
+test activation_reads_current_content_after_ack_and_refuses_trash_or_other_owner ... ok
+test activation_survives_failed_save_and_retries_with_fresh_content_after_ack ... ok
+test changed_schedule_uses_new_token_and_replayed_snapshot_cannot_redisplay ... ok
+test blocking_result_is_discarded_when_owner_changes_during_read ... ok
+test local_cancel_invalidates_queued_reply_and_fresh_read_vetoes_old_token ... ok
+test popup_wiring_keeps_owner_bound_worker_receipt_and_parked_window_paths ... ok
+test receipt_is_required_and_ack_failure_retries_without_redisplay ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/note_reminders.rs (target/debug/deps/note_reminders-30465e89860347bc)
+
+running 14 tests
+test ack_failure_guards_and_clock_rollback_keep_pending_token ... ok
+test daily_weekly_skip_backlog_preserve_anchor_and_local_wall_time ... ok
+test claim_failure_rolls_back_entire_batch_and_retry_is_durable ... ok
+test card_status_uses_durable_ack_and_pending_instead_of_legacy_marker ... ok
+test claim_batch_bound_and_invalid_metadata_fail_closed ... ok
+test once_missed_startup_claims_once_and_clock_rollback_waits ... ok
+test durable_claim_owner_archive_trash_stale_draft_and_reopen ... ok
+test recurrence_skips_gap_and_chooses_first_fold_only ... ok
+test legacy_card_checkpoint_and_corrupt_schedule_fail_closed ... ok
+test reminder_input_reuses_relative_scheduler_and_clears_legacy_checkpoint ... ok
+test failed_schedule_save_rolls_back_pending_invalidation_and_legacy_marker_is_respected ... ok
+test pending_delivery_survives_dirty_autosave_and_delayed_ack_skips_backlog ... ok
+test schedule_change_cancel_trash_and_identical_rearm_reject_old_delivery ... ok
+test reminder_edit_cancel_snooze_follow_dirty_draft_save_and_retry ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/notes_tasks_integration.rs (target/debug/deps/notes_tasks_integration-ec1493fb73065f80)
+
+running 1 test
+test message_files_and_shared_labels_survive_owner_switch_then_cleanup_only_after_last_commit ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/notification_text_regressions.rs (target/debug/deps/notification_text_regressions-857d060dd12a1b51)
+
+running 8 tests
+test os_notify_windows_script_reads_text_from_environment ... ok
+test line_breaks_become_word_separators ... ok
+test short_text_is_unchanged_and_limits_are_inclusive ... ok
+test keeps_quotes_and_shell_metacharacters_verbatim ... ok
+test strips_control_characters ... ok
+test truncates_by_characters_with_emoji ... ok
+test truncates_by_characters_with_vietnamese_diacritics ... ok
+test updater_no_longer_interpolates_powershell ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/oa_ui_regressions.rs (target/debug/deps/oa_ui_regressions-2e9242b48a34ab05)
+
+running 7 tests
+test extract_oa_rich_card_decodes_compressed_zinstant_data ... ok
+test opaque_hoi_thoai_codes_detected_as_placeholder ... ok
+test profile_is_oa_distinguishes_users_from_official_accounts ... ok
+test jxl_and_jpg_share_canonical_thumb_url ... ok
+test reply_to_thumb_persists_across_store_roundtrip ... ok
+test hoi_thoai_placeholder_is_recognized_and_upgraded_in_sqlite ... ok
+test hidden_chat_pin_create_verify_and_requirement_gate ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.79s
+
+     Running tests/outgoing_echo.rs (target/debug/deps/outgoing_echo-db634045b1f546dd)
+
+running 16 tests
+test an_unsent_message_never_turns_into_read ... ok
+test an_answer_finds_its_echo_after_the_thread_id_changed ... ok
+test a_refusal_is_certain_and_a_lost_answer_is_not ... ok
+test echo_is_shown_as_pending_at_the_end ... ok
+test failure_marks_only_its_own_echo ... ok
+test late_error_does_not_undo_a_delivered_message ... ok
+test echo_stays_last_when_the_local_clock_is_behind ... ok
+test reply_echo_keeps_the_quote ... ok
+test send_without_an_echo_is_still_added ... ok
+test only_a_finished_send_can_be_taken_back ... ok
+test server_answer_replaces_the_echo ... ok
+test server_answer_without_an_id_confirms_the_echo ... ok
+test socket_copy_after_the_answer_gives_one_bubble ... ok
+test socket_copy_before_the_answer_gives_one_bubble ... ok
+test unconfirmed_messages_are_not_stored ... ok
+test a_timeout_after_sending_is_uncertain ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+     Running tests/performance_baseline.rs (target/debug/deps/performance_baseline-c64e391ddc6578c1)
+
+running 4 tests
+test history_and_search_baseline ... ignored, Run explicitly in release mode to measure the synthetic baseline
+test history_load_more_window_vs_cursor_baseline ... ignored, Run explicitly in release mode to measure the synthetic baseline
+test large_profile_query_plans_and_timings ... ignored, Run explicitly to print the large synthetic profile measurements
+test advanced_search_paths_used_by_the_baseline ... ok
+
+test result: ok. 1 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/persist_ticket_regressions.rs (target/debug/deps/persist_ticket_regressions-4d04ea2e1f79651e)
+
+running 3 tests
+test every_quit_path_goes_through_on_exit ... ok
+test every_path_settles_and_exit_and_switch_wait ... ok
+test tickets_follow_absorbed_batches_and_waits_are_bounded ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/personal_notes.rs (target/debug/deps/personal_notes-791a30d108ce458f)
+
+running 10 tests
+test attachment_failure_rolls_back_new_and_existing_notes ... ok
+test account_and_group_note_storage_are_separate ... ok
+test attachment_validation_rejects_external_paths_and_untyped_payloads ... ok
+test archive_keeps_reminder_trash_cancels_restore_does_not_resurrect_it ... ok
+test permanent_delete_is_atomic_and_only_removes_its_own_links ... ok
+test board_search_labels_or_pinning_and_views ... ok
+test round_trip_preserves_order_metadata_sources_and_shared_labels ... ok
+test failure_after_content_write_rolls_back_note_attachments_and_labels_and_can_retry ... ok
+test stale_snapshots_cannot_overwrite_new_content_or_delete_restored_notes ... ok
+test schema_is_idempotent_and_initialized_before_current_version_fast_path ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/personal_tasks.rs (target/debug/deps/personal_tasks-077f465d4714205a)
+
+running 11 tests
+test calendar_ranges_midnight_overlap_buckets_and_overdue_count ... ok
+test filters_are_unicode_or_labels_and_independent_from_related_parties ... ok
+test monthly_recurrence_restores_original_day_and_skips_backlog ... ok
+test failed_save_keeps_draft_and_rolls_back_all_children_then_retry ... ok
+test once_daily_weekly_and_appointment_start_reminder ... ok
+test account_isolation_stale_content_and_ambient_transaction_veto ... ok
+test delete_removes_task_links_and_tokens_but_refuses_a_changed_revision ... ok
+test title_time_recurrence_and_related_validation ... ok
+test note_file_cleanup_references_include_tasks_and_corruption_fails_closed ... ok
+test task_and_note_storage_labels_and_source_remain_independent ... ok
+test roundtrip_typed_people_groups_checklist_files_and_shared_labels ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/pin_pending_regressions.rs (target/debug/deps/pin_pending_regressions-06125e3a50bac7e6)
+
+running 13 tests
+test a_single_call_applies_its_answer_or_rolls_back ... ok
+test messages_and_threads_are_independent ... ok
+test a_successful_pin_feeds_its_topic_to_the_queued_unpin ... ok
+test stale_duplicate_and_forgotten_answers_are_ignored ... ok
+test the_pin_bar_unpin_during_a_running_pin_never_starts_a_second_call ... ok
+test the_pin_bar_unpin_during_a_running_pin_that_ended_unpinned_sends_nothing_more ... ok
+test the_pin_bar_unpin_with_nothing_running_tracks_nothing ... ok
+test toggling_back_before_the_answer_needs_no_second_call ... ok
+test two_successful_calls_in_a_row_end_on_the_second_answer ... ok
+test unpin_ok_then_refused_pin_ends_unpinned ... ok
+test unpin_then_pin_both_refused_restores_the_pinned_topic ... ok
+test every_pin_answer_carries_the_call_number ... ok
+test the_gui_routes_pin_answers_through_the_tracker ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/poll_slot_regressions.rs (target/debug/deps/poll_slot_regressions-f40b5edced58a084)
+
+running 8 tests
+test an_ended_turn_cannot_take_the_slot ... ok
+test one_poll_per_active_turn ... ok
+test an_ended_turns_pending_request_is_dropped_with_its_lock_and_slot ... ok
+test a_new_turn_takes_the_slot_from_an_ended_one_at_once ... ok
+test an_aborted_poll_task_frees_its_slot ... ok
+test until_changed_resolves_soon_after_the_turn_changes ... ok
+test same_account_new_epoch_counts_as_a_new_turn ... ok
+test worker_long_polls_are_bound_to_the_turn ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/poll_state_refresh_regressions.rs (target/debug/deps/poll_state_refresh_regressions-d06ac644723adb35)
+
+running 9 tests
+test other_action_id_change_during_refresh_is_kept ... ok
+test change_back_to_the_snapshot_installs ... ok
+test parallel_advance_during_refresh_is_kept ... ok
+test parallel_reset_during_refresh_is_kept ... ok
+test refresh_started_under_a_running_long_poll_never_installs ... ok
+test queue_only_change_during_refresh_is_kept ... ok
+test snapshot_is_none_while_a_long_poll_holds_the_cursor ... ok
+test unchanged_cursor_takes_the_refreshed_one ... ok
+test refresh_path_snapshots_before_polling_and_installs_conditionally ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/proxy_tunnel_regressions.rs (target/debug/deps/proxy_tunnel_regressions-7c43b21ed04ebad3)
+
+running 29 tests
+test a_proxy_change_is_a_new_socket_identity ... ok
+test credentials_never_show_in_debug_or_errors ... ok
+test http_connect_accepts_only_a_well_formed_200 ... ok
+test connect_status_line_is_strict ... ok
+test http_connect_rejects_leftover_bytes_after_the_head ... ok
+test http_connect_reports_refusals ... ok
+test http_connect_tunnels_without_eating_target_bytes ... ok
+test http_tunnel_to_an_ipv6_target ... ok
+test ipv6_targets_are_bracketed_exactly_once ... ok
+test open_tunnel_dispatches_on_the_proxy_kind ... ok
+test proxy_log_lines_use_fixed_english_codes ... ok
+test reqwest_supports_socks_proxies ... ok
+test revoking_the_owner_stops_the_old_socket_from_registering ... ok
+test http_connect_bounds_the_response_head ... ok
+test routes_follow_the_setting_and_never_fall_back_to_direct ... ok
+test socks5_auth_reply_must_be_rfc1929 ... ok
+test socks5_reads_an_ipv6_bound_address_exactly ... ok
+test socks5_refusals_are_errors ... ok
+test socks5_rejects_malformed_replies ... ok
+test socks5_with_password_and_remote_dns ... ok
+test socks5_without_auth_and_ipv4_target ... ok
+test socks_tunnel_to_an_ipv6_target_uses_atyp_4 ... ok
+test restoring_an_unusable_saved_proxy_blocks_instead_of_going_direct ... ok
+test proxy_uris_reqwest_would_drop_are_refused ... ok
+test the_first_hop_is_the_proxy_whenever_one_is_set ... ok
+test the_socket_dials_through_the_route ... ok
+test set_proxy_relinks_the_socket_and_the_supervisor_tracks_the_proxy ... ok
+test startup_and_switch_restore_use_the_fail_closed_path ... ok
+test temporary_account_clients_use_the_proxy ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/qa_cross_platform_regression.rs (target/debug/deps/qa_cross_platform_regression-e1a4980609a7f73e)
+
+running 10 tests
+test qa_dpi_scaling_and_narrow_window_clamp_never_panics ... ok
+test qa_cross_platform_data_dir_and_profile_isolation ... ok
+test qa_emoji_to_tex_key_known_and_unknown ... ok
+test qa_feed_timeline_packet_1230_and_header_encoding ... ok
+test qa_feed_helpers_timestamp_jxl_url_and_social_profile_variants ... ok
+test qa_out_of_order_feed_timestamps_sort_deterministically ... ok
+test qa_user_feed_packet_2030_encoding ... ok
+test qa_updater_asset_selection_and_transactional_rollback ... ok
+test qa_sqlite_timeline_user_feed_and_realtime_like_comment_override ... ok
+test qa_multi_account_snapshot_list_switch_and_delete_lifecycle ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/quote_index.rs (target/debug/deps/quote_index-224e032104be9209)
+
+running 10 tests
+test a_deleted_message_is_missing ... ok
+test ensure_rebuilds_only_when_the_key_changes ... ok
+test an_id_carried_by_two_messages_is_a_duplicate ... ok
+test an_id_changed_in_place_is_caught_before_the_index_is_rebuilt ... ok
+test every_id_namespace_resolves_to_one_message ... ok
+test inserting_older_messages_or_reordering_never_returns_a_wrong_index ... ok
+test leading_zeros_are_kept_and_empty_or_zero_ids_never_match ... ok
+test one_message_with_the_same_id_in_several_places_counts_once ... ok
+test large_and_negative_wire_integers_match_their_decimal_text ... ok
+test index_matches_the_scan_on_a_mixed_conversation ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/read_point_regressions.rs (target/debug/deps/read_point_regressions-0b6b7c1826e4afa4)
+
+running 8 tests
+test advance_seen_still_ignores_non_numeric_and_older_points ... ok
+test merge_rule_table_in_rust ... ok
+test advance_seen_replaces_a_non_numeric_point_with_a_numeric_one ... ok
+test read_point_writes_go_through_the_store_writer ... ok
+test sync_batch_with_older_read_point_does_not_move_back ... ok
+test upsert_thread_keeps_a_non_numeric_fallback_point ... ok
+test upsert_thread_never_moves_the_read_point_back_or_clears_it ... ok
+test merge_rule_table_in_sql_matches_rust ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/rebrand_appearance_regressions.rs (target/debug/deps/rebrand_appearance_regressions-ea33f4619ae2928b)
+
+running 12 tests
+test font_default_is_system_and_old_default_migrates_once ... ok
+test app_dir_names_follow_the_rename ... ok
+test density_levels_are_ordered_and_standard_keeps_the_original_layout ... ok
+test density_serializes_as_snake_case ... ok
+test list_pane_docks_shrinks_then_collapses ... ok
+test linux_font_settings_parse ... ok
+test reading_column_never_exceeds_the_available_width ... ok
+test tab_labels_fold_to_icons_before_overflowing ... ok
+test windows_registry_names_resolve_faces_and_collections ... ok
+test rename_migration_moves_into_an_empty_target_and_ignores_empty_legacy ... ok
+test rename_migration_never_overwrites_a_used_target ... ok
+test rename_migration_moves_legacy_data_into_the_new_folder ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/reduce_motion_regressions.rs (target/debug/deps/reduce_motion_regressions-bdd3226b573a15d8)
+
+running 4 tests
+test first_run_default_follows_the_os_and_keeps_animations_when_unknown ... ok
+test empty_or_garbage_gsettings_output_is_unknown ... ok
+test gsettings_booleans_parse_with_or_without_quotes ... ok
+test macos_reduce_motion_flag_parses ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/release_notes.rs (target/debug/deps/release_notes-c69b4a39a803db1a)
+
+running 6 tests
+test automatic_notice_is_once_per_version_and_manual_can_view_skipped_release ... ok
+test github_release_body_keeps_headings_bold_leads_and_drops_generated_noise ... ok
+test plain_groups_preserve_feature_names_and_hide_empty_installation_sections ... ok
+test release_cache_and_seen_versions_are_app_wide_across_account_switches ... ok
+test fake_github_stable_beta_missing_notes_and_offline_cache_match_actual_version ... ok
+test update_ui_reuses_checker_defers_input_and_caches_before_install ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/row_layout.rs (target/debug/deps/row_layout-2777c93cfd06ad91)
+
+running 14 tests
+test binary_search_finds_the_row_under_y ... ok
+test album_members_map_to_their_row ... ok
+test anchor_shift_follows_inserted_rows_and_falls_back_to_neighbours ... ok
+test draw_order_merges_band_and_pins ... ok
+test duplicate_keys_become_distinct_rows ... ok
+test estimates_scale_with_content ... ok
+test epoch_change_drops_every_measurement ... ok
+test guard_trips_only_on_alternating_remeasure_corrections ... ok
+test heights_survive_rebuild_while_the_signature_holds ... ok
+test neighbour_regrouping_invalidates_by_signature ... ok
+test new_message_count_stops_at_the_seen_key ... ok
+test pending_message_keeps_its_row_when_the_server_id_arrives ... ok
+test prefix_sums_follow_measured_heights ... ok
+test remeasure_moves_rows_below_only ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/scheduled_in_flight_delete_regressions.rs (target/debug/deps/scheduled_in_flight_delete_regressions-172e389e4fb1e447)
+
+running 10 tests
+test a_failure_of_a_live_message_is_still_recorded ... ok
+test a_late_failure_does_not_touch_a_row_released_to_pending ... ok
+test a_late_failure_does_not_bring_a_deleted_message_back ... ok
+test a_database_without_the_scheduler_table_still_deletes ... ok
+test a_rolled_back_delete_keeps_the_in_flight_row ... ok
+test in_flight_group_rows_match_in_canonical_form_but_not_a_1_1_chat ... ok
+test a_released_batch_never_resends_to_a_deleted_conversation ... ok
+test the_scheduler_loop_checks_the_row_before_the_session_and_the_send ... ok
+test begin_send_only_accepts_a_claimed_row ... ok
+test the_rest_of_a_running_batch_skips_a_deleted_conversation ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/scheduler_safety_regressions.rs (target/debug/deps/scheduler_safety_regressions-148c3227189b20c7)
+
+running 2 tests
+test relative_time_rejects_overflow_and_preserves_normal_units ... ok
+test cancellation_rejects_claimed_messages_and_keeps_them_queued ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/script_panel_regressions.rs (target/debug/deps/script_panel_regressions-7a953b514b0338d5)
+
+running 6 tests
+test a_result_for_a_hidden_conversation_waits_for_it ... ok
+test a_blank_panel_is_not_kept_and_the_same_conversation_is_not_swapped_out ... ok
+test switching_keeps_each_conversation_its_own_editor ... ok
+test a_fresh_panel_is_the_list_with_the_default_trigger ... ok
+test saving_closes_only_that_conversations_editor ... ok
+test gui_binds_the_panel_to_the_shown_conversation ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/send_queue_regressions.rs (target/debug/deps/send_queue_regressions-d8c1062d20c066aa)
+
+running 30 tests
+test a_failed_recording_leaves_nothing_live ... ok
+test a_failed_send_is_kept_as_failed_until_acknowledged ... ok
+test a_cancelled_or_panicking_send_leaves_its_row_pending ... ok
+test a_failed_row_delete_keeps_the_draft_unwritten ... ok
+test a_failed_draft_write_keeps_the_row ... ok
+test a_link_send_falls_back_to_text_only_after_a_certain_refusal ... ok
+test a_panicking_job_does_not_stall_its_lane_and_idle_lanes_end ... ok
+test a_failure_the_outbox_never_tracked_is_still_restored ... ok
+test a_running_send_is_never_judged_and_cannot_be_acknowledged ... ok
+test a_running_send_is_not_recovered ... ok
+test a_reply_only_draft_counts_as_occupied ... ok
+test a_version_one_outbox_is_migrated_and_keeps_its_rows ... ok
+test a_send_refused_before_queuing_is_kept_as_failed ... ok
+test composed_previews_are_per_account ... ok
+test merging_texts_never_loses_either ... ok
+test one_lane_runs_jobs_in_submission_order_even_when_the_first_is_slow ... ok
+test an_unresolved_row_does_not_print_its_text ... ok
+test other_threads_and_accounts_do_not_wait ... ok
+test a_thread_switch_during_recovery_cannot_erase_the_restored_draft ... ok
+test recovery_bookkeeping_ends_with_every_reply ... ok
+test an_acknowledged_row_is_not_restored_by_a_late_report ... ok
+test only_a_stored_outgoing_copy_in_the_same_thread_confirms_a_send ... ok
+test reconcile_is_all_or_nothing ... ok
+test recovery_never_overwrites_a_saved_draft_and_keeps_the_row ... ok
+test recovery_saves_the_draft_and_drops_the_row_together ... ok
+test sending_other_text_during_recovery_keeps_the_restored_draft ... ok
+test the_link_fallback_asks_again_before_sending_text ... ok
+test text_sends_are_recorded_before_they_queue_and_checked_before_they_leave ... ok
+test unresolved_rows_stay_until_the_gui_acknowledges_them ... ok
+test the_outbox_table_is_versioned_and_an_up_to_date_open_writes_nothing ... ok
+
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests/send_retry_scope_regressions.rs (target/debug/deps/send_retry_scope_regressions-076e201cb257ef56)
+
+running 3 tests
+test a_switch_or_sign_out_between_the_attempts_drops_the_retry ... ok
+test an_unchanged_context_allows_the_retry ... ok
+test the_same_host_retry_is_gated_by_the_scope_captured_before_the_first_attempt ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/session_vault_regressions.rs (target/debug/deps/session_vault_regressions-c7dba6d3236dda1e)
+
+running 3 tests
+test repeated_seals_use_fresh_nonces_and_fail_closed_on_tamper ... ok
+test legacy_plaintext_session_loads_and_upgrades_in_place ... ok
+test save_to_file_encrypts_credentials_and_round_trips ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/shared_controls.rs (target/debug/deps/shared_controls-ae2868d09ccc55bf)
+
+running 12 tests
+test field_text_round_trips_in_the_task_editor_format ... ok
+test month_navigation_wraps_years_and_clamps_to_the_first ... ok
+test month_grid_is_six_monday_first_weeks_covering_the_month ... ok
+test month_starting_on_monday_has_no_leading_days ... ok
+test quick_picks_name_today_tomorrow_and_the_next_monday ... ok
+test picking_a_day_keeps_the_typed_time_or_falls_back ... ok
+test controls_follow_the_design_system ... ok
+test notes_board_uses_cards_quick_capture_and_a_detail_pane ... ok
+test typed_times_accept_common_vietnamese_forms ... ok
+test weekday_titles_start_on_monday ... ok
+test task_editor_uses_the_shared_controls_and_keeps_escape_order ... ok
+test tasks_page_uses_the_redesigned_layout ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/shared_labels.rs (target/debug/deps/shared_labels-232c1f52762f7fcc)
+
+running 9 tests
+test delete_failure_rolls_back_associations ... ok
+test migration_preserves_defaults_custom_names_and_folder_filters ... ok
+test accounts_and_target_kinds_are_independent ... ok
+test migration_failure_rolls_back_everything_and_retry_succeeds ... ok
+test multiple_labels_or_filters_and_clear_affect_only_one_target ... ok
+test rename_color_reorder_delete_preserve_other_links_and_content ... ok
+test repeated_migration_and_reopening_do_not_resurrect_deleted_labels ... ok
+test usage_counts_links_per_label_for_this_account_only ... ok
+test validation_trims_and_compares_unicode_case_insensitively ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/sidebar_sync_regressions.rs (target/debug/deps/sidebar_sync_regressions-bc0bc647184bcd8e)
+
+running 7 tests
+test clear_unreads_skips_base32_ids_and_prune_keeps_valid_threads ... ok
+test parse_pinned_conversations_ignores_version_m1_and_handles_212 ... ok
+test page_msgs_route_by_uid_from_and_mark_thread_as_oa ... ok
+test preview_fixes_photo_on_zpcloud_link_title_and_literal_slash ... ok
+test stranger_classification_and_box_summary_match_zalo_rules ... ok
+test sanitize_and_reconcile_pinned_threads_clears_stale_and_cloud_pins ... ok
+test sqlite_hydrate_prunes_empty_base32_threads_and_keeps_valid_or_nonempty ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/single_instance_regressions.rs (target/debug/deps/single_instance_regressions-f7b9d6aa49dc6637)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/startup_history_regressions.rs (target/debug/deps/startup_history_regressions-d4e96f9002432b4d)
+
+running 10 tests
+test late_local_history_cannot_replace_a_more_recent_selection ... ok
+test expiry_clears_preserved_startup_snapshot_content ... ok
+test local_page_restores_snapshot_wire_metadata_without_overwriting_sqlite_text ... ok
+test snapshot_duplicate_prefers_cloud_even_when_the_regular_thread_appears_first ... ok
+test startup_selects_the_most_recent_visible_conversation_without_message_bodies ... ok
+test local_history_page_reads_only_the_selected_conversation ... ok
+test startup_remaps_legacy_cloud_history_to_the_restored_session_id ... ok
+test sqlite_startup_summaries_include_metadata_without_hydrating_messages ... ok
+test startup_snapshot_keeps_sidebar_and_imports_snapshot_only_messages ... ok
+test startup_snapshot_leaves_current_sqlite_messages_intact_across_failed_import_and_retry ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/storage_isolation_regressions.rs (target/debug/deps/storage_isolation_regressions-9e6a1587fd34416c)
+
+running 7 tests
+test merge_previews_for_account_routes_incoming_and_outgoing_correctly ... ok
+test app_settings_isolates_thread_preferences_per_uin ... ok
+test sync2_mapper_strips_placeholder_sender_and_records_cli_msg_id ... ok
+test save_threads_cache_is_summary_only_and_refuses_unscoped_write ... ok
+test upsert_promotes_local_and_client_id_aliases ... ok
+test schema_v8_migration_heals_duplicates_and_bad_senders ... ok
+test sqlite_owner_guard_rejects_cross_account_writes ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/storage_stats_regressions.rs (target/debug/deps/storage_stats_regressions-818b213dc3df1ea6)
+
+running 1 test
+test reports_rows_and_free_pages_without_content ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/store_jobs.rs (target/debug/deps/store_jobs-14b1ca617d76f2b9)
+
+running 3 tests
+test jobs_get_a_usable_store_and_survive_a_failed_one ... ok
+test flush_gives_up_after_its_timeout ... ok
+test jobs_run_in_the_order_they_were_submitted ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/store_jobs_reply_regressions.rs (target/debug/deps/store_jobs_reply_regressions-e133867bb36ae2f2)
+
+running 8 tests
+test open_failure_replies_err_without_running_work ... ok
+test panicking_reply_does_not_kill_the_writer ... ok
+test plain_submit_still_runs_and_flush_waits ... ok
+test panicking_plain_submit_does_not_kill_the_writer ... ok
+test success_replies_ok_with_the_value ... ok
+test work_error_replies_err ... ok
+test replies_arrive_in_submit_order ... ok
+test panicking_work_replies_err_once_and_the_writer_survives ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+     Running tests/streaming_and_sync_limits_regressions.rs (target/debug/deps/streaming_and_sync_limits_regressions-556e764bc9b5eaad)
+
+running 4 tests
+test create_unique_file_atomic_handles_collisions_without_overwriting ... ok
+test decompress_sync_payload_accepts_valid_zstd_gzip_zlib_and_raw ... ok
+test decompress_sync_payload_rejects_zstd_gzip_and_zlib_bombs_over_limit ... ok
+test streaming_upload_md5_and_chunk_reader_match_full_file ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/switch_flag_release_regressions.rs (target/debug/deps/switch_flag_release_regressions-81c4c1fa52425093)
+
+running 5 tests
+test only_the_latest_switch_lowers_the_flag ... ok
+test every_worker_event_wakes_the_gui ... ok
+test the_windows_tray_keeps_the_window_iconic_not_hidden ... ok
+test events_are_handled_before_any_parked_or_hidden_early_return ... ok
+test every_switch_outcome_ends_its_own_switch ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/sync_photo_album_regressions.rs (target/debug/deps/sync_photo_album_regressions-2c64024e7c690585)
+
+running 6 tests
+test merge_thread_into_copies_missing_media_group ... ok
+test sidebar_sync_tooltip_and_issue_badges_reflect_live_state ... ok
+test hydrate_preserves_three_synced_photos_in_one_second_burst_without_media_group ... ok
+test hydrate_still_reconciles_optimistic_out_message_with_server_echo ... ok
+test sync2_photo_preserves_media_group_and_media_size_through_sqlite_hydrate ... ok
+test sparse_sync_upsert_preserves_existing_media_group_and_size ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/sync_protocol_regressions.rs (target/debug/deps/sync_protocol_regressions-0ffd5a4c706d9ee3)
+
+running 8 tests
+test extract_queue_cursor_prefers_explicit_last_action_id_over_controls ... ok
+test extract_queue_cursor_reads_highest_control_action_id_when_last_action_id_absent ... ok
+test mark_stale_sync_v2_disposed_fires_once_per_outdated_session ... ok
+test pending_sync_v2_batches_queue_dedup_and_drain_in_order ... ok
+test remove_sync_v2_session_clears_pending_batches_only_for_that_session ... ok
+test pull_frame_with_cursor_sets_first_false_when_resuming_after_reconnect ... ok
+test v1_transfer_error_distinguishes_phone_status_from_failure ... ok
+test photo_original_survives_history_hydration_and_persistence ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/sync_v2_crypto_regressions.rs (target/debug/deps/sync_v2_crypto_regressions-b5ecd21ae66f97da)
+
+running 7 tests
+test derive_chacha_aad_pair_is_deterministic_and_distinct ... ok
+test decrypt_metadata_rejects_tampered_signature_tag_session_id_version_and_truncated_ssk ... ok
+test decrypt_message_cipher_rejects_tampered_tag_wrong_session_and_truncated_input ... ok
+test keypair_from_private_bytes_clamps_and_matches_gv055_public_keys ... ok
+test gv055_metadata_message_cipher_and_session_proto_match_byte_for_byte ... ok
+test rejects_small_order_keys_and_low_order_dh_in_agreement_xeddsa_and_metadata ... ok
+test split_sync_v2_frames_parses_gv056_and_rejects_malformed_lengths ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sync_v2_integration.rs (target/debug/deps/sync_v2_integration-5f37d43cd474df08)
+
+running 32 tests
+test discovery_page_failure_aborts_v2_on_cancel_rejection_or_fatal_error ... ok
+test discovery_page_failure_aborts_v2_on_first_page_non_socket_transient_wait_failure ... ok
+test committed_phone_imports_for_run_excludes_prior_counts_on_cloud_only ... ok
+test discovery_page_failure_continues_with_completed_pages_when_later_page_fails_recoverably ... ok
+test discovery_page_failure_falls_back_to_v1_when_first_page_is_fallback_eligible ... ok
+test discovery_socket_close_retries_within_bounds_then_falls_back_or_continues ... ok
+test filter_queries_excluding_partitions_omits_excluded_when_set_non_empty ... ok
+test format_v2_fallback_diagnostic_appends_v1_switch_suffix_when_switching_to_v1 ... ok
+test format_v2_fallback_diagnostic_omits_v1_switch_suffix_when_continuing_v2 ... ok
+test phone_sync_completion_message_and_failure_labels_cover_all_outcomes ... ok
+test phone_sync_completion_message_sanitizes_warning_when_partial_failure_occurs ... ok
+test normalize_v1_chat_content_handles_video_voice_file_quote_call_oa_and_plain_text ... ok
+test phone_sync_epoch_token_blocks_cross_account_stale_completion_race ... ok
+test publish_v2_session_rejects_stale_reset_and_account_switch ... ok
+test sanitize_sync_warning_returns_fallback_when_html_only ... ok
+test sanitize_sync_warning_bounds_length_when_exceeding_max_chars ... ok
+test sanitize_sync_warning_strips_html_and_query_params_when_nginx_404_received ... ok
+test stage0_verified_empty_502_partitions_excludes_chunk_when_all_indexed_502_verified ... ok
+test stage0_verified_empty_502_partitions_keeps_chunk_when_duplicate_idx_carries_non_502_error ... ok
+test stage0_verified_empty_502_partitions_keeps_chunk_when_mixed_error_codes_received ... ok
+test sync_v2_keys_debug_redacts_private_hex_keys ... ok
+test stage0_verified_empty_502_partitions_keeps_unanswered_peer_when_single_indexed_502_received ... ok
+test v1_backup_checksum_verifies_md5_and_sha256_and_rejects_tampering ... ok
+test v1_toc_path_validation_blocks_traversal_absolute_nul_and_backslashes ... ok
+test v1_temp_dir_guard_cleans_up_decrypted_files_on_early_error ... ok
+test v1_toc_rejects_sidecars_oversized_duplicates_and_truncation ... ok
+test v2_error_status_note_deduplicates_502_notices_when_sync_running ... ok
+test v2_error_status_note_sanitizes_html_and_query_params_on_fatal_non_502_warning ... ok
+test v2_error_status_note_selects_progress_suppression_or_completion_for_non_502_errors ... ok
+test v1_xz_decompression_and_container_guards_reject_bombs_short_keys_and_bad_toc ... ok
+test sync_v2_end_to_end_pipeline_persists_idempotently_into_memory_store ... ok
+test decompress_sync_payload_enforces_64mib_cap_for_zstd_and_gzip ... ok
+
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+     Running tests/sync_v2_protocol_regressions.rs (target/debug/deps/sync_v2_protocol_regressions-fc483ee21236d134)
+
+running 37 tests
+test cmd_590_dispatch_cancels_before_retry_during_connected_timeout_backoff ... ok
+test cmd_590_delivers_frame_and_ack_after_socket_authenticates ... ok
+test all_21_xi_types_decode_and_normalize_with_special_cases ... ok
+test active_ws_connection_drop_fails_bound_sync_sessions_without_clobbering_replacement ... ok
+test cmd_590_dispatch_cancels_before_retry_during_transport_reconnect_delay ... ok
+test cmd_590_dispatch_cancels_before_send_during_initial_reconnect_delay ... ok
+test cmd_590_dispatch_cancels_before_retry_during_timeout_reconnect_delay ... ok
+test cmd_590_dispatch_preserves_ack_when_cancelled_during_ack_wait ... ok
+test cmd_590_rejects_send_before_active_socket_authenticates ... ok
+test cmd_590_timeout_retry_advances_transport_retry_without_sending_when_readiness_times_out ... ok
+test cmd_590_startup_does_not_send_when_readiness_times_out ... ok
+test gv065_drops_unresolved_base32_global_noised_ids_and_resolves_mapped_ones ... ok
+test idle_active_timer_enforces_10s_resume_floor_deterministically ... ok
+test extract_sync_control_events_v2_parses_active_idle_cancel_and_batch_idx ... ok
+test next_reconnect_backoff_resets_after_healthy_connection ... ok
+test gv056_and_gv067_chunks_decode_and_normalize_accurately ... ok
+test quote_backfill_resolves_empty_reply_text_within_partition ... ok
+test register_active_connection_resets_readiness_from_authenticated_connection ... ok
+test stale_connection_handle_cannot_authenticate_after_replacement ... ok
+test sync_v2_duplicate_error_does_not_reset_grace_timer ... ok
+test sync_v2_duplicate_non_502_error_records_evidence_without_extending_grace_timer ... ok
+test state_machine_orders_out_of_order_batches_handles_v1_fallback_and_registry_resets ... ok
+test sync_registry_fail_sessions_for_conn_preserves_other_conns_unbound_and_fulfilled ... ok
+test sync_v2_early_last_idx_502_keeps_session_open_for_trailing_batches ... ok
+test sync_v2_late_is_last_error_populates_total_batches_when_index_already_seen ... ok
+test sync_v2_error_only_grace_expiry_and_nested_ack_errors ... ok
+test sync_v2_missing_is_last_after_metadata_fulfills_after_quiet_window ... ok
+test sync_v2_session_state_ignores_mismatch_sync_id_rejection ... ok
+test sync_v2_session_state_refreshes_last_activity_at_on_session_record_and_imported_messages ... ok
+test sync_v2_session_state_routes_empty_sync_id_rejection ... ok
+test v1_user_confirm_rejection_stays_none_while_v2_transfer_status_is_always_some ... ok
+test wait_until_connected_returns_false_immediately_when_cancelled ... ok
+test wait_until_connected_stays_pending_until_deadline_when_disconnected ... ok
+test wait_until_connected_waits_before_exiting_when_cancelled_after_first_poll ... ok
+test url_allowlist_enforces_trusted_https_zalo_domains ... ok
+test ws_590_591_592_framing_req_id_uniqueness_and_http_sync_payload_builders ... ok
+test sync2_protobuf_decoders_enforce_element_caps_and_owned_decompress ... ok
+
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+     Running tests/task_board.rs (target/debug/deps/task_board-81b34440da7bde16)
+
+running 9 tests
+test board_columns_keyboard_steps_and_snooze_times ... ok
+test deadline_groups_split_this_week_from_later_and_collect_finished_tasks ... ok
+test groupings_order_their_groups_and_keep_done_last ... ok
+test patches_keep_the_time_of_day_and_refuse_what_needs_the_detail_window ... ok
+test relative_deadline_words_and_tones ... ok
+test sorts_by_deadline_priority_newest_and_title ... ok
+test bulk_patch_saves_what_it_can_and_names_what_it_skipped ... ok
+test duplicate_starts_over_and_copy_text_lists_the_checklist ... ok
+test removing_tasks_deletes_what_it_can_and_keeps_changed_ones ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/task_editor.rs (target/debug/deps/task_editor-619468f22e71c452)
+
+running 11 tests
+test forced_expiry_recovers_raw_input_and_operation_only_for_its_owner ... ok
+test invalid_form_keeps_inputs_and_valid_form_uses_stable_operation ... ok
+test escape_closes_an_open_menu_before_the_editor ... ok
+test popup_wiring_has_real_actions_owner_recovery_and_fixed_controls ... ok
+test committed_create_with_lost_result_retries_without_duplicate ... ok
+test fresh_open_validates_scope_and_sqlite_content ... ok
+test task_modal_boundaries_cancel_late_open_and_preserve_note_drafts ... ok
+test time_parser_and_recurring_terminal_guard_are_explicit ... ok
+test receipt_failure_rolls_back_task_and_retry_payload_is_unchanged ... ok
+test retry_reads_current_content_and_never_overwrites_newer_revision ... ok
+test worker_vetoes_terminal_recurring_edit_and_preserves_unedited_time_precision ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/task_files.rs (target/debug/deps/task_files-9587d2b26d2c17cd)
+
+running 7 tests
+test history_readback_attaches_to_task_without_payload_and_vetoes_changed_source ... ok
+test corrupt_task_metadata_blocks_cleanup_and_preserves_copy ... ok
+test added_then_removed_copy_survives_failed_save_and_cleans_after_commit ... ok
+test task_file_viewer_history_and_resolver_are_scoped_and_off_ui ... ok
+test task_file_ui_reuses_worker_and_freezes_pending_payload ... ok
+test cleanup_waits_for_cancelled_save_closure_and_keeps_committed_file ... ok
+test lost_save_result_and_newer_readback_cleanup_use_current_common_refs ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/task_periods.rs (target/debug/deps/task_periods-8678b9dd4382c3dd)
+
+running 6 tests
+test calendar_expands_original_month_day_and_half_open_appointments ... ok
+test overdue_recurring_period_does_not_disappear_when_another_day_starts ... ok
+test overlapping_periods_are_individually_visible_and_filtered_by_their_state ... ok
+test completion_and_cancellation_are_per_period_durable_and_revision_guarded ... ok
+test editing_description_keeps_original_source_quote_and_roundtrips ... ok
+test older_task_json_defaults_periods_and_corruption_fails_closed ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/task_quick_add.rs (target/debug/deps/task_quick_add-c7a439673c0c090b)
+
+running 15 tests
+test full_line_splits_into_fields ... ok
+test labels_match_case_insensitively_and_unknown_tags_stay ... ok
+test day_after_tomorrow_and_next_week_weekdays ... ok
+test only_first_date_and_time_count ... ok
+test not_a_date_keeps_every_word ... ok
+test ordinary_words_stay_in_title ... ok
+test passed_time_today_means_tomorrow_and_explicit_dates_stay ... ok
+test past_day_month_rolls_to_next_year_and_full_dates_are_kept ... ok
+test priority_words_and_unknown_bang ... ok
+test relative_minutes_hours_days_and_weeks ... ok
+test spoken_times_and_parts_of_day ... ok
+test time_alone_means_today_and_date_alone_uses_fallback ... ok
+test plain_title_has_no_deadline ... ok
+test unaccented_lines_and_ambiguous_words ... ok
+test vietnamese_day_words ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/task_reminders.rs (target/debug/deps/task_reminders-5b35b743c6e984a3)
+
+running 5 tests
+test claim_batch_failure_rolls_back_and_owner_isolation_holds ... ok
+test nonterminal_state_and_text_edits_preserve_acknowledged_delivery ... ok
+test durable_pending_retry_ack_skips_backlog_without_changing_revision ... ok
+test schedule_edit_rollback_and_terminal_period_veto_old_delivery ... ok
+test shared_worker_receipts_distinguish_identical_note_task_ids_and_tokens ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/task_work.rs (target/debug/deps/task_work-9b1571bcffb50226)
+
+running 7 tests
+test board_filters_dates_groups_and_midnight_appointments ... ok
+test request_gates_epoch_refresh_cancel_logout_and_switch ... ok
+test failed_completion_rolls_back_and_same_revision_retries ... ok
+test result_completed_after_identity_change_is_not_accepted ... ok
+test cancelled_repeating_missing_and_foreign_tasks_cannot_be_toggled ... ok
+test completion_reads_fresh_preserves_metadata_and_rejects_stale_snapshot ... ok
+test ui_wiring_uses_bound_worker_snapshot_and_both_navigation_layouts ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/test_message_forward.rs (target/debug/deps/test_message_forward-22337bc666c71035)
+
+running 7 tests
+test test_forward_empty_search_state ... ok
+test test_escape_key_dismissal_and_state_reset ... ok
+test test_forward_search_filtering ... ok
+test test_media_message_forwarding_url_preservation ... ok
+test test_rich_link_forward_priority_over_photo_cdn ... ok
+test test_rich_link_forward_fallback_preserves_url ... ok
+test test_outbound_forward_dispatch_direct_and_group ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/text_norm_regressions.rs (target/debug/deps/text_norm_regressions-fccfe94c196e093b)
+
+running 5 tests
+test already_nfc_text_is_borrowed ... ok
+test adopted_thread_name_is_composed ... ok
+test nfd_vietnamese_composes_to_nfc ... ok
+test sidebar_preview_is_normalized ... ok
+test emoji_and_mixed_text_survive ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/tg_bridge_progress_regressions.rs (target/debug/deps/tg_bridge_progress_regressions-0c0e8b4ad5bf1e10)
+
+running 13 tests
+test a_failed_attachment_is_not_delivered_even_with_a_caption ... ok
+test a_dry_run_on_an_older_database_without_the_kv_table_reads_an_empty_checkpoint ... ok
+test a_failed_seen_write_holds_the_offset_and_still_blocks_a_resend_in_this_run ... ok
+test a_failure_mid_batch_holds_the_offset_and_later_deliveries_are_not_sent_twice ... ok
+test a_given_up_update_is_skipped_by_offset_only_and_never_marked_seen ... ok
+test a_success_clears_the_retry_count ... ok
+test skipped_updates_move_the_offset_and_are_not_marked ... ok
+test each_delivery_is_saved_before_the_next_update_so_a_stop_loses_nothing ... ok
+test storage_reads_are_checked ... ok
+test a_dry_run_never_moves_the_offset_and_writes_nothing ... ok
+test the_dry_run_store_is_opened_without_creating_anything ... ok
+test a_failed_offset_write_does_not_move_the_offset ... ok
+test the_history_store_is_a_checked_checkpoint ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/theme_contrast_regressions.rs (target/debug/deps/theme_contrast_regressions-41e8cdbeafded8c2)
+
+running 11 tests
+test accent_fill_is_not_reused_as_text_color ... ok
+test accent_text_reads_on_every_surface_in_both_modes ... ok
+test contrast_ratio_matches_wcag_reference_values ... ok
+test focus_ring_is_visible_on_inputs ... ok
+test label_categories_have_distinct_colors_and_a_fallback ... ok
+test light_incoming_bubble_has_a_visible_edge_on_the_canvas ... ok
+test muted_text_meets_aa_on_resting_surfaces ... ok
+test palette_selector_returns_matching_tables ... ok
+test secondary_text_on_selected_and_hovered_rows_meets_aa ... ok
+test wave4_status_tokens_meet_aa ... ok
+test exported_theme_template_lists_every_palette_key ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/thread_list_baseline.rs (target/debug/deps/thread_list_baseline-4d84168e6946a3bf)
+
+running 1 test
+test thread_list_rebuild_and_lookup_cost ... ignored, Run explicitly to print the P6 measurements
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/thread_persist_batches.rs (target/debug/deps/thread_persist_batches-5bffec0e7ca70b06)
+
+running 9 tests
+test an_added_thread_skips_the_full_pass ... ok
+test a_raw_group_id_runs_the_full_pass ... ok
+test a_repeated_id_runs_the_full_pass ... ok
+test a_new_message_in_one_thread_skips_the_full_pass ... ok
+test later_batches_fold_into_the_pending_one ... ok
+test the_same_contact_under_a_new_id_runs_the_full_pass ... ok
+test the_thread_list_waits_for_a_full_batch_then_follows_changes ... ok
+test cloud_messages_run_the_full_pass ... ok
+test without_messages_keeps_the_rest_and_leaves_the_original_alone ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/thread_switch_draft_regressions.rs (target/debug/deps/thread_switch_draft_regressions-ec65bcfa5255af3a)
+
+running 11 tests
+test front_insert_then_switch_saves_draft_for_the_old_thread_id ... ok
+test leaving_a_with_text_for_b_without_draft_keeps_a_and_clears_composer ... ok
+test leaving_while_editing_keeps_the_original_draft_not_the_edit_text ... ok
+test missing_target_changes_nothing ... ok
+test no_previous_thread_skips_saving ... ok
+test reply_only_draft_is_kept ... ok
+test same_thread_only_resolves_the_current_index ... ok
+test gui_draft_switch_uses_the_pure_module ... ok
+test target_with_draft_loads_it_into_composer ... ok
+test search_hit_click_goes_through_the_id_switch ... ok
+test front_insert_sites_switch_by_id ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/toast_regressions.rs (target/debug/deps/toast_regressions-d7023aff12f19a6f)
+
+running 5 tests
+test locked_app_masks_text_and_drops_actions ... ok
+test unlocked_or_unmasked_app_shows_everything ... ok
+test info_and_success_keep_the_previous_timings ... ok
+test error_toasts_never_auto_dismiss ... ok
+test retry_label_is_vietnamese ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/tui_opencode_regressions.rs (target/debug/deps/tui_opencode_regressions-3675ac02732b0d3a)
+
+running 7 tests
+test filter_palette_commands_matches_sidebar_and_returns_empty_on_miss ... ok
+test filter_palette_commands_returns_all_entries_when_query_empty ... ok
+test filter_palette_commands_matches_sync_by_keyword_and_vietnamese_label ... ok
+test sidebar_ascii_brand_collapses_cleanly_on_resize ... ok
+test slash_commands_include_core_opencode_actions ... ok
+test mouse_hit_test_maps_two_line_sidebar_rows_with_scroll_offset ... ok
+test unresolved_global_id_ghost_filter_hides_empty_placeholder_threads ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/type_scale_regressions.rs (target/debug/deps/type_scale_regressions-f21be6144d1c317a)
+
+running 7 tests
+test every_text_role_is_at_least_the_minimum_size ... ok
+test count_pills_fit_three_digit_labels ... ok
+test reading_roles_grow_strictly_from_caption_to_heading ... ok
+test count_labels_cap_with_a_plus_sign ... ok
+test legacy_sizes_map_to_the_planned_roles ... ok
+test scale_matches_the_documented_tokens ... ok
+test line_height_leaves_room_for_vietnamese_diacritics ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ui_db_open_baseline.rs (target/debug/deps/ui_db_open_baseline-f3e8b9d0a5262346)
+
+running 1 test
+test ui_thread_store_open_cost ... ignored, Run explicitly to print the P4 measurements
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ui_frame_stats.rs (target/debug/deps/ui_frame_stats-95b8044d64fdf0c1)
+
+running 11 tests
+test draw_latency_runs_from_first_receive_to_next_draw ... ok
+test bad_or_idle_timings_are_not_sampled ... ok
+test discarded_passes_add_to_one_frame ... ok
+test oldest_event_age_is_taken_once ... ok
+test negative_differences_are_clamped_to_zero ... ok
+test percentile_uses_nearest_rank ... ok
+test startup_line_strips_quotes_and_control_characters ... ok
+test log_lines_hold_only_known_words_and_numbers ... ok
+test repeated_stages_add_up_and_counters_keep_the_largest ... ok
+test sub_stages_are_named_under_their_parent_and_never_summed ... ok
+test summary_is_written_only_when_a_frame_missed_60_hz ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ui_media_issue_regressions.rs (target/debug/deps/ui_media_issue_regressions-938903e5562b8871)
+
+running 5 tests
+test issue217_image_viewer_exhausted_and_hd_key_canonicalization ... ok
+test issue216_toast_leading_icon_detection_prevents_double_dot_and_protruding_bar_removed ... ok
+test issue215_progress_fraction_is_safely_clamped_and_bars_do_not_animate_overlap ... ok
+test issue218_clickable_row_label_hover_and_click_never_steals_with_text_cursor ... ok
+test issue217_and_245_bounded_pipe_command_avoids_deadlock_and_kills_stalled_children ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+     Running tests/ui_perf.rs (target/debug/deps/ui_perf-412229602415858f)
+
+running 3 tests
+test reports_are_limited_and_count_what_they_skipped ... ok
+test fast_frames_are_silent_and_leave_no_stages_behind ... ok
+test a_slow_frame_names_its_stages ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ui_perf_oldest_event.rs (target/debug/deps/ui_perf_oldest_event-ac37fe77337bc808)
+
+running 1 test
+test the_earliest_stamp_wins_and_is_cleared_on_take ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ui_store_reads_regressions.rs (target/debug/deps/ui_store_reads_regressions-24225d6f7301978b)
+
+running 7 tests
+test results_apply_only_to_the_turn_that_asked ... ok
+test only_the_worker_refresh_announces_an_auto_send ... ok
+test the_display_refreshes_go_through_the_store_writer ... ok
+test the_worker_refresh_asks_for_the_announcement ... ok
+test saved_and_due_saved_read_the_saved_box ... ok
+test scheduled_lists_only_pending_rows ... ok
+test label_usage_counts_links_of_the_account ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/ui_store_writes_regressions.rs (target/debug/deps/ui_store_writes_regressions-3dad3b269b1bef63)
+
+running 3 tests
+test edit_history_is_read_for_one_message ... ok
+test edit_history_opens_without_touching_sqlite ... ok
+test saved_writes_are_queued_before_the_refresh ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/updater_regressions.rs (target/debug/deps/updater_regressions-3131bb82d833dae5)
+
+running 27 tests
+test asset_names_reject_cross_platform_traversal ... ok
+test deferred_portable_abort_discards_staging_without_launch ... ok
+test deferred_portable_launch_failure_restores_original ... ok
+test deferred_portable_rollback_failure_retains_backup ... ok
+test deferred_portable_drop_discards_staging_without_touching_original ... ok
+test executable_signature_is_checked_before_installation ... ok
+test download_accepts_exact_bytes_and_uppercase_sha256 ... ok
+test deferred_portable_unwind_restores_original ... ok
+test invalid_provided_checksum_is_rejected_before_connecting ... ok
+test deferred_portable_stage_preserves_original_until_explicit_launch ... ok
+test minimum_size_rejects_empty_artifacts ... ok
+test installer_saves_to_explicit_sandbox_and_launches_callback ... ok
+test existing_installer_launch_failure_restores_previous_download ... ok
+test missing_checksum_is_rejected_before_connecting ... ok
+test missing_parent_and_directory_targets_fail_without_launch ... ok
+test new_installer_launch_failure_removes_unlaunched_artifact ... ok
+test portable_target_ignores_appimage_inherited_from_another_process ... ok
+test invalid_transfers_preserve_existing_destination_and_unrelated_file ... ok
+test portable_replacement_launches_new_bytes_and_preserves_user_file ... ok
+test portable_target_ignores_appimage_without_appdir ... ok
+test portable_target_is_appimage_when_running_from_its_mount ... ok
+test portable_target_rejects_empty_appdir ... ok
+test portable_target_rejects_root_appdir ... ok
+test portable_launch_failure_restores_original_bytes ... ok
+test symlink_destination_never_changes_user_selected_file ... ok
+test streaming_limit_rejects_body_without_content_length ... ok
+test transfer_stops_at_configured_deadline ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/video_quality_regressions.rs (target/debug/deps/video_quality_regressions-3ea6a36c0558f72e)
+
+running 8 tests
+test call_trace_respects_dev_mode_gate ... ok
+[OpenH264] this = 0x0x7fcf9c000cc0, Warning:bEnableFrameSkip = 0,bitrate can't be controlled for RC_QUALITY_MODE,RC_BITRATE_MODE and RC_TIMESTAMP_MODE without enabling skip frame.
+test ingress_drops_mid_frame_fragment_after_gap_and_clears_synced ... ok
+test camera_ffmpeg_output_args_enable_low_latency_flush_and_quality_preset ... ok
+test outbound_video_queue_fast_forwards_only_to_newer_idr ... ok
+test outbound_video_queue_preserves_fifo_p_frames_without_skipping ... ok
+test video_tx_and_remb_constants_target_hd_call_quality ... ok
+test ingress_recovers_immediately_when_idr_follows_sequence_gap ... ok
+[OpenH264] this = 0x0x7fcfa0000cc0, Warning:bEnableFrameSkip = 0,bitrate can't be controlled for RC_QUALITY_MODE,RC_BITRATE_MODE and RC_TIMESTAMP_MODE without enabling skip frame.
+test native_codec_roundtrips_640x480_bilinear_at_hd_bitrate ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/vietnamese_terms_regressions.rs (target/debug/deps/vietnamese_terms_regressions-cab89a4cdea64150)
+
+running 2 tests
+test renamed_labels_are_present ... ok
+test labels_do_not_use_internal_english_terms ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/wave1_pr_regressions.rs (target/debug/deps/wave1_pr_regressions-76b08ab2abb75935)
+
+running 6 tests
+test pr192_content_dimensions_parse_photo_and_video_sizes ... ok
+test pr174_mention_fallback_keeps_5_word_vietnamese_names_without_wire_data ... ok
+test pr192_media_source_size_keeps_declared_and_rejects_mismatched_aspect ... ok
+test pr174_exact_mention_uses_utf16_wire_offsets_and_word_boundary ... ok
+test pr192_display_sizes_and_cover_uv_are_aspect_safe_and_narrow_clamped ... ok
+test pr192_sqlite_roundtrip_media_size_and_vanish_tombstone ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/workspace_layout_regressions.rs (target/debug/deps/workspace_layout_regressions-31e20ed977bdbdf9)
+
+running 12 tests
+test docking_thresholds_match_the_plan ... ok
+test closed_drawer_is_hidden ... ok
+test drawer_width_stays_in_range ... ok
+test a_docked_drawer_never_squeezes_the_chat_below_the_minimum ... ok
+test launch_never_opens_the_drawer_over_the_chat ... ok
+test list_bound_keeps_the_chat_minimum_when_the_window_allows_it ... ok
+test list_bound_never_inverts_on_tiny_or_broken_input ... ok
+test no_mode_change_keeps_the_current_state ... ok
+test opening_the_drawer_never_changes_the_list_width ... ok
+test shrinking_to_overlay_closes_the_drawer_but_keeps_the_saved_choice ... ok
+test wide_window_docks_the_drawer ... ok
+test reported_1026px_window_puts_the_drawer_over_the_chat ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ws_active_slot_regressions.rs (target/debug/deps/ws_active_slot_regressions-4132acb14bea8396)
+
+running 1 test
+test active_slot_follows_the_newest_owner_and_clears_on_stall ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ws_retry_regressions.rs (target/debug/deps/ws_retry_regressions-3e397962b74fbb2e)
+
+running 10 tests
+test a_closed_receiver_wins_over_a_pending_retry ... ok
+test a_press_while_online_does_not_skip_the_backoff_after_the_next_drop ... ok
+test a_request_for_a_wait_that_already_ended_does_not_cut_the_next_one ... ok
+test a_press_during_the_handshake_does_not_skip_the_next_backoff ... ok
+test repeated_presses_cut_one_backoff_only ... ok
+test a_superseded_socket_ignores_a_pending_retry ... ok
+test a_stale_ticket_after_recovery_does_not_cut_the_new_backoff ... ok
+test retry_does_not_resume_a_refused_session ... ok
+test retry_starts_the_next_attempt_at_once_and_publishes_connecting ... ok
+test without_retry_the_backoff_is_kept ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ws_stall_regressions.rs (target/debug/deps/ws_stall_regressions-a34b82da8518aa4c)
+
+running 18 tests
+test a_slow_connect_leaves_only_the_rest_of_the_deadline_for_authen ... ok
+test constants_match_the_plan ... ok
+test auth_error_code_is_a_typed_rejection ... ok
+test deadline_wrapper_times_out_a_hung_connect ... ok
+test a_peer_that_stops_reading_cannot_wedge_the_driver ... ok
+test jitter_stays_between_half_and_full_backoff ... ok
+test dropping_the_receiver_ends_the_loop_during_connect ... ok
+test frames_before_authen_do_not_extend_the_handshake_deadline ... ok
+test missing_authen_frame_is_a_handshake_timeout ... ok
+test a_frame_is_delivered_before_its_follow_up_write_can_block ... ok
+test only_auth_error_codes_stop_the_reconnect_loop ... ok
+test regular_traffic_keeps_the_link_alive ... ok
+test reconnect_loop_rotates_endpoints_keeps_cursors_and_reports_rejection ... ok
+test silence_after_auth_is_a_stall ... ok
+test transport_details_stay_out_of_display_and_debug ... ok
+test server_close_is_reported_as_closed ... ok
+test unrelated_auth_error_code_keeps_reconnecting ... ok
+test unusable_authen_codes_never_count_as_a_refused_session ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/ws_supervisor_regressions.rs (target/debug/deps/ws_supervisor_regressions-8f6c34810746d7b2)
+
+running 11 tests
+test a_socket_only_runs_for_the_active_account ... ok
+test cooldown_doubles_and_is_capped ... ok
+test every_generation_replacement_gets_a_new_id ... ok
+test http_verdict_policy ... ok
+test cooldown_constants ... ok
+test identity_changes_with_account_activation_or_cookie ... ok
+test identity_debug_never_shows_the_cookie_or_the_uin ... ok
+test only_the_rejected_identity_waits ... ok
+test strikes_accumulate_only_for_the_same_identity ... ok
+test background_listener_skips_refused_sessions ... ok
+test worker_wiring_keeps_the_generation_guards ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/zinstant_oa_regressions.rs (target/debug/deps/zinstant_oa_regressions-16e99213eeb59188)
+
+running 8 tests
+test bundle_data_post_extracts_banner_title_desc_and_url_without_network ... ok
+test merge_thread_into_preserves_banner_only_link_thumb_without_link_url ... ok
+test merge_thread_into_upgrades_missing_and_bare_oa_card ... ok
+test oa_card_headline_and_copy_helpers_handle_bare_webcontent_and_crlf ... ok
+test parse_zinstant_html_extracts_single_and_multi_button_templates ... ok
+test zinstant_pc_url_detection_and_host_allowlist ... ok
+test sqlite_upsert_does_not_clobber_richer_oa_card_and_updates_zinstant_siblings ... ok
+test effective_oa_card_upgrades_bare_cached_message_and_persists_in_store ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Doc-tests zalo_rust
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

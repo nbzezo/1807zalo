@@ -11,3 +11,11 @@ P7 là việc cấu trúc, nên không có số đo thời gian. Các số dư�
 | Chuỗi lỗi chứa nguyên phản hồi đã giải mã | 1 (`getprofiles`) | 0 |
 
 Gói tin không đổi: test `urls_match_the_hand_built_ones_byte_for_byte` so URL mới với đúng chuỗi `format!` cũ.
+
+## Đợt 2
+
+| | Sau đợt 1 | Sau đợt 2 |
+|---|---:|---:|
+| Chỗ tự giải mã ngoài `session.rs` | 85 | 78 |
+| Chỗ tự mã hoá tham số | 77 | 70 |
+| Nhóm endpoint đã chuyển | 1 | 2 (thêm nhóm kết bạn, 7 lời gọi) |

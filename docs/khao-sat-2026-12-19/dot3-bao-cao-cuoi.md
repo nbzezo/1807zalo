@@ -14,12 +14,13 @@ Phiên cloud Linux: không có tài khoản Zalo, `session.json` hay DB thật. 
 | P4 đợt 2 | `2ea6a42` | 36 chỗ mở SQLite từ luồng giao diện | 32 chỗ. Ghi "Đã lưu" (sao, bỏ lưu, ghi chú/hạn) qua `store_jobs`; "Lịch sử sửa" đọc qua `store_reads` | `dot3/P4b-*` |
 | P9 – trải nghiệm (U4, U10) | `d555cd5` | Tìm kiếm gộp tin trùng chữ ở hai hội thoại; bấm không tới đúng tin; lỗi đọc DB hiện như "không tìm thấy" | Giữ `msg_id`; có 3 trạng thái; bấm mở đúng tin; đổi một số nhãn sang tiếng Việt | `dot3/P9-*` |
 | P7 – hàm gọi API (lát đầu) | `00b5676` | 89 chỗ tự giải mã, lỗi giải mã bị nuốt | `ApiError` có kiểu; `Session::call_get`/`call_post`; nhóm hồ sơ mạng xã hội đã chuyển; gói tin giữ nguyên từng byte | `dot3/P7-*` |
+| P7 đợt 2 | `80836c7` | 85 chỗ tự giải mã; lỗi mạng mất nguyên nhân gốc khi qua `ApiError` | 78 chỗ; nhóm kết bạn (7 lời gọi) qua lời gọi chung; lỗi mạng giữ nguyên nguyên nhân | `dot3/P7b-*` |
 | Tài liệu chung | `7354ba5` | — | KIEN_TRUC_HE_THONG cập nhật; có mục mô hình đe doạ; DA_BIET sinh lại đúng repo; AGENTS.md có R15 | — |
 
 Mỗi việc có tệp `-red.txt` (đỏ trước), `-test.txt`, `-clippy.txt`, `-invariants.txt` (nếu có sửa mã). Lần chạy cuối:
 - `check_invariants` 0 vi phạm;
 - `clippy -D warnings` sạch;
-- `cargo test` 1614 đạt, 0 lỗi, 10 bỏ qua (bài đo và test chỉ chạy trên Windows).
+- `cargo test` 1618 đạt, 0 lỗi, 10 bỏ qua (bài đo và test chỉ chạy trên Windows).
 
 Phản biện độc lập bằng subagent (đưa mã, không đưa kết luận):
 - **P5:** 6 điểm. Một lỗi thật ở nhánh bí danh khi gộp lô đã được thiết kế lại.
@@ -37,7 +38,7 @@ Phản biện độc lập bằng subagent (đưa mã, không đưa kết luận
 | P9: U12 (công tắc cho trình đọc màn hình) | Cần trình đọc màn hình để kiểm. | — |
 | "Workspace nhóm" | Hai test có sẵn dùng chuỗi này làm mốc; đổi cần sửa test. | Chủ dự án quyết. |
 | P4 phần còn lại (32 chỗ) | Các chỗ đọc rồi ghi hoặc trả kết quả đồng bộ. `refresh_draft_reminder_cache` có nguy cơ khôi phục nháp đã xoá. | Thiết kế lại người gọi; R15 giữ ratchet. |
-| P7 phần còn lại | Điểm xử lý hết phiên duy nhất có kiểm dấu tài khoản và xô token đụng `worker.rs` (P8, nhóm A/B). Còn 77 chỗ chưa chuyển. | Chuyển từng nhóm; `ApiError::is_auth()` là móc sẵn. |
+| P7 phần còn lại | Điểm xử lý hết phiên duy nhất có kiểm dấu tài khoản và xô token đụng `worker.rs` (P8, nhóm A/B). Còn 70 chỗ chưa chuyển. | Chuyển từng nhóm; `ApiError::is_auth()` là móc sẵn. |
 
 ## 3. Chủ máy cần đo hoặc kiểm trên Windows
 

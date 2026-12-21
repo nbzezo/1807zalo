@@ -32,3 +32,4 @@
 | P7 | xong lát đầu | `dot3/P7-*`. `ApiError` có kiểu, `Session::call_get`/`call_post`, nhóm hồ sơ mạng xã hội. Gói tin giống từng byte. Phản biện subagent: 2 điểm hành vi, đã sửa. |
 | Tài liệu | xong | KIEN_TRUC_HE_THONG (thêm mục mô hình đe doạ), DA_BIET sinh lại, AGENTS.md có R15. |
 | P4 đợt 2 | xong | `dot3/P4b-*`. R15 36 → 32: ghi "Đã lưu" qua `store_jobs`, đọc "Lịch sử sửa" qua `store_reads`. |
+| P7 đợt 2 | xong | `dot3/P7b-*`. Nhóm kết bạn (7 lời gọi) qua `call_*_payload`; `ApiError::Transport` giữ nguyên lỗi gốc. Phản biện subagent: 1 thay đổi hành vi (giải mã hỏng thành lỗi), giữ có chủ đích và ghi lý do. |
