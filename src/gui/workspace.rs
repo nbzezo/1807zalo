@@ -85,6 +85,37 @@ pub(crate) fn resolve_group_manage_click(is_group: bool, currently_open: bool) -
 
 use super::chat_culling::bottom_resync as compute_chat_scroll_resync;
 
+/// Selected conversation: id, name, avatar, is group, message count, disappearing setting.
+type ThreadMeta = (String, String, Option<String>, bool, usize, Option<crate::chat::VanishSetting>);
+
+/// Layout values of one chat workspace frame, computed once and shared by its panels.
+#[derive(Clone, Copy)]
+struct WorkspaceFrame {
+    density: crate::gui::ConversationDensity,
+    is_narrow_w: bool,
+    sidebar_is_rail: bool,
+    nav_can_expand: bool,
+    left_rail_w: f32,
+    wide_nav: bool,
+}
+
+/// The selected conversation as the header, the info drawer and the chat stream read it.
+struct ChatSelection {
+    thread_meta: Option<ThreadMeta>,
+    selected_is_oa: bool,
+    selected_is_hidden_locked: bool,
+}
+
+/// How the info drawer shows this frame.
+#[derive(Clone, Copy)]
+struct InfoDrawerFrame {
+    /// The drawer floats over the chat instead of docking beside it.
+    overlay_mode: bool,
+    slide_t: f32,
+    show: bool,
+    width: f32,
+}
+
 /// Computes the overlay/panel width for the conversation Info Drawer at a given viewport width.
 pub(crate) fn compute_compact_drawer_width(screen_w: f32) -> f32 {
     super::responsive::info_drawer_width(screen_w)
@@ -306,23 +337,103 @@ impl ZaloGuiApp {
         // Responsive breakpoints based on live viewport width
         let screen_rect = ctx.screen_rect();
         let screen_w = screen_rect.width();
-        let is_compact_w = screen_w < 880.0;
-        let is_narrow_w = screen_w < 620.0;
-        let sidebar_is_rail = is_narrow_w || self.sidebar_collapsed;
+        let super::responsive::WorkspaceBreakpoints {
+            is_narrow_w,
+            sidebar_is_rail,
+            nav_can_expand,
+            wide_target,
+            ..
+        } = super::responsive::workspace_breakpoints(
+            screen_w,
+            self.sidebar_collapsed,
+            self.settings.nav_collapsed,
+        );
         if self.last_sidebar_rail != sidebar_is_rail {
             self.last_sidebar_rail = sidebar_is_rail;
             ctx.request_repaint();
         }
         // Wide windows get a macOS-style labeled source list; compact ones keep the icon rail.
         // The user can also collapse the source list into the rail on wide windows.
-        let nav_can_expand = !is_compact_w && self.settings.nav_collapsed;
-        let wide_target = !is_compact_w && !self.settings.nav_collapsed;
         let nav_t = ctx.animate_bool_with_time(Id::new("left_nav_expand_anim"), wide_target, 0.16);
         let left_rail_w = animated_left_nav_width(nav_t, is_narrow_w);
         // Switch content halfway through the slide so labels never render in a 62 px column.
         let wide_nav = nav_t >= 0.5;
         ctx.data_mut(|d| d.insert_temp(Id::new(LEFT_NAV_WIDTH_KEY), left_rail_w));
 
+        let frame = WorkspaceFrame {
+            density,
+            is_narrow_w,
+            sidebar_is_rail,
+            nav_can_expand,
+            left_rail_w,
+            wide_nav,
+        };
+        self.render_left_nav(ctx, pal, frame);
+
+        self.render_floating_note(ctx, pal);
+        if self.render_workspace_page(ctx, pal) {
+            return;
+        }
+        // 2. CONVERSATION LIST SIDEBAR (Responsive width, auto-adapts on resize)
+        let widths = super::responsive::conversation_sidebar_widths(screen_w, sidebar_is_rail, left_rail_w);
+        self.render_conversation_sidebar(ctx, pal, frame, widths);
+
+        let sel = self.chat_selection();
+
+        let drawer = self.info_drawer_frame(ctx, screen_w);
+
+        self.preload_group_workspace(&sel.thread_meta, drawer.show);
+        let (open_chat_member, view_profile_member) = self.render_info_drawer(ctx, pal, &sel, drawer);
+        self.apply_drawer_member_picks(open_chat_member, view_profile_member);
+
+        // 4. CENTRAL CHAT AREA (Clean Header, Messages Stream, Icon Toolbar)
+        self.render_chat_central(ctx, pal, frame, sel, drawer.overlay_mode);
+
+        self.render_workspace_overlays(ctx, pal);
+        self.render_pending_delete_thread_confirm(ctx, pal);
+        self.render_pending_leave_group_confirm(ctx, pal);
+    }
+
+    /// Docked or overlay placement of the info drawer for this frame, its slide and its width.
+    fn info_drawer_frame(&mut self, ctx: &egui::Context, screen_w: f32) -> InfoDrawerFrame {
+        // 3. COLLAPSIBLE RIGHT CONVERSATION INFO DRAWER (docked if chat keeps MIN_CHAT_WIDTH, else overlay)
+        let drawer_overlay_mode =
+            !super::responsive::drawer_docks(screen_w, ctx.available_rect().width());
+        if self.drawer_overlay_last != Some(drawer_overlay_mode) {
+            self.info_drawer_open = super::responsive::drawer_open_after_mode_change(
+                self.drawer_overlay_last,
+                drawer_overlay_mode,
+                self.info_drawer_open,
+                self.settings.info_drawer_open,
+            );
+            self.drawer_overlay_last = Some(drawer_overlay_mode);
+        }
+        if drawer_overlay_mode && self.info_drawer_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.info_drawer_open = false;
+        }
+        let drawer_slide_t = self.anim_bool(
+            ctx,
+            Id::new("info_drawer_slide"),
+            self.info_drawer_open && drawer_overlay_mode,
+            0.16,
+        );
+        let show_info_drawer = if drawer_overlay_mode {
+            self.info_drawer_open || drawer_slide_t > 0.01
+        } else {
+            self.info_drawer_open
+        };
+        let drawer_w = compute_compact_drawer_width(screen_w);
+        InfoDrawerFrame {
+            overlay_mode: drawer_overlay_mode,
+            slide_t: drawer_slide_t,
+            show: show_info_drawer,
+            width: drawer_w,
+        }
+    }
+
+    /// Navigation rail (or labeled source list on wide windows) at the far left.
+    fn render_left_nav(&mut self, ctx: &egui::Context, pal: &ThemePalette, frame: WorkspaceFrame) {
+        let WorkspaceFrame { is_narrow_w, nav_can_expand, left_rail_w, wide_nav, .. } = frame;
         egui::SidePanel::left("left_nav")
             .resizable(false)
             .exact_width(left_rail_w)
@@ -829,15 +940,18 @@ impl ZaloGuiApp {
                     ui.vertical_centered(rail);
                 }
             });
+    }
 
-        self.render_floating_note(ctx, pal);
+    /// Draw a page that replaces the chat workspace (tasks, notes, contacts, feed) with the overlays it
+    /// keeps. Returns `true` when such a page was drawn and the workspace must stop here.
+    fn render_workspace_page(&mut self, ctx: &egui::Context, pal: &ThemePalette) -> bool {
         if self.tasks_ui.open {
             self.render_personal_tasks(ctx, pal);
             self.render_image_viewer_modal(ctx, pal);
             if self.tasks_ui.editor.is_some() {
                 self.render_toast_overlay(ctx, pal);
                 self.render_call_overlay(ctx, pal);
-                return;
+                return true;
             }
             self.render_profile_popover(ctx, pal);
             self.render_sync_popover(ctx, pal);
@@ -845,7 +959,7 @@ impl ZaloGuiApp {
             self.render_toast_overlay(ctx, pal);
             self.render_settings_modal(ctx, pal);
             self.render_call_overlay(ctx, pal);
-            return;
+            return true;
         }
         if self.notes_ui.open {
             self.render_personal_notes(ctx, pal);
@@ -856,7 +970,7 @@ impl ZaloGuiApp {
             self.render_toast_overlay(ctx, pal);
             self.render_settings_modal(ctx, pal);
             self.render_call_overlay(ctx, pal);
-            return;
+            return true;
         }
         if self.contacts_view_open {
             self.render_contacts_page(ctx, pal);
@@ -876,7 +990,7 @@ impl ZaloGuiApp {
             self.render_phone_lookup_modal(ctx, pal);
             self.render_settings_modal(ctx, pal);
             self.render_hidden_pin_modal(ctx, pal);
-            return;
+            return true;
         }
         if self.feed_modal_open {
             self.render_feed_page(ctx, pal);
@@ -896,22 +1010,26 @@ impl ZaloGuiApp {
             self.render_phone_lookup_modal(ctx, pal);
             self.render_settings_modal(ctx, pal);
             self.render_hidden_pin_modal(ctx, pal);
-            return;
+            return true;
         }
-        // 2. CONVERSATION LIST SIDEBAR (Responsive width, auto-adapts on resize)
-        let (sidebar_id, sidebar_min_w, sidebar_max_w) = if sidebar_is_rail {
-            ("conversation_sidebar_narrow", 68.0_f32, 68.0_f32)
-        } else {
-            let min_w = (screen_w * 0.28).clamp(200.0, 240.0);
-            let max_w = super::responsive::conversation_list_max_width(screen_w, left_rail_w, min_w);
-            ("conversation_sidebar", min_w, max_w)
-        };
-        let sidebar_safe_max_w = sidebar_max_w.max(sidebar_min_w);
-        let sidebar_default_w = if sidebar_is_rail {
-            68.0_f32
-        } else {
-            (screen_w * 0.30).clamp(sidebar_min_w, sidebar_safe_max_w)
-        };
+        false
+    }
+
+    /// Conversation list (or its avatar rail) beside the navigation.
+    fn render_conversation_sidebar(
+        &mut self,
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+        frame: WorkspaceFrame,
+        widths: super::responsive::ConversationSidebarWidths,
+    ) {
+        let WorkspaceFrame { density, is_narrow_w, sidebar_is_rail, .. } = frame;
+        let super::responsive::ConversationSidebarWidths {
+            id: sidebar_id,
+            min_w: sidebar_min_w,
+            max_w: sidebar_safe_max_w,
+            default_w: sidebar_default_w,
+        } = widths;
         egui::SidePanel::left(sidebar_id)
             .resizable(!sidebar_is_rail)
             .default_width(sidebar_default_w)
@@ -3356,7 +3474,10 @@ impl ZaloGuiApp {
                     }
                 }
             });
+    }
 
+    /// Metadata of the selected conversation shared by the header, the info drawer and the chat stream.
+    fn chat_selection(&self) -> ChatSelection {
         // Extract lightweight metadata for Header, Right Info Drawer, and Central Chat Stream
         let thread_meta = self.threads.get(self.selected_thread_index).map(|t| {
             (
@@ -3377,37 +3498,11 @@ impl ZaloGuiApp {
             .threads
             .get(self.selected_thread_index)
             .is_some_and(|t| self.is_thread_hidden_locked(&t.id, t.presentation.hidden));
+        ChatSelection { thread_meta, selected_is_oa, selected_is_hidden_locked }
+    }
 
-        // 3. COLLAPSIBLE RIGHT CONVERSATION INFO DRAWER (docked if chat keeps MIN_CHAT_WIDTH, else overlay)
-        let mut open_chat_member: Option<crate::chat::SidebarMember> = None;
-        let mut view_profile_member: Option<String> = None;
-        let drawer_overlay_mode =
-            !super::responsive::drawer_docks(screen_w, ctx.available_rect().width());
-        if self.drawer_overlay_last != Some(drawer_overlay_mode) {
-            self.info_drawer_open = super::responsive::drawer_open_after_mode_change(
-                self.drawer_overlay_last,
-                drawer_overlay_mode,
-                self.info_drawer_open,
-                self.settings.info_drawer_open,
-            );
-            self.drawer_overlay_last = Some(drawer_overlay_mode);
-        }
-        if drawer_overlay_mode && self.info_drawer_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.info_drawer_open = false;
-        }
-        let drawer_slide_t = self.anim_bool(
-            ctx,
-            Id::new("info_drawer_slide"),
-            self.info_drawer_open && drawer_overlay_mode,
-            0.16,
-        );
-        let show_info_drawer = if drawer_overlay_mode {
-            self.info_drawer_open || drawer_slide_t > 0.01
-        } else {
-            self.info_drawer_open
-        };
-        let drawer_w = compute_compact_drawer_width(screen_w);
-
+    /// Pre-load the group workspace (note + watch cache) of the selected group while the drawer shows.
+    fn preload_group_workspace(&mut self, thread_meta: &Option<ThreadMeta>, show_info_drawer: bool) {
         // Pre-load group workspace state (note + watch cache) khi chọn nhóm.
         // DB read/write + save chạy trên worker thread (spawn + GuiEvent),
         // không block UI. Save fail → giữ pending, tick sau thử lại.
@@ -3502,9 +3597,24 @@ impl ZaloGuiApp {
                 }
             }
         }
+    }
 
+    /// Right-hand conversation info drawer. Returns the member to open a chat with and the member
+    /// whose profile to show, both picked inside the drawer this frame.
+    fn render_info_drawer(
+        &mut self,
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+        sel: &ChatSelection,
+        drawer: InfoDrawerFrame,
+    ) -> (Option<crate::chat::SidebarMember>, Option<String>) {
+        let thread_meta = &sel.thread_meta;
+        let selected_is_oa = sel.selected_is_oa;
+        let InfoDrawerFrame { overlay_mode: drawer_overlay_mode, slide_t: drawer_slide_t, show: show_info_drawer, width: drawer_w } = drawer;
+        let mut open_chat_member: Option<crate::chat::SidebarMember> = None;
+        let mut view_profile_member: Option<String> = None;
         if show_info_drawer {
-            if let Some((ref d_id, ref d_name, ref d_ava, d_is_group, d_msg_count, ref d_vanish)) = thread_meta {
+            if let Some((ref d_id, ref d_name, ref d_ava, d_is_group, d_msg_count, ref d_vanish)) = *thread_meta {
                 let shared_photos: Vec<(String, String, String, String)> = self
                     .threads
                     .get(self.selected_thread_index)
@@ -6290,7 +6400,15 @@ impl ZaloGuiApp {
                 }
             }
         }
+        (open_chat_member, view_profile_member)
+    }
 
+    /// Act on the drawer picks: open a chat with a member, or show a member's profile.
+    fn apply_drawer_member_picks(
+        &mut self,
+        open_chat_member: Option<crate::chat::SidebarMember>,
+        view_profile_member: Option<String>,
+    ) {
         if let Some(m) = open_chat_member {
             let old_tid = self.selected_thread_id();
             if self.threads.iter().any(|t| t.id == m.id) {
@@ -6328,8 +6446,19 @@ impl ZaloGuiApp {
                 let _ = tx.send(WorkerCmd::FetchSocialProfile { permit, target_uid: uid });
             }
         }
+    }
 
-        // 4. CENTRAL CHAT AREA (Clean Header, Messages Stream, Icon Toolbar)
+    /// Central chat area: header, message stream and composer.
+    fn render_chat_central(
+        &mut self,
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+        frame: WorkspaceFrame,
+        sel: ChatSelection,
+        drawer_overlay_mode: bool,
+    ) {
+        let WorkspaceFrame { density, is_narrow_w, .. } = frame;
+        let ChatSelection { thread_meta, selected_is_oa, selected_is_hidden_locked } = sel;
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(pal.bg_chat_canvas))
             .show(ctx, |ui| {
@@ -10590,7 +10719,10 @@ impl ZaloGuiApp {
                     });
                 }
             });
+    }
 
+    /// Popovers, dialogs and viewers drawn over the chat workspace.
+    fn render_workspace_overlays(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         self.render_profile_popover(ctx, pal);
         self.render_sync_popover(ctx, pal);
         self.render_wipe_confirm(ctx, pal);
@@ -10613,7 +10745,10 @@ impl ZaloGuiApp {
         self.render_folder_modal(ctx, pal);
         self.render_settings_modal(ctx, pal);
         self.render_hidden_pin_modal(ctx, pal);
+    }
 
+    /// Confirmation dialog for the conversation waiting in `pending_delete_thread`.
+    fn render_pending_delete_thread_confirm(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         if let Some((del_tid, del_name, del_is_group, del_last_id, del_scheduled)) =
             self.pending_delete_thread.clone()
         {
@@ -10723,7 +10858,10 @@ impl ZaloGuiApp {
                 self.pending_delete_thread = None;
             }
         }
+    }
 
+    /// Confirmation dialog for the group waiting in `pending_leave_group`.
+    fn render_pending_leave_group_confirm(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         if let Some((del_idx, del_tid, del_name)) = self.pending_leave_group.clone() {
             let mut close_confirm = false;
             let mut confirmed_leave = false;

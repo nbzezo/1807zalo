@@ -132,6 +132,71 @@ pub fn conversation_list_max_width(screen_w: f32, rail_w: f32, list_min_w: f32) 
     room.min(MAX_CONVERSATION_LIST_WIDTH).max(min_w)
 }
 
+/// Width breakpoints of the chat workspace for one frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkspaceBreakpoints {
+    /// Narrower than 880 pt: the navigation stays an icon rail.
+    pub is_compact_w: bool,
+    /// Narrower than 620 pt: the tightest layout.
+    pub is_narrow_w: bool,
+    /// The conversation list shows as a 68 pt rail of avatars.
+    pub sidebar_is_rail: bool,
+    /// The user collapsed the labeled navigation on a window wide enough to expand it.
+    pub nav_can_expand: bool,
+    /// The labeled navigation should be shown (target of its slide animation).
+    pub wide_target: bool,
+}
+
+/// Breakpoints for `screen_w`, given the user's collapse choices for the list and navigation.
+pub fn workspace_breakpoints(
+    screen_w: f32,
+    sidebar_collapsed: bool,
+    nav_collapsed: bool,
+) -> WorkspaceBreakpoints {
+    let is_compact_w = screen_w < 880.0;
+    let is_narrow_w = screen_w < 620.0;
+    WorkspaceBreakpoints {
+        is_compact_w,
+        is_narrow_w,
+        sidebar_is_rail: is_narrow_w || sidebar_collapsed,
+        nav_can_expand: !is_compact_w && nav_collapsed,
+        wide_target: !is_compact_w && !nav_collapsed,
+    }
+}
+
+/// Panel id and width limits of the conversation list.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ConversationSidebarWidths {
+    /// The rail and the full list use separate panel ids so each keeps its own width.
+    pub id: &'static str,
+    pub min_w: f32,
+    /// Never below `min_w`.
+    pub max_w: f32,
+    pub default_w: f32,
+}
+
+/// Width limits of the conversation list beside a navigation `left_rail_w` pt wide.
+pub fn conversation_sidebar_widths(
+    screen_w: f32,
+    sidebar_is_rail: bool,
+    left_rail_w: f32,
+) -> ConversationSidebarWidths {
+    let (id, min_w, max_w) = if sidebar_is_rail {
+        ("conversation_sidebar_narrow", 68.0_f32, 68.0_f32)
+    } else {
+        let min_w = (screen_w * 0.28).clamp(200.0, 240.0);
+        let max_w = conversation_list_max_width(screen_w, left_rail_w, min_w);
+        ("conversation_sidebar", min_w, max_w)
+    };
+    let safe_max_w = max_w.max(min_w);
+    let default_w = if sidebar_is_rail {
+        68.0_f32
+    } else {
+        (screen_w * 0.30).clamp(min_w, safe_max_w)
+    };
+    ConversationSidebarWidths { id, min_w, max_w: safe_max_w, default_w }
+}
+
 /// Smallest floating detail window (task or note editor).
 pub const MIN_FLOATING_PANE: Vec2 = Vec2::new(380.0, 320.0);
 

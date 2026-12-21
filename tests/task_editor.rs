@@ -196,7 +196,7 @@ fn popup_wiring_has_real_actions_owner_recovery_and_fixed_controls() {
         .split("if self.tasks_ui.editor.is_some() {")
         .nth(1)
         .unwrap_or_default()
-        .split("return;")
+        .split("return")
         .next()
         .unwrap_or_default();
     assert!(modal.contains("self.render_toast_overlay(ctx, pal);"));
