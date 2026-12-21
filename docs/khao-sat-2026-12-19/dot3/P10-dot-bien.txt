@@ -1,0 +1,43 @@
+# P10 – Kiểm thử đột biến
+# Script: sửa một chỗ trong src/, chạy p10_thread_list_flush, p10_thread_source_rules, delete_thread_regressions,
+# persist_retry_writer, thread_persist_batches; khôi phục tệp và touch (os.utime) để cargo dựng lại.
+# 21 đột biến. Kết quả lần chạy đầu (nguyên văn), rồi phần xử lý.
+
+M1 write_from writes the file at once: CAUGHT by a_batch_of_the_next_account_writes_the_previous_accounts_list_and_stages_its_own, a_batch_stages_the_list_and_writes_it_once_due, a_failed_write_is_logged_and_retried_on_the_next_flush, a_newer_turn_of_the_same_account_drops_the_older_list, after_a_sign_out_the_list_still_reaches_its_own_account_file, batches_inside_the_window_are_written_once_with_the_latest_list_and_the_due_time_does_not_move, the_local_data_wipe_drops_the_staged_list, the_writer_wakes_up_to_write_a_due_list_while_idle, wait_settled_is_bounded_when_the_storage_lock_is_held
+M2 a later batch moves the due time: CAUGHT by a_backlog_that_never_empties_does_not_hold_the_list_back, a_steady_stream_of_batches_still_writes_each_window_and_closing_writes_the_rest, batches_inside_the_window_are_written_once_with_the_latest_list_and_the_due_time_does_not_move
+M3 no turn check on write: CAUGHT by a_newer_turn_of_the_same_account_drops_the_older_list
+M3b any superseded turn dropped (review 2): CAUGHT by a_batch_of_the_next_account_writes_the_previous_accounts_list_and_stages_its_own, after_a_sign_out_the_list_still_reaches_its_own_account_file
+M10b wait_settled flushes on the caller thread (review 3): CAUGHT by 
+M14b no due check between queued jobs (review 4): CAUGHT by a_backlog_that_never_empties_does_not_hold_the_list_back
+M9b delete drops the list before the commit step (review 5): SURVIVED
+M4 failed write not kept: CAUGHT by a_failed_write_is_logged_and_retried_on_the_next_flush
+M5 failure not logged to file: CAUGHT by a_failed_write_is_logged_and_retried_on_the_next_flush
+M6 no wipe generation check: SURVIVED
+M7 discard keeps the list: CAUGHT by the_local_data_wipe_drops_the_staged_list
+M8 direct write keeps the older list: CAUGHT by a_direct_write_drops_the_older_staged_list
+M9 delete keeps the older list: SURVIVED
+M10 wait_settled does not flush: CAUGHT by wait_settled_is_bounded_when_the_storage_lock_is_held, wait_settled_writes_the_staged_list
+M11 reader does not flush: CAUGHT by a_reader_of_the_file_sees_the_staged_list
+M12 flush ignores the due time: CAUGHT by a_batch_stages_the_list_and_writes_it_once_due, the_writer_wakes_up_to_write_a_due_list_while_idle
+M13 serve: no flush on timeout: CAUGHT by the_writer_wakes_up_to_write_a_due_list_while_idle
+M14 serve: no flush after a run of jobs: SURVIVED
+M15 serve: nothing written on close: CAUGHT by a_steady_stream_of_batches_still_writes_each_window_and_closing_writes_the_rest
+M16 other turn's list not written first: CAUGHT by a_batch_of_the_next_account_writes_the_previous_accounts_list_and_stages_its_own
+M17 log carries the error text: CAUGHT by worker_reports_local_and_server_results, a_failed_write_is_logged_and_retried_on_the_next_flush
+
+# Ghi chú
+# - M10b: dòng "CAUGHT by" trống vì test wait_settled_is_bounded_when_the_storage_lock_is_held treo (deadlock: luồng
+#   gọi chờ khoá mà luồng giữ khoá đang chờ nó). Tiến trình test bị dừng tay, cargo trả lỗi. Đây đúng là lỗi mà
+#   phản biện điểm 3 nêu.
+# - M14 SỐNG SÓT, tương đương: drain() luôn gọi next() sau việc cuối, và next() đã kiểm hạn. Đã bỏ dòng
+#   flush_due_thread_list() thừa sau drain trong serve().
+# - M9b SỐNG SÓT ở lần đầu: thêm test a_delete_that_rolls_back_keeps_the_staged_list. Chạy lại M9b riêng:
+#   "test a_delete_that_rolls_back_keeps_the_staged_list ... FAILED" -> BỊ BẮT.
+# - M9 SỐNG SÓT, tương đương trong phạm vi test: hội thoại đã xoá là "đã đóng", và write_thread_list_file lọc hội
+#   thoại đã đóng, nên danh sách chờ cũ ghi ra vẫn không có nó. drop_thread_list_for trong delete là lớp bảo vệ thứ
+#   hai (ví dụ khi bảng dấu xoá chưa có trên DB cũ).
+# - M6 SỐNG SÓT, chưa kiểm được: kiểm thế hệ chỉ có tác dụng khi lệnh xoá dữ liệu chen vào giữa lúc write_from đọc
+#   thế hệ và lúc nó lấy khoá lưu trữ. Muốn tạo khe này phải thêm điểm chèn vào mã; chưa làm.
+#
+# Tổng: 21 đột biến; 18 bị bắt (kể cả M9b sau khi thêm test); 2 tương đương (M9, M14, và M14 đã được bỏ khỏi mã);
+# 1 chưa kiểm được (M6).
