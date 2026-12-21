@@ -5,6 +5,13 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.13.3] - 2026-12-21
+
+### Sửa lỗi
+
+- **Gợi ý nhắc tên (@)**: Bấm ↑/↓ trong danh sách gợi ý không còn làm mất mục đang chọn hay đóng danh sách; danh sách tự cuộn theo mục đang chọn khi có hơn 6 thành viên.
+
+
 ## [0.13.2] - 2026-12-20
 
 ### Sửa lỗi
