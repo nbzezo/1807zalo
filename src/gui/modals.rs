@@ -2902,26 +2902,83 @@ impl ZaloGuiApp {
                     Err(e) => self.show_toast(format!("⚠️ {e}")),
                 }
             }
-            PickPurpose::MigrateDir | PickPurpose::MigrateFile => {
-                let db_path = crate::store::db_path_for_account(&self.user_uin);
-                match crate::store::import_history_from_path(&dir_path, &db_path) {
-                    Ok(summary) => {
-                        let t_cnt = summary.threads_imported;
-                        let m_cnt = summary.messages_imported;
-                        crate::store::load_history_into_threads(
-                            &db_path,
-                            &mut self.acct.thread_data.threads,
-                            crate::store::MessageStore::PRELOAD_MSGS,
-                        );
-                        self.persist_threads_async();
-                        self.show_toast(format!(
-                            "✅ Đã nhập {m_cnt} tin nhắn từ {t_cnt} hội thoại vào {db_path}"
-                        ));
-                    }
-                    Err(e) => self.show_error_toast(format!("⚠️ Lỗi nhập lịch sử: {e}"), None),
+            PickPurpose::MigrateDir | PickPurpose::MigrateFile => self.start_history_import(dir_path),
+        }
+    }
+
+    /// Start "Nhập lịch sử" for `src` on its own thread; the result comes back as
+    /// `GuiEvent::HistoryImportFinished`. Only one import runs at a time.
+    fn start_history_import(&mut self, src: std::path::PathBuf) {
+        if self.history_import_in_flight {
+            self.show_toast("Đang nhập lịch sử, vui lòng chờ lần nhập trước xong");
+            return;
+        }
+        if self.local_wipe_pending {
+            self.show_toast("Đang xoá dữ liệu cục bộ; hãy chờ xoá xong rồi nhập lịch sử.");
+            return;
+        }
+        if !crate::account_manager::is_safe_uin(&self.user_uin) {
+            self.show_error_toast("⚠️ Lỗi nhập lịch sử: Thiếu mã tài khoản hiện tại".to_string(), None);
+            return;
+        }
+        self.history_import_in_flight = true;
+        let db_path = crate::store::db_path_for_account(&self.user_uin);
+        let uin = self.user_uin.clone();
+        let epoch = crate::account_manager::account_epoch();
+        let tx = self.event_tx.clone();
+        let ctx = self.repaint_ctx.clone();
+        self.show_toast(format!(
+            "Đang nhập lịch sử từ {}… Bạn vẫn có thể dùng ứng dụng trong lúc chờ.",
+            src.display()
+        ));
+        crate::history_import::spawn(src, db_path, move |result| {
+            let _ = GuiTx::new(tx, ctx).send(GuiEvent::HistoryImportFinished { uin, epoch, result });
+        });
+    }
+
+    /// Apply a finished history import. `current` says whether the account that started it is
+    /// still the active one; otherwise its database was updated but this list is left alone.
+    pub(super) fn finish_history_import(
+        &mut self,
+        current: bool,
+        result: Result<crate::history_import::HistoryImportOutcome, String>,
+    ) {
+        self.history_import_in_flight = false;
+        let outcome = match result {
+            Ok(outcome) => outcome,
+            Err(e) => {
+                self.show_error_toast(format!("⚠️ Lỗi nhập lịch sử: {e}"), None);
+                return;
+            }
+        };
+        let m_cnt = outcome.report.messages_imported;
+        let t_cnt = outcome.report.threads_imported;
+        if !current {
+            self.show_toast(format!(
+                "✅ Đã nhập {m_cnt} tin nhắn từ {t_cnt} hội thoại vào tài khoản đã chọn lúc bắt đầu nhập"
+            ));
+            return;
+        }
+        if outcome.refreshed {
+            for incoming in outcome.threads {
+                if let Some(existing) =
+                    self.acct.thread_data.threads.iter_mut().find(|t| t.id == incoming.id)
+                {
+                    crate::chat::merge_thread_into(existing, incoming, false);
+                } else {
+                    self.acct.thread_data.threads.push(incoming);
                 }
             }
+            self.acct.thread_data.local_history_request = None;
+            self.acct.thread_data.local_history_failed = false;
+            self.acct.thread_data.hydrated_threads.clear();
+            self.acct.thread_data.history_reached_start.clear();
+            self.persist_threads_async();
         }
+        self.show_toast(format!(
+            "✅ Đã nhập {m_cnt} tin nhắn từ {t_cnt} hội thoại{}",
+            if outcome.refreshed { "" } else { " · Chưa làm mới được danh sách, hãy mở lại ứng dụng" }
+        ));
     }
 
     /// Switch backed by the real Windows sign-in entry of this executable and data folder.
@@ -7154,7 +7211,7 @@ impl ZaloGuiApp {
             crate::storage_manager::open_in_file_manager(&dir);
         }
 
-        if acts.pick_migrate_file && !self.settings_pick_in_flight {
+        if acts.pick_migrate_file && !self.settings_pick_in_flight && !self.history_import_in_flight {
             self.settings_pick_in_flight = true;
             let tx = GuiTx::new(self.event_tx.clone(), ctx.clone());
             let uin = self.user_uin.clone();
@@ -7173,7 +7230,7 @@ impl ZaloGuiApp {
             });
         }
 
-        if acts.pick_migrate_dir && !self.settings_pick_in_flight {
+        if acts.pick_migrate_dir && !self.settings_pick_in_flight && !self.history_import_in_flight {
             self.settings_pick_in_flight = true;
             let tx = GuiTx::new(self.event_tx.clone(), ctx.clone());
             let uin = self.user_uin.clone();
@@ -11181,7 +11238,9 @@ impl ZaloGuiApp {
             });
         if confirm {
             self.acct.dialogs.wipe_confirm_open = false;
-            if self.local_wipe_pending {
+            if self.history_import_in_flight {
+                self.show_toast("Đang nhập lịch sử; hãy chờ nhập xong rồi xoá dữ liệu cục bộ.");
+            } else if self.local_wipe_pending {
                 self.show_toast("Đang xoá dữ liệu cục bộ, vui lòng chờ.");
             } else {
                 self.local_wipe_pending =
