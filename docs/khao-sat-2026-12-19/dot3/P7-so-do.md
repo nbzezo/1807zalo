@@ -36,3 +36,20 @@ Gói tin không đổi: test `urls_match_the_hand_built_ones_byte_for_byte` so U
 | Chỗ tự mã hoá tham số | 59 | 44 |
 | Nhóm endpoint đã chuyển | 3 | 4 (thêm nhóm gửi tin và trạng thái, 15 lời gọi trong 11 hàm) |
 | Hàm gửi tin coi giải mã hỏng là lỗi | — | 0 (6 hàm qua `call_post_sent`, giữ phong bì thô như cũ) |
+
+## Đợt 5 (P7e)
+
+| | Sau đợt 4 | Sau đợt 5 |
+|---|---:|---:|
+| Chỗ tự giải mã ngoài `session.rs` | 52 | 45 |
+| Chỗ tự mã hoá tham số | 44 | 35 |
+| Nhóm endpoint đã chuyển | 4 | 5 (thêm nhóm bảng tin, ghim tin và bình chọn: 9 lời gọi trong 6 hàm, bỏ 1 hàm không dùng) |
+| `#[allow(dead_code)]` trong `chat.rs` | 1 (`board_post_json`) | 0 |
+
+## Đợt 6 (P7f)
+
+| | Sau đợt 5 | Sau đợt 6 |
+|---|---:|---:|
+| Chỗ tự giải mã ngoài `session.rs` | 45 | 40 |
+| Chỗ tự mã hoá tham số | 35 | 32 |
+| Nhóm endpoint đã chuyển | 5 | 6 (thêm nhóm đọc nhóm và hồ sơ: 5 lời gọi trong 5 hàm) |

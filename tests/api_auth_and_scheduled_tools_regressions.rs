@@ -308,3 +308,80 @@ async fn mcp_unread_mark_read_and_send_file_tools_validate_before_network() {
             .contains("CTDOZLITE_MCP_FILE_ROOTS"));
     }
 }
+
+/// A thread-bound MCP client must see its own thread's unread state even when more than 500
+/// other threads are unread and newer (Đợt 4, L1b): the tool used to list the newest 500 threads
+/// and filter afterwards, so an older bound thread vanished.
+#[tokio::test]
+async fn mcp_list_unread_bound_thread_survives_more_than_500_newer_unread_threads() {
+    use zalo_rust::store::{StoredMessage, StoredThread};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.db");
+    let db = path.to_str().unwrap();
+    {
+        let mut store = MessageStore::open(db).unwrap();
+        store.ensure_profile_owner("owner-1").unwrap();
+        store.conn.execute_batch("BEGIN").unwrap();
+        for k in 0..=500i64 {
+            let tid = format!("thread-{k:03}");
+            store
+                .upsert_thread(&StoredThread {
+                    thread_id: tid.clone(),
+                    name: tid.clone(),
+                    last_read_msg_id: "10".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+            for j in 0..2i64 {
+                store
+                    .upsert_message(&StoredMessage {
+                        msg_id: (1_000 + k * 10 + j).to_string(),
+                        thread_id: tid.clone(),
+                        sender_id: "lan".into(),
+                        sender_name: "Lan".into(),
+                        text: format!("chưa đọc {k} {j}"),
+                        msg_type: "webchat".into(),
+                        // thread-000 is the oldest of the 501 unread threads.
+                        ts: 1_000 + k * 10 + j,
+                        is_outgoing: false,
+                        raw_json: "{}".into(),
+                    })
+                    .unwrap();
+            }
+        }
+        store.conn.execute_batch("COMMIT").unwrap();
+    }
+    let session = logged_in_session("owner-1");
+
+    let bound: Option<String> = Some("thread-000".into());
+    let scoped = handle_mcp_request_bound(&session, &tool_call("zalo_list_unread", json!({})), db, &bound)
+        .await
+        .unwrap();
+    let scoped = tool_payload(&scoped);
+    let threads = scoped["threads"].as_array().unwrap();
+    assert_eq!(threads.len(), 1, "{scoped}");
+    assert_eq!(threads[0]["thread_id"], "thread-000");
+    assert_eq!(threads[0]["unread_count"], 2);
+    assert_eq!(scoped["total_unread"], 2);
+
+    let unbound = handle_mcp_request(&session, &tool_call("zalo_list_unread", json!({ "limit": 3 })), db)
+        .await
+        .unwrap();
+    let unbound = tool_payload(&unbound);
+    let listed: Vec<&str> = unbound["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["thread_id"].as_str())
+        .collect();
+    assert_eq!(listed, ["thread-500", "thread-499", "thread-498"]);
+
+    let quiet: Option<String> = Some("thread-without-messages".into());
+    let none = handle_mcp_request_bound(&session, &tool_call("zalo_list_unread", json!({})), db, &quiet)
+        .await
+        .unwrap();
+    let none = tool_payload(&none);
+    assert_eq!(none["threads"].as_array().unwrap().len(), 0, "{none}");
+    assert_eq!(none["total_unread"], 0);
+}
