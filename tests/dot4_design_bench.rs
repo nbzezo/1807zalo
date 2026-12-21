@@ -634,3 +634,199 @@ fn dot4_unread_measurements() {
     });
     eprintln!("counter_read_us={us},plan={}", plan(&store, counter_read, &[]));
 }
+
+/// Insert `count` synthetic rows with 18-digit numeric ids from `id_base` (inside the unread
+/// index range, clear of Zalo's ~13-digit ids), spread over 100 synthetic threads.
+fn insert_rows(store: &MessageStore, id_base: i64, count: i64) {
+    let mut stmt = store
+        .conn
+        .prepare(
+            "INSERT INTO messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'webchat', ?6, ?7, '{}')",
+        )
+        .unwrap();
+    for i in 0..count {
+        stmt.execute(rusqlite::params![
+            (id_base + i).to_string(),
+            format!("dot4_bench_t{}", i % 100),
+            format!("dot4_bench_u{}", i % 97),
+            format!("Người thử {}", i % 97),
+            format!("Tin thử {i} đường Nguyễn Huệ hẹn cà phê báo cáo tuần"),
+            BASE_TS + i,
+            i % 3 == 0,
+        ])
+        .unwrap();
+    }
+}
+
+fn insert_rows_us(store: &MessageStore) -> u128 {
+    let started = Instant::now();
+    store.conn.execute_batch("BEGIN").unwrap();
+    insert_rows(store, 900_000_000_000_000_000, 10_000);
+    store.conn.execute_batch("ROLLBACK").unwrap();
+    started.elapsed().as_micros()
+}
+
+/// Opt-in measurement on a copy of a real history database (Đợt 4, lát L1d).
+///
+/// Set `DOT4_BENCH_DB` to an `accounts/<uin>_history.db`. The file is opened read-only and copied
+/// with the SQLite backup API into a temporary directory; every measurement runs on the copy,
+/// opened like the app does (`MessageStore::open`: WAL, 2 MB cache), and the copy is deleted at
+/// the end. Only timings, sizes and counts are printed: no text, names or ids. Without the
+/// variable the test prints a skip line and passes.
+#[test]
+#[ignore = "Opt-in: set DOT4_BENCH_DB to a history database; runs on a temporary copy"]
+fn dot4_real_db_measurements() {
+    let Some(source) = std::env::var_os("DOT4_BENCH_DB") else {
+        eprintln!("skip: DOT4_BENCH_DB is not set");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("dot4_copy.db");
+    let started = Instant::now();
+    {
+        let src = rusqlite::Connection::open_with_flags(
+            &source,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .expect("DOT4_BENCH_DB must name a readable SQLite file");
+        let mut dst = rusqlite::Connection::open(&copy).unwrap();
+        let backup = rusqlite::backup::Backup::new(&src, &mut dst).unwrap();
+        backup
+            .run_to_completion(1024, std::time::Duration::ZERO, None)
+            .unwrap();
+    }
+    eprintln!("copy_us={}", started.elapsed().as_micros());
+    let started = Instant::now();
+    let store = MessageStore::open(copy.to_str().unwrap()).unwrap();
+    eprintln!("open_and_migrate_us={}", started.elapsed().as_micros());
+    for line in zalo_rust::storage_stats::read(&store.conn).unwrap().report_lines() {
+        eprintln!("stats.{line}");
+    }
+    for (name, bytes) in object_sizes(&store).iter().take(8) {
+        // Table and index names of the app schema only; no data.
+        eprintln!("size[{name}]={bytes}");
+    }
+
+    // Unread: today's call, then A3 against today's query with the same tie-break.
+    let us = median_us(|| {
+        store.list_unread_threads(50).unwrap();
+    });
+    let now_rows = rows3(&store, UNREAD_NOW_CORE);
+    let core_us = median_us(|| {
+        rows3(&store, UNREAD_NOW_CORE);
+    });
+    eprintln!("unread_now_us={us},unread_now_core_us={core_us},unread_threads_listed={}", now_rows.len());
+    let started = Instant::now();
+    store.conn.execute_batch(UNREAD_NUM_INDEX_SQL).unwrap();
+    eprintln!("a3_index_build_us={}", started.elapsed().as_micros());
+    let a3_rows = rows3(&store, UNREAD_NUM_CORE);
+    let differing = now_rows.iter().zip(&a3_rows).filter(|(a, b)| a != b).count()
+        + now_rows.len().abs_diff(a3_rows.len());
+    let us = median_us(|| {
+        rows3(&store, UNREAD_NUM_CORE);
+    });
+    eprintln!("a3_core_us={us},a3_rows_differing={differing},a3_plan={}", plan(&store, UNREAD_NUM_CORE, &[]));
+    for (name, bytes) in object_sizes(&store) {
+        if name == "idx_messages_unread_num" {
+            eprintln!("size[{name}]={bytes}");
+        }
+    }
+    store.conn.execute_batch("DROP INDEX idx_messages_unread_num;").unwrap();
+
+    // Search as the GUI runs it today (limit 25). The `from:` fragment is cut from the most
+    // frequent sender name and never printed.
+    let fragment: Option<String> = store
+        .conn
+        .query_row(
+            "SELECT sender_name FROM messages WHERE COALESCE(sender_name, '') != ''
+             GROUP BY sender_name ORDER BY COUNT(*) DESC LIMIT 1",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|name| {
+            let token = name.split_whitespace().max_by_key(|t| t.chars().count())?.to_string();
+            let chars: Vec<char> = token.chars().collect();
+            let take = chars.len().min(3);
+            Some(chars[chars.len() - take..].iter().collect())
+        });
+    let mut queries: Vec<(&str, String)> = vec![
+        ("mid_word_ung", "ung".into()),
+        ("no_match", "zzqxwvk".into()),
+        ("from_no_match", "from:zzqxwvk".into()),
+    ];
+    if let Some(f) = &fragment {
+        queries.push(("from_top_sender_fragment", format!("from:{f}")));
+    }
+    for (label, raw) in &queries {
+        let q = parse_search_query(raw);
+        let hits = store.search_messages_advanced(&q, GUI_LIMIT).unwrap().len();
+        let us = median_us(|| {
+            store.search_messages_advanced(&q, GUI_LIMIT).unwrap();
+        });
+        eprintln!("search_now[{label}]_us={us},hits={hits}");
+    }
+
+    // F-A: build, size, and the `from:` statement against today's filter.
+    let started = Instant::now();
+    store.conn.execute_batch(FA_SCHEMA).unwrap();
+    eprintln!("fa_build_us={}", started.elapsed().as_micros());
+    for (name, bytes) in object_sizes(&store) {
+        if name == "sender_names" || name == "idx_messages_sender_name_ts" {
+            eprintln!("size[{name}]={bytes}");
+        }
+    }
+    let fa_sql = format!(
+        "SELECT msg_id FROM messages WHERE sender_name IN
+             (SELECT name FROM sender_names WHERE LOWER(name) LIKE LOWER(?1) ESCAPE '\\')
+         ORDER BY ts DESC LIMIT {GUI_LIMIT}"
+    );
+    let like_sql = format!(
+        "SELECT msg_id FROM messages WHERE LOWER(sender_name) LIKE LOWER(?1) ESCAPE '\\'
+         ORDER BY ts DESC LIMIT {GUI_LIMIT}"
+    );
+    let mut fragments = vec![("from_no_match", "zzqxwvk".to_string())];
+    if let Some(f) = &fragment {
+        fragments.push(("from_top_sender_fragment", f.clone()));
+    }
+    for (label, frag) in &fragments {
+        let pattern = format!("%{frag}%");
+        let same = ids(&store, &fa_sql, &[&pattern]) == ids(&store, &like_sql, &[&pattern]);
+        let us = median_us(|| {
+            ids(&store, &fa_sql, &[&pattern]);
+        });
+        eprintln!("fa[{label}]_us={us},same_as_like={same}");
+    }
+    store.conn.execute_batch(FA_DROP).unwrap();
+
+    // Write cost on the WAL file, interleaved, medians of 5 rounds.
+    let variants = ["baseline", "a3", "fa", "a3_plus_fa"];
+    let mut samples: Vec<Vec<u128>> = vec![Vec::new(); variants.len()];
+    for _ in 0..5 {
+        for (i, name) in variants.iter().enumerate() {
+            let a3 = name.starts_with("a3");
+            let fa = name.ends_with("fa");
+            if a3 {
+                store.conn.execute_batch(UNREAD_NUM_INDEX_SQL).unwrap();
+            }
+            if fa {
+                store.conn.execute_batch(FA_SCHEMA).unwrap();
+            }
+            samples[i].push(insert_rows_us(&store));
+            if a3 {
+                store.conn.execute_batch("DROP INDEX idx_messages_unread_num;").unwrap();
+            }
+            if fa {
+                store.conn.execute_batch(FA_DROP).unwrap();
+            }
+        }
+    }
+    for (i, name) in variants.iter().enumerate() {
+        let mut v = samples[i].clone();
+        v.sort_unstable();
+        eprintln!("insert_10k[{name}]_us_median={},min={},max={}", v[2], v[0], v[4]);
+    }
+    drop(store);
+    eprintln!("done: temporary copy removed");
+}
