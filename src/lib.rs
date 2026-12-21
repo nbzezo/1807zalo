@@ -94,6 +94,7 @@ pub mod system_motion;
 pub mod text_norm;
 pub mod saved_view;
 pub mod thread_delete;
+pub mod switch_hold;
 pub mod tombstone;
 pub mod thread_draft;
 pub mod thread_version;

@@ -2680,6 +2680,18 @@ fn changes_message_data(event: &GuiEvent) -> bool {
         )
 }
 
+/// Account and epoch of a thread batch that an account switch holds (see [`crate::switch_hold`]).
+fn held_batch_owner(event: &GuiEvent) -> Option<(&str, u64)> {
+    match event {
+        GuiEvent::StartupThreadsLoaded { account, epoch, .. }
+        | GuiEvent::SyncThreadsUpdated { account, epoch, .. }
+        | GuiEvent::ThreadsUpdated { account, epoch, .. }
+        | GuiEvent::LiveThreadsUpdated { account, epoch, .. } => Some((account.as_str(), *epoch)),
+        GuiEvent::HistoryThreadsLoaded { account_uin, epoch, .. } => Some((account_uin.as_str(), *epoch)),
+        _ => None,
+    }
+}
+
 /// Worker → GUI channel that wakes the UI on every send. The GUI no longer repaints on a
 /// 1.2 s timer, so an event sent without a repaint would sit unseen until the next mouse move.
 /// An attachment download the GUI shows a progress notice for.
@@ -3328,6 +3340,8 @@ pub struct ZaloGuiApp {
     /// Delete marks of the active account (`(uin, epoch)` they were loaded for), mirroring the
     /// SQLite triggers so deleted messages never come back into RAM.
     tombstones: (Option<(String, u64)>, crate::tombstone::Tombstones),
+    /// Thread batches of the shown account held while a switch is in flight.
+    switch_held: crate::switch_hold::SwitchHold<GuiEvent>,
     /// Pending confirmation before leaving a group (`(idx, group_id, group_name)`).
     pub(crate) pending_leave_group: Option<(usize, String, String)>,
     /// Group poll cards (session-only), keyed by poll id.
@@ -3895,6 +3909,7 @@ impl ZaloGuiApp {
             pending_clears: HashMap::new(),
             next_clear_op: 0,
             tombstones: (None, crate::tombstone::Tombstones::default()),
+            switch_held: crate::switch_hold::SwitchHold::default(),
             pending_leave_group: None,
             polls: HashMap::new(),
             pin_tracker: crate::pin_pending::PinTracker::default(),
@@ -6287,7 +6302,23 @@ impl ZaloGuiApp {
         self.member_lookup.clear();
     }
 
+    /// Send the batches held during a switch that did not happen back through the event queue;
+    /// they still carry their account and epoch, so the usual checks apply again.
+    fn replay_switch_held(&mut self) {
+        let (held, dropped) = self.switch_held.take();
+        if dropped > 0 {
+            crate::logger::log_error("gui::account_switch", &format!("{dropped} held thread batches dropped for space"));
+        }
+        for event in held {
+            if self.event_tx.send(event).is_err() {
+                crate::logger::log_error("gui::account_switch", "could not replay a held thread batch");
+                break;
+            }
+        }
+    }
+
     fn reset_session_ui_after_logout(&mut self) {
+        self.switch_held.clear();
         self.flush_personal_note();
         let prev_uin = self.user_uin.clone();
         self.reset_backup_ui();
@@ -6473,6 +6504,7 @@ impl ZaloGuiApp {
     pub(super) fn reset_account_scoped_state(&mut self, why: crate::account_reset::ResetKind) {
         use crate::account_reset::{clears, ResetGroup};
         if clears(why, ResetGroup::ThreadData) {
+            self.switch_held.clear();
             self.threads.clear();
             self.selected_thread_index = 0;
             self.unread_counts.clear();
@@ -6768,6 +6800,14 @@ impl ZaloGuiApp {
                 _ => None,
             };
             let cur_epoch = crate::account_manager::account_epoch();
+            if self.account_switch_in_flight
+                && held_batch_owner(&event).is_some_and(|(account, epoch)| {
+                    crate::switch_hold::holds(account, epoch, &self.user_uin, self.active_account_epoch, cur_epoch)
+                })
+            {
+                self.switch_held.push(event);
+                continue;
+            }
             let event_matches_active = !self.account_switch_in_flight && !self.user_uin.is_empty();
             let event = match event {
                 GuiEvent::StartupThreadsLoaded {
@@ -7743,6 +7783,9 @@ impl ZaloGuiApp {
                     self.status_msg = message.clone();
                     self.show_toast(message);
                     self.reconcile_after_failed_switch(current);
+                    if !self.account_switch_in_flight {
+                        self.replay_switch_held();
+                    }
                 }
                 GuiEvent::AccountSwitched {
                     uin,
@@ -7760,8 +7803,10 @@ impl ZaloGuiApp {
                         self.account_switch_in_flight = false;
                         self.switch_reconcile_tried = false;
                         self.deferred_incoming_call = None;
+                        self.replay_switch_held();
                         continue;
                     }
+                    self.switch_held.clear();
                     self.switch_reconcile_tried = false;
                     self.active_call = None;
                     self.ringing_call_id = None;
