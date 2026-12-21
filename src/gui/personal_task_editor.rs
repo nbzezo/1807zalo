@@ -329,13 +329,18 @@ impl ZaloGuiApp {
                 });
             ui.separator();
             ui.horizontal(|ui| {
+                let saved_task = editor.task.id.is_some();
                 let status = if self.tasks_ui.loading {
                     ui.spinner();
                     "Đang lưu…"
                 } else if editor.operation.is_some() {
                     "Chờ kiểm tra lần lưu trước"
+                } else if editor.dirty() && saved_task {
+                    "Sẽ tự lưu khi bạn ngừng gõ"
                 } else if editor.dirty() {
                     "Có thay đổi chưa lưu"
+                } else if saved_task {
+                    "Đã lưu · thay đổi được lưu tự động"
                 } else {
                     "Ctrl+S để lưu · Esc để đóng"
                 };
@@ -449,13 +454,16 @@ impl ZaloGuiApp {
             close = true;
         }
         save |= ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
-        let job = if save && !self.tasks_ui.loading && !self.task_files_busy() {
+        let auto = !save && !close && !menu_open && self.task_autosave_due(ctx, &editor);
+        let job = if (save || auto) && !self.tasks_ui.loading && !self.task_files_busy() {
             match editor.prepare_save() {
                 Ok((token, task)) => {
                     editor.error.clear();
                     self.tasks_ui.pending_dismissed = false;
+                    self.tasks_ui.autosaving = auto;
                     Some(TaskJob::Save { task: Box::new(task), token })
                 }
+                Err(_) if auto => None,
                 Err(error) => {
                     editor.error = error.to_string();
                     None
@@ -513,6 +521,34 @@ impl ZaloGuiApp {
         } else if let Some(opener) = requests.history {
             if self.tasks_ui.editor.is_some() { self.open_task_history(self.tasks_ui.editor_nonce, opener); }
         }
+    }
+
+    /// Whether the open (already stored) task should be saved now: its form changed and then
+    /// stayed still for [`AUTOSAVE_IDLE`] seconds, nothing else is running and no dialog waits.
+    fn task_autosave_due(&mut self, ctx: &egui::Context, editor: &crate::task_editor::TaskEditor) -> bool {
+        let now = ctx.input(|input| input.time);
+        let form = (editor.task.clone(), editor.start.clone(), editor.due.clone(), editor.file_candidates.clone());
+        if self.tasks_ui.autosave_seen.as_ref().is_none_or(|(seen, _, _)| *seen != form) {
+            self.tasks_ui.autosave_seen = Some((form, now, false));
+        }
+        let blocked = editor.task.id.is_none()
+            || !editor.dirty()
+            || editor.saving()
+            || self.tasks_ui.loading
+            || self.task_files_busy()
+            || self.tasks_ui.confirm_discard
+            || self.tasks_ui.confirm_delete.is_some();
+        let Some((_, changed_at, tried)) = self.tasks_ui.autosave_seen.as_mut() else { return false; };
+        if blocked || *tried {
+            return false;
+        }
+        let waited = now - *changed_at;
+        if waited < AUTOSAVE_IDLE {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(AUTOSAVE_IDLE - waited));
+            return false;
+        }
+        *tried = true;
+        true
     }
 
     /// Open task `id` in the detail column in place of the current one, unless it has unsaved

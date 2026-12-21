@@ -133,3 +133,33 @@ fn dragging_a_row_moves_it_between_sections() -> Result<()> {
     assert_eq!(task.content.section_id, None);
     Ok(())
 }
+
+#[test]
+fn the_detail_panel_keeps_editing_across_its_own_saves() -> Result<()> {
+    use zalo_rust::task_editor::TaskEditor;
+    let mut stored = work("Gọi khách")?;
+    stored.id = Some(7);
+    stored.revision = 1;
+    let mut editor = TaskEditor::new(stored.clone());
+    editor.task.content.title = "Gọi khách hàng".into();
+    assert!(editor.dirty());
+    let (_, sent) = editor.prepare_save()?;
+    assert!(editor.saving());
+    let mut saved = sent.clone();
+    saved.revision = 2;
+    editor.accept_saved(saved.clone());
+    assert!(!editor.dirty() && !editor.saving(), "nothing left to save");
+    assert_eq!(editor.task, saved);
+
+    editor.task.content.title = "Gọi khách hàng lúc 9h".into();
+    let (_, sent) = editor.prepare_save()?;
+    editor.task.content.title = "Gọi khách hàng lúc 10h".into();
+    let mut saved = sent.clone();
+    saved.revision = 3;
+    editor.accept_saved(saved);
+    assert!(editor.dirty(), "the edit typed during the save is still to save");
+    assert_eq!((editor.task.revision, editor.task.content.title.as_str()), (3, "Gọi khách hàng lúc 10h"));
+    let (_, next) = editor.prepare_save()?;
+    assert_eq!(next.revision, 3, "the next save starts from the stored revision");
+    Ok(())
+}

@@ -130,6 +130,10 @@ pub(super) struct TasksUi {
     pub(super) after_query: String,
     /// "Hoàn thành luôn việc con?" / "Dời luôn việc chờ?" waiting for an answer.
     follow_ask: Option<FollowAsk>,
+    /// The save in flight was started by the detail panel on its own: keep the panel open.
+    autosaving: bool,
+    /// Last form of the open task, when it last changed and whether that form was tried.
+    autosave_seen: Option<(AutosaveForm, f64, bool)>,
 }
 
 /// Tab under a task's details: the user's comments or the recorded changes.
@@ -171,6 +175,12 @@ impl QuickSlot {
         }
     }
 }
+
+/// Seconds the detail panel waits after the last edit before it saves on its own.
+const AUTOSAVE_IDLE: f64 = 1.0;
+
+/// What the autosave watches: the task, both time fields and the files.
+type AutosaveForm = (PersonalTask, String, String, Vec<crate::personal_notes::NoteAttachment>);
 
 /// A change that could carry other tasks along, kept until the user answers.
 enum FollowAsk {
@@ -323,6 +333,8 @@ impl Default for TasksUi {
             send: None,
             after_query: String::new(),
             follow_ask: None,
+            autosaving: false,
+            autosave_seen: None,
         }
     }
 }
@@ -653,6 +665,7 @@ impl ZaloGuiApp {
             }
             Ok(TaskReply::Saved(task)) => {
                 let editor_save = matches!(self.tasks_ui.retry, Some(TaskJob::Save { .. })) && !quick;
+                let autosaved = std::mem::take(&mut self.tasks_ui.autosaving) && editor_save;
                 if self.tasks_ui.events.as_ref().is_some_and(|(shown, _)| Some(*shown) == task.id) {
                     self.tasks_ui.events = None;
                 }
@@ -688,12 +701,17 @@ impl ZaloGuiApp {
                         self.install_task_editor(crate::task_editor::TaskEditor::new(task.clone()));
                     }
                 }
+                let (saved_id, saved_copy) = (task.id, task.clone());
                 if let Some(current) = self.tasks_ui.tasks.iter_mut().find(|t| t.id == task.id) {
                     *current = task;
                 } else {
                     self.tasks_ui.tasks.push(task);
                 }
-                if editor_save {
+                if autosaved {
+                    if let Some(editor) = self.tasks_ui.editor.as_mut().filter(|editor| editor.task.id == saved_id) {
+                        editor.accept_saved(saved_copy);
+                    }
+                } else if editor_save {
                     if let Some(editor) = self.tasks_ui.editor.take() {
                         self.queue_task_file_cleanup(&editor.task.account_id, editor.file_candidates);
                     }
@@ -710,6 +728,7 @@ impl ZaloGuiApp {
                     self.tasks_ui.retry = None;
                     return;
                 }
+                self.tasks_ui.autosaving = false;
                 if matches!(self.tasks_ui.retry, Some(TaskJob::Save { .. })) && !quick {
                     if let Some(editor) = self.tasks_ui.editor.as_mut() {
                         editor.error = error.clone();

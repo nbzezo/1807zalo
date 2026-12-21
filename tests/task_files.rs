@@ -215,7 +215,7 @@ fn task_file_ui_reuses_worker_and_freezes_pending_payload() {
     assert!(files.contains("self.tasks_ui.recovery.live_files(&self.user_uin)"));
     assert!(!files.contains("MessageStore::"));
     assert!(!files.contains("std::fs::"));
-    assert!(editor.contains("save && !self.tasks_ui.loading && !self.task_files_busy()"));
+    assert!(editor.contains("(save || auto) && !self.tasks_ui.loading && !self.task_files_busy()"));
     assert!(editor.contains("queue_task_file_cleanup"));
     assert!(editor.contains("Gỡ liên kết tin gốc"));
     assert!(editor.contains("if response.remove { remove = Some(index); }"));
