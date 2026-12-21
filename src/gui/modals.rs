@@ -13012,6 +13012,24 @@ impl ZaloGuiApp {
                                         open_print_from_shortcut = true;
                                     }
 
+                                    let copy_btn = egui::Button::new(
+                                        RichText::new(format!("{} Sao chép", lucide::COPY))
+                                            .role(TextRole::Label)
+                                            .color(pal.text_primary),
+                                    )
+                                    .fill(pal.bg_elevated)
+                                    .stroke(Stroke::new(1.0_f32, pal.border))
+                                    .rounding(Rounding::same(6.0))
+                                    .min_size(Vec2::new(80.0, 28.0));
+                                    if ui
+                                        .add(copy_btn)
+                                        .on_hover_cursor(CursorIcon::PointingHand)
+                                        .on_hover_text_named("Sao chép ảnh vào bộ nhớ tạm")
+                                        .clicked()
+                                    {
+                                        self.copy_image_to_clipboard(viewer.full_url.clone(), None);
+                                    }
+
                                     let save_btn = egui::Button::new(
                                         RichText::new(format!("{} Tải về", lucide::DOWNLOAD))
                                             .role(TextRole::Label)

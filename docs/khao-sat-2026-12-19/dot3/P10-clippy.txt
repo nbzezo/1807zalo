@@ -1,0 +1,4 @@
+# P10 – cargo clippy --all-targets -- -D warnings trên main 0e5a452: 0 cảnh báo, mã thoát 0 (mốc ban đầu: 0).
+
+    Finished `dev` profile [unoptimized] target(s) in 35.80s
+clippy exit 0

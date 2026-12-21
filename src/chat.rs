@@ -2219,6 +2219,7 @@ pub(crate) fn has_saved_account_snapshots() -> bool {
 pub fn load_threads_cache_for(uin: &str) -> Vec<Thread> {
     if crate::account_manager::is_safe_uin(uin) {
         return with_account_storage_lock(|| {
+            crate::persist_queue::flush_thread_list_for(uin);
             let acc_path = crate::account_manager::threads_snapshot_path(uin);
             if let Ok(text) = std::fs::read_to_string(&acc_path) {
                 if let Ok(mut threads) = serde_json::from_str::<Vec<Thread>>(&text) {
@@ -2254,6 +2255,7 @@ pub fn load_gui_thread_summaries(uin: &str, cloud_id: &str) -> anyhow::Result<Ve
     }
 
     with_account_storage_lock(|| {
+        crate::persist_queue::flush_thread_list_for(uin);
         let db_path = crate::store::db_path_for_account(uin);
         let mut store = crate::store::MessageStore::open(&db_path)?;
         store.ensure_storage_owner(uin)?;
@@ -2403,20 +2405,38 @@ pub fn thread_summary(mut summary: Thread) -> Thread {
     summary
 }
 
-/// Write thread-list entries already made by [`thread_summary`].
+/// Write thread-list entries already made by [`thread_summary`]. The list staged by the persist
+/// writer for `uin` is older, so it is dropped; a failed write is logged.
 pub fn write_threads_cache_for(uin: &str, slim: &[Thread]) {
     if !crate::account_manager::is_safe_uin(uin) {
         return;
     }
     with_account_storage_lock(|| {
-        let closed = closed_thread_ids_for(uin);
-        let kept: Vec<&Thread> = slim.iter().filter(|t| !closed.contains(&t.id)).collect();
-        if let Ok(text) = serde_json::to_string(&kept) {
-            let _ = std::fs::create_dir_all("accounts");
-            let path = crate::account_manager::threads_snapshot_path(uin);
-            let _ = crate::data_dir::write_private_atomic(&path, text.as_bytes());
+        crate::persist_queue::drop_thread_list_for(uin);
+        if let Err(e) = write_thread_list_file(uin, slim) {
+            crate::persist_queue::log_list_write_failure(&e, true);
         }
     });
+}
+
+/// Write `slim` without the closed conversations to `accounts/<uin>_threads.json`.
+///
+/// # Errors
+/// Returns the serialization or file error.
+pub fn write_thread_list_file(uin: &str, slim: &[Thread]) -> anyhow::Result<()> {
+    if !crate::account_manager::is_safe_uin(uin) {
+        anyhow::bail!("từ chối lưu dữ liệu khi thiếu UIN hợp lệ");
+    }
+    with_account_storage_lock(|| {
+        let closed = closed_thread_ids_for(uin);
+        let kept: Vec<&Thread> = slim.iter().filter(|t| !closed.contains(&t.id)).collect();
+        let text = serde_json::to_string(&kept)?;
+        let path = crate::account_manager::threads_snapshot_path(uin);
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir)?;
+        }
+        crate::data_dir::write_private_atomic(&path, text.as_bytes())
+    })
 }
 
 /// Closed conversations of `uin` (deleted, hidden while empty, nothing stored), read from its

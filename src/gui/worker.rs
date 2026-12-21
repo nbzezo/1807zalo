@@ -759,6 +759,19 @@ pub enum WorkerCmd {
         is_group: bool,
         msg: ChatMessage,
     },
+    /// Delete several messages of one conversation for this account only, one after another.
+    DeleteForMeBatch {
+        origin: crate::account_manager::AccountStamp,
+        to_id: String,
+        is_group: bool,
+        msgs: Vec<ChatMessage>,
+    },
+    /// Put the picture at `url` (or `fallback_url`) on the OS clipboard.
+    CopyImageToClipboard {
+        url: String,
+        fallback_url: Option<String>,
+        backup_scope: std::sync::Arc<BackupMediaScope>,
+    },
     RecallMessage {
         origin: crate::account_manager::AccountStamp,
         to_id: String,
@@ -1751,6 +1764,7 @@ fn send_origin(cmd: &WorkerCmd) -> Option<&crate::account_manager::AccountStamp>
         | WorkerCmd::SendVoice { origin, .. }
         | WorkerCmd::React { origin, .. }
         | WorkerCmd::DeleteForMe { origin, .. }
+        | WorkerCmd::DeleteForMeBatch { origin, .. }
         | WorkerCmd::RecallMessage { origin, .. }
         | WorkerCmd::EditMessageCommit { origin, .. }
         | WorkerCmd::PinMessage { origin, .. }
@@ -4432,13 +4446,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             }
                         };
-                        while let Ok(first) = persist_rx.recv() {
-                            crate::persist_queue::drain(
-                                first,
-                                || persist_rx.try_recv().ok(),
-                                |job| run(job, &mut summaries, &mut retry),
-                            );
-                        }
+                        crate::persist_queue::serve(&persist_rx, |job| run(job, &mut summaries, &mut retry));
                     });
                 let mut cx = WorkerCtx {
                     persist_tx,
@@ -4924,28 +4932,31 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         .unwrap_or_else(|e| e.into_inner());
                     history_wipe_gen
                         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    if crate::account_manager::is_safe_uin(&cur_uin) {
-                        let db = crate::store::db_path_for_account(&cur_uin);
-                        let _ = std::fs::remove_file(&db);
-                        let _ = std::fs::remove_file(format!("{db}-wal"));
-                        let _ = std::fs::remove_file(format!("{db}-shm"));
-                        if let Err(e) = crate::store_migration::remove_backups_for(
-                            std::path::Path::new(&db),
-                        ) {
-                            crate::logger::log_error(
-                                "worker::wipe_local_data",
-                                &format!("upgrade backups not removed: {e:#}"),
+                    crate::chat::with_account_storage_lock(|| {
+                        crate::persist_queue::discard_thread_list();
+                        if crate::account_manager::is_safe_uin(&cur_uin) {
+                            let db = crate::store::db_path_for_account(&cur_uin);
+                            let _ = std::fs::remove_file(&db);
+                            let _ = std::fs::remove_file(format!("{db}-wal"));
+                            let _ = std::fs::remove_file(format!("{db}-shm"));
+                            if let Err(e) = crate::store_migration::remove_backups_for(
+                                std::path::Path::new(&db),
+                            ) {
+                                crate::logger::log_error(
+                                    "worker::wipe_local_data",
+                                    &format!("upgrade backups not removed: {e:#}"),
+                                );
+                            }
+                            let _ = std::fs::remove_file(
+                                crate::account_manager::threads_snapshot_path(&cur_uin),
+                            );
+                            let _ = std::fs::remove_file(
+                                crate::account_manager::pending_threads_snapshot_path(
+                                    &cur_uin,
+                                ),
                             );
                         }
-                        let _ = std::fs::remove_file(
-                            crate::account_manager::threads_snapshot_path(&cur_uin),
-                        );
-                        let _ = std::fs::remove_file(
-                            crate::account_manager::pending_threads_snapshot_path(
-                                &cur_uin,
-                            ),
-                        );
-                    }
+                    });
                     crate::account_manager::remove_legacy_shared_caches();
                     history_cloud_resume
                         .lock()
@@ -6718,75 +6729,39 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 if stale_origin(&s, &origin, "delete for me") {
                     return;
                 }
-                let is_restored = msg.is_restored();
-                let restored_without_server_id =
-                    is_restored && msg.action_message_id().is_err();
-                let local_only = if is_restored {
-                    restored_without_server_id
-                } else {
-                    msg.id.is_empty()
-                        || msg.id.starts_with("out_")
-                        || msg.id.starts_with("local_")
-                };
-                if restored_without_server_id && !session_matches_active(&s) {
-                    return;
+                delete_one_for_me(&s, &origin, &to_id, is_group, msg, &gui_tx_clone, true).await;
+                ctx_clone.request_repaint();
+            });
+        }
+        WorkerCmd::DeleteForMeBatch {
+            origin,
+            to_id,
+            is_group,
+            msgs,
+        } => {
+            let session_clone = session.clone();
+            let gui_tx_clone = gui_tx.clone();
+            let ctx_clone = egui_ctx.clone();
+            tokio::spawn(async move {
+                let total = msgs.len();
+                let mut deleted = 0_usize;
+                for (i, msg) in msgs.into_iter().enumerate() {
+                    let s = session_clone.lock().await.clone();
+                    if stale_origin(&s, &origin, "batch delete for me") {
+                        return;
+                    }
+                    if i > 0 {
+                        tokio::time::sleep(std::time::Duration::from_millis(BATCH_DELETE_GAP_MS)).await;
+                    }
+                    if delete_one_for_me(&s, &origin, &to_id, is_group, msg, &gui_tx_clone, false).await {
+                        deleted += 1;
+                    }
+                    ctx_clone.request_repaint();
                 }
-                let res: anyhow::Result<serde_json::Value> = if local_only {
-                    Ok(serde_json::json!({}))
-                } else {
-                    crate::chat::delete_message_for_me(&s, &to_id, is_group, &msg)
-                        .await
-                };
-                match res {
-                    Ok(resp) if resp_error_code(&resp).is_none() => {
-                        let uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
-                        let db_path = crate::store::db_path_for_account(uin);
-                        let (tid, mid, ts) =
-                            (to_id.clone(), msg.storage_message_id().to_owned(), msg.ts);
-                        let deleted = tokio::task::spawn_blocking(move || {
-                            anyhow::ensure!(
-                                !restored_without_server_id || !mid.trim().is_empty(),
-                                "Thiếu mã cục bộ của tin nhắn đã khôi phục"
-                            );
-                            let mut store = crate::store::MessageStore::open(&db_path)?;
-                            store.delete_message(&tid, &mid, ts)
-                        })
-                        .await;
-                        if session_matches_active(&s) {
-                            let event = if restored_without_server_id && !matches!(deleted, Ok(Ok(()))) {
-                                GuiEvent::SendProgress { origin: origin.clone(), text: "Không thể xóa tin nhắn đã khôi phục khỏi dữ liệu cục bộ".into() }
-                            } else {
-                                GuiEvent::MessageDeleted {
-                                    origin: origin.clone(),
-                                    thread_id: to_id,
-                                    msg_id: if restored_without_server_id || msg.id.is_empty() {
-                                        msg.storage_message_id().to_owned()
-                                    } else {
-                                        msg.id
-                                    },
-                                    ts: msg.ts,
-                                }
-                            };
-                            let _ = gui_tx_clone.send(event);
-                        }
-                    }
-                    Ok(resp) => {
-                        let err_s = format!(
-                            "server error {}",
-                            resp_error_code(&resp).unwrap_or(0)
-                        );
-                        crate::logger::log_error("gui::delete", &err_s);
-                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
-                            "Xóa tin nhắn thất bại: {err_s}"
-                        ) });
-                    }
-                    Err(e) => {
-                        crate::logger::log_error("gui::delete", &e.to_string());
-                        let _ = gui_tx_clone.send(GuiEvent::SendProgress { origin: origin.clone(), text: format!(
-                            "Xóa tin nhắn thất bại: {e}"
-                        ) });
-                    }
-                }
+                let _ = gui_tx_clone.send(GuiEvent::SendProgress {
+                    origin: origin.clone(),
+                    text: crate::message_selection::batch_delete_summary(deleted, total),
+                });
                 ctx_clone.request_repaint();
             });
         }
@@ -9155,7 +9130,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 return;
             }
             let (ticket, mut cancel) =
-                DownloadTicket::start(origin.clone(), file_name.clone(), gui_tx.clone());
+                DownloadTicket::start(origin.clone(), file_name.clone(), url.clone(), gui_tx.clone());
             let session_clone = session.clone();
             tokio::spawn(async move {
                 let res = match download_client_for(
@@ -9307,6 +9282,22 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 )
                 .await;
                 let _ = gui_tx_clone.send(GuiEvent::MediaSaved { url, result });
+                ctx_clone.request_repaint();
+            });
+        }
+        WorkerCmd::CopyImageToClipboard {
+            url,
+            fallback_url,
+            backup_scope,
+        } => {
+            let session_clone = session.clone();
+            let gui_tx_clone = gui_tx.clone();
+            let ctx_clone = egui_ctx.clone();
+            tokio::spawn(async move {
+                let client = session_clone.lock().await.http.clone();
+                let result =
+                    copy_image_to_clipboard(&client, &url, fallback_url.as_deref(), &backup_scope).await;
+                let _ = gui_tx_clone.send(GuiEvent::ImageCopied(result));
                 ctx_clone.request_repaint();
             });
         }
@@ -11353,6 +11344,7 @@ impl DownloadTicket {
     fn start(
         origin: crate::account_manager::AccountStamp,
         file_name: String,
+        url: String,
         gui_tx: GuiTx,
     ) -> (Self, tokio::sync::watch::Receiver<bool>) {
         let (registration, cancel) = DOWNLOADS.register();
@@ -11361,6 +11353,7 @@ impl DownloadTicket {
             id: registration.id(),
             origin: origin.clone(),
             file_name,
+            url,
         });
         (Self { registration, origin, generation, gui_tx, result: None }, cancel)
     }
@@ -12049,6 +12042,108 @@ fn export_print_page_png_blocking(
     Ok((final_name, dest_path.display().to_string()))
 }
 
+/// Pause between deletes of one batch so the server does not throttle the account.
+const BATCH_DELETE_GAP_MS: u64 = 150;
+
+/// Delete `msg` for this account only (server, then local store) and tell the GUI. Failures are
+/// toasted when `report_failure`; a batch reports one summary instead. Returns true on success.
+async fn delete_one_for_me(
+    s: &Session,
+    origin: &crate::account_manager::AccountStamp,
+    to_id: &str,
+    is_group: bool,
+    msg: ChatMessage,
+    gui_tx: &GuiTx,
+    report_failure: bool,
+) -> bool {
+    let is_restored = msg.is_restored();
+    let restored_without_server_id = is_restored && msg.action_message_id().is_err();
+    let local_only = if is_restored {
+        restored_without_server_id
+    } else {
+        msg.id.is_empty() || msg.id.starts_with("out_") || msg.id.starts_with("local_")
+    };
+    if restored_without_server_id && !session_matches_active(s) {
+        return false;
+    }
+    let res: anyhow::Result<serde_json::Value> = if local_only {
+        Ok(serde_json::json!({}))
+    } else {
+        crate::chat::delete_message_for_me(s, to_id, is_group, &msg).await
+    };
+    let failure = match res {
+        Ok(resp) if resp_error_code(&resp).is_none() => {
+            let uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
+            let db_path = crate::store::db_path_for_account(uin);
+            let (tid, mid, ts) = (to_id.to_string(), msg.storage_message_id().to_owned(), msg.ts);
+            let deleted = tokio::task::spawn_blocking(move || {
+                anyhow::ensure!(
+                    !restored_without_server_id || !mid.trim().is_empty(),
+                    "Thiếu mã cục bộ của tin nhắn đã khôi phục"
+                );
+                let mut store = crate::store::MessageStore::open(&db_path)?;
+                store.delete_message(&tid, &mid, ts)
+            })
+            .await;
+            if !session_matches_active(s) {
+                return false;
+            }
+            if restored_without_server_id && !matches!(deleted, Ok(Ok(()))) {
+                "Không thể xóa tin nhắn đã khôi phục khỏi dữ liệu cục bộ".to_string()
+            } else {
+                let _ = gui_tx.send(GuiEvent::MessageDeleted {
+                    origin: origin.clone(),
+                    thread_id: to_id.to_string(),
+                    msg_id: if restored_without_server_id || msg.id.is_empty() {
+                        msg.storage_message_id().to_owned()
+                    } else {
+                        msg.id
+                    },
+                    ts: msg.ts,
+                });
+                return true;
+            }
+        }
+        Ok(resp) => {
+            let err_s = format!("server error {}", resp_error_code(&resp).unwrap_or(0));
+            crate::logger::log_error("gui::delete", &err_s);
+            format!("Xóa tin nhắn thất bại: {err_s}")
+        }
+        Err(e) => {
+            crate::logger::log_error("gui::delete", &e.to_string());
+            format!("Xóa tin nhắn thất bại: {e}")
+        }
+    };
+    if report_failure {
+        let _ = gui_tx.send(GuiEvent::SendProgress { origin: origin.clone(), text: failure });
+    }
+    false
+}
+
+/// Load the picture at `url` (or `fallback_url`) and put it on the OS clipboard.
+async fn copy_image_to_clipboard(
+    client: &reqwest::Client,
+    url: &str,
+    fallback_url: Option<&str>,
+    backup_scope: &std::sync::Arc<BackupMediaScope>,
+) -> Result<(), String> {
+    let bytes = match load_single_print_source(client, url, backup_scope).await {
+        Ok(bytes) => bytes,
+        Err(primary_err) => {
+            let Some(fb) = fallback_url.map(str::trim).filter(|f| !f.is_empty() && *f != url.trim())
+            else {
+                return Err(primary_err);
+            };
+            load_single_print_source(client, fb, backup_scope).await.map_err(|_| primary_err)?
+        }
+    };
+    tokio::task::spawn_blocking(move || {
+        crate::clipboard_image_copy::copy_image_bytes(&bytes).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Lỗi tác vụ sao chép ảnh: {e}"))?
+}
+
 #[cfg(test)]
 mod streaming_download_tests {
     use super::*;
@@ -12153,3 +12248,4 @@ mod streaming_download_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
