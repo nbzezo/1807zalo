@@ -1367,9 +1367,7 @@ fn report_login_info_missing(
         ticket,
         gui_tx,
         ctx,
-        GuiEvent::LoginFailed(
-            "Không lấy được thông tin tài khoản từ máy chủ. Vui lòng thử đăng nhập lại.".into(),
-        ),
+        GuiEvent::LoginFailed(crate::login_error::LoginFailure::account_info_missing()),
     );
 }
 
@@ -8342,7 +8340,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
             let ticket = LOGIN_ATTEMPTS.begin();
             *current_password_task = Some(tokio::spawn(async move {
                 let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(
-                    "Đang xác thực tài khoản…".into(),
+                    crate::login_error::AUTHENTICATING_STATUS.into(),
                 ));
                 ctx_clone.request_repaint();
                 let mut s = session_clone.lock().await.clone();
@@ -8481,11 +8479,16 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         }
                     }
                     Err(e) => {
+                        let failure = crate::login_error::LoginFailure::classify(&e);
+                        crate::logger::log_error(
+                            "gui::login_password",
+                            &format!("password login failed: {:?}: {}", failure.kind, failure.detail),
+                        );
                         send_login_event(
                             ticket,
                             &gui_tx_clone,
                             &ctx_clone,
-                            GuiEvent::LoginFailed(e.to_string()),
+                            GuiEvent::LoginFailed(failure),
                         );
                     }
                 }

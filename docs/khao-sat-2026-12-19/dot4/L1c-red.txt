@@ -1,0 +1,5 @@
+# Đỏ trước khi sửa (L1c): module login_error chưa có; test neo đã sửa theo kiểu sự kiện mới
+      1 error: could not compile `zalo1807` (test "login_attempt_regressions") due to 3 previous errors
+      1 error: could not compile `zalo1807` (test "login_error_classify") due to 1 previous error
+      1 error[E0432]: unresolved import `zalo_rust::login_error`
+      3 error[E0433]: cannot find `login_error` in `zalo_rust`

@@ -87,7 +87,7 @@ fn password_login_without_login_info_reports_failure() {
     let gate = send.find("if LOGIN_ATTEMPTS.is_current(ticket) {").expect("events gated by the attempt");
     assert!(gate < send.find("gui_tx.send(GuiEvent::ForLoginAttempt").expect("send") && send.contains("ctx.request_repaint();"), "gated send repaints");
     assert!(pw.contains("crate::login::login_info_data(&info)"), "only an object `data` is applied");
-    assert!(helper.contains("Không lấy được thông tin tài khoản"), "Vietnamese message");
+    assert!(helper.contains("LoginFailure::account_info_missing()"), "fixed Vietnamese message (see login_error)");
     assert!(!helper.contains("{e}") && !helper.contains("to_string()"), "no server text reaches the GUI");
     assert!(!helper.contains("replace_poll_generation") && !helper.contains("session"), "session untouched");
 }
@@ -108,7 +108,8 @@ fn stale_attempts_cannot_send_progress_or_failure() {
     let pw = arm(&w, "WorkerCmd::LoginPassword { phone, pass } => {", "            }));");
     let abort = pw.find("abort_pending_login_tasks(").expect("password login aborts the QR task");
     assert!(abort < pw.find("LOGIN_ATTEMPTS.begin()").expect("begin"));
-    let failed = pw.find("GuiEvent::LoginFailed(e.to_string())").expect("auth failure");
+    assert!(pw.contains("let failure = crate::login_error::LoginFailure::classify(&e);"), "auth failure classified");
+    let failed = pw.find("GuiEvent::LoginFailed(failure)").expect("auth failure");
     assert!(pw[..failed].rfind("send_login_event(").is_some_and(|s| failed - s < 400), "password failure gated");
     let gui = src("src/gui.rs");
     let submit = arm(&gui, "if submit_requested {", "WorkerCmd::LoginPassword {");
