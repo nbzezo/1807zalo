@@ -107,6 +107,7 @@ fn forget_removes_only_the_owner_waiter() {
 fn src(rel: &str) -> String {
     std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel))
         .unwrap_or_default()
+        .replace("\r\n", "\n")
 }
 
 #[test]
