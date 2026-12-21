@@ -1,5 +1,6 @@
 use super::*;
 use crate::note_draft::NoteDraft;
+use crate::note_jobs::{CardSaveToast, NoteJob, NoteJobDone};
 use crate::note_filter::{KeyStep, NoteFilter, NoteFlag};
 use crate::personal_notes::{
     ChecklistItem, NoteAttachment, NoteColor, NoteView, PersonalNote, PersonalNotes,
@@ -29,6 +30,9 @@ pub(super) struct NotesUi {
     picking: Option<(String, u64)>,
     previews: HashMap<String, TextureHandle>,
     cleanup_pending: Vec<NoteDraft>,
+    /// Notes with a card change, undo or delete queued and not back yet. Another write or the
+    /// editor on the same note waits, so none starts from the revision about to change.
+    notes_in_flight: std::collections::HashSet<i64>,
     file_error: String,
     preview_error: String,
     previews_requested: bool,
@@ -630,20 +634,7 @@ impl ZaloGuiApp {
             abandoned.note.attachments.clear();
             abandoned.dirty = false;
             // Stale results belong only to this completed request, never a live draft.
-            let result =
-                crate::store::MessageStore::open(&crate::store::db_path_for_account(&account))
-                    .and_then(|store| {
-                        abandoned.discard_files(
-                            &PersonalNotes::new(&store.conn, &account)?,
-                            &crate::account_manager::accounts_dir(),
-                        );
-                        Ok(())
-                    });
-            if result.is_err() || abandoned.cleanup_warning.is_some() {
-                abandoned.cleanup_warning =
-                    Some("Chưa dọn được bản sao từ lượt chọn tệp đã đóng. Hãy thử dọn lại.".into());
-                self.notes_ui.cleanup_pending.push(abandoned);
-            }
+            self.queue_note_job(account, NoteJob::Cleanup { draft: Box::new(abandoned), closed_chooser: true });
         }
     }
 
@@ -1274,17 +1265,10 @@ impl ZaloGuiApp {
                             if !self.notes_ui.cleanup_pending.is_empty()
                                 && controls::notice(ui, pal, controls::Tone::Warning, "Còn bản sao tệp chưa dọn được. Nội dung đã lưu vẫn được giữ.", Some("Thử dọn tệp lại"))
                             {
-                                self.notes_ui.cleanup_pending.retain_mut(|draft| {
+                                for draft in std::mem::take(&mut self.notes_ui.cleanup_pending) {
                                     let owner = draft.note.account_id.clone();
-                                    let Ok(store) = crate::store::MessageStore::open(&crate::store::db_path_for_account(&owner)) else {
-                                        return true;
-                                    };
-                                    let Ok(notes) = PersonalNotes::new(&store.conn, &owner) else {
-                                        return true;
-                                    };
-                                    draft.cleanup_files(&notes, &crate::account_manager::accounts_dir());
-                                    draft.cleanup_warning.is_some()
-                                });
+                                    self.queue_note_job(owner, NoteJob::Cleanup { draft: Box::new(draft), closed_chooser: false });
+                                }
                             }
                             if self.notes_ui.drafts.get(&self.user_uin).is_some_and(|draft| draft.dirty)
                                 && controls::notice(ui, pal, controls::Tone::Info, "Bạn có một bản nháp chưa lưu.", Some("Tiếp tục bản nháp chưa lưu"))
@@ -1469,13 +1453,117 @@ impl ZaloGuiApp {
                 }
             }
             None => {
-                if let Some(note) = selected {
+                if let Some(note) = selected.filter(|note| note.id.is_none_or(|id| self.note_free(id))) {
                     self.edit_personal_note(ctx, note);
                 }
             }
         }
         self.render_note_import(ctx, pal);
         self.render_note_file_chooser(ctx);
+    }
+
+    /// Queue a personal-note write for `account` on the store writer. The outcome comes back
+    /// as [`GuiEvent::NoteJobDone`]; a job that never runs comes back as a failure.
+    fn queue_note_job(&self, account: String, job: NoteJob) {
+        let origin = self.stamp();
+        let db = crate::store::db_path_for_account(&account);
+        let lost = crate::note_jobs::LostJob::of(&job);
+        let tx = self.event_tx.clone();
+        let ctx = self.repaint_ctx.clone();
+        crate::store_jobs::shared().submit_with_reply(
+            db,
+            "gui::note_job",
+            move |st| Ok(crate::note_jobs::run(job, st, &account, &crate::account_manager::accounts_dir())),
+            move |result| {
+                let done = result.unwrap_or_else(|error| lost.into_done(error.to_string()));
+                if tx.send(GuiEvent::NoteJobDone { origin, done }).is_err() {
+                    crate::logger::log_error("gui::note_job", "GUI event channel closed");
+                }
+                ctx.request_repaint();
+            },
+        );
+    }
+
+    /// [`Self::queue_note_job`] for a write to note `note_id`, one at a time per note.
+    /// Returns `false` (and says so) while the previous one is not back.
+    fn queue_board_job(&mut self, account: String, note_id: i64, job: NoteJob) -> bool {
+        if !self.note_free(note_id) {
+            return false;
+        }
+        self.notes_ui.notes_in_flight.insert(note_id);
+        self.queue_note_job(account, job);
+        true
+    }
+
+    /// Whether no write to note `note_id` is on its way; shows a toast if one is.
+    fn note_free(&mut self, note_id: i64) -> bool {
+        let free = !self.notes_ui.notes_in_flight.contains(&note_id);
+        if !free {
+            self.show_toast_kind("Đang lưu thay đổi trước của ghi chú này. Hãy thử lại sau giây lát.", super::toast::ToastKind::Warning);
+        }
+        free
+    }
+
+    /// Apply a [`GuiEvent::NoteJobDone`]: the toasts, reloads and cleanup retries the old
+    /// synchronous writes did. File copies left to clean are kept whichever account is open.
+    pub(super) fn apply_note_job(&mut self, origin: &crate::account_manager::AccountStamp, done: NoteJobDone) {
+        let settled = match &done {
+            NoteJobDone::CardSaved { before, .. } => before.id,
+            NoteJobDone::Undone { note_id, .. } => Some(*note_id),
+            NoteJobDone::DeletedForever { draft, .. } => draft.note.id,
+            NoteJobDone::Ordered(_) | NoteJobDone::Cleaned { .. } => None,
+        };
+        if let Some(id) = settled {
+            self.notes_ui.notes_in_flight.remove(&id);
+        }
+        let current = crate::store_reads::applies(origin, &self.user_uin, self.active_account_epoch);
+        match done {
+            NoteJobDone::Cleaned { draft } => {
+                if draft.cleanup_warning.is_some() {
+                    self.notes_ui.cleanup_pending.push(*draft);
+                }
+            }
+            NoteJobDone::DeletedForever { draft, result } => {
+                if result.is_ok() && draft.cleanup_warning.is_some() {
+                    self.notes_ui.cleanup_pending.push(*draft);
+                }
+                if !current {
+                    return;
+                }
+                match result {
+                    Ok(()) => self.notes_ui.loaded = false,
+                    Err(error) => self.show_error_toast(format!("Không thể xóa: {error}"), None),
+                }
+            }
+            _ if !current => {}
+            NoteJobDone::CardSaved { before, toast, saved } => match saved {
+                Ok(saved) => {
+                    self.notes_ui.loaded = false;
+                    let undo = super::UndoAction::RevertNote { before, after_revision: saved.revision };
+                    match toast {
+                        CardSaveToast::Restored => self.show_toast("Đã khôi phục ghi chú."),
+                        CardSaveToast::Unarchived => self.show_toast("Đã bỏ lưu trữ ghi chú."),
+                        CardSaveToast::Archived => self.show_toast_with_undo("Đã lưu trữ ghi chú.", undo),
+                        CardSaveToast::Trashed => self.show_toast_with_undo("Đã chuyển ghi chú vào thùng rác.", undo),
+                        CardSaveToast::None => {}
+                    }
+                }
+                Err(error) => self.show_error_toast(format!("Chưa cập nhật được ghi chú: {error}"), None),
+            },
+            NoteJobDone::Undone { result, .. } => {
+                self.notes_ui.loaded = false;
+                match result {
+                    Ok(()) => self.show_toast("Đã hoàn tác."),
+                    Err(error) => self.show_error_toast(format!("Chưa hoàn tác được: {error}"), None),
+                }
+            }
+            NoteJobDone::Ordered(result) => {
+                self.notes_ui.loaded = false;
+                if let Err(error) = result {
+                    self.show_error_toast(format!("Chưa lưu được thứ tự: {error}"), None);
+                }
+            }
+        }
     }
 
     /// Khôi phục / Bỏ lưu trữ straight from a card; Xóa vĩnh viễn asks first.
@@ -1500,25 +1588,19 @@ impl ZaloGuiApp {
             CardAction::Trash => changed.deleted_at_ms = Some(now_ms),
             CardAction::Color(color) => changed.color = color,
         }
-        self.invalidate_note_reminder_reads();
-        let result = (|| -> anyhow::Result<PersonalNote> {
-            let store = crate::store::MessageStore::open(&crate::store::db_path_for_account(&account))?;
-            PersonalNotes::new(&store.conn, &account)?.save(&changed, now_ms)
-        })();
-        match result {
-            Ok(saved) => {
-                self.notes_ui.loaded = false;
-                let undo = super::UndoAction::RevertNote { before: Box::new(note), after_revision: saved.revision };
-                match action {
-                    CardAction::Restore => self.show_toast("Đã khôi phục ghi chú."),
-                    CardAction::Unarchive => self.show_toast("Đã bỏ lưu trữ ghi chú."),
-                    CardAction::Archive => self.show_toast_with_undo("Đã lưu trữ ghi chú.", undo),
-                    CardAction::Trash => self.show_toast_with_undo("Đã chuyển ghi chú vào thùng rác.", undo),
-                    _ => {}
-                }
-            }
-            Err(error) => self.show_error_toast(format!("Chưa cập nhật được ghi chú: {error}"), None),
+        let toast = match action {
+            CardAction::Restore => CardSaveToast::Restored,
+            CardAction::Unarchive => CardSaveToast::Unarchived,
+            CardAction::Archive => CardSaveToast::Archived,
+            CardAction::Trash => CardSaveToast::Trashed,
+            _ => CardSaveToast::None,
+        };
+        let Some(note_id) = note.id else { return; };
+        if !self.note_free(note_id) {
+            return;
         }
+        self.invalidate_note_reminder_reads();
+        self.queue_board_job(account, note_id, NoteJob::CardSave { before: Box::new(note), changed: Box::new(changed), toast, now_ms });
     }
 
     /// "Hoàn tác" of a card action: put the note back exactly as it was, reminder included,
@@ -1534,24 +1616,12 @@ impl ZaloGuiApp {
             self.show_toast("Ghi chú này đang mở trong ngăn soạn. Hãy thao tác ở đó.");
             return;
         }
-        self.invalidate_note_reminder_reads();
-        let result = (|| -> anyhow::Result<()> {
-            let store = crate::store::MessageStore::open(&crate::store::db_path_for_account(&account))?;
-            let notes = PersonalNotes::new(&store.conn, &account)?;
-            let current = notes.load(id)?.ok_or_else(|| anyhow::anyhow!("Ghi chú không còn tồn tại"))?;
-            if current.revision != after_revision {
-                anyhow::bail!("Ghi chú đã thay đổi sau thao tác này");
-            }
-            let mut restored = before;
-            restored.revision = current.revision;
-            notes.save(&restored, chrono::Utc::now().timestamp_millis())?;
-            Ok(())
-        })();
-        self.notes_ui.loaded = false;
-        match result {
-            Ok(()) => self.show_toast("Đã hoàn tác."),
-            Err(error) => self.show_error_toast(format!("Chưa hoàn tác được: {error}"), None),
+        if !self.note_free(id) {
+            return;
         }
+        self.invalidate_note_reminder_reads();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        self.queue_board_job(account, id, NoteJob::Undo { before: Box::new(before), after_revision, now_ms });
     }
 
     /// "+ Thêm nhãn" in the editor: reuse a label of that name (any case) or create it in the
@@ -1581,25 +1651,14 @@ impl ZaloGuiApp {
     }
 
     /// Store a new order for one group and show it right away.
+    /// The board shows the new order at once; a failed save reloads the stored one.
     fn store_note_order(&mut self, pinned: bool, order: Vec<i64>) -> bool {
         let account = self.user_uin.clone();
-        let result = (|| -> anyhow::Result<()> {
-            let store = crate::store::MessageStore::open(&crate::store::db_path_for_account(&account))?;
-            PersonalNotes::new(&store.conn, &account)?.set_order(&order)
-        })();
-        match result {
-            Ok(()) => {
-                let (mut group, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.notes_ui.notes).into_iter().partition(|note| note.pinned == pinned);
-                group.sort_by_key(|note| order.iter().position(|id| Some(*id) == note.id).unwrap_or(usize::MAX));
-                self.notes_ui.notes = if pinned { group.into_iter().chain(rest).collect() } else { rest.into_iter().chain(group).collect() };
-                true
-            }
-            Err(error) => {
-                self.notes_ui.loaded = false;
-                self.show_error_toast(format!("Chưa lưu được thứ tự: {error}"), None);
-                false
-            }
-        }
+        self.queue_note_job(account, NoteJob::Order { ids_top_first: order.clone() });
+        let (mut group, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.notes_ui.notes).into_iter().partition(|note| note.pinned == pinned);
+        group.sort_by_key(|note| order.iter().position(|id| Some(*id) == note.id).unwrap_or(usize::MAX));
+        self.notes_ui.notes = if pinned { group.into_iter().chain(rest).collect() } else { rest.into_iter().chain(group).collect() };
+        true
     }
 
     /// Drop `dragged` on `target`: it takes the target's place in their shared group.
@@ -1641,23 +1700,11 @@ impl ZaloGuiApp {
                 self.notes_ui.board_delete = None;
                 self.invalidate_note_reminder_reads();
                 let account = self.user_uin.clone();
-                let mut draft = NoteDraft::new(note.clone());
-                let result = (|| -> anyhow::Result<()> {
-                    let id = note.id.ok_or_else(|| anyhow::anyhow!("Ghi chú chưa được lưu"))?;
-                    let store = crate::store::MessageStore::open(&crate::store::db_path_for_account(&account))?;
-                    let notes = PersonalNotes::new(&store.conn, &account)?;
-                    notes.delete_permanently(id, note.revision)?;
-                    draft.discard_files(&notes, &crate::account_manager::accounts_dir());
-                    Ok(())
-                })();
-                match result {
-                    Ok(()) => {
-                        if draft.cleanup_warning.is_some() {
-                            self.notes_ui.cleanup_pending.push(draft);
-                        }
-                        self.notes_ui.loaded = false;
+                match note.id {
+                    Some(id) => {
+                        self.queue_board_job(account, id, NoteJob::DeleteForever { note: Box::new(note) });
                     }
-                    Err(error) => self.show_error_toast(format!("Không thể xóa: {error}"), None),
+                    None => self.show_error_toast("Không thể xóa: Ghi chú chưa được lưu".to_string(), None),
                 }
             }
             Some(false) => self.notes_ui.board_delete = None,
