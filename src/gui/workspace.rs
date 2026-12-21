@@ -8298,7 +8298,9 @@ impl ZaloGuiApp {
                                                 .enumerate()
                                                 .rev()
                                                 .find(|(_, m)| {
-                                                    m.is_outgoing && !is_system_notice_message(m)
+                                                    m.is_outgoing
+                                                        && !is_system_notice_message(m)
+                                                        && !m.is_blank_placeholder()
                                                 })
                                                 .map(|(i, _)| i);
                                             let visible_msgs: Vec<&crate::chat::ChatMessage> = visible_indices
@@ -8391,6 +8393,10 @@ impl ZaloGuiApp {
                                                     Vec::new()
                                                 };
                                                 let msg = &thread.messages[idx];
+                                                // A deleted row with no content must not draw an empty bubble.
+                                                if msg.is_blank_placeholder() {
+                                                    return;
+                                                }
                                                 let prev_msg = pos
                                                     .checked_sub(1)
                                                     .and_then(|p| visible_indices.get(p))
