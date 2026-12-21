@@ -1,0 +1,5 @@
+# cargo test --locked --test p9c_page_overlay_regressions trên main 3a3f6da (chỉ thêm test)
+      1 error: could not compile `zalo1807` (test "p9c_page_overlay_regressions") due to 3 previous errors
+      1 error[E0432]: unresolved import `zalo_rust::chat::cloud_thread_position`
+      1 error[E0432]: unresolved import `zalo_rust::gui::overlay`
+      1 error[E0599]: no method named `push_urgent` found for struct `ToastQueue<A>` in the current scope

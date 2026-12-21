@@ -12,7 +12,6 @@ use std::collections::BTreeSet;
 
 pub(super) struct TasksUi {
     pub menu_open: bool,
-    pub open: bool,
     identity: Option<(String, u64)>,
     work: TaskWork,
     loading: bool,
@@ -134,7 +133,6 @@ impl Default for TasksUi {
     fn default() -> Self {
         Self {
             menu_open: false,
-            open: false,
             identity: None,
             work: TaskWork::default(),
             loading: false,
@@ -188,8 +186,7 @@ impl Default for TasksUi {
 impl ZaloGuiApp {
     pub(in crate::gui) fn open_reminded_task(&mut self, task: PersonalTask) {
         if self.tasks_ui.editor.as_ref().is_some_and(|editor| editor.task.id == task.id && editor.task.account_id == task.account_id) {
-            self.tasks_ui.open = true;
-            self.notes_ui.open = false;
+            self.page = Page::Tasks;
         } else { self.install_task_editor(crate::task_editor::TaskEditor::new(task)); }
     }
 
@@ -215,7 +212,7 @@ impl ZaloGuiApp {
         self.tasks_ui.capture = None;
         self.tasks_ui.capture_pending = None;
         self.tasks_ui.identity = None;
-        self.tasks_ui.open = false;
+        self.leave_page(Page::Tasks);
         self.tasks_ui.loading = false;
         self.tasks_ui.loaded = false;
         self.tasks_ui.tasks.clear();
@@ -369,7 +366,7 @@ impl ZaloGuiApp {
             }
             Ok(TaskReply::Opened(task)) => {
                 self.tasks_ui.retry = None;
-                if !self.tasks_ui.open { return; }
+                if self.page != Page::Tasks { return; }
                 self.tasks_ui.error.clear();
                 self.install_task_editor(crate::task_editor::TaskEditor::new(task));
             }
@@ -499,14 +496,21 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Whether the Ctrl+J quick-add window is open.
+    pub(super) fn task_capture_open(&self) -> bool {
+        self.tasks_ui.capture.is_some()
+    }
+
+    /// Close the Ctrl+J quick-add window (Esc through the overlay stack).
+    pub(super) fn close_task_capture(&mut self) {
+        self.tasks_ui.capture = None;
+    }
+
     pub(super) fn nav_open_tasks(&mut self) {
         if !self.flush_personal_note() {
             return;
         }
-        self.notes_ui.open = false;
-        self.feed_modal_open = false;
-        self.contacts_view_open = false;
-        self.tasks_ui.open = true;
+        self.page = Page::Tasks;
     }
 
     pub(super) fn render_personal_tasks(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
@@ -1301,7 +1305,7 @@ impl ZaloGuiApp {
         if self.tasks_ui.capture.take().is_some() {
             return;
         }
-        let in_chat = !self.tasks_ui.open && !self.notes_ui.open;
+        let in_chat = self.page != Page::Tasks && self.page != Page::Notes;
         let thread = self
             .acct.thread_data.threads
             .get(self.acct.thread_data.selected_thread_index)
@@ -1378,9 +1382,6 @@ impl ZaloGuiApp {
                     });
                 });
             });
-        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            open = false;
-        }
         if !open {
             return;
         }

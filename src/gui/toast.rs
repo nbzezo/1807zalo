@@ -70,6 +70,9 @@ pub struct ToastEntry<A> {
     pub kind: ToastKind,
     pub action: Option<A>,
     pub shown_at: f64,
+    /// Pushed with [`ToastQueue::push_urgent`] ("Hoàn tác"): a newer toast pushes out other
+    /// non-error toasts before this one.
+    pub urgent: bool,
 }
 
 impl<A> ToastEntry<A> {
@@ -114,26 +117,47 @@ impl<A> ToastQueue<A> {
         action: Option<A>,
         now: f64,
     ) -> Option<u64> {
-        let text = text.into();
+        self.push_inner(text.into(), kind, action, now, false)
+    }
+
+    /// Like [`Self::push`] for a toast whose button only makes sense now ("Hoàn tác"): it is
+    /// never dropped, so when every slot holds a pinned error it replaces the oldest error.
+    pub fn push_urgent(
+        &mut self,
+        text: impl Into<String>,
+        kind: ToastKind,
+        action: Option<A>,
+        now: f64,
+    ) -> Option<u64> {
+        self.push_inner(text.into(), kind, action, now, true)
+    }
+
+    fn push_inner(&mut self, text: String, kind: ToastKind, action: Option<A>, now: f64, urgent: bool) -> Option<u64> {
         if let Some(pos) = self.entries.iter().position(|e| e.kind == kind && e.text == text) {
             let mut same = self.entries.remove(pos);
             same.shown_at = now;
             same.action = action;
+            same.urgent = urgent;
             let id = same.id;
             self.entries.push(same);
             return Some(id);
         }
         while self.entries.len() >= TOAST_MAX_VISIBLE {
-            let victim = match self.entries.iter().position(|e| e.kind != ToastKind::Error) {
+            let victim = match self
+                .entries
+                .iter()
+                .position(|e| e.kind != ToastKind::Error && !e.urgent)
+                .or_else(|| self.entries.iter().position(|e| e.kind != ToastKind::Error))
+            {
                 Some(pos) => pos,
-                None if kind == ToastKind::Error => 0,
+                None if kind == ToastKind::Error || urgent => 0,
                 None => return None,
             };
             self.entries.remove(victim);
         }
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
-        self.entries.push(ToastEntry { id, text, kind, action, shown_at: now });
+        self.entries.push(ToastEntry { id, text, kind, action, shown_at: now, urgent });
         Some(id)
     }
 

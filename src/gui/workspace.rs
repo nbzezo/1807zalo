@@ -408,9 +408,6 @@ impl ZaloGuiApp {
             );
             self.drawer_overlay_last = Some(drawer_overlay_mode);
         }
-        if drawer_overlay_mode && self.info_drawer_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.info_drawer_open = false;
-        }
         let drawer_slide_t = self.anim_bool(
             ctx,
             Id::new("info_drawer_slide"),
@@ -448,7 +445,7 @@ impl ZaloGuiApp {
                     .stroke(Stroke::new(1.0_f32, pal.border)),
             )
             .show(ctx, |ui| {
-                if (self.notes_ui.open && self.notes_ui.editor_open) || self.tasks_ui.editor.is_some() { ui.disable(); }
+                if (self.page == Page::Notes && self.notes_ui.editor_open) || self.tasks_ui.editor.is_some() { ui.disable(); }
                 let nav_scrolls = ui.available_height() < if wide_nav { 400.0 } else { 500.0 };
                 let nav_scroll = egui::ScrollArea::vertical()
                     .id_salt("left_nav_scroll")
@@ -514,17 +511,8 @@ impl ZaloGuiApp {
                     ui.add_space(18.0);
 
                     // Navigation Icon 1: Tin nhắn (All / Active Chat)
-                    let is_cloud_selected = !self.tasks_ui.open && !self.notes_ui.open && !self.feed_modal_open
-                        && !self.contacts_view_open
-                        && self.nav_cloud_active
-                        && self
-                            .acct.thread_data.threads
-                            .get(self.acct.thread_data.selected_thread_index)
-                            .map(|t| crate::chat::is_cloud_thread(t, &self.acct.profile.send2me_id))
-                            .unwrap_or(false);
-                    let is_msg_nav = !self.tasks_ui.open && !self.notes_ui.open && !self.feed_modal_open
-                        && !self.contacts_view_open
-                        && !is_cloud_selected;
+                    let is_cloud_selected = self.cloud_nav_selected();
+                    let is_msg_nav = matches!(self.page, Page::Messages | Page::Cloud) && !is_cloud_selected;
                     let (nav1_rect, nav1_resp) =
                         ui.allocate_exact_size(Vec2::new(42.0, 42.0), Sense::click());
                     if is_msg_nav {
@@ -606,7 +594,7 @@ impl ZaloGuiApp {
                         .filter(|t| !t.is_group && !t.name.contains("Cloud của tôi"))
                         .count();
                     let group_cnt = self.acct.thread_data.threads.iter().filter(|t| t.is_group).count();
-                    let is_contacts_nav = !self.tasks_ui.open && !self.notes_ui.open && !self.feed_modal_open && self.contacts_view_open;
+                    let is_contacts_nav = self.page == Page::Contacts;
                     let (nav2_rect, nav2_resp) =
                         ui.allocate_exact_size(Vec2::new(42.0, 42.0), Sense::click());
                     if is_contacts_nav {
@@ -690,7 +678,7 @@ impl ZaloGuiApp {
                         // Navigation Icon 4: Nhật ký (Social Feed & Profile)
                         let (nav4_rect, nav4_resp) =
                             ui.allocate_exact_size(Vec2::new(42.0, 42.0), Sense::click());
-                        if self.feed_modal_open {
+                        if self.page == Page::Feed {
                             ui.painter().rect_filled(
                                 nav4_rect,
                                 Rounding::same(11.0),
@@ -710,7 +698,7 @@ impl ZaloGuiApp {
                             ui.painter(),
                             nav4_rect.center(),
                             19.0,
-                            if self.feed_modal_open {
+                            if self.page == Page::Feed {
                                 pal.primary_hover
                             } else {
                                 pal.text_secondary
@@ -727,13 +715,13 @@ impl ZaloGuiApp {
                     }
 
                     ui.add_space(6.0);
-                    if nav_rail_button(ui, pal, self.notes_ui.open, "", personal_notes::draw_icon_note)
+                    if nav_rail_button(ui, pal, self.page == Page::Notes, "", personal_notes::draw_icon_note)
                         .on_hover_text_named("Ghi chú").clicked() {
                         self.nav_open_notes();
                     }
                     ui.add_space(6.0);
                     let overdue = self.task_overdue_badge();
-                    if nav_rail_button(ui, pal, self.tasks_ui.open, &overdue, personal_tasks::draw_icon_task)
+                    if nav_rail_button(ui, pal, self.page == Page::Tasks, &overdue, personal_tasks::draw_icon_task)
                         .on_hover_text_named(format!("Công việc và lịch hẹn · {} quá hạn", if overdue.is_empty() { "0" } else { &overdue })).clicked() {
                         self.nav_open_tasks();
                     }
@@ -945,7 +933,7 @@ impl ZaloGuiApp {
     /// Draw a page that replaces the chat workspace (tasks, notes, contacts, feed) with the overlays it
     /// keeps. Returns `true` when such a page was drawn and the workspace must stop here.
     fn render_workspace_page(&mut self, ctx: &egui::Context, pal: &ThemePalette) -> bool {
-        if self.tasks_ui.open {
+        if self.page == Page::Tasks {
             self.render_personal_tasks(ctx, pal);
             self.render_image_viewer_modal(ctx, pal);
             if self.tasks_ui.editor.is_some() {
@@ -961,7 +949,7 @@ impl ZaloGuiApp {
             self.render_call_overlay(ctx, pal);
             return true;
         }
-        if self.notes_ui.open {
+        if self.page == Page::Notes {
             self.render_personal_notes(ctx, pal);
             self.render_image_viewer_modal(ctx, pal);
             self.render_profile_popover(ctx, pal);
@@ -972,7 +960,7 @@ impl ZaloGuiApp {
             self.render_call_overlay(ctx, pal);
             return true;
         }
-        if self.contacts_view_open {
+        if self.page == Page::Contacts {
             self.render_contacts_page(ctx, pal);
             self.render_profile_popover(ctx, pal);
             self.render_sync_popover(ctx, pal);
@@ -992,7 +980,7 @@ impl ZaloGuiApp {
             self.render_hidden_pin_modal(ctx, pal);
             return true;
         }
-        if self.feed_modal_open {
+        if self.page == Page::Feed {
             self.render_feed_page(ctx, pal);
             self.render_profile_popover(ctx, pal);
             self.render_sync_popover(ctx, pal);
@@ -4287,8 +4275,8 @@ impl ZaloGuiApp {
                                             false,
                                         )
                                         .clicked()
+                                            && self.enter_page(Page::Feed)
                                         {
-                                            self.feed_modal_open = true;
                                             self.feed_modal_tab = FeedModalTab::Profile;
                                             self.feed_target_uid = d_id.clone();
                                             self.feed_loading_profile = true;
@@ -6436,8 +6424,7 @@ impl ZaloGuiApp {
             self.show_toast(format!("Đã mở cuộc trò chuyện với {}", m.name));
         }
 
-        if let Some(uid) = view_profile_member {
-            self.feed_modal_open = true;
+        if let Some(uid) = view_profile_member.filter(|_| self.enter_page(Page::Feed)) {
             self.feed_modal_tab = FeedModalTab::Profile;
             self.feed_target_uid = uid.clone();
             self.feed_loading_profile = true;
@@ -8349,7 +8336,7 @@ impl ZaloGuiApp {
                                                 || self.sync_popover_open
                                                 || self.acct.dialogs.phone_modal_open
                                                 || self.update_modal_open
-                                                || self.feed_modal_open
+                                                || self.page == Page::Feed
                                                 || self.acct.dialogs.schedule_modal_open
                                                 || self.saved_modal_open
                                                 || self.reminder_modal_open
@@ -10861,7 +10848,7 @@ impl ZaloGuiApp {
                     }
                 }
             }
-            if close_confirm || ctx.input(|i| i.key_pressed(Key::Escape)) {
+            if close_confirm {
                 self.acct.dialogs.pending_delete_thread = None;
             }
         }
@@ -10971,7 +10958,7 @@ impl ZaloGuiApp {
                 self.persist_threads_async();
                 self.show_toast(format!("Đang rời nhóm \"{}\"…", del_name));
             }
-            if close_confirm || ctx.input(|i| i.key_pressed(Key::Escape)) {
+            if close_confirm {
                 self.acct.dialogs.pending_leave_group = None;
             }
         }
@@ -12368,7 +12355,7 @@ impl ZaloGuiApp {
                 self.show_toast("🔴 Đang thu — bấm Gửi thoại để gửi, X để hủy");
             }
             Err(e) => {
-                self.show_toast(format!("Không thu được: {e}"));
+                self.show_error_toast(format!("Không thu được: {e}"), None);
             }
         }
     }
@@ -12403,17 +12390,17 @@ impl ZaloGuiApp {
                             .is_err()
                         {
                             record.cleanup();
-                            self.show_toast_kind("Không gửi được thoại: kênh worker đã đóng", super::toast::ToastKind::Warning);
+                            self.show_error_toast("Không gửi được thoại: kênh worker đã đóng", None);
                         }
                     }
                     None => {
                         record.cleanup();
-                        self.show_toast_kind("Không gửi được thoại: worker chưa sẵn sàng", super::toast::ToastKind::Warning);
+                        self.show_error_toast("Không gửi được thoại: worker chưa sẵn sàng", None);
                     }
                 }
             }
             Err(e) => {
-                self.show_toast_kind(format!("Không gửi được thoại: {e}"), super::toast::ToastKind::Warning);
+                self.show_error_toast(format!("Không gửi được thoại: {e}"), None);
             }
         }
     }
@@ -13376,106 +13363,77 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn nav_open_messages(&mut self) {
-        if !self.flush_personal_note() { return; }
-        self.tasks_ui.open = false;
-        self.notes_ui.open = false;
-        self.feed_modal_open = false;
-        self.contacts_view_open = false;
-        self.nav_cloud_active = false;
+        if !self.enter_page(Page::Messages) { return; }
         self.thread_filter = ThreadFilter::All;
     }
 
     pub(super) fn nav_toggle_contacts(&mut self) {
-        if !self.flush_personal_note() { return; }
-        let open = !self.contacts_view_open;
-        self.show_contacts_page(open);
+        let target = if self.page == Page::Contacts { Page::Messages } else { Page::Contacts };
+        self.enter_page(target);
     }
 
-    /// Show or hide the contacts page; callers have already flushed the open note.
-    fn show_contacts_page(&mut self, open: bool) {
-        self.tasks_ui.open = false;
-        self.notes_ui.open = false;
-        self.feed_modal_open = false;
-        self.contacts_view_open = open;
-    }
-
-    /// Page the workspace currently shows (derived from the page flags).
-    pub(super) fn current_page(&self) -> super::navigation::Page {
-        super::navigation::current_page(super::navigation::PageFlags {
-            tasks: self.tasks_ui.open,
-            notes: self.notes_ui.open,
-            feed: self.feed_modal_open,
-            contacts: self.contacts_view_open,
-            cloud: self.nav_cloud_active
-                && self
-                    .acct.thread_data.threads
-                    .get(self.acct.thread_data.selected_thread_index)
-                    .is_some_and(|t| crate::chat::is_cloud_thread(t, &self.acct.profile.send2me_id)),
-        })
+    /// Page the workspace currently shows.
+    pub(super) fn current_page(&self) -> Page {
+        if self.page == Page::Cloud && !self.cloud_nav_selected() {
+            return Page::Messages;
+        }
+        self.page
     }
 
     /// Switch to `page` (Ctrl+1..6); nothing happens when it is already shown.
-    pub(super) fn nav_open_page(&mut self, page: super::navigation::Page) {
-        use super::navigation::Page;
+    pub(super) fn nav_open_page(&mut self, page: Page) {
         if self.current_page() == page {
             return;
         }
         match page {
             Page::Messages => self.nav_open_messages(),
             Page::Cloud => self.nav_open_cloud(),
-            Page::Contacts => {
-                if self.flush_personal_note() {
-                    self.show_contacts_page(true);
-                }
-            }
+            Page::Contacts => self.nav_toggle_contacts(),
             Page::Feed => self.nav_open_feed(),
             Page::Notes => self.nav_open_notes(),
             Page::Tasks => self.nav_open_tasks(),
         }
     }
 
-    /// Index of the "Cloud của tôi" conversation: by `send2me_id`, by name only when the id is
-    /// unknown or not listed.
-    fn cloud_thread_index(&self) -> Option<usize> {
-        let by_id = (!self.acct.profile.send2me_id.is_empty())
-            .then(|| self.acct.thread_data.threads.iter().position(|t| t.id == self.acct.profile.send2me_id))
-            .flatten();
-        by_id.or_else(|| self.acct.thread_data.threads.iter().position(|t| crate::chat::is_cloud_thread(t, "")))
+    /// "Cloud của tôi" is highlighted only on the Cloud page while the selected thread is the
+    /// account's own cloud thread (`send2me_id`).
+    fn cloud_nav_selected(&self) -> bool {
+        self.page == Page::Cloud
+            && crate::chat::cloud_thread_position(&self.acct.thread_data.threads, &self.acct.profile.send2me_id)
+                == Some(self.acct.thread_data.selected_thread_index)
     }
 
     pub(super) fn nav_open_cloud(&mut self) {
-        if !self.flush_personal_note() { return; }
-        self.tasks_ui.open = false;
-        self.notes_ui.open = false;
-        self.feed_modal_open = false;
-        self.contacts_view_open = false;
-        if let Some((cidx, cthread)) = self
-            .cloud_thread_index()
-            .and_then(|i| self.acct.thread_data.threads.get(i).map(|t| (i, t)))
-        {
-            let cid = cthread.id.clone();
-            let cur_len = cthread.messages.len();
-            self.switch_thread_with_draft(cidx);
-            self.nav_cloud_active = true;
-            if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::LoadGroupHistory {
-                    group_id: cid,
-                    is_group: false,
-                    have: cur_len,
-                    user_initiated: false,
-                });
-            }
+        let Some(cidx) = crate::chat::cloud_thread_position(&self.acct.thread_data.threads, &self.acct.profile.send2me_id) else {
+            self.enter_page(Page::Messages);
+            return;
+        };
+        if !self.enter_page(Page::Messages) { return; }
+        let cthread = &self.acct.thread_data.threads[cidx];
+        let cid = cthread.id.clone();
+        let cur_len = cthread.messages.len();
+        self.switch_thread_with_draft(cidx);
+        self.page = Page::Cloud;
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::LoadGroupHistory {
+                group_id: cid,
+                is_group: false,
+                have: cur_len,
+                user_initiated: false,
+            });
         }
     }
 
     pub(super) fn nav_open_feed(&mut self) {
-        if !self.flush_personal_note() { return; }
-        self.tasks_ui.open = false;
-        self.notes_ui.open = false;
-        if !self.feed_enabled() { return; }
-        self.contacts_view_open = false;
-        self.feed_modal_open = true;
-        self.trigger_feed_timeline_load();
+        if !self.feed_enabled() {
+            if matches!(self.page, Page::Tasks | Page::Notes) {
+                self.enter_page(Page::Messages);
+            }
+            return;
+        }
+        if self.enter_page(Page::Feed) {
+            self.trigger_feed_timeline_load();
+        }
     }
 
     pub(super) fn nav_toggle_sync_popover(&mut self, ctx: &egui::Context) {
@@ -13566,17 +13524,8 @@ impl ZaloGuiApp {
 
         ui.add_space(6.0);
 
-        let is_cloud_selected = !self.tasks_ui.open && !self.notes_ui.open && !self.feed_modal_open
-            && !self.contacts_view_open
-            && self.nav_cloud_active
-            && self
-                .acct.thread_data.threads
-                .get(self.acct.thread_data.selected_thread_index)
-                .map(|t| crate::chat::is_cloud_thread(t, &self.acct.profile.send2me_id))
-                .unwrap_or(false);
-        let is_msg_nav = !self.tasks_ui.open && !self.notes_ui.open && !self.feed_modal_open
-            && !self.contacts_view_open
-            && !is_cloud_selected;
+        let is_cloud_selected = self.cloud_nav_selected();
+        let is_msg_nav = matches!(self.page, Page::Messages | Page::Cloud) && !is_cloud_selected;
         let nav_unread: usize = self.acct.thread_data.unread_counts.values().sum();
         let unread_txt = match nav_unread {
             0 => String::new(),
@@ -13623,10 +13572,10 @@ impl ZaloGuiApp {
             self.nav_open_cloud();
         }
 
-        if !self.feed_enabled() && nav_source_row(ui, pal, self.notes_ui.open, "Ghi chú", "", personal_notes::draw_icon_note).named("Ghi chú").clicked() {
+        if !self.feed_enabled() && nav_source_row(ui, pal, self.page == Page::Notes, "Ghi chú", "", personal_notes::draw_icon_note).named("Ghi chú").clicked() {
             self.nav_open_notes();
         }
-        if !self.feed_enabled() && nav_source_row(ui, pal, self.tasks_ui.open, "Công việc", &self.task_overdue_badge(), personal_tasks::draw_icon_task).named("Công việc").clicked() {
+        if !self.feed_enabled() && nav_source_row(ui, pal, self.page == Page::Tasks, "Công việc", &self.task_overdue_badge(), personal_tasks::draw_icon_task).named("Công việc").clicked() {
             self.nav_open_tasks();
         }
         nav_section_header(ui, pal, "Khám phá");
@@ -13636,24 +13585,24 @@ impl ZaloGuiApp {
             .filter(|t| !t.is_group && !crate::chat::is_cloud_thread(t, &self.acct.profile.send2me_id))
             .count();
         let group_cnt = self.acct.thread_data.threads.iter().filter(|t| t.is_group).count();
-        let is_contacts_nav = !self.tasks_ui.open && !self.notes_ui.open && !self.feed_modal_open && self.contacts_view_open;
+        let is_contacts_nav = self.page == Page::Contacts;
         if nav_source_row(ui, pal, is_contacts_nav, "Danh bạ", "", draw_icon_contacts)
             .on_hover_text_named(format!("Danh bạ ({direct_cnt} bạn bè · {group_cnt} nhóm)"))
             .clicked()
         {
             self.nav_toggle_contacts();
         }
-        if self.feed_enabled() && nav_source_row(ui, pal, self.feed_modal_open, "Nhật ký", "", draw_icon_feed)
+        if self.feed_enabled() && nav_source_row(ui, pal, self.page == Page::Feed, "Nhật ký", "", draw_icon_feed)
             .on_hover_text_named("Tường nhà / Nhật ký bạn bè")
             .clicked()
         {
             self.nav_open_feed();
         }
 
-        if self.feed_enabled() && nav_source_row(ui, pal, self.notes_ui.open, "Ghi chú", "", personal_notes::draw_icon_note).named("Ghi chú").clicked() {
+        if self.feed_enabled() && nav_source_row(ui, pal, self.page == Page::Notes, "Ghi chú", "", personal_notes::draw_icon_note).named("Ghi chú").clicked() {
             self.nav_open_notes();
         }
-        if self.feed_enabled() && nav_source_row(ui, pal, self.tasks_ui.open, "Công việc", &self.task_overdue_badge(), personal_tasks::draw_icon_task).named("Công việc").clicked() {
+        if self.feed_enabled() && nav_source_row(ui, pal, self.page == Page::Tasks, "Công việc", &self.task_overdue_badge(), personal_tasks::draw_icon_task).named("Công việc").clicked() {
             self.nav_open_tasks();
         }
 
@@ -13756,7 +13705,7 @@ impl ZaloGuiApp {
     /// Read Ctrl+K, Ctrl+/, Alt(+Shift)+↑/↓ and Esc for the chat workspace. Skipped while an
     /// IME composition is in flight so committing a Vietnamese/CJK word never jumps threads.
     pub(super) fn handle_navigation_shortcuts(&mut self, ctx: &egui::Context) {
-        if (self.notes_ui.open || self.notes_ui.floating) && self.notes_ui.editor_open { return; }
+        if (self.page == Page::Notes || self.notes_ui.floating) && self.notes_ui.editor_open { return; }
         let page = self.current_page();
         if self.quick_switch_open {
             self.quick_switch_keys = ctx.input_mut(|i| {
@@ -13764,13 +13713,13 @@ impl ZaloGuiApp {
                     i.consume_key(egui::Modifiers::NONE, Key::ArrowUp),
                     i.consume_key(egui::Modifiers::NONE, Key::ArrowDown),
                     i.consume_key(egui::Modifiers::NONE, Key::Enter),
-                    i.consume_key(egui::Modifiers::NONE, Key::Escape),
+                    false,
                 ]
             });
         } else {
             self.quick_switch_keys = [false; 4];
         }
-        if self.shortcut_sheet_open && page == super::navigation::Page::Tasks {
+        if self.shortcut_sheet_open && page == Page::Tasks {
             self.shortcut_sheet_owns_task_keys(ctx);
         }
         if self.ime_active || self.ime_just_committed {
@@ -13780,7 +13729,7 @@ impl ZaloGuiApp {
         let alt_shift = egui::Modifiers { alt: true, shift: true, ..Default::default() };
         let page_keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6];
         let steps_allowed = super::navigation::thread_steps_allowed(page);
-        let digits_allowed = !self.settings_modal_open && !ctx.memory(|m| m.any_popup_open());
+        let digits_allowed = self.overlays.is_empty() && !ctx.memory(|m| m.any_popup_open());
         let (quick, sheet, step, digit) = ctx.input_mut(|i| {
             let quick = i.consume_key(egui::Modifiers::COMMAND, Key::K);
             let sheet = i.consume_key(egui::Modifiers::COMMAND, Key::Slash);
@@ -13835,18 +13784,127 @@ impl ZaloGuiApp {
         }
     }
 
-    /// While the shortcut sheet floats over the Tasks page, Esc closes the sheet and the task
-    /// list keys (↑/↓, Enter, Ctrl+Enter, /) stay with the sheet instead of acting behind it.
+    /// While the shortcut sheet floats over the Tasks page, the task list keys (↑/↓, Enter,
+    /// Ctrl+Enter, /) stay with the sheet instead of acting behind it; Esc goes through the
+    /// overlay stack.
     fn shortcut_sheet_owns_task_keys(&mut self, ctx: &egui::Context) {
-        let close = ctx.input_mut(|i| {
+        ctx.input_mut(|i| {
             for key in [Key::ArrowUp, Key::ArrowDown, Key::Enter, Key::Slash] {
                 i.consume_key(egui::Modifiers::NONE, key);
             }
             i.consume_key(egui::Modifiers::COMMAND, Key::Enter);
-            i.consume_key(egui::Modifiers::NONE, Key::Escape)
         });
-        if close {
-            self.shortcut_sheet_open = false;
+    }
+
+    /// Main-window overlays open this frame, in drawing order (newly opened ones that appear in
+    /// the same frame stack in this order).
+    fn open_overlays(&self) -> Vec<Overlay> {
+        let d = &self.acct.dialogs;
+        let on_chat = matches!(self.page, Page::Messages | Page::Cloud);
+        [
+            (on_chat && self.info_drawer_open && self.drawer_overlay_last == Some(true), Overlay::InfoDrawer),
+            (on_chat && self.sticker_picker_open, Overlay::StickerPicker),
+            (self.profile_menu_open, Overlay::ProfileMenu),
+            (self.sync_popover_open, Overlay::SyncPopover),
+            (d.phone_modal_open, Overlay::PhoneLookup),
+            (d.schedule_modal_open, Overlay::Schedule),
+            (d.forward_msg.is_some(), Overlay::Forward),
+            (d.mention_profile_sheet.is_some(), Overlay::MentionProfile),
+            (d.doc_viewer.is_some(), Overlay::DocViewer),
+            (d.image_viewer.is_some(), Overlay::ImageViewer),
+            (self.map_viewer.is_some(), Overlay::MapViewer),
+            (d.video_player.is_some(), Overlay::VideoPlayer),
+            (d.pending_delete_thread.is_some(), Overlay::DeleteThreadConfirm),
+            (d.pending_leave_group.is_some(), Overlay::LeaveGroupConfirm),
+            (self.settings_modal_open, Overlay::Settings),
+            (d.hidden_pin_modal.is_some(), Overlay::HiddenPin),
+            (d.logout_confirm_open, Overlay::LogoutConfirm),
+            (self.acct.profile.shared_labels.manager_open, Overlay::LabelManager),
+            (self.quick_switch_open, Overlay::QuickSwitch),
+            (self.task_capture_open(), Overlay::TaskCapture),
+            (self.shortcut_sheet_open, Overlay::ShortcutSheet),
+        ]
+        .into_iter()
+        .filter_map(|(open, overlay)| open.then_some(overlay))
+        .collect()
+    }
+
+    /// The one Esc handler for main-window overlays: Esc closes the overlay opened last. Runs
+    /// before the shortcuts and the dialogs draw; an open egui popup (combo box, menu) or an
+    /// IME composition keeps the key.
+    pub(super) fn handle_overlay_escape(&mut self, ctx: &egui::Context) {
+        let open = self.open_overlays();
+        self.overlays.sync(&open);
+        let Some(top) = self.overlays.top() else {
+            return;
+        };
+        if self.ime_active || self.ime_just_committed || ctx.memory(|m| m.any_popup_open()) {
+            return;
+        }
+        if self.app_lock_setup_open(ctx) || self.current_release_open || self.update_modal_open {
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+            self.close_overlay(ctx, top);
+            let open = self.open_overlays();
+            self.overlays.sync(&open);
+        }
+    }
+
+    /// Close `overlay` the way its own Esc check used to.
+    fn close_overlay(&mut self, ctx: &egui::Context, overlay: Overlay) {
+        match overlay {
+            Overlay::InfoDrawer => self.info_drawer_open = false,
+            Overlay::StickerPicker => {
+                self.sticker_picker_open = false;
+                self.composer_focus_pending = true;
+            }
+            Overlay::ProfileMenu => self.profile_menu_open = false,
+            Overlay::SyncPopover => self.sync_popover_open = false,
+            Overlay::PhoneLookup => self.acct.dialogs.phone_modal_open = false,
+            Overlay::Schedule => {
+                self.acct.dialogs.schedule_modal_open = false;
+                self.acct.dialogs.schedule_editing_id = None;
+            }
+            Overlay::Forward => {
+                self.acct.dialogs.forward_msg = None;
+                self.acct.dialogs.forward_selected_ids.clear();
+                self.acct.dialogs.forward_note.clear();
+                self.acct.dialogs.forward_filter.clear();
+                self.acct.profile.forward_category.clear();
+            }
+            Overlay::MentionProfile => self.acct.dialogs.mention_profile_sheet = None,
+            Overlay::DocViewer => {
+                self.acct.dialogs.doc_viewer = None;
+                self.acct.workspace.doc_viewer_textures = None;
+            }
+            Overlay::ImageViewer => {
+                if let Some(hk) = self.acct.dialogs.image_viewer.as_ref().and_then(|v| v.hd_tex_key.clone()) {
+                    self.sticker_textures.remove(&hk);
+                    self.texture_lru.remove(&hk);
+                }
+                self.acct.dialogs.image_viewer = None;
+            }
+            Overlay::MapViewer => self.map_viewer = None,
+            Overlay::VideoPlayer => self.acct.dialogs.video_player = None,
+            Overlay::DeleteThreadConfirm => self.acct.dialogs.pending_delete_thread = None,
+            Overlay::LeaveGroupConfirm => self.acct.dialogs.pending_leave_group = None,
+            Overlay::Settings => {
+                if self.settings_search_query.is_empty() {
+                    self.close_settings_on_escape();
+                } else {
+                    self.settings_search_query.clear();
+                }
+            }
+            Overlay::HiddenPin => self.acct.dialogs.hidden_pin_modal = None,
+            Overlay::LogoutConfirm => self.acct.dialogs.logout_confirm_open = false,
+            Overlay::LabelManager => self.close_label_manager(ctx),
+            Overlay::QuickSwitch => {
+                self.quick_switch_open = false;
+                self.quick_switch_query.clear();
+            }
+            Overlay::TaskCapture => self.close_task_capture(),
+            Overlay::ShortcutSheet => self.shortcut_sheet_open = false,
         }
     }
 
@@ -14009,10 +14067,6 @@ impl ZaloGuiApp {
     pub(super) fn render_shortcut_sheet(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         use super::navigation::{CHEAT_SHEET, CHEAT_SHEET_TITLE};
         if !self.shortcut_sheet_open {
-            return;
-        }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
-            self.shortcut_sheet_open = false;
             return;
         }
         let mac = cfg!(target_os = "macos");

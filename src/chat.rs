@@ -14531,6 +14531,15 @@ pub fn is_cloud_thread(thread: &Thread, send2me_id: &str) -> bool {
             || thread.name.contains("Cloud của tôi"))
 }
 
+/// Position of the account's own "Cloud của tôi" thread: the 1:1 thread whose id is the
+/// account's `send2me_id`. The display name is never used (another chat can carry that name).
+pub fn cloud_thread_position(threads: &[Thread], send2me_id: &str) -> Option<usize> {
+    if send2me_id.is_empty() {
+        return None;
+    }
+    threads.iter().position(|t| !t.is_group && t.id == send2me_id)
+}
+
 /// Returns `true` when `thread` is a Zalo Official Account or system account.
 pub fn is_oa_or_system_thread(thread: &Thread) -> bool {
     !thread.is_group

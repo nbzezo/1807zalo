@@ -166,8 +166,13 @@ fn account_exit_and_navigation_paths_use_flush_guard() {
             .split(&format!("fn {name}(&mut self) {{"))
             .nth(1)
             .unwrap_or_default();
-        assert!(body
-            .trim_start()
-            .starts_with("if !self.flush_personal_note() { return; }"));
+        // P9c: navigation goes through `enter_page`, which flushes the note before the page
+        // changes (the same guard, now in one place).
+        let body = &body[..body.find("\n    }\n").unwrap_or(body.len())];
+        assert!(body.contains("self.enter_page("), "{name}");
     }
+    let enter = gui.split("fn enter_page(&mut self, page: Page) -> bool {").nth(1).unwrap_or_default();
+    let flush = enter.find("if !self.flush_personal_note() {");
+    let set = enter.find("self.page = page;");
+    assert!(flush.is_some_and(|f| set.is_some_and(|s| f < s)));
 }

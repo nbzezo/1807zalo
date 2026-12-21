@@ -1,0 +1,63 @@
+//! Which main-window overlay owns the Esc key (P9c, U8). Overlays are kept in the order they were
+//! opened, so Esc always closes the one opened last, whatever order the frame draws them in.
+//! Pure logic, no egui dependency, so `tests/p9c_page_overlay_regressions.rs` can check it.
+
+/// A main-window dialog, popover or panel that Esc closes. Windows with their own viewport
+/// (call window, note reminder, print preview) read their own keys and are not listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Overlay {
+    QuickSwitch,
+    ShortcutSheet,
+    TaskCapture,
+    LabelManager,
+    ProfileMenu,
+    SyncPopover,
+    PhoneLookup,
+    Settings,
+    HiddenPin,
+    Schedule,
+    DocViewer,
+    LogoutConfirm,
+    Forward,
+    MentionProfile,
+    ImageViewer,
+    MapViewer,
+    VideoPlayer,
+    DeleteThreadConfirm,
+    LeaveGroupConfirm,
+    InfoDrawer,
+    StickerPicker,
+}
+
+/// Open overlays, oldest first; the last one gets Esc.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OverlayStack {
+    order: Vec<Overlay>,
+}
+
+impl OverlayStack {
+    /// Bring the stack in line with the overlays open this frame: closed ones leave, ones still
+    /// open keep their place, newly opened ones go on top in the order given.
+    pub fn sync(&mut self, open: &[Overlay]) {
+        self.order.retain(|o| open.contains(o));
+        for o in open {
+            if !self.order.contains(o) {
+                self.order.push(*o);
+            }
+        }
+    }
+
+    /// Overlay that Esc closes now.
+    pub fn top(&self) -> Option<Overlay> {
+        self.order.last().copied()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    /// Open overlays, oldest first.
+    pub fn order(&self) -> &[Overlay] {
+        &self.order
+    }
+}

@@ -403,10 +403,9 @@ impl ZaloGuiApp {
         });
     }
 
-    pub(super) fn handle_label_manager_escape(&mut self, ctx: &egui::Context) {
-        if self.acct.profile.shared_labels.manager_open
-            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        {
+    /// Close the label manager (Esc through the overlay stack) and give focus back.
+    pub(super) fn close_label_manager(&mut self, ctx: &egui::Context) {
+        if self.acct.profile.shared_labels.manager_open {
             self.acct.profile.shared_labels.manager_open = false;
             self.acct.profile.shared_labels.opened = false;
             if let Some(id) = self.acct.profile.shared_labels.return_focus.take() {

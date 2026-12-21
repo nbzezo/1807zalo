@@ -131,35 +131,6 @@ pub enum Page {
     Tasks,
 }
 
-/// The page flags `ZaloGuiApp` keeps today (`tasks_ui.open`, `notes_ui.open`,
-/// `feed_modal_open`, `contacts_view_open`, `nav_cloud_active`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PageFlags {
-    pub tasks: bool,
-    pub notes: bool,
-    pub feed: bool,
-    pub contacts: bool,
-    pub cloud: bool,
-}
-
-/// Page shown for `flags`, with the priority the navigation highlight already uses:
-/// Tasks > Notes > Feed > Contacts > Cloud > Messages.
-pub fn current_page(flags: PageFlags) -> Page {
-    if flags.tasks {
-        Page::Tasks
-    } else if flags.notes {
-        Page::Notes
-    } else if flags.feed {
-        Page::Feed
-    } else if flags.contacts {
-        Page::Contacts
-    } else if flags.cloud {
-        Page::Cloud
-    } else {
-        Page::Messages
-    }
-}
-
 /// Page for Ctrl+`digit`. Numbers are fixed so they stay memorable; with the feed turned off
 /// Ctrl+4 does nothing instead of shifting the later pages.
 pub fn page_for_digit(digit: u8, feed_enabled: bool) -> Option<Page> {

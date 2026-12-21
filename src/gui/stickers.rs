@@ -932,10 +932,6 @@ impl ZaloGuiApp {
             }
         }
 
-        if self.sticker_picker_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.sticker_picker_open = false;
-            self.composer_focus_pending = true;
-        }
 
         let open_t = self.anim_bool(
             ui_ctx_or(ctx),

@@ -17,8 +17,7 @@ impl ZaloGuiApp {
         self.tasks_ui.focus_check = None;
         self.tasks_ui.pending_dismissed = false;
         self.tasks_ui.pending_source = None;
-        self.tasks_ui.open = true;
-        self.notes_ui.open = false;
+        self.page = Page::Tasks;
     }
 
     pub(in crate::gui) fn guard_task_editor(&mut self, exiting: bool) -> bool {
@@ -47,7 +46,7 @@ impl ZaloGuiApp {
                 return true;
             }
             self.tasks_ui.confirm_discard = true;
-            self.tasks_ui.open = true;
+            self.page = Page::Tasks;
             return false;
         }
         if exiting && self.tasks_ui.recovery.has_pending() {
@@ -495,7 +494,7 @@ impl ZaloGuiApp {
         if unavailable {
             self.show_toast("Tin gốc chưa khả dụng. Hãy đồng bộ và thử lại.");
         } else {
-            self.tasks_ui.open = false;
+            self.leave_page(Page::Tasks);
             self.jump_to_reminder(&source.thread_id, &source.message_id);
         }
     }

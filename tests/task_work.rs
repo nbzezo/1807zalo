@@ -264,9 +264,9 @@ fn ui_wiring_uses_bound_worker_snapshot_and_both_navigation_layouts() {
     assert!(task_worker.contains("MessageStore::open_for_backup_account(&read_request.account)"));
     // The collapsed rail draws the entry once; the wide list places it by the feed setting.
     for entry in [
-        "nav_rail_button(ui, pal, self.tasks_ui.open,",
-        "if self.feed_enabled() && nav_source_row(ui, pal, self.tasks_ui.open,",
-        "if !self.feed_enabled() && nav_source_row(ui, pal, self.tasks_ui.open,",
+        "nav_rail_button(ui, pal, self.page == Page::Tasks,",
+        "if self.feed_enabled() && nav_source_row(ui, pal, self.page == Page::Tasks,",
+        "if !self.feed_enabled() && nav_source_row(ui, pal, self.page == Page::Tasks,",
     ] {
         assert_eq!(workspace.matches(entry).count(), 1, "{entry}");
     }

@@ -1,0 +1,1 @@
+cargo test --locked --no-fail-fast: passed 1809 failed 0 ignored 11 (206 suites)

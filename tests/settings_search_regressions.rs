@@ -248,7 +248,8 @@ fn settings_tabs_use_the_debounced_save() {
         .expect("read gui.rs")
         .replace("\r\n", "\n");
     assert!(gui.contains("        self.flush_settings_if_due(ctx);\n"));
-    assert_eq!(gui.matches("self.flush_pending_settings();").count(), 4);
+    // P9c added the flush at the start of `on_exit` and in `queue_switch`.
+    assert_eq!(gui.matches("self.flush_pending_settings();").count(), 6);
 }
 
 #[test]

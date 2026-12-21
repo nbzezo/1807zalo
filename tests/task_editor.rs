@@ -293,7 +293,7 @@ fn task_modal_boundaries_cancel_late_open_and_preserve_note_drafts() {
         .next()
         .unwrap_or_default();
     assert!(opened
-        .find("if !self.tasks_ui.open")
+        .find("if self.page != Page::Tasks")
         .zip(opened.find("self.install_task_editor"))
         .is_some_and(|(guard, open)| guard < open));
 }
