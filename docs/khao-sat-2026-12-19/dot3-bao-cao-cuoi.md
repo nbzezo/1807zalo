@@ -16,6 +16,7 @@ Phiên cloud Linux: không có tài khoản Zalo, `session.json` hay DB thật. 
 | P7 – hàm gọi API (lát đầu) | `00b5676` | 89 chỗ tự giải mã, lỗi giải mã bị nuốt | `ApiError` có kiểu; `Session::call_get`/`call_post`; nhóm hồ sơ mạng xã hội đã chuyển; gói tin giữ nguyên từng byte | `dot3/P7-*` |
 | P7 đợt 2 | `80836c7` | 85 chỗ tự giải mã; lỗi mạng mất nguyên nhân gốc khi qua `ApiError` | 78 chỗ; nhóm kết bạn (7 lời gọi) qua lời gọi chung; lỗi mạng giữ nguyên nguyên nhân | `dot3/P7b-*` |
 | P7 đợt 3 | `d3bd0be` | 78 chỗ tự giải mã, 70 chỗ tự mã hoá tham số | 67 và 59 chỗ; nhóm cài đặt hội thoại (11 lời gọi), kể cả endpoint có dự phòng qua `call_*_payload_at` | `dot3/P7c-*` |
+| P1 – chặn ghi thừa | `a6a4360` | Ghi lại 1.000 tin không đổi: 164–185 ms, 13.625 lượt đổi dòng | 13 ms, 0 lượt đổi dòng (DB tệp: ~900 → 57 ms cho 5.000 tin) | `dot3/P1-*` |
 | Tài liệu chung | `7354ba5` | — | KIEN_TRUC_HE_THONG cập nhật; có mục mô hình đe doạ; DA_BIET sinh lại đúng repo; AGENTS.md có R15 | — |
 
 Mỗi việc có tệp `-red.txt` (đỏ trước), `-test.txt`, `-clippy.txt`, `-invariants.txt` (nếu có sửa mã). Lần chạy cuối:
@@ -32,7 +33,7 @@ Phản biện độc lập bằng subagent (đưa mã, không đưa kết luận
 
 | Việc | Lý do | Điều kiện làm tiếp |
 |---|---|---|
-| P1 (FTS trigger + migration), P2, P3 (thang `user_version`), P10 (SQLite là nguồn chuẩn) | A1 của nhóm A/B chưa vào `origin/main` (đã kiểm `git fetch` trước mỗi việc, lần cuối lúc lập báo cáo). P1 đụng đúng trigger và migration A1 sửa; số migration phải theo sau A1. | A1 vào `main`. Mục tiêu P1 đã đo: ghi lại 1.000 tin không đổi mất 139 ms và sinh 13.625 lượt đổi dòng. |
+| P2, P3 (thang `user_version`), P10 (SQLite là nguồn chuẩn) | Trước đây chờ A1. A1 nay đã vào `main` (P1 đã làm xong sau đó), nên các việc này có thể bắt đầu. P2 dựa trên P1. | Làm tiếp theo thứ tự P2 → P3 → P10. |
 | P8 (tách hàm lớn trong `gui.rs`/`worker.rs`) | A2 và F-T7-3 chưa vào `main`. | Cả hai vào `main`. |
 | P9: U3, U8, U9 | Đụng các hàm lớn thuộc P8. | Sau P8. |
 | P9: U11 (vẽ lại 16 ms khi giữ Ctrl/Shift) | Mẹo dán ảnh chỉ có trên Windows; không kiểm được độ trễ dán trên Linux. | Đo trên Windows. |
