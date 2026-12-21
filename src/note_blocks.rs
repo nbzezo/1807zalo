@@ -157,6 +157,28 @@ pub fn to_body(blocks: &[NoteBlock]) -> String {
     lines.join("\n")
 }
 
+/// Every block as Markdown, to-dos included (`[ ] ` / `[x] `): a task description, which has
+/// no separate checklist to hold them. [`from_legacy`] reads it back.
+pub fn to_markdown(blocks: &[NoteBlock]) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    let mut run: Vec<NoteBlock> = Vec::new();
+    for block in blocks {
+        if block.kind == BlockKind::Todo {
+            if !run.is_empty() {
+                lines.push(to_body(&run));
+                run.clear();
+            }
+            lines.push(format!("{} {}", if block.checked { "[x]" } else { "[ ]" }, block.text));
+        } else {
+            run.push(block.clone());
+        }
+    }
+    if !run.is_empty() {
+        lines.push(to_body(&run));
+    }
+    lines.join("\n")
+}
+
 /// The to-do blocks as the note's checklist.
 pub fn checklist(blocks: &[NoteBlock]) -> Vec<ChecklistItem> {
     blocks

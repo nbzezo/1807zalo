@@ -786,6 +786,22 @@ pub(super) fn pane_expand(ctx: &egui::Context, kind: &str) {
     });
 }
 
+/// Leave the maximized state: the window floats again at its last size.
+pub(super) fn pane_float(ctx: &egui::Context, kind: &str) {
+    let id = pane_state_id(kind);
+    ctx.data_mut(|data| {
+        let mut state: PaneState = data.get_temp(id).unwrap_or_default();
+        state.maximized = false;
+        state.pinned = false;
+        data.insert_temp(id, state);
+    });
+}
+
+/// Whether the detail window of `kind` is maximized (and neither minimized nor pinned).
+pub(super) fn pane_maximized(ctx: &egui::Context, kind: &str) -> bool {
+    ctx.data(|data| data.get_temp::<PaneState>(pane_state_id(kind))).is_some_and(|state| state.maximized && !state.minimized && !state.pinned)
+}
+
 /// Bring a minimized detail window back, e.g. when another item is opened.
 pub(super) fn pane_restore(ctx: &egui::Context, kind: &str) {
     let id = pane_state_id(kind);

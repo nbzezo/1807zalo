@@ -27,6 +27,8 @@ pub(super) struct BlockEditorUi {
     pub focus: Option<(usize, Option<usize>)>,
     slash: Option<usize>,
     slash_pick: usize,
+    /// Block to scroll into view next frame (a table-of-contents click).
+    pub scroll_to: Option<usize>,
 }
 
 impl BlockEditorUi {
@@ -203,6 +205,10 @@ pub(super) fn block_editor(ui: &mut egui::Ui, pal: &ThemePalette, blocks: &mut V
         });
         let (field, toggled) = row.inner;
         let row_rect = row.response.rect;
+        if state.scroll_to == Some(index) {
+            ui.scroll_to_rect(row_rect, Some(egui::Align::TOP));
+            state.scroll_to = None;
+        }
         if let Some(field) = &field {
             if state.focus.is_some_and(|(target, _)| target == index) {
                 field.request_focus();

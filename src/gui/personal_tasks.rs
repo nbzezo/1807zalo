@@ -50,6 +50,10 @@ pub(super) struct TasksUi {
     quick_open_after: bool,
     /// Checklist line to focus next frame (a new line from Enter or "Thêm mục").
     focus_check: Option<usize>,
+    /// Blocks of the open task's description, kept while it is edited.
+    pub(super) desc_blocks: Option<(u64, Vec<crate::note_blocks::NoteBlock>)>,
+    /// Focus and "/" menu of the description editor.
+    pub(super) desc_ui: super::note_block_editor::BlockEditorUi,
     /// "Ẩn mục đã xong" in the detail pane's checklist.
     hide_done: bool,
     label_query: String,
@@ -247,6 +251,8 @@ impl Default for TasksUi {
             quick_slot: None,
             quick_open_after: false,
             focus_check: None,
+            desc_blocks: None,
+            desc_ui: Default::default(),
             hide_done: false,
             label_query: String::new(),
             pending_dismissed: false,

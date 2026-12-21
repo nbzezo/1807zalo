@@ -592,20 +592,22 @@ impl<'a> PersonalNotes<'a> {
             }
         }
         let blocks_json = serde_json::to_string(&note.blocks)?;
+        let mut was_deleted = None;
         if let Some(id) = note.id {
-            let created: Option<(i64, i64)> = tx
+            let created: Option<(i64, i64, Option<i64>)> = tx
                 .query_row(
-                    "SELECT created_at_ms,updated_at_ms FROM personal_notes
+                    "SELECT created_at_ms,updated_at_ms,deleted_at_ms FROM personal_notes
                  WHERE account_id=?1 AND id=?2 AND revision=?3",
                     params![self.account, id, draft.revision],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()?;
-            let Some((created, updated)) = created else {
+            let Some((created, updated, deleted)) = created else {
                 bail!("Ghi chú đã thay đổi hoặc không còn tồn tại. Hãy tải lại trước khi lưu");
             };
             note.created_at_ms = created;
             note.updated_at_ms = now_ms.max(updated);
+            was_deleted = deleted;
             tx.execute(
                 "UPDATE personal_notes SET revision=?3,title=?4,body=?5,
                 checklist_json=?6,color_json=?7,pinned=?8,archived=?9,deleted_at_ms=?10,
@@ -651,6 +653,7 @@ impl<'a> PersonalNotes<'a> {
             note.id = Some(tx.last_insert_rowid());
         }
         let id = note.id.ok_or_else(|| anyhow::anyhow!("Thiếu mã ghi chú"))?;
+        follow_parent_trash(&tx, self.account, id, was_deleted, note.deleted_at_ms)?;
         tx.execute(
             "DELETE FROM personal_note_reminder_deliveries
              WHERE account_id=?1 AND note_id=?2 AND schedule_json IS NOT ?3",
@@ -967,4 +970,35 @@ fn check_parent(conn: &Connection, account: &str, id: Option<i64>, parent: i64) 
         }
     }
     Ok(true)
+}
+
+/// Subpages go to the trash with their page and come back with it (those trashed at the same
+/// moment). Their reminders end like the page's.
+fn follow_parent_trash(conn: &Connection, account: &str, id: i64, before: Option<i64>, after: Option<i64>) -> Result<()> {
+    const SUBPAGES: &str = "WITH RECURSIVE sub(id) AS (
+            SELECT id FROM personal_notes WHERE account_id=?1 AND parent_id=?2
+            UNION SELECT n.id FROM personal_notes n JOIN sub ON n.parent_id=sub.id WHERE n.account_id=?1)";
+    match (before, after) {
+        (None, Some(at)) => {
+            conn.execute(
+                &format!("{SUBPAGES} DELETE FROM personal_note_reminder_deliveries
+                    WHERE account_id=?1 AND note_id IN sub AND ?3 IS NOT NULL"),
+                params![account, id, at],
+            )?;
+            conn.execute(
+                &format!("{SUBPAGES} UPDATE personal_notes SET deleted_at_ms=?3, reminder_json=NULL,
+                    revision=revision+1 WHERE account_id=?1 AND id IN sub AND deleted_at_ms IS NULL"),
+                params![account, id, at],
+            )?;
+        }
+        (Some(at), None) => {
+            conn.execute(
+                &format!("{SUBPAGES} UPDATE personal_notes SET deleted_at_ms=NULL, revision=revision+1
+                    WHERE account_id=?1 AND id IN sub AND deleted_at_ms=?3"),
+                params![account, id, at],
+            )?;
+        }
+        _ => {}
+    }
+    Ok(())
 }

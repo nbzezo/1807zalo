@@ -126,3 +126,47 @@ fn notes_store_blocks_and_subpages() {
     let orphan = notes.load(child.id.expect("id")).expect("load").expect("child");
     assert_eq!(orphan.parent_id, None, "subpages of a deleted page become top pages");
 }
+
+#[test]
+fn subpages_follow_their_page_to_the_trash_and_back() {
+    let store = MessageStore::open(":memory:").expect("store");
+    let notes = PersonalNotes::new(&store.conn, "acct").expect("notes");
+    let mut page = PersonalNote::new("acct").expect("page");
+    page.title = "Sổ tay".into();
+    let page = notes.save(&page, 1).expect("page");
+    let mut child = PersonalNote::new("acct").expect("child");
+    child.parent_id = page.id;
+    let child = notes.save(&child, 2).expect("child");
+    let mut grandchild = PersonalNote::new("acct").expect("grandchild");
+    grandchild.parent_id = child.id;
+    let grandchild = notes.save(&grandchild, 3).expect("grandchild");
+
+    let mut trashed = page.clone();
+    trashed.deleted_at_ms = Some(10);
+    let trashed = notes.save(&trashed, 10).expect("trash");
+    for id in [child.id, grandchild.id] {
+        let loaded = notes.load(id.expect("id")).expect("load").expect("note");
+        assert_eq!(loaded.deleted_at_ms, Some(10));
+    }
+    let mut restored = trashed.clone();
+    restored.deleted_at_ms = None;
+    notes.save(&restored, 11).expect("restore");
+    for id in [child.id, grandchild.id] {
+        let loaded = notes.load(id.expect("id")).expect("load").expect("note");
+        assert_eq!(loaded.deleted_at_ms, None, "subpages come back with their page");
+    }
+}
+
+#[test]
+fn task_descriptions_keep_todos_in_markdown() {
+    let blocks = vec![
+        block(BlockKind::Text, "Chuẩn bị"),
+        NoteBlock { kind: BlockKind::Todo, text: "In hợp đồng".into(), checked: true },
+        block(BlockKind::Todo, "Ký"),
+        block(BlockKind::Bullet, "Mang con dấu"),
+    ];
+    let text = note_blocks::to_markdown(&blocks);
+    assert_eq!(text, "Chuẩn bị\n[x] In hợp đồng\n[ ] Ký\n- Mang con dấu");
+    assert_eq!(note_blocks::from_legacy(&text, &[]), blocks);
+    assert_eq!(note_blocks::to_markdown(&[]), "");
+}

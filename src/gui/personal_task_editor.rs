@@ -283,8 +283,20 @@ impl ZaloGuiApp {
                         ui.add_space(4.0);
                         controls::section_header(ui, pal, "Mô tả", None, None);
                         let hint = if appointment { "Thêm ghi chú cho lịch hẹn" } else { "Thêm ghi chú cho công việc" };
-                        ui.add(egui::TextEdit::multiline(&mut editor.task.content.description).frame(false).hint_text(hint).desired_rows(3).desired_width(ui.available_width()))
-                            .named(&format!("Mô tả {}", kind_name.to_lowercase()));
+                        let stale = self.tasks_ui.desc_blocks.as_ref().is_none_or(|(owner, blocks)| *owner != nonce || crate::note_blocks::to_markdown(blocks) != editor.task.content.description);
+                        if stale {
+                            self.tasks_ui.desc_blocks = Some((nonce, crate::note_blocks::from_legacy(&editor.task.content.description, &[])));
+                        }
+                        if let Some((_, blocks)) = self.tasks_ui.desc_blocks.as_mut() {
+                            if editor.task.content.description.is_empty() {
+                                ui.label(RichText::new(hint).role(TextRole::Caption).color(pal.text_muted));
+                            }
+                            super::super::note_block_editor::block_editor(ui, pal, blocks, &mut self.tasks_ui.desc_ui, Id::new(("task_description", nonce)));
+                            let text = crate::note_blocks::to_markdown(blocks);
+                            if text != editor.task.content.description && !(editor.task.content.description.is_empty() && blocks.iter().all(|block| block.is_empty() && block.kind == crate::note_blocks::BlockKind::Text)) {
+                                editor.task.content.description = text;
+                            }
+                        }
                         if !editor.task.content.checklist.is_empty() {
                             self.task_checklist(ui, pal, &mut editor, nonce);
                         }
