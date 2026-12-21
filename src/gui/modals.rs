@@ -873,6 +873,35 @@ fn render_labeled_progress_bar(ui: &mut egui::Ui, frac: f32, label: &str, pal: &
     );
 }
 
+/// Actions the settings tabs request while they draw; `apply_settings_actions` runs them once the
+/// window has been drawn, in a fixed order.
+#[derive(Default)]
+struct SettingsActions {
+    theme_switched: bool,
+    trigger_sync: bool,
+    trigger_phone_sync: bool,
+    trigger_resend_phone_sync: bool,
+    apply_proxy_now: bool,
+    clear_proxy_now: bool,
+    spawn_multi_zalo: bool,
+    pick_dl_dir: bool,
+    open_dl_dir: bool,
+    pick_storage_root: bool,
+    clear_cache_now: bool,
+    open_storage_dir: Option<std::path::PathBuf>,
+    pick_migrate_file: bool,
+    pick_migrate_dir: bool,
+    export_theme_tpl: bool,
+    reload_theme_json: bool,
+    export_sticker_tpl: bool,
+    reload_sticker_json: bool,
+    export_autoreply_tpl: bool,
+    do_logout: bool,
+    lock_now_requested: bool,
+    switch_to_uin: Option<String>,
+    add_new_account: bool,
+}
+
 impl ZaloGuiApp {
     pub(super) fn render_profile_popover(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         if !self.profile_menu_open {
@@ -2979,29 +3008,7 @@ impl ZaloGuiApp {
                 }
             });
 
-        let mut theme_switched = false;
-        let mut trigger_sync = false;
-        let mut trigger_phone_sync = false;
-        let mut trigger_resend_phone_sync = false;
-        let mut apply_proxy_now = false;
-        let mut clear_proxy_now = false;
-        let mut spawn_multi_zalo = false;
-        let mut pick_dl_dir = false;
-        let mut open_dl_dir = false;
-        let mut pick_storage_root = false;
-        let mut clear_cache_now = false;
-        let mut open_storage_dir: Option<std::path::PathBuf> = None;
-        let mut pick_migrate_file = false;
-        let mut pick_migrate_dir = false;
-        let mut export_theme_tpl = false;
-        let mut reload_theme_json = false;
-        let mut export_sticker_tpl = false;
-        let mut reload_sticker_json = false;
-        let mut export_autoreply_tpl = false;
-        let mut do_logout = false;
-        let mut lock_now_requested = false;
-        let mut switch_to_uin: Option<String> = None;
-        let mut add_new_account = false;
+        let mut acts = SettingsActions::default();
 
         egui::Window::new("settings_window_modal")
             .order(egui::Order::Foreground)
@@ -3237,7 +3244,7 @@ impl ZaloGuiApp {
                                     .on_hover_text_named("Đăng xuất khỏi tài khoản Zalo hiện tại")
                                     .clicked()
                                 {
-                                    do_logout = true;
+                                    acts.do_logout = true;
                                 }
                             });
                         });
@@ -3355,3537 +3362,34 @@ impl ZaloGuiApp {
                                                         Some(egui::TextWrapMode::Wrap);
                                                     match self.settings_tab {
                                                         SettingsTab::General => {
-                                                            settings_section_header(
-                                                                ui,
-                                                                inner_w,
-                                                                "Danh bạ",
-                                                                Some("Tùy chọn danh sách liên hệ hiển thị trong danh bạ"),
-                                                                None,
-                                                                pal,
-                                                            );
-                                                            settings_card_frame(pal).show(ui, |ui| {
-                                                                ui.set_min_width(card_w);
-                                                                ui.set_max_width(card_w);
-                                                                if settings_radio_row(
-                                                                    ui,
-                                                                    card_w,
-                                                                    self.settings.show_all_contacts,
-                                                                    "Hiển thị tất cả danh bạ",
-                                                                    None,
-                                                                    pal,
-                                                                ) {
-                                                                    self.settings.show_all_contacts = true;
-                                                                }
-                                                                settings_row_divider(ui, card_w, pal);
-                                                                if settings_radio_row(
-                                                                    ui,
-                                                                    card_w,
-                                                                    !self.settings.show_all_contacts,
-                                                                    "Chỉ hiển thị bạn bè đang sử dụng Zalo",
-                                                                    None,
-                                                                    pal,
-                                                                ) {
-                                                                    self.settings.show_all_contacts = false;
-                                                                }
-                                                            });
-
-                                                            ui.add_space(16.0);
-                                                            settings_section_header(
-                                                                ui,
-                                                                inner_w,
-                                                                "Ngôn ngữ & Dịch thuật",
-                                                                None,
-                                                                None,
-                                                                pal,
-                                                            );
-                                                            settings_card_frame(pal).show(ui, |ui| {
-                                                                ui.set_min_width(card_w);
-                                                                ui.set_max_width(card_w);
-                                                                ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
-                                                                    ui.set_width(card_w);
-                                                                    ui.horizontal(|ui| {
-                                                                        ui.label(
-                                                                            RichText::new("Ngôn ngữ hiển thị")
-                                                                                .color(pal.text_primary)
-                                                                                .role(TextRole::Body),
-                                                                        );
-                                                                        ui.with_layout(
-                                                                            Layout::right_to_left(Align::Center),
-                                                                            |ui| {
-                                                                                egui::ComboBox::from_id_salt("setting_lang_combo")
-                                                                                    .width(156.0)
-                                                                                    .truncate()
-                                                                                    .selected_text(&self.settings.language)
-                                                                                    .show_ui(ui, |ui| {
-                                                                                        ui.selectable_value(&mut self.settings.language, "Tiếng Việt".into(), "Tiếng Việt");
-                                                                                        ui.selectable_value(&mut self.settings.language, "English".into(), "English");
-                                                                                    });
-                                                                            },
-                                                                        );
-                                                                    });
-                                                                });
-                                                                settings_row_divider(ui, card_w, pal);
-                                                                ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
-                                                                    ui.set_width(card_w);
-                                                                    ui.horizontal(|ui| {
-                                                                        ui.label(
-                                                                            RichText::new("Dịch tin nhắn sang ngôn ngữ")
-                                                                                .color(pal.text_primary)
-                                                                                .role(TextRole::Body),
-                                                                        );
-                                                                        ui.with_layout(
-                                                                            Layout::right_to_left(Align::Center),
-                                                                            |ui| {
-                                                                                let resp = ui.add_sized(
-                                                                                    [68.0, 30.0],
-                                                                                    egui::TextEdit::singleline(&mut self.settings.translate_target)
-                                                                                        .vertical_align(Align::Center)
-                                                                                        .hint_text("vi"),
-                                                                                );
-                                                                                if resp.lost_focus() {
-                                                                                    let norm = self.settings.translate_target.trim().to_ascii_lowercase();
-                                                                                    self.settings.translate_target = if norm.is_empty() { "vi".into() } else { norm };
-                                                                                    self.settings.save();
-                                                                                } else if resp.changed() {
-                                                                                    self.settings.save();
-                                                                                }
-                                                                            },
-                                                                        );
-                                                                    });
-                                                                });
-                                                            });
-
-                                                            ui.add_space(16.0);
-                                                            settings_section_header(
-                                                                ui,
-                                                                inner_w,
-                                                                "Khởi động & Lưu trữ",
-                                                                None,
-                                                                None,
-                                                                pal,
-                                                            );
-                                                            settings_card_frame(pal).show(ui, |ui| {
-                                                                ui.set_min_width(card_w);
-                                                                ui.set_max_width(card_w);
-                                                                #[cfg(windows)]
-                                                                self.autostart_row(ui, card_w, pal);
-                                                                let previous_close_to_tray = self.settings.close_to_tray;
-                                                                let close_to_tray_desc = if cfg!(target_os = "macos") {
-                                                                    "Nhấn nút đóng (X) sẽ thu nhỏ ứng dụng xuống Dock thay vì thoát hoàn toàn (Ctrl+Q để thoát hẳn)"
-                                                                } else if cfg!(target_os = "linux") {
-                                                                    "Nhấn nút đóng (X) sẽ ẩn ứng dụng xuống khay hệ thống khi phiên làm việc hỗ trợ khay (X11); trên Wayland hoặc khi không có khay ứng dụng sẽ thoát (Ctrl+Q để thoát hẳn)"
-                                                                } else {
-                                                                    "Nhấn nút đóng (X) sẽ ẩn ứng dụng xuống khay hệ thống thay vì thoát hoàn toàn (Ctrl+Q để thoát hẳn)"
-                                                                };
-                                                                settings_toggle_row(
-                                                                    ui,
-                                                                    card_w,
-                                                                    "Thu nhỏ xuống khay hệ thống khi đóng cửa sổ",
-                                                                    Some(close_to_tray_desc),
-                                                                    &mut self.settings.close_to_tray,
-                                                                    pal,
-                                                                );
-                                                                if self.settings.close_to_tray != previous_close_to_tray {
-                                                                    self.settings.save();
-                                                                }
-                                                                settings_row_divider(ui, card_w, pal);
-                                                                settings_toggle_row(
-                                                                    ui,
-                                                                    card_w,
-                                                                    "Ghi nhớ tài khoản đăng nhập lần trước",
-                                                                    None,
-                                                                    &mut self.settings.remember_login,
-                                                                    pal,
-                                                                );
-                                                                settings_row_divider(ui, card_w, pal);
-                                                                static DEFAULT_DL_DIR_LABEL: std::sync::OnceLock<String> =
-                                                                    std::sync::OnceLock::new();
-                                                                let trimmed_dl_dir = self.settings.download_dir.trim();
-                                                                let display_dl_dir = if trimmed_dl_dir.is_empty() {
-                                                                    DEFAULT_DL_DIR_LABEL
-                                                                        .get_or_init(|| {
-                                                                            crate::account_manager::os_downloads_dir()
-                                                                                .display()
-                                                                                .to_string()
-                                                                        })
-                                                                        .as_str()
-                                                                } else {
-                                                                    trimmed_dl_dir
-                                                                };
-                                                                ui.allocate_ui(Vec2::new(card_w, 36.0), |ui| {
-                                                                    ui.set_width(card_w);
-                                                                    ui.horizontal(|ui| {
-                                                                        ui.vertical(|ui| {
-                                                                            ui.set_max_width((card_w - 196.0).max(120.0));
-                                                                            ui.label(
-                                                                                RichText::new("Thư mục lưu tệp")
-                                                                                    .color(pal.text_primary)
-                                                                                    .role(TextRole::Body),
-                                                                            );
-                                                                            ui.add(
-                                                                                egui::Label::new(
-                                                                                    RichText::new(display_dl_dir)
-                                                                                        .role(TextRole::Caption)
-                                                                                        .color(pal.text_muted),
-                                                                                )
-                                                                                .truncate(),
-                                                                            )
-                                                                            .on_hover_text_named(display_dl_dir);
-                                                                        });
-                                                                        ui.with_layout(
-                                                                            Layout::right_to_left(Align::Center),
-                                                                            |ui| {
-                                                                                if settings_btn_secondary(ui, "Thay đổi", pal).clicked() {
-                                                                                    pick_dl_dir = true;
-                                                                                }
-                                                                                if settings_btn_secondary(ui, "Mở thư mục", pal).clicked() {
-                                                                                    open_dl_dir = true;
-                                                                                }
-                                                                            },
-                                                                        );
-                                                                    });
-                                                                });
-                                                            });
-
-                                                            ui.add_space(16.0);
-                                                            settings_section_header(
-                                                                ui,
-                                                                inner_w,
-                                                                "Âm thanh & Video cuộc gọi",
-                                                                None,
-                                                                None,
-                                                                pal,
-                                                            );
-                                                            settings_card_frame(pal).show(ui, |ui| {
-                                                                ui.set_min_width(card_w);
-                                                                ui.set_max_width(card_w);
-                                                                let (mics, cams, devices_scanning) =
-                                                                    crate::media::list_media_devices_nonblocking(false);
-                                                                if devices_scanning {
-                                                                    ctx.request_repaint_after(Duration::from_millis(120));
-                                                                }
-                                                                ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
-                                                                    ui.set_width(card_w);
-                                                                    ui.horizontal(|ui| {
-                                                                        ui.label(
-                                                                            RichText::new(format!("{} Microphone", lucide::MIC))
-                                                                                .color(pal.text_primary)
-                                                                                .role(TextRole::Body),
-                                                                        );
-                                                                        ui.with_layout(
-                                                                            Layout::right_to_left(Align::Center),
-                                                                            |ui| {
-                                                                                let cur_mic_lbl = if self.settings.selected_mic_device.is_empty() {
-                                                                                    "Mặc định hệ thống"
-                                                                                } else {
-                                                                                    &self.settings.selected_mic_device
-                                                                                };
-                                                                                egui::ComboBox::from_id_salt("setting_mic_device_combo")
-                                                                                    .width(220.0)
-                                                                                    .truncate()
-                                                                                    .selected_text(cur_mic_lbl)
-                                                                                    .show_ui(ui, |ui| {
-                                                                                        if ui.selectable_label(self.settings.selected_mic_device.is_empty(), "Mặc định hệ thống").clicked() {
-                                                                                            self.settings.selected_mic_device.clear();
-                                                                                            crate::media::set_selected_mic_device("");
-                                                                                            self.settings.save();
-                                                                                        }
-                                                                                        for m in &mics {
-                                                                                            if ui.selectable_label(self.settings.selected_mic_device == *m, m).clicked() {
-                                                                                                self.settings.selected_mic_device = m.clone();
-                                                                                                crate::media::set_selected_mic_device(m);
-                                                                                                self.settings.save();
-                                                                                            }
-                                                                                        }
-                                                                                    });
-                                                                            },
-                                                                        );
-                                                                    });
-                                                                });
-                                                                settings_row_divider(ui, card_w, pal);
-                                                                ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
-                                                                    ui.set_width(card_w);
-                                                                    ui.horizontal(|ui| {
-                                                                        ui.label(
-                                                                            RichText::new(format!("{} Camera", lucide::VIDEO))
-                                                                                .color(pal.text_primary)
-                                                                                .role(TextRole::Body),
-                                                                        );
-                                                                        ui.with_layout(
-                                                                            Layout::right_to_left(Align::Center),
-                                                                            |ui| {
-                                                                                let cur_cam_lbl = if self.settings.selected_camera_device.is_empty() {
-                                                                                    cams.first().map(String::as_str).unwrap_or("Mặc định hệ thống")
-                                                                                } else {
-                                                                                    &self.settings.selected_camera_device
-                                                                                };
-                                                                                egui::ComboBox::from_id_salt("setting_cam_device_combo")
-                                                                                    .width(220.0)
-                                                                                    .truncate()
-                                                                                    .selected_text(cur_cam_lbl)
-                                                                                    .show_ui(ui, |ui| {
-                                                                                        if ui.selectable_label(self.settings.selected_camera_device.is_empty(), "Tự động (Camera đầu tiên)").clicked() {
-                                                                                            self.settings.selected_camera_device.clear();
-                                                                                            crate::media::set_selected_camera_device("");
-                                                                                            self.settings.save();
-                                                                                        }
-                                                                                        for c in &cams {
-                                                                                            if ui.selectable_label(self.settings.selected_camera_device == *c, c).clicked() {
-                                                                                                self.settings.selected_camera_device = c.clone();
-                                                                                                crate::media::set_selected_camera_device(c);
-                                                                                                self.settings.save();
-                                                                                            }
-                                                                                        }
-                                                                                    });
-                                                                            },
-                                                                        );
-                                                                    });
-                                                                });
-                                                                settings_row_divider(ui, card_w, pal);
-                                                                let mut gain_f = self.settings.mic_gain_percent as f32;
-                                                                let gain_lbl = format!("{}%", self.settings.mic_gain_percent);
-                                                                if settings_slider_row(
-                                                                    ui,
-                                                                    card_w,
-                                                                    "Âm lượng thu âm",
-                                                                    &mut gain_f,
-                                                                    (0.0, 200.0, 5.0),
-                                                                    &gain_lbl,
-                                                                    pal,
-                                                                ) {
-                                                                    let val = gain_f.round().clamp(0.0, 200.0) as u32;
-                                                                    self.settings.mic_gain_percent = val;
-                                                                    crate::media::set_mic_gain_percent(val);
-                                                                    self.settings.save();
-                                                                }
-                                                                settings_row_divider(ui, card_w, pal);
-                                                                ui.allocate_ui(Vec2::new(card_w, 22.0), |ui| {
-                                                                    ui.set_width(card_w);
-                                                                    ui.horizontal(|ui| {
-                                                                        ui.label(
-                                                                            RichText::new("Mức tín hiệu đầu vào")
-                                                                                .color(pal.text_secondary)
-                                                                                .role(TextRole::Label),
-                                                                        );
-                                                                        ui.with_layout(
-                                                                            Layout::right_to_left(Align::Center),
-                                                                            |ui| {
-                                                                                let lvl = (crate::media::mic_level_permille() as f32 / 1000.0).clamp(0.0, 1.0);
-                                                                                let (m_rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 8.0), Sense::hover());
-                                                                                ui.painter().rect_filled(m_rect, Rounding::same(4.0), pal.bg_input_track);
-                                                                                if lvl > 0.005 {
-                                                                                    let fill_w = (m_rect.width() * lvl).max(4.0);
-                                                                                    let fill_col = if lvl > 0.85 {
-                                                                                        pal.danger
-                                                                                    } else if lvl > 0.6 {
-                                                                                        pal.warning
-                                                                                    } else {
-                                                                                        pal.accent_online
-                                                                                    };
-                                                                                    ui.painter().rect_filled(
-                                                                                        Rect::from_min_size(m_rect.min, Vec2::new(fill_w, m_rect.height())),
-                                                                                        Rounding::same(4.0),
-                                                                                        fill_col,
-                                                                                    );
-                                                                                }
-                                                                            },
-                                                                        );
-                                                                    });
-                                                                });
-                                                                settings_row_divider(ui, card_w, pal);
-                                                                ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
-                                                                    ui.set_width(card_w);
-                                                                    ui.horizontal(|ui| {
-                                                                        if settings_btn_secondary(
-                                                                            ui,
-                                                                            format!("{} Mẫu tin nhắn từ chối cuộc gọi →", lucide::MESSAGE_SQUARE),
-                                                                            pal,
-                                                                        )
-                                                                        .clicked()
-                                                                        {
-                                                                            self.settings_tab = SettingsTab::Messages;
-                                                                        }
-                                                                        ui.with_layout(
-                                                                            Layout::right_to_left(Align::Center),
-                                                                            |ui| {
-                                                                                let scan_label = if devices_scanning {
-                                                                                    format!("{} Đang quét…", lucide::REFRESH)
-                                                                                } else {
-                                                                                    format!("{} Quét lại thiết bị", lucide::REFRESH)
-                                                                                };
-                                                                                if settings_btn_secondary(ui, scan_label, pal).clicked() {
-                                                                                    let _ = crate::media::list_media_devices_nonblocking(true);
-                                                                                    ctx.request_repaint_after(Duration::from_millis(120));
-                                                                                }
-                                                                            },
-                                                                        );
-                                                                    });
-                                                                });
-                                                            });
-
-                                                            ui.add_space(16.0);
-                                                            settings_section_header(
-                                                                ui,
-                                                                inner_w,
-                                                                "Máy chủ Proxy",
-                                                                Some("Định tuyến kết nối mạng của ứng dụng qua máy chủ Proxy"),
-                                                                None,
-                                                                pal,
-                                                            );
-                                                            settings_card_frame(pal).show(ui, |ui| {
-                                                                ui.set_min_width(card_w);
-                                                                ui.set_max_width(card_w);
-                                                                ui.label(
-                                                                    RichText::new("Địa chỉ Proxy")
-                                                                        .color(pal.text_primary)
-                                                                        .role(TextRole::Label),
-                                                                );
-                                                                ui.add_space(4.0);
-                                                                ui.horizontal(|ui| {
-                                                                    ui.add_sized(
-                                                                        [(card_w - 156.0).max(140.0), 30.0],
-                                                                        egui::TextEdit::singleline(&mut self.settings.proxy_url)
-                                                                            .vertical_align(Align::Center)
-                                                                            .hint_text("http://user:pass@ip:port hoặc socks5://127.0.0.1:1080"),
-                                                                    );
-                                                                    if settings_btn_primary(ui, "Áp dụng", pal).clicked() {
-                                                                        apply_proxy_now = true;
-                                                                    }
-                                                                    if settings_btn_secondary(ui, "Tắt", pal).clicked() {
-                                                                        clear_proxy_now = true;
-                                                                    }
-                                                                });
-                                                            });
+                                                            self.settings_tab_general(ctx, ui, pal, inner_w, card_w, &mut acts);
                                                         }
                                                         SettingsTab::Account => {
-                                                            settings_section_header(
-                                                                ui,
-                                                                inner_w,
-                                                                "Tài khoản đang đăng nhập",
-                                                                None,
-                                                                None,
-                                                                pal,
-                                                            );
-                                                            settings_card_frame(pal).show(ui, |ui| {
-                                                                ui.set_min_width(card_w);
-                                                                ui.set_max_width(card_w);
-                                                                ui.horizontal(|ui| {
-                                                                    let (av_r, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
-                                                                    let user_disp = if self.user_name.is_empty() {
-                                                                        "Người dùng Zalo"
-                                                                    } else {
-                                                                        &self.user_name
-                                                                    };
-                                                                    paint_user_avatar(
-                                                                        ui.painter(),
-                                                                        (av_r.center(), 22.0),
-                                                                        user_disp,
-                                                                        false,
-                                                                        self.user_avatar.as_deref(),
-                                                                        &self.sticker_textures,
-                                                                        &mut self.loading_stickers,
-                                                                    );
-                                                                    ui.add_space(10.0);
-                                                                    ui.vertical(|ui| {
-                                                                        ui.label(
-                                                                            RichText::new(user_disp)
-                                                                                .role(TextRole::Body)
-                                                                                .color(pal.text_primary)
-                                                                                .strong(),
-                                                                        );
-                                                                        ui.add_space(2.0);
-                                                                        ui.horizontal(|ui| {
-                                                                            let (dr, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-                                                                            ui.painter().circle_filled(dr.center(), 3.5, pal.accent_online);
-                                                                            ui.label(RichText::new("Đang hoạt động").role(TextRole::Label).color(pal.accent_online));
-                                                                            if !self.user_uin.is_empty() {
-                                                                                ui.label(RichText::new(format!("· UIN {}", self.user_uin)).role(TextRole::Caption).color(pal.text_muted));
-                                                                            }
-                                                                        });
-                                                                    });
-                                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                                        if settings_btn_danger(ui, "Đăng xuất", pal).clicked() {
-                                                                            do_logout = true;
-                                                                        }
-                                                                    });
-                                                                });
-                                                            });
-
-                                                            ui.add_space(16.0);
-                                                            ui.allocate_ui(Vec2::new(inner_w, 28.0), |ui| {
-                                                                ui.set_width(inner_w);
-                                                                ui.horizontal(|ui| {
-                                                                    ui.label(
-                                                                        RichText::new("Tài khoản đã lưu trên thiết bị")
-                                                                            .color(pal.text_primary)
-                                                                            .role(TextRole::Label)
-                                                                            .strong(),
-                                                                    );
-                                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                                        if settings_btn_accent(
-                                                                            ui,
-                                                                            format!("{} Thêm tài khoản", lucide::PLUS),
-                                                                            pal,
-                                                                        )
-                                                                        .clicked()
-                                                                        {
-                                                                            add_new_account = true;
-                                                                        }
-                                                                    });
-                                                                });
-                                                            });
-                                                            ui.add_space(2.0);
-                                                            ui.label(
-                                                                RichText::new("Chuyển đổi nhanh giữa các tài khoản Zalo đã lưu trên thiết bị")
-                                                                    .role(TextRole::Caption)
-                                                                    .color(pal.text_muted),
-                                                            );
-                                                            ui.add_space(6.0);
-
-                                                            let saved = self.saved_accounts_for_frame(ui.ctx());
-                                                            let mut delete_target: Option<String> = None;
-
-                                                            if saved.is_empty() {
-                                                                settings_card_frame(pal).show(ui, |ui| {
-                                                                    ui.set_min_width(card_w);
-                                                                    ui.set_max_width(card_w);
-                                                                    let empty_text = if self.saved_accounts.loaded() {
-                                                                        "Chưa có tài khoản khác được lưu trên thiết bị."
-                                                                    } else {
-                                                                        "Đang tải danh sách tài khoản…"
-                                                                    };
-                                                                    ui.label(
-                                                                        RichText::new(empty_text)
-                                                                            .role(TextRole::Label)
-                                                                            .color(pal.text_muted),
-                                                                    );
-                                                                });
-                                                            } else {
-                                                                settings_card_frame(pal).show(ui, |ui| {
-                                                                    ui.set_min_width(card_w);
-                                                                    ui.set_max_width(card_w);
-                                                                    for (idx, acc) in saved.iter().enumerate() {
-                                                                        if idx > 0 {
-                                                                            settings_row_divider(ui, card_w, pal);
-                                                                        }
-                                                                        let row_frame = if acc.is_current {
-                                                                            egui::Frame::none()
-                                                                                .fill(pal.bg_selected)
-                                                                                .rounding(Rounding::same(8.0))
-                                                                                .inner_margin(Margin::symmetric(10.0, 8.0))
-                                                                        } else {
-                                                                            egui::Frame::none()
-                                                                                .inner_margin(Margin::symmetric(4.0, 4.0))
-                                                                        };
-                                                                        row_frame.show(ui, |ui| {
-                                                                            let inner_row_w = if acc.is_current {
-                                                                                (card_w - 20.0).max(160.0)
-                                                                            } else {
-                                                                                (card_w - 8.0).max(160.0)
-                                                                            };
-                                                                            ui.set_width(inner_row_w);
-                                                                            ui.horizontal(|ui| {
-                                                                                let (av_r, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
-                                                                                paint_user_avatar(
-                                                                                    ui.painter(),
-                                                                                    (av_r.center(), 17.0),
-                                                                                    &acc.display_name,
-                                                                                    false,
-                                                                                    acc.avatar.as_deref(),
-                                                                                    &self.sticker_textures,
-                                                                                    &mut self.loading_stickers,
-                                                                                );
-                                                                                ui.add_space(8.0);
-                                                                                ui.vertical(|ui| {
-                                                                                    ui.label(RichText::new(crate::text_norm::nfc(&acc.display_name)).role(TextRole::Body).color(pal.text_primary).strong());
-                                                                                    ui.label(RichText::new(acc.subtitle()).role(TextRole::Caption).color(pal.text_muted));
-                                                                                });
-                                                                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                                                    if acc.is_current {
-                                                                                        ui.label(
-                                                                                            RichText::new(format!("{} Đang sử dụng", lucide::CHECK))
-                                                                                                .role(TextRole::Label)
-                                                                                                .color(pal.accent_online)
-                                                                                                .strong(),
-                                                                                        );
-                                                                                    } else {
-                                                                                        let del_btn = egui::Button::new(
-                                                                                            RichText::new(lucide::X).icon_size(12.5).color(pal.text_muted),
-                                                                                        )
-                                                                                        .fill(settings_btn_fill_secondary(pal))
-                                                                                        .stroke(Stroke::new(1.0_f32, pal.border))
-                                                                                        .rounding(Rounding::same(6.0))
-                                                                                        .min_size(Vec2::new(30.0, 30.0));
-                                                                                        if ui
-                                                                                            .add(del_btn)
-                                                                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                                                                            .on_hover_text_named("Xóa tài khoản này khỏi danh sách lưu")
-                                                                                            .clicked()
-                                                                                        {
-                                                                                            delete_target = Some(acc.uin.clone());
-                                                                                        }
-                                                                                        if settings_btn_accent(
-                                                                                            ui,
-                                                                                            format!("{} Chuyển sang", lucide::REFRESH),
-                                                                                            pal,
-                                                                                        )
-                                                                                        .clicked()
-                                                                                        {
-                                                                                            switch_to_uin = Some(acc.uin.clone());
-                                                                                        }
-                                                                                    }
-                                                                                });
-                                                                            });
-                                                                        });
-                                                                    }
-                                                                });
-                                                            }
-
-                                                            if let Some(target) = delete_target {
-                                                                match crate::account_manager::delete_saved_account(&target) {
-                                                                    Ok(()) => {
-                                                                        self.show_toast("✅ Đã xóa tài khoản đã lưu khỏi thiết bị.");
-                                                                    }
-                                                                    Err(e) => {
-                                                                        self.show_toast(format!(
-                                                                            "⚠️ Không thể xóa hết dữ liệu tài khoản: {e}"
-                                                                        ));
-                                                                    }
-                                                                }
-                                                                self.refresh_saved_credentials_cache();
-                                                            }
-
-                                                            ui.add_space(16.0);
-                                                            settings_section_header(
-                                                                ui,
-                                                                inner_w,
-                                                                "Mở nhiều cửa sổ độc lập",
-                                                                Some("Khởi chạy thêm một cửa sổ Zalo riêng biệt với hồ sơ dữ liệu độc lập"),
-                                                                None,
-                                                                pal,
-                                                            );
-                                                            settings_card_frame(pal).show(ui, |ui| {
-                                                                ui.set_min_width(card_w);
-                                                                ui.set_max_width(card_w);
-                                                                ui.horizontal(|ui| {
-                                                                    ui.label(
-                                                                        RichText::new("Tên hồ sơ")
-                                                                            .color(pal.text_secondary)
-                                                                            .role(TextRole::Label),
-                                                                    );
-                                                                    ui.add_sized(
-                                                                        [150.0, 30.0],
-                                                                        egui::TextEdit::singleline(&mut self.settings.multi_profile_name)
-                                                                            .vertical_align(Align::Center)
-                                                                            .hint_text("acc2, work, shop…"),
-                                                                    );
-                                                                    ui.with_layout(
-                                                                        Layout::right_to_left(Align::Center),
-                                                                        |ui| {
-                                                                            if settings_btn_primary(
-                                                                                ui,
-                                                                                format!("{} Mở cửa sổ mới", lucide::PLUS),
-                                                                                pal,
-                                                                            )
-                                                                            .clicked()
-                                                                            {
-                                                                                spawn_multi_zalo = true;
-                                                                            }
-                                                                        },
-                                                                    );
-                                                                });
-                                                            });
+                                                            self.settings_tab_account(ui, pal, inner_w, card_w, &mut acts);
                                                         }
                                                         SettingsTab::Privacy => {
-                                                            lock_now_requested |=
-                                                                self.render_privacy_app_lock_section(ui, ctx, pal);
-                                                            ui.add_space(16.0);
-                                                            settings_section_header(
-                                                                ui,
-                                                                inner_w,
-                                                                "Cá nhân",
-                                                                None,
-                                                                None,
-                                                                pal,
-                                                            );
-                                                            settings_card_frame(pal).show(ui, |ui| {
-                                                                ui.set_min_width(card_w);
-                                                                ui.set_max_width(card_w);
-                                                                ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
-                                                                    ui.set_width(card_w);
-                                                                    ui.horizontal(|ui| {
-                                                                        ui.label(RichText::new("Hiện ngày sinh").color(pal.text_primary).role(TextRole::Body));
-                                                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                                            egui::ComboBox::from_id_salt("setting_bday_combo")
-                                                                                .width(180.0)
-                                                                                .truncate()
-                                                                                .selected_text(&self.settings.show_birthday)
-                                                                                .show_ui(ui, |ui| {
-                                                                                    ui.selectable_value(&mut self.settings.show_birthday, "Không hiện".into(), "Không hiện");
-                                                                                    ui.selectable_value(&mut self.settings.show_birthday, "Hiện ngày, tháng, năm".into(), "Hiện ngày, tháng, năm");
-                                                                                    ui.selectable_value(&mut self.settings.show_birthday, "Hiện ngày, tháng".into(), "Hiện ngày, tháng");
-                                                                                });
-                                                                        });
-                                                                    });
-                                                                });
-                                                                settings_row_divider(ui, card_w, pal);
-                                                                settings_toggle_row(
-                                                                    ui,
-                                                                    card_w,
-                                                                    "Hiển thị trạng thái truy cập",
-                                                                    None,
-                                                                    &mut self.settings.show_online_status,
-                                                                    pal,
-                                                                );
-                                                            });
-
-                                                            ui.add_space(16.0);
-                                                            settings_section_header(
-                                                                ui,
-                                                                inner_w,
-                                                                "Quyền riêng tư nâng cao",
-                                                                None,
-                                                                Some("Ctrl+Shift+P"),
-                                                                pal,
-                                                            );
-                                                            settings_card_frame(pal).show(ui, |ui| {
-                                                                ui.set_min_width(card_w);
-                                                                ui.set_max_width(card_w);
-                                                                let mut priv_changed = false;
-                                                                if settings_toggle_row(
-                                                                    ui,
-                                                                    card_w,
-                                                                    "Không gửi trạng thái \"Đang soạn tin\"",
-                                                                    Some("Người khác sẽ không thấy khi bạn đang gõ phím (bạn vẫn thấy khi người khác soạn tin)"),
-                                                                    &mut self.settings.block_typing,
-                                                                    pal,
-                                                                )
-                                                                .changed()
-                                                                {
-                                                                    priv_changed = true;
-                                                                }
-                                                                settings_row_divider(ui, card_w, pal);
-                                                                if settings_toggle_row(
-                                                                    ui,
-                                                                    card_w,
-                                                                    "Không gửi trạng thái \"Đã nhận\"",
-                                                                    Some("Không gửi xác nhận đã nhận tin nhắn về máy chủ"),
-                                                                    &mut self.settings.block_delivered,
-                                                                    pal,
-                                                                )
-                                                                .changed()
-                                                                {
-                                                                    priv_changed = true;
-                                                                }
-                                                                settings_row_divider(ui, card_w, pal);
-                                                                if settings_toggle_row(
-                                                                    ui,
-                                                                    card_w,
-                                                                    "Không gửi trạng thái \"Đã xem\"",
-                                                                    Some("Xem tin nhắn mà không gửi thông báo đã xem cho người gửi"),
-                                                                    &mut self.settings.block_seen,
-                                                                    pal,
-                                                                )
-                                                                .changed()
-                                                                {
-                                                                    priv_changed = true;
-                                                                }
-                                                                if priv_changed {
-                                                                    self.settings.show_seen_status = !self.settings.block_seen;
-                                                                    crate::session::set_privacy_blocker(
-                                                                        self.settings.block_typing,
-                                                                        self.settings.block_delivered,
-                                                                        self.settings.block_seen,
-                                                                    );
-                                                                    self.settings.save();
-                                                                }
-                                                            });
-
-                                                            ui.add_space(16.0);
-                                                            settings_section_header(
-                                                                ui,
-                                                                inner_w,
-                                                                "Tin nhắn & Cuộc gọi",
-                                                                None,
-                                                                None,
-                                                                pal,
-                                                            );
-                                                            settings_card_frame(pal).show(ui, |ui| {
-                                                                ui.set_min_width(card_w);
-                                                                ui.set_max_width(card_w);
-                                                                settings_toggle_row(
-                                                                    ui,
-                                                                    card_w,
-                                                                    "Hiện trạng thái \"Đã xem\"",
-                                                                    None,
-                                                                    &mut self.settings.show_seen_status,
-                                                                    pal,
-                                                                );
-                                                                settings_row_divider(ui, card_w, pal);
-                                                                ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
-                                                                    ui.set_width(card_w);
-                                                                    ui.horizontal(|ui| {
-                                                                        ui.label(RichText::new("Cho phép nhắn tin").color(pal.text_primary).role(TextRole::Body));
-                                                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                                            egui::ComboBox::from_id_salt("setting_msg_stranger_combo")
-                                                                                .width(180.0)
-                                                                                .truncate()
-                                                                                .selected_text(&self.settings.allow_message_from)
-                                                                                .show_ui(ui, |ui| {
-                                                                                    ui.selectable_value(&mut self.settings.allow_message_from, "Tất cả mọi người".into(), "Tất cả mọi người");
-                                                                                    ui.selectable_value(&mut self.settings.allow_message_from, "Chỉ bạn bè".into(), "Chỉ bạn bè");
-                                                                                });
-                                                                        });
-                                                                    });
-                                                                });
-                                                                settings_row_divider(ui, card_w, pal);
-                                                                ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
-                                                                    ui.set_width(card_w);
-                                                                    ui.horizontal(|ui| {
-                                                                        ui.label(RichText::new("Cho phép gọi điện").color(pal.text_primary).role(TextRole::Body));
-                                                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                                            egui::ComboBox::from_id_salt("setting_call_stranger_combo")
-                                                                                .width(220.0)
-                                                                                .truncate()
-                                                                                .selected_text(&self.settings.allow_call_from)
-                                                                                .show_ui(ui, |ui| {
-                                                                                    ui.selectable_value(&mut self.settings.allow_call_from, "Bạn bè và người lạ từng liên hệ".into(), "Bạn bè và người lạ từng liên hệ");
-                                                                                    ui.selectable_value(&mut self.settings.allow_call_from, "Tất cả mọi người".into(), "Tất cả mọi người");
-                                                                                    ui.selectable_value(&mut self.settings.allow_call_from, "Chỉ bạn bè".into(), "Chỉ bạn bè");
-                                                                                });
-                                                                        });
-                                                                    });
-                                                                });
-                                                            });
-
-                                                            ui.add_space(16.0);
-                                                            settings_section_header(
-                                                                ui,
-                                                                inner_w,
-                                                                "Nguồn tìm kiếm & Kết bạn",
-                                                                Some("Quản lý cách người khác tìm thấy và kết bạn với bạn"),
-                                                                None,
-                                                                pal,
-                                                            );
-                                                            settings_card_frame(pal).show(ui, |ui| {
-                                                                ui.set_min_width(card_w);
-                                                                ui.set_max_width(card_w);
-                                                                settings_toggle_row(
-                                                                    ui,
-                                                                    card_w,
-                                                                    "Cho phép tìm thấy qua số điện thoại",
-                                                                    None,
-                                                                    &mut self.settings.allow_search_by_phone,
-                                                                    pal,
-                                                                );
-                                                                settings_row_divider(ui, card_w, pal);
-                                                                settings_toggle_row(
-                                                                    ui,
-                                                                    card_w,
-                                                                    "Qua mã QR của tôi",
-                                                                    None,
-                                                                    &mut self.settings.friend_src_qr,
-                                                                    pal,
-                                                                );
-                                                                settings_row_divider(ui, card_w, pal);
-                                                                settings_toggle_row(
-                                                                    ui,
-                                                                    card_w,
-                                                                    "Qua nhóm chung",
-                                                                    None,
-                                                                    &mut self.settings.friend_src_group,
-                                                                    pal,
-                                                                );
-                                                                settings_row_divider(ui, card_w, pal);
-                                                                settings_toggle_row(
-                                                                    ui,
-                                                                    card_w,
-                                                                    "Qua danh thiếp Zalo",
-                                                                    None,
-                                                                    &mut self.settings.friend_src_card,
-                                                                    pal,
-                                                                );
-                                                            });
+                                                            self.settings_tab_privacy(ctx, ui, pal, inner_w, card_w, &mut acts);
                                                         }
                                                         SettingsTab::Sync => {
-                                                            settings_section_header(
-                                                                ui,
-                                                                inner_w,
-                                                                "Đồng bộ tin nhắn từ điện thoại",
-                                                                None,
-                                                                None,
-                                                                pal,
-                                                            );
-                                                            settings_card_frame(pal).show(ui, |ui| {
-                                                                ui.set_min_width(card_w);
-                                                                ui.set_max_width(card_w);
-                                                                ui.label(
-                                                                    RichText::new(
-                                                                        "Gửi yêu cầu đến ứng dụng Zalo trên điện thoại để cập nhật tin nhắn cá nhân và nhóm gần đây về máy tính.",
-                                                                    )
-                                                                    .color(pal.text_primary)
-                                                                    .role(TextRole::Body),
-                                                                );
-                                                                ui.add_space(4.0);
-                                                                ui.label(
-                                                                    RichText::new(
-                                                                        "Điện thoại cần kết nối mạng và mở ứng dụng Zalo để xác nhận yêu cầu đồng bộ.",
-                                                                    )
-                                                                    .color(pal.text_muted)
-                                                                    .role(TextRole::Caption),
-                                                                );
-                                                                ui.add_space(10.0);
-                                                                match render_phone_sync_controls_ui(
-                                                                    ui,
-                                                                    pal,
-                                                                    self.phone_sync_progress,
-                                                                    &self.phone_sync_status,
-                                                                    self.phone_sync_last_report.as_ref(),
-                                                                ) {
-                                                                    PhoneSyncUiAction::None => {}
-                                                                    PhoneSyncUiAction::Start => {
-                                                                        trigger_phone_sync = true;
-                                                                    }
-                                                                    PhoneSyncUiAction::Resend => {
-                                                                        trigger_resend_phone_sync = true;
-                                                                    }
-                                                                    PhoneSyncUiAction::Cancel => {
-                                                                        crate::history_sync::PHONE_SYNC_CANCEL.store(
-                                                                            true,
-                                                                            std::sync::atomic::Ordering::Relaxed,
-                                                                        );
-                                                                    }
-                                                                }
-                                                            });
-
-                                                            ui.add_space(16.0);
-                                                            settings_section_header(
-                                                                ui,
-                                                                inner_w,
-                                                                "Đồng bộ lịch sử Nhóm & Cloud của tôi",
-                                                                None,
-                                                                None,
-                                                                pal,
-                                                            );
-                                                            settings_card_frame(pal).show(ui, |ui| {
-                                                                ui.set_min_width(card_w);
-                                                                ui.set_max_width(card_w);
-                                                                ui.label(
-                                                                    RichText::new("Tải lịch sử tin nhắn nhóm và Cloud của tôi từ máy chủ Zalo (tối đa 1.000 tin nhắn mỗi cuộc trò chuyện).")
-                                                                        .color(pal.text_primary)
-                                                                        .role(TextRole::Body),
-                                                                );
-                                                                ui.add_space(4.0);
-                                                                let total_msgs: usize = self.threads.iter().map(|t| t.messages.len()).sum();
-                                                                ui.label(
-                                                                    RichText::new(format!("Đã lưu {} cuộc trò chuyện ({total_msgs} tin nhắn) trên máy.", self.threads.len()))
-                                                                        .color(pal.text_muted)
-                                                                        .role(TextRole::Caption),
-                                                                );
-                                                                ui.add_space(10.0);
-                                                                if crate::history_sync::RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
-                                                                    let active_col = if pal.is_dark { pal.primary_hover } else { pal.primary };
-                                                                    ui.label(RichText::new(&self.status_msg).color(active_col).role(TextRole::Label));
-                                                                    ui.add_space(6.0);
-                                                                    if settings_btn_danger(ui, "Dừng", pal).clicked() {
-                                                                        crate::history_sync::CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
-                                                                    }
-                                                                } else if settings_btn_primary(
-                                                                    ui,
-                                                                    format!("{} Đồng bộ Nhóm & Cloud", lucide::REFRESH),
-                                                                    pal,
-                                                                )
-                                                                .clicked()
-                                                                {
-                                                                    trigger_sync = true;
-                                                                }
-                                                            });
-
-                                                            ui.add_space(16.0);
-                                                            settings_section_header(
-                                                                ui,
-                                                                inner_w,
-                                                                "Nhập lịch sử tin nhắn",
-                                                                None,
-                                                                None,
-                                                                pal,
-                                                            );
-                                                            settings_card_frame(pal).show(ui, |ui| {
-                                                                ui.set_min_width(card_w);
-                                                                ui.set_max_width(card_w);
-                                                                ui.label(
-                                                                    RichText::new("Nhập dữ liệu tin nhắn từ tệp sao lưu (.db, .sqlite, .json) hoặc thư mục dữ liệu Zalo mà không làm mất tin nhắn hiện có.")
-                                                                        .color(pal.text_secondary)
-                                                                        .role(TextRole::Label),
-                                                                );
-                                                                ui.add_space(10.0);
-                                                                ui.horizontal_wrapped(|ui| {
-                                                                    if settings_btn_secondary(ui, "Chọn tệp sao lưu…", pal).clicked() {
-                                                                        pick_migrate_file = true;
-                                                                    }
-                                                                    if settings_btn_secondary(ui, "Chọn thư mục dữ liệu Zalo…", pal).clicked() {
-                                                                        pick_migrate_dir = true;
-                                                                    }
-                                                                });
-                                                            });
-
-                                                            ui.add_space(16.0);
-                                                            settings_section_header(
-                                                                ui,
-                                                                inner_w,
-                                                                "Nhập bản sao lưu Zalo Desktop (.zl.zip)",
-                                                                Some("Đăng nhập đúng tài khoản đã tạo bản sao lưu; khóa UIN nội bộ chỉ dùng tại máy và không lưu lại"),
-                                                                None,
-                                                                pal,
-                                                            );
-                                                            settings_card_frame(pal).show(ui, |ui| {
-                                                                ui.set_min_width(card_w);
-                                                                ui.set_max_width(card_w);
-                                                                ui.hyperlink_to(
-                                                                    RichText::new("Hướng dẫn lấy UIN từ phiên Zalo đã đăng nhập").role(TextRole::Label),
-                                                                    "https://imtien.com/software-development/decrypting-zalo-desktop-backups/",
-                                                                );
-                                                                ui.add_space(4.0);
-                                                                ui.collapsing("Các bước lấy UIN thủ công trên Windows", |ui| {
-                                                                    ui.label(RichText::new("1. Thoát hoàn toàn Zalo từ khay hệ thống. Mở Zalo.exe với --remote-debugging-address=127.0.0.1 --remote-debugging-port=9229.").role(TextRole::Label).color(pal.text_secondary));
-                                                                    ui.label(RichText::new("2. Trong Chrome/Edge, mở chrome://inspect, kết nối localhost:9229, chọn trang Zalo chính để lấy UIN nội bộ.").role(TextRole::Label).color(pal.text_secondary));
-                                                                    ui.label(RichText::new("3. Thoát phiên debugger, mở Zalo bình thường rồi nhập UIN vào ô bên dưới.").role(TextRole::Label).color(pal.text_secondary));
-                                                                });
-                                                                settings_row_divider(ui, card_w, pal);
-                                                                let backup_busy = self.backup_operation.is_some();
-                                                                let backup_ready = self.is_logged_in && !self.user_uin.is_empty() && !backup_busy;
-                                                                ui.horizontal_wrapped(|ui| {
-                                                                    ui.add_enabled_ui(backup_ready, |ui| {
-                                                                        if settings_btn_secondary(ui, "Chọn bản sao lưu…", pal).clicked() {
-                                                                            self.start_backup_operation("Đang chọn bản sao lưu…", |operation| WorkerCmd::PickDesktopBackup { operation });
-                                                                        }
-                                                                    });
-                                                                    if let Some(path) = &self.backup_file {
-                                                                        let fname = path
-                                                                            .file_name()
-                                                                            .map(|n| n.to_string_lossy().into_owned())
-                                                                            .unwrap_or_default();
-                                                                        ui.label(RichText::new(fname).role(TextRole::Label).color(pal.text_primary));
-                                                                    }
-                                                                });
-                                                                ui.add_space(6.0);
-                                                                ui.label(
-                                                                    RichText::new("Thoát Zalo Desktop hoàn toàn từ khay hệ thống trước khi bấm Tự tìm khóa.")
-                                                                        .role(TextRole::Caption)
-                                                                        .color(pal.text_muted),
-                                                                );
-                                                                ui.add_space(8.0);
-                                                                ui.horizontal(|ui| {
-                                                                    ui.add_sized(
-                                                                        [(card_w - 150.0).max(160.0), 30.0],
-                                                                        egui::TextEdit::singleline(&mut *self.backup_key)
-                                                                            .vertical_align(Align::Center)
-                                                                            .password(true)
-                                                                            .hint_text("UIN nội bộ (32 ký tự)"),
-                                                                    );
-                                                                    let find_ready = backup_ready && self.backup_file.is_some();
-                                                                    ui.add_enabled_ui(find_ready, |ui| {
-                                                                        if settings_btn_secondary(ui, "Tự tìm khóa", pal).clicked() {
-                                                                            if let Some(path) = self.backup_file.clone() {
-                                                                                self.start_backup_operation("Đang mở Zalo và tìm khóa…", |operation| WorkerCmd::RecoverDesktopBackupKey { path, operation });
-                                                                            }
-                                                                        }
-                                                                    });
-                                                                });
-                                                                ui.add_space(10.0);
-                                                                ui.horizontal(|ui| {
-                                                                    if let Some(operation) = &self.backup_operation {
-                                                                        ui.spinner();
-                                                                        ui.add_enabled_ui(!operation.is_cancelled(), |ui| {
-                                                                            if settings_btn_danger(ui, "Dừng tác vụ", pal).clicked() {
-                                                                                operation.cancel();
-                                                                                self.backup_status = "Đang dừng tác vụ…".into();
-                                                                            }
-                                                                        });
-                                                                    } else {
-                                                                        let ready = backup_ready && self.backup_file.is_some() && self.backup_key.len() == 32;
-                                                                        ui.add_enabled_ui(ready, |ui| {
-                                                                            if settings_btn_primary(ui, "Nhập bản sao lưu", pal).clicked() {
-                                                                                if let Some(path) = self.backup_file.clone() {
-                                                                                    let key = zeroize::Zeroizing::new(std::mem::take(&mut *self.backup_key));
-                                                                                    self.start_backup_operation("Đang nhập bản sao lưu…", |operation| WorkerCmd::ImportDesktopBackup { path, key, operation });
-                                                                                }
-                                                                            }
-                                                                        });
-                                                                    }
-                                                                    if !self.backup_status.is_empty() {
-                                                                        ui.label(RichText::new(&self.backup_status).color(pal.text_secondary).role(TextRole::Label));
-                                                                    }
-                                                                });
-                                                            });
+                                                            self.settings_tab_sync(ui, pal, inner_w, card_w, &mut acts);
                                                         }
                                                         SettingsTab::DataStorage => {
-                                                            if crate::storage_manager::latest_snapshot().is_none()
-                                                                && !crate::storage_manager::is_scanning()
-                                                            {
-                                                                crate::storage_manager::trigger_scan();
-                                                            }
-                                                            let scanning = crate::storage_manager::is_scanning();
-                                                            if scanning {
-                                                                ctx.request_repaint_after(Duration::from_millis(120));
-                                                            }
-                                                            let snap = crate::storage_manager::latest_snapshot().unwrap_or_default();
-                                                            let active_uin = if !self.user_uin.is_empty() {
-                                                                self.user_uin.clone()
-                                                            } else {
-                                                                crate::account_manager::active_uin()
-                                                            };
-
-                                                            let zalo_col = pal.primary;
-                                                            let other_col = pal.text_muted.gamma_multiply(0.55);
-
-                                                            settings_section_header(
-                                                                ui,
-                                                                inner_w,
-                                                                "Tổng quan dung lượng",
-                                                                None,
-                                                                None,
-                                                                pal,
-                                                            );
-                                                            settings_card_frame(pal).show(ui, |ui| {
-                                                                ui.set_min_width(card_w);
-                                                                ui.set_max_width(card_w);
-                                                                let full_root = if snap.storage_root.as_os_str().is_empty() {
-                                                                    crate::storage_manager::storage_root()
-                                                                } else {
-                                                                    snap.storage_root.clone()
-                                                                };
-                                                                let drive_lbl = if snap.drive_label.is_empty() {
-                                                                    full_root.display().to_string()
-                                                                } else {
-                                                                    snap.drive_label.clone()
-                                                                };
-                                                                ui.horizontal(|ui| {
-                                                                    ui.vertical(|ui| {
-                                                                        ui.label(
-                                                                            RichText::new("Dữ liệu Zalo đang dùng")
-                                                                                .color(pal.text_secondary)
-                                                                                .role(TextRole::Label),
-                                                                        );
-                                                                        ui.label(
-                                                                            RichText::new(crate::storage_manager::format_bytes(snap.zalo_total_bytes))
-                                                                                .color(zalo_col)
-                                                                                .role(TextRole::Heading)
-                                                                                .strong(),
-                                                                        );
-                                                                    });
-                                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                                        if settings_btn_secondary(ui, "Thay đổi vị trí", pal)
-                                                                            .on_hover_text_named(format!("Thư mục gốc hiện tại:\n{}", full_root.display()))
-                                                                            .clicked()
-                                                                        {
-                                                                            pick_storage_root = true;
-                                                                        }
-                                                                    });
-                                                                });
-                                                                ui.add_space(4.0);
-                                                                ui.label(
-                                                                    RichText::new(format!("Vị trí lưu trữ: {drive_lbl}"))
-                                                                        .color(pal.text_secondary)
-                                                                        .role(TextRole::Label),
-                                                                )
-                                                                .on_hover_text_named(full_root.display().to_string());
-                                                                ui.add_space(8.0);
-
-                                                                let bar_w = card_w;
-                                                                let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(bar_w, 10.0), Sense::hover());
-                                                                ui.painter().rect_filled(bar_rect, Rounding::same(5.0), pal.bg_input_track);
-                                                                if snap.disk_total_bytes > 0 {
-                                                                    let total_f = snap.disk_total_bytes as f32;
-                                                                    let used_bytes = snap.disk_total_bytes.saturating_sub(snap.disk_free_bytes);
-                                                                    let other_bytes = used_bytes.saturating_sub(snap.zalo_total_bytes);
-                                                                    let zalo_w = if snap.zalo_total_bytes > 0 {
-                                                                        ((snap.zalo_total_bytes as f32 / total_f) * bar_w)
-                                                                            .clamp(4.0_f32.min(bar_w), bar_w)
-                                                                    } else {
-                                                                        0.0
-                                                                    };
-                                                                    let rem_w = (bar_w - zalo_w).max(0.0);
-                                                                    let other_w = ((other_bytes as f32 / total_f) * bar_w).clamp(0.0, rem_w);
-                                                                    if other_w > 0.5 {
-                                                                        let used_rect = Rect::from_min_size(bar_rect.min, Vec2::new(zalo_w + other_w, bar_rect.height()));
-                                                                        ui.painter().rect_filled(used_rect, Rounding::same(5.0), other_col);
-                                                                    }
-                                                                    if zalo_w > 0.5 {
-                                                                        let z_rect = Rect::from_min_size(bar_rect.min, Vec2::new(zalo_w, bar_rect.height()));
-                                                                        ui.painter().rect_filled(
-                                                                            z_rect,
-                                                                            Rounding {
-                                                                                nw: 5.0,
-                                                                                sw: 5.0,
-                                                                                ne: if other_w <= 0.5 { 5.0 } else { 0.0 },
-                                                                                se: if other_w <= 0.5 { 5.0 } else { 0.0 },
-                                                                            },
-                                                                            zalo_col,
-                                                                        );
-                                                                    }
-                                                                }
-                                                                ui.add_space(6.0);
-                                                                ui.horizontal(|ui| {
-                                                                    let (sq1, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                                                                    ui.painter().rect_filled(sq1, Rounding::same(2.0), zalo_col);
-                                                                    ui.label(RichText::new("Zalo").color(pal.text_secondary).role(TextRole::Label));
-                                                                    ui.add_space(10.0);
-                                                                    let (sq2, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                                                                    ui.painter().rect_filled(sq2, Rounding::same(2.0), other_col);
-                                                                    ui.label(RichText::new("Ứng dụng khác").color(pal.text_secondary).role(TextRole::Label));
-                                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                                        if snap.disk_total_bytes > 0 {
-                                                                            ui.label(
-                                                                                RichText::new(format!("{} trống", crate::storage_manager::format_bytes(snap.disk_free_bytes)))
-                                                                                    .color(pal.text_muted)
-                                                                                    .role(TextRole::Caption),
-                                                                            );
-                                                                        }
-                                                                    });
-                                                                });
-                                                            });
-
-                                                            ui.add_space(16.0);
-                                                            settings_section_header(
-                                                                ui,
-                                                                inner_w,
-                                                                "Chi tiết dữ liệu lưu trên máy",
-                                                                None,
-                                                                None,
-                                                                pal,
-                                                            );
-
-                                                            let paint_cylinder_icon = |painter: &egui::Painter, center: Pos2, col: Color32, with_badge: bool| {
-                                                                let rx = 7.5_f32;
-                                                                let ry = 2.6_f32;
-                                                                let top_y = center.y - 5.5;
-                                                                let bot_y = center.y + 5.5;
-                                                                let stroke = Stroke::new(1.4_f32, col);
-                                                                let pts_top: Vec<Pos2> = (0..=20)
-                                                                    .map(|i| {
-                                                                        let a = (i as f32 / 20.0) * std::f32::consts::TAU;
-                                                                        Pos2::new(center.x + rx * a.cos(), top_y + ry * a.sin())
-                                                                    })
-                                                                    .collect();
-                                                                painter.add(egui::Shape::line(pts_top, stroke));
-                                                                painter.line_segment([Pos2::new(center.x - rx, top_y), Pos2::new(center.x - rx, bot_y)], stroke);
-                                                                painter.line_segment([Pos2::new(center.x + rx, top_y), Pos2::new(center.x + rx, bot_y)], stroke);
-                                                                for y in [center.y, bot_y] {
-                                                                    let arc: Vec<Pos2> = (0..=12)
-                                                                        .map(|i| {
-                                                                            let a = (i as f32 / 12.0) * std::f32::consts::PI;
-                                                                            Pos2::new(center.x + rx * a.cos(), y + ry * a.sin())
-                                                                        })
-                                                                        .collect();
-                                                                    painter.add(egui::Shape::line(arc, stroke));
-                                                                }
-                                                                if with_badge {
-                                                                    let bc = Pos2::new(center.x + 5.5, center.y + 5.5);
-                                                                    painter.circle_filled(bc, 4.2, pal.bg_elevated);
-                                                                    painter.circle_stroke(bc, 3.4, Stroke::new(1.3_f32, col));
-                                                                }
-                                                            };
-
-                                                            settings_card_frame(pal).show(ui, |ui| {
-                                                                ui.set_min_width(card_w);
-                                                                ui.set_max_width(card_w);
-                                                                let header_resp = clickable_full_row(ui, pal, |ui| {
-                                                                    let (ic_r, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
-                                                                    draw_lucide_icon(ui.painter(), ic_r.center(), lucide::IMAGE, 16.5, pal.text_secondary);
-                                                                    ui.add_space(4.0);
-                                                                    ui.vertical(|ui| {
-                                                                        ui.set_max_width((card_w - 150.0).max(140.0));
-                                                                        ui.label(RichText::new("Tin nhắn media").color(pal.text_primary).role(TextRole::Body).strong());
-                                                                        ui.label(RichText::new("Ảnh, video, tệp và tin nhắn thoại lưu trên máy này").color(pal.text_muted).role(TextRole::Caption));
-                                                                    });
-                                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                                        let chev = if self.storage_media_expanded { lucide::CHEVRON_DOWN } else { lucide::CHEVRON_RIGHT };
-                                                                        let (ch_r, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
-                                                                        draw_lucide_icon(ui.painter(), ch_r.center(), chev, 14.5, pal.text_secondary);
-                                                                        ui.add_space(6.0);
-                                                                        ui.label(RichText::new(crate::storage_manager::format_bytes(snap.media_total_bytes)).color(pal.text_primary).role(TextRole::Body).strong());
-                                                                    });
-                                                                });
-                                                                if header_resp.clicked() {
-                                                                    self.storage_media_expanded = !self.storage_media_expanded;
-                                                                }
-                                                                if self.storage_media_expanded {
-                                                                    settings_row_divider(ui, card_w, pal);
-                                                                    let cats = [
-                                                                        (crate::storage_manager::MediaCategory::Photos, lucide::IMAGE, snap.media_photos_bytes),
-                                                                        (crate::storage_manager::MediaCategory::Videos, lucide::FILM, snap.media_videos_bytes),
-                                                                        (crate::storage_manager::MediaCategory::Files, lucide::FILE_TEXT, snap.media_files_bytes),
-                                                                        (crate::storage_manager::MediaCategory::Voices, lucide::MIC, snap.media_voices_bytes),
-                                                                    ];
-                                                                    for (c_idx, (cat, ic, bytes)) in cats.into_iter().enumerate() {
-                                                                        if c_idx > 0 {
-                                                                            ui.add_space(4.0);
-                                                                        }
-                                                                        ui.horizontal(|ui| {
-                                                                            let (r, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                                                                            draw_lucide_icon(ui.painter(), r.center(), ic, 13.5, pal.text_secondary);
-                                                                            ui.label(RichText::new(cat.label_vi()).color(pal.text_primary).role(TextRole::Label));
-                                                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                                                let open_btn = egui::Button::new(
-                                                                                    RichText::new(format!("{} Mở", lucide::FOLDER_OPEN)).role(TextRole::Label).color(pal.text_primary),
-                                                                                )
-                                                                                .fill(settings_btn_fill_secondary(pal))
-                                                                                .stroke(Stroke::new(1.0_f32, pal.border))
-                                                                                .rounding(Rounding::same(6.0))
-                                                                                .min_size(Vec2::new(66.0, 26.0));
-                                                                                if ui.add(open_btn).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                                                                                    open_storage_dir = Some(crate::storage_manager::ensure_media_category_dir(&active_uin, cat));
-                                                                                }
-                                                                                ui.add_space(8.0);
-                                                                                ui.label(RichText::new(crate::storage_manager::format_bytes(bytes)).color(pal.text_secondary).role(TextRole::Label).strong());
-                                                                            });
-                                                                        });
-                                                                    }
-                                                                }
-                                                            });
-
-                                                            ui.add_space(10.0);
-                                                            settings_card_frame(pal).show(ui, |ui| {
-                                                                ui.set_min_width(card_w);
-                                                                ui.set_max_width(card_w);
-                                                                ui.horizontal(|ui| {
-                                                                    let (ic_r, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
-                                                                    paint_cylinder_icon(ui.painter(), ic_r.center(), pal.text_secondary, false);
-                                                                    ui.add_space(4.0);
-                                                                    ui.vertical(|ui| {
-                                                                        ui.set_max_width((card_w - 150.0).max(140.0));
-                                                                        ui.label(RichText::new("Bộ nhớ đệm").color(pal.text_primary).role(TextRole::Body).strong());
-                                                                        ui.label(RichText::new("Dữ liệu tạm để tăng tốc ứng dụng, có thể dọn dẹp an toàn").color(pal.text_muted).role(TextRole::Caption));
-                                                                    });
-                                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                                        let (tr_r, tr_resp) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
-                                                                        if tr_resp.hovered() {
-                                                                            ui.painter().rect_filled(tr_r, Rounding::same(6.0), pal.soft_tint(pal.danger));
-                                                                        }
-                                                                        draw_lucide_icon(
-                                                                            ui.painter(),
-                                                                            tr_r.center(),
-                                                                            lucide::TRASH_2,
-                                                                            15.0,
-                                                                            if tr_resp.hovered() { pal.danger_text } else { pal.text_secondary },
-                                                                        );
-                                                                        if tr_resp
-                                                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                                                            .on_hover_text_named("Dọn dẹp bộ nhớ đệm")
-                                                                            .clicked()
-                                                                        {
-                                                                            clear_cache_now = true;
-                                                                        }
-                                                                        ui.add_space(6.0);
-                                                                        ui.label(RichText::new(crate::storage_manager::format_bytes(snap.cache_bytes)).color(pal.text_primary).role(TextRole::Body).strong());
-                                                                    });
-                                                                });
-                                                            });
-
-                                                            ui.add_space(10.0);
-                                                            settings_card_frame(pal).show(ui, |ui| {
-                                                                ui.set_min_width(card_w);
-                                                                ui.set_max_width(card_w);
-                                                                ui.horizontal(|ui| {
-                                                                    let (ic_r, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
-                                                                    paint_cylinder_icon(ui.painter(), ic_r.center(), pal.text_secondary, true);
-                                                                    ui.add_space(4.0);
-                                                                    ui.vertical(|ui| {
-                                                                        ui.set_max_width((card_w - 140.0).max(140.0));
-                                                                        ui.label(RichText::new("Dữ liệu hệ thống").color(pal.text_primary).role(TextRole::Body).strong());
-                                                                        ui.label(RichText::new("Cơ sở dữ liệu tin nhắn và dữ liệu vận hành ứng dụng").color(pal.text_muted).role(TextRole::Caption));
-                                                                    });
-                                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                                        ui.add_space(6.0);
-                                                                        ui.label(RichText::new(crate::storage_manager::format_bytes(snap.system_bytes)).color(pal.text_primary).role(TextRole::Body).strong());
-                                                                    });
-                                                                });
-                                                            });
-
-                                                            ui.add_space(10.0);
-                                                            ui.horizontal(|ui| {
-                                                                let ts_text = if scanning {
-                                                                    "Đang tính toán dung lượng dữ liệu…".to_string()
-                                                                } else if snap.updated_at_label.is_empty() {
-                                                                    "Chưa cập nhật.".to_string()
-                                                                } else {
-                                                                    format!("Cập nhật lần cuối lúc {}.", snap.updated_at_label)
-                                                                };
-                                                                ui.label(RichText::new(ts_text).color(pal.text_muted).role(TextRole::Caption));
-                                                                if !scanning {
-                                                                    let refresh_resp = ui.add(
-                                                                        egui::Label::new(
-                                                                            RichText::new("Làm mới").color(pal.link_text).role(TextRole::Label),
-                                                                        )
-                                                                        .sense(Sense::click()),
-                                                                    );
-                                                                    if refresh_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                                                                        crate::storage_manager::trigger_scan();
-                                                                        ctx.request_repaint_after(Duration::from_millis(80));
-                                                                    }
-                                                                }
-                                                            });
+                                                            self.settings_tab_data_storage(ctx, ui, pal, inner_w, card_w, &mut acts);
                                                         }
                                         SettingsTab::Appearance => {
-                                            let mut enabled = self.feed_enabled();
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                if ui.checkbox(&mut enabled, RichText::new("Tường nhà / Nhật ký bạn bè").role(TextRole::Body)).changed() {
-                                                    self.settings.feed_enabled_by_uin.insert(self.user_uin.clone(), enabled);
-                                                    self.settings.save();
-                                                    if !enabled { self.clear_feed_state(); }
-                                                }
-                                                ui.label(RichText::new("Chỉ tải khi mở Nhật ký. Áp dụng cho tài khoản này.").role(TextRole::Caption).color(pal.text_secondary));
-                                            });
-
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Chế độ hiển thị",
-                                                Some("Chọn chủ đề Sáng, Tối hoặc tự động theo hệ điều hành"),
-                                                None,
-                                                pal,
-                                            );
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                ui.horizontal(|ui| {
-                                                    let col_w = ((card_w - 28.0) / 3.0)
-                                                        .clamp(84.0, 148.0);
-                                                    let gap = if col_w < 112.0 {
-                                                        8.0_f32
-                                                    } else {
-                                                        14.0_f32
-                                                    };
-                                                    let total_w = col_w * 3.0 + gap * 2.0;
-                                                    let left_pad = ((card_w - total_w) * 0.5).max(0.0);
-                                                    if left_pad > 0.0 {
-                                                        ui.add_space(left_pad);
-                                                    }
-                                                    ui.spacing_mut().item_spacing.x = gap;
-                                                    for (mode_key, label, is_dark_val) in [
-                                                        ("light", "Sáng", false),
-                                                        ("dark", "Tối", true),
-                                                        ("system", "Hệ thống", true),
-                                                    ] {
-                                                        let selected = self.settings.theme_mode == mode_key;
-                                                        ui.allocate_ui_with_layout(
-                                                            Vec2::new(col_w, 114.0),
-                                                            Layout::top_down(Align::Center),
-                                                            |ui| {
-                                                                let (card_r, c_resp) =
-                                                                    ui.allocate_exact_size(
-                                                                        Vec2::new(col_w, 84.0),
-                                                                        Sense::click(),
-                                                                    );
-                                                                let stroke_col = if selected {
-                                                                    pal.primary
-                                                                } else if c_resp.hovered() {
-                                                                    pal.text_secondary
-                                                                } else {
-                                                                    pal.border
-                                                                };
-                                                                if mode_key == "system" {
-                                                                    let left_half = Rect::from_min_max(
-                                                                        card_r.min,
-                                                                        Pos2::new(
-                                                                            card_r.center().x,
-                                                                            card_r.max.y,
-                                                                        ),
-                                                                    );
-                                                                    let right_half = Rect::from_min_max(
-                                                                        Pos2::new(
-                                                                            card_r.center().x,
-                                                                            card_r.min.y,
-                                                                        ),
-                                                                        card_r.max,
-                                                                    );
-                                                                    ui.painter().rect_filled(
-                                                                        left_half,
-                                                                        Rounding {
-                                                                            nw: 8.0,
-                                                                            sw: 8.0,
-                                                                            ne: 0.0,
-                                                                            se: 0.0,
-                                                                        },
-                                                                        rgb(fixed::PREVIEW_LIGHT_SURFACE),
-                                                                    );
-                                                                    ui.painter().rect_filled(
-                                                                        right_half,
-                                                                        Rounding {
-                                                                            nw: 0.0,
-                                                                            sw: 0.0,
-                                                                            ne: 8.0,
-                                                                            se: 8.0,
-                                                                        },
-                                                                        rgb(fixed::PREVIEW_DARK_SURFACE),
-                                                                    );
-                                                                } else {
-                                                                    ui.painter().rect_filled(
-                                                                        card_r,
-                                                                        Rounding::same(8.0),
-                                                                        if is_dark_val {
-                                                                            rgb(fixed::PREVIEW_DARK_SURFACE)
-                                                                        } else {
-                                                                            Color32::WHITE
-                                                                        },
-                                                                    );
-                                                                }
-                                                                ui.painter().rect_stroke(
-                                                                    card_r,
-                                                                    Rounding::same(8.0),
-                                                                    Stroke::new(
-                                                                        if selected { 1.8_f32 } else { 1.0_f32 },
-                                                                        stroke_col,
-                                                                    ),
-                                                                );
-                                                                ui.painter().circle_filled(
-                                                                    Pos2::new(
-                                                                        card_r.left() + 18.0,
-                                                                        card_r.top() + 22.0,
-                                                                    ),
-                                                                    5.0,
-                                                                    pal.primary,
-                                                                );
-                                                                let mock_in = Rect::from_min_size(
-                                                                    Pos2::new(
-                                                                        card_r.left() + 28.0,
-                                                                        card_r.top() + 15.0,
-                                                                    ),
-                                                                    Vec2::new(58.0, 20.0),
-                                                                );
-                                                                ui.painter().rect_filled(
-                                                                    mock_in,
-                                                                    Rounding::same(4.0),
-                                                                    if is_dark_val && mode_key != "light" {
-                                                                        rgb(fixed::PREVIEW_DARK_BUBBLE)
-                                                                    } else {
-                                                                        rgb(fixed::PREVIEW_LIGHT_BUBBLE)
-                                                                    },
-                                                                );
-                                                                let mock_out = Rect::from_min_size(
-                                                                    Pos2::new(
-                                                                        card_r.right() - 52.0,
-                                                                        card_r.bottom() - 26.0,
-                                                                    ),
-                                                                    Vec2::new(42.0, 16.0),
-                                                                );
-                                                                ui.painter().rect_filled(
-                                                                    mock_out,
-                                                                    Rounding::same(4.0),
-                                                                    pal.primary,
-                                                                );
-
-                                                                ui.add_space(6.0);
-                                                                let (lbl_r, l_resp) = ui.allocate_exact_size(
-                                                                    Vec2::new(col_w, 20.0),
-                                                                    Sense::click(),
-                                                                );
-                                                                let dot_c = Pos2::new(
-                                                                    lbl_r.center().x - 28.0,
-                                                                    lbl_r.center().y,
-                                                                );
-                                                                if selected {
-                                                                    ui.painter().circle_stroke(
-                                                                        dot_c,
-                                                                        6.0,
-                                                                        Stroke::new(1.5_f32, pal.primary),
-                                                                    );
-                                                                    ui.painter().circle_filled(dot_c, 3.0, pal.primary);
-                                                                } else {
-                                                                    ui.painter().circle_stroke(
-                                                                        dot_c,
-                                                                        6.0,
-                                                                        Stroke::new(1.2_f32, pal.border),
-                                                                    );
-                                                                }
-                                                                ui.painter().text(
-                                                                    Pos2::new(dot_c.x + 12.0, lbl_r.center().y),
-                                                                    egui::Align2::LEFT_CENTER,
-                                                                    label,
-                                                                    role_font_weighted(TextRole::Label, if selected { Weight::SemiBold } else { Weight::Regular }),
-                                                                    if selected {
-                                                                        pal.primary
-                                                                    } else {
-                                                                        pal.text_primary
-                                                                    },
-                                                                );
-                                                                if c_resp
-                                                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                                                    .clicked()
-                                                                    || l_resp
-                                                                        .on_hover_cursor(CursorIcon::PointingHand)
-                                                                        .clicked()
-                                                                {
-                                                                    self.settings.theme_mode = mode_key.into();
-                                                                    self.dark_mode = super::resolve_dark_mode(
-                                                                        &self.settings.theme_mode,
-                                                                        ui.ctx(),
-                                                                    );
-                                                                    theme_switched = true;
-                                                                }
-                                                            },
-                                                        );
-                                                    }
-                                                });
-                                            });
-                                            ui.add_space(16.0);
-
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Phông chữ & Kích thước hiển thị",
-                                                Some("Tối ưu hóa hiển thị ký tự tiếng Việt và tỷ lệ giao diện"),
-                                                None,
-                                                pal,
-                                            );
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                let mut font_changed = false;
-                                                let mut scale_changed = false;
-
-                                                ui.allocate_ui(Vec2::new(card_w, 28.0), |ui| {
-                                                    ui.set_width(card_w);
-                                                    ui.horizontal(|ui| {
-                                                        ui.vertical(|ui| {
-                                                            ui.set_max_width((card_w - 210.0).max(140.0));
-                                                            ui.label(
-                                                                RichText::new("Phông chữ hiển thị")
-                                                                    .color(pal.text_primary)
-                                                                    .role(TextRole::Body)
-                                                                    .strong(),
-                                                            );
-                                                            ui.label(
-                                                                RichText::new("Hỗ trợ đầy đủ dấu tiếng Việt")
-                                                                    .color(pal.text_muted)
-                                                                    .role(TextRole::Caption),
-                                                            );
-                                                        });
-                                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                            let system_label = system_font_choice_label();
-                                                            let current_label = match self.settings.font_family.as_str() {
-                                                                "system" => system_label.as_str(),
-                                                                "segoe_ui" | "segoe" => "Segoe UI",
-                                                                "arial" => "Arial",
-                                                                "tahoma" => "Tahoma",
-                                                                "open_sans" => "Open Sans",
-                                                                _ => "Be Vietnam Pro (tích hợp sẵn)",
-                                                            };
-                                                            egui::ComboBox::from_id_salt("appearance_font_family_combo")
-                                                                .selected_text(current_label)
-                                                                .width(196.0)
-                                                                .truncate()
-                                                                .show_ui(ui, |ui| {
-                                                                    if ui.selectable_value(&mut self.settings.font_family, "system".into(), system_label.as_str()).changed() {
-                                                                        font_changed = true;
-                                                                    }
-                                                                    if ui.selectable_value(&mut self.settings.font_family, "default".into(), "Be Vietnam Pro (tích hợp sẵn)").changed() {
-                                                                        font_changed = true;
-                                                                    }
-                                                                    if ui.selectable_value(&mut self.settings.font_family, "open_sans".into(), "Open Sans").changed() {
-                                                                        font_changed = true;
-                                                                    }
-                                                                    if ui.selectable_value(&mut self.settings.font_family, "segoe_ui".into(), "Segoe UI").changed() {
-                                                                        font_changed = true;
-                                                                    }
-                                                                    if ui.selectable_value(&mut self.settings.font_family, "arial".into(), "Arial").changed() {
-                                                                        font_changed = true;
-                                                                    }
-                                                                    if ui.selectable_value(&mut self.settings.font_family, "tahoma".into(), "Tahoma").changed() {
-                                                                        font_changed = true;
-                                                                    }
-                                                                });
-                                                        });
-                                                    });
-                                                });
-
-                                                settings_row_divider(ui, card_w, pal);
-
-                                                ui.horizontal(|ui| {
-                                                    ui.vertical(|ui| {
-                                                        ui.set_max_width((card_w - 240.0).max(120.0));
-                                                        ui.label(
-                                                            RichText::new("Thu phóng giao diện")
-                                                                .color(pal.text_primary)
-                                                                .role(TextRole::Body)
-                                                                .strong(),
-                                                        );
-                                                        ui.label(
-                                                            RichText::new("Điều chỉnh kích thước chữ và biểu tượng")
-                                                                .color(pal.text_muted)
-                                                                .role(TextRole::Caption),
-                                                        );
-                                                    });
-                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                        ui.spacing_mut().item_spacing.x = 6.0;
-                                                        for (pct_str, factor) in [
-                                                            ("125%", 1.25_f32),
-                                                            ("110%", 1.10_f32),
-                                                            ("100%", 1.00_f32),
-                                                            ("90%", 0.90_f32),
-                                                        ] {
-                                                            let is_sel = (self.settings.font_scale - factor).abs() < 0.01;
-                                                            if settings_pill_btn(ui, pct_str, is_sel, pal).clicked() {
-                                                                self.settings.font_scale = factor;
-                                                                scale_changed = true;
-                                                            }
-                                                        }
-                                                    });
-                                                });
-                                                ui.add_space(6.0);
-                                                let mut pct = (self.settings.font_scale * 100.0).round();
-                                                let pct_txt = format!("{pct:.0}%");
-                                                if settings_slider_row(
-                                                    ui,
-                                                    card_w,
-                                                    "Tỷ lệ tùy chỉnh",
-                                                    &mut pct,
-                                                    (80.0, 140.0, 5.0),
-                                                    &pct_txt,
-                                                    pal,
-                                                ) {
-                                                    self.settings.font_scale = (pct / 100.0 * 100.0).round() / 100.0;
-                                                    scale_changed = true;
-                                                }
-
-                                                settings_row_divider(ui, card_w, pal);
-
-                                                ui.horizontal(|ui| {
-                                                    ui.vertical(|ui| {
-                                                        ui.set_max_width((card_w - 260.0).max(120.0));
-                                                        ui.label(
-                                                            RichText::new("Mật độ hội thoại")
-                                                                .color(pal.text_primary)
-                                                                .role(TextRole::Body)
-                                                                .strong(),
-                                                        );
-                                                        ui.label(
-                                                            RichText::new(self.settings.conversation_density.description())
-                                                                .color(pal.text_muted)
-                                                                .role(TextRole::Caption),
-                                                        );
-                                                    });
-                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                        ui.spacing_mut().item_spacing.x = 6.0;
-                                                        for level in crate::gui::ConversationDensity::ALL.iter().rev() {
-                                                            let is_sel = self.settings.conversation_density == *level;
-                                                            if settings_pill_btn(ui, level.label(), is_sel, pal)
-                                                                .on_hover_text_named(level.description())
-                                                                .clicked()
-                                                                && !is_sel
-                                                            {
-                                                                self.settings.conversation_density = *level;
-                                                                level.store(ui.ctx());
-                                                                self.settings.save();
-                                                                ui.ctx().request_repaint();
-                                                            }
-                                                        }
-                                                    });
-                                                });
-
-                                                if font_changed {
-                                                    crate::gui::theme::setup_custom_fonts_with_choice(ui.ctx(), &self.settings.font_family);
-                                                    self.settings.save();
-                                                    ui.ctx().request_repaint();
-                                                }
-                                                if scale_changed {
-                                                    ui.ctx().set_zoom_factor(self.settings.normalized_font_scale());
-                                                    self.settings.save();
-                                                    ui.ctx().request_repaint();
-                                                }
-                                            });
-                                            ui.add_space(16.0);
-
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Hiệu ứng chuyển động",
-                                                None,
-                                                None,
-                                                pal,
-                                            );
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                let mut anim_changed = false;
-                                                if settings_toggle_row(
-                                                    ui,
-                                                    card_w,
-                                                    "Bật hiệu ứng chuyển động",
-                                                    Some("Làm mượt hiệu ứng chuyển cảnh và tương tác giao diện"),
-                                                    &mut self.settings.animations_enabled,
-                                                    pal,
-                                                )
-                                                .changed()
-                                                {
-                                                    anim_changed = true;
-                                                }
-                                                settings_row_divider(ui, card_w, pal);
-                                                ui.add_enabled_ui(self.settings.animations_enabled, |ui| {
-                                                    ui.horizontal(|ui| {
-                                                        ui.label(
-                                                            RichText::new("Mức tốc độ nhanh")
-                                                                .color(pal.text_secondary)
-                                                                .role(TextRole::Label),
-                                                        );
-                                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                            ui.spacing_mut().item_spacing.x = 6.0;
-                                                            for (lbl, spd) in [
-                                                                ("1.5x Nhanh", 1.5_f32),
-                                                                ("1.0x Chuẩn", 1.0_f32),
-                                                                ("0.75x Chậm", 0.75_f32),
-                                                            ] {
-                                                                let is_sel = (self.settings.animation_speed - spd).abs() < 0.05;
-                                                                if settings_pill_btn(ui, lbl, is_sel, pal).clicked() {
-                                                                    self.settings.animation_speed = spd;
-                                                                    anim_changed = true;
-                                                                }
-                                                            }
-                                                        });
-                                                    });
-                                                    ui.add_space(6.0);
-                                                    let mut spd = self.settings.normalized_animation_speed();
-                                                    let spd_txt = format!("{spd:.2}x");
-                                                    if settings_slider_row(
-                                                        ui,
-                                                        card_w,
-                                                        "Tốc độ chuyển động",
-                                                        &mut spd,
-                                                        (0.5, 2.0, 0.05),
-                                                        &spd_txt,
-                                                        pal,
-                                                    ) {
-                                                        self.settings.animation_speed = (spd * 20.0).round() / 20.0;
-                                                        anim_changed = true;
-                                                    }
-                                                });
-                                                if anim_changed {
-                                                    self.settings.animation_speed = self.settings.normalized_animation_speed();
-                                                    pal.apply_to_ctx_with_anim(
-                                                        ui.ctx(),
-                                                        self.settings.animations_enabled,
-                                                        self.settings.animation_speed,
-                                                    );
-                                                    self.theme_dirty = true;
-                                                    self.settings.save();
-                                                    ui.ctx().request_repaint();
-                                                }
-                                            });
-                                            ui.add_space(16.0);
-
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Tùy biến màu sắc giao diện & Tin nhắn",
-                                                None,
-                                                None,
-                                                pal,
-                                            );
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                let mut color_changed = false;
-
-                                                ui.label(
-                                                    RichText::new("Bảng màu gợi ý")
-                                                        .color(pal.text_secondary)
-                                                        .role(TextRole::Label)
-                                                        .strong(),
-                                                );
-                                                ui.add_space(6.0);
-                                                ui.horizontal_wrapped(|ui| {
-                                                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
-                                                    let swatches = [
-                                                        (fixed::ACCENT_SWATCHES[0].0, fixed::ACCENT_SWATCHES[0].1, rgb(fixed::ACCENT_SWATCHES[0].2)),
-                                                        (fixed::ACCENT_SWATCHES[1].0, fixed::ACCENT_SWATCHES[1].1, rgb(fixed::ACCENT_SWATCHES[1].2)),
-                                                        (fixed::ACCENT_SWATCHES[2].0, fixed::ACCENT_SWATCHES[2].1, rgb(fixed::ACCENT_SWATCHES[2].2)),
-                                                        (fixed::ACCENT_SWATCHES[3].0, fixed::ACCENT_SWATCHES[3].1, rgb(fixed::ACCENT_SWATCHES[3].2)),
-                                                        (fixed::ACCENT_SWATCHES[4].0, fixed::ACCENT_SWATCHES[4].1, rgb(fixed::ACCENT_SWATCHES[4].2)),
-                                                        (fixed::ACCENT_SWATCHES[5].0, fixed::ACCENT_SWATCHES[5].1, rgb(fixed::ACCENT_SWATCHES[5].2)),
-                                                        (fixed::ACCENT_SWATCHES[6].0, fixed::ACCENT_SWATCHES[6].1, rgb(fixed::ACCENT_SWATCHES[6].2)),
-                                                    ];
-                                                    for (name, hex, col) in swatches {
-                                                        let is_active = self.settings.custom_primary_color.as_deref() == Some(hex);
-                                                        let (btn_rect, btn_resp) =
-                                                            ui.allocate_exact_size(Vec2::new(98.0, 30.0), Sense::click());
-                                                        let fill_c = if is_active {
-                                                            pal.bg_selected
-                                                        } else if btn_resp.hovered() {
-                                                            pal.bg_hover
-                                                        } else {
-                                                            pal.bg_input
-                                                        };
-                                                        let stroke_c = if is_active {
-                                                            pal.primary
-                                                        } else if btn_resp.hovered() {
-                                                            pal.text_secondary
-                                                        } else {
-                                                            pal.border
-                                                        };
-                                                        ui.painter().rect_filled(btn_rect, Rounding::same(8.0), fill_c);
-                                                        ui.painter().rect_stroke(
-                                                            btn_rect,
-                                                            Rounding::same(8.0),
-                                                            Stroke::new(
-                                                                if is_active { 1.5_f32 } else { 1.0_f32 },
-                                                                stroke_c,
-                                                            ),
-                                                        );
-                                                        let circle_center = Pos2::new(btn_rect.left() + 14.0, btn_rect.center().y);
-                                                        ui.painter().circle_filled(circle_center, 6.0, col);
-                                                        ui.painter().text(
-                                                            Pos2::new(btn_rect.left() + 26.0, btn_rect.center().y),
-                                                            egui::Align2::LEFT_CENTER,
-                                                            name,
-                                                            role_font_weighted(TextRole::Caption, if is_active { Weight::SemiBold } else { Weight::Regular }),
-                                                            if is_active { pal.primary } else { pal.text_primary },
-                                                        );
-                                                        if btn_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                                                            self.settings.custom_primary_color = Some(hex.to_string());
-                                                            color_changed = true;
-                                                        }
-                                                    }
-                                                });
-
-                                                settings_row_divider(ui, card_w, pal);
-
-                                                ui.label(
-                                                    RichText::new("Tùy chỉnh màu chi tiết")
-                                                        .color(pal.text_secondary)
-                                                        .role(TextRole::Label)
-                                                        .strong(),
-                                                );
-                                                ui.add_space(6.0);
-
-                                                let mut cur_primary = self
-                                                    .settings
-                                                    .custom_primary_color
-                                                    .as_deref()
-                                                    .and_then(crate::gui::theme::parse_hex_color)
-                                                    .unwrap_or(pal.primary);
-                                                ui.horizontal(|ui| {
-                                                    ui.label(RichText::new("Màu chủ đạo").color(pal.text_primary).role(TextRole::Label));
-                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                        if self.settings.custom_primary_color.is_some() {
-                                                            let rst = egui::Button::new(
-                                                                RichText::new(lucide::REFRESH)
-                                                                    .icon_size(12.0)
-                                                                    .color(pal.text_primary),
-                                                            )
-                                                            .fill(settings_btn_fill_secondary(pal))
-                                                            .stroke(Stroke::new(1.0_f32, pal.border))
-                                                            .rounding(Rounding::same(6.0))
-                                                            .min_size(Vec2::splat(28.0));
-                                                            if ui
-                                                                .add(rst)
-                                                                .on_hover_cursor(CursorIcon::PointingHand)
-                                                                .on_hover_text_named("Khôi phục mặc định")
-                                                                .clicked()
-                                                            {
-                                                                self.settings.custom_primary_color = None;
-                                                                color_changed = true;
-                                                            }
-                                                        }
-                                                        ui.label(
-                                                            RichText::new(crate::gui::theme::format_hex_color(cur_primary))
-                                                                .color(pal.text_secondary)
-                                                                .monospace()
-                                                                .role(TextRole::Label),
-                                                        );
-                                                        if ui.color_edit_button_srgba(&mut cur_primary).changed() {
-                                                            self.settings.custom_primary_color =
-                                                                Some(crate::gui::theme::format_hex_color(cur_primary));
-                                                            color_changed = true;
-                                                        }
-                                                    });
-                                                });
-                                                ui.add_space(6.0);
-
-                                                let mut cur_accent = self
-                                                    .settings
-                                                    .custom_accent_color
-                                                    .as_deref()
-                                                    .and_then(crate::gui::theme::parse_hex_color)
-                                                    .unwrap_or(pal.accent_online);
-                                                ui.horizontal(|ui| {
-                                                    ui.label(RichText::new("Màu điểm nhấn & trạng thái").color(pal.text_primary).role(TextRole::Label));
-                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                        if self.settings.custom_accent_color.is_some() {
-                                                            let rst = egui::Button::new(
-                                                                RichText::new(lucide::REFRESH)
-                                                                    .icon_size(12.0)
-                                                                    .color(pal.text_primary),
-                                                            )
-                                                            .fill(settings_btn_fill_secondary(pal))
-                                                            .stroke(Stroke::new(1.0_f32, pal.border))
-                                                            .rounding(Rounding::same(6.0))
-                                                            .min_size(Vec2::splat(28.0));
-                                                            if ui
-                                                                .add(rst)
-                                                                .on_hover_cursor(CursorIcon::PointingHand)
-                                                                .on_hover_text_named("Khôi phục mặc định")
-                                                                .clicked()
-                                                            {
-                                                                self.settings.custom_accent_color = None;
-                                                                color_changed = true;
-                                                            }
-                                                        }
-                                                        ui.label(
-                                                            RichText::new(crate::gui::theme::format_hex_color(cur_accent))
-                                                                .color(pal.text_secondary)
-                                                                .monospace()
-                                                                .role(TextRole::Label),
-                                                        );
-                                                        if ui.color_edit_button_srgba(&mut cur_accent).changed() {
-                                                            self.settings.custom_accent_color =
-                                                                Some(crate::gui::theme::format_hex_color(cur_accent));
-                                                            color_changed = true;
-                                                        }
-                                                    });
-                                                });
-                                                ui.add_space(6.0);
-
-                                                let mut cur_bubble_out = self
-                                                    .settings
-                                                    .custom_bubble_out_bg
-                                                    .as_deref()
-                                                    .and_then(crate::gui::theme::parse_hex_color)
-                                                    .unwrap_or(pal.bubble_out_bg);
-                                                ui.horizontal(|ui| {
-                                                    ui.label(RichText::new("Bong bóng tin nhắn gửi đi").color(pal.text_primary).role(TextRole::Label));
-                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                        if self.settings.custom_bubble_out_bg.is_some() {
-                                                            let rst = egui::Button::new(
-                                                                RichText::new(lucide::REFRESH)
-                                                                    .icon_size(12.0)
-                                                                    .color(pal.text_primary),
-                                                            )
-                                                            .fill(settings_btn_fill_secondary(pal))
-                                                            .stroke(Stroke::new(1.0_f32, pal.border))
-                                                            .rounding(Rounding::same(6.0))
-                                                            .min_size(Vec2::splat(28.0));
-                                                            if ui
-                                                                .add(rst)
-                                                                .on_hover_cursor(CursorIcon::PointingHand)
-                                                                .on_hover_text_named("Khôi phục mặc định")
-                                                                .clicked()
-                                                            {
-                                                                self.settings.custom_bubble_out_bg = None;
-                                                                color_changed = true;
-                                                            }
-                                                        }
-                                                        ui.label(
-                                                            RichText::new(crate::gui::theme::format_hex_color(cur_bubble_out))
-                                                                .color(pal.text_secondary)
-                                                                .monospace()
-                                                                .role(TextRole::Label),
-                                                        );
-                                                        if ui.color_edit_button_srgba(&mut cur_bubble_out).changed() {
-                                                            self.settings.custom_bubble_out_bg =
-                                                                Some(crate::gui::theme::format_hex_color(cur_bubble_out));
-                                                            color_changed = true;
-                                                        }
-                                                    });
-                                                });
-                                                ui.add_space(6.0);
-
-                                                let mut cur_bubble_in = self
-                                                    .settings
-                                                    .custom_bubble_in_bg
-                                                    .as_deref()
-                                                    .and_then(crate::gui::theme::parse_hex_color)
-                                                    .unwrap_or(pal.bubble_in_bg);
-                                                ui.horizontal(|ui| {
-                                                    ui.label(RichText::new("Bong bóng tin nhắn nhận").color(pal.text_primary).role(TextRole::Label));
-                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                        if self.settings.custom_bubble_in_bg.is_some() {
-                                                            let rst = egui::Button::new(
-                                                                RichText::new(lucide::REFRESH)
-                                                                    .icon_size(12.0)
-                                                                    .color(pal.text_primary),
-                                                            )
-                                                            .fill(settings_btn_fill_secondary(pal))
-                                                            .stroke(Stroke::new(1.0_f32, pal.border))
-                                                            .rounding(Rounding::same(6.0))
-                                                            .min_size(Vec2::splat(28.0));
-                                                            if ui
-                                                                .add(rst)
-                                                                .on_hover_cursor(CursorIcon::PointingHand)
-                                                                .on_hover_text_named("Khôi phục mặc định")
-                                                                .clicked()
-                                                            {
-                                                                self.settings.custom_bubble_in_bg = None;
-                                                                color_changed = true;
-                                                            }
-                                                        }
-                                                        ui.label(
-                                                            RichText::new(crate::gui::theme::format_hex_color(cur_bubble_in))
-                                                                .color(pal.text_secondary)
-                                                                .monospace()
-                                                                .role(TextRole::Label),
-                                                        );
-                                                        if ui.color_edit_button_srgba(&mut cur_bubble_in).changed() {
-                                                            self.settings.custom_bubble_in_bg =
-                                                                Some(crate::gui::theme::format_hex_color(cur_bubble_in));
-                                                            color_changed = true;
-                                                        }
-                                                    });
-                                                });
-
-                                                settings_row_divider(ui, card_w, pal);
-
-                                                ui.label(
-                                                    RichText::new("Xem trước")
-                                                        .color(pal.text_secondary)
-                                                        .role(TextRole::Label)
-                                                        .strong(),
-                                                );
-                                                ui.add_space(6.0);
-                                                egui::Frame::none()
-                                                    .fill(pal.bg_chat_canvas)
-                                                    .stroke(Stroke::new(1.0_f32, pal.border))
-                                                    .rounding(Rounding::same(8.0))
-                                                    .inner_margin(Margin::symmetric(12.0, 10.0))
-                                                    .show(ui, |ui| {
-                                                        ui.set_min_width((card_w - 24.0).max(160.0));
-                                                        ui.horizontal(|ui| {
-                                                            let lum_in = 0.299 * (cur_bubble_in.r() as f32)
-                                                                + 0.587 * (cur_bubble_in.g() as f32)
-                                                                + 0.114 * (cur_bubble_in.b() as f32);
-                                                            let in_text_col = if lum_in > 140.0 {
-                                                                rgb(fixed::PREVIEW_TEXT_ON_LIGHT)
-                                                            } else {
-                                                                rgb(fixed::PREVIEW_IN_TEXT_ON_DARK)
-                                                            };
-                                                            let in_meta_col = if lum_in > 140.0 {
-                                                                rgb(fixed::PREVIEW_IN_META_ON_LIGHT)
-                                                            } else {
-                                                                rgb(fixed::PREVIEW_IN_META_ON_DARK)
-                                                            };
-                                                            egui::Frame::none()
-                                                                .fill(cur_bubble_in)
-                                                                .stroke(Stroke::new(1.0_f32, pal.bubble_in_border))
-                                                                .rounding(Rounding::same(8.0))
-                                                                .inner_margin(Margin::symmetric(10.0, 8.0))
-                                                                .show(ui, |ui| {
-                                                                    ui.vertical(|ui| {
-                                                                        ui.label(
-                                                                            RichText::new("Chào bạn! Màu sắc và phông chữ mới hiển thị thế nào?")
-                                                                                .color(in_text_col)
-                                                                                .role(TextRole::Label),
-                                                                        );
-                                                                        ui.label(RichText::new("10:45").color(in_meta_col).role(TextRole::Caption));
-                                                                    });
-                                                                });
-                                                        });
-                                                        ui.add_space(6.0);
-                                                        ui.horizontal(|ui| {
-                                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                                let lum_out = 0.299 * (cur_bubble_out.r() as f32)
-                                                                    + 0.587 * (cur_bubble_out.g() as f32)
-                                                                    + 0.114 * (cur_bubble_out.b() as f32);
-                                                                let out_text_col = if lum_out > 140.0 {
-                                                                    rgb(fixed::PREVIEW_TEXT_ON_LIGHT)
-                                                                } else {
-                                                                    rgb(fixed::PREVIEW_OUT_TEXT_ON_DARK)
-                                                                };
-                                                                let out_meta_col = if lum_out > 140.0 {
-                                                                    rgb(fixed::PREVIEW_OUT_META_ON_LIGHT)
-                                                                } else {
-                                                                    rgb(fixed::PREVIEW_OUT_META_ON_DARK)
-                                                                };
-                                                                egui::Frame::none()
-                                                                    .fill(cur_bubble_out)
-                                                                    .rounding(Rounding::same(8.0))
-                                                                    .inner_margin(Margin::symmetric(10.0, 8.0))
-                                                                    .show(ui, |ui| {
-                                                                        ui.vertical(|ui| {
-                                                                            ui.label(
-                                                                                RichText::new("Rất rõ ràng, giao diện cập nhật tức thì!")
-                                                                                    .color(out_text_col)
-                                                                                    .role(TextRole::Label),
-                                                                            );
-                                                                            ui.label(RichText::new("10:46 · Đã gửi").color(out_meta_col).role(TextRole::Caption));
-                                                                        });
-                                                                    });
-                                                            });
-                                                        });
-                                                    });
-
-                                                ui.add_space(10.0);
-                                                ui.horizontal(|ui| {
-                                                    if settings_btn_secondary(ui, "Khôi phục mặc định", pal).clicked() {
-                                                        self.settings.font_family = crate::gui::DEFAULT_FONT_CHOICE.into();
-                                                        self.settings.font_scale = 1.0;
-                                                        self.settings.conversation_density = crate::gui::ConversationDensity::Standard;
-                                                        self.settings.custom_primary_color = None;
-                                                        self.settings.custom_accent_color = None;
-                                                        self.settings.custom_bubble_out_bg = None;
-                                                        self.settings.custom_bubble_in_bg = None;
-                                                        ui.ctx().set_zoom_factor(1.0);
-                                                        crate::gui::theme::setup_custom_fonts_with_choice(ui.ctx(), crate::gui::DEFAULT_FONT_CHOICE);
-                                                        self.theme_dirty = true;
-                                                        self.settings.save();
-                                                        ui.ctx().request_repaint();
-                                                        self.show_toast("Đã khôi phục cài đặt phông chữ và màu sắc về mặc định");
-                                                    }
-                                                });
-
-                                                if color_changed {
-                                                    self.theme_dirty = true;
-                                                    self.settings.save();
-                                                    ui.ctx().request_repaint();
-                                                }
-                                            });
-                                            ui.add_space(16.0);
-
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Hình nền trò chuyện",
-                                                None,
-                                                None,
-                                                pal,
-                                            );
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                settings_toggle_row(
-                                                    ui,
-                                                    card_w,
-                                                    "Dùng ảnh đại diện làm hình nền trò chuyện",
-                                                    None,
-                                                    &mut self.settings.use_avatar_as_wallpaper,
-                                                    pal,
-                                                );
-                                            });
-                                            ui.add_space(16.0);
-
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Chủ đề & Bộ nhãn dán tùy chỉnh",
-                                                Some("Tùy biến giao diện qua tệp chủ đề hoặc nạp thêm bộ nhãn dán ngoài"),
-                                                None,
-                                                pal,
-                                            );
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                ui.horizontal_wrapped(|ui| {
-                                                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
-                                                    if settings_btn_secondary(ui, "Xuất mẫu theme.json", pal).clicked() {
-                                                        export_theme_tpl = true;
-                                                    }
-                                                    if settings_btn_secondary(ui, "Tải lại theme.json", pal).clicked() {
-                                                        reload_theme_json = true;
-                                                    }
-                                                    if settings_btn_secondary(ui, "Xuất mẫu nhãn dán JSON", pal).clicked() {
-                                                        export_sticker_tpl = true;
-                                                    }
-                                                    if settings_btn_secondary(ui, "Nạp lại bộ nhãn dán", pal).clicked() {
-                                                        reload_sticker_json = true;
-                                                    }
-                                                });
-                                            });
+                                            self.settings_tab_appearance(ui, pal, inner_w, card_w, &mut acts);
                                         }
                                         SettingsTab::Notifications => {
-                                            #[cfg(target_os = "macos")]
-                                            {
-                                                settings_section_header(
-                                                    ui,
-                                                    inner_w,
-                                                    "Quyền thông báo macOS",
-                                                    Some("Cho phép gửi thông báo trực tiếp qua hệ thống macOS"),
-                                                    None,
-                                                    pal,
-                                                );
-                                                settings_card_frame(pal).show(ui, |ui| {
-                                                    ui.set_min_width(card_w);
-                                                    ui.set_max_width(card_w);
-                                                    let authorization = &self.notification_authorization;
-                                                    let auth_label = if authorization.pending.is_some() {
-                                                        "Đang kiểm tra quyền…".to_owned()
-                                                    } else {
-                                                        match &authorization.result {
-                                                            Some(Ok(status)) => status.label().to_owned(),
-                                                            Some(Err(error)) => error.to_string(),
-                                                            None => "Chưa kiểm tra quyền thông báo".to_owned(),
-                                                        }
-                                                    };
-                                                    ui.label(
-                                                        RichText::new(auth_label)
-                                                            .color(pal.text_primary)
-                                                            .role(TextRole::Label)
-                                                            .strong(),
-                                                    );
-                                                    ui.add_space(8.0);
-                                                    let ready = authorization.pending.is_none();
-                                                    ui.horizontal(|ui| {
-                                                        let refresh = ui
-                                                            .add_enabled_ui(ready, |ui| {
-                                                                settings_btn_secondary(ui, "Đọc lại quyền", pal)
-                                                            })
-                                                            .inner
-                                                            .clicked();
-                                                        let request = ui
-                                                            .add_enabled_ui(ready, |ui| {
-                                                                settings_btn_primary(ui, "Yêu cầu quyền macOS", pal)
-                                                            })
-                                                            .inner
-                                                            .clicked();
-                                                        if refresh || request {
-                                                            if let Some(request_id) = self.notification_authorization.begin() {
-                                                                let command = if request {
-                                                                    WorkerCmd::RequestNotificationAuthorization { request_id }
-                                                                } else {
-                                                                    WorkerCmd::ReadNotificationAuthorization { request_id }
-                                                                };
-                                                                if worker::WORKER_TX.get().map(|tx| tx.send(command).is_ok()) != Some(true) {
-                                                                    self.notification_authorization.finish(request_id, Err(crate::native_notifications::NotificationError::Io));
-                                                                }
-                                                            }
-                                                        }
-                                                    });
-                                                });
-                                                ui.add_space(16.0);
-                                            }
-
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Thông báo tin nhắn mới",
-                                                Some("Hiển thị thông báo nổi trên màn hình khi có tin nhắn mới"),
-                                                None,
-                                                pal,
-                                            );
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                ui.horizontal(|ui| {
-                                                    let col_w = ((card_w - 28.0) * 0.5).clamp(116.0, 168.0);
-                                                    let gap = 18.0_f32;
-                                                    let total_w = col_w * 2.0 + gap;
-                                                    let left_pad = ((card_w - total_w) * 0.5).max(0.0);
-                                                    if left_pad > 0.0 {
-                                                        ui.add_space(left_pad);
-                                                    }
-                                                    ui.spacing_mut().item_spacing.x = gap;
-                                                    for (en_val, label) in [(true, "Bật"), (false, "Tắt")] {
-                                                        let selected = self.settings.enable_notifications == en_val;
-                                                        ui.allocate_ui_with_layout(
-                                                            Vec2::new(col_w, 118.0),
-                                                            Layout::top_down(Align::Center),
-                                                            |ui| {
-                                                                let (lap_r, l_resp) = ui.allocate_exact_size(
-                                                                    Vec2::new(152.0, 90.0),
-                                                                    Sense::click(),
-                                                                );
-                                                                let bg_c = if selected {
-                                                                    pal.bg_selected
-                                                                } else if l_resp.hovered() {
-                                                                    pal.bg_hover
-                                                                } else {
-                                                                    pal.bg_input
-                                                                };
-                                                                let stroke_c = if selected {
-                                                                    pal.primary
-                                                                } else if l_resp.hovered() {
-                                                                    pal.text_secondary
-                                                                } else {
-                                                                    pal.border
-                                                                };
-                                                                ui.painter().rect_filled(lap_r, Rounding::same(8.0), bg_c);
-                                                                ui.painter().rect_stroke(
-                                                                    lap_r,
-                                                                    Rounding::same(8.0),
-                                                                    Stroke::new(
-                                                                        if selected { 1.5_f32 } else { 1.0_f32 },
-                                                                        stroke_c,
-                                                                    ),
-                                                                );
-                                                                let scr_r = Rect::from_min_max(
-                                                                    Pos2::new(lap_r.left() + 18.0, lap_r.top() + 10.0),
-                                                                    Pos2::new(lap_r.right() - 18.0, lap_r.bottom() - 20.0),
-                                                                );
-                                                                ui.painter().rect_stroke(
-                                                                    scr_r,
-                                                                    Rounding::same(4.0),
-                                                                    Stroke::new(1.4_f32, stroke_c),
-                                                                );
-                                                                let base_r = Rect::from_min_max(
-                                                                    Pos2::new(lap_r.left() + 10.0, lap_r.bottom() - 19.0),
-                                                                    Pos2::new(lap_r.right() - 10.0, lap_r.bottom() - 11.0),
-                                                                );
-                                                                ui.painter().rect_stroke(
-                                                                    base_r,
-                                                                    Rounding::same(3.0),
-                                                                    Stroke::new(1.4_f32, stroke_c),
-                                                                );
-                                                                if en_val {
-                                                                    let toast_r = Rect::from_min_size(
-                                                                        Pos2::new(scr_r.right() - 56.0, scr_r.top() + 8.0),
-                                                                        Vec2::new(48.0, 18.0),
-                                                                    );
-                                                                    ui.painter().rect_filled(
-                                                                        toast_r,
-                                                                        Rounding::same(3.0),
-                                                                        pal.primary,
-                                                                    );
-                                                                }
-                                                                ui.add_space(6.0);
-                                                                let (lbl_r, r_resp) = ui.allocate_exact_size(
-                                                                    Vec2::new(col_w, 20.0),
-                                                                    Sense::click(),
-                                                                );
-                                                                let dot_c = Pos2::new(
-                                                                    lbl_r.center().x - 18.0,
-                                                                    lbl_r.center().y,
-                                                                );
-                                                                if selected {
-                                                                    ui.painter().circle_stroke(
-                                                                        dot_c,
-                                                                        6.0,
-                                                                        Stroke::new(1.5_f32, pal.primary),
-                                                                    );
-                                                                    ui.painter().circle_filled(dot_c, 3.0, pal.primary);
-                                                                } else {
-                                                                    ui.painter().circle_stroke(
-                                                                        dot_c,
-                                                                        6.0,
-                                                                        Stroke::new(1.2_f32, pal.border),
-                                                                    );
-                                                                }
-                                                                ui.painter().text(
-                                                                    Pos2::new(dot_c.x + 12.0, lbl_r.center().y),
-                                                                    egui::Align2::LEFT_CENTER,
-                                                                    label,
-                                                                    role_font_weighted(TextRole::Label, if selected { Weight::SemiBold } else { Weight::Regular }),
-                                                                    if selected { pal.primary } else { pal.text_primary },
-                                                                );
-                                                                if l_resp
-                                                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                                                    .clicked()
-                                                                    || r_resp
-                                                                        .on_hover_cursor(CursorIcon::PointingHand)
-                                                                        .clicked()
-                                                                {
-                                                                    self.settings.enable_notifications = en_val;
-                                                                }
-                                                            },
-                                                        );
-                                                    }
-                                                });
-                                            });
-                                            ui.add_space(16.0);
-
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Âm thanh thông báo",
-                                                None,
-                                                None,
-                                                pal,
-                                            );
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                settings_toggle_row(
-                                                    ui,
-                                                    card_w,
-                                                    "Phát âm thanh khi có tin nhắn mới",
-                                                    None,
-                                                    &mut self.settings.play_notification_sound,
-                                                    pal,
-                                                );
-                                            });
-                                            ui.add_space(16.0);
-
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Bong bóng chat ở khay hệ thống",
-                                                Some("Chọn cách hiển thị thông báo nổi khi có tin nhắn mới ở khay hệ thống"),
-                                                None,
-                                                pal,
-                                            );
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                let modes = [
-                                                    super::TrayBubbleMode::Full,
-                                                    super::TrayBubbleMode::Simple,
-                                                    super::TrayBubbleMode::Off,
-                                                ];
-                                                for (idx, mode) in modes.into_iter().enumerate() {
-                                                    if idx > 0 {
-                                                        settings_row_divider(ui, card_w, pal);
-                                                    }
-                                                    let selected = self.settings.tray_bubble_mode == mode;
-                                                    if settings_radio_row(
-                                                        ui,
-                                                        card_w,
-                                                        selected,
-                                                        mode.label(),
-                                                        Some(mode.description()),
-                                                        pal,
-                                                    ) {
-                                                        self.settings.tray_bubble_mode = mode;
-                                                        if mode == super::TrayBubbleMode::Off {
-                                                            self.incoming_popup = None;
-                                                        }
-                                                        self.settings.save();
-                                                    }
-                                                }
-                                            });
+                                            self.settings_tab_notifications(ui, pal, inner_w, card_w);
                                         }
                                         SettingsTab::Messages => {
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Tổ chức & Soạn thảo nhanh",
-                                                None,
-                                                None,
-                                                pal,
-                                            );
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                settings_toggle_row(
-                                                    ui,
-                                                    card_w,
-                                                    "Tin nhắn nhanh",
-                                                    Some("Cho phép chèn nhanh các câu trả lời đã lưu từ thanh soạn thảo"),
-                                                    &mut self.settings.quick_messages_enabled,
-                                                    pal,
-                                                );
-                                                settings_row_divider(ui, card_w, pal);
-                                                if settings_toggle_row(
-                                                    ui,
-                                                    card_w,
-                                                    "Chia mục Ưu tiên và Khác",
-                                                    Some("Tách danh sách trò chuyện thành hai thẻ Ưu tiên và Khác"),
-                                                    &mut self.settings.split_priority_inbox,
-                                                    pal,
-                                                )
-                                                .changed()
-                                                {
-                                                    let enabled = self.settings.split_priority_inbox;
-                                                    self.on_split_priority_inbox_toggled(enabled, !enabled);
-                                                }
-                                            });
-                                            ui.add_space(16.0);
-
-                                            ui.allocate_ui(Vec2::new(inner_w, 22.0), |ui| {
-                                                ui.set_width(inner_w);
-                                                ui.horizontal(|ui| {
-                                                    ui.vertical(|ui| {
-                                                        ui.set_max_width((inner_w - 154.0).max(160.0));
-                                                        ui.label(
-                                                            RichText::new("Phản hồi nhanh khi từ chối cuộc gọi")
-                                                                .color(pal.text_primary)
-                                                                .role(TextRole::Label)
-                                                                .strong(),
-                                                        );
-                                                        ui.label(
-                                                            RichText::new("Từ chối cuộc gọi đến kèm tin nhắn soạn sẵn (tối đa 5 mẫu)")
-                                                                .color(pal.text_muted)
-                                                                .role(TextRole::Caption),
-                                                        );
-                                                    });
-                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                        if settings_btn_secondary(ui, "Khôi phục mặc định", pal).clicked() {
-                                                            self.settings.quick_reply_items =
-                                                                crate::gui::default_quick_reply_items();
-                                                            self.settings.save();
-                                                        }
-                                                    });
-                                                });
-                                            });
-                                            ui.add_space(6.0);
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                settings_toggle_row(
-                                                    ui,
-                                                    card_w,
-                                                    "Bật tính năng phản hồi nhanh",
-                                                    None,
-                                                    &mut self.settings.quick_reply_enabled,
-                                                    pal,
-                                                );
-                                                settings_row_divider(ui, card_w, pal);
-
-                                                let mut remove_idx: Option<usize> = None;
-                                                let mut qr_changed = false;
-                                                let row_gap = ui.spacing().item_spacing.x;
-                                                let del_w = 30.0_f32;
-                                                let input_w = (card_w - del_w - row_gap).max(120.0);
-                                                for (idx, item) in
-                                                    self.settings.quick_reply_items.iter_mut().enumerate()
-                                                {
-                                                    ui.horizontal(|ui| {
-                                                        if ui
-                                                            .add_sized(
-                                                                [input_w, 30.0],
-                                                                egui::TextEdit::singleline(item)
-                                                                    .vertical_align(Align::Center)
-                                                                    .char_limit(120),
-                                                            )
-                                                            .changed()
-                                                        {
-                                                            qr_changed = true;
-                                                        }
-                                                        if ui
-                                                            .add(
-                                                                egui::Button::new(
-                                                                    RichText::new(lucide::X)
-                                                                        .color(pal.danger_text)
-                                                                        .icon_size(13.0),
-                                                                )
-                                                                .fill(pal.soft_tint(pal.danger))
-                                                                .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.danger)))
-                                                                .rounding(Rounding::same(6.0))
-                                                                .min_size(Vec2::new(del_w, 30.0)),
-                                                            )
-                                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                                            .on_hover_text_named("Xóa mẫu này")
-                                                            .clicked()
-                                                        {
-                                                            remove_idx = Some(idx);
-                                                        }
-                                                    });
-                                                    ui.add_space(4.0);
-                                                }
-                                                if qr_changed {
-                                                    self.settings.save();
-                                                }
-                                                if let Some(ri) = remove_idx {
-                                                    if ri < self.settings.quick_reply_items.len() {
-                                                        self.settings.quick_reply_items.remove(ri);
-                                                        self.settings.save();
-                                                    }
-                                                }
-                                                if self.settings.quick_reply_items.len() < 5 {
-                                                    let add_w = 78.0_f32;
-                                                    let draft_w = (card_w - add_w - row_gap).max(120.0);
-                                                    ui.horizontal(|ui| {
-                                                        let resp = ui.add_sized(
-                                                            [draft_w, 30.0],
-                                                            egui::TextEdit::singleline(
-                                                                &mut self.settings.quick_reply_draft,
-                                                            )
-                                                            .vertical_align(Align::Center)
-                                                            .hint_text("Nhập mẫu phản hồi nhanh mới…")
-                                                            .char_limit(120),
-                                                        );
-                                                        let enter = resp.lost_focus()
-                                                            && ui.input(|i| i.key_pressed(Key::Enter));
-                                                        let add_btn = egui::Button::new(
-                                                            RichText::new("+ Thêm")
-                                                                .role(TextRole::Label)
-                                                                .color(pal.primary_fg)
-                                                                .strong(),
-                                                        )
-                                                        .fill(pal.primary)
-                                                        .stroke(Stroke::NONE)
-                                                        .rounding(Rounding::same(8.0))
-                                                        .min_size(Vec2::new(add_w, 30.0));
-                                                        if (ui
-                                                            .add(add_btn)
-                                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                                            .clicked()
-                                                            || enter)
-                                                            && !self
-                                                                .settings
-                                                                .quick_reply_draft
-                                                                .trim()
-                                                                .is_empty()
-                                                        {
-                                                            let text = self
-                                                                .settings
-                                                                .quick_reply_draft
-                                                                .trim()
-                                                                .chars()
-                                                                .take(120)
-                                                                .collect::<String>();
-                                                            self.settings.quick_reply_items.push(text);
-                                                            self.settings.quick_reply_draft.clear();
-                                                            self.settings.save();
-                                                        }
-                                                    });
-                                                }
-                                            });
-                                            ui.add_space(16.0);
-
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Thiết lập ẩn trò chuyện",
-                                                Some("Bảo vệ các cuộc trò chuyện riêng tư bằng mã PIN 4 số riêng biệt"),
-                                                None,
-                                                pal,
-                                            );
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                if self.settings.has_hidden_chat_pin() {
-                                                    let hidden_cnt = self.settings.hidden_threads.len();
-                                                    ui.horizontal_wrapped(|ui| {
-                                                        ui.label(
-                                                            RichText::new(lucide::LOCK)
-                                                                .color(pal.accent_online)
-                                                                .icon_size(13.0),
-                                                        );
-                                                        ui.label(
-                                                            RichText::new("Đang bật · Đã thiết lập mã PIN 4 số")
-                                                                .color(pal.accent_online)
-                                                                .role(TextRole::Body)
-                                                                .strong(),
-                                                        );
-                                                    });
-                                                    ui.add_space(2.0);
-                                                    ui.label(
-                                                        RichText::new(format!(
-                                                            "Đang ẩn {hidden_cnt} cuộc trò chuyện · Gõ mã PIN hoặc tên vào ô Tìm kiếm để mở lại."
-                                                        ))
-                                                        .color(pal.text_muted)
-                                                        .role(TextRole::Caption),
-                                                    );
-                                                    ui.add_space(10.0);
-                                                    ui.horizontal_wrapped(|ui| {
-                                                        if settings_btn_secondary(ui, "Đổi mã PIN", pal).clicked() {
-                                                            self.open_hidden_pin_modal(HiddenPinAction::Change);
-                                                        }
-                                                        if !self.unlocked_hidden_threads.is_empty()
-                                                            && settings_btn_secondary(ui, "Khoá lại ngay", pal).clicked()
-                                                        {
-                                                            self.unlocked_hidden_threads.clear();
-                                                            let cur_hidden = self
-                                                                .threads
-                                                                .get(self.selected_thread_index)
-                                                                .is_some_and(|t| {
-                                                                    self.is_thread_hidden(&t.id, t.presentation.hidden)
-                                                                });
-                                                            if cur_hidden {
-                                                                if let Some(next_idx) = self.threads.iter().position(|t| {
-                                                                    !self.is_thread_hidden(&t.id, t.presentation.hidden)
-                                                                }) {
-                                                                    self.switch_thread_with_draft(next_idx);
-                                                                }
-                                                            }
-                                                            self.thread_list_cache = None;
-                                                            self.show_toast("Đã khoá lại các cuộc trò chuyện ẩn");
-                                                        }
-                                                        if settings_btn_danger(ui, "Tắt mã PIN", pal).clicked() {
-                                                            self.open_hidden_pin_modal(HiddenPinAction::Disable);
-                                                        }
-                                                        if settings_btn_secondary(ui, "Quên mã PIN", pal).clicked() {
-                                                            self.open_hidden_pin_modal(HiddenPinAction::ResetAll);
-                                                        }
-                                                    });
-                                                } else {
-                                                    ui.horizontal(|ui| {
-                                                        ui.vertical(|ui| {
-                                                            ui.set_max_width((card_w - 180.0).max(140.0));
-                                                            ui.label(
-                                                                RichText::new("Chưa thiết lập mã PIN ẩn trò chuyện")
-                                                                    .color(pal.text_secondary)
-                                                                    .role(TextRole::Label),
-                                                            );
-                                                        });
-                                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                            if settings_btn_primary(ui, "Thiết lập mã PIN 4 số", pal).clicked() {
-                                                                self.open_hidden_pin_modal(HiddenPinAction::Setup);
-                                                            }
-                                                        });
-                                                    });
-                                                }
-                                            });
-                                            ui.add_space(16.0);
-
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Hiển thị nội dung file Excel",
-                                                Some("Định dạng hiển thị khi dán dữ liệu bảng tính vào khung chat"),
-                                                None,
-                                                pal,
-                                            );
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                for (idx, (val, lbl)) in [
-                                                    ("image", "Dạng hình ảnh"),
-                                                    ("text", "Dạng văn bản"),
-                                                    ("ask", "Luôn hỏi khi dán"),
-                                                ]
-                                                .into_iter()
-                                                .enumerate()
-                                                {
-                                                    if idx > 0 {
-                                                        settings_row_divider(ui, card_w, pal);
-                                                    }
-                                                    if settings_radio_row(
-                                                        ui,
-                                                        card_w,
-                                                        self.settings.excel_paste_mode == val,
-                                                        lbl,
-                                                        None,
-                                                        pal,
-                                                    ) {
-                                                        self.settings.excel_paste_mode = val.into();
-                                                    }
-                                                }
-                                            });
-                                            ui.add_space(16.0);
-
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Phím tắt gửi tin nhắn",
-                                                None,
-                                                None,
-                                                pal,
-                                            );
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                for (idx, (val, lbl)) in [
-                                                    ("enter", "Enter để gửi (Shift + Enter để xuống dòng)"),
-                                                    ("cmd_enter", "Ctrl + Enter để gửi (Enter để xuống dòng)"),
-                                                ]
-                                                .into_iter()
-                                                .enumerate()
-                                                {
-                                                    if idx > 0 {
-                                                        settings_row_divider(ui, card_w, pal);
-                                                    }
-                                                    if settings_radio_row(
-                                                        ui,
-                                                        card_w,
-                                                        self.settings.send_message_key == val,
-                                                        lbl,
-                                                        None,
-                                                        pal,
-                                                    ) {
-                                                        self.settings.send_message_key = val.into();
-                                                    }
-                                                }
-                                            });
-                                            ui.add_space(16.0);
-
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Cài đặt soạn thảo & Cuộn",
-                                                None,
-                                                None,
-                                                pal,
-                                            );
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                if settings_toggle_row(
-                                                    ui,
-                                                    card_w,
-                                                    "Hỗ trợ định dạng văn bản Markdown",
-                                                    None,
-                                                    &mut self.settings.render_markdown,
-                                                    pal,
-                                                )
-                                                .changed()
-                                                {
-                                                    self.settings.save();
-                                                }
-                                                settings_row_divider(ui, card_w, pal);
-                                                if settings_toggle_row(
-                                                    ui,
-                                                    card_w,
-                                                    "Quy tắc Zalo: *văn bản* để in đậm",
-                                                    None,
-                                                    &mut self.settings.zalo_single_star_bold,
-                                                    pal,
-                                                )
-                                                .changed()
-                                                {
-                                                    self.settings.save();
-                                                }
-                                                settings_row_divider(ui, card_w, pal);
-                                                if settings_toggle_row(
-                                                    ui,
-                                                    card_w,
-                                                    "Chỉ vẽ tin nhắn đang hiển thị (mượt hơn)",
-                                                    Some("Tắt nếu danh sách tin nhắn bị nhảy hoặc thiếu tin khi cuộn"),
-                                                    &mut self.settings.cull_chat_rows,
-                                                    pal,
-                                                )
-                                                .changed()
-                                                {
-                                                    self.settings.save();
-                                                }
-                                                settings_row_divider(ui, card_w, pal);
-                                                if settings_toggle_row(
-                                                    ui,
-                                                    card_w,
-                                                    "Nhấp đúp chuột vào tin nhắn để trả lời nhanh",
-                                                    None,
-                                                    &mut self.settings.double_click_to_reply,
-                                                    pal,
-                                                )
-                                                .changed()
-                                                {
-                                                    self.settings.save();
-                                                }
-                                                settings_row_divider(ui, card_w, pal);
-                                                if settings_toggle_row(
-                                                    ui,
-                                                    card_w,
-                                                    "Hiển thị khi người khác đang soạn tin nhắn",
-                                                    None,
-                                                    &mut self.settings.show_typing_indicator,
-                                                    pal,
-                                                )
-                                                .changed()
-                                                {
-                                                    self.settings.save();
-                                                }
-                                                settings_row_divider(ui, card_w, pal);
-                                                let spd_txt = format!("{:.1}x", self.settings.scroll_speed);
-                                                if settings_slider_row(
-                                                    ui,
-                                                    card_w,
-                                                    "Tốc độ cuộn chuột",
-                                                    &mut self.settings.scroll_speed,
-                                                    (0.5, 4.0, 0.1),
-                                                    &spd_txt,
-                                                    pal,
-                                                ) {
-                                                    self.settings.save();
-                                                }
-                                            });
+                                            self.settings_tab_messages(ui, pal, inner_w, card_w);
                                         }
                                         SettingsTab::Utilities => {
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Gợi ý nhãn dán",
-                                                None,
-                                                None,
-                                                pal,
-                                            );
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                settings_toggle_row(
-                                                    ui,
-                                                    card_w,
-                                                    "Gợi ý nhãn dán phù hợp khi soạn tin nhắn",
-                                                    None,
-                                                    &mut self.settings.suggest_stickers_while_typing,
-                                                    pal,
-                                                );
-                                            });
-                                            ui.add_space(16.0);
-
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Gợi ý khi soạn tin nhắn",
-                                                None,
-                                                None,
-                                                pal,
-                                            );
-                                            let util_label_w = (card_w - 94.0).max(140.0);
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                ui.horizontal(|ui| {
-                                                    let (b_rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
-                                                    ui.painter().rect_filled(
-                                                        b_rect,
-                                                        Rounding::same(8.0),
-                                                        pal.soft_tint(pal.danger),
-                                                    );
-                                                    draw_lucide_icon(
-                                                        ui.painter(),
-                                                        b_rect.center(),
-                                                        lucide::USER,
-                                                        15.0,
-                                                        pal.danger_text,
-                                                    );
-                                                    ui.vertical(|ui| {
-                                                        ui.set_max_width(util_label_w);
-                                                        ui.label(
-                                                            RichText::new("Gợi ý nhắc tên")
-                                                                .color(pal.text_primary)
-                                                                .role(TextRole::Body)
-                                                                .strong(),
-                                                        );
-                                                        ui.label(
-                                                            RichText::new("Gợi ý thành viên khi gõ @")
-                                                                .color(pal.text_muted)
-                                                                .role(TextRole::Caption),
-                                                        );
-                                                    });
-                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                        render_toggle_switch(ui, &mut self.settings.suggest_mentions, pal);
-                                                    });
-                                                });
-                                                settings_row_divider(ui, card_w, pal);
-                                                ui.horizontal(|ui| {
-                                                    let (b_rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
-                                                    ui.painter().rect_filled(
-                                                        b_rect,
-                                                        Rounding::same(8.0),
-                                                        pal.soft_tint(pal.primary),
-                                                    );
-                                                    ui.painter().text(
-                                                        b_rect.center(),
-                                                        egui::Align2::CENTER_CENTER,
-                                                        "GIF",
-                                                        role_font_weighted(TextRole::Caption, Weight::SemiBold),
-                                                        pal.primary_hover,
-                                                    );
-                                                    ui.vertical(|ui| {
-                                                        ui.set_max_width(util_label_w);
-                                                        ui.label(
-                                                            RichText::new("Tìm kiếm ảnh động GIF")
-                                                                .color(pal.text_primary)
-                                                                .role(TextRole::Body)
-                                                                .strong(),
-                                                        );
-                                                        ui.label(
-                                                            RichText::new("Gợi ý và tìm kiếm ảnh động theo từ khóa")
-                                                                .color(pal.text_muted)
-                                                                .role(TextRole::Caption),
-                                                        );
-                                                    });
-                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                        render_toggle_switch(ui, &mut self.settings.enable_gif_search, pal);
-                                                    });
-                                                });
-                                                settings_row_divider(ui, card_w, pal);
-                                                ui.horizontal(|ui| {
-                                                    let (b_rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
-                                                    ui.painter().rect_filled(
-                                                        b_rect,
-                                                        Rounding::same(8.0),
-                                                        pal.soft_tint(pal.accent_online),
-                                                    );
-                                                    draw_lucide_icon(
-                                                        ui.painter(),
-                                                        b_rect.center(),
-                                                        lucide::SMILE,
-                                                        15.0,
-                                                        pal.accent_online,
-                                                    );
-                                                    ui.vertical(|ui| {
-                                                        ui.set_max_width(util_label_w);
-                                                        ui.label(
-                                                            RichText::new("Tìm nhãn dán theo từ khóa")
-                                                                .color(pal.text_primary)
-                                                                .role(TextRole::Body)
-                                                                .strong(),
-                                                        );
-                                                        ui.label(
-                                                            RichText::new("Gợi ý và tìm kiếm nhãn dán nhanh")
-                                                                .color(pal.text_muted)
-                                                                .role(TextRole::Caption),
-                                                        );
-                                                    });
-                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                        render_toggle_switch(
-                                                            ui,
-                                                            &mut self.settings.enable_sticker_keyword_search,
-                                                            pal,
-                                                        );
-                                                    });
-                                                });
-                                            });
-                                            ui.add_space(16.0);
-
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Tự động trả lời & Tích hợp trợ lý AI",
-                                                None,
-                                                None,
-                                                pal,
-                                            );
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                let rules = crate::api_mcp::load_autoreply_rules();
-                                                let active_cnt = rules.iter().filter(|r| r.enabled).count();
-                                                ui.label(
-                                                    RichText::new(format!(
-                                                        "Quy tắc trả lời tự động: {active_cnt}/{} đang hoạt động",
-                                                        rules.len()
-                                                    ))
-                                                    .color(pal.text_primary)
-                                                    .role(TextRole::Label)
-                                                    .strong(),
-                                                );
-                                                ui.add_space(4.0);
-                                                ui.label(
-                                                    RichText::new("Hỗ trợ kết nối cổng API cục bộ và giao thức MCP để tích hợp với các trợ lý AI (Claude, Cursor…).")
-                                                        .color(pal.text_muted)
-                                                        .role(TextRole::Caption),
-                                                );
-                                                ui.add_space(10.0);
-                                                if settings_btn_secondary(ui, "Xuất tệp mẫu quy tắc trả lời (JSON)", pal).clicked() {
-                                                    export_autoreply_tpl = true;
-                                                }
-                                            });
-                                            ui.add_space(16.0);
-
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Cấu hình mô hình AI",
-                                                None,
-                                                None,
-                                                pal,
-                                            );
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                if let Some((mref, url)) = crate::llm::opencode_model_info() {
-                                                    egui::Frame::none()
-                                                        .fill(pal.bg_input)
-                                                        .stroke(Stroke::new(1.0_f32, pal.border))
-                                                        .rounding(Rounding::same(8.0))
-                                                        .inner_margin(Margin::symmetric(12.0, 10.0))
-                                                        .show(ui, |ui| {
-                                                            ui.set_min_width((card_w - 24.0).max(160.0));
-                                                            ui.label(
-                                                                RichText::new(format!("opencode đang dùng: {mref}"))
-                                                                    .color(pal.text_primary)
-                                                                    .role(TextRole::Label)
-                                                                    .strong(),
-                                                            );
-                                                            ui.label(
-                                                                RichText::new(format!("Endpoint: {url}"))
-                                                                    .color(pal.text_muted)
-                                                                    .role(TextRole::Caption),
-                                                            );
-                                                            ui.add_space(8.0);
-                                                            if settings_btn_secondary(ui, "Đồng bộ model từ opencode", pal).clicked() {
-                                                                let (prov_model, base) = (mref.clone(), url.clone());
-                                                                let id = crate::llm::parse_opencode_model(&prov_model)
-                                                                    .map(|(_, m)| m)
-                                                                    .unwrap_or_default();
-                                                                self.settings.llm_base_url = base;
-                                                                if self.settings.llm_model.trim().is_empty() {
-                                                                    self.settings.llm_model = id;
-                                                                }
-                                                                self.settings.save();
-                                                                self.show_toast("Đã đồng bộ endpoint từ opencode");
-                                                            }
-                                                        });
-                                                    ui.add_space(10.0);
-                                                }
-                                                ui.label(RichText::new("Base URL (tương thích OpenAI)").color(pal.text_primary).role(TextRole::Label));
-                                                ui.add_space(2.0);
-                                                ui.add_sized(
-                                                    [card_w, 30.0],
-                                                    egui::TextEdit::singleline(&mut self.settings.llm_base_url)
-                                                        .vertical_align(Align::Center)
-                                                        .hint_text("https://.../v1 — trống = theo opencode.json"),
-                                                );
-                                                ui.add_space(8.0);
-                                                ui.label(RichText::new("API key").color(pal.text_primary).role(TextRole::Label));
-                                                ui.add_space(2.0);
-                                                ui.add_sized(
-                                                    [card_w, 30.0],
-                                                    egui::TextEdit::singleline(&mut self.settings.llm_api_key)
-                                                        .vertical_align(Align::Center)
-                                                        .hint_text("sk-... (biến CTDOZ_API_KEY ưu tiên hơn)")
-                                                        .password(true),
-                                                );
-                                                ui.add_space(8.0);
-                                                ui.label(RichText::new("Tên Model").color(pal.text_primary).role(TextRole::Label));
-                                                ui.add_space(2.0);
-                                                ui.add_sized(
-                                                    [card_w, 30.0],
-                                                    egui::TextEdit::singleline(&mut self.settings.llm_model)
-                                                        .vertical_align(Align::Center)
-                                                        .hint_text("agnes-2.0-flash — trống = theo opencode.json"),
-                                                );
-                                                ui.add_space(10.0);
-                                                ui.horizontal(|ui| {
-                                                    if settings_btn_primary(ui, "Lưu", pal).clicked() {
-                                                        self.settings.save();
-                                                        self.show_toast("Đã lưu cấu hình AI");
-                                                    }
-                                                    if settings_btn_secondary(ui, "Kiểm tra kết nối", pal).clicked() {
-                                                        let ep = crate::llm::UnifiedProvider::from_settings(
-                                                            &self.settings.llm_base_url.clone(),
-                                                            &self.settings.llm_api_key.clone(),
-                                                            &self.settings.llm_model.clone(),
-                                                        )
-                                                        .ep;
-                                                        self.llm_test_result = Some(format!("{} · {}", ep.source, ep.model));
-                                                        self.llm_test_pending = true;
-                                                    }
-                                                    if let Some(ref r) = self.llm_test_result {
-                                                        ui.label(RichText::new(format!("→ {r}")).color(pal.text_secondary).role(TextRole::Label));
-                                                    }
-                                                });
-                                                ui.add_space(4.0);
-                                                ui.label(
-                                                    RichText::new("Biến môi trường CTDOZ_BASE_URL / CTDOZ_API_KEY / CTDOZ_MODEL luôn được ưu tiên.")
-                                                        .color(pal.text_muted)
-                                                        .role(TextRole::Caption),
-                                                );
-                                            });
+                                            self.settings_tab_utilities(ui, pal, inner_w, card_w, &mut acts);
                                         }
                                         SettingsTab::Update => {
-                                            let cur_ver = env!("CARGO_PKG_VERSION");
-                                            let info_opt = self.update_info.clone();
-                                            let has_update = info_opt
-                                                .as_ref()
-                                                .map(|u| u.has_update)
-                                                .unwrap_or(false);
-                                            let border_col = if has_update {
-                                                pal.accent_online
-                                            } else {
-                                                pal.border
-                                            };
-
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Phiên bản ứng dụng",
-                                                None,
-                                                None,
-                                                pal,
-                                            );
-                                            egui::Frame::none()
-                                                .fill(pal.bg_elevated)
-                                                .stroke(Stroke::new(1.0_f32, border_col))
-                                                .rounding(Rounding::same(12.0))
-                                                .inner_margin(Margin::symmetric(16.0, 12.0))
-                                                .show(ui, |ui| {
-                                                    ui.set_min_width(card_w);
-                                                    ui.set_max_width(card_w);
-
-                                                    ui.horizontal(|ui| {
-                                                        let (icon_r, _) = ui.allocate_exact_size(
-                                                            Vec2::splat(44.0),
-                                                            Sense::hover(),
-                                                        );
-                                                        if let Some(ref logo) = self.app_logo_texture {
-                                                            ui.painter().image(
-                                                                logo.id(),
-                                                                icon_r,
-                                                                Rect::from_min_max(
-                                                                    Pos2::ZERO,
-                                                                    Pos2::new(1.0, 1.0),
-                                                                ),
-                                                                Color32::WHITE,
-                                                            );
-                                                        } else {
-                                                            ui.painter().rect_filled(
-                                                                icon_r,
-                                                                Rounding::same(11.0),
-                                                                pal.soft_tint(pal.primary),
-                                                            );
-                                                            draw_lucide_icon(
-                                                                ui.painter(),
-                                                                icon_r.center(),
-                                                                lucide::SPARKLES,
-                                                                20.0,
-                                                                pal.primary_hover,
-                                                            );
-                                                        }
-
-                                                        ui.add_space(8.0);
-                                                        ui.vertical(|ui| {
-                                                            ui.horizontal(|ui| {
-                                                                ui.label(
-                                                                    RichText::new("1807zalo")
-                                                                        .role(TextRole::Title)
-                                                                        .color(pal.text_primary)
-                                                                        .strong(),
-                                                                );
-                                                                egui::Frame::none()
-                                                                    .fill(pal.soft_tint(pal.primary))
-                                                                    .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)))
-                                                                    .rounding(Rounding::same(6.0))
-                                                                    .inner_margin(Margin::symmetric(7.0, 2.0))
-                                                                    .show(ui, |ui| {
-                                                                        ui.label(
-                                                                            RichText::new(format!("v{cur_ver}"))
-                                                                                .role(TextRole::Label)
-                                                                                .color(pal.primary_hover)
-                                                                                .strong(),
-                                                                        );
-                                                                    });
-                                                            });
-                                                            ui.add_space(2.0);
-                                                            let sub_txt = if self.update_checking {
-                                                                "Đang kiểm tra bản cập nhật mới…".to_string()
-                                                            } else if let Some(ref info) = info_opt {
-                                                                if info.has_update {
-                                                                    let mb = (info.asset_size as f64) / (1024.0 * 1024.0);
-                                                                    if mb > 0.1 {
-                                                                        format!(
-                                                                            "Đã có bản cập nhật mới v{} ({mb:.1} MB)",
-                                                                            info.latest_version
-                                                                        )
-                                                                    } else {
-                                                                        format!(
-                                                                            "Đã có bản cập nhật mới v{}",
-                                                                            info.latest_version
-                                                                        )
-                                                                    }
-                                                                } else {
-                                                                    "Bạn đang sử dụng phiên bản mới nhất".to_string()
-                                                                }
-                                                            } else {
-                                                                "Tự động kiểm tra và nhận bản cập nhật mới".to_string()
-                                                            };
-                                                            let sub_col = if has_update {
-                                                                pal.accent_online
-                                                            } else {
-                                                                pal.text_secondary
-                                                            };
-                                                            ui.label(
-                                                                RichText::new(sub_txt)
-                                                                    .role(TextRole::Label)
-                                                                    .color(sub_col),
-                                                            );
-                                                        });
-                                                    });
-
-                                                    ui.add_space(10.0);
-                                                    ui.horizontal_wrapped(|ui| {
-                                                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-                                                        let mut primary_shown = false;
-                                                        if let Some(ref info) = info_opt {
-                                                            if let (true, Some(dl_url), Some(asset_name)) = (
-                                                                info.has_update,
-                                                                info.download_url.clone(),
-                                                                info.asset_name.clone(),
-                                                            ) {
-                                                                primary_shown = true;
-                                                                let upd_lbl = if self.update_downloading {
-                                                                    "Đang cập nhật…".to_string()
-                                                                } else {
-                                                                    format!("{} Cập nhật v{}", lucide::DOWNLOAD, info.latest_version)
-                                                                };
-                                                                let upd_btn = egui::Button::new(
-                                                                    RichText::new(upd_lbl)
-                                                                        .role(TextRole::Label)
-                                                                        .color(pal.primary_fg)
-                                                                        .strong(),
-                                                                )
-                                                                .wrap_mode(egui::TextWrapMode::Extend)
-                                                                .fill(pal.accent_online)
-                                                                .stroke(Stroke::NONE)
-                                                                .rounding(Rounding::same(8.0))
-                                                                .min_size(Vec2::new(132.0, 30.0));
-                                                                if ui
-                                                                    .add_enabled(!self.update_downloading, upd_btn)
-                                                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                                                    .clicked()
-                                                                    && self.flush_all_personal_notes()
-                                                                {
-                                                                    self.update_downloading = true;
-                                                                    self.update_progress = Some((0, info.asset_size));
-                                                                    if let Some(tx) = WORKER_TX.get() {
-                                                                        let _ = tx.send(WorkerCmd::DownloadAndApplyUpdate {
-                                                                            release_notes: crate::release_notes::CachedRelease {
-                                                                                version: info.latest_version.clone(),
-                                                                                body: info.release_notes.clone(),
-                                                                                url: info.html_url.clone(),
-                                                                            },
-                                                                            download_url: dl_url,
-                                                                            asset_name,
-                                                                            target_version: info.latest_version.clone(),
-                                                                            expected_sha256: info.expected_sha256.clone(),
-                                                                        });
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-
-                                                        if !primary_shown {
-                                                            let chk_lbl = if self.update_checking {
-                                                                "Đang kiểm tra…".to_string()
-                                                            } else {
-                                                                format!("{} Kiểm tra cập nhật", lucide::REFRESH)
-                                                            };
-                                                            let chk_btn = egui::Button::new(
-                                                                RichText::new(chk_lbl)
-                                                                    .role(TextRole::Label)
-                                                                    .color(pal.text_primary),
-                                                            )
-                                                            .wrap_mode(egui::TextWrapMode::Extend)
-                                                            .fill(settings_btn_fill_secondary(pal))
-                                                            .stroke(Stroke::new(1.0_f32, pal.border))
-                                                            .rounding(Rounding::same(8.0))
-                                                            .min_size(Vec2::new(146.0, 30.0));
-                                                            if ui
-                                                                .add_enabled(
-                                                                    !self.update_checking && !self.update_downloading,
-                                                                    chk_btn,
-                                                                )
-                                                                .on_hover_cursor(CursorIcon::PointingHand)
-                                                                .clicked()
-                                                            {
-                                                                self.update_checking = true;
-                                                                self.update_status.clear();
-                                                                if let Some(tx) = WORKER_TX.get() {
-                                                                    let _ = tx.send(WorkerCmd::CheckForUpdates {
-                                                                        silent: false,
-                                                                    });
-                                                                }
-                                                            }
-                                                        }
-
-                                                        let notes_btn = egui::Button::new(
-                                                            RichText::new(format!("{} Có gì mới ở v{cur_ver}", lucide::SPARKLES))
-                                                                .role(TextRole::Label)
-                                                                .color(pal.text_primary),
-                                                        )
-                                                        .wrap_mode(egui::TextWrapMode::Extend)
-                                                        .fill(settings_btn_fill_secondary(pal))
-                                                        .stroke(Stroke::new(1.0_f32, pal.border))
-                                                        .rounding(Rounding::same(8.0))
-                                                        .min_size(Vec2::new(0.0, 30.0));
-                                                        if ui
-                                                            .add(notes_btn)
-                                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                                            .on_hover_text("Xem ghi chú phát hành của phiên bản đang dùng")
-                                                            .clicked()
-                                                        {
-                                                            self.current_release_open = true;
-                                                        }
-                                                    });
-
-                                                    if self.update_downloading {
-                                                        ui.add_space(12.0);
-                                                        let (dl_bytes, tot_bytes) = self.update_progress.unwrap_or((0, 0));
-                                                        let frac = if tot_bytes > 0 {
-                                                            (dl_bytes as f32 / tot_bytes as f32).clamp(0.0, 1.0)
-                                                        } else {
-                                                            0.35
-                                                        };
-                                                        let dl_mb = dl_bytes as f64 / (1024.0 * 1024.0);
-                                                        let tot_mb = tot_bytes as f64 / (1024.0 * 1024.0);
-                                                        let p_txt = if tot_bytes > 0 {
-                                                            format!(
-                                                                "Đang tải gói cập nhật: {dl_mb:.1} / {tot_mb:.1} MB ({:.0}%)",
-                                                                frac * 100.0
-                                                            )
-                                                        } else {
-                                                            format!("Đang tải gói cập nhật: {dl_mb:.1} MB…")
-                                                        };
-                                                        render_labeled_progress_bar(ui, frac, &p_txt, pal);
-                                                        ui.add_space(4.0);
-                                                        ui.label(
-                                                            RichText::new("Ứng dụng sẽ tự động cập nhật và khởi động lại sau khi tải xong.")
-                                                                .role(TextRole::Caption)
-                                                                .color(pal.text_muted),
-                                                        );
-                                                    } else if self.update_status.starts_with("Lỗi")
-                                                        || self.update_status.starts_with("⚠️")
-                                                    {
-                                                        ui.add_space(10.0);
-                                                        ui.label(
-                                                            RichText::new(&self.update_status)
-                                                                .role(TextRole::Label)
-                                                                .color(pal.danger),
-                                                        );
-                                                    }
-
-                                                    if let Some(ref info) = info_opt {
-                                                        ui.add_space(12.0);
-                                                        ui.separator();
-                                                        ui.add_space(6.0);
-                                                        let notes_title = if info.has_update {
-                                                            format!("Có gì mới trong v{}", info.latest_version)
-                                                        } else {
-                                                            format!("Ghi chú phát hành v{}", info.latest_version)
-                                                        };
-                                                        ui.label(
-                                                            RichText::new(notes_title)
-                                                                .role(TextRole::Title)
-                                                                .color(pal.text_primary)
-                                                                .strong(),
-                                                        );
-                                                        ui.add_space(8.0);
-                                                        super::release_updates::render_notes(ui, &info.release_notes, pal);
-
-                                                        ui.add_space(10.0);
-                                                        ui.horizontal(|ui| {
-                                                            if !info.published_at.is_empty() {
-                                                                ui.label(
-                                                                    RichText::new(format!("Phát hành: {}", info.published_at))
-                                                                        .role(TextRole::Caption)
-                                                                        .color(pal.text_muted),
-                                                                );
-                                                            }
-                                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                                let link_resp = ui.add(
-                                                                    egui::Label::new(
-                                                                        RichText::new(format!(
-                                                                            "Chi tiết bản phát hành {}",
-                                                                            lucide::EXTERNAL_LINK
-                                                                        ))
-                                                                        .role(TextRole::Label)
-                                                                        .color(pal.primary_hover),
-                                                                    )
-                                                                    .sense(Sense::click()),
-                                                                );
-                                                                if link_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                                                                    if let Err(e) = open_external_url(&info.html_url) {
-                                                                        self.show_toast(format!("Lỗi: {e}"));
-                                                                    }
-                                                                }
-                                                            });
-                                                        });
-                                                    }
-                                                });
-                                            ui.add_space(16.0);
-
-                                            settings_section_header(
-                                                ui,
-                                                inner_w,
-                                                "Kênh cập nhật",
-                                                None,
-                                                None,
-                                                pal,
-                                            );
-                                            settings_card_frame(pal).show(ui, |ui| {
-                                                ui.set_min_width(card_w);
-                                                ui.set_max_width(card_w);
-                                                if settings_toggle_row(
-                                                    ui,
-                                                    card_w,
-                                                    "Nhận bản cập nhật thử nghiệm",
-                                                    Some("Bao gồm các bản dựng thử nghiệm trước khi phát hành chính thức"),
-                                                    &mut self.settings.receive_beta_updates,
-                                                    pal,
-                                                )
-                                                .changed()
-                                                {
-                                                    worker::set_receive_beta_updates(
-                                                        self.settings.receive_beta_updates,
-                                                    );
-                                                    self.settings.save();
-                                                    self.update_info = None;
-                                                    self.update_status.clear();
-                                                    self.update_checking = WORKER_TX.get().is_some_and(|tx| {
-                                                        tx.send(WorkerCmd::CheckForUpdates { silent: true })
-                                                            .is_ok()
-                                                    });
-                                                }
-                                            });
+                                            self.settings_tab_update(ui, pal, inner_w, card_w);
                                         }
                                                     }
                                                 });
@@ -6896,31 +3400,3657 @@ impl ZaloGuiApp {
                 });
             });
 
-        if do_logout {
+        self.apply_settings_actions(ctx, acts);
+
+        if !open {
+            self.settings_modal_open = false;
+            self.settings.save();
+        }
+        if !self.settings_modal_open || self.settings_tab != SettingsTab::Privacy {
+            self.app_lock_ui.reset_settings_drafts();
+        }
+    }
+
+    fn settings_tab_general(
+        &mut self,
+        ctx: &egui::Context,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        inner_w: f32,
+        card_w: f32,
+        acts: &mut SettingsActions,
+    ) {
+        settings_section_header(
+            ui,
+            inner_w,
+            "Danh bạ",
+            Some("Tùy chọn danh sách liên hệ hiển thị trong danh bạ"),
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            if settings_radio_row(
+                ui,
+                card_w,
+                self.settings.show_all_contacts,
+                "Hiển thị tất cả danh bạ",
+                None,
+                pal,
+            ) {
+                self.settings.show_all_contacts = true;
+            }
+            settings_row_divider(ui, card_w, pal);
+            if settings_radio_row(
+                ui,
+                card_w,
+                !self.settings.show_all_contacts,
+                "Chỉ hiển thị bạn bè đang sử dụng Zalo",
+                None,
+                pal,
+            ) {
+                self.settings.show_all_contacts = false;
+            }
+        });
+
+        ui.add_space(16.0);
+        settings_section_header(
+            ui,
+            inner_w,
+            "Ngôn ngữ & Dịch thuật",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
+                ui.set_width(card_w);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Ngôn ngữ hiển thị")
+                            .color(pal.text_primary)
+                            .role(TextRole::Body),
+                    );
+                    ui.with_layout(
+                        Layout::right_to_left(Align::Center),
+                        |ui| {
+                            egui::ComboBox::from_id_salt("setting_lang_combo")
+                                .width(156.0)
+                                .truncate()
+                                .selected_text(&self.settings.language)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.settings.language, "Tiếng Việt".into(), "Tiếng Việt");
+                                    ui.selectable_value(&mut self.settings.language, "English".into(), "English");
+                                });
+                        },
+                    );
+                });
+            });
+            settings_row_divider(ui, card_w, pal);
+            ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
+                ui.set_width(card_w);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Dịch tin nhắn sang ngôn ngữ")
+                            .color(pal.text_primary)
+                            .role(TextRole::Body),
+                    );
+                    ui.with_layout(
+                        Layout::right_to_left(Align::Center),
+                        |ui| {
+                            let resp = ui.add_sized(
+                                [68.0, 30.0],
+                                egui::TextEdit::singleline(&mut self.settings.translate_target)
+                                    .vertical_align(Align::Center)
+                                    .hint_text("vi"),
+                            );
+                            if resp.lost_focus() {
+                                let norm = self.settings.translate_target.trim().to_ascii_lowercase();
+                                self.settings.translate_target = if norm.is_empty() { "vi".into() } else { norm };
+                                self.settings.save();
+                            } else if resp.changed() {
+                                self.settings.save();
+                            }
+                        },
+                    );
+                });
+            });
+        });
+
+        ui.add_space(16.0);
+        settings_section_header(
+            ui,
+            inner_w,
+            "Khởi động & Lưu trữ",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            #[cfg(windows)]
+            self.autostart_row(ui, card_w, pal);
+            let previous_close_to_tray = self.settings.close_to_tray;
+            let close_to_tray_desc = if cfg!(target_os = "macos") {
+                "Nhấn nút đóng (X) sẽ thu nhỏ ứng dụng xuống Dock thay vì thoát hoàn toàn (Ctrl+Q để thoát hẳn)"
+            } else if cfg!(target_os = "linux") {
+                "Nhấn nút đóng (X) sẽ ẩn ứng dụng xuống khay hệ thống khi phiên làm việc hỗ trợ khay (X11); trên Wayland hoặc khi không có khay ứng dụng sẽ thoát (Ctrl+Q để thoát hẳn)"
+            } else {
+                "Nhấn nút đóng (X) sẽ ẩn ứng dụng xuống khay hệ thống thay vì thoát hoàn toàn (Ctrl+Q để thoát hẳn)"
+            };
+            settings_toggle_row(
+                ui,
+                card_w,
+                "Thu nhỏ xuống khay hệ thống khi đóng cửa sổ",
+                Some(close_to_tray_desc),
+                &mut self.settings.close_to_tray,
+                pal,
+            );
+            if self.settings.close_to_tray != previous_close_to_tray {
+                self.settings.save();
+            }
+            settings_row_divider(ui, card_w, pal);
+            settings_toggle_row(
+                ui,
+                card_w,
+                "Ghi nhớ tài khoản đăng nhập lần trước",
+                None,
+                &mut self.settings.remember_login,
+                pal,
+            );
+            settings_row_divider(ui, card_w, pal);
+            static DEFAULT_DL_DIR_LABEL: std::sync::OnceLock<String> =
+                std::sync::OnceLock::new();
+            let trimmed_dl_dir = self.settings.download_dir.trim();
+            let display_dl_dir = if trimmed_dl_dir.is_empty() {
+                DEFAULT_DL_DIR_LABEL
+                    .get_or_init(|| {
+                        crate::account_manager::os_downloads_dir()
+                            .display()
+                            .to_string()
+                    })
+                    .as_str()
+            } else {
+                trimmed_dl_dir
+            };
+            ui.allocate_ui(Vec2::new(card_w, 36.0), |ui| {
+                ui.set_width(card_w);
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_max_width((card_w - 196.0).max(120.0));
+                        ui.label(
+                            RichText::new("Thư mục lưu tệp")
+                                .color(pal.text_primary)
+                                .role(TextRole::Body),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(display_dl_dir)
+                                    .role(TextRole::Caption)
+                                    .color(pal.text_muted),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text_named(display_dl_dir);
+                    });
+                    ui.with_layout(
+                        Layout::right_to_left(Align::Center),
+                        |ui| {
+                            if settings_btn_secondary(ui, "Thay đổi", pal).clicked() {
+                                acts.pick_dl_dir = true;
+                            }
+                            if settings_btn_secondary(ui, "Mở thư mục", pal).clicked() {
+                                acts.open_dl_dir = true;
+                            }
+                        },
+                    );
+                });
+            });
+        });
+
+        ui.add_space(16.0);
+        settings_section_header(
+            ui,
+            inner_w,
+            "Âm thanh & Video cuộc gọi",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            let (mics, cams, devices_scanning) =
+                crate::media::list_media_devices_nonblocking(false);
+            if devices_scanning {
+                ctx.request_repaint_after(Duration::from_millis(120));
+            }
+            ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
+                ui.set_width(card_w);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{} Microphone", lucide::MIC))
+                            .color(pal.text_primary)
+                            .role(TextRole::Body),
+                    );
+                    ui.with_layout(
+                        Layout::right_to_left(Align::Center),
+                        |ui| {
+                            let cur_mic_lbl = if self.settings.selected_mic_device.is_empty() {
+                                "Mặc định hệ thống"
+                            } else {
+                                &self.settings.selected_mic_device
+                            };
+                            egui::ComboBox::from_id_salt("setting_mic_device_combo")
+                                .width(220.0)
+                                .truncate()
+                                .selected_text(cur_mic_lbl)
+                                .show_ui(ui, |ui| {
+                                    if ui.selectable_label(self.settings.selected_mic_device.is_empty(), "Mặc định hệ thống").clicked() {
+                                        self.settings.selected_mic_device.clear();
+                                        crate::media::set_selected_mic_device("");
+                                        self.settings.save();
+                                    }
+                                    for m in &mics {
+                                        if ui.selectable_label(self.settings.selected_mic_device == *m, m).clicked() {
+                                            self.settings.selected_mic_device = m.clone();
+                                            crate::media::set_selected_mic_device(m);
+                                            self.settings.save();
+                                        }
+                                    }
+                                });
+                        },
+                    );
+                });
+            });
+            settings_row_divider(ui, card_w, pal);
+            ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
+                ui.set_width(card_w);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{} Camera", lucide::VIDEO))
+                            .color(pal.text_primary)
+                            .role(TextRole::Body),
+                    );
+                    ui.with_layout(
+                        Layout::right_to_left(Align::Center),
+                        |ui| {
+                            let cur_cam_lbl = if self.settings.selected_camera_device.is_empty() {
+                                cams.first().map(String::as_str).unwrap_or("Mặc định hệ thống")
+                            } else {
+                                &self.settings.selected_camera_device
+                            };
+                            egui::ComboBox::from_id_salt("setting_cam_device_combo")
+                                .width(220.0)
+                                .truncate()
+                                .selected_text(cur_cam_lbl)
+                                .show_ui(ui, |ui| {
+                                    if ui.selectable_label(self.settings.selected_camera_device.is_empty(), "Tự động (Camera đầu tiên)").clicked() {
+                                        self.settings.selected_camera_device.clear();
+                                        crate::media::set_selected_camera_device("");
+                                        self.settings.save();
+                                    }
+                                    for c in &cams {
+                                        if ui.selectable_label(self.settings.selected_camera_device == *c, c).clicked() {
+                                            self.settings.selected_camera_device = c.clone();
+                                            crate::media::set_selected_camera_device(c);
+                                            self.settings.save();
+                                        }
+                                    }
+                                });
+                        },
+                    );
+                });
+            });
+            settings_row_divider(ui, card_w, pal);
+            let mut gain_f = self.settings.mic_gain_percent as f32;
+            let gain_lbl = format!("{}%", self.settings.mic_gain_percent);
+            if settings_slider_row(
+                ui,
+                card_w,
+                "Âm lượng thu âm",
+                &mut gain_f,
+                (0.0, 200.0, 5.0),
+                &gain_lbl,
+                pal,
+            ) {
+                let val = gain_f.round().clamp(0.0, 200.0) as u32;
+                self.settings.mic_gain_percent = val;
+                crate::media::set_mic_gain_percent(val);
+                self.settings.save();
+            }
+            settings_row_divider(ui, card_w, pal);
+            ui.allocate_ui(Vec2::new(card_w, 22.0), |ui| {
+                ui.set_width(card_w);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Mức tín hiệu đầu vào")
+                            .color(pal.text_secondary)
+                            .role(TextRole::Label),
+                    );
+                    ui.with_layout(
+                        Layout::right_to_left(Align::Center),
+                        |ui| {
+                            let lvl = (crate::media::mic_level_permille() as f32 / 1000.0).clamp(0.0, 1.0);
+                            let (m_rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 8.0), Sense::hover());
+                            ui.painter().rect_filled(m_rect, Rounding::same(4.0), pal.bg_input_track);
+                            if lvl > 0.005 {
+                                let fill_w = (m_rect.width() * lvl).max(4.0);
+                                let fill_col = if lvl > 0.85 {
+                                    pal.danger
+                                } else if lvl > 0.6 {
+                                    pal.warning
+                                } else {
+                                    pal.accent_online
+                                };
+                                ui.painter().rect_filled(
+                                    Rect::from_min_size(m_rect.min, Vec2::new(fill_w, m_rect.height())),
+                                    Rounding::same(4.0),
+                                    fill_col,
+                                );
+                            }
+                        },
+                    );
+                });
+            });
+            settings_row_divider(ui, card_w, pal);
+            ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
+                ui.set_width(card_w);
+                ui.horizontal(|ui| {
+                    if settings_btn_secondary(
+                        ui,
+                        format!("{} Mẫu tin nhắn từ chối cuộc gọi →", lucide::MESSAGE_SQUARE),
+                        pal,
+                    )
+                    .clicked()
+                    {
+                        self.settings_tab = SettingsTab::Messages;
+                    }
+                    ui.with_layout(
+                        Layout::right_to_left(Align::Center),
+                        |ui| {
+                            let scan_label = if devices_scanning {
+                                format!("{} Đang quét…", lucide::REFRESH)
+                            } else {
+                                format!("{} Quét lại thiết bị", lucide::REFRESH)
+                            };
+                            if settings_btn_secondary(ui, scan_label, pal).clicked() {
+                                let _ = crate::media::list_media_devices_nonblocking(true);
+                                ctx.request_repaint_after(Duration::from_millis(120));
+                            }
+                        },
+                    );
+                });
+            });
+        });
+
+        ui.add_space(16.0);
+        settings_section_header(
+            ui,
+            inner_w,
+            "Máy chủ Proxy",
+            Some("Định tuyến kết nối mạng của ứng dụng qua máy chủ Proxy"),
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            ui.label(
+                RichText::new("Địa chỉ Proxy")
+                    .color(pal.text_primary)
+                    .role(TextRole::Label),
+            );
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    [(card_w - 156.0).max(140.0), 30.0],
+                    egui::TextEdit::singleline(&mut self.settings.proxy_url)
+                        .vertical_align(Align::Center)
+                        .hint_text("http://user:pass@ip:port hoặc socks5://127.0.0.1:1080"),
+                );
+                if settings_btn_primary(ui, "Áp dụng", pal).clicked() {
+                    acts.apply_proxy_now = true;
+                }
+                if settings_btn_secondary(ui, "Tắt", pal).clicked() {
+                    acts.clear_proxy_now = true;
+                }
+            });
+        });
+    }
+
+    fn settings_tab_account(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        inner_w: f32,
+        card_w: f32,
+        acts: &mut SettingsActions,
+    ) {
+        settings_section_header(
+            ui,
+            inner_w,
+            "Tài khoản đang đăng nhập",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            ui.horizontal(|ui| {
+                let (av_r, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
+                let user_disp = if self.user_name.is_empty() {
+                    "Người dùng Zalo"
+                } else {
+                    &self.user_name
+                };
+                paint_user_avatar(
+                    ui.painter(),
+                    (av_r.center(), 22.0),
+                    user_disp,
+                    false,
+                    self.user_avatar.as_deref(),
+                    &self.sticker_textures,
+                    &mut self.loading_stickers,
+                );
+                ui.add_space(10.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(user_disp)
+                            .role(TextRole::Body)
+                            .color(pal.text_primary)
+                            .strong(),
+                    );
+                    ui.add_space(2.0);
+                    ui.horizontal(|ui| {
+                        let (dr, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                        ui.painter().circle_filled(dr.center(), 3.5, pal.accent_online);
+                        ui.label(RichText::new("Đang hoạt động").role(TextRole::Label).color(pal.accent_online));
+                        if !self.user_uin.is_empty() {
+                            ui.label(RichText::new(format!("· UIN {}", self.user_uin)).role(TextRole::Caption).color(pal.text_muted));
+                        }
+                    });
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if settings_btn_danger(ui, "Đăng xuất", pal).clicked() {
+                        acts.do_logout = true;
+                    }
+                });
+            });
+        });
+
+        ui.add_space(16.0);
+        ui.allocate_ui(Vec2::new(inner_w, 28.0), |ui| {
+            ui.set_width(inner_w);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Tài khoản đã lưu trên thiết bị")
+                        .color(pal.text_primary)
+                        .role(TextRole::Label)
+                        .strong(),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if settings_btn_accent(
+                        ui,
+                        format!("{} Thêm tài khoản", lucide::PLUS),
+                        pal,
+                    )
+                    .clicked()
+                    {
+                        acts.add_new_account = true;
+                    }
+                });
+            });
+        });
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new("Chuyển đổi nhanh giữa các tài khoản Zalo đã lưu trên thiết bị")
+                .role(TextRole::Caption)
+                .color(pal.text_muted),
+        );
+        ui.add_space(6.0);
+
+        let saved = self.saved_accounts_for_frame(ui.ctx());
+        let mut delete_target: Option<String> = None;
+
+        if saved.is_empty() {
+            settings_card_frame(pal).show(ui, |ui| {
+                ui.set_min_width(card_w);
+                ui.set_max_width(card_w);
+                let empty_text = if self.saved_accounts.loaded() {
+                    "Chưa có tài khoản khác được lưu trên thiết bị."
+                } else {
+                    "Đang tải danh sách tài khoản…"
+                };
+                ui.label(
+                    RichText::new(empty_text)
+                        .role(TextRole::Label)
+                        .color(pal.text_muted),
+                );
+            });
+        } else {
+            settings_card_frame(pal).show(ui, |ui| {
+                ui.set_min_width(card_w);
+                ui.set_max_width(card_w);
+                for (idx, acc) in saved.iter().enumerate() {
+                    if idx > 0 {
+                        settings_row_divider(ui, card_w, pal);
+                    }
+                    let row_frame = if acc.is_current {
+                        egui::Frame::none()
+                            .fill(pal.bg_selected)
+                            .rounding(Rounding::same(8.0))
+                            .inner_margin(Margin::symmetric(10.0, 8.0))
+                    } else {
+                        egui::Frame::none()
+                            .inner_margin(Margin::symmetric(4.0, 4.0))
+                    };
+                    row_frame.show(ui, |ui| {
+                        let inner_row_w = if acc.is_current {
+                            (card_w - 20.0).max(160.0)
+                        } else {
+                            (card_w - 8.0).max(160.0)
+                        };
+                        ui.set_width(inner_row_w);
+                        ui.horizontal(|ui| {
+                            let (av_r, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
+                            paint_user_avatar(
+                                ui.painter(),
+                                (av_r.center(), 17.0),
+                                &acc.display_name,
+                                false,
+                                acc.avatar.as_deref(),
+                                &self.sticker_textures,
+                                &mut self.loading_stickers,
+                            );
+                            ui.add_space(8.0);
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new(crate::text_norm::nfc(&acc.display_name)).role(TextRole::Body).color(pal.text_primary).strong());
+                                ui.label(RichText::new(acc.subtitle()).role(TextRole::Caption).color(pal.text_muted));
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if acc.is_current {
+                                    ui.label(
+                                        RichText::new(format!("{} Đang sử dụng", lucide::CHECK))
+                                            .role(TextRole::Label)
+                                            .color(pal.accent_online)
+                                            .strong(),
+                                    );
+                                } else {
+                                    let del_btn = egui::Button::new(
+                                        RichText::new(lucide::X).icon_size(12.5).color(pal.text_muted),
+                                    )
+                                    .fill(settings_btn_fill_secondary(pal))
+                                    .stroke(Stroke::new(1.0_f32, pal.border))
+                                    .rounding(Rounding::same(6.0))
+                                    .min_size(Vec2::new(30.0, 30.0));
+                                    if ui
+                                        .add(del_btn)
+                                        .on_hover_cursor(CursorIcon::PointingHand)
+                                        .on_hover_text_named("Xóa tài khoản này khỏi danh sách lưu")
+                                        .clicked()
+                                    {
+                                        delete_target = Some(acc.uin.clone());
+                                    }
+                                    if settings_btn_accent(
+                                        ui,
+                                        format!("{} Chuyển sang", lucide::REFRESH),
+                                        pal,
+                                    )
+                                    .clicked()
+                                    {
+                                        acts.switch_to_uin = Some(acc.uin.clone());
+                                    }
+                                }
+                            });
+                        });
+                    });
+                }
+            });
+        }
+
+        if let Some(target) = delete_target {
+            match crate::account_manager::delete_saved_account(&target) {
+                Ok(()) => {
+                    self.show_toast("✅ Đã xóa tài khoản đã lưu khỏi thiết bị.");
+                }
+                Err(e) => {
+                    self.show_toast(format!(
+                        "⚠️ Không thể xóa hết dữ liệu tài khoản: {e}"
+                    ));
+                }
+            }
+            self.refresh_saved_credentials_cache();
+        }
+
+        ui.add_space(16.0);
+        settings_section_header(
+            ui,
+            inner_w,
+            "Mở nhiều cửa sổ độc lập",
+            Some("Khởi chạy thêm một cửa sổ Zalo riêng biệt với hồ sơ dữ liệu độc lập"),
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Tên hồ sơ")
+                        .color(pal.text_secondary)
+                        .role(TextRole::Label),
+                );
+                ui.add_sized(
+                    [150.0, 30.0],
+                    egui::TextEdit::singleline(&mut self.settings.multi_profile_name)
+                        .vertical_align(Align::Center)
+                        .hint_text("acc2, work, shop…"),
+                );
+                ui.with_layout(
+                    Layout::right_to_left(Align::Center),
+                    |ui| {
+                        if settings_btn_primary(
+                            ui,
+                            format!("{} Mở cửa sổ mới", lucide::PLUS),
+                            pal,
+                        )
+                        .clicked()
+                        {
+                            acts.spawn_multi_zalo = true;
+                        }
+                    },
+                );
+            });
+        });
+    }
+
+    fn settings_tab_privacy(
+        &mut self,
+        ctx: &egui::Context,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        inner_w: f32,
+        card_w: f32,
+        acts: &mut SettingsActions,
+    ) {
+        acts.lock_now_requested |=
+            self.render_privacy_app_lock_section(ui, ctx, pal);
+        ui.add_space(16.0);
+        settings_section_header(
+            ui,
+            inner_w,
+            "Cá nhân",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
+                ui.set_width(card_w);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Hiện ngày sinh").color(pal.text_primary).role(TextRole::Body));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        egui::ComboBox::from_id_salt("setting_bday_combo")
+                            .width(180.0)
+                            .truncate()
+                            .selected_text(&self.settings.show_birthday)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut self.settings.show_birthday, "Không hiện".into(), "Không hiện");
+                                ui.selectable_value(&mut self.settings.show_birthday, "Hiện ngày, tháng, năm".into(), "Hiện ngày, tháng, năm");
+                                ui.selectable_value(&mut self.settings.show_birthday, "Hiện ngày, tháng".into(), "Hiện ngày, tháng");
+                            });
+                    });
+                });
+            });
+            settings_row_divider(ui, card_w, pal);
+            settings_toggle_row(
+                ui,
+                card_w,
+                "Hiển thị trạng thái truy cập",
+                None,
+                &mut self.settings.show_online_status,
+                pal,
+            );
+        });
+
+        ui.add_space(16.0);
+        settings_section_header(
+            ui,
+            inner_w,
+            "Quyền riêng tư nâng cao",
+            None,
+            Some("Ctrl+Shift+P"),
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            let mut priv_changed = false;
+            if settings_toggle_row(
+                ui,
+                card_w,
+                "Không gửi trạng thái \"Đang soạn tin\"",
+                Some("Người khác sẽ không thấy khi bạn đang gõ phím (bạn vẫn thấy khi người khác soạn tin)"),
+                &mut self.settings.block_typing,
+                pal,
+            )
+            .changed()
+            {
+                priv_changed = true;
+            }
+            settings_row_divider(ui, card_w, pal);
+            if settings_toggle_row(
+                ui,
+                card_w,
+                "Không gửi trạng thái \"Đã nhận\"",
+                Some("Không gửi xác nhận đã nhận tin nhắn về máy chủ"),
+                &mut self.settings.block_delivered,
+                pal,
+            )
+            .changed()
+            {
+                priv_changed = true;
+            }
+            settings_row_divider(ui, card_w, pal);
+            if settings_toggle_row(
+                ui,
+                card_w,
+                "Không gửi trạng thái \"Đã xem\"",
+                Some("Xem tin nhắn mà không gửi thông báo đã xem cho người gửi"),
+                &mut self.settings.block_seen,
+                pal,
+            )
+            .changed()
+            {
+                priv_changed = true;
+            }
+            if priv_changed {
+                self.settings.show_seen_status = !self.settings.block_seen;
+                crate::session::set_privacy_blocker(
+                    self.settings.block_typing,
+                    self.settings.block_delivered,
+                    self.settings.block_seen,
+                );
+                self.settings.save();
+            }
+        });
+
+        ui.add_space(16.0);
+        settings_section_header(
+            ui,
+            inner_w,
+            "Tin nhắn & Cuộc gọi",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            settings_toggle_row(
+                ui,
+                card_w,
+                "Hiện trạng thái \"Đã xem\"",
+                None,
+                &mut self.settings.show_seen_status,
+                pal,
+            );
+            settings_row_divider(ui, card_w, pal);
+            ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
+                ui.set_width(card_w);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Cho phép nhắn tin").color(pal.text_primary).role(TextRole::Body));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        egui::ComboBox::from_id_salt("setting_msg_stranger_combo")
+                            .width(180.0)
+                            .truncate()
+                            .selected_text(&self.settings.allow_message_from)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut self.settings.allow_message_from, "Tất cả mọi người".into(), "Tất cả mọi người");
+                                ui.selectable_value(&mut self.settings.allow_message_from, "Chỉ bạn bè".into(), "Chỉ bạn bè");
+                            });
+                    });
+                });
+            });
+            settings_row_divider(ui, card_w, pal);
+            ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
+                ui.set_width(card_w);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Cho phép gọi điện").color(pal.text_primary).role(TextRole::Body));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        egui::ComboBox::from_id_salt("setting_call_stranger_combo")
+                            .width(220.0)
+                            .truncate()
+                            .selected_text(&self.settings.allow_call_from)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut self.settings.allow_call_from, "Bạn bè và người lạ từng liên hệ".into(), "Bạn bè và người lạ từng liên hệ");
+                                ui.selectable_value(&mut self.settings.allow_call_from, "Tất cả mọi người".into(), "Tất cả mọi người");
+                                ui.selectable_value(&mut self.settings.allow_call_from, "Chỉ bạn bè".into(), "Chỉ bạn bè");
+                            });
+                    });
+                });
+            });
+        });
+
+        ui.add_space(16.0);
+        settings_section_header(
+            ui,
+            inner_w,
+            "Nguồn tìm kiếm & Kết bạn",
+            Some("Quản lý cách người khác tìm thấy và kết bạn với bạn"),
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            settings_toggle_row(
+                ui,
+                card_w,
+                "Cho phép tìm thấy qua số điện thoại",
+                None,
+                &mut self.settings.allow_search_by_phone,
+                pal,
+            );
+            settings_row_divider(ui, card_w, pal);
+            settings_toggle_row(
+                ui,
+                card_w,
+                "Qua mã QR của tôi",
+                None,
+                &mut self.settings.friend_src_qr,
+                pal,
+            );
+            settings_row_divider(ui, card_w, pal);
+            settings_toggle_row(
+                ui,
+                card_w,
+                "Qua nhóm chung",
+                None,
+                &mut self.settings.friend_src_group,
+                pal,
+            );
+            settings_row_divider(ui, card_w, pal);
+            settings_toggle_row(
+                ui,
+                card_w,
+                "Qua danh thiếp Zalo",
+                None,
+                &mut self.settings.friend_src_card,
+                pal,
+            );
+        });
+    }
+
+    fn settings_tab_sync(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        inner_w: f32,
+        card_w: f32,
+        acts: &mut SettingsActions,
+    ) {
+        settings_section_header(
+            ui,
+            inner_w,
+            "Đồng bộ tin nhắn từ điện thoại",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            ui.label(
+                RichText::new(
+                    "Gửi yêu cầu đến ứng dụng Zalo trên điện thoại để cập nhật tin nhắn cá nhân và nhóm gần đây về máy tính.",
+                )
+                .color(pal.text_primary)
+                .role(TextRole::Body),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "Điện thoại cần kết nối mạng và mở ứng dụng Zalo để xác nhận yêu cầu đồng bộ.",
+                )
+                .color(pal.text_muted)
+                .role(TextRole::Caption),
+            );
+            ui.add_space(10.0);
+            match render_phone_sync_controls_ui(
+                ui,
+                pal,
+                self.phone_sync_progress,
+                &self.phone_sync_status,
+                self.phone_sync_last_report.as_ref(),
+            ) {
+                PhoneSyncUiAction::None => {}
+                PhoneSyncUiAction::Start => {
+                    acts.trigger_phone_sync = true;
+                }
+                PhoneSyncUiAction::Resend => {
+                    acts.trigger_resend_phone_sync = true;
+                }
+                PhoneSyncUiAction::Cancel => {
+                    crate::history_sync::PHONE_SYNC_CANCEL.store(
+                        true,
+                        std::sync::atomic::Ordering::Relaxed,
+                    );
+                }
+            }
+        });
+
+        ui.add_space(16.0);
+        settings_section_header(
+            ui,
+            inner_w,
+            "Đồng bộ lịch sử Nhóm & Cloud của tôi",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            ui.label(
+                RichText::new("Tải lịch sử tin nhắn nhóm và Cloud của tôi từ máy chủ Zalo (tối đa 1.000 tin nhắn mỗi cuộc trò chuyện).")
+                    .color(pal.text_primary)
+                    .role(TextRole::Body),
+            );
+            ui.add_space(4.0);
+            let total_msgs: usize = self.threads.iter().map(|t| t.messages.len()).sum();
+            ui.label(
+                RichText::new(format!("Đã lưu {} cuộc trò chuyện ({total_msgs} tin nhắn) trên máy.", self.threads.len()))
+                    .color(pal.text_muted)
+                    .role(TextRole::Caption),
+            );
+            ui.add_space(10.0);
+            if crate::history_sync::RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
+                let active_col = if pal.is_dark { pal.primary_hover } else { pal.primary };
+                ui.label(RichText::new(&self.status_msg).color(active_col).role(TextRole::Label));
+                ui.add_space(6.0);
+                if settings_btn_danger(ui, "Dừng", pal).clicked() {
+                    crate::history_sync::CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            } else if settings_btn_primary(
+                ui,
+                format!("{} Đồng bộ Nhóm & Cloud", lucide::REFRESH),
+                pal,
+            )
+            .clicked()
+            {
+                acts.trigger_sync = true;
+            }
+        });
+
+        ui.add_space(16.0);
+        settings_section_header(
+            ui,
+            inner_w,
+            "Nhập lịch sử tin nhắn",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            ui.label(
+                RichText::new("Nhập dữ liệu tin nhắn từ tệp sao lưu (.db, .sqlite, .json) hoặc thư mục dữ liệu Zalo mà không làm mất tin nhắn hiện có.")
+                    .color(pal.text_secondary)
+                    .role(TextRole::Label),
+            );
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                if settings_btn_secondary(ui, "Chọn tệp sao lưu…", pal).clicked() {
+                    acts.pick_migrate_file = true;
+                }
+                if settings_btn_secondary(ui, "Chọn thư mục dữ liệu Zalo…", pal).clicked() {
+                    acts.pick_migrate_dir = true;
+                }
+            });
+        });
+
+        ui.add_space(16.0);
+        settings_section_header(
+            ui,
+            inner_w,
+            "Nhập bản sao lưu Zalo Desktop (.zl.zip)",
+            Some("Đăng nhập đúng tài khoản đã tạo bản sao lưu; khóa UIN nội bộ chỉ dùng tại máy và không lưu lại"),
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            ui.hyperlink_to(
+                RichText::new("Hướng dẫn lấy UIN từ phiên Zalo đã đăng nhập").role(TextRole::Label),
+                "https://imtien.com/software-development/decrypting-zalo-desktop-backups/",
+            );
+            ui.add_space(4.0);
+            ui.collapsing("Các bước lấy UIN thủ công trên Windows", |ui| {
+                ui.label(RichText::new("1. Thoát hoàn toàn Zalo từ khay hệ thống. Mở Zalo.exe với --remote-debugging-address=127.0.0.1 --remote-debugging-port=9229.").role(TextRole::Label).color(pal.text_secondary));
+                ui.label(RichText::new("2. Trong Chrome/Edge, mở chrome://inspect, kết nối localhost:9229, chọn trang Zalo chính để lấy UIN nội bộ.").role(TextRole::Label).color(pal.text_secondary));
+                ui.label(RichText::new("3. Thoát phiên debugger, mở Zalo bình thường rồi nhập UIN vào ô bên dưới.").role(TextRole::Label).color(pal.text_secondary));
+            });
+            settings_row_divider(ui, card_w, pal);
+            let backup_busy = self.backup_operation.is_some();
+            let backup_ready = self.is_logged_in && !self.user_uin.is_empty() && !backup_busy;
+            ui.horizontal_wrapped(|ui| {
+                ui.add_enabled_ui(backup_ready, |ui| {
+                    if settings_btn_secondary(ui, "Chọn bản sao lưu…", pal).clicked() {
+                        self.start_backup_operation("Đang chọn bản sao lưu…", |operation| WorkerCmd::PickDesktopBackup { operation });
+                    }
+                });
+                if let Some(path) = &self.backup_file {
+                    let fname = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    ui.label(RichText::new(fname).role(TextRole::Label).color(pal.text_primary));
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("Thoát Zalo Desktop hoàn toàn từ khay hệ thống trước khi bấm Tự tìm khóa.")
+                    .role(TextRole::Caption)
+                    .color(pal.text_muted),
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    [(card_w - 150.0).max(160.0), 30.0],
+                    egui::TextEdit::singleline(&mut *self.backup_key)
+                        .vertical_align(Align::Center)
+                        .password(true)
+                        .hint_text("UIN nội bộ (32 ký tự)"),
+                );
+                let find_ready = backup_ready && self.backup_file.is_some();
+                ui.add_enabled_ui(find_ready, |ui| {
+                    if settings_btn_secondary(ui, "Tự tìm khóa", pal).clicked() {
+                        if let Some(path) = self.backup_file.clone() {
+                            self.start_backup_operation("Đang mở Zalo và tìm khóa…", |operation| WorkerCmd::RecoverDesktopBackupKey { path, operation });
+                        }
+                    }
+                });
+            });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if let Some(operation) = &self.backup_operation {
+                    ui.spinner();
+                    ui.add_enabled_ui(!operation.is_cancelled(), |ui| {
+                        if settings_btn_danger(ui, "Dừng tác vụ", pal).clicked() {
+                            operation.cancel();
+                            self.backup_status = "Đang dừng tác vụ…".into();
+                        }
+                    });
+                } else {
+                    let ready = backup_ready && self.backup_file.is_some() && self.backup_key.len() == 32;
+                    ui.add_enabled_ui(ready, |ui| {
+                        if settings_btn_primary(ui, "Nhập bản sao lưu", pal).clicked() {
+                            if let Some(path) = self.backup_file.clone() {
+                                let key = zeroize::Zeroizing::new(std::mem::take(&mut *self.backup_key));
+                                self.start_backup_operation("Đang nhập bản sao lưu…", |operation| WorkerCmd::ImportDesktopBackup { path, key, operation });
+                            }
+                        }
+                    });
+                }
+                if !self.backup_status.is_empty() {
+                    ui.label(RichText::new(&self.backup_status).color(pal.text_secondary).role(TextRole::Label));
+                }
+            });
+        });
+    }
+
+    fn settings_tab_data_storage(
+        &mut self,
+        ctx: &egui::Context,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        inner_w: f32,
+        card_w: f32,
+        acts: &mut SettingsActions,
+    ) {
+        if crate::storage_manager::latest_snapshot().is_none()
+            && !crate::storage_manager::is_scanning()
+        {
+            crate::storage_manager::trigger_scan();
+        }
+        let scanning = crate::storage_manager::is_scanning();
+        if scanning {
+            ctx.request_repaint_after(Duration::from_millis(120));
+        }
+        let snap = crate::storage_manager::latest_snapshot().unwrap_or_default();
+        let active_uin = if !self.user_uin.is_empty() {
+            self.user_uin.clone()
+        } else {
+            crate::account_manager::active_uin()
+        };
+
+        let zalo_col = pal.primary;
+        let other_col = pal.text_muted.gamma_multiply(0.55);
+
+        settings_section_header(
+            ui,
+            inner_w,
+            "Tổng quan dung lượng",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            let full_root = if snap.storage_root.as_os_str().is_empty() {
+                crate::storage_manager::storage_root()
+            } else {
+                snap.storage_root.clone()
+            };
+            let drive_lbl = if snap.drive_label.is_empty() {
+                full_root.display().to_string()
+            } else {
+                snap.drive_label.clone()
+            };
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Dữ liệu Zalo đang dùng")
+                            .color(pal.text_secondary)
+                            .role(TextRole::Label),
+                    );
+                    ui.label(
+                        RichText::new(crate::storage_manager::format_bytes(snap.zalo_total_bytes))
+                            .color(zalo_col)
+                            .role(TextRole::Heading)
+                            .strong(),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if settings_btn_secondary(ui, "Thay đổi vị trí", pal)
+                        .on_hover_text_named(format!("Thư mục gốc hiện tại:\n{}", full_root.display()))
+                        .clicked()
+                    {
+                        acts.pick_storage_root = true;
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(format!("Vị trí lưu trữ: {drive_lbl}"))
+                    .color(pal.text_secondary)
+                    .role(TextRole::Label),
+            )
+            .on_hover_text_named(full_root.display().to_string());
+            ui.add_space(8.0);
+
+            let bar_w = card_w;
+            let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(bar_w, 10.0), Sense::hover());
+            ui.painter().rect_filled(bar_rect, Rounding::same(5.0), pal.bg_input_track);
+            if snap.disk_total_bytes > 0 {
+                let total_f = snap.disk_total_bytes as f32;
+                let used_bytes = snap.disk_total_bytes.saturating_sub(snap.disk_free_bytes);
+                let other_bytes = used_bytes.saturating_sub(snap.zalo_total_bytes);
+                let zalo_w = if snap.zalo_total_bytes > 0 {
+                    ((snap.zalo_total_bytes as f32 / total_f) * bar_w)
+                        .clamp(4.0_f32.min(bar_w), bar_w)
+                } else {
+                    0.0
+                };
+                let rem_w = (bar_w - zalo_w).max(0.0);
+                let other_w = ((other_bytes as f32 / total_f) * bar_w).clamp(0.0, rem_w);
+                if other_w > 0.5 {
+                    let used_rect = Rect::from_min_size(bar_rect.min, Vec2::new(zalo_w + other_w, bar_rect.height()));
+                    ui.painter().rect_filled(used_rect, Rounding::same(5.0), other_col);
+                }
+                if zalo_w > 0.5 {
+                    let z_rect = Rect::from_min_size(bar_rect.min, Vec2::new(zalo_w, bar_rect.height()));
+                    ui.painter().rect_filled(
+                        z_rect,
+                        Rounding {
+                            nw: 5.0,
+                            sw: 5.0,
+                            ne: if other_w <= 0.5 { 5.0 } else { 0.0 },
+                            se: if other_w <= 0.5 { 5.0 } else { 0.0 },
+                        },
+                        zalo_col,
+                    );
+                }
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let (sq1, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                ui.painter().rect_filled(sq1, Rounding::same(2.0), zalo_col);
+                ui.label(RichText::new("Zalo").color(pal.text_secondary).role(TextRole::Label));
+                ui.add_space(10.0);
+                let (sq2, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                ui.painter().rect_filled(sq2, Rounding::same(2.0), other_col);
+                ui.label(RichText::new("Ứng dụng khác").color(pal.text_secondary).role(TextRole::Label));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if snap.disk_total_bytes > 0 {
+                        ui.label(
+                            RichText::new(format!("{} trống", crate::storage_manager::format_bytes(snap.disk_free_bytes)))
+                                .color(pal.text_muted)
+                                .role(TextRole::Caption),
+                        );
+                    }
+                });
+            });
+        });
+
+        ui.add_space(16.0);
+        settings_section_header(
+            ui,
+            inner_w,
+            "Chi tiết dữ liệu lưu trên máy",
+            None,
+            None,
+            pal,
+        );
+
+        let paint_cylinder_icon = |painter: &egui::Painter, center: Pos2, col: Color32, with_badge: bool| {
+            let rx = 7.5_f32;
+            let ry = 2.6_f32;
+            let top_y = center.y - 5.5;
+            let bot_y = center.y + 5.5;
+            let stroke = Stroke::new(1.4_f32, col);
+            let pts_top: Vec<Pos2> = (0..=20)
+                .map(|i| {
+                    let a = (i as f32 / 20.0) * std::f32::consts::TAU;
+                    Pos2::new(center.x + rx * a.cos(), top_y + ry * a.sin())
+                })
+                .collect();
+            painter.add(egui::Shape::line(pts_top, stroke));
+            painter.line_segment([Pos2::new(center.x - rx, top_y), Pos2::new(center.x - rx, bot_y)], stroke);
+            painter.line_segment([Pos2::new(center.x + rx, top_y), Pos2::new(center.x + rx, bot_y)], stroke);
+            for y in [center.y, bot_y] {
+                let arc: Vec<Pos2> = (0..=12)
+                    .map(|i| {
+                        let a = (i as f32 / 12.0) * std::f32::consts::PI;
+                        Pos2::new(center.x + rx * a.cos(), y + ry * a.sin())
+                    })
+                    .collect();
+                painter.add(egui::Shape::line(arc, stroke));
+            }
+            if with_badge {
+                let bc = Pos2::new(center.x + 5.5, center.y + 5.5);
+                painter.circle_filled(bc, 4.2, pal.bg_elevated);
+                painter.circle_stroke(bc, 3.4, Stroke::new(1.3_f32, col));
+            }
+        };
+
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            let header_resp = clickable_full_row(ui, pal, |ui| {
+                let (ic_r, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
+                draw_lucide_icon(ui.painter(), ic_r.center(), lucide::IMAGE, 16.5, pal.text_secondary);
+                ui.add_space(4.0);
+                ui.vertical(|ui| {
+                    ui.set_max_width((card_w - 150.0).max(140.0));
+                    ui.label(RichText::new("Tin nhắn media").color(pal.text_primary).role(TextRole::Body).strong());
+                    ui.label(RichText::new("Ảnh, video, tệp và tin nhắn thoại lưu trên máy này").color(pal.text_muted).role(TextRole::Caption));
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let chev = if self.storage_media_expanded { lucide::CHEVRON_DOWN } else { lucide::CHEVRON_RIGHT };
+                    let (ch_r, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
+                    draw_lucide_icon(ui.painter(), ch_r.center(), chev, 14.5, pal.text_secondary);
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(crate::storage_manager::format_bytes(snap.media_total_bytes)).color(pal.text_primary).role(TextRole::Body).strong());
+                });
+            });
+            if header_resp.clicked() {
+                self.storage_media_expanded = !self.storage_media_expanded;
+            }
+            if self.storage_media_expanded {
+                settings_row_divider(ui, card_w, pal);
+                let cats = [
+                    (crate::storage_manager::MediaCategory::Photos, lucide::IMAGE, snap.media_photos_bytes),
+                    (crate::storage_manager::MediaCategory::Videos, lucide::FILM, snap.media_videos_bytes),
+                    (crate::storage_manager::MediaCategory::Files, lucide::FILE_TEXT, snap.media_files_bytes),
+                    (crate::storage_manager::MediaCategory::Voices, lucide::MIC, snap.media_voices_bytes),
+                ];
+                for (c_idx, (cat, ic, bytes)) in cats.into_iter().enumerate() {
+                    if c_idx > 0 {
+                        ui.add_space(4.0);
+                    }
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+                        draw_lucide_icon(ui.painter(), r.center(), ic, 13.5, pal.text_secondary);
+                        ui.label(RichText::new(cat.label_vi()).color(pal.text_primary).role(TextRole::Label));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let open_btn = egui::Button::new(
+                                RichText::new(format!("{} Mở", lucide::FOLDER_OPEN)).role(TextRole::Label).color(pal.text_primary),
+                            )
+                            .fill(settings_btn_fill_secondary(pal))
+                            .stroke(Stroke::new(1.0_f32, pal.border))
+                            .rounding(Rounding::same(6.0))
+                            .min_size(Vec2::new(66.0, 26.0));
+                            if ui.add(open_btn).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                acts.open_storage_dir = Some(crate::storage_manager::ensure_media_category_dir(&active_uin, cat));
+                            }
+                            ui.add_space(8.0);
+                            ui.label(RichText::new(crate::storage_manager::format_bytes(bytes)).color(pal.text_secondary).role(TextRole::Label).strong());
+                        });
+                    });
+                }
+            }
+        });
+
+        ui.add_space(10.0);
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            ui.horizontal(|ui| {
+                let (ic_r, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
+                paint_cylinder_icon(ui.painter(), ic_r.center(), pal.text_secondary, false);
+                ui.add_space(4.0);
+                ui.vertical(|ui| {
+                    ui.set_max_width((card_w - 150.0).max(140.0));
+                    ui.label(RichText::new("Bộ nhớ đệm").color(pal.text_primary).role(TextRole::Body).strong());
+                    ui.label(RichText::new("Dữ liệu tạm để tăng tốc ứng dụng, có thể dọn dẹp an toàn").color(pal.text_muted).role(TextRole::Caption));
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let (tr_r, tr_resp) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
+                    if tr_resp.hovered() {
+                        ui.painter().rect_filled(tr_r, Rounding::same(6.0), pal.soft_tint(pal.danger));
+                    }
+                    draw_lucide_icon(
+                        ui.painter(),
+                        tr_r.center(),
+                        lucide::TRASH_2,
+                        15.0,
+                        if tr_resp.hovered() { pal.danger_text } else { pal.text_secondary },
+                    );
+                    if tr_resp
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text_named("Dọn dẹp bộ nhớ đệm")
+                        .clicked()
+                    {
+                        acts.clear_cache_now = true;
+                    }
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(crate::storage_manager::format_bytes(snap.cache_bytes)).color(pal.text_primary).role(TextRole::Body).strong());
+                });
+            });
+        });
+
+        ui.add_space(10.0);
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            ui.horizontal(|ui| {
+                let (ic_r, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
+                paint_cylinder_icon(ui.painter(), ic_r.center(), pal.text_secondary, true);
+                ui.add_space(4.0);
+                ui.vertical(|ui| {
+                    ui.set_max_width((card_w - 140.0).max(140.0));
+                    ui.label(RichText::new("Dữ liệu hệ thống").color(pal.text_primary).role(TextRole::Body).strong());
+                    ui.label(RichText::new("Cơ sở dữ liệu tin nhắn và dữ liệu vận hành ứng dụng").color(pal.text_muted).role(TextRole::Caption));
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(crate::storage_manager::format_bytes(snap.system_bytes)).color(pal.text_primary).role(TextRole::Body).strong());
+                });
+            });
+        });
+
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            let ts_text = if scanning {
+                "Đang tính toán dung lượng dữ liệu…".to_string()
+            } else if snap.updated_at_label.is_empty() {
+                "Chưa cập nhật.".to_string()
+            } else {
+                format!("Cập nhật lần cuối lúc {}.", snap.updated_at_label)
+            };
+            ui.label(RichText::new(ts_text).color(pal.text_muted).role(TextRole::Caption));
+            if !scanning {
+                let refresh_resp = ui.add(
+                    egui::Label::new(
+                        RichText::new("Làm mới").color(pal.link_text).role(TextRole::Label),
+                    )
+                    .sense(Sense::click()),
+                );
+                if refresh_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    crate::storage_manager::trigger_scan();
+                    ctx.request_repaint_after(Duration::from_millis(80));
+                }
+            }
+        });
+    }
+
+    fn settings_tab_appearance(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        inner_w: f32,
+        card_w: f32,
+        acts: &mut SettingsActions,
+    ) {
+        let mut enabled = self.feed_enabled();
+        settings_card_frame(pal).show(ui, |ui| {
+            if ui.checkbox(&mut enabled, RichText::new("Tường nhà / Nhật ký bạn bè").role(TextRole::Body)).changed() {
+                self.settings.feed_enabled_by_uin.insert(self.user_uin.clone(), enabled);
+                self.settings.save();
+                if !enabled { self.clear_feed_state(); }
+            }
+            ui.label(RichText::new("Chỉ tải khi mở Nhật ký. Áp dụng cho tài khoản này.").role(TextRole::Caption).color(pal.text_secondary));
+        });
+
+        settings_section_header(
+            ui,
+            inner_w,
+            "Chế độ hiển thị",
+            Some("Chọn chủ đề Sáng, Tối hoặc tự động theo hệ điều hành"),
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            ui.horizontal(|ui| {
+                let col_w = ((card_w - 28.0) / 3.0)
+                    .clamp(84.0, 148.0);
+                let gap = if col_w < 112.0 {
+                    8.0_f32
+                } else {
+                    14.0_f32
+                };
+                let total_w = col_w * 3.0 + gap * 2.0;
+                let left_pad = ((card_w - total_w) * 0.5).max(0.0);
+                if left_pad > 0.0 {
+                    ui.add_space(left_pad);
+                }
+                ui.spacing_mut().item_spacing.x = gap;
+                for (mode_key, label, is_dark_val) in [
+                    ("light", "Sáng", false),
+                    ("dark", "Tối", true),
+                    ("system", "Hệ thống", true),
+                ] {
+                    let selected = self.settings.theme_mode == mode_key;
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(col_w, 114.0),
+                        Layout::top_down(Align::Center),
+                        |ui| {
+                            let (card_r, c_resp) =
+                                ui.allocate_exact_size(
+                                    Vec2::new(col_w, 84.0),
+                                    Sense::click(),
+                                );
+                            let stroke_col = if selected {
+                                pal.primary
+                            } else if c_resp.hovered() {
+                                pal.text_secondary
+                            } else {
+                                pal.border
+                            };
+                            if mode_key == "system" {
+                                let left_half = Rect::from_min_max(
+                                    card_r.min,
+                                    Pos2::new(
+                                        card_r.center().x,
+                                        card_r.max.y,
+                                    ),
+                                );
+                                let right_half = Rect::from_min_max(
+                                    Pos2::new(
+                                        card_r.center().x,
+                                        card_r.min.y,
+                                    ),
+                                    card_r.max,
+                                );
+                                ui.painter().rect_filled(
+                                    left_half,
+                                    Rounding {
+                                        nw: 8.0,
+                                        sw: 8.0,
+                                        ne: 0.0,
+                                        se: 0.0,
+                                    },
+                                    rgb(fixed::PREVIEW_LIGHT_SURFACE),
+                                );
+                                ui.painter().rect_filled(
+                                    right_half,
+                                    Rounding {
+                                        nw: 0.0,
+                                        sw: 0.0,
+                                        ne: 8.0,
+                                        se: 8.0,
+                                    },
+                                    rgb(fixed::PREVIEW_DARK_SURFACE),
+                                );
+                            } else {
+                                ui.painter().rect_filled(
+                                    card_r,
+                                    Rounding::same(8.0),
+                                    if is_dark_val {
+                                        rgb(fixed::PREVIEW_DARK_SURFACE)
+                                    } else {
+                                        Color32::WHITE
+                                    },
+                                );
+                            }
+                            ui.painter().rect_stroke(
+                                card_r,
+                                Rounding::same(8.0),
+                                Stroke::new(
+                                    if selected { 1.8_f32 } else { 1.0_f32 },
+                                    stroke_col,
+                                ),
+                            );
+                            ui.painter().circle_filled(
+                                Pos2::new(
+                                    card_r.left() + 18.0,
+                                    card_r.top() + 22.0,
+                                ),
+                                5.0,
+                                pal.primary,
+                            );
+                            let mock_in = Rect::from_min_size(
+                                Pos2::new(
+                                    card_r.left() + 28.0,
+                                    card_r.top() + 15.0,
+                                ),
+                                Vec2::new(58.0, 20.0),
+                            );
+                            ui.painter().rect_filled(
+                                mock_in,
+                                Rounding::same(4.0),
+                                if is_dark_val && mode_key != "light" {
+                                    rgb(fixed::PREVIEW_DARK_BUBBLE)
+                                } else {
+                                    rgb(fixed::PREVIEW_LIGHT_BUBBLE)
+                                },
+                            );
+                            let mock_out = Rect::from_min_size(
+                                Pos2::new(
+                                    card_r.right() - 52.0,
+                                    card_r.bottom() - 26.0,
+                                ),
+                                Vec2::new(42.0, 16.0),
+                            );
+                            ui.painter().rect_filled(
+                                mock_out,
+                                Rounding::same(4.0),
+                                pal.primary,
+                            );
+
+                            ui.add_space(6.0);
+                            let (lbl_r, l_resp) = ui.allocate_exact_size(
+                                Vec2::new(col_w, 20.0),
+                                Sense::click(),
+                            );
+                            let dot_c = Pos2::new(
+                                lbl_r.center().x - 28.0,
+                                lbl_r.center().y,
+                            );
+                            if selected {
+                                ui.painter().circle_stroke(
+                                    dot_c,
+                                    6.0,
+                                    Stroke::new(1.5_f32, pal.primary),
+                                );
+                                ui.painter().circle_filled(dot_c, 3.0, pal.primary);
+                            } else {
+                                ui.painter().circle_stroke(
+                                    dot_c,
+                                    6.0,
+                                    Stroke::new(1.2_f32, pal.border),
+                                );
+                            }
+                            ui.painter().text(
+                                Pos2::new(dot_c.x + 12.0, lbl_r.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                label,
+                                role_font_weighted(TextRole::Label, if selected { Weight::SemiBold } else { Weight::Regular }),
+                                if selected {
+                                    pal.primary
+                                } else {
+                                    pal.text_primary
+                                },
+                            );
+                            if c_resp
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                                || l_resp
+                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                    .clicked()
+                            {
+                                self.settings.theme_mode = mode_key.into();
+                                self.dark_mode = super::resolve_dark_mode(
+                                    &self.settings.theme_mode,
+                                    ui.ctx(),
+                                );
+                                acts.theme_switched = true;
+                            }
+                        },
+                    );
+                }
+            });
+        });
+        ui.add_space(16.0);
+
+        settings_section_header(
+            ui,
+            inner_w,
+            "Phông chữ & Kích thước hiển thị",
+            Some("Tối ưu hóa hiển thị ký tự tiếng Việt và tỷ lệ giao diện"),
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            let mut font_changed = false;
+            let mut scale_changed = false;
+
+            ui.allocate_ui(Vec2::new(card_w, 28.0), |ui| {
+                ui.set_width(card_w);
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_max_width((card_w - 210.0).max(140.0));
+                        ui.label(
+                            RichText::new("Phông chữ hiển thị")
+                                .color(pal.text_primary)
+                                .role(TextRole::Body)
+                                .strong(),
+                        );
+                        ui.label(
+                            RichText::new("Hỗ trợ đầy đủ dấu tiếng Việt")
+                                .color(pal.text_muted)
+                                .role(TextRole::Caption),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let system_label = system_font_choice_label();
+                        let current_label = match self.settings.font_family.as_str() {
+                            "system" => system_label.as_str(),
+                            "segoe_ui" | "segoe" => "Segoe UI",
+                            "arial" => "Arial",
+                            "tahoma" => "Tahoma",
+                            "open_sans" => "Open Sans",
+                            _ => "Be Vietnam Pro (tích hợp sẵn)",
+                        };
+                        egui::ComboBox::from_id_salt("appearance_font_family_combo")
+                            .selected_text(current_label)
+                            .width(196.0)
+                            .truncate()
+                            .show_ui(ui, |ui| {
+                                if ui.selectable_value(&mut self.settings.font_family, "system".into(), system_label.as_str()).changed() {
+                                    font_changed = true;
+                                }
+                                if ui.selectable_value(&mut self.settings.font_family, "default".into(), "Be Vietnam Pro (tích hợp sẵn)").changed() {
+                                    font_changed = true;
+                                }
+                                if ui.selectable_value(&mut self.settings.font_family, "open_sans".into(), "Open Sans").changed() {
+                                    font_changed = true;
+                                }
+                                if ui.selectable_value(&mut self.settings.font_family, "segoe_ui".into(), "Segoe UI").changed() {
+                                    font_changed = true;
+                                }
+                                if ui.selectable_value(&mut self.settings.font_family, "arial".into(), "Arial").changed() {
+                                    font_changed = true;
+                                }
+                                if ui.selectable_value(&mut self.settings.font_family, "tahoma".into(), "Tahoma").changed() {
+                                    font_changed = true;
+                                }
+                            });
+                    });
+                });
+            });
+
+            settings_row_divider(ui, card_w, pal);
+
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_max_width((card_w - 240.0).max(120.0));
+                    ui.label(
+                        RichText::new("Thu phóng giao diện")
+                            .color(pal.text_primary)
+                            .role(TextRole::Body)
+                            .strong(),
+                    );
+                    ui.label(
+                        RichText::new("Điều chỉnh kích thước chữ và biểu tượng")
+                            .color(pal.text_muted)
+                            .role(TextRole::Caption),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for (pct_str, factor) in [
+                        ("125%", 1.25_f32),
+                        ("110%", 1.10_f32),
+                        ("100%", 1.00_f32),
+                        ("90%", 0.90_f32),
+                    ] {
+                        let is_sel = (self.settings.font_scale - factor).abs() < 0.01;
+                        if settings_pill_btn(ui, pct_str, is_sel, pal).clicked() {
+                            self.settings.font_scale = factor;
+                            scale_changed = true;
+                        }
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            let mut pct = (self.settings.font_scale * 100.0).round();
+            let pct_txt = format!("{pct:.0}%");
+            if settings_slider_row(
+                ui,
+                card_w,
+                "Tỷ lệ tùy chỉnh",
+                &mut pct,
+                (80.0, 140.0, 5.0),
+                &pct_txt,
+                pal,
+            ) {
+                self.settings.font_scale = (pct / 100.0 * 100.0).round() / 100.0;
+                scale_changed = true;
+            }
+
+            settings_row_divider(ui, card_w, pal);
+
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_max_width((card_w - 260.0).max(120.0));
+                    ui.label(
+                        RichText::new("Mật độ hội thoại")
+                            .color(pal.text_primary)
+                            .role(TextRole::Body)
+                            .strong(),
+                    );
+                    ui.label(
+                        RichText::new(self.settings.conversation_density.description())
+                            .color(pal.text_muted)
+                            .role(TextRole::Caption),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for level in crate::gui::ConversationDensity::ALL.iter().rev() {
+                        let is_sel = self.settings.conversation_density == *level;
+                        if settings_pill_btn(ui, level.label(), is_sel, pal)
+                            .on_hover_text_named(level.description())
+                            .clicked()
+                            && !is_sel
+                        {
+                            self.settings.conversation_density = *level;
+                            level.store(ui.ctx());
+                            self.settings.save();
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                });
+            });
+
+            if font_changed {
+                crate::gui::theme::setup_custom_fonts_with_choice(ui.ctx(), &self.settings.font_family);
+                self.settings.save();
+                ui.ctx().request_repaint();
+            }
+            if scale_changed {
+                ui.ctx().set_zoom_factor(self.settings.normalized_font_scale());
+                self.settings.save();
+                ui.ctx().request_repaint();
+            }
+        });
+        ui.add_space(16.0);
+
+        settings_section_header(
+            ui,
+            inner_w,
+            "Hiệu ứng chuyển động",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            let mut anim_changed = false;
+            if settings_toggle_row(
+                ui,
+                card_w,
+                "Bật hiệu ứng chuyển động",
+                Some("Làm mượt hiệu ứng chuyển cảnh và tương tác giao diện"),
+                &mut self.settings.animations_enabled,
+                pal,
+            )
+            .changed()
+            {
+                anim_changed = true;
+            }
+            settings_row_divider(ui, card_w, pal);
+            ui.add_enabled_ui(self.settings.animations_enabled, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Mức tốc độ nhanh")
+                            .color(pal.text_secondary)
+                            .role(TextRole::Label),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        for (lbl, spd) in [
+                            ("1.5x Nhanh", 1.5_f32),
+                            ("1.0x Chuẩn", 1.0_f32),
+                            ("0.75x Chậm", 0.75_f32),
+                        ] {
+                            let is_sel = (self.settings.animation_speed - spd).abs() < 0.05;
+                            if settings_pill_btn(ui, lbl, is_sel, pal).clicked() {
+                                self.settings.animation_speed = spd;
+                                anim_changed = true;
+                            }
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                let mut spd = self.settings.normalized_animation_speed();
+                let spd_txt = format!("{spd:.2}x");
+                if settings_slider_row(
+                    ui,
+                    card_w,
+                    "Tốc độ chuyển động",
+                    &mut spd,
+                    (0.5, 2.0, 0.05),
+                    &spd_txt,
+                    pal,
+                ) {
+                    self.settings.animation_speed = (spd * 20.0).round() / 20.0;
+                    anim_changed = true;
+                }
+            });
+            if anim_changed {
+                self.settings.animation_speed = self.settings.normalized_animation_speed();
+                pal.apply_to_ctx_with_anim(
+                    ui.ctx(),
+                    self.settings.animations_enabled,
+                    self.settings.animation_speed,
+                );
+                self.theme_dirty = true;
+                self.settings.save();
+                ui.ctx().request_repaint();
+            }
+        });
+        ui.add_space(16.0);
+
+        settings_section_header(
+            ui,
+            inner_w,
+            "Tùy biến màu sắc giao diện & Tin nhắn",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            let mut color_changed = false;
+
+            ui.label(
+                RichText::new("Bảng màu gợi ý")
+                    .color(pal.text_secondary)
+                    .role(TextRole::Label)
+                    .strong(),
+            );
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+                let swatches = [
+                    (fixed::ACCENT_SWATCHES[0].0, fixed::ACCENT_SWATCHES[0].1, rgb(fixed::ACCENT_SWATCHES[0].2)),
+                    (fixed::ACCENT_SWATCHES[1].0, fixed::ACCENT_SWATCHES[1].1, rgb(fixed::ACCENT_SWATCHES[1].2)),
+                    (fixed::ACCENT_SWATCHES[2].0, fixed::ACCENT_SWATCHES[2].1, rgb(fixed::ACCENT_SWATCHES[2].2)),
+                    (fixed::ACCENT_SWATCHES[3].0, fixed::ACCENT_SWATCHES[3].1, rgb(fixed::ACCENT_SWATCHES[3].2)),
+                    (fixed::ACCENT_SWATCHES[4].0, fixed::ACCENT_SWATCHES[4].1, rgb(fixed::ACCENT_SWATCHES[4].2)),
+                    (fixed::ACCENT_SWATCHES[5].0, fixed::ACCENT_SWATCHES[5].1, rgb(fixed::ACCENT_SWATCHES[5].2)),
+                    (fixed::ACCENT_SWATCHES[6].0, fixed::ACCENT_SWATCHES[6].1, rgb(fixed::ACCENT_SWATCHES[6].2)),
+                ];
+                for (name, hex, col) in swatches {
+                    let is_active = self.settings.custom_primary_color.as_deref() == Some(hex);
+                    let (btn_rect, btn_resp) =
+                        ui.allocate_exact_size(Vec2::new(98.0, 30.0), Sense::click());
+                    let fill_c = if is_active {
+                        pal.bg_selected
+                    } else if btn_resp.hovered() {
+                        pal.bg_hover
+                    } else {
+                        pal.bg_input
+                    };
+                    let stroke_c = if is_active {
+                        pal.primary
+                    } else if btn_resp.hovered() {
+                        pal.text_secondary
+                    } else {
+                        pal.border
+                    };
+                    ui.painter().rect_filled(btn_rect, Rounding::same(8.0), fill_c);
+                    ui.painter().rect_stroke(
+                        btn_rect,
+                        Rounding::same(8.0),
+                        Stroke::new(
+                            if is_active { 1.5_f32 } else { 1.0_f32 },
+                            stroke_c,
+                        ),
+                    );
+                    let circle_center = Pos2::new(btn_rect.left() + 14.0, btn_rect.center().y);
+                    ui.painter().circle_filled(circle_center, 6.0, col);
+                    ui.painter().text(
+                        Pos2::new(btn_rect.left() + 26.0, btn_rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        name,
+                        role_font_weighted(TextRole::Caption, if is_active { Weight::SemiBold } else { Weight::Regular }),
+                        if is_active { pal.primary } else { pal.text_primary },
+                    );
+                    if btn_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        self.settings.custom_primary_color = Some(hex.to_string());
+                        color_changed = true;
+                    }
+                }
+            });
+
+            settings_row_divider(ui, card_w, pal);
+
+            ui.label(
+                RichText::new("Tùy chỉnh màu chi tiết")
+                    .color(pal.text_secondary)
+                    .role(TextRole::Label)
+                    .strong(),
+            );
+            ui.add_space(6.0);
+
+            let mut cur_primary = self
+                .settings
+                .custom_primary_color
+                .as_deref()
+                .and_then(crate::gui::theme::parse_hex_color)
+                .unwrap_or(pal.primary);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Màu chủ đạo").color(pal.text_primary).role(TextRole::Label));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if self.settings.custom_primary_color.is_some() {
+                        let rst = egui::Button::new(
+                            RichText::new(lucide::REFRESH)
+                                .icon_size(12.0)
+                                .color(pal.text_primary),
+                        )
+                        .fill(settings_btn_fill_secondary(pal))
+                        .stroke(Stroke::new(1.0_f32, pal.border))
+                        .rounding(Rounding::same(6.0))
+                        .min_size(Vec2::splat(28.0));
+                        if ui
+                            .add(rst)
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text_named("Khôi phục mặc định")
+                            .clicked()
+                        {
+                            self.settings.custom_primary_color = None;
+                            color_changed = true;
+                        }
+                    }
+                    ui.label(
+                        RichText::new(crate::gui::theme::format_hex_color(cur_primary))
+                            .color(pal.text_secondary)
+                            .monospace()
+                            .role(TextRole::Label),
+                    );
+                    if ui.color_edit_button_srgba(&mut cur_primary).changed() {
+                        self.settings.custom_primary_color =
+                            Some(crate::gui::theme::format_hex_color(cur_primary));
+                        color_changed = true;
+                    }
+                });
+            });
+            ui.add_space(6.0);
+
+            let mut cur_accent = self
+                .settings
+                .custom_accent_color
+                .as_deref()
+                .and_then(crate::gui::theme::parse_hex_color)
+                .unwrap_or(pal.accent_online);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Màu điểm nhấn & trạng thái").color(pal.text_primary).role(TextRole::Label));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if self.settings.custom_accent_color.is_some() {
+                        let rst = egui::Button::new(
+                            RichText::new(lucide::REFRESH)
+                                .icon_size(12.0)
+                                .color(pal.text_primary),
+                        )
+                        .fill(settings_btn_fill_secondary(pal))
+                        .stroke(Stroke::new(1.0_f32, pal.border))
+                        .rounding(Rounding::same(6.0))
+                        .min_size(Vec2::splat(28.0));
+                        if ui
+                            .add(rst)
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text_named("Khôi phục mặc định")
+                            .clicked()
+                        {
+                            self.settings.custom_accent_color = None;
+                            color_changed = true;
+                        }
+                    }
+                    ui.label(
+                        RichText::new(crate::gui::theme::format_hex_color(cur_accent))
+                            .color(pal.text_secondary)
+                            .monospace()
+                            .role(TextRole::Label),
+                    );
+                    if ui.color_edit_button_srgba(&mut cur_accent).changed() {
+                        self.settings.custom_accent_color =
+                            Some(crate::gui::theme::format_hex_color(cur_accent));
+                        color_changed = true;
+                    }
+                });
+            });
+            ui.add_space(6.0);
+
+            let mut cur_bubble_out = self
+                .settings
+                .custom_bubble_out_bg
+                .as_deref()
+                .and_then(crate::gui::theme::parse_hex_color)
+                .unwrap_or(pal.bubble_out_bg);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Bong bóng tin nhắn gửi đi").color(pal.text_primary).role(TextRole::Label));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if self.settings.custom_bubble_out_bg.is_some() {
+                        let rst = egui::Button::new(
+                            RichText::new(lucide::REFRESH)
+                                .icon_size(12.0)
+                                .color(pal.text_primary),
+                        )
+                        .fill(settings_btn_fill_secondary(pal))
+                        .stroke(Stroke::new(1.0_f32, pal.border))
+                        .rounding(Rounding::same(6.0))
+                        .min_size(Vec2::splat(28.0));
+                        if ui
+                            .add(rst)
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text_named("Khôi phục mặc định")
+                            .clicked()
+                        {
+                            self.settings.custom_bubble_out_bg = None;
+                            color_changed = true;
+                        }
+                    }
+                    ui.label(
+                        RichText::new(crate::gui::theme::format_hex_color(cur_bubble_out))
+                            .color(pal.text_secondary)
+                            .monospace()
+                            .role(TextRole::Label),
+                    );
+                    if ui.color_edit_button_srgba(&mut cur_bubble_out).changed() {
+                        self.settings.custom_bubble_out_bg =
+                            Some(crate::gui::theme::format_hex_color(cur_bubble_out));
+                        color_changed = true;
+                    }
+                });
+            });
+            ui.add_space(6.0);
+
+            let mut cur_bubble_in = self
+                .settings
+                .custom_bubble_in_bg
+                .as_deref()
+                .and_then(crate::gui::theme::parse_hex_color)
+                .unwrap_or(pal.bubble_in_bg);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Bong bóng tin nhắn nhận").color(pal.text_primary).role(TextRole::Label));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if self.settings.custom_bubble_in_bg.is_some() {
+                        let rst = egui::Button::new(
+                            RichText::new(lucide::REFRESH)
+                                .icon_size(12.0)
+                                .color(pal.text_primary),
+                        )
+                        .fill(settings_btn_fill_secondary(pal))
+                        .stroke(Stroke::new(1.0_f32, pal.border))
+                        .rounding(Rounding::same(6.0))
+                        .min_size(Vec2::splat(28.0));
+                        if ui
+                            .add(rst)
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text_named("Khôi phục mặc định")
+                            .clicked()
+                        {
+                            self.settings.custom_bubble_in_bg = None;
+                            color_changed = true;
+                        }
+                    }
+                    ui.label(
+                        RichText::new(crate::gui::theme::format_hex_color(cur_bubble_in))
+                            .color(pal.text_secondary)
+                            .monospace()
+                            .role(TextRole::Label),
+                    );
+                    if ui.color_edit_button_srgba(&mut cur_bubble_in).changed() {
+                        self.settings.custom_bubble_in_bg =
+                            Some(crate::gui::theme::format_hex_color(cur_bubble_in));
+                        color_changed = true;
+                    }
+                });
+            });
+
+            settings_row_divider(ui, card_w, pal);
+
+            ui.label(
+                RichText::new("Xem trước")
+                    .color(pal.text_secondary)
+                    .role(TextRole::Label)
+                    .strong(),
+            );
+            ui.add_space(6.0);
+            egui::Frame::none()
+                .fill(pal.bg_chat_canvas)
+                .stroke(Stroke::new(1.0_f32, pal.border))
+                .rounding(Rounding::same(8.0))
+                .inner_margin(Margin::symmetric(12.0, 10.0))
+                .show(ui, |ui| {
+                    ui.set_min_width((card_w - 24.0).max(160.0));
+                    ui.horizontal(|ui| {
+                        let lum_in = 0.299 * (cur_bubble_in.r() as f32)
+                            + 0.587 * (cur_bubble_in.g() as f32)
+                            + 0.114 * (cur_bubble_in.b() as f32);
+                        let in_text_col = if lum_in > 140.0 {
+                            rgb(fixed::PREVIEW_TEXT_ON_LIGHT)
+                        } else {
+                            rgb(fixed::PREVIEW_IN_TEXT_ON_DARK)
+                        };
+                        let in_meta_col = if lum_in > 140.0 {
+                            rgb(fixed::PREVIEW_IN_META_ON_LIGHT)
+                        } else {
+                            rgb(fixed::PREVIEW_IN_META_ON_DARK)
+                        };
+                        egui::Frame::none()
+                            .fill(cur_bubble_in)
+                            .stroke(Stroke::new(1.0_f32, pal.bubble_in_border))
+                            .rounding(Rounding::same(8.0))
+                            .inner_margin(Margin::symmetric(10.0, 8.0))
+                            .show(ui, |ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        RichText::new("Chào bạn! Màu sắc và phông chữ mới hiển thị thế nào?")
+                                            .color(in_text_col)
+                                            .role(TextRole::Label),
+                                    );
+                                    ui.label(RichText::new("10:45").color(in_meta_col).role(TextRole::Caption));
+                                });
+                            });
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let lum_out = 0.299 * (cur_bubble_out.r() as f32)
+                                + 0.587 * (cur_bubble_out.g() as f32)
+                                + 0.114 * (cur_bubble_out.b() as f32);
+                            let out_text_col = if lum_out > 140.0 {
+                                rgb(fixed::PREVIEW_TEXT_ON_LIGHT)
+                            } else {
+                                rgb(fixed::PREVIEW_OUT_TEXT_ON_DARK)
+                            };
+                            let out_meta_col = if lum_out > 140.0 {
+                                rgb(fixed::PREVIEW_OUT_META_ON_LIGHT)
+                            } else {
+                                rgb(fixed::PREVIEW_OUT_META_ON_DARK)
+                            };
+                            egui::Frame::none()
+                                .fill(cur_bubble_out)
+                                .rounding(Rounding::same(8.0))
+                                .inner_margin(Margin::symmetric(10.0, 8.0))
+                                .show(ui, |ui| {
+                                    ui.vertical(|ui| {
+                                        ui.label(
+                                            RichText::new("Rất rõ ràng, giao diện cập nhật tức thì!")
+                                                .color(out_text_col)
+                                                .role(TextRole::Label),
+                                        );
+                                        ui.label(RichText::new("10:46 · Đã gửi").color(out_meta_col).role(TextRole::Caption));
+                                    });
+                                });
+                        });
+                    });
+                });
+
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if settings_btn_secondary(ui, "Khôi phục mặc định", pal).clicked() {
+                    self.settings.font_family = crate::gui::DEFAULT_FONT_CHOICE.into();
+                    self.settings.font_scale = 1.0;
+                    self.settings.conversation_density = crate::gui::ConversationDensity::Standard;
+                    self.settings.custom_primary_color = None;
+                    self.settings.custom_accent_color = None;
+                    self.settings.custom_bubble_out_bg = None;
+                    self.settings.custom_bubble_in_bg = None;
+                    ui.ctx().set_zoom_factor(1.0);
+                    crate::gui::theme::setup_custom_fonts_with_choice(ui.ctx(), crate::gui::DEFAULT_FONT_CHOICE);
+                    self.theme_dirty = true;
+                    self.settings.save();
+                    ui.ctx().request_repaint();
+                    self.show_toast("Đã khôi phục cài đặt phông chữ và màu sắc về mặc định");
+                }
+            });
+
+            if color_changed {
+                self.theme_dirty = true;
+                self.settings.save();
+                ui.ctx().request_repaint();
+            }
+        });
+        ui.add_space(16.0);
+
+        settings_section_header(
+            ui,
+            inner_w,
+            "Hình nền trò chuyện",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            settings_toggle_row(
+                ui,
+                card_w,
+                "Dùng ảnh đại diện làm hình nền trò chuyện",
+                None,
+                &mut self.settings.use_avatar_as_wallpaper,
+                pal,
+            );
+        });
+        ui.add_space(16.0);
+
+        settings_section_header(
+            ui,
+            inner_w,
+            "Chủ đề & Bộ nhãn dán tùy chỉnh",
+            Some("Tùy biến giao diện qua tệp chủ đề hoặc nạp thêm bộ nhãn dán ngoài"),
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+                if settings_btn_secondary(ui, "Xuất mẫu theme.json", pal).clicked() {
+                    acts.export_theme_tpl = true;
+                }
+                if settings_btn_secondary(ui, "Tải lại theme.json", pal).clicked() {
+                    acts.reload_theme_json = true;
+                }
+                if settings_btn_secondary(ui, "Xuất mẫu nhãn dán JSON", pal).clicked() {
+                    acts.export_sticker_tpl = true;
+                }
+                if settings_btn_secondary(ui, "Nạp lại bộ nhãn dán", pal).clicked() {
+                    acts.reload_sticker_json = true;
+                }
+            });
+        });
+    }
+
+    fn settings_tab_notifications(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        inner_w: f32,
+        card_w: f32,
+    ) {
+        #[cfg(target_os = "macos")]
+        {
+            settings_section_header(
+                ui,
+                inner_w,
+                "Quyền thông báo macOS",
+                Some("Cho phép gửi thông báo trực tiếp qua hệ thống macOS"),
+                None,
+                pal,
+            );
+            settings_card_frame(pal).show(ui, |ui| {
+                ui.set_min_width(card_w);
+                ui.set_max_width(card_w);
+                let authorization = &self.notification_authorization;
+                let auth_label = if authorization.pending.is_some() {
+                    "Đang kiểm tra quyền…".to_owned()
+                } else {
+                    match &authorization.result {
+                        Some(Ok(status)) => status.label().to_owned(),
+                        Some(Err(error)) => error.to_string(),
+                        None => "Chưa kiểm tra quyền thông báo".to_owned(),
+                    }
+                };
+                ui.label(
+                    RichText::new(auth_label)
+                        .color(pal.text_primary)
+                        .role(TextRole::Label)
+                        .strong(),
+                );
+                ui.add_space(8.0);
+                let ready = authorization.pending.is_none();
+                ui.horizontal(|ui| {
+                    let refresh = ui
+                        .add_enabled_ui(ready, |ui| {
+                            settings_btn_secondary(ui, "Đọc lại quyền", pal)
+                        })
+                        .inner
+                        .clicked();
+                    let request = ui
+                        .add_enabled_ui(ready, |ui| {
+                            settings_btn_primary(ui, "Yêu cầu quyền macOS", pal)
+                        })
+                        .inner
+                        .clicked();
+                    if refresh || request {
+                        if let Some(request_id) = self.notification_authorization.begin() {
+                            let command = if request {
+                                WorkerCmd::RequestNotificationAuthorization { request_id }
+                            } else {
+                                WorkerCmd::ReadNotificationAuthorization { request_id }
+                            };
+                            if worker::WORKER_TX.get().map(|tx| tx.send(command).is_ok()) != Some(true) {
+                                self.notification_authorization.finish(request_id, Err(crate::native_notifications::NotificationError::Io));
+                            }
+                        }
+                    }
+                });
+            });
+            ui.add_space(16.0);
+        }
+
+        settings_section_header(
+            ui,
+            inner_w,
+            "Thông báo tin nhắn mới",
+            Some("Hiển thị thông báo nổi trên màn hình khi có tin nhắn mới"),
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            ui.horizontal(|ui| {
+                let col_w = ((card_w - 28.0) * 0.5).clamp(116.0, 168.0);
+                let gap = 18.0_f32;
+                let total_w = col_w * 2.0 + gap;
+                let left_pad = ((card_w - total_w) * 0.5).max(0.0);
+                if left_pad > 0.0 {
+                    ui.add_space(left_pad);
+                }
+                ui.spacing_mut().item_spacing.x = gap;
+                for (en_val, label) in [(true, "Bật"), (false, "Tắt")] {
+                    let selected = self.settings.enable_notifications == en_val;
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(col_w, 118.0),
+                        Layout::top_down(Align::Center),
+                        |ui| {
+                            let (lap_r, l_resp) = ui.allocate_exact_size(
+                                Vec2::new(152.0, 90.0),
+                                Sense::click(),
+                            );
+                            let bg_c = if selected {
+                                pal.bg_selected
+                            } else if l_resp.hovered() {
+                                pal.bg_hover
+                            } else {
+                                pal.bg_input
+                            };
+                            let stroke_c = if selected {
+                                pal.primary
+                            } else if l_resp.hovered() {
+                                pal.text_secondary
+                            } else {
+                                pal.border
+                            };
+                            ui.painter().rect_filled(lap_r, Rounding::same(8.0), bg_c);
+                            ui.painter().rect_stroke(
+                                lap_r,
+                                Rounding::same(8.0),
+                                Stroke::new(
+                                    if selected { 1.5_f32 } else { 1.0_f32 },
+                                    stroke_c,
+                                ),
+                            );
+                            let scr_r = Rect::from_min_max(
+                                Pos2::new(lap_r.left() + 18.0, lap_r.top() + 10.0),
+                                Pos2::new(lap_r.right() - 18.0, lap_r.bottom() - 20.0),
+                            );
+                            ui.painter().rect_stroke(
+                                scr_r,
+                                Rounding::same(4.0),
+                                Stroke::new(1.4_f32, stroke_c),
+                            );
+                            let base_r = Rect::from_min_max(
+                                Pos2::new(lap_r.left() + 10.0, lap_r.bottom() - 19.0),
+                                Pos2::new(lap_r.right() - 10.0, lap_r.bottom() - 11.0),
+                            );
+                            ui.painter().rect_stroke(
+                                base_r,
+                                Rounding::same(3.0),
+                                Stroke::new(1.4_f32, stroke_c),
+                            );
+                            if en_val {
+                                let toast_r = Rect::from_min_size(
+                                    Pos2::new(scr_r.right() - 56.0, scr_r.top() + 8.0),
+                                    Vec2::new(48.0, 18.0),
+                                );
+                                ui.painter().rect_filled(
+                                    toast_r,
+                                    Rounding::same(3.0),
+                                    pal.primary,
+                                );
+                            }
+                            ui.add_space(6.0);
+                            let (lbl_r, r_resp) = ui.allocate_exact_size(
+                                Vec2::new(col_w, 20.0),
+                                Sense::click(),
+                            );
+                            let dot_c = Pos2::new(
+                                lbl_r.center().x - 18.0,
+                                lbl_r.center().y,
+                            );
+                            if selected {
+                                ui.painter().circle_stroke(
+                                    dot_c,
+                                    6.0,
+                                    Stroke::new(1.5_f32, pal.primary),
+                                );
+                                ui.painter().circle_filled(dot_c, 3.0, pal.primary);
+                            } else {
+                                ui.painter().circle_stroke(
+                                    dot_c,
+                                    6.0,
+                                    Stroke::new(1.2_f32, pal.border),
+                                );
+                            }
+                            ui.painter().text(
+                                Pos2::new(dot_c.x + 12.0, lbl_r.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                label,
+                                role_font_weighted(TextRole::Label, if selected { Weight::SemiBold } else { Weight::Regular }),
+                                if selected { pal.primary } else { pal.text_primary },
+                            );
+                            if l_resp
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                                || r_resp
+                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                    .clicked()
+                            {
+                                self.settings.enable_notifications = en_val;
+                            }
+                        },
+                    );
+                }
+            });
+        });
+        ui.add_space(16.0);
+
+        settings_section_header(
+            ui,
+            inner_w,
+            "Âm thanh thông báo",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            settings_toggle_row(
+                ui,
+                card_w,
+                "Phát âm thanh khi có tin nhắn mới",
+                None,
+                &mut self.settings.play_notification_sound,
+                pal,
+            );
+        });
+        ui.add_space(16.0);
+
+        settings_section_header(
+            ui,
+            inner_w,
+            "Bong bóng chat ở khay hệ thống",
+            Some("Chọn cách hiển thị thông báo nổi khi có tin nhắn mới ở khay hệ thống"),
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            let modes = [
+                super::TrayBubbleMode::Full,
+                super::TrayBubbleMode::Simple,
+                super::TrayBubbleMode::Off,
+            ];
+            for (idx, mode) in modes.into_iter().enumerate() {
+                if idx > 0 {
+                    settings_row_divider(ui, card_w, pal);
+                }
+                let selected = self.settings.tray_bubble_mode == mode;
+                if settings_radio_row(
+                    ui,
+                    card_w,
+                    selected,
+                    mode.label(),
+                    Some(mode.description()),
+                    pal,
+                ) {
+                    self.settings.tray_bubble_mode = mode;
+                    if mode == super::TrayBubbleMode::Off {
+                        self.incoming_popup = None;
+                    }
+                    self.settings.save();
+                }
+            }
+        });
+    }
+
+    fn settings_tab_messages(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        inner_w: f32,
+        card_w: f32,
+    ) {
+        settings_section_header(
+            ui,
+            inner_w,
+            "Tổ chức & Soạn thảo nhanh",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            settings_toggle_row(
+                ui,
+                card_w,
+                "Tin nhắn nhanh",
+                Some("Cho phép chèn nhanh các câu trả lời đã lưu từ thanh soạn thảo"),
+                &mut self.settings.quick_messages_enabled,
+                pal,
+            );
+            settings_row_divider(ui, card_w, pal);
+            if settings_toggle_row(
+                ui,
+                card_w,
+                "Chia mục Ưu tiên và Khác",
+                Some("Tách danh sách trò chuyện thành hai thẻ Ưu tiên và Khác"),
+                &mut self.settings.split_priority_inbox,
+                pal,
+            )
+            .changed()
+            {
+                let enabled = self.settings.split_priority_inbox;
+                self.on_split_priority_inbox_toggled(enabled, !enabled);
+            }
+        });
+        ui.add_space(16.0);
+
+        ui.allocate_ui(Vec2::new(inner_w, 22.0), |ui| {
+            ui.set_width(inner_w);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_max_width((inner_w - 154.0).max(160.0));
+                    ui.label(
+                        RichText::new("Phản hồi nhanh khi từ chối cuộc gọi")
+                            .color(pal.text_primary)
+                            .role(TextRole::Label)
+                            .strong(),
+                    );
+                    ui.label(
+                        RichText::new("Từ chối cuộc gọi đến kèm tin nhắn soạn sẵn (tối đa 5 mẫu)")
+                            .color(pal.text_muted)
+                            .role(TextRole::Caption),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if settings_btn_secondary(ui, "Khôi phục mặc định", pal).clicked() {
+                        self.settings.quick_reply_items =
+                            crate::gui::default_quick_reply_items();
+                        self.settings.save();
+                    }
+                });
+            });
+        });
+        ui.add_space(6.0);
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            settings_toggle_row(
+                ui,
+                card_w,
+                "Bật tính năng phản hồi nhanh",
+                None,
+                &mut self.settings.quick_reply_enabled,
+                pal,
+            );
+            settings_row_divider(ui, card_w, pal);
+
+            let mut remove_idx: Option<usize> = None;
+            let mut qr_changed = false;
+            let row_gap = ui.spacing().item_spacing.x;
+            let del_w = 30.0_f32;
+            let input_w = (card_w - del_w - row_gap).max(120.0);
+            for (idx, item) in
+                self.settings.quick_reply_items.iter_mut().enumerate()
+            {
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_sized(
+                            [input_w, 30.0],
+                            egui::TextEdit::singleline(item)
+                                .vertical_align(Align::Center)
+                                .char_limit(120),
+                        )
+                        .changed()
+                    {
+                        qr_changed = true;
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(lucide::X)
+                                    .color(pal.danger_text)
+                                    .icon_size(13.0),
+                            )
+                            .fill(pal.soft_tint(pal.danger))
+                            .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.danger)))
+                            .rounding(Rounding::same(6.0))
+                            .min_size(Vec2::new(del_w, 30.0)),
+                        )
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text_named("Xóa mẫu này")
+                        .clicked()
+                    {
+                        remove_idx = Some(idx);
+                    }
+                });
+                ui.add_space(4.0);
+            }
+            if qr_changed {
+                self.settings.save();
+            }
+            if let Some(ri) = remove_idx {
+                if ri < self.settings.quick_reply_items.len() {
+                    self.settings.quick_reply_items.remove(ri);
+                    self.settings.save();
+                }
+            }
+            if self.settings.quick_reply_items.len() < 5 {
+                let add_w = 78.0_f32;
+                let draft_w = (card_w - add_w - row_gap).max(120.0);
+                ui.horizontal(|ui| {
+                    let resp = ui.add_sized(
+                        [draft_w, 30.0],
+                        egui::TextEdit::singleline(
+                            &mut self.settings.quick_reply_draft,
+                        )
+                        .vertical_align(Align::Center)
+                        .hint_text("Nhập mẫu phản hồi nhanh mới…")
+                        .char_limit(120),
+                    );
+                    let enter = resp.lost_focus()
+                        && ui.input(|i| i.key_pressed(Key::Enter));
+                    let add_btn = egui::Button::new(
+                        RichText::new("+ Thêm")
+                            .role(TextRole::Label)
+                            .color(pal.primary_fg)
+                            .strong(),
+                    )
+                    .fill(pal.primary)
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(8.0))
+                    .min_size(Vec2::new(add_w, 30.0));
+                    if (ui
+                        .add(add_btn)
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .clicked()
+                        || enter)
+                        && !self
+                            .settings
+                            .quick_reply_draft
+                            .trim()
+                            .is_empty()
+                    {
+                        let text = self
+                            .settings
+                            .quick_reply_draft
+                            .trim()
+                            .chars()
+                            .take(120)
+                            .collect::<String>();
+                        self.settings.quick_reply_items.push(text);
+                        self.settings.quick_reply_draft.clear();
+                        self.settings.save();
+                    }
+                });
+            }
+        });
+        ui.add_space(16.0);
+
+        settings_section_header(
+            ui,
+            inner_w,
+            "Thiết lập ẩn trò chuyện",
+            Some("Bảo vệ các cuộc trò chuyện riêng tư bằng mã PIN 4 số riêng biệt"),
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            if self.settings.has_hidden_chat_pin() {
+                let hidden_cnt = self.settings.hidden_threads.len();
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(lucide::LOCK)
+                            .color(pal.accent_online)
+                            .icon_size(13.0),
+                    );
+                    ui.label(
+                        RichText::new("Đang bật · Đã thiết lập mã PIN 4 số")
+                            .color(pal.accent_online)
+                            .role(TextRole::Body)
+                            .strong(),
+                    );
+                });
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new(format!(
+                        "Đang ẩn {hidden_cnt} cuộc trò chuyện · Gõ mã PIN hoặc tên vào ô Tìm kiếm để mở lại."
+                    ))
+                    .color(pal.text_muted)
+                    .role(TextRole::Caption),
+                );
+                ui.add_space(10.0);
+                ui.horizontal_wrapped(|ui| {
+                    if settings_btn_secondary(ui, "Đổi mã PIN", pal).clicked() {
+                        self.open_hidden_pin_modal(HiddenPinAction::Change);
+                    }
+                    if !self.unlocked_hidden_threads.is_empty()
+                        && settings_btn_secondary(ui, "Khoá lại ngay", pal).clicked()
+                    {
+                        self.unlocked_hidden_threads.clear();
+                        let cur_hidden = self
+                            .threads
+                            .get(self.selected_thread_index)
+                            .is_some_and(|t| {
+                                self.is_thread_hidden(&t.id, t.presentation.hidden)
+                            });
+                        if cur_hidden {
+                            if let Some(next_idx) = self.threads.iter().position(|t| {
+                                !self.is_thread_hidden(&t.id, t.presentation.hidden)
+                            }) {
+                                self.switch_thread_with_draft(next_idx);
+                            }
+                        }
+                        self.thread_list_cache = None;
+                        self.show_toast("Đã khoá lại các cuộc trò chuyện ẩn");
+                    }
+                    if settings_btn_danger(ui, "Tắt mã PIN", pal).clicked() {
+                        self.open_hidden_pin_modal(HiddenPinAction::Disable);
+                    }
+                    if settings_btn_secondary(ui, "Quên mã PIN", pal).clicked() {
+                        self.open_hidden_pin_modal(HiddenPinAction::ResetAll);
+                    }
+                });
+            } else {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_max_width((card_w - 180.0).max(140.0));
+                        ui.label(
+                            RichText::new("Chưa thiết lập mã PIN ẩn trò chuyện")
+                                .color(pal.text_secondary)
+                                .role(TextRole::Label),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if settings_btn_primary(ui, "Thiết lập mã PIN 4 số", pal).clicked() {
+                            self.open_hidden_pin_modal(HiddenPinAction::Setup);
+                        }
+                    });
+                });
+            }
+        });
+        ui.add_space(16.0);
+
+        settings_section_header(
+            ui,
+            inner_w,
+            "Hiển thị nội dung file Excel",
+            Some("Định dạng hiển thị khi dán dữ liệu bảng tính vào khung chat"),
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            for (idx, (val, lbl)) in [
+                ("image", "Dạng hình ảnh"),
+                ("text", "Dạng văn bản"),
+                ("ask", "Luôn hỏi khi dán"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if idx > 0 {
+                    settings_row_divider(ui, card_w, pal);
+                }
+                if settings_radio_row(
+                    ui,
+                    card_w,
+                    self.settings.excel_paste_mode == val,
+                    lbl,
+                    None,
+                    pal,
+                ) {
+                    self.settings.excel_paste_mode = val.into();
+                }
+            }
+        });
+        ui.add_space(16.0);
+
+        settings_section_header(
+            ui,
+            inner_w,
+            "Phím tắt gửi tin nhắn",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            for (idx, (val, lbl)) in [
+                ("enter", "Enter để gửi (Shift + Enter để xuống dòng)"),
+                ("cmd_enter", "Ctrl + Enter để gửi (Enter để xuống dòng)"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if idx > 0 {
+                    settings_row_divider(ui, card_w, pal);
+                }
+                if settings_radio_row(
+                    ui,
+                    card_w,
+                    self.settings.send_message_key == val,
+                    lbl,
+                    None,
+                    pal,
+                ) {
+                    self.settings.send_message_key = val.into();
+                }
+            }
+        });
+        ui.add_space(16.0);
+
+        settings_section_header(
+            ui,
+            inner_w,
+            "Cài đặt soạn thảo & Cuộn",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            if settings_toggle_row(
+                ui,
+                card_w,
+                "Hỗ trợ định dạng văn bản Markdown",
+                None,
+                &mut self.settings.render_markdown,
+                pal,
+            )
+            .changed()
+            {
+                self.settings.save();
+            }
+            settings_row_divider(ui, card_w, pal);
+            if settings_toggle_row(
+                ui,
+                card_w,
+                "Quy tắc Zalo: *văn bản* để in đậm",
+                None,
+                &mut self.settings.zalo_single_star_bold,
+                pal,
+            )
+            .changed()
+            {
+                self.settings.save();
+            }
+            settings_row_divider(ui, card_w, pal);
+            if settings_toggle_row(
+                ui,
+                card_w,
+                "Chỉ vẽ tin nhắn đang hiển thị (mượt hơn)",
+                Some("Tắt nếu danh sách tin nhắn bị nhảy hoặc thiếu tin khi cuộn"),
+                &mut self.settings.cull_chat_rows,
+                pal,
+            )
+            .changed()
+            {
+                self.settings.save();
+            }
+            settings_row_divider(ui, card_w, pal);
+            if settings_toggle_row(
+                ui,
+                card_w,
+                "Nhấp đúp chuột vào tin nhắn để trả lời nhanh",
+                None,
+                &mut self.settings.double_click_to_reply,
+                pal,
+            )
+            .changed()
+            {
+                self.settings.save();
+            }
+            settings_row_divider(ui, card_w, pal);
+            if settings_toggle_row(
+                ui,
+                card_w,
+                "Hiển thị khi người khác đang soạn tin nhắn",
+                None,
+                &mut self.settings.show_typing_indicator,
+                pal,
+            )
+            .changed()
+            {
+                self.settings.save();
+            }
+            settings_row_divider(ui, card_w, pal);
+            let spd_txt = format!("{:.1}x", self.settings.scroll_speed);
+            if settings_slider_row(
+                ui,
+                card_w,
+                "Tốc độ cuộn chuột",
+                &mut self.settings.scroll_speed,
+                (0.5, 4.0, 0.1),
+                &spd_txt,
+                pal,
+            ) {
+                self.settings.save();
+            }
+        });
+    }
+
+    fn settings_tab_utilities(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        inner_w: f32,
+        card_w: f32,
+        acts: &mut SettingsActions,
+    ) {
+        settings_section_header(
+            ui,
+            inner_w,
+            "Gợi ý nhãn dán",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            settings_toggle_row(
+                ui,
+                card_w,
+                "Gợi ý nhãn dán phù hợp khi soạn tin nhắn",
+                None,
+                &mut self.settings.suggest_stickers_while_typing,
+                pal,
+            );
+        });
+        ui.add_space(16.0);
+
+        settings_section_header(
+            ui,
+            inner_w,
+            "Gợi ý khi soạn tin nhắn",
+            None,
+            None,
+            pal,
+        );
+        let util_label_w = (card_w - 94.0).max(140.0);
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            ui.horizontal(|ui| {
+                let (b_rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                ui.painter().rect_filled(
+                    b_rect,
+                    Rounding::same(8.0),
+                    pal.soft_tint(pal.danger),
+                );
+                draw_lucide_icon(
+                    ui.painter(),
+                    b_rect.center(),
+                    lucide::USER,
+                    15.0,
+                    pal.danger_text,
+                );
+                ui.vertical(|ui| {
+                    ui.set_max_width(util_label_w);
+                    ui.label(
+                        RichText::new("Gợi ý nhắc tên")
+                            .color(pal.text_primary)
+                            .role(TextRole::Body)
+                            .strong(),
+                    );
+                    ui.label(
+                        RichText::new("Gợi ý thành viên khi gõ @")
+                            .color(pal.text_muted)
+                            .role(TextRole::Caption),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    render_toggle_switch(ui, &mut self.settings.suggest_mentions, pal);
+                });
+            });
+            settings_row_divider(ui, card_w, pal);
+            ui.horizontal(|ui| {
+                let (b_rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                ui.painter().rect_filled(
+                    b_rect,
+                    Rounding::same(8.0),
+                    pal.soft_tint(pal.primary),
+                );
+                ui.painter().text(
+                    b_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "GIF",
+                    role_font_weighted(TextRole::Caption, Weight::SemiBold),
+                    pal.primary_hover,
+                );
+                ui.vertical(|ui| {
+                    ui.set_max_width(util_label_w);
+                    ui.label(
+                        RichText::new("Tìm kiếm ảnh động GIF")
+                            .color(pal.text_primary)
+                            .role(TextRole::Body)
+                            .strong(),
+                    );
+                    ui.label(
+                        RichText::new("Gợi ý và tìm kiếm ảnh động theo từ khóa")
+                            .color(pal.text_muted)
+                            .role(TextRole::Caption),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    render_toggle_switch(ui, &mut self.settings.enable_gif_search, pal);
+                });
+            });
+            settings_row_divider(ui, card_w, pal);
+            ui.horizontal(|ui| {
+                let (b_rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                ui.painter().rect_filled(
+                    b_rect,
+                    Rounding::same(8.0),
+                    pal.soft_tint(pal.accent_online),
+                );
+                draw_lucide_icon(
+                    ui.painter(),
+                    b_rect.center(),
+                    lucide::SMILE,
+                    15.0,
+                    pal.accent_online,
+                );
+                ui.vertical(|ui| {
+                    ui.set_max_width(util_label_w);
+                    ui.label(
+                        RichText::new("Tìm nhãn dán theo từ khóa")
+                            .color(pal.text_primary)
+                            .role(TextRole::Body)
+                            .strong(),
+                    );
+                    ui.label(
+                        RichText::new("Gợi ý và tìm kiếm nhãn dán nhanh")
+                            .color(pal.text_muted)
+                            .role(TextRole::Caption),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    render_toggle_switch(
+                        ui,
+                        &mut self.settings.enable_sticker_keyword_search,
+                        pal,
+                    );
+                });
+            });
+        });
+        ui.add_space(16.0);
+
+        settings_section_header(
+            ui,
+            inner_w,
+            "Tự động trả lời & Tích hợp trợ lý AI",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            let rules = crate::api_mcp::load_autoreply_rules();
+            let active_cnt = rules.iter().filter(|r| r.enabled).count();
+            ui.label(
+                RichText::new(format!(
+                    "Quy tắc trả lời tự động: {active_cnt}/{} đang hoạt động",
+                    rules.len()
+                ))
+                .color(pal.text_primary)
+                .role(TextRole::Label)
+                .strong(),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Hỗ trợ kết nối cổng API cục bộ và giao thức MCP để tích hợp với các trợ lý AI (Claude, Cursor…).")
+                    .color(pal.text_muted)
+                    .role(TextRole::Caption),
+            );
+            ui.add_space(10.0);
+            if settings_btn_secondary(ui, "Xuất tệp mẫu quy tắc trả lời (JSON)", pal).clicked() {
+                acts.export_autoreply_tpl = true;
+            }
+        });
+        ui.add_space(16.0);
+
+        settings_section_header(
+            ui,
+            inner_w,
+            "Cấu hình mô hình AI",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            if let Some((mref, url)) = crate::llm::opencode_model_info() {
+                egui::Frame::none()
+                    .fill(pal.bg_input)
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .rounding(Rounding::same(8.0))
+                    .inner_margin(Margin::symmetric(12.0, 10.0))
+                    .show(ui, |ui| {
+                        ui.set_min_width((card_w - 24.0).max(160.0));
+                        ui.label(
+                            RichText::new(format!("opencode đang dùng: {mref}"))
+                                .color(pal.text_primary)
+                                .role(TextRole::Label)
+                                .strong(),
+                        );
+                        ui.label(
+                            RichText::new(format!("Endpoint: {url}"))
+                                .color(pal.text_muted)
+                                .role(TextRole::Caption),
+                        );
+                        ui.add_space(8.0);
+                        if settings_btn_secondary(ui, "Đồng bộ model từ opencode", pal).clicked() {
+                            let (prov_model, base) = (mref.clone(), url.clone());
+                            let id = crate::llm::parse_opencode_model(&prov_model)
+                                .map(|(_, m)| m)
+                                .unwrap_or_default();
+                            self.settings.llm_base_url = base;
+                            if self.settings.llm_model.trim().is_empty() {
+                                self.settings.llm_model = id;
+                            }
+                            self.settings.save();
+                            self.show_toast("Đã đồng bộ endpoint từ opencode");
+                        }
+                    });
+                ui.add_space(10.0);
+            }
+            ui.label(RichText::new("Base URL (tương thích OpenAI)").color(pal.text_primary).role(TextRole::Label));
+            ui.add_space(2.0);
+            ui.add_sized(
+                [card_w, 30.0],
+                egui::TextEdit::singleline(&mut self.settings.llm_base_url)
+                    .vertical_align(Align::Center)
+                    .hint_text("https://.../v1 — trống = theo opencode.json"),
+            );
+            ui.add_space(8.0);
+            ui.label(RichText::new("API key").color(pal.text_primary).role(TextRole::Label));
+            ui.add_space(2.0);
+            ui.add_sized(
+                [card_w, 30.0],
+                egui::TextEdit::singleline(&mut self.settings.llm_api_key)
+                    .vertical_align(Align::Center)
+                    .hint_text("sk-... (biến CTDOZ_API_KEY ưu tiên hơn)")
+                    .password(true),
+            );
+            ui.add_space(8.0);
+            ui.label(RichText::new("Tên Model").color(pal.text_primary).role(TextRole::Label));
+            ui.add_space(2.0);
+            ui.add_sized(
+                [card_w, 30.0],
+                egui::TextEdit::singleline(&mut self.settings.llm_model)
+                    .vertical_align(Align::Center)
+                    .hint_text("agnes-2.0-flash — trống = theo opencode.json"),
+            );
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if settings_btn_primary(ui, "Lưu", pal).clicked() {
+                    self.settings.save();
+                    self.show_toast("Đã lưu cấu hình AI");
+                }
+                if settings_btn_secondary(ui, "Kiểm tra kết nối", pal).clicked() {
+                    let ep = crate::llm::UnifiedProvider::from_settings(
+                        &self.settings.llm_base_url.clone(),
+                        &self.settings.llm_api_key.clone(),
+                        &self.settings.llm_model.clone(),
+                    )
+                    .ep;
+                    self.llm_test_result = Some(format!("{} · {}", ep.source, ep.model));
+                    self.llm_test_pending = true;
+                }
+                if let Some(ref r) = self.llm_test_result {
+                    ui.label(RichText::new(format!("→ {r}")).color(pal.text_secondary).role(TextRole::Label));
+                }
+            });
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Biến môi trường CTDOZ_BASE_URL / CTDOZ_API_KEY / CTDOZ_MODEL luôn được ưu tiên.")
+                    .color(pal.text_muted)
+                    .role(TextRole::Caption),
+            );
+        });
+    }
+
+    fn settings_tab_update(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        inner_w: f32,
+        card_w: f32,
+    ) {
+        let cur_ver = env!("CARGO_PKG_VERSION");
+        let info_opt = self.update_info.clone();
+        let has_update = info_opt
+            .as_ref()
+            .map(|u| u.has_update)
+            .unwrap_or(false);
+        let border_col = if has_update {
+            pal.accent_online
+        } else {
+            pal.border
+        };
+
+        settings_section_header(
+            ui,
+            inner_w,
+            "Phiên bản ứng dụng",
+            None,
+            None,
+            pal,
+        );
+        egui::Frame::none()
+            .fill(pal.bg_elevated)
+            .stroke(Stroke::new(1.0_f32, border_col))
+            .rounding(Rounding::same(12.0))
+            .inner_margin(Margin::symmetric(16.0, 12.0))
+            .show(ui, |ui| {
+                ui.set_min_width(card_w);
+                ui.set_max_width(card_w);
+
+                ui.horizontal(|ui| {
+                    let (icon_r, _) = ui.allocate_exact_size(
+                        Vec2::splat(44.0),
+                        Sense::hover(),
+                    );
+                    if let Some(ref logo) = self.app_logo_texture {
+                        ui.painter().image(
+                            logo.id(),
+                            icon_r,
+                            Rect::from_min_max(
+                                Pos2::ZERO,
+                                Pos2::new(1.0, 1.0),
+                            ),
+                            Color32::WHITE,
+                        );
+                    } else {
+                        ui.painter().rect_filled(
+                            icon_r,
+                            Rounding::same(11.0),
+                            pal.soft_tint(pal.primary),
+                        );
+                        draw_lucide_icon(
+                            ui.painter(),
+                            icon_r.center(),
+                            lucide::SPARKLES,
+                            20.0,
+                            pal.primary_hover,
+                        );
+                    }
+
+                    ui.add_space(8.0);
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("1807zalo")
+                                    .role(TextRole::Title)
+                                    .color(pal.text_primary)
+                                    .strong(),
+                            );
+                            egui::Frame::none()
+                                .fill(pal.soft_tint(pal.primary))
+                                .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)))
+                                .rounding(Rounding::same(6.0))
+                                .inner_margin(Margin::symmetric(7.0, 2.0))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new(format!("v{cur_ver}"))
+                                            .role(TextRole::Label)
+                                            .color(pal.primary_hover)
+                                            .strong(),
+                                    );
+                                });
+                        });
+                        ui.add_space(2.0);
+                        let sub_txt = if self.update_checking {
+                            "Đang kiểm tra bản cập nhật mới…".to_string()
+                        } else if let Some(ref info) = info_opt {
+                            if info.has_update {
+                                let mb = (info.asset_size as f64) / (1024.0 * 1024.0);
+                                if mb > 0.1 {
+                                    format!(
+                                        "Đã có bản cập nhật mới v{} ({mb:.1} MB)",
+                                        info.latest_version
+                                    )
+                                } else {
+                                    format!(
+                                        "Đã có bản cập nhật mới v{}",
+                                        info.latest_version
+                                    )
+                                }
+                            } else {
+                                "Bạn đang sử dụng phiên bản mới nhất".to_string()
+                            }
+                        } else {
+                            "Tự động kiểm tra và nhận bản cập nhật mới".to_string()
+                        };
+                        let sub_col = if has_update {
+                            pal.accent_online
+                        } else {
+                            pal.text_secondary
+                        };
+                        ui.label(
+                            RichText::new(sub_txt)
+                                .role(TextRole::Label)
+                                .color(sub_col),
+                        );
+                    });
+                });
+
+                ui.add_space(10.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                    let mut primary_shown = false;
+                    if let Some(ref info) = info_opt {
+                        if let (true, Some(dl_url), Some(asset_name)) = (
+                            info.has_update,
+                            info.download_url.clone(),
+                            info.asset_name.clone(),
+                        ) {
+                            primary_shown = true;
+                            let upd_lbl = if self.update_downloading {
+                                "Đang cập nhật…".to_string()
+                            } else {
+                                format!("{} Cập nhật v{}", lucide::DOWNLOAD, info.latest_version)
+                            };
+                            let upd_btn = egui::Button::new(
+                                RichText::new(upd_lbl)
+                                    .role(TextRole::Label)
+                                    .color(pal.primary_fg)
+                                    .strong(),
+                            )
+                            .wrap_mode(egui::TextWrapMode::Extend)
+                            .fill(pal.accent_online)
+                            .stroke(Stroke::NONE)
+                            .rounding(Rounding::same(8.0))
+                            .min_size(Vec2::new(132.0, 30.0));
+                            if ui
+                                .add_enabled(!self.update_downloading, upd_btn)
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                                && self.flush_all_personal_notes()
+                            {
+                                self.update_downloading = true;
+                                self.update_progress = Some((0, info.asset_size));
+                                if let Some(tx) = WORKER_TX.get() {
+                                    let _ = tx.send(WorkerCmd::DownloadAndApplyUpdate {
+                                        release_notes: crate::release_notes::CachedRelease {
+                                            version: info.latest_version.clone(),
+                                            body: info.release_notes.clone(),
+                                            url: info.html_url.clone(),
+                                        },
+                                        download_url: dl_url,
+                                        asset_name,
+                                        target_version: info.latest_version.clone(),
+                                        expected_sha256: info.expected_sha256.clone(),
+                                    });
+                                }
+                            }
+                        }
+                    }
+
+                    if !primary_shown {
+                        let chk_lbl = if self.update_checking {
+                            "Đang kiểm tra…".to_string()
+                        } else {
+                            format!("{} Kiểm tra cập nhật", lucide::REFRESH)
+                        };
+                        let chk_btn = egui::Button::new(
+                            RichText::new(chk_lbl)
+                                .role(TextRole::Label)
+                                .color(pal.text_primary),
+                        )
+                        .wrap_mode(egui::TextWrapMode::Extend)
+                        .fill(settings_btn_fill_secondary(pal))
+                        .stroke(Stroke::new(1.0_f32, pal.border))
+                        .rounding(Rounding::same(8.0))
+                        .min_size(Vec2::new(146.0, 30.0));
+                        if ui
+                            .add_enabled(
+                                !self.update_checking && !self.update_downloading,
+                                chk_btn,
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            self.update_checking = true;
+                            self.update_status.clear();
+                            if let Some(tx) = WORKER_TX.get() {
+                                let _ = tx.send(WorkerCmd::CheckForUpdates {
+                                    silent: false,
+                                });
+                            }
+                        }
+                    }
+
+                    let notes_btn = egui::Button::new(
+                        RichText::new(format!("{} Có gì mới ở v{cur_ver}", lucide::SPARKLES))
+                            .role(TextRole::Label)
+                            .color(pal.text_primary),
+                    )
+                    .wrap_mode(egui::TextWrapMode::Extend)
+                    .fill(settings_btn_fill_secondary(pal))
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .rounding(Rounding::same(8.0))
+                    .min_size(Vec2::new(0.0, 30.0));
+                    if ui
+                        .add(notes_btn)
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text("Xem ghi chú phát hành của phiên bản đang dùng")
+                        .clicked()
+                    {
+                        self.current_release_open = true;
+                    }
+                });
+
+                if self.update_downloading {
+                    ui.add_space(12.0);
+                    let (dl_bytes, tot_bytes) = self.update_progress.unwrap_or((0, 0));
+                    let frac = if tot_bytes > 0 {
+                        (dl_bytes as f32 / tot_bytes as f32).clamp(0.0, 1.0)
+                    } else {
+                        0.35
+                    };
+                    let dl_mb = dl_bytes as f64 / (1024.0 * 1024.0);
+                    let tot_mb = tot_bytes as f64 / (1024.0 * 1024.0);
+                    let p_txt = if tot_bytes > 0 {
+                        format!(
+                            "Đang tải gói cập nhật: {dl_mb:.1} / {tot_mb:.1} MB ({:.0}%)",
+                            frac * 100.0
+                        )
+                    } else {
+                        format!("Đang tải gói cập nhật: {dl_mb:.1} MB…")
+                    };
+                    render_labeled_progress_bar(ui, frac, &p_txt, pal);
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("Ứng dụng sẽ tự động cập nhật và khởi động lại sau khi tải xong.")
+                            .role(TextRole::Caption)
+                            .color(pal.text_muted),
+                    );
+                } else if self.update_status.starts_with("Lỗi")
+                    || self.update_status.starts_with("⚠️")
+                {
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new(&self.update_status)
+                            .role(TextRole::Label)
+                            .color(pal.danger),
+                    );
+                }
+
+                if let Some(ref info) = info_opt {
+                    ui.add_space(12.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+                    let notes_title = if info.has_update {
+                        format!("Có gì mới trong v{}", info.latest_version)
+                    } else {
+                        format!("Ghi chú phát hành v{}", info.latest_version)
+                    };
+                    ui.label(
+                        RichText::new(notes_title)
+                            .role(TextRole::Title)
+                            .color(pal.text_primary)
+                            .strong(),
+                    );
+                    ui.add_space(8.0);
+                    super::release_updates::render_notes(ui, &info.release_notes, pal);
+
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if !info.published_at.is_empty() {
+                            ui.label(
+                                RichText::new(format!("Phát hành: {}", info.published_at))
+                                    .role(TextRole::Caption)
+                                    .color(pal.text_muted),
+                            );
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let link_resp = ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!(
+                                        "Chi tiết bản phát hành {}",
+                                        lucide::EXTERNAL_LINK
+                                    ))
+                                    .role(TextRole::Label)
+                                    .color(pal.primary_hover),
+                                )
+                                .sense(Sense::click()),
+                            );
+                            if link_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                if let Err(e) = open_external_url(&info.html_url) {
+                                    self.show_toast(format!("Lỗi: {e}"));
+                                }
+                            }
+                        });
+                    });
+                }
+            });
+        ui.add_space(16.0);
+
+        settings_section_header(
+            ui,
+            inner_w,
+            "Kênh cập nhật",
+            None,
+            None,
+            pal,
+        );
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            if settings_toggle_row(
+                ui,
+                card_w,
+                "Nhận bản cập nhật thử nghiệm",
+                Some("Bao gồm các bản dựng thử nghiệm trước khi phát hành chính thức"),
+                &mut self.settings.receive_beta_updates,
+                pal,
+            )
+            .changed()
+            {
+                worker::set_receive_beta_updates(
+                    self.settings.receive_beta_updates,
+                );
+                self.settings.save();
+                self.update_info = None;
+                self.update_status.clear();
+                self.update_checking = WORKER_TX.get().is_some_and(|tx| {
+                    tx.send(WorkerCmd::CheckForUpdates { silent: true })
+                        .is_ok()
+                });
+            }
+        });
+    }
+
+    /// Apply what the settings window requested this frame, in the order the window used to.
+    fn apply_settings_actions(&mut self, ctx: &egui::Context, acts: SettingsActions) {
+        if acts.do_logout {
             // Issue #130: Ask for confirmation before logging out.
             self.settings_modal_open = false;
             self.logout_confirm_open = true;
         }
-        if lock_now_requested
+        if acts.lock_now_requested
             && self.app_lock_config.enabled
             && (self.is_logged_in || crate::account_manager::has_any_saved_credentials())
         {
             self.settings_modal_open = false;
             self.lock_now(ctx);
         }
-        if switch_to_uin.is_some() || add_new_account {
+        if acts.switch_to_uin.is_some() || acts.add_new_account {
             self.drain_event_backlog(ctx);
         }
-        if let Some(target) = switch_to_uin {
+        if let Some(target) = acts.switch_to_uin {
             self.settings_modal_open = false;
             // Lưu note pending của acc A vào đúng DB A trước khi worker snapshot/switch.
             self.switch_to_saved_account(target);
         }
-        if add_new_account {
+        if acts.add_new_account {
             self.settings_modal_open = false;
             self.begin_add_account();
         }
-        if theme_switched {
+        if acts.theme_switched {
             self.theme_dirty = true;
             self.settings.save();
             self.show_toast(if self.dark_mode {
@@ -6929,22 +7059,22 @@ impl ZaloGuiApp {
                 "Đã chuyển sang giao diện Sáng"
             });
         }
-        if trigger_sync {
+        if acts.trigger_sync {
             self.trigger_group_cloud_sync(ctx);
         }
-        if trigger_phone_sync {
+        if acts.trigger_phone_sync {
             self.trigger_phone_sync(ctx);
         }
-        if trigger_resend_phone_sync {
+        if acts.trigger_resend_phone_sync {
             self.trigger_resend_phone_sync(ctx);
         }
-        if apply_proxy_now {
+        if acts.apply_proxy_now {
             let proxy_url = self.settings.proxy_url.trim().to_string();
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::SetProxy { proxy_url });
             }
         }
-        if clear_proxy_now {
+        if acts.clear_proxy_now {
             self.settings.proxy_url.clear();
             self.settings.save();
             if let Some(tx) = WORKER_TX.get() {
@@ -6953,7 +7083,7 @@ impl ZaloGuiApp {
                 });
             }
         }
-        if spawn_multi_zalo {
+        if acts.spawn_multi_zalo {
             let profile = self.settings.multi_profile_name.trim().to_string();
             if profile.is_empty() {
                 self.show_toast("⚠️ Vui lòng nhập tên Profile (ví dụ: acc2)");
@@ -6974,7 +7104,7 @@ impl ZaloGuiApp {
                 }
             }
         }
-        if pick_dl_dir && !self.settings_pick_in_flight {
+        if acts.pick_dl_dir && !self.settings_pick_in_flight {
             self.settings_pick_in_flight = true;
             let tx = GuiTx::new(self.event_tx.clone(), ctx.clone());
             let uin = self.user_uin.clone();
@@ -6989,7 +7119,7 @@ impl ZaloGuiApp {
                 });
             });
         }
-        if open_dl_dir {
+        if acts.open_dl_dir {
             match crate::storage_manager::ensure_user_download_dir(&self.settings.download_dir)
                 .and_then(|dir| crate::storage_manager::try_open_in_file_manager(&dir))
             {
@@ -6997,7 +7127,7 @@ impl ZaloGuiApp {
                 Err(e) => self.show_toast(e),
             }
         }
-        if pick_storage_root && !self.settings_pick_in_flight {
+        if acts.pick_storage_root && !self.settings_pick_in_flight {
             self.settings_pick_in_flight = true;
             let tx = GuiTx::new(self.event_tx.clone(), ctx.clone());
             let uin = self.user_uin.clone();
@@ -7012,7 +7142,7 @@ impl ZaloGuiApp {
                 });
             });
         }
-        if clear_cache_now {
+        if acts.clear_cache_now {
             let freed = crate::storage_manager::clear_all_caches();
             crate::storage_manager::trigger_scan();
             self.show_toast(format!(
@@ -7020,11 +7150,11 @@ impl ZaloGuiApp {
                 crate::storage_manager::format_bytes(freed)
             ));
         }
-        if let Some(dir) = open_storage_dir {
+        if let Some(dir) = acts.open_storage_dir {
             crate::storage_manager::open_in_file_manager(&dir);
         }
 
-        if pick_migrate_file && !self.settings_pick_in_flight {
+        if acts.pick_migrate_file && !self.settings_pick_in_flight {
             self.settings_pick_in_flight = true;
             let tx = GuiTx::new(self.event_tx.clone(), ctx.clone());
             let uin = self.user_uin.clone();
@@ -7043,7 +7173,7 @@ impl ZaloGuiApp {
             });
         }
 
-        if pick_migrate_dir && !self.settings_pick_in_flight {
+        if acts.pick_migrate_dir && !self.settings_pick_in_flight {
             self.settings_pick_in_flight = true;
             let tx = GuiTx::new(self.event_tx.clone(), ctx.clone());
             let uin = self.user_uin.clone();
@@ -7058,29 +7188,29 @@ impl ZaloGuiApp {
                 });
             });
         }
-        if export_theme_tpl {
+        if acts.export_theme_tpl {
             match ThemePalette::export_template("theme.json") {
                 Ok(_) => self.show_toast("Đã xuất mẫu theme.json tại thư mục ứng dụng"),
                 Err(e) => self.show_error_toast(format!("Lỗi xuất theme.json: {e}"), None),
             }
         }
-        if reload_theme_json {
+        if acts.reload_theme_json {
             self.theme_dirty = true;
             self.show_toast("Đã áp dụng lại bảng màu từ theme.json");
         }
-        if export_sticker_tpl {
+        if acts.export_sticker_tpl {
             match export_custom_stickers_template("custom_stickers.json") {
                 Ok(_) => self.show_toast("Đã xuất mẫu custom_stickers.json tại thư mục ứng dụng"),
                 Err(e) => self.show_error_toast(format!("Lỗi xuất custom_stickers.json: {e}"), None),
             }
         }
-        if reload_sticker_json {
+        if acts.reload_sticker_json {
             let n = self.reload_custom_sticker_packs();
             self.show_toast(format!(
                 "Đã nạp {n} bộ Sticker Pack tùy chỉnh từ custom_stickers.json"
             ));
         }
-        if export_autoreply_tpl {
+        if acts.export_autoreply_tpl {
             let mut rules = crate::api_mcp::load_autoreply_rules();
             if rules.is_empty() {
                 rules.push(crate::api_mcp::AutoReplyRule {
@@ -7094,14 +7224,6 @@ impl ZaloGuiApp {
             }
             let _ = crate::api_mcp::save_autoreply_rules(&rules);
             self.show_toast("Đã lưu cấu hình mẫu autoreply_rules.json");
-        }
-
-        if !open {
-            self.settings_modal_open = false;
-            self.settings.save();
-        }
-        if !self.settings_modal_open || self.settings_tab != SettingsTab::Privacy {
-            self.app_lock_ui.reset_settings_drafts();
         }
     }
 
