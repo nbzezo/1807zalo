@@ -41,8 +41,9 @@ pub fn note_settled(n: u64) {
     cvar.notify_all();
 }
 
-/// Wait until every submission made before this call is settled, at most `timeout`.
-/// True when they all are (the exit and the account switch only go on with a bounded wait).
+/// Wait until every submission made before this call is settled, at most `timeout`, then write
+/// the staged thread list, waiting at most `timeout` again. True when both are done (the exit and
+/// the account switch only go on with a bounded wait).
 pub fn wait_settled(timeout: std::time::Duration) -> bool {
     let target = SUBMITTED.load(std::sync::atomic::Ordering::SeqCst);
     let (lock, cvar) = &SETTLED;
@@ -50,7 +51,29 @@ pub fn wait_settled(timeout: std::time::Duration) -> bool {
     let (settled, _) = cvar
         .wait_timeout_while(settled, timeout, |done| *done < target)
         .unwrap_or_else(|e| e.into_inner());
-    *settled >= target
+    let done = *settled >= target;
+    drop(settled);
+    done && flush_thread_list_within(timeout)
+}
+
+/// [`flush_thread_list`] on a helper thread, waiting at most `timeout` for it: the caller may be
+/// the GUI thread at exit, which must not open SQLite or block on the storage lock. False when the
+/// write failed or did not finish in time (it then still completes in the background).
+fn flush_thread_list_within(timeout: std::time::Duration) -> bool {
+    if list_slot().staged.is_none() {
+        return true;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("thread-list-flush".into())
+        .spawn(move || {
+            let _ = tx.send(flush_thread_list());
+        });
+    if spawned.is_err() {
+        crate::logger::log_sync("thread list: could not start the flush thread");
+        return false;
+    }
+    rx.recv_timeout(timeout).unwrap_or(false)
 }
 
 fn is_listed(id: &str) -> bool {
@@ -605,7 +628,8 @@ pub fn turn_is_active(uin: &str, epoch: u64) -> bool {
     )
 }
 
-/// Write a batch: messages to SQLite, then the thread list when it is complete.
+/// Write a batch: messages to SQLite, then stage the thread list when it is complete (it reaches
+/// the file within [`THREAD_LIST_FLUSH_EVERY`]).
 ///
 /// # Errors
 /// Returns an error for an unsafe UIN or when SQLite fails.
@@ -627,6 +651,7 @@ pub fn write_from(slot: &mut Option<PersistBatch>, cache: &mut SummaryCache) -> 
         *slot = None;
         anyhow::bail!("từ chối lưu dữ liệu khi thiếu UIN hợp lệ");
     }
+    let generation = list_generation();
     crate::chat::with_account_storage_lock(|| {
         if !turn_is_active(&uin, epoch) {
             *slot = None;
@@ -642,7 +667,7 @@ pub fn write_from(slot: &mut Option<PersistBatch>, cache: &mut SummaryCache) -> 
         };
         if let Some(PersistBatch { full, threads, order, .. }) = slot.take() {
             if let Some(list) = cache.update(&uin, epoch, full, threads, &order) {
-                crate::chat::write_threads_cache_for(&uin, &list);
+                stage_thread_list(&uin, epoch, list, generation);
             }
         }
         Ok(written)
@@ -733,6 +758,38 @@ pub fn drain(
     if let Some(h) = held {
         run(PersistJob::Write(h));
     }
+}
+
+/// The writer thread's loop: take jobs from `rx` and [`drain`] them through `run`, waking up when
+/// the staged thread list is due and writing it between jobs once due, so a backlog that never
+/// empties does not hold it back. When `rx` is
+/// closed the staged list is written and the loop ends.
+pub fn serve(rx: &std::sync::mpsc::Receiver<PersistJob>, mut run: impl FnMut(PersistJob)) {
+    loop {
+        let first = match thread_list_flush_in() {
+            Some(left) => match rx.recv_timeout(left) {
+                Ok(job) => job,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    flush_due_thread_list();
+                    continue;
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            },
+            None => match rx.recv() {
+                Ok(job) => job,
+                Err(_) => break,
+            },
+        };
+        drain(
+            first,
+            || {
+                flush_due_thread_list();
+                rx.try_recv().ok()
+            },
+            &mut run,
+        );
+    }
+    flush_thread_list();
 }
 
 /// Apply one job's SQLite part to `store`.
@@ -847,7 +904,10 @@ pub fn delete(job: &DeleteJob, cache: &mut SummaryCache) -> anyhow::Result<(usiz
         };
         let closed = store.closed_thread_ids()?;
         let list: Vec<Thread> = list.into_iter().filter(|t| !closed.contains(&t.id)).collect();
-        let report = delete_and_clean_marked(&mut store, &root, uin, &job.thread_id, job.is_group, &job.held, || write_thread_list(uin, &list))?;
+        let report = delete_and_clean_marked(&mut store, &root, uin, &job.thread_id, job.is_group, &job.held, || {
+            drop_thread_list_for(uin);
+            write_thread_list(uin, &list)
+        })?;
         cache.update(uin, job.origin.epoch, false, Vec::new(), &job.order);
         Ok((report.cancelled_scheduled, report.tombstone))
     })
@@ -862,4 +922,177 @@ fn write_thread_list(uin: &str, list: &[Thread]) -> anyhow::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     crate::data_dir::write_private_atomic(&path, text.as_bytes())
+}
+
+
+/// How long a staged thread list may wait before the writer puts it in the file (D5): every
+/// batch used to rewrite the whole file; now one write covers the batches of this window.
+pub const THREAD_LIST_FLUSH_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// A thread list whose SQLite batch committed, waiting to be written to the account's file.
+struct StagedList {
+    uin: String,
+    epoch: u64,
+    list: Vec<Thread>,
+    due: std::time::Instant,
+}
+
+/// The staged list, the wipe generation that invalidates it, and whether the last write failed
+/// (so a lasting failure is logged once, not every few seconds).
+struct ListSlot {
+    staged: Option<StagedList>,
+    generation: u64,
+    failing: bool,
+}
+
+static LIST_SLOT: std::sync::Mutex<ListSlot> =
+    std::sync::Mutex::new(ListSlot { staged: None, generation: 0, failing: false });
+
+fn list_slot() -> std::sync::MutexGuard<'static, ListSlot> {
+    LIST_SLOT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The wipe generation, read by [`write_from`] before its SQLite write.
+fn list_generation() -> u64 {
+    list_slot().generation
+}
+
+/// Stage `list` for `(uin, epoch)` after its batch committed; the caller holds the account
+/// storage lock. A list staged before a wipe of generation `generation` is refused; a list of
+/// another account turn is written (or dropped when superseded) first; the due time of the
+/// account's earlier list is kept, so a steady stream of batches still writes every window.
+fn stage_thread_list(uin: &str, epoch: u64, list: Vec<Thread>, generation: u64) {
+    let earlier = {
+        let mut slot = list_slot();
+        if slot.generation != generation {
+            drop(slot);
+            crate::logger::log_sync("thread list: dropped a list staged before a local data wipe");
+            return;
+        }
+        match slot.staged.take() {
+            Some(old) if old.uin == uin && old.epoch == epoch => {
+                slot.staged = Some(StagedList { uin: uin.to_string(), epoch, list, due: old.due });
+                None
+            }
+            other => {
+                let due = std::time::Instant::now() + THREAD_LIST_FLUSH_EVERY;
+                slot.staged = Some(StagedList { uin: uin.to_string(), epoch, list, due });
+                other
+            }
+        }
+    };
+    if let Some(old) = earlier {
+        write_staged(old);
+    }
+}
+
+/// Write one staged list to its file; the caller holds the account storage lock. The list of a
+/// turn superseded by a newer turn of the **same** account is dropped (A2): that turn may already
+/// have read or written the file. After a switch to another account, a sign-out or an expiry the
+/// list still goes to its own account's file, as the batch would have before P10. A failed write
+/// is logged and the list kept for the next window, unless a newer one was staged meanwhile.
+/// Returns whether nothing is left to retry.
+fn write_staged(staged: StagedList) -> bool {
+    let active = crate::account_manager::active_stamp();
+    if active.uin == staged.uin && !turn_is_active(&staged.uin, staged.epoch) {
+        crate::logger::log_sync("thread list: dropped the list of a superseded account turn");
+        return true;
+    }
+    match crate::chat::write_thread_list_file(&staged.uin, &staged.list) {
+        Ok(()) => {
+            list_slot().failing = false;
+            true
+        }
+        Err(e) => {
+            let mut slot = list_slot();
+            log_list_write_failure(&e, !slot.failing);
+            slot.failing = true;
+            if slot.staged.is_none() {
+                let due = std::time::Instant::now() + THREAD_LIST_FLUSH_EVERY;
+                slot.staged = Some(StagedList { due, ..staged });
+            }
+            false
+        }
+    }
+}
+
+/// Log a failed thread-list write by I/O error kind only: the path carries the account number.
+pub fn log_list_write_failure(e: &anyhow::Error, to_file: bool) {
+    let kind = e
+        .chain()
+        .find_map(|c| c.downcast_ref::<std::io::Error>())
+        .map_or_else(|| "not an I/O error".to_string(), |io| format!("{:?}", io.kind()));
+    let line = format!("thread list: could not write the thread-list file ({kind})");
+    crate::logger::log_error("persist::thread_list", &line);
+    if to_file {
+        crate::logger::log_sync(&line);
+    }
+}
+
+/// Time left until the staged thread list is due; `None` when nothing is staged. The writer
+/// waits for its next job at most this long.
+pub fn thread_list_flush_in() -> Option<std::time::Duration> {
+    let now = std::time::Instant::now();
+    list_slot().staged.as_ref().map(|s| s.due.saturating_duration_since(now))
+}
+
+/// Write the staged thread list if it is due at `now`. Returns whether a list was written.
+pub fn flush_due_thread_list_at(now: std::time::Instant) -> bool {
+    crate::chat::with_account_storage_lock(|| {
+        let due = {
+            let mut slot = list_slot();
+            match slot.staged.as_ref() {
+                Some(s) if s.due <= now => slot.staged.take(),
+                _ => None,
+            }
+        };
+        due.is_some_and(write_staged)
+    })
+}
+
+/// [`flush_due_thread_list_at`] the current time.
+pub fn flush_due_thread_list() -> bool {
+    flush_due_thread_list_at(std::time::Instant::now())
+}
+
+/// Write the staged thread list now, due or not (account switch, exit). Returns false when the
+/// write failed and the list is kept.
+pub fn flush_thread_list() -> bool {
+    crate::chat::with_account_storage_lock(|| {
+        let staged = list_slot().staged.take();
+        staged.is_none_or(write_staged)
+    })
+}
+
+/// Write the staged list of `uin` now, so a reader of its file sees the latest list.
+pub fn flush_thread_list_for(uin: &str) -> bool {
+    crate::chat::with_account_storage_lock(|| {
+        let staged = {
+            let mut slot = list_slot();
+            match slot.staged.as_ref() {
+                Some(s) if s.uin == uin => slot.staged.take(),
+                _ => None,
+            }
+        };
+        staged.is_none_or(write_staged)
+    })
+}
+
+/// Drop the staged list of `uin`: a newer list for it is being written directly (as before, the
+/// later write wins) or by a delete.
+pub fn drop_thread_list_for(uin: &str) {
+    let mut slot = list_slot();
+    if slot.staged.as_ref().is_some_and(|s| s.uin == uin) {
+        slot.staged = None;
+    }
+}
+
+/// Drop the staged list and refuse lists of batches that started before this call (local data
+/// wipe), so a wiped file is not written back.
+pub fn discard_thread_list() {
+    crate::chat::with_account_storage_lock(|| {
+        let mut slot = list_slot();
+        slot.staged = None;
+        slot.generation = slot.generation.wrapping_add(1);
+    });
 }

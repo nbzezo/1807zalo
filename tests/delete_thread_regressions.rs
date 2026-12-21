@@ -321,7 +321,8 @@ fn store_delete_runs_in_one_transaction_without_ignored_errors() {
     let pq = src("src/persist_queue.rs");
     let delete = between(&pq, "pub fn delete(job: &DeleteJob", "\n}\n");
     assert!(
-        delete.contains("delete_and_clean_marked(&mut store, &root, uin, &job.thread_id, job.is_group, &job.held, || write_thread_list(uin, &list))?;"),
+        delete.contains("delete_and_clean_marked(&mut store, &root, uin, &job.thread_id, job.is_group, &job.held, || {")
+            && delete.contains("write_thread_list(uin, &list)\n        })?;"),
         "the list is rewritten before the delete commits"
     );
     let gui = src("src/gui.rs");
@@ -425,7 +426,10 @@ fn worker_reports_local_and_server_results() {
     assert!(writer.contains("crate::persist_queue::PersistJob::Delete(job)"));
     assert!(writer.contains("crate::persist_queue::delete(&job, summaries)"));
     assert!(writer.contains("GuiEvent::LocalThreadDeleted {"));
-    assert!(writer.contains("crate::persist_queue::drain("), "the worker runs the tested queue loop");
+    assert!(writer.contains("crate::persist_queue::serve(&persist_rx,"), "the worker runs the tested queue loop");
+    let queue = src("src/persist_queue.rs");
+    let serve = between(&queue, "pub fn serve(", "\n}\n");
+    assert!(serve.contains("drain(\n            first,"), "the queue loop drains in order");
     assert!(!writer.contains("log_error(\"persist_threads::delete\", &e"), "log lines carry fixed English text, not error strings");
     let pq = src("src/persist_queue.rs");
     assert!(!pq.contains("{e:#}"), "no localized error text in delete logs");

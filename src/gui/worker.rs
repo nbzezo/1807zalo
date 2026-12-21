@@ -4432,13 +4432,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             }
                         };
-                        while let Ok(first) = persist_rx.recv() {
-                            crate::persist_queue::drain(
-                                first,
-                                || persist_rx.try_recv().ok(),
-                                |job| run(job, &mut summaries, &mut retry),
-                            );
-                        }
+                        crate::persist_queue::serve(&persist_rx, |job| run(job, &mut summaries, &mut retry));
                     });
                 let mut cx = WorkerCtx {
                     persist_tx,
@@ -4924,28 +4918,31 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         .unwrap_or_else(|e| e.into_inner());
                     history_wipe_gen
                         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    if crate::account_manager::is_safe_uin(&cur_uin) {
-                        let db = crate::store::db_path_for_account(&cur_uin);
-                        let _ = std::fs::remove_file(&db);
-                        let _ = std::fs::remove_file(format!("{db}-wal"));
-                        let _ = std::fs::remove_file(format!("{db}-shm"));
-                        if let Err(e) = crate::store_migration::remove_backups_for(
-                            std::path::Path::new(&db),
-                        ) {
-                            crate::logger::log_error(
-                                "worker::wipe_local_data",
-                                &format!("upgrade backups not removed: {e:#}"),
+                    crate::chat::with_account_storage_lock(|| {
+                        crate::persist_queue::discard_thread_list();
+                        if crate::account_manager::is_safe_uin(&cur_uin) {
+                            let db = crate::store::db_path_for_account(&cur_uin);
+                            let _ = std::fs::remove_file(&db);
+                            let _ = std::fs::remove_file(format!("{db}-wal"));
+                            let _ = std::fs::remove_file(format!("{db}-shm"));
+                            if let Err(e) = crate::store_migration::remove_backups_for(
+                                std::path::Path::new(&db),
+                            ) {
+                                crate::logger::log_error(
+                                    "worker::wipe_local_data",
+                                    &format!("upgrade backups not removed: {e:#}"),
+                                );
+                            }
+                            let _ = std::fs::remove_file(
+                                crate::account_manager::threads_snapshot_path(&cur_uin),
+                            );
+                            let _ = std::fs::remove_file(
+                                crate::account_manager::pending_threads_snapshot_path(
+                                    &cur_uin,
+                                ),
                             );
                         }
-                        let _ = std::fs::remove_file(
-                            crate::account_manager::threads_snapshot_path(&cur_uin),
-                        );
-                        let _ = std::fs::remove_file(
-                            crate::account_manager::pending_threads_snapshot_path(
-                                &cur_uin,
-                            ),
-                        );
-                    }
+                    });
                     crate::account_manager::remove_legacy_shared_caches();
                     history_cloud_resume
                         .lock()

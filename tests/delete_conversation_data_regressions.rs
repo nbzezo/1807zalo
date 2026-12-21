@@ -468,7 +468,8 @@ fn production_paths_use_the_conversation_policy() {
     let flush_at = delete.find("crate::store_jobs::shared().flush(").unwrap();
     let lock_at = delete.find("with_account_storage_lock").unwrap();
     assert!(flush_at < lock_at, "flushed before taking the storage lock");
-    assert!(delete.contains("delete_and_clean_marked(&mut store, &root, uin, &job.thread_id, job.is_group, &job.held, || write_thread_list(uin, &list))"));
+    assert!(delete.contains("delete_and_clean_marked(&mut store, &root, uin, &job.thread_id, job.is_group, &job.held, || {"));
+    assert!(delete.contains("write_thread_list(uin, &list)\n        })?;"), "the list is written inside the delete, before commit");
     let apply = between(&pq, "pub fn apply_to_store(", "\n}\n");
     assert!(apply.contains("delete_conversation_data_marked(&job.origin.uin, &job.thread_id, job.is_group"));
     let clean = between(&pq, "pub fn delete_and_clean_marked(", "\n}\n");
