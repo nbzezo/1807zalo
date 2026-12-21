@@ -10693,6 +10693,7 @@ impl ZaloGuiApp {
                 ) {
                     self.next_thread_delete_op = self.next_thread_delete_op.wrapping_add(1);
                     let op_id = self.next_thread_delete_op;
+                    self.persist_ledger.forget_thread(&del_tid);
                     let job = crate::persist_queue::DeleteJob {
                         origin: crate::account_manager::AccountStamp::new(
                             self.user_uin.clone(),

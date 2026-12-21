@@ -1,0 +1,3 @@
+# P2 – cargo clippy --all-targets -- -D warnings (mã cuối)
+    Finished `dev` profile [unoptimized] target(s) in 17.37s
+0 cảnh báo, mã thoát 0

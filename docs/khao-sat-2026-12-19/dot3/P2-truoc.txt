@@ -1,0 +1,9 @@
+# P2 – lần đo đầu với API khung giữ hành vi cũ (sao chép cả hội thoại), release, 1 lần
+# cargo test --release --locked --test persist_dirty_baseline -- --ignored --nocapture
+p2[new_message_busy_thread,threads=200,busy_msgs=500] plan_us=105 write_us=2047 sent_msgs=515
+p2[whole_list,threads=200,busy_msgs=500] plan_us=1719 write_us=44348 sent_msgs=4510
+p2[new_message_busy_thread,threads=200,busy_msgs=2000] plan_us=692 write_us=7364 sent_msgs=2015
+p2[whole_list,threads=200,busy_msgs=2000] plan_us=2087 write_us=47889 sent_msgs=6010
+p2[new_message_busy_thread,threads=2000,busy_msgs=2000] plan_us=730 write_us=7733 sent_msgs=2015
+p2[whole_list,threads=2000,busy_msgs=2000] plan_us=15366 write_us=422336 sent_msgs=42010
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.88s

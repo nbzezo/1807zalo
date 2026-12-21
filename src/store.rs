@@ -5905,6 +5905,11 @@ pub fn merge_stored_read_point(unread: &mut crate::unread::UnreadState, stored: 
     }
 }
 
+/// Whether [`persist_threads`] writes `m` (placeholder bubbles and unconfirmed sends are not).
+pub fn is_persisted_message(m: &ChatMessage) -> bool {
+    m.text != "sendBubbleMessage" && !crate::outgoing::is_unconfirmed(m)
+}
+
 /// Persist threads and their messages to SQLite store, returning the count of newly inserted messages.
 pub fn persist_threads(store: &mut MessageStore, threads: &[Thread]) -> Result<usize> {
     persist_threads_in_transaction(store, threads, true)
@@ -5966,11 +5971,7 @@ fn persist_threads_inner(
             },
         };
         store.upsert_thread_inner(&st, with_user_state, t.presentation.contact_name)?;
-        for m in t
-            .messages
-            .iter()
-            .filter(|m| m.text != "sendBubbleMessage" && !crate::outgoing::is_unconfirmed(m))
-        {
+        for m in t.messages.iter().filter(|m| is_persisted_message(m)) {
             let mut sm = StoredMessage::from(m);
             sm.thread_id = t.id.clone();
             if sm.msg_id.is_empty() {
