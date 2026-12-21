@@ -273,6 +273,48 @@ pub enum TaskJob {
     Remove {
         targets: Vec<(i64, i64)>,
     },
+    /// Task lists and sections of the account (left column, "Danh sách · Mục").
+    Lists,
+    /// One change to the lists or sections; replies with the new catalog.
+    ListOp(ListOp),
+    /// Comments and activity of one task ("Bình luận", "Hoạt động").
+    Events {
+        id: i64,
+    },
+    /// Add a comment to a task.
+    Comment {
+        id: i64,
+        text: String,
+    },
+    /// Remove one of a task's comments.
+    DeleteComment {
+        id: i64,
+        event: i64,
+    },
+}
+
+/// A change to task lists or sections.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListOp {
+    CreateList { name: String, color: [u8; 3] },
+    RenameList { id: i64, name: String },
+    ColorList { id: i64, color: [u8; 3] },
+    ArchiveList { id: i64, archived: bool },
+    /// Delete a list; its tasks move to `move_to` or out of every list.
+    DeleteList { id: i64, move_to: Option<i64> },
+    CreateSection { list: i64, name: String },
+    RenameSection { id: i64, name: String },
+    /// Move a section before another one of its list (or to the end).
+    MoveSection { id: i64, before: Option<i64> },
+    /// Delete a section; its tasks stay in the list without one.
+    DeleteSection { id: i64 },
+}
+
+impl ListOp {
+    /// Whether the change moved tasks, so the task list must be read again.
+    pub fn moves_tasks(&self) -> bool {
+        matches!(self, Self::DeleteList { .. } | Self::DeleteSection { .. })
+    }
 }
 
 pub enum TaskReply {
@@ -295,6 +337,15 @@ pub enum TaskReply {
         files: Vec<crate::personal_notes::NoteAttachment>,
         skipped: Vec<String>,
     },
+    /// Lists and sections; `created` is the list or section a [`ListOp`] just made.
+    Catalog {
+        lists: Vec<crate::task_lists::TaskList>,
+        sections: Vec<crate::task_lists::TaskSection>,
+        created: Option<i64>,
+        moved_tasks: bool,
+    },
+    /// Comments and activity of task `id`, newest first.
+    Events(i64, Vec<crate::task_lists::TaskEvent>),
 }
 
 impl TaskWork {
@@ -483,6 +534,42 @@ impl TaskJob {
                     }
                 }
                 Ok(TaskReply::Removed { deleted, files, skipped })
+            }
+            Self::Lists => {
+                let lists = crate::task_lists::TaskLists::new(&store.conn, &request.account)?;
+                Ok(TaskReply::Catalog { lists: lists.lists()?, sections: lists.sections()?, created: None, moved_tasks: false })
+            }
+            Self::ListOp(op) => {
+                let lists = crate::task_lists::TaskLists::new(&store.conn, &request.account)?;
+                if request.permit.is_cancelled() {
+                    bail!("Đã dừng lưu danh sách công việc.");
+                }
+                let created = match op {
+                    ListOp::CreateList { name, color } => Some(lists.create_list(name, *color, now_ms)?.id),
+                    ListOp::RenameList { id, name } => lists.rename_list(*id, name).map(|()| None)?,
+                    ListOp::ColorList { id, color } => lists.set_list_color(*id, *color).map(|()| None)?,
+                    ListOp::ArchiveList { id, archived } => lists.set_list_archived(*id, *archived).map(|()| None)?,
+                    ListOp::DeleteList { id, move_to } => lists.delete_list(*id, *move_to, now_ms).map(|_| None)?,
+                    ListOp::CreateSection { list, name } => Some(lists.create_section(*list, name)?.id),
+                    ListOp::RenameSection { id, name } => lists.rename_section(*id, name).map(|()| None)?,
+                    ListOp::MoveSection { id, before } => lists.move_section(*id, *before).map(|()| None)?,
+                    ListOp::DeleteSection { id } => lists.delete_section(*id, now_ms).map(|_| None)?,
+                };
+                Ok(TaskReply::Catalog { lists: lists.lists()?, sections: lists.sections()?, created, moved_tasks: op.moves_tasks() })
+            }
+            Self::Events { id } => {
+                let lists = crate::task_lists::TaskLists::new(&store.conn, &request.account)?;
+                Ok(TaskReply::Events(*id, lists.events(*id)?))
+            }
+            Self::Comment { id, text } => {
+                let lists = crate::task_lists::TaskLists::new(&store.conn, &request.account)?;
+                lists.add_comment(*id, text, now_ms)?;
+                Ok(TaskReply::Events(*id, lists.events(*id)?))
+            }
+            Self::DeleteComment { id, event } => {
+                let lists = crate::task_lists::TaskLists::new(&store.conn, &request.account)?;
+                lists.delete_comment(*event)?;
+                Ok(TaskReply::Events(*id, lists.events(*id)?))
             }
             Self::List => {
                 let tasks = tasks.list()?;

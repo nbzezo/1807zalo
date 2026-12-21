@@ -28,6 +28,17 @@ impl TaskState {
     pub fn terminal(self) -> bool {
         matches!(self, Self::Completed | Self::Cancelled)
     }
+
+    /// Vietnamese name, as the Tasks page shows it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Todo => "Cần làm",
+            Self::Doing => "Đang làm",
+            Self::Waiting => "Đang chờ",
+            Self::Completed => "Đã hoàn thành",
+            Self::Cancelled => "Đã hủy",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +47,18 @@ pub enum TaskPriority {
     High,
     Medium,
     Low,
+}
+
+impl TaskPriority {
+    /// Vietnamese name, as the Tasks page shows it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Urgent => "Khẩn cấp",
+            Self::High => "Cao",
+            Self::Medium => "Trung bình",
+            Self::Low => "Thấp",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +109,15 @@ pub struct TaskContent {
     pub source_quote: Option<String>,
     #[serde(default)]
     pub periods: Vec<TaskPeriod>,
+    /// Task list ("Danh sách công việc") the task belongs to; at most one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list_id: Option<i64>,
+    /// Section ("Mục") of that list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_id: Option<i64>,
+    /// Parent task of a subtask ("Việc con"), one level deep; it shares the parent's list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,6 +160,9 @@ impl PersonalTask {
                 source: None,
                 source_quote: None,
                 periods: Vec::new(),
+                list_id: None,
+                section_id: None,
+                parent_id: None,
             },
             related: Vec::new(),
             attachments: Vec::new(),
@@ -192,6 +227,12 @@ impl PersonalTask {
             {
                 bail!("Thời gian nhắc trước không hợp lệ");
             }
+        }
+        if c.section_id.is_some() && c.list_id.is_none() {
+            bail!("Mục phải thuộc một danh sách công việc");
+        }
+        if c.parent_id.is_some() && c.parent_id == self.id {
+            bail!("Công việc không thể là việc con của chính nó");
         }
         if c.source_quote
             .as_ref()
@@ -262,7 +303,23 @@ pub fn apply_schema(conn: &Connection) -> Result<()> {
             schedule_json TEXT NOT NULL, occurrence_at_ms INTEGER NOT NULL CHECK(occurrence_at_ms >= 0),
             claimed_at_ms INTEGER NOT NULL CHECK(claimed_at_ms >= 0),
             acknowledged_at_ms INTEGER CHECK(acknowledged_at_ms >= claimed_at_ms),
-            UNIQUE(account_id,task_id), FOREIGN KEY(account_id,task_id) REFERENCES personal_tasks(account_id,id));"
+            UNIQUE(account_id,task_id), FOREIGN KEY(account_id,task_id) REFERENCES personal_tasks(account_id,id));
+        CREATE TABLE IF NOT EXISTS personal_task_lists (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, account_id TEXT NOT NULL,
+            name TEXT NOT NULL CHECK(length(trim(name)) > 0), color_json TEXT NOT NULL,
+            sort_key INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
+            created_at_ms INTEGER NOT NULL CHECK(created_at_ms >= 0), UNIQUE(account_id,id));
+        CREATE TABLE IF NOT EXISTS personal_task_sections (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, account_id TEXT NOT NULL, list_id INTEGER NOT NULL,
+            name TEXT NOT NULL CHECK(length(trim(name)) > 0), sort_key INTEGER NOT NULL,
+            UNIQUE(account_id,id),
+            FOREIGN KEY(account_id,list_id) REFERENCES personal_task_lists(account_id,id) ON DELETE CASCADE);
+        CREATE TABLE IF NOT EXISTS personal_task_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, account_id TEXT NOT NULL, task_id INTEGER NOT NULL,
+            at_ms INTEGER NOT NULL CHECK(at_ms >= 0),
+            kind TEXT NOT NULL CHECK(kind IN ('comment','activity')), body TEXT NOT NULL,
+            FOREIGN KEY(account_id,task_id) REFERENCES personal_tasks(account_id,id) ON DELETE CASCADE);
+        CREATE INDEX IF NOT EXISTS personal_task_events_task ON personal_task_events(account_id,task_id,at_ms);"
     )?;
     Ok(())
 }
@@ -365,6 +422,15 @@ impl<'a> PersonalTasks<'a> {
         if task.id.is_none() && draft.revision != 0 {
             bail!("Phiên bản công việc không hợp lệ");
         }
+        crate::task_lists::check_relations(&tx, self.account, &mut task)?;
+        let before: Option<TaskContent> = match task.id {
+            Some(id) => tx
+                .query_row("SELECT content_json FROM personal_tasks WHERE account_id=?1 AND id=?2", params![self.account, id], |r| r.get::<_, String>(0))
+                .optional()?
+                .map(|json| serde_json::from_str(&json))
+                .transpose()?,
+            None => None,
+        };
         if let Some(id) = task.id {
             let previous: Option<(i64, i64)> = tx.query_row(
                 "SELECT created_at_ms,updated_at_ms FROM personal_tasks WHERE account_id=?1 AND id=?2 AND revision=?3",
@@ -385,6 +451,8 @@ impl<'a> PersonalTasks<'a> {
             task.id = Some(tx.last_insert_rowid());
         }
         let id = task.id.context("Thiếu mã công việc")?;
+        crate::task_lists::record_activity(&tx, self.account, id, before.as_ref(), &task.content, task.updated_at_ms)?;
+        crate::task_lists::follow_parent_list(&tx, self.account, id, &task.content, task.updated_at_ms)?;
         let schedule = crate::task_reminders::schedule(&task)?;
         tx.execute("DELETE FROM personal_task_reminder_deliveries WHERE account_id=?1 AND task_id=?2 AND schedule_json<>?3", params![self.account, id, schedule])?;
         tx.execute(
@@ -430,28 +498,59 @@ impl<'a> PersonalTasks<'a> {
         if task.revision != revision {
             bail!("Công việc đã thay đổi nên không hoàn tác được.");
         }
+        let children = self.children(id)?;
+        let mut files = task.attachments;
         let tx = self.conn.unchecked_transaction()?;
+        for child in &children {
+            if let Some(child_id) = child.id {
+                PersonalTasks::new(&tx, self.account)?.remove_rows(child_id)?;
+                files.extend(child.attachments.iter().cloned());
+            }
+        }
+        let changed = {
+            let reader = PersonalTasks::new(&tx, self.account)?;
+            reader.remove_links(id)?;
+            tx.execute(
+                "DELETE FROM personal_tasks WHERE account_id=?1 AND id=?2 AND revision=?3",
+                params![self.account, id, revision],
+            )?
+        };
+        if changed != 1 {
+            bail!("Công việc đã thay đổi nên không hoàn tác được.");
+        }
+        tx.commit()?;
+        Ok(files)
+    }
+
+    /// Subtasks of `parent` (one level), oldest first.
+    pub fn children(&self, parent: i64) -> Result<Vec<PersonalTask>> {
+        Ok(self.list()?.into_iter().filter(|task| task.content.parent_id == Some(parent)).rev().collect())
+    }
+
+    /// Delete one task's row and everything linked to it, inside the caller's transaction.
+    fn remove_rows(&self, id: i64) -> Result<()> {
+        self.remove_links(id)?;
+        self.conn.execute("DELETE FROM personal_tasks WHERE account_id=?1 AND id=?2", params![self.account, id])?;
+        Ok(())
+    }
+
+    /// Rows that point at task `id`: reminders, save tokens, related people, files, events and
+    /// label links.
+    fn remove_links(&self, id: i64) -> Result<()> {
         for table in [
             "personal_task_reminder_deliveries",
             "personal_task_save_operations",
             "personal_task_related",
             "personal_task_attachments",
+            "personal_task_events",
         ] {
-            tx.execute(
+            self.conn.execute(
                 &format!("DELETE FROM {table} WHERE account_id=?1 AND task_id=?2"),
                 params![self.account, id],
             )?;
         }
-        Labels::new(&tx, self.account)?.clear_links(LabelTarget::Task, &id.to_string())?;
-        let changed = tx.execute(
-            "DELETE FROM personal_tasks WHERE account_id=?1 AND id=?2 AND revision=?3",
-            params![self.account, id, revision],
-        )?;
-        if changed != 1 {
-            bail!("Công việc đã thay đổi nên không hoàn tác được.");
-        }
-        tx.commit()?;
-        Ok(task.attachments)
+        Labels::new(self.conn, self.account)?.clear_links(LabelTarget::Task, &id.to_string())?;
+        Ok(())
     }
 
     pub fn load(&self, id: i64) -> Result<Option<PersonalTask>> {

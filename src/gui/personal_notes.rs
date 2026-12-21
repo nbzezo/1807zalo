@@ -2138,7 +2138,7 @@ impl ZaloGuiApp {
         let nonce = self.notes_ui.editor_nonce;
         let tint = note_paper(pal, draft.note.color).map(|(paper, _)| with_alpha(paper, 235));
         let window_title = if draft.note.title.trim().is_empty() { "Ghi chú không tiêu đề".to_owned() } else { draft.note.title.trim().to_owned() };
-        let spec = controls::PaneSpec { kind: "note", icon: lucide::STICKY_NOTE, title: &window_title, width: 600.0, max_content: 760.0, tint };
+        let spec = controls::PaneSpec { kind: "note", icon: lucide::STICKY_NOTE, title: &window_title, width: 600.0, max_content: 760.0, tint, default_pinned: false, action: None };
         let pane = controls::detail_pane(ctx, pal, Id::new(("note_editor", &account, nonce)), &spec, |ui| {
             let trashed = draft.note.deleted_at_ms.is_some();
             let live = !trashed;

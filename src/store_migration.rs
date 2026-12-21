@@ -22,7 +22,7 @@ use anyhow::{Context, Result};
 use rusqlite::Connection;
 
 /// Newest `user_version` this build writes. A database above it is refused.
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 
 /// Whether the database of `conn` has been through the whole ladder.
 ///
@@ -46,6 +46,7 @@ pub struct Step {
 /// The ladder, oldest first. Versions 3 and 4 were heals that step 2 now repeats. Step 10 is a
 /// marker: from there every table of labels, outbox, notes, tasks and scheduled sends exists
 /// (they come from `MessageStore::create_current_schema`, which every ladder run applies).
+/// Step 11 adds the task list, section and event tables the same way.
 pub const STEPS: &[Step] = &[
     Step { version: 1, rewrites_data: true, name: "drop_send_bubble_rows" },
     Step { version: 2, rewrites_data: true, name: "heal_sync_v2_rows" },
@@ -55,6 +56,7 @@ pub const STEPS: &[Step] = &[
     Step { version: 8, rewrites_data: true, name: "client_ids_and_dedupe" },
     Step { version: 9, rewrites_data: true, name: "canonical_group_ids" },
     Step { version: 10, rewrites_data: false, name: "aux_tables_in_ladder" },
+    Step { version: 11, rewrites_data: false, name: "task_lists_sections_events" },
 ];
 
 /// Whether step `step` runs for a database found at `user_version` `from`.

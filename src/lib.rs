@@ -35,6 +35,7 @@ pub mod personal_notes;
 pub mod note_filter;
 pub mod personal_tasks;
 pub mod task_calendar;
+pub mod task_lists;
 pub mod task_reminders;
 pub mod release_notes;
 pub mod task_work;

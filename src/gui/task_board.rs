@@ -88,10 +88,13 @@ pub enum TaskGrouping {
     Label,
     Conversation,
     None,
+    /// Sections ("Mục") of the open task list.
+    Section,
 }
 
 impl TaskGrouping {
-    pub const ALL: [(TaskGrouping, &'static str); 6] = [
+    pub const ALL: [(TaskGrouping, &'static str); 7] = [
+        (TaskGrouping::Section, "Mục"),
         (TaskGrouping::Deadline, "Hạn"),
         (TaskGrouping::State, "Trạng thái"),
         (TaskGrouping::Priority, "Ưu tiên"),
@@ -108,11 +111,18 @@ pub struct GroupKey {
     pub name: String,
     pub group: Option<TaskGroup>,
     pub color: Option<[u8; 3]>,
+    /// Section ("Mục") the group stands for, when grouped by section.
+    pub section: Option<i64>,
 }
 
 impl GroupKey {
+    fn with_section(mut self, id: i64) -> Self {
+        self.section = Some(id);
+        self
+    }
+
     fn plain(rank: i64, name: impl Into<String>) -> Self {
-        Self { rank, name: name.into(), group: None, color: None }
+        Self { rank, name: name.into(), group: None, color: None, section: None }
     }
 }
 
@@ -131,14 +141,14 @@ pub fn group_key<T: TimeZone>(
 ) -> GroupKey {
     let deadline = deadline_group(task, now_ms, zone);
     if grouping != TaskGrouping::State && deadline == TaskGroup::Done {
-        return GroupKey { rank: DONE_RANK, name: TaskGroup::Done.name().into(), group: Some(TaskGroup::Done), color: None };
+        return GroupKey { rank: DONE_RANK, name: TaskGroup::Done.name().into(), group: Some(TaskGroup::Done), color: None, section: None };
     }
     match grouping {
-        TaskGrouping::Deadline => GroupKey { rank: deadline as i64, name: deadline.name().into(), group: Some(deadline), color: None },
+        TaskGrouping::Deadline => GroupKey { rank: deadline as i64, name: deadline.name().into(), group: Some(deadline), color: None, section: None },
         TaskGrouping::State => GroupKey::plain(state_rank(task.content.state), state_name(task.content.state)),
         TaskGrouping::Priority => GroupKey::plain(priority_rank(task.content.priority), format!("Ưu tiên {}", priority_name(task.content.priority).to_lowercase())),
         TaskGrouping::Label => match labels.iter().enumerate().find(|(_, label)| task.label_ids.contains(&label.id)) {
-            Some((position, label)) => GroupKey { rank: position as i64, name: label.name.clone(), group: None, color: Some(label.color) },
+            Some((position, label)) => GroupKey { rank: position as i64, name: label.name.clone(), group: None, color: Some(label.color), section: None },
             None => GroupKey::plain(DONE_RANK - 1, "Chưa gắn nhãn"),
         },
         TaskGrouping::Conversation => match task.content.source.as_ref() {
@@ -150,6 +160,16 @@ pub fn group_key<T: TimeZone>(
             None => GroupKey::plain(DONE_RANK - 1, "Không từ hội thoại"),
         },
         TaskGrouping::None => GroupKey::plain(0, "Tất cả"),
+        TaskGrouping::Section => section_key(task.content.section_id, &[]),
+    }
+}
+
+/// Group of a task in section `section` of the open list; `sections` holds that list's sections
+/// in order. Tasks without a section come first, as "Chưa xếp mục".
+pub fn section_key(section: Option<i64>, sections: &[(i64, String)]) -> GroupKey {
+    match section.and_then(|id| sections.iter().position(|(other, _)| *other == id).map(|position| (id, position))) {
+        Some((id, position)) => GroupKey { rank: position as i64 + 1, name: sections[position].1.clone(), group: None, color: None, section: None }.with_section(id),
+        None => GroupKey::plain(0, "Chưa xếp mục"),
     }
 }
 
@@ -335,4 +355,169 @@ pub fn priority_name(priority: TaskPriority) -> &'static str {
         TaskPriority::Medium => "Trung bình",
         TaskPriority::Low => "Thấp",
     }
+}
+
+/// Entry of the "Việc của tôi" section in the Tasks page's left column.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum QuickView {
+    #[default]
+    All,
+    Today,
+    /// Today and the next seven days.
+    Week,
+    Overdue,
+    /// Made from a message (has a source message).
+    FromMessage,
+    NoDeadline,
+    /// Completed or cancelled.
+    Done,
+}
+
+impl QuickView {
+    pub const ALL: [(QuickView, &'static str); 7] = [
+        (QuickView::All, "Tất cả"),
+        (QuickView::Today, "Hôm nay"),
+        (QuickView::Week, "7 ngày tới"),
+        (QuickView::Overdue, "Quá hạn"),
+        (QuickView::FromMessage, "Từ tin nhắn"),
+        (QuickView::NoDeadline, "Chưa có hạn"),
+        (QuickView::Done, "Đã hoàn thành"),
+    ];
+
+    pub fn name(self) -> &'static str {
+        Self::ALL.iter().find(|(view, _)| *view == self).map_or("Tất cả", |(_, name)| name)
+    }
+
+    /// Whether a row in deadline group `group` belongs here; `from_message` says the task has a
+    /// source message. Only "Tất cả" and "Đã hoàn thành" keep finished rows.
+    pub fn matches(self, group: TaskGroup, from_message: bool) -> bool {
+        match self {
+            QuickView::All => true,
+            QuickView::Today => group == TaskGroup::Today,
+            QuickView::Week => matches!(group, TaskGroup::Today | TaskGroup::Tomorrow | TaskGroup::ThisWeek),
+            QuickView::Overdue => group == TaskGroup::Overdue,
+            QuickView::FromMessage => from_message && group != TaskGroup::Done,
+            QuickView::NoDeadline => group == TaskGroup::NoDeadline,
+            QuickView::Done => group == TaskGroup::Done,
+        }
+    }
+
+    /// Group a quick-add box in an empty view fills in ("Hôm nay" adds for today).
+    pub fn quick_group(self) -> Option<TaskGroup> {
+        match self {
+            QuickView::Today | QuickView::Week => Some(TaskGroup::Today),
+            QuickView::NoDeadline => Some(TaskGroup::NoDeadline),
+            _ => None,
+        }
+    }
+}
+
+/// Count of rows per "Việc của tôi" entry, in `QuickView::ALL` order.
+pub fn quick_counts(rows: &[(TaskGroup, bool)]) -> [usize; 7] {
+    let mut counts = [0; 7];
+    for (slot, (view, _)) in counts.iter_mut().zip(QuickView::ALL) {
+        *slot = rows.iter().filter(|(group, from_message)| view.matches(*group, *from_message)).count();
+    }
+    counts
+}
+
+/// Optional columns of the list table ("Cột"); the title column is always shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TaskColumns {
+    pub related: bool,
+    pub due: bool,
+    pub priority: bool,
+    pub state: bool,
+    pub labels: bool,
+}
+
+impl Default for TaskColumns {
+    fn default() -> Self {
+        Self { related: true, due: true, priority: true, state: true, labels: false }
+    }
+}
+
+impl TaskColumns {
+    pub const RELATED_WIDTH: f32 = 120.0;
+    pub const DUE_WIDTH: f32 = 116.0;
+    pub const PRIORITY_WIDTH: f32 = 84.0;
+    pub const STATE_WIDTH: f32 = 96.0;
+    pub const LABELS_WIDTH: f32 = 110.0;
+    /// Gap between two cells.
+    pub const GAP: f32 = 10.0;
+
+    /// Shown columns with their header and width, left to right after the title.
+    pub fn shown(self) -> Vec<(TaskColumn, &'static str, f32)> {
+        [
+            (self.related, TaskColumn::Related, "Liên quan", Self::RELATED_WIDTH),
+            (self.labels, TaskColumn::Labels, "Nhãn", Self::LABELS_WIDTH),
+            (self.due, TaskColumn::Due, "Hạn", Self::DUE_WIDTH),
+            (self.priority, TaskColumn::Priority, "Ưu tiên", Self::PRIORITY_WIDTH),
+            (self.state, TaskColumn::State, "Trạng thái", Self::STATE_WIDTH),
+        ]
+        .into_iter()
+        .filter(|(on, ..)| *on)
+        .map(|(_, column, name, width)| (column, name, width))
+        .collect()
+    }
+
+    /// Width taken by the shown cells, gaps included.
+    pub fn width(self) -> f32 {
+        self.shown().iter().map(|(_, _, width)| width + Self::GAP).sum()
+    }
+
+    /// Drop columns from the right until the title keeps `min_title` of `available`.
+    pub fn fit(mut self, available: f32, min_title: f32) -> Self {
+        for column in [TaskColumn::Labels, TaskColumn::Related, TaskColumn::State, TaskColumn::Priority, TaskColumn::Due] {
+            if available - self.width() >= min_title {
+                break;
+            }
+            self.set(column, false);
+        }
+        self
+    }
+
+    pub fn get(self, column: TaskColumn) -> bool {
+        match column {
+            TaskColumn::Related => self.related,
+            TaskColumn::Due => self.due,
+            TaskColumn::Priority => self.priority,
+            TaskColumn::State => self.state,
+            TaskColumn::Labels => self.labels,
+        }
+    }
+
+    pub fn set(&mut self, column: TaskColumn, on: bool) {
+        match column {
+            TaskColumn::Related => self.related = on,
+            TaskColumn::Due => self.due = on,
+            TaskColumn::Priority => self.priority = on,
+            TaskColumn::State => self.state = on,
+            TaskColumn::Labels => self.labels = on,
+        }
+    }
+
+    pub fn any(self) -> bool {
+        self.related || self.due || self.priority || self.state || self.labels
+    }
+}
+
+/// One optional column of the list table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskColumn {
+    Related,
+    Due,
+    Priority,
+    State,
+    Labels,
+}
+
+impl TaskColumn {
+    pub const ALL: [(TaskColumn, &'static str); 5] = [
+        (TaskColumn::Related, "Liên quan"),
+        (TaskColumn::Labels, "Nhãn"),
+        (TaskColumn::Due, "Hạn"),
+        (TaskColumn::Priority, "Ưu tiên"),
+        (TaskColumn::State, "Trạng thái"),
+    ];
 }

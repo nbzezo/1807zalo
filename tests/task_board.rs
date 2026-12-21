@@ -260,3 +260,41 @@ fn duplicate_starts_over_and_copy_text_lists_the_checklist() -> Result<()> {
     assert_eq!(task_as_text(&work("Chỉ tiêu đề", None)?), "Chỉ tiêu đề");
     Ok(())
 }
+
+#[test]
+fn my_tasks_entries_split_rows_like_lark() {
+    use zalo_rust::gui::task_board::{quick_counts, QuickView};
+    let rows = [
+        (TaskGroup::Overdue, false),
+        (TaskGroup::Today, true),
+        (TaskGroup::Tomorrow, false),
+        (TaskGroup::ThisWeek, false),
+        (TaskGroup::Later, false),
+        (TaskGroup::NoDeadline, true),
+        (TaskGroup::Done, true),
+    ];
+    // Tất cả, Hôm nay, 7 ngày tới, Quá hạn, Từ tin nhắn, Chưa có hạn, Đã hoàn thành.
+    assert_eq!(quick_counts(&rows), [7, 1, 3, 1, 2, 1, 1]);
+    assert!(!QuickView::FromMessage.matches(TaskGroup::Done, true), "finished tasks leave Từ tin nhắn");
+    assert!(QuickView::Done.matches(TaskGroup::Done, false));
+    assert_eq!(QuickView::Week.quick_group(), Some(TaskGroup::Today));
+    assert_eq!(QuickView::Overdue.quick_group(), None);
+    assert_eq!(QuickView::Week.name(), "7 ngày tới");
+}
+
+#[test]
+fn table_columns_drop_from_the_right_on_narrow_pages() {
+    use zalo_rust::gui::task_board::{TaskColumn, TaskColumns};
+    let columns = TaskColumns::default();
+    assert_eq!(columns.shown().iter().map(|(_, name, _)| *name).collect::<Vec<_>>(), ["Liên quan", "Hạn", "Ưu tiên", "Trạng thái"]);
+    let full = columns.width();
+    assert_eq!(columns.fit(full + 300.0, 240.0), columns);
+    let narrow = columns.fit(full + 100.0, 240.0);
+    assert!(!narrow.related, "Liên quan goes first");
+    assert!(narrow.due && narrow.priority);
+    assert!(!columns.fit(100.0, 240.0).any());
+    let mut with_labels = columns;
+    with_labels.set(TaskColumn::Labels, true);
+    assert!(with_labels.get(TaskColumn::Labels));
+    assert_eq!(with_labels.width(), full + TaskColumns::LABELS_WIDTH + TaskColumns::GAP);
+}
