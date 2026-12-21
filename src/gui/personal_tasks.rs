@@ -128,6 +128,8 @@ pub(super) struct TasksUi {
     send: Option<views::SendPick>,
     /// Search text of the "Sau việc" chooser.
     pub(super) after_query: String,
+    /// "Hoàn thành luôn việc con?" / "Dời luôn việc chờ?" waiting for an answer.
+    follow_ask: Option<FollowAsk>,
 }
 
 /// Tab under a task's details: the user's comments or the recorded changes.
@@ -168,6 +170,14 @@ impl QuickSlot {
             QuickSlot::Section(section) => format!("section-{section:?}"),
         }
     }
+}
+
+/// A change that could carry other tasks along, kept until the user answers.
+enum FollowAsk {
+    /// Completing a parent whose subtasks are still open.
+    Children { job: TaskJob, title: String, children: Vec<(i64, i64)> },
+    /// Moving a task on the timeline that others wait for.
+    Dependents { target: (i64, i64), days: i64, title: String, dependents: Vec<(i64, i64)> },
 }
 
 /// Tasks the user asked to delete, kept until the dialog is answered.
@@ -312,6 +322,7 @@ impl Default for TasksUi {
             timeline_drag: None,
             send: None,
             after_query: String::new(),
+            follow_ask: None,
         }
     }
 }
@@ -371,6 +382,7 @@ impl ZaloGuiApp {
         self.tasks_ui.timeline_drag = None;
         self.tasks_ui.send = None;
         self.tasks_ui.after_query.clear();
+        self.tasks_ui.follow_ask = None;
         self.tasks_ui.events = None;
         self.tasks_ui.comment_text.clear();
         self.tasks_ui.subtask_text.clear();
@@ -819,6 +831,8 @@ impl ZaloGuiApp {
                 self.show_toast("Công việc này đang mở. Hãy đổi trạng thái trong ngăn chi tiết rồi bấm Lưu.");
             }
         }
+        self.ask_follow_ups(&mut actions);
+        self.render_follow_ask(ctx, pal);
         if let Some(text) = actions.send.take() {
             self.begin_send(text);
         }
@@ -1544,7 +1558,7 @@ impl ZaloGuiApp {
         if let Some(columns) = table_columns(self.tasks_ui.columns, ui.available_width()) {
             table_header(ui, pal, columns, self.tasks_ui.picked.is_empty());
         }
-        let page_rows = TaskPage { rows: &rows, children: &children, nest };
+        let page_rows = TaskPage { sections: by_section, rows: &rows, children: &children, nest };
         egui::ScrollArea::vertical()
             .id_salt(("task_list", self.tasks_ui.page, date, scope))
             .auto_shrink([false, false])
@@ -1632,21 +1646,27 @@ impl ZaloGuiApp {
         let open = |row: &&TaskRowRef| row.key.group != Some(TaskGroup::Done);
         let loose: Vec<usize> = page.rows.iter().enumerate().filter(|(_, row)| open(row) && row.key.section.is_none()).map(|(at, _)| at).collect();
         if !loose.is_empty() || sections.is_empty() {
-            let key = GroupKey { rank: 0, name: "Chưa xếp mục".into(), group: None, color: None, section: None };
-            group_header(ui, pal, &key, loose.len(), None);
-            for at in loose {
-                self.task_row_with_subtasks(ui, pal, page, &page.rows[at], actions);
-            }
-            self.task_quick_add(ui, pal, QuickSlot::Section(None), actions);
+            let block = ui.vertical(|ui| {
+                let key = GroupKey { rank: 0, name: "Chưa xếp mục".into(), group: None, color: None, section: None };
+                group_header(ui, pal, &key, loose.len(), None);
+                for at in loose {
+                    self.task_row_with_subtasks(ui, pal, page, &page.rows[at], actions);
+                }
+                self.task_quick_add(ui, pal, QuickSlot::Section(None), actions);
+            });
+            section_drop(ui, pal, block.response.rect, None, actions);
         }
         for (id, name) in sections {
             let members: Vec<usize> = page.rows.iter().enumerate().filter(|(_, row)| open(row) && row.key.section == Some(*id)).map(|(at, _)| at).collect();
             ui.add_space(6.0);
-            self.section_header(ui, pal, *id, name, members.len(), actions);
-            for at in members {
-                self.task_row_with_subtasks(ui, pal, page, &page.rows[at], actions);
-            }
-            self.task_quick_add(ui, pal, QuickSlot::Section(Some(*id)), actions);
+            let block = ui.vertical(|ui| {
+                self.section_header(ui, pal, *id, name, members.len(), actions);
+                for at in members {
+                    self.task_row_with_subtasks(ui, pal, page, &page.rows[at], actions);
+                }
+                self.task_quick_add(ui, pal, QuickSlot::Section(Some(*id)), actions);
+            });
+            section_drop(ui, pal, block.response.rect, Some(*id), actions);
         }
         ui.add_space(8.0);
         self.new_section_box(ui, pal, actions);
@@ -1727,7 +1747,7 @@ impl ZaloGuiApp {
         let parent_title = (!page.nest).then(|| tasks[row.index].content.parent_id.and_then(|parent| tasks.iter().find(|task| task.id == Some(parent)))).flatten().map(|parent| parent.content.title.clone());
         let mut env = self.row_env(pal, true);
         env.columns = table_columns(self.tasks_ui.columns, ui.available_width());
-        env.shape = RowShape { depth: 0, nest: page.nest, subtasks: progress, folded, parent_title: parent_title.as_deref() };
+        env.shape = RowShape { depth: 0, nest: page.nest, subtasks: progress, folded, parent_title: parent_title.as_deref(), draggable: page.sections };
         task_row(ui, &env, &self.tasks_ui.tasks[row.index], actions, row.at, row.deadline);
         if folded {
             return;
@@ -1735,7 +1755,7 @@ impl ZaloGuiApp {
         for kid in kids.into_iter().flatten() {
             let mut env = self.row_env(pal, true);
             env.columns = table_columns(self.tasks_ui.columns, ui.available_width() - SUBTASK_INDENT);
-            env.shape = RowShape { depth: 1, nest: true, subtasks: None, folded: false, parent_title: None };
+            env.shape = RowShape { depth: 1, nest: true, subtasks: None, folded: false, parent_title: None, draggable: false };
             task_row(ui, &env, &self.tasks_ui.tasks[kid.index], actions, kid.at, kid.deadline);
         }
     }
@@ -1763,15 +1783,17 @@ impl ZaloGuiApp {
         const DONE_LIMIT: usize = 50;
         let tasks = &self.tasks_ui.tasks;
         let quick = self.tasks_ui.quick;
+        let scope = self.tasks_ui.scope;
         let cards: Vec<BoardCard> = crate::task_work::visible_indices(tasks, &self.tasks_ui.filter, None, now, &chrono::Local)
             .into_iter()
+            .filter(|index| scope.is_none_or(|list| tasks[*index].content.list_id == Some(list)))
             .map(|index| {
                 let at = crate::task_calendar::active_occurrence(&tasks[index], &chrono::Local).ok().flatten();
                 (index, at, at.and_then(|at| crate::task_calendar::project(&tasks[index], at).ok()))
             })
             .filter(|(index, _, shown)| {
                 let task = shown.as_ref().unwrap_or(&tasks[*index]);
-                quick.matches(board::deadline_group(task, now, &chrono::Local), tasks[*index].content.source.is_some())
+                scope.is_some() || quick.matches(board::deadline_group(task, now, &chrono::Local), tasks[*index].content.source.is_some())
             })
             .collect();
         ui.label(RichText::new("Kéo thẻ sang cột khác để đổi trạng thái. Việc lặp lại hoàn thành theo từng kỳ ở Danh sách.").role(TextRole::Caption).color(pal.text_muted));
@@ -1960,6 +1982,86 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Hold back a completion or a timeline move that should ask about related tasks first.
+    fn ask_follow_ups(&mut self, actions: &mut TaskActions) {
+        let tasks = &self.tasks_ui.tasks;
+        let title_of = |id: i64| tasks.iter().find(|task| task.id == Some(id)).map_or_else(String::new, |task| note_board::preview(&task.content.title, 50));
+        let open = |task: &&PersonalTask| !task.content.state.terminal() && task.content.repeat == TaskRepeat::Once;
+        let finishing = match (&actions.completion, &actions.patch) {
+            (Some(TaskJob::Complete { id, completed: true, revision }), _) => Some((*id, *revision)),
+            (_, Some((targets, TaskPatch::Complete(true) | TaskPatch::State(TaskState::Completed)))) if targets.len() == 1 => targets.first().copied(),
+            _ => None,
+        };
+        if let Some((id, revision)) = finishing {
+            let children: Vec<(i64, i64)> = tasks.iter().filter(|task| task.content.parent_id == Some(id)).filter(open).filter_map(|task| task.id.map(|child| (child, task.revision))).collect();
+            if !children.is_empty() {
+                let title = title_of(id);
+                actions.completion = None;
+                actions.patch = None;
+                let job = TaskJob::Complete { id, revision, completed: true };
+                self.tasks_ui.follow_ask = Some(FollowAsk::Children { job, title, children });
+                return;
+            }
+        }
+        if let Some((targets, TaskPatch::Shift(days))) = &actions.patch {
+            if let [target] = targets.as_slice() {
+                let (target, days) = (*target, *days);
+                let dependents: Vec<(i64, i64)> = tasks
+                    .iter()
+                    .filter(|task| task.content.after.contains(&target.0))
+                    .filter(open)
+                    .filter(|task| task.content.due_at_ms.is_some() || task.content.start_at_ms.is_some())
+                    .filter_map(|task| task.id.map(|id| (id, task.revision)))
+                    .collect();
+                if !dependents.is_empty() {
+                    let title = title_of(target.0);
+                    self.tasks_ui.follow_ask = Some(FollowAsk::Dependents { target, days, title, dependents });
+                    actions.patch = None;
+                }
+            }
+        }
+    }
+
+    /// The dialog of [`FollowAsk`]: only this task, this task and the others, or neither.
+    fn render_follow_ask(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        let Some(ask) = &self.tasks_ui.follow_ask else { return; };
+        let (title, body, only, all) = match ask {
+            FollowAsk::Children { title, children, .. } => (
+                format!("Hoàn thành luôn {} việc con?", children.len()),
+                format!("“{title}” còn {} việc con chưa xong.", children.len()),
+                "Chỉ việc này",
+                "Hoàn thành cả việc con",
+            ),
+            FollowAsk::Dependents { title, days, dependents, .. } => (
+                format!("Dời luôn {} việc đang chờ?", dependents.len()),
+                format!("Các việc chờ “{title}” xong có thể dời theo {days:+} ngày."),
+                "Chỉ dời việc này",
+                "Dời cả việc chờ",
+            ),
+        };
+        let spec = controls::Confirm { title: &title, body: &body, confirm: only, cancel: "Hủy", danger: false, enabled: !self.tasks_ui.loading, alternate: Some(all) };
+        let Some(choice) = controls::dialog(ctx, pal, Id::new("task_follow_ask"), &spec) else { return; };
+        let Some(ask) = self.tasks_ui.follow_ask.take() else { return; };
+        let job = match (ask, choice) {
+            (_, controls::DialogChoice::Cancel) => None,
+            (FollowAsk::Children { job: TaskJob::Complete { id, revision, .. }, children, .. }, controls::DialogChoice::Alternate) => {
+                Some(TaskJob::Patch { targets: std::iter::once((id, revision)).chain(children).collect(), patch: TaskPatch::Complete(true) })
+            }
+            (FollowAsk::Children { job, .. }, _) => Some(job),
+            (FollowAsk::Dependents { target, days, .. }, controls::DialogChoice::Confirm) => Some(TaskJob::Patch { targets: vec![target], patch: TaskPatch::Shift(days) }),
+            (FollowAsk::Dependents { target, days, dependents, .. }, controls::DialogChoice::Alternate) => {
+                Some(TaskJob::Patch { targets: std::iter::once(target).chain(dependents).collect(), patch: TaskPatch::Shift(days) })
+            }
+        };
+        if let Some(job) = job {
+            if self.tasks_ui.loading {
+                self.show_toast("Đang xử lý công việc khác. Thử lại sau giây lát.");
+            } else {
+                self.send_task_job(job);
+            }
+        }
+    }
+
     /// "Xóa công việc?" for the targets in `confirm_delete`; the editor and the list share it.
     pub(super) fn render_task_delete_confirm(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         let Some(ask) = self.tasks_ui.confirm_delete.clone() else { return; };
@@ -2119,7 +2221,8 @@ impl ZaloGuiApp {
                 .color(pal.text_muted),
         );
         let env = self.row_env(pal, false);
-        let tasks = &self.tasks_ui.tasks;
+        let scoped: Option<Vec<PersonalTask>> = self.tasks_ui.scope.map(|list| self.tasks_ui.tasks.iter().filter(|task| task.content.list_id == Some(list)).cloned().collect());
+        let tasks: &[PersonalTask] = scoped.as_deref().unwrap_or(&self.tasks_ui.tasks);
         let filter = &self.tasks_ui.filter;
         let selected = self.tasks_ui.selected;
         if self.tasks_ui.view == CalendarView::Day {
@@ -2278,10 +2381,14 @@ struct RowShape<'a> {
     subtasks: Option<(usize, usize)>,
     folded: bool,
     parent_title: Option<&'a str>,
+    /// The row can be dragged onto another section of the open list.
+    draggable: bool,
 }
 
 /// Rows of the list page and the subtasks to show under each parent.
 struct TaskPage<'a> {
+    /// Rows are grouped by the open list's sections and can be dragged between them.
+    sections: bool,
     rows: &'a [TaskRowRef],
     children: &'a HashMap<i64, Vec<TaskRowRef>>,
     nest: bool,
@@ -2370,6 +2477,13 @@ impl TaskRowRef {
 
 /// A board card: task index, occurrence and its projection.
 type BoardCard = (usize, Option<i64>, Option<PersonalTask>);
+
+/// What a list row dragged between sections carries.
+struct RowDrag {
+    id: i64,
+    revision: i64,
+    section: Option<i64>,
+}
 
 /// What a dragged board card carries.
 struct CardDrag {
@@ -2703,7 +2817,8 @@ fn task_row(
         let hover_id = ui.id().with("row_hovered");
         let was_hovered = ui.ctx().data(|data| data.get_temp::<bool>(hover_id)).unwrap_or(false);
         let background = ui.painter().add(egui::Shape::Noop);
-        let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
+        let sense = if env.shape.draggable && !env.loading { Sense::click_and_drag() } else { Sense::click() };
+        let row = ui.scope_builder(egui::UiBuilder::new().sense(sense), |ui| {
             ui.style_mut().interaction.selectable_labels = false;
             egui::Frame::none().inner_margin(Margin::symmetric(8.0, 6.0)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -2796,6 +2911,12 @@ fn task_row(
         }
         if on_cursor && env.scroll_cursor {
             response.scroll_to_me(None);
+        }
+        if let Some(id) = series.id.filter(|_| env.shape.draggable && !env.loading) {
+            response.dnd_set_drag_payload(RowDrag { id, revision: series.revision, section: series.content.section_id });
+            if response.dragged() {
+                drag_ghost(ui, pal, &task.content.title);
+            }
         }
         if response.clicked() && !env.loading {
             if let Some(id) = series.id {
@@ -2934,24 +3055,38 @@ fn board_card(ui: &mut egui::Ui, env: &RowEnv, series: &PersonalTask, task: &Per
         if let Some(id) = series.id.filter(|_| !env.loading) {
             response.dnd_set_drag_payload(CardDrag { id, revision: series.revision, state: board::board_column(task.content.state) });
             if response.dragged() {
-                ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-                if let Some(pointer) = ui.ctx().pointer_interact_pos() {
-                    egui::Area::new(Id::new("task_card_ghost"))
-                        .order(egui::Order::Tooltip)
-                        .fixed_pos(pointer + Vec2::new(12.0, 8.0))
-                        .interactable(false)
-                        .show(ui.ctx(), |ui| {
-                            egui::Frame::popup(ui.style()).fill(pal.bg_elevated).rounding(Rounding::same(8.0)).show(ui, |ui| {
-                                ui.label(RichText::new(note_board::preview(&task.content.title, 40)).role(TextRole::Label).color(pal.text_primary));
-                            });
-                        });
-                }
+                drag_ghost(ui, pal, &task.content.title);
             }
             if response.clicked() {
                 actions.edit = Some((id, response.id));
             }
         }
         response.context_menu(|ui| row_menu(ui, env, series, task, at_ms, actions));
+    });
+}
+
+/// Outline the section under a dragged row, and move the row there when it is dropped.
+fn section_drop(ui: &egui::Ui, pal: &ThemePalette, rect: Rect, section: Option<i64>, actions: &mut TaskActions) {
+    let Some(drag) = egui::DragAndDrop::payload::<RowDrag>(ui.ctx()) else { return; };
+    if drag.section == section || !ui.rect_contains_pointer(rect) {
+        return;
+    }
+    ui.painter().rect_stroke(rect.expand(2.0), Rounding::same(8.0), Stroke::new(1.5_f32, pal.primary));
+    if ui.input(|input| input.pointer.any_released()) {
+        if let Some(drag) = egui::DragAndDrop::take_payload::<RowDrag>(ui.ctx()) {
+            actions.patch = Some((vec![(drag.id, drag.revision)], TaskPatch::Section(section)));
+        }
+    }
+}
+
+/// Title of a dragged card or row, following the pointer.
+fn drag_ghost(ui: &egui::Ui, pal: &ThemePalette, title: &str) {
+    ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+    let Some(pointer) = ui.ctx().pointer_interact_pos() else { return; };
+    egui::Area::new(Id::new("task_card_ghost")).order(egui::Order::Tooltip).fixed_pos(pointer + Vec2::new(12.0, 8.0)).interactable(false).show(ui.ctx(), |ui| {
+        egui::Frame::popup(ui.style()).fill(pal.bg_elevated).rounding(Rounding::same(8.0)).show(ui, |ui| {
+            ui.label(RichText::new(note_board::preview(title, 40)).role(TextRole::Label).color(pal.text_primary));
+        });
     });
 }
 

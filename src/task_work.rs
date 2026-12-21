@@ -158,6 +158,8 @@ pub enum TaskPatch {
     Shift(i64),
     /// New start day of a task (the time of day is kept, 08:00 when it had none).
     Start(chrono::NaiveDate),
+    /// Move a task to another section of its list; `None` takes it out of every section.
+    Section(Option<i64>),
 }
 
 /// Apply `patch` to `task` in `zone`. Refuses what the detail window must do instead: closing
@@ -181,6 +183,12 @@ pub fn apply_patch<T: chrono::TimeZone>(task: &mut PersonalTask, patch: &TaskPat
             task.content.state = *state;
         }
         TaskPatch::Priority(priority) => task.content.priority = *priority,
+        TaskPatch::Section(section) => {
+            if section.is_some() && task.content.list_id.is_none() {
+                bail!("Công việc chưa thuộc danh sách nào nên không xếp vào mục được.");
+            }
+            task.content.section_id = *section;
+        }
         TaskPatch::AddLabel(label) => {
             if !task.label_ids.contains(label) {
                 task.label_ids.push(*label);

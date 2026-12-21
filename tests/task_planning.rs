@@ -121,3 +121,15 @@ fn summary_and_single_task_messages() -> Result<()> {
     assert_eq!(task_message(&b, &Utc), "Gọi khách\nTrạng thái: Đang làm\nHỏi lịch họp tuần sau");
     Ok(())
 }
+
+#[test]
+fn dragging_a_row_moves_it_between_sections() -> Result<()> {
+    let mut task = work("Thanh toán")?;
+    assert!(apply_patch(&mut task, &TaskPatch::Section(Some(3)), &Utc).is_err(), "a task outside every list has no sections");
+    task.content.list_id = Some(1);
+    apply_patch(&mut task, &TaskPatch::Section(Some(3)), &Utc)?;
+    assert_eq!(task.content.section_id, Some(3));
+    apply_patch(&mut task, &TaskPatch::Section(None), &Utc)?;
+    assert_eq!(task.content.section_id, None);
+    Ok(())
+}
