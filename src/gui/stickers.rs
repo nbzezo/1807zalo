@@ -1821,7 +1821,7 @@ impl ZaloGuiApp {
             });
 
         if let Some(emoji) = picked_emoji {
-            self.input_message.push_str(emoji);
+            self.acct.composer.input_message.push_str(emoji);
             self.composer_focus_pending = true;
         }
     }
@@ -2146,7 +2146,7 @@ impl ZaloGuiApp {
         }
     }
 
-    /// Resolve contextual sticker suggestions for the current `self.input_message` (matching Zalo Web App's
+    /// Resolve contextual sticker suggestions for the current `self.acct.composer.input_message` (matching Zalo Web App's
     /// live auto-call sticker suggestion bar above the composer when typing keywords, phrases, or emoticons).
     pub(super) fn resolve_contextual_sticker_suggestions(
         &mut self,
@@ -2155,19 +2155,19 @@ impl ZaloGuiApp {
         if !self.settings.suggest_stickers_while_typing
             || !self.settings.enable_sticker_keyword_search
         {
-            self.composer_sticker_selected = None;
+            self.acct.composer.composer_sticker_selected = None;
             return Vec::new();
         }
-        if self.input_message != self.last_composer_text {
-            self.last_composer_text = self.input_message.clone();
+        if self.acct.composer.input_message != self.last_composer_text {
+            self.last_composer_text = self.acct.composer.input_message.clone();
             self.last_composer_edit_at = std::time::Instant::now();
-            self.composer_sticker_selected = None;
+            self.acct.composer.composer_sticker_selected = None;
         }
 
-        let trimmed = self.input_message.trim();
+        let trimmed = self.acct.composer.input_message.trim();
         if trimmed.is_empty() {
             self.dismissed_sticker_suggest_for.clear();
-            self.composer_sticker_selected = None;
+            self.acct.composer.composer_sticker_selected = None;
             return Vec::new();
         }
         if trimmed.contains('\n')
@@ -2177,7 +2177,7 @@ impl ZaloGuiApp {
             || trimmed.split_whitespace().count() > 5
             || trimmed.chars().count() > 36
         {
-            self.composer_sticker_selected = None;
+            self.acct.composer.composer_sticker_selected = None;
             return Vec::new();
         }
         if self.dismissed_sticker_suggest_for == trimmed {
@@ -2222,7 +2222,7 @@ impl ZaloGuiApp {
         };
 
         let Some(kw) = query_kw else {
-            self.composer_sticker_selected = None;
+            self.acct.composer.composer_sticker_selected = None;
             return Vec::new();
         };
 
@@ -2285,8 +2285,8 @@ impl ZaloGuiApp {
         pal: &ThemePalette,
     ) {
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.dismissed_sticker_suggest_for = self.input_message.trim().to_string();
-            self.composer_sticker_selected = None;
+            self.dismissed_sticker_suggest_for = self.acct.composer.input_message.trim().to_string();
+            self.acct.composer.composer_sticker_selected = None;
             self.composer_focus_pending = true;
             return;
         }
@@ -2299,7 +2299,7 @@ impl ZaloGuiApp {
         let mut dismiss_clicked = false;
         let mut open_search_clicked = false;
         let is_loading_live = !self.composer_sticker_loading.is_empty();
-        let selected_idx = self.composer_sticker_selected;
+        let selected_idx = self.acct.composer.composer_sticker_selected;
 
         egui::Area::new(Id::new("zalo_contextual_sticker_popover"))
             .order(egui::Order::Foreground)
@@ -2493,7 +2493,7 @@ impl ZaloGuiApp {
             });
 
         if open_search_clicked {
-            let q = crate::chat::normalize_sticker_keyword(self.input_message.trim());
+            let q = crate::chat::normalize_sticker_keyword(self.acct.composer.input_message.trim());
             if !q.is_empty() {
                 self.sticker_picker_open = true;
                 self.sticker_tab = StickerTab::Search;
@@ -2506,15 +2506,15 @@ impl ZaloGuiApp {
             }
         }
         if dismiss_clicked {
-            self.dismissed_sticker_suggest_for = self.input_message.trim().to_string();
-            self.composer_sticker_selected = None;
+            self.dismissed_sticker_suggest_for = self.acct.composer.input_message.trim().to_string();
+            self.acct.composer.composer_sticker_selected = None;
             self.composer_focus_pending = true;
         }
         let send_item = if send_item.is_some() && self.send_gate_closed() { None } else { send_item };
         if let Some(chosen) = send_item {
-            self.input_message.clear();
+            self.acct.composer.input_message.clear();
             self.dismissed_sticker_suggest_for.clear();
-            self.composer_sticker_selected = None;
+            self.acct.composer.composer_sticker_selected = None;
             self.composer_focus_pending = true;
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::SendSticker {

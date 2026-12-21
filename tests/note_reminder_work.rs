@@ -314,7 +314,7 @@ fn popup_wiring_keeps_owner_bound_worker_receipt_and_parked_window_paths() {
     );
     assert!(ui.contains("if rendered && self.notes_ui.reminder_work.needs_display"));
     assert!(ui.contains("self.restore_windows_tray(ctx)"));
-    assert!(ui.contains("!self.is_parked_in_windows_tray() && self.incoming_popup.is_some()"));
+    assert!(ui.contains("!self.is_parked_in_windows_tray() && self.acct.thread_data.incoming_popup.is_some()"));
     assert!(ui.contains("self.flush_personal_note()"));
     assert!(ui.contains("activation.is_none() && !self.notes_ui.reminder_work.opening"));
     assert!(ui.contains("popup_window_visible(TITLE)"));

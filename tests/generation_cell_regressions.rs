@@ -125,7 +125,7 @@ fn generation_changes_never_await_a_poll_lock() {
         between(&w, "pub(super) async fn expire_if_current_gen(", "\n}\n"),
         between(&w, "WorkerCmd::SwitchAccount { target_uin, seq } => {", "WorkerCmd::WipeLocalData => {"),
         between(&w, "WorkerCmd::Logout => {", "WorkerCmd::ForgetLockAndSignOutAll => {"),
-        between(&w, "\n                            let handle = tokio::spawn(async move {\n", "crate::qr::request_qr("),
+        between(between(&w, "async fn request_qr_login(", "\n}\n"), "\n    let handle = tokio::spawn(async move {\n", "crate::qr::request_qr("),
         between(&w, "match crate::qr::confirm(&s_snap, &q).await {", "install_login(&session_clone, ticket, s.clone(), &gui_tx_clone, &ctx_clone)"),
         between(&w, "WorkerCmd::LoginPassword { phone, pass } => {", "install_login(&session_clone, ticket, s.clone(), &gui_tx_clone, &ctx_clone)"),
     ];
@@ -181,7 +181,7 @@ fn every_generation_change_replaces_both_states_inside_the_session_lock() {
         "expiry replaces at function scope, where the session guard is still held"
     );
     assert!(!expire.contains("drop(sl)"), "expiry keeps the session guard while replacing");
-    let qr = between(&w, "\n                            let handle = tokio::spawn(async move {\n", "crate::qr::request_qr(");
+    let qr = between(between(&w, "async fn request_qr_login(", "\n}\n"), "\n    let handle = tokio::spawn(async move {\n", "crate::qr::request_qr(");
     let qr_block = between(qr, "let mut s = session_clone.lock().await;", "}");
     assert!(qr_block.contains("s.logout();") && qr_block.contains("replace_poll_generation();") && !qr_block.contains("drop("), "RequestQr logout");
     // Logins install, replace and activate in one critical section: `publish_if_current` runs
@@ -270,7 +270,7 @@ fn raw_control_poll_does_not_dispatch_file_done() {
 #[test]
 fn message_poll_and_refresh_drop_results_of_a_superseded_generation() {
     let w = worker();
-    let poll = between(&w, "WorkerCmd::PollMessages {\n                            account_uin,", "WorkerCmd::SyncHistory { threads } => {");
+    let poll = between(&w, "WorkerCmd::PollMessages {\n            account_uin,", "WorkerCmd::SyncHistory { threads } => {");
     assert!(poll.find("let (gen_id, gen) = POLL_STATE.current_with_id();").expect("gen") < poll.find("let s = {").expect("capture"));
     let capture = between(poll, "let s = {", "};");
     assert!(capture.contains("session_clone.lock().await") && capture.contains("if !POLL_STATE.is_current(&gen) {"), "the generation is still current where the session is cloned");

@@ -27,9 +27,9 @@ impl ZaloGuiApp {
             };
             return (name, self.user_avatar.clone());
         }
-        if let Some(thread) = self.threads.get(thread_idx) {
+        if let Some(thread) = self.acct.thread_data.threads.get(thread_idx) {
             let member = self
-                .group_members_map
+                .acct.thread_data.group_members_map
                 .get(&thread.id)
                 .into_iter()
                 .flatten()
@@ -39,27 +39,27 @@ impl ZaloGuiApp {
                 return (m.name.clone(), m.avatar.clone());
             }
         }
-        if let Some(t) = self.threads.iter().find(|t| !t.is_group && t.id == id) {
+        if let Some(t) = self.acct.thread_data.threads.iter().find(|t| !t.is_group && t.id == id) {
             return (t.name.clone(), t.avatar.clone());
         }
         ("Người dùng Zalo".to_string(), None)
     }
 
     pub(super) fn render_reactions_dialog(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
-        let Some((thread_id, msg_id)) = self.reactions_dialog.clone() else {
+        let Some((thread_id, msg_id)) = self.acct.dialogs.reactions_dialog.clone() else {
             return;
         };
-        let Some(thread_idx) = self.threads.iter().position(|t| t.id == thread_id) else {
-            self.reactions_dialog = None;
+        let Some(thread_idx) = self.acct.thread_data.threads.iter().position(|t| t.id == thread_id) else {
+            self.acct.dialogs.reactions_dialog = None;
             return;
         };
-        let Some(msg) = self.threads[thread_idx]
+        let Some(msg) = self.acct.thread_data.threads[thread_idx]
             .messages
             .iter()
             .find(|m| m.id == msg_id)
             .cloned()
         else {
-            self.reactions_dialog = None;
+            self.acct.dialogs.reactions_dialog = None;
             return;
         };
 
@@ -72,7 +72,7 @@ impl ZaloGuiApp {
         summaries.sort_by_key(|a| std::cmp::Reverse(a.count));
         let total: u64 = summaries.iter().map(|s| s.count).sum();
         let tab = self
-            .reactions_tab
+            .acct.dialogs.reactions_tab
             .filter(|kind| summaries.iter().any(|s| s.r_type == Some(*kind)));
 
         // Build rows first: names come from `self`, which the window closure borrows mutably.
@@ -172,7 +172,7 @@ impl ZaloGuiApp {
                                 let _ = tx.send(WorkerCmd::React {
                                     origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
                                     to_id: thread_id.clone(),
-                                    is_group: self.threads[thread_idx].is_group,
+                                    is_group: self.acct.thread_data.threads[thread_idx].is_group,
                                     msg: msg.clone(),
                                     reaction: crate::chat::CLEAR_REACTION_CODE.to_string(),
                                 });
@@ -260,9 +260,9 @@ impl ZaloGuiApp {
                         }
                     });
             });
-        self.reactions_tab = next_tab;
+        self.acct.dialogs.reactions_tab = next_tab;
         if !open || close_dialog {
-            self.reactions_dialog = None;
+            self.acct.dialogs.reactions_dialog = None;
         }
     }
 }

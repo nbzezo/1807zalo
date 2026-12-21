@@ -54,13 +54,13 @@ fn section<'a>(src: &'a str, start: &str, end: &str) -> &'a str {
 const TRANSITIONS: [(&str, &str, &str); 5] = [
     ("GuiEvent::LoginSuccess { name, uin, avatar } => {", "GuiEvent::LoginFailed(", "ResetKind::IdentityChanged"),
     ("GuiEvent::LocalDataWiped => {", "GuiEvent::BackgroundAccountActivity(", "ResetKind::LocalDataWiped"),
-    ("GuiEvent::AccountSwitched {\n                    uin,", "GuiEvent::MessageSent {", "ResetKind::IdentityChanged"),
+    ("GuiEvent::AccountSwitched {\n                uin,", "GuiEvent::MessageSent {", "ResetKind::IdentityChanged"),
     ("fn reset_session_ui_after_logout(&mut self) {", "/// Clear account-scoped state for", "ResetKind::SignedOut"),
     ("pub(crate) fn begin_add_account(&mut self) {", "fn exit_add_account(", "ResetKind::SignedOut"),
 ];
 
 const LOGOUT_CONFIRM: (&str, &str) = (
-    "self.logout_confirm_open = false;\n            self.settings_modal_open = false;",
+    "self.acct.dialogs.logout_confirm_open = false;\n            self.settings_modal_open = false;",
     "} else if cancel || !open {",
 );
 
@@ -78,21 +78,23 @@ fn transitions_call_the_shared_reset() {
 }
 
 /// Clears that belong to the inventoried groups; transitions must not repeat them by hand.
-const INVENTORIED: [&str; 14] = [
-    "self.threads.clear();",
-    "self.unread_counts.clear();",
-    "self.notified_msg_ids.clear();",
-    "self.history_reached_start.clear();",
-    "self.hydrated_threads.clear();",
-    "self.draft_map.clear();",
-    "self.reminder_items.clear();",
-    "self.group_note_drafts.clear();",
-    "self.group_stats_cache.clear();",
-    "self.doc_preview_blobs.clear();",
-    "self.script_list_cache.clear();",
-    "self.saved_items.clear();",
-    "self.scheduled_items.clear();",
-    "self.input_message.clear();",
+/// `(clear as written in a transition, what reset_account_scoped_state runs instead)`: grouped
+/// fields are reset by their group's `Default` (P8), the rest by their own call.
+const INVENTORIED: [(&str, &str); 14] = [
+    ("self.acct.thread_data.threads.clear();", "self.acct.thread_data = account_state::ThreadDataState::default();"),
+    ("self.acct.thread_data.unread_counts.clear();", "self.acct.thread_data = account_state::ThreadDataState::default();"),
+    ("self.acct.thread_data.notified_msg_ids.clear();", "self.acct.thread_data = account_state::ThreadDataState::default();"),
+    ("self.acct.thread_data.history_reached_start.clear();", "self.acct.thread_data = account_state::ThreadDataState::default();"),
+    ("self.acct.thread_data.hydrated_threads.clear();", "self.acct.thread_data = account_state::ThreadDataState::default();"),
+    ("self.acct.drafts.draft_map.clear();", "self.acct.drafts = account_state::DraftsState::default();"),
+    ("self.acct.saved.reminder_items.clear();", "self.acct.saved = account_state::SavedScheduledState::default();"),
+    ("self.acct.workspace.group_note_drafts.clear();", "self.acct.workspace = account_state::GroupWorkspaceState::default();"),
+    ("self.acct.workspace.group_stats_cache.clear();", "self.acct.workspace = account_state::GroupWorkspaceState::default();"),
+    ("self.doc_preview_blobs.clear();", "self.doc_preview_blobs.clear();"),
+    ("self.acct.workspace.script_list_cache.clear();", "self.acct.workspace = account_state::GroupWorkspaceState::default();"),
+    ("self.acct.saved.saved_items.clear();", "self.acct.saved = account_state::SavedScheduledState::default();"),
+    ("self.acct.saved.scheduled_items.clear();", "self.acct.saved = account_state::SavedScheduledState::default();"),
+    ("self.acct.composer.input_message.clear();", "self.acct.composer = account_state::ComposerState::default();"),
 ];
 
 #[test]
@@ -103,13 +105,13 @@ fn no_hand_copied_clear_blocks_remain_in_transitions() {
         TRANSITIONS.iter().map(|(s, e, _)| (*s, section(&gui, s, e))).collect();
     bodies.push((LOGOUT_CONFIRM.0, section(&modals, LOGOUT_CONFIRM.0, LOGOUT_CONFIRM.1)));
     for (name, body) in bodies {
-        for needle in INVENTORIED {
+        for (needle, _) in INVENTORIED {
             assert!(!body.contains(needle), "{name}: still clears by hand: {needle}");
         }
     }
     let reset_fn = section(&gui, "fn reset_account_scoped_state(", "\n    }\n");
-    for needle in INVENTORIED {
-        assert!(reset_fn.contains(needle), "reset_account_scoped_state must clear {needle}");
+    for (needle, reset) in INVENTORIED {
+        assert!(reset_fn.contains(reset), "reset_account_scoped_state must reset {needle} via {reset}");
     }
 }
 
@@ -117,14 +119,13 @@ fn no_hand_copied_clear_blocks_remain_in_transitions() {
 fn reset_closes_account_bound_prompts_toasts_and_search() {
     let gui = read_src("src/gui.rs");
     let reset_fn = section(&gui, "fn reset_account_scoped_state(", "\n    }\n");
-    for needle in [
-        "self.clear_toast();",
-        "self.a11y_live_message = None;",
-        "self.wipe_confirm_open = false;",
-        "self.logout_confirm_open = false;",
-        "self.search_query.clear();",
-    ] {
+    for needle in ["self.clear_toast();", "self.acct.dialogs = account_state::OpenDialogsState::default();"] {
         assert!(reset_fn.contains(needle), "reset_account_scoped_state must run {needle}");
+    }
+    let state = read_src("src/gui/account_state.rs");
+    let dialogs = section(&state, "pub(crate) struct OpenDialogsState {", "\n}");
+    for field in ["a11y_live_message:", "wipe_confirm_open:", "logout_confirm_open:", "search_query:"] {
+        assert!(dialogs.contains(field), "{field} must be reset with the dialogs group");
     }
 }
 

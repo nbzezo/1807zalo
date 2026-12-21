@@ -303,7 +303,7 @@ fn between<'a>(s: &'a str, from: &str, to: &str) -> &'a str {
 #[test]
 fn text_sends_are_recorded_before_they_queue_and_checked_before_they_leave() {
     let w = src("src/gui/worker.rs");
-    let arm = between(&w, "                        WorkerCmd::SendMessage {\n", "WorkerCmd::ReconcileOutbox { origin } =>");
+    let arm = between(&w, "        WorkerCmd::SendMessage {\n", "WorkerCmd::ReconcileOutbox { origin } =>");
     let record = arm.find("let recording = begin_outbox(").expect("record");
     let submit = arm.find("crate::send_queue::lanes().submit(lane,").expect("submit");
     assert!(record < submit, "the row is started before the job waits in its lane");
@@ -321,7 +321,7 @@ fn text_sends_are_recorded_before_they_queue_and_checked_before_they_leave() {
     assert!(arm.contains("crate::chat::composed_link_metadata(&origin.uin, &found_url)"));
     let preview_arm = between(&w, "WorkerCmd::ParseLinkPreview { origin, url } =>", "WorkerCmd::TranslateMessage");
     assert!(preview_arm.contains("remember_composed_link_metadata(&origin.uin, &meta)"));
-    let reconcile = between(&w, "WorkerCmd::ReconcileOutbox { origin } =>", "\n                        WorkerCmd::");
+    let reconcile = between(&w, "WorkerCmd::ReconcileOutbox { origin } =>", "\n        WorkerCmd::");
     assert!(reconcile.contains("stale_origin(&s, &origin, \"outbox report\")"));
     assert!(!reconcile.contains("send_message_with_client_id"), "never resent by itself");
     let gui = src("src/gui.rs");
@@ -330,13 +330,13 @@ fn text_sends_are_recorded_before_they_queue_and_checked_before_they_leave() {
         gui.contains("let _ = wtx.send(WorkerCmd::ReconcileOutbox { origin: app.stamp() });\n                let _ = wtx.send(WorkerCmd::RefreshThreads);"),
         "and on a normal start with a saved session"
     );
-    let failed = between(&gui, "GuiEvent::SendFailed {\n                    origin,", "GuiEvent::OutboxDraftRecovered");
+    let failed = between(&gui, "GuiEvent::SendFailed {\n                origin,", "GuiEvent::OutboxDraftRecovered");
     assert!(failed.contains("FailureOutcome::Marked => {}"), "an echo lives only in memory: the row stays");
     assert!(failed.contains("FailureOutcome::AlreadyConfirmed => self.ack_outbox("));
     let recover = between(&gui, "fn recover_unsent_text(", "fn show_recovered_draft(");
     assert!(recover.contains("st.recover_outbox_draft(&uin, &client_id, &tid, &body, now)"), "draft and ack in one store job");
     assert!(!recover.contains("ack_outbox("), "no separate acknowledgement");
-    let filter = between(&w, "if let Some(origin) = send_origin(&cmd) {", "match cmd {");
+    let filter = between(&w, "if let Some(origin) = send_origin(&cmd) {", "handle_worker_cmd(&mut cx, cmd).await;");
     let keep = filter.find("keep_dropped_send(origin, *id, to_id, *is_group, text).await;").expect("kept");
     assert!(keep < filter.find("dropped_send_failure(&cmd)").expect("failure event"), "kept before the GUI hears of it");
     let link = between(arm, "let may_fall_back = || async {", "match crate::chat::send_link_message_guarded(");

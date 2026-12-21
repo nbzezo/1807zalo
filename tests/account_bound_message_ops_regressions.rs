@@ -96,7 +96,7 @@ fn gui_stamps_every_message_op() {
 fn op_errors_are_shown_only_to_their_account() {
     let worker = src("src/gui/worker.rs");
     for v in ["React", "DeleteForMe", "RecallMessage"] {
-        let arm = between(&worker, &format!("WorkerCmd::{v} {{\n"), "\n                        WorkerCmd::");
+        let arm = between(&worker, &format!("WorkerCmd::{v} {{\n"), "\n        WorkerCmd::");
         assert!(!arm.contains("GuiEvent::StatusUpdate("), "{v} status is stamped");
     }
 }
@@ -134,7 +134,7 @@ fn stopped_text_never_overwrites_a_draft() {
 #[test]
 fn round_two_fixes() {
     let gui = src("src/gui.rs");
-    let pin = between(&gui, "GuiEvent::MessagePinResult {\n                    origin: _,", "let msg = format!(\"⚠️ Không ghim được");
+    let pin = between(&gui, "GuiEvent::MessagePinResult {\n                origin: _,", "let msg = format!(\"⚠️ Không ghim được");
     assert!(pin.contains("self.pin_tracker.settle("), "a refused call settles to the confirmed state, topic kept (tests/pin_pending_regressions.rs)");
     let card = src("src/gui/poll_card.rs");
     assert_eq!(card.matches("WorkerCmd::FetchPoll { origin: crate::account_manager::AccountStamp::new(").count(), 2);

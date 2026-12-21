@@ -1,0 +1,23 @@
+P8 chặng 2 – cargo test --locked --no-fail-fast (Linux, CMAKE_POLICY_VERSION_MINIMUM=3.5)
+Nhánh refactor/dot3-p8-stage2, tách từ main 344eacb (sau P2), chưa commit.
+
+Kết quả: 198 bộ test, 1744 đạt, 0 lỗi, 11 bỏ qua (#[ignore] có sẵn).
+
+Test mới:
+  tests/account_state_regressions.rs (6 ca): 5 ca đỏ trước khi gom (P8b-red.txt), xanh sau;
+    1 ca đặc tả PersistLedger của P2 (reset đầu tiên với mọi kiểu reset, nằm ngoài các nhóm).
+  tests/event_flow_regressions.rs (2 ca): ghim hai lối thoát chỉ có trên Windows mà phản biện tìm ra.
+
+Test ghim nguồn đã cập nhật (đường dẫn self.acct.<nhóm>.X, thụt lề mới, continue → return EventFlow::Next / return):
+  khoảng 30 tệp dưới tests/. Đã soát: mọi đoạn between/section/arm trên gui.rs và worker.rs
+  cho nội dung giống bản cũ sau chuẩn hoá (khác biệt còn lại đã xem tay); không khẳng định phủ định
+  nhiều dòng nào trở thành vô điều kiện.
+
+Kiểm chéo Windows (mới thêm ở chặng này, cài mingw-w64 + rust-std x86_64-pc-windows-gnu):
+  cargo check --lib --target x86_64-pc-windows-gnu: trước khi sửa 2 lỗi E0268 (xem P8b-tomtat.md), sau khi sửa đạt.
+  cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings: đạt.
+  macOS: không biên dịch chéo được; đã quét tay các khối cfg(target_os = "macos") của gui.rs/worker.rs.
+
+CI Windows (MSVC) trên bfdcaf6: lỗi tests/mention_draft_regressions.rs, vì khẳng định mới đọc account_state.rs bằng
+include_str! mà không chuẩn hoá CRLF (checkout Windows dùng CRLF). Đã sửa bằng .replace("\r\n", "\n") như các test khác.
+Kiểm bằng worktree giả lập checkout Windows (core.autocrlf=true, mọi tệp CRLF): cargo test --tests 1751 đạt / 0 lỗi.

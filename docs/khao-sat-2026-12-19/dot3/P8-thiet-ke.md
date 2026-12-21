@@ -117,3 +117,72 @@ Test (viết trước khi gom, đỏ trước, xanh sau):
 - Một test nguồn: `reset_account_scoped_state` không còn gán từng trường của các nhóm đã gom. Như vậy trường mới phải vào struct nhóm, và `Default` lo việc reset.
 
 Đổi tên truy cập: `self.threads` → `self.acct.threads.threads`… đụng hàng nghìn chỗ trong `gui.rs`, `workspace.rs`, `modals.rs`, `worker.rs`. Vì thế làm sau khi P2 vào `main`, mỗi nhóm một bước (Drafts → Composer → SavedAndScheduled → AccountProfile → OpenDialogs → Workspace → ThreadData), build và test sau mỗi nhóm.
+
+## 5. Chặng 2 – đã làm (sau khi P2 vào `main` = 344eacb)
+
+### 5.1 Gom trạng thái theo tài khoản: chỉnh thiết kế ở mục 4
+
+Đối chiếu từng trường trước khi gom cho thấy "reset = gán `Default`" **không đúng cho mọi trường**:
+
+| Trường | Reset cũ | Khác `Default` ở đâu | Quyết định |
+|---|---|---|---|
+| `history_jump` | `.cancel()` | giữ `next_sequence` | ở lại `ZaloGuiApp`, giữ lệnh gọi |
+| `pin_tracker` | `.clear()` | giữ `next_seq` | như trên |
+| `privacy_flags` | `.clear()` | giữ `next_seq` | như trên |
+| `doc_previews`, `doc_preview_blobs`, `doc_preview_thumbs` | `.clear()` | bộ đệm dựng với dung lượng riêng (`new(32, 1 MiB)`…) | như trên |
+
+Bộ đếm thứ tự tăng đơn điệu qua các lần đổi tài khoản, nên một kết quả trễ của lần trước không khớp nhầm yêu cầu mới. Đặt về 0 bằng `Default` sẽ phá điều đó. Ba kiểu khác có `clear()` riêng (`SwitchHold`, `ScriptPanels`, `ReminderAcks`) thì `clear()` đúng bằng `Default`, nên được gom.
+
+Kết quả (`src/gui/account_state.rs`, 7 nhóm, 114 trường):
+
+| Nhóm (`self.acct.…`) | `ResetGroup` | Số trường |
+|---|---|---:|
+| `thread_data: ThreadDataState` | ThreadData | 26 |
+| `profile: AccountProfileState` | AccountProfile | 4 |
+| `drafts: DraftsState` | Drafts | 3 |
+| `composer: ComposerState` | Composer | 11 |
+| `dialogs: OpenDialogsState` | OpenDialogs | 35 |
+| `workspace: GroupWorkspaceState` | Workspace | 28 |
+| `saved: SavedScheduledState` | SavedAndScheduled | 7 |
+
+- `reset_account_scoped_state` từ 148 dòng còn 41. Mỗi nhóm là một phép gán `self.acct.<nhóm> = account_state::<Nhóm>::default();`, các hàm phụ và 6 lệnh `clear`/`cancel` ở trên giữ nguyên.
+- `GroupWorkspaceState` có `impl Default` viết tay: `script_trigger_draft = DEFAULT_TRIGGER` (`"manual"`), đúng giá trị khởi tạo cũ và giá trị reset cũ.
+- `ZaloGuiApp::new` dựng `acct` bằng `Default`, rồi gán đè các giá trị lúc mở máy: `threads`, `selected_thread_index`, `friend_ids`, `send2me_id`, `scheduled_items`. Mọi trường khác đã được đối chiếu: giá trị khởi tạo cũ bằng `Default`.
+- Các hàm phụ (`clear_toast`, `clear_chat_view_caches`, `clear_feed_state`…) không đọc hay ghi trường nào của nhóm, nên chạy sau phép gán nhóm là tương đương.
+- Đổi truy cập `self.X` → `self.acct.<nhóm>.X` bằng script trong `src/gui.rs` và `src/gui/*.rs` (trừ `worker.rs`): khoảng 1.450 chỗ. Trình biên dịch bắt các chỗ còn sót (`0..self.threads`, `app.threads`, một trường cùng tên của `NoteCard`).
+
+### 5.2 `handle_events`
+
+- Thân `match event` → `fn handle_gui_event(&mut self, ctx, event, delivery: ThreadDelivery) -> EventFlow`.
+- `enum EventFlow { Next, Stop, Exit }` (`Stop` chỉ có trên Windows): 24 `continue` nhắm vòng rút sự kiện thành `return EventFlow::Next`; 5 `return;` cấp hàm thành `return EventFlow::Exit`, và hàm gọi `return` ngay, bỏ qua bộ đếm khung như cũ; 1 `break` (Windows) thành `return EventFlow::Stop`. Các `break` khác thuộc vòng lặp trong, không đổi. Trình biên dịch Linux (E0268/E0069) chỉ ra mọi chỗ nằm ngoài `cfg(windows)`. Hai chỗ nằm trong `cfg(windows)` được tìm ra nhờ phản biện và kiểm chéo cho đích Windows (xem dưới).
+- `ThreadDelivery` gom 5 giá trị đọc từ sự kiện trước khi nó bị tiêu thụ.
+- Phản biện tìm ra hai lối thoát nằm trong mã `#[cfg(windows)]`. Mã này không biên dịch trên Linux, nên trình biên dịch Linux không báo. Đã sửa:
+  - `SettingsFlushed` (xả cài đặt khi thoát trên Windows) dùng `break`: thêm `EventFlow::Stop` (chỉ có trên Windows), hàm gọi `break`, nên bộ đếm khung vẫn được ghi như cũ.
+  - Nhánh cửa sổ thu vào khay trong `apply_reaction_events` dùng `continue`: đổi thành `return;`, tương đương vì lời gọi chiếm trọn nhánh.
+  - Từ đây kiểm thêm bằng `cargo check`/`clippy --target x86_64-pc-windows-gnu`.
+- Hai nhánh lớn tách riêng: `merge_thread_batch` (514) và `apply_reaction_events` (234).
+
+### 5.3 `spawn_session_worker`
+
+- 23 biến dùng chung gom vào `struct WorkerCtx`, dựng ngay trước vòng lệnh. Trường xếp theo thứ tự ngược với lúc tạo, để thứ tự hủy gần với các biến cục bộ cũ (chỉ xảy ra khi worker dừng).
+- Thân `match cmd` → `async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd)`. 21 `continue` nhắm vòng lệnh thành `return` (E0267 chỉ ra từng chỗ). Không có `break` hay `return` nào thoát cả tác vụ worker. Kiểm chéo Windows không thấy lỗi nào ở `worker.rs`.
+- Ba biến từng là `let mut` nay là `&mut` qua phép tách cấu trúc: `*x = …` (5 chỗ), `&mut *x` (8 chỗ). Clippy `needless_borrow` bỏ 17 dấu `&` thừa (`&session` → `session`, cùng giá trị).
+- `HistoryLoadRequest`, `HistoryLoadInflightEntry` chuyển từ thân hàm ra cấp module. `type HistoryMap<V>` gọn kiểu cho clippy `type_complexity`.
+- Hai nhánh lớn tách riêng: `load_group_history` (973) và `request_qr_login` (323).
+- Không đổi luồng mã hoá hay ký: lời gọi được chuyển nguyên văn.
+
+### 5.4 Test ghim nguồn
+
+Kho có nhiều test đọc mã nguồn và khớp chuỗi, kể cả khoảng trắng. Sau khi đổi tên và đổi thụt lề, khoảng 50 test cần cập nhật chuỗi mong đợi. Cách làm và cách kiểm:
+
+1. Đổi `self.X` → `self.acct.<nhóm>.X` trong chuỗi mong đợi (cùng phép đổi tên như mã).
+2. Giảm thụt lề và đổi `continue;` → `return EventFlow::Next;` / `return;`. Chỉ thay khi bản giảm khớp mã mới **và** bản gốc không có trong tệp nguồn khác. Lần chạy đầu thiếu điều kiện sau và sửa nhầm 2 chuỗi nhắm `worker.rs`. Đã phát hiện khi soát và hoàn lại.
+3. Test khẳng định hàm reset "xoá trường X" chuyển thành "gán nhóm chứa X" và "X thuộc struct nhóm đó".
+4. Soát lại: với mọi lời gọi `between`/`section`/`arm` trên `gui.rs` và `worker.rs`, so nội dung đoạn cắt ở bản cũ và bản mới (bỏ khoảng trắng, chuẩn hoá đổi tên). Các đoạn khác nhau đều đã xem tay. Một đoạn bị rộng ra (mốc `"match cmd {"` sau cổng `send_origin`) đã được thu lại. Không khẳng định phủ định nhiều dòng nào trở thành vô điều kiện.
+
+### 5.5 Còn có thể tách tiếp
+
+- `handle_gui_event` 2.449 dòng: 174 nhánh, lớn nhất `AccountSwitched` 87.
+- `handle_worker_cmd` 5.171 dòng: 96 nhánh, lớn nhất khoảng 300 (`RefreshThreads`), `PollMessages` 265, `FetchStickerImage` 250.
+- `spawn_session_worker` 1.630 dòng: phần dựng các tác vụ nền (từng khối `{ … tokio::spawn … }` tách được thành hàm riêng).
+- Ba phương thức vẽ của chặng 1 (`render_chat_central` 4.271, `render_info_drawer` 2.801, `render_conversation_sidebar` 2.459).
