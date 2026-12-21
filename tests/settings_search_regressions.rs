@@ -248,7 +248,11 @@ fn settings_tabs_use_the_debounced_save() {
         .expect("read gui.rs")
         .replace("\r\n", "\n");
     assert!(gui.contains("        self.flush_settings_if_due(ctx);\n"));
-    assert_eq!(gui.matches("self.flush_pending_settings();").count(), 4);
+    assert_eq!(gui.matches("self.flush_pending_settings();").count(), 5);
+    let exit = &gui[gui.find("fn on_exit(").expect("on_exit")..];
+    let flush = exit.find("self.flush_pending_settings();").expect("on_exit flushes settings");
+    let body = exit.find("self.reset_backup_ui();").expect("on_exit body");
+    assert!(flush < body, "on_exit flushes pending settings first (Windows does not save there)");
 }
 
 #[test]
