@@ -11,7 +11,8 @@ use anyhow::Result;
 
 use crate::account_manager::AccountStamp;
 use crate::scheduler::ScheduledMessage;
-use crate::store::{MessageEditRecord, MessageStore, SavedItem};
+use crate::store::{MessageEditRecord, MessageStore, ReminderItem, SavedItem};
+use crate::thread_draft::LoadedDrafts;
 
 /// What to read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +28,12 @@ pub enum StoreReadKind {
     LabelUsage,
     /// Earlier texts of one edited message ("Lịch sử sửa").
     EditHistory { msg_id: String },
+    /// Draft badges, stored drafts and the reminder list. `change_mark` is the GUI's
+    /// [`crate::thread_draft::DraftChangeLog::mark`] when the read was queued.
+    DraftsReminders { change_mark: u64 },
+    /// Keyword watches of one group, read after an add (`added`, to report a failed save) or a
+    /// removal queued just before.
+    GroupWatch { thread_id: String, added: Option<String> },
 }
 
 /// The rows read for one [`StoreReadKind`].
@@ -37,6 +44,8 @@ pub enum StoreRead {
     DueSaved(Vec<SavedItem>),
     LabelUsage(HashMap<i64, usize>),
     EditHistory { msg_id: String, rows: Vec<MessageEditRecord> },
+    DraftsReminders { change_mark: u64, drafts: LoadedDrafts, reminders: Vec<ReminderItem> },
+    GroupWatch { thread_id: String, added: Option<String>, keywords: Vec<String> },
 }
 
 /// Run `kind` against `store` for `account`.
@@ -53,6 +62,19 @@ pub fn run(kind: StoreReadKind, store: &MessageStore, account: &str) -> Result<S
         StoreReadKind::EditHistory { msg_id } => {
             let rows = store.list_message_edits(&msg_id);
             StoreRead::EditHistory { msg_id, rows }
+        }
+        StoreReadKind::DraftsReminders { change_mark } => {
+            let draft_threads = store.list_draft_threads();
+            let drafts = draft_threads.iter().filter_map(|tid| store.get_draft(tid)).collect();
+            StoreRead::DraftsReminders {
+                change_mark,
+                drafts: LoadedDrafts { draft_threads, drafts },
+                reminders: store.list_reminders(),
+            }
+        }
+        StoreReadKind::GroupWatch { thread_id, added } => {
+            let keywords = store.list_group_watch(&thread_id);
+            StoreRead::GroupWatch { thread_id, added, keywords }
         }
         StoreReadKind::LabelUsage => {
             StoreRead::LabelUsage(crate::labels::Labels::new(&store.conn, account)?.usage()?)
@@ -71,4 +93,19 @@ pub fn applies(origin: &AccountStamp, gui_uin: &str, gui_epoch: u64) -> bool {
 /// a scheduled message on its own (chime and toast).
 pub fn announces_auto_send(kind: &StoreReadKind, prev_len: usize, new_len: usize) -> bool {
     matches!(kind, StoreReadKind::Scheduled { announce_sent: true }) && new_len < prev_len
+}
+
+/// The keyword to store for a watch typed as `input` (trimmed, lower case, as
+/// `MessageStore::add_group_watch` stores it), or `None` when it is blank or already watched.
+pub fn watch_keyword_to_add(existing: &[String], input: &str) -> Option<String> {
+    let kw = input.trim().to_lowercase();
+    if kw.is_empty() || existing.iter().any(|k| k.trim().to_lowercase() == kw) {
+        return None;
+    }
+    Some(kw)
+}
+
+/// Whether a watch list read after adding `added` lacks it, so the add was not saved.
+pub fn watch_list_lacks(keywords: &[String], added: &str) -> bool {
+    !keywords.iter().any(|k| k.trim().to_lowercase() == added)
 }
