@@ -346,7 +346,7 @@ fn filter_batch_rebuilds_previews_keeps_live_messages_and_drops_closed_threads()
 
 #[test]
 fn gui_wires_the_filter_into_every_batch_and_absorbs_results() {
-    let gui = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui.rs")).unwrap();
+    let gui = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui.rs")).unwrap().replace("\r\n", "\n");
     let wrapper = gui.split("fn without_pending_deletes(").nth(1).unwrap();
     assert!(wrapper[..400].contains("self.drop_tombstoned(&mut threads);"), "every normalised batch is filtered first");
     assert!(gui.contains("let mut threads = threads;\n                    self.drop_tombstoned(&mut threads);"), "phone sync results are filtered");
@@ -389,13 +389,13 @@ fn client_id_lookups_use_the_partial_index() {
 #[test]
 fn deletes_take_the_write_lock_first_and_gui_keeps_ram_marks_current() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let store_src = std::fs::read_to_string(root.join("src/store.rs")).unwrap();
+    let store_src = std::fs::read_to_string(root.join("src/store.rs")).unwrap().replace("\r\n", "\n");
     for f in ["fn delete_thread_marked_then(", "pub fn delete_message("] {
         let body = store_src.split(f).nth(1).unwrap();
         let body = &body[..body.find("\n    }\n").unwrap()];
         assert!(body.contains("TransactionBehavior::Immediate"), "{f} reads before it writes");
     }
-    let gui = std::fs::read_to_string(root.join("src/gui.rs")).unwrap();
+    let gui = std::fs::read_to_string(root.join("src/gui.rs")).unwrap().replace("\r\n", "\n");
     let deleted = gui.split("GuiEvent::MessageDeleted {\n").nth(1).unwrap();
     assert!(deleted[..1500].contains("self.tombstones.1.add_key(key);"), "a single delete reaches the RAM filter");
     let wiped = gui.split("GuiEvent::LocalDataWiped => {").nth(1).unwrap();
