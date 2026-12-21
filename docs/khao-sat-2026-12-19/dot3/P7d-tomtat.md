@@ -63,8 +63,13 @@ Phản biện độc lập (subagent, chỉ đọc `git diff`):
   - gộp `else { if … }` ở nhãn dán;
   - sửa doc comment của `open_sent_payload` (`send` coi thiếu mã là 0).
 - Ghi nhận, không sửa trong đợt này:
-  - Trích dẫn rơi xuống văn bản thường với **mọi** lỗi, kể cả hết giờ chờ sau khi máy chủ đã nhận. Đây là nguy cơ trùng có sẵn từ trước, không do đợt này. Nên sửa riêng bằng `link_fallback_allowed`, việc đó đụng `outgoing.rs`.
   - Nhánh lỗi giải mã của thu hồi không còn dòng `log_error("chat::recall_message")`, chỉ còn `gui::recall`.
   - Các dòng `eprintln` ở chế độ verbose của `maybe_decrypt` không còn. Một trong số đó in một phần bản rõ, nên bỏ đi lại tốt hơn.
+
+Sửa thêm sau phản biện, theo yêu cầu chủ dự án: trích dẫn tự gửi lại văn bản thường
+- Trước đây, khi gửi trích dẫn gặp **bất kỳ** lỗi nào, hàm tự gửi lại bản văn bản thường, kể cả khi hết giờ chờ, mất kết nối hay máy chủ lỗi 5xx sau lúc máy chủ có thể đã nhận. Như vậy tin có thể bị trùng. Lỗi này có từ trước, không do đợt này.
+- Nay hàm chỉ gửi bản văn bản khi `outgoing::link_fallback_allowed` cho phép, giống liên kết: máy chủ đã từ chối, hoặc yêu cầu chưa rời máy (gồm cả trường hợp tin được trích dẫn chưa có mã máy chủ). Khi không chắc, hàm trả lỗi gốc; worker ghi `DeliveryUnknown` và không tự gửi lại.
+- Test: `a_quote_falls_back_to_text_only_after_a_certain_failure` trong `tests/send_queue_regressions.rs`, đã thấy đỏ trước khi sửa (thiếu điều kiện chặn).
+- Doc comment của `link_fallback_allowed` (`src/outgoing.rs`) nay nói rõ áp dụng cho cả trích dẫn; logic không đổi.
 
 Khác với kế hoạch: `send_reaction` giữ hành vi cũ (ban đầu định để thành lỗi). Còn 44 chỗ chưa chuyển.

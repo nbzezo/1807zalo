@@ -278,6 +278,19 @@ fn a_link_send_falls_back_to_text_only_after_a_certain_refusal() {
     );
 }
 
+#[test]
+fn a_quote_falls_back_to_text_only_after_a_certain_failure() {
+    let c = src("src/chat.rs");
+    let quote = between(&c, "pub(crate) async fn send_quote_message_with_client_id(", "\n}\n");
+    let tail = quote.split_once("match quote_res {").map(|(_, t)| t).expect("match quote_res");
+    let guard = tail.find("Err(err) if !crate::outgoing::link_fallback_allowed(&err) =>").expect("guard");
+    let unknown = &tail[guard..];
+    let unknown = &unknown[..unknown.find("\n        }\n").expect("guard arm end")];
+    assert!(unknown.contains("Err(err)") && !unknown.contains("_with_client_id("), "unknown outcome: no text resend");
+    let resend = tail.find("send_message_with_client_id(").expect("text fallback");
+    assert!(guard < resend, "the guard comes before the text fallback");
+}
+
 fn src(path: &str) -> String {
     std::fs::read_to_string(path).expect("source").replace("\r\n", "\n")
 }

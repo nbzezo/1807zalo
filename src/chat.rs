@@ -6678,6 +6678,13 @@ pub(crate) async fn send_quote_message_with_client_id(
 
     match quote_res {
         Ok(r) => Ok(r),
+        Err(err) if !crate::outgoing::link_fallback_allowed(&err) => {
+            crate::logger::log_error(
+                "chat::send_quote",
+                &format!("quote outcome unknown ({err}); no text fallback, it could deliver twice"),
+            );
+            Err(err)
+        }
         Err(err) => {
             // The plain message still goes out, but the reply link is lost; leave a trace.
             crate::logger::log_error(
