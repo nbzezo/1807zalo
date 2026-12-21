@@ -2794,6 +2794,18 @@ pub(super) fn start_settings_writer(gui_tx: &GuiTx) {
     );
 }
 
+/// Run the schema ladder of `uin`'s database once at account activation, on the calling worker
+/// thread (see [`crate::store_migration`]). A failure is logged and reported; every later open
+/// retries the ladder.
+fn prepare_account_storage(uin: &str, gui_tx: &GuiTx) {
+    if let Err(e) = crate::store_migration::prepare_account_db(uin) {
+        crate::logger::log_error("worker::prepare_account_db", &format!("{e:#}"));
+        let _ = gui_tx.send(GuiEvent::StatusUpdate(
+            "⚠️ Không nâng cấp được dữ liệu của tài khoản này; lịch sử có thể chưa hiện đủ.".to_string(),
+        ));
+    }
+}
+
 fn load_available_gui_threads(uin: &str, cloud_id: &str, gui_tx: &GuiTx) -> Vec<Thread> {
     match crate::chat::load_gui_thread_summaries(uin, cloud_id) {
         Ok(threads) => threads,
@@ -3166,6 +3178,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let epoch = crate::account_manager::account_epoch();
                             let gui_tx_startup = gui_tx.clone();
                             if let Ok(threads) = tokio::task::spawn_blocking(move || {
+                                prepare_account_storage(&account, &gui_tx_startup);
                                 load_available_gui_threads(&account, &cloud_id, &gui_tx_startup)
                             })
                             .await
@@ -4695,6 +4708,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         let send2me_id = send2me_id.clone();
                                         let gui_tx = gui_tx.clone();
                                         move || {
+                                            prepare_account_storage(&uin, &gui_tx);
                                             crate::chat::with_account_storage_lock(|| {
                                                 let mut list = load_available_gui_threads(
                                                     &uin,
@@ -4806,6 +4820,14 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         let _ = std::fs::remove_file(&db);
                                         let _ = std::fs::remove_file(format!("{db}-wal"));
                                         let _ = std::fs::remove_file(format!("{db}-shm"));
+                                        if let Err(e) = crate::store_migration::remove_backups_for(
+                                            std::path::Path::new(&db),
+                                        ) {
+                                            crate::logger::log_error(
+                                                "worker::wipe_local_data",
+                                                &format!("upgrade backups not removed: {e:#}"),
+                                            );
+                                        }
                                         let _ = std::fs::remove_file(
                                             crate::account_manager::threads_snapshot_path(&cur_uin),
                                         );
@@ -5462,6 +5484,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                         else {
                                                             return;
                                                         };
+                                                        let _ = tokio::task::spawn_blocking({
+                                                            let uin = uin.clone();
+                                                            let gui_tx = gui_tx_clone.clone();
+                                                            move || prepare_account_storage(&uin, &gui_tx)
+                                                        })
+                                                        .await;
 
                                                         let mut list: Vec<Thread> = Vec::new();
                                                         if let Ok(friends) =
@@ -9526,6 +9554,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         else {
                                             return;
                                         };
+                                        let _ = tokio::task::spawn_blocking({
+                                            let uin = uin.clone();
+                                            let gui_tx = gui_tx_clone.clone();
+                                            move || prepare_account_storage(&uin, &gui_tx)
+                                        })
+                                        .await;
 
                                         let mut list: Vec<Thread> = Vec::new();
                                         if let Ok(friends) =

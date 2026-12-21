@@ -270,7 +270,7 @@ macro_rules! merged_read_point_sql {
     };
 }
 
-const SCHEMA_VERSION: i64 = 9;
+use crate::store_migration::SCHEMA_VERSION;
 
 /// One thread with unread incoming messages (see [`MessageStore::list_unread_threads`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -394,6 +394,9 @@ struct ImportedSnapshotMessage {
 pub struct MessageStore {
     pub conn: Connection,
     pub(crate) backup_account: Option<String>,
+    /// File behind `conn` as it was opened (`None` for `:memory:`): where a pre-upgrade backup
+    /// is written next to.
+    pub(crate) db_path: Option<std::path::PathBuf>,
 }
 /// Returns the database path scoped to the active account UIN.
 /// If `uin` is a safe UIN: `accounts/<uin>_history.db`.
@@ -719,6 +722,7 @@ impl MessageStore {
         Ok(Self {
             conn,
             backup_account: None,
+            db_path: (path != ":memory:").then(|| std::path::PathBuf::from(path)),
         })
     }
 
@@ -773,6 +777,7 @@ impl MessageStore {
         Ok(Self {
             conn,
             backup_account: None,
+            db_path: (path != ":memory:").then(|| std::path::PathBuf::from(path)),
         })
     }
 
@@ -784,24 +789,84 @@ impl MessageStore {
         Ok(version)
     }
 
-    pub(crate) fn ensure_schema(&self) -> Result<()> {
+    /// Bring this database to [`SCHEMA_VERSION`] through the versioned ladder (see
+    /// [`crate::store_migration`]), then make sure the FTS index and the delete-mark triggers
+    /// exist. A current database only reads `user_version` and the schema table here.
+    ///
+    /// # Errors
+    /// Returns a newer-database refusal, a backup error, or a failed step; the database is
+    /// then left as it was.
+    pub fn migrate(&self) -> Result<crate::store_migration::MigrationReport> {
         let conn = &self.conn;
         let user_ver = Self::supported_schema_version(conn)?;
-        crate::labels::ensure_schema(conn)?;
-        crate::outbox::ensure_schema(conn)?;
-        crate::personal_notes::ensure_schema(conn)?;
-        crate::personal_tasks::ensure_schema(conn)?;
-        let table_exists: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages')",
-            [],
-            |row| row.get(0),
-        )?;
-        if table_exists && user_ver >= SCHEMA_VERSION {
-            Self::ensure_fts_schema(conn);
-            Self::ensure_tombstone_schema_logged(conn);
-            return Ok(());
-        }
+        let report = if user_ver < SCHEMA_VERSION || !Self::table_exists(conn, "messages")? {
+            Self::run_ladder(conn, self.db_path.as_deref())?
+        } else {
+            crate::store_migration::MigrationReport::current(user_ver)
+        };
+        Self::ensure_fts_schema(conn);
+        Self::ensure_tombstone_schema_logged(conn);
+        Ok(report)
+    }
 
+    pub(crate) fn ensure_schema(&self) -> Result<()> {
+        self.migrate().map(|_| ())
+    }
+
+    /// One ladder run. A file database due for a data-rewriting step is first backed up, outside
+    /// the write lock so a long copy cannot hold other writers past their busy timeout (an
+    /// existing copy for the same version is reused). Then, in a single `BEGIN IMMEDIATE`:
+    /// re-read the version, create every table of the current schema, apply the pending steps,
+    /// stamp the version. Any error rolls everything back.
+    fn run_ladder(
+        conn: &Connection,
+        db_path: Option<&std::path::Path>,
+    ) -> Result<crate::store_migration::MigrationReport> {
+        use crate::store_migration::{ensure_backup, needs_backup, step_applies, MigrationReport, STEPS};
+        let seen = Self::supported_schema_version(conn)?;
+        let backup = match db_path {
+            Some(path) if needs_backup(seen) && Self::table_exists(conn, "messages")? => {
+                Some(ensure_backup(path, seen)?)
+            }
+            _ => None,
+        };
+        conn.execute_batch("BEGIN IMMEDIATE")?;
+        let run = (|| -> Result<MigrationReport> {
+            let from = Self::supported_schema_version(conn)?;
+            let had_messages = Self::table_exists(conn, "messages")?;
+            if from >= SCHEMA_VERSION && had_messages {
+                return Ok(MigrationReport::current(from));
+            }
+            if db_path.is_some() && had_messages && needs_backup(from) && (backup.is_none() || from != seen) {
+                anyhow::bail!("schema changed from v{seen} to v{from} during the backup; retry");
+            }
+            Self::create_current_schema(conn)?;
+            for step in STEPS.iter().filter(|s| step_applies(s.version, from)) {
+                Self::apply_step(conn, step.version, from)?;
+            }
+            conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            Ok(MigrationReport {
+                from,
+                to: SCHEMA_VERSION,
+                backup,
+            })
+        })();
+        match run {
+            Ok(report) => {
+                conn.execute_batch("COMMIT")?;
+                Ok(report)
+            }
+            Err(error) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                Err(error)
+            }
+        }
+    }
+
+    /// Every table, index and column of the current schema that is created idempotently
+    /// (`IF NOT EXISTS`, or `ADD COLUMN` after a column check). Runs inside the ladder's
+    /// transaction, before the steps; the modules' variants open no transaction of their own.
+    fn create_current_schema(conn: &Connection) -> Result<()> {
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS messages (
                 msg_id TEXT PRIMARY KEY,
@@ -837,18 +902,9 @@ impl MessageStore {
             |row| row.get(0),
         )?;
         if !has_snapshot_column {
-            if let Err(error) = conn.execute_batch(
+            conn.execute_batch(
                 "ALTER TABLE messages ADD COLUMN startup_snapshot_json TEXT NOT NULL DEFAULT ''",
-            ) {
-                let exists: bool = conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name = 'startup_snapshot_json')",
-                    [],
-                    |row| row.get(0),
-                )?;
-                if !exists {
-                    return Err(error.into());
-                }
-            }
+            )?;
         }
         Self::ensure_vanish_schema(conn)?;
         Self::ensure_group_workspace_schema(conn)?;
@@ -856,12 +912,11 @@ impl MessageStore {
         Self::ensure_draft_reminder_schema(conn)?;
         Self::ensure_edit_history_schema(conn)?;
         Self::ensure_script_schema(conn)?;
-        if user_ver < SCHEMA_VERSION {
-            Self::migrate_backup_schema(conn)?;
-        }
-        Self::ensure_fts_schema(conn);
-        Self::ensure_tombstone_schema_logged(conn);
-
+        crate::labels::ensure_schema(conn)?;
+        crate::outbox::apply_schema(conn)?;
+        crate::personal_notes::apply_schema(conn)?;
+        crate::personal_tasks::apply_schema(conn)?;
+        crate::scheduler::init_scheduler_schema(conn)?;
         Ok(())
     }
 
@@ -1204,17 +1259,17 @@ impl MessageStore {
         Ok(store)
     }
 
-    fn migrate_backup_schema(conn: &Connection) -> Result<()> {
-        conn.execute_batch("BEGIN IMMEDIATE")?;
-        let migration = (|| -> Result<()> {
-            let version = Self::supported_schema_version(conn)?;
-            if version < 1 {
+    /// Apply ladder step `step` (see [`crate::store_migration::STEPS`]) to a database found at
+    /// `from`, inside the ladder's transaction.
+    fn apply_step(conn: &Connection, step: i64, from: i64) -> Result<()> {
+        match step {
+            1 => {
                 conn.execute_batch("DELETE FROM messages WHERE text = 'sendBubbleMessage';")?;
             }
-            if version < 2 || matches!(version, 3 | 4) {
+            2 => {
                 Self::heal_sync_v2_misdecoded_rows(conn)?;
             }
-            if version < 5 {
+            5 => {
                 conn.execute_batch(
                     "CREATE TABLE IF NOT EXISTS backup_media (
                         msg_id TEXT PRIMARY KEY REFERENCES messages(msg_id) ON DELETE CASCADE,
@@ -1231,10 +1286,10 @@ impl MessageStore {
                     );",
                 )?;
             }
-            if version < 6 {
+            6 => {
                 conn.execute_batch("ALTER TABLE backup_media ADD COLUMN preview_data BLOB;")?;
             }
-            if version < 7 {
+            7 => {
                 conn.execute_batch(
                     r#"DROP TRIGGER IF EXISTS clear_inactive_backup_media;
                      CREATE TRIGGER clear_inactive_backup_media
@@ -1254,7 +1309,7 @@ impl MessageStore {
                     [VANISH_TOMBSTONE_JSON],
                 )?;
             }
-            if version < 8 {
+            8 => {
                 conn.execute_batch(
                     "CREATE TABLE IF NOT EXISTS storage_meta (
                         key TEXT PRIMARY KEY,
@@ -1276,18 +1331,11 @@ impl MessageStore {
                 )?;
                 Self::heal_v8_duplicates_and_senders(conn)?;
             }
-            if version < 9 {
+            9 => {
                 Self::migrate_v9_canonical_group_thread_ids(conn)?;
             }
-            conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-            Ok(())
-        })();
-        match migration {
-            Ok(()) => conn.execute_batch("COMMIT")?,
-            Err(error) => {
-                let _ = conn.execute_batch("ROLLBACK");
-                return Err(error);
-            }
+            10 => {}
+            other => anyhow::bail!("unknown schema step {other} (from v{from})"),
         }
         Ok(())
     }

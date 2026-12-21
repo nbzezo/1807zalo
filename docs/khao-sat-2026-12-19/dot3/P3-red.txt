@@ -1,0 +1,115 @@
+# P3 red, giai đoạn 1: chưa có API (main 503299e + tests/schema_ladder_regressions.rs)
+$ cargo test --locked --test schema_ladder_regressions
+error[E0432]: unresolved import `zalo_rust::store_migration`
+ --> tests/schema_ladder_regressions.rs:9:16
+  |
+9 | use zalo_rust::store_migration::{self, MigrationReport, SCHEMA_VERSION, STEPS};
+  |                ^^^^^^^^^^^^^^^ could not find `store_migration` in `zalo_rust`
+
+error[E0599]: no method named `migrate` found for struct `MessageStore` in the current scope
+   --> tests/schema_ladder_regressions.rs:340:24
+    |
+340 |     let report = store.migrate().unwrap();
+    |                        ^^^^^^^ method not found in `MessageStore`
+
+error[E0599]: no method named `migrate` found for struct `MessageStore` in the current scope
+   --> tests/schema_ladder_regressions.rs:343:20
+    |
+343 |     assert!(!store.migrate().unwrap().ran());
+    |                    ^^^^^^^ method not found in `MessageStore`
+
+Some errors have detailed explanations: E0432, E0599.
+For more information about an error, try `rustc --explain E0432`.
+error: could not compile `zalo1807` (test "schema_ladder_regressions") due to 3 previous errors
+
+# P3 red, giai đoạn 2: khung API giữ hành vi cũ (SCHEMA_VERSION=9, migrate() = ensure_schema cũ, remove_backups_for no-op)
+$ cargo test --locked --test schema_ladder_regressions
+
+running 11 tests
+test a_new_database_has_the_scheduled_sends_table_without_calling_the_scheduler ... FAILED
+test a_released_v9_database_gains_every_late_table_and_column ... FAILED
+test a_schema_only_upgrade_takes_no_backup ... FAILED
+test deleting_an_account_or_its_history_removes_its_upgrade_backups ... FAILED
+test a_data_rewriting_upgrade_backs_the_file_up_first ... FAILED
+test a_failed_backup_aborts_the_upgrade_and_leaves_the_file_untouched ... FAILED
+test opening_runs_the_same_ladder_as_activation ... FAILED
+test the_steps_are_ordered_and_end_at_the_current_version ... FAILED
+test rerunning_on_a_current_database_does_nothing ... FAILED
+test a_step_failing_midway_rolls_the_whole_run_back ... FAILED
+test every_legacy_version_upgrades_to_the_fresh_schema_and_keeps_its_rows ... ok
+
+failures:
+
+---- a_new_database_has_the_scheduled_sends_table_without_calling_the_scheduler stdout ----
+
+thread 'a_new_database_has_the_scheduled_sends_table_without_calling_the_scheduler' (25963) panicked at tests/schema_ladder_regressions.rs:196:5:
+assertion failed: table_exists(&store.conn, "scheduled_messages")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- a_released_v9_database_gains_every_late_table_and_column stdout ----
+
+thread 'a_released_v9_database_gains_every_late_table_and_column' (25964) panicked at tests/schema_ladder_regressions.rs:148:10:
+called `Result::unwrap()` on an `Err` value: SqliteFailure(Error { code: Unknown, extended_code: 1 }, Some("no such table: scheduled_messages"))
+
+---- a_schema_only_upgrade_takes_no_backup stdout ----
+
+thread 'a_schema_only_upgrade_takes_no_backup' (25965) panicked at tests/schema_ladder_regressions.rs:148:10:
+called `Result::unwrap()` on an `Err` value: SqliteFailure(Error { code: Unknown, extended_code: 1 }, Some("no such table: scheduled_messages"))
+
+---- deleting_an_account_or_its_history_removes_its_upgrade_backups stdout ----
+
+thread 'deleting_an_account_or_its_history_removes_its_upgrade_backups' (25967) panicked at tests/schema_ladder_regressions.rs:366:5:
+assertion `left == right` failed
+  left: ["1234_history.db.v8.bak", "123_history.db.v5.bak", "123_history.db.v7.bak.part", "123_history.db.v8.bak", "456_history.db.v8.bak"]
+ right: ["1234_history.db.v8.bak", "456_history.db.v8.bak"]
+
+---- a_data_rewriting_upgrade_backs_the_file_up_first stdout ----
+
+thread 'a_data_rewriting_upgrade_backs_the_file_up_first' (25961) panicked at tests/schema_ladder_regressions.rs:258:5:
+assertion `left == right` failed
+  left: None
+ right: Some("/tmp/.tmpkoKM24/123_history.db.v8.bak")
+
+---- a_failed_backup_aborts_the_upgrade_and_leaves_the_file_untouched stdout ----
+
+thread 'a_failed_backup_aborts_the_upgrade_and_leaves_the_file_untouched' (25962) panicked at tests/schema_ladder_regressions.rs:285:5:
+assertion failed: store_migration::migrate_db_file(path.to_str().unwrap()).is_err()
+
+---- opening_runs_the_same_ladder_as_activation stdout ----
+
+thread 'opening_runs_the_same_ladder_as_activation' (25969) panicked at tests/schema_ladder_regressions.rs:342:5:
+assertion failed: report.backup.is_some()
+
+---- the_steps_are_ordered_and_end_at_the_current_version stdout ----
+
+thread 'the_steps_are_ordered_and_end_at_the_current_version' (25971) panicked at tests/schema_ladder_regressions.rs:206:5:
+assertion `left == right` failed: P3 adds exactly one step
+  left: 9
+ right: 10
+
+---- rerunning_on_a_current_database_does_nothing stdout ----
+
+thread 'rerunning_on_a_current_database_does_nothing' (25970) panicked at tests/schema_ladder_regressions.rs:240:10:
+called `Result::unwrap()` on an `Err` value: SqliteFailure(Error { code: Unknown, extended_code: 1 }, Some("no such table: scheduled_messages"))
+
+---- a_step_failing_midway_rolls_the_whole_run_back stdout ----
+
+thread 'a_step_failing_midway_rolls_the_whole_run_back' (25966) panicked at tests/schema_ladder_regressions.rs:321:5:
+table creation rolled back too
+
+
+failures:
+    a_data_rewriting_upgrade_backs_the_file_up_first
+    a_failed_backup_aborts_the_upgrade_and_leaves_the_file_untouched
+    a_new_database_has_the_scheduled_sends_table_without_calling_the_scheduler
+    a_released_v9_database_gains_every_late_table_and_column
+    a_schema_only_upgrade_takes_no_backup
+    a_step_failing_midway_rolls_the_whole_run_back
+    deleting_an_account_or_its_history_removes_its_upgrade_backups
+    opening_runs_the_same_ladder_as_activation
+    rerunning_on_a_current_database_does_nothing
+    the_steps_are_ordered_and_end_at_the_current_version
+
+test result: FAILED. 1 passed; 10 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+error: test failed, to rerun pass `--test schema_ladder_regressions`

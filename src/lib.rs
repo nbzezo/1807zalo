@@ -81,6 +81,7 @@ pub mod ws_supervisor;
 pub mod storage_manager;
 pub mod storage_stats;
 pub mod store;
+pub mod store_migration;
 /// Ordered background SQLite writes requested by the UI thread.
 pub mod store_jobs;
 pub mod store_reads;

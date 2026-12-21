@@ -40,6 +40,9 @@ impl LabelTarget {
     }
 }
 
+/// Create the label tables (idempotent, no transaction of its own). The account database gets
+/// them from the `user_version` ladder ([`crate::store_migration`]); a schema change here needs
+/// a ladder step too.
 pub fn ensure_schema(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS shared_labels (
