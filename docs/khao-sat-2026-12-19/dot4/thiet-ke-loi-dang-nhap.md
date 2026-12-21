@@ -229,3 +229,16 @@ Những chỗ này nằm ngoài phạm vi U10, nhưng thiết kế dưới đây
   - Đề xuất (b).
 - **Q5. `HttpStatusError`:** thêm kiểu lỗi có cấu trúc cho `HTTP {status}` trong `Session::send` (hàm dùng chung) ngay đợt này, hay để sau?
   - Đề xuất: để sau. B vẫn đúng nhờ một hàm tách chuỗi có test.
+
+## 5. Quyết định chủ dự án 2026-12-21
+
+Chủ dự án trả lời "theo đề xuất" (qua phiên rà soát tiến độ).
+
+- **Q1: chủ dự án tự bắt gói tin thật** bằng tài khoản thử trên Windows.
+  - Che bí mật trước khi lưu, đặt bằng chứng ở `docs/re-notes/` theo `AGENTS.md`.
+  - **Chưa làm** phần cần mã lỗi mới (sai mật khẩu, captcha, khoá tài khoản) cho tới khi có bằng chứng.
+  - Phương án B được làm với bảng mã đã biết.
+- **Q2: đồng ý sửa 3 tệp test neo mã cũ**, gồm cả các mốc `:90` và `:91`.
+- **Q3: QR để sau.**
+- **Q4: "Chi tiết" tiếng Anh chỉ ghi vào log**, kèm nút "Sao chép chi tiết kỹ thuật". Không hiện thẳng cho người dùng.
+- Q5 (`HttpStatusError`): không có quyết định riêng. Theo đề xuất là để sau.

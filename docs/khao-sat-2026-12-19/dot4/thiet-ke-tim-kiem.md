@@ -345,3 +345,24 @@ Mọi test không dùng mạng, chạy trên `:memory:`, đặt trong thư mục
 - **Q5.** Chi phí chèn cộng dồn của F-A và A3 (đếm chưa đọc) là +28 % (đo trên `:memory:`). Có chấp nhận không, hay muốn đo trên tệp WAL trước?
 - **Q6.** Chủ dự án có chạy được bài đo trên **bản sao DB thật** không, để có số thật cho Q1? Bài đo hiện chỉ dùng `:memory:`; có thể thêm tuỳ chọn đọc một tệp tạm, vẫn không cần mạng.
 - **Q7.** Có sửa câu "0,27 s" trong báo cáo Đợt 3 thành số ở giới hạn 25 của giao diện (mục 0) không?
+
+## 6. Quyết định chủ dự án 2026-12-21
+
+Chủ dự án trả lời "theo đề xuất" (qua phiên rà soát tiến độ).
+
+- **Q1 / Q2: chưa làm trigram (S-A).** Mảnh giữa từ giữ `LIKE` như hiện nay.
+- **Q4: làm F-B ngay**, không đổi schema, làm bước tạm cho `from:`.
+  - F-B chỉ áp dụng cho `from:`. Cột `sender` của FTS không giúp tìm mảnh giữa từ trong nội dung tin.
+  - Khi F-A xong, F-A thay F-B.
+  - **Lưu ý ngữ nghĩa** (giống cách tìm theo từ hiện nay):
+    - F-B khớp *tiền tố từ*, không phân biệt dấu. Chỉ khi FTS không ra kết quả nào mới rơi về `LIKE`.
+    - Hệ quả: khi FTS đã có kết quả, các tên chỉ khớp chuỗi con sẽ **bị bỏ sót**. Ví dụ `from:42` ra "Người gửi 42" nhưng thiếu "Người gửi 142".
+    - Ngược lại, F-B có thể ra thêm kết quả mà cách cũ không có: "from:hung" ra "Hùng".
+    - F-A khôi phục đúng ngữ nghĩa chuỗi con cũ.
+    - Nếu chủ dự án không muốn có giai đoạn ngữ nghĩa lệch như vậy, bỏ lát L1a và chờ L2.
+- **Q3: tăng `user_version` 10 → 11 theo thang P3.**
+  - Sửa `tests/schema_ladder_regressions.rs:206`.
+  - Ghi rõ trong `CHANGELOG.md` rằng app cũ không mở được DB đã nâng.
+- **Q5: chấp nhận F-A + A3 (chèn tin +28 %)**, nhưng **chỉ chốt sau khi chủ dự án đo lại trên bản sao DB thật** (trên Windows, xem Q6).
+- **Q6: có.** Đây là việc của chủ dự án. Cloud chuẩn bị công cụ đo (lát L1d trong `lat-trien-khai.md`).
+- Q7: không có quyết định riêng. Đề xuất sửa câu trong báo cáo Đợt 3 cùng PR của lát L2.

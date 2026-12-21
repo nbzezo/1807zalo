@@ -194,3 +194,16 @@ Mọi test không dùng mạng, dùng `:memory:`, đặt trong `tests/`.
   - Tăng phiên bản thì phải sửa `schema_ladder_regressions.rs:206`, và app cũ không mở hay nhập được DB mới.
 - **Q4.** Có sửa luôn chế độ khoá theo hội thoại của MCP (truyền `thread_id`) không? Đây là sửa lỗi đúng/sai, không chỉ để chạy nhanh hơn.
 - **Q5.** Có chấp nhận chi phí chèn cộng dồn +28 % (A3 + F-A, đo trên `:memory:`) không, hay muốn đo trên tệp WAL trước?
+
+## 6. Quyết định chủ dự án 2026-12-21
+
+Chủ dự án trả lời "theo đề xuất" (qua phiên rà soát tiến độ).
+
+- **Q1: bỏ hướng bộ đếm lưu sẵn.** Làm A3.
+- **Q2: chấp nhận ba khác biệt.**
+  - Mã tin dài hơn 18 chữ số không được đếm.
+  - Bỏ số 0 đứng đầu khi so mã tin.
+  - Thêm khoá phụ `t.thread_id` khi sắp xếp.
+- **Q3: A3 vào bước thang 11, chung với F-A** (`user_version` 10 → 11).
+- **Q4: sửa luôn lỗi MCP "lấy 500 rồi lọc"** khi khoá theo hội thoại. Việc này không đổi schema, làm được ngay (lát L1b).
+- **Q5: chấp nhận +28 %**, nhưng chốt sau khi đo trên bản sao DB thật (xem thiết kế tìm kiếm, Q6).
