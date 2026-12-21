@@ -29,6 +29,8 @@ pub enum BlockKind {
     Callout,
     Code,
     Divider,
+    /// A Zalo message quoted into the note, linked to the original (see [`NoteBlock::source`]).
+    Message,
 }
 
 impl BlockKind {
@@ -61,6 +63,7 @@ impl BlockKind {
             BlockKind::Callout => "Khung lưu ý",
             BlockKind::Code => "Mã",
             BlockKind::Divider => "Đường kẻ",
+            BlockKind::Message => "Tin nhắn Zalo",
         }
     }
 
@@ -78,6 +81,7 @@ impl BlockKind {
             BlockKind::Callout => "!>",
             BlockKind::Code => "```",
             BlockKind::Divider => "---",
+            BlockKind::Message => "",
         }
     }
 
@@ -95,6 +99,7 @@ impl BlockKind {
             BlockKind::Callout => "khung luu y callout note",
             BlockKind::Code => "ma code",
             BlockKind::Divider => "duong ke divider line",
+            BlockKind::Message => "tin nhan zalo message",
         }
     }
 
@@ -117,11 +122,14 @@ pub struct NoteBlock {
     pub text: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub checked: bool,
+    /// The conversation message a [`BlockKind::Message`] block quotes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::personal_notes::MessageSource>,
 }
 
 impl NoteBlock {
     pub fn new(kind: BlockKind, text: impl Into<String>) -> Self {
-        Self { kind, text: text.into(), checked: false }
+        Self { kind, text: text.into(), checked: false, source: None }
     }
 
     /// Whether the block shows nothing.
@@ -152,6 +160,12 @@ pub fn to_body(blocks: &[NoteBlock]) -> String {
                 lines.push("```".to_owned());
             }
             BlockKind::Divider => lines.push("---".to_owned()),
+            BlockKind::Message => {
+                lines.extend(text.split('\n').map(|line| format!("> {line}")));
+                if let Some(name) = block.source.as_ref().map(|source| source.display_name.trim()).filter(|name| !name.is_empty()) {
+                    lines.push(format!("> — {name}"));
+                }
+            }
         }
     }
     lines.join("\n")
@@ -223,7 +237,7 @@ pub fn from_legacy(body: &str, items: &[ChecklistItem]) -> Vec<NoteBlock> {
             });
         }
     }
-    blocks.extend(items.iter().map(|item| NoteBlock { kind: BlockKind::Todo, text: item.text.clone(), checked: item.checked }));
+    blocks.extend(items.iter().map(|item| NoteBlock { kind: BlockKind::Todo, text: item.text.clone(), checked: item.checked, source: None }));
     blocks
 }
 
@@ -251,7 +265,7 @@ pub fn reconcile(blocks: &[NoteBlock], body: &str, items: &[ChecklistItem]) -> V
             return blocks
                 .iter()
                 .map(|block| match (block.kind == BlockKind::Todo).then(|| next.next()).flatten() {
-                    Some(item) => NoteBlock { kind: BlockKind::Todo, text: item.text.clone(), checked: item.checked },
+                    Some(item) => NoteBlock { kind: BlockKind::Todo, text: item.text.clone(), checked: item.checked, source: None },
                     None => block.clone(),
                 })
                 .collect();

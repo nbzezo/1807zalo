@@ -8916,6 +8916,9 @@ impl ZaloGuiApp {
                                 BubbleAction::AddToNote => {
                                     self.open_message_note(ctx, &thread_id, &m);
                                 }
+                                BubbleAction::QuoteToNote => {
+                                    self.quote_message_into_note(&thread_id, &m);
+                                }
                                 BubbleAction::ScheduleReminder => {
                                     let snippet = m.text.trim();
                                     if self.acct.composer.input_message.trim().is_empty() && !snippet.is_empty() {

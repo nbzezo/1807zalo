@@ -6891,6 +6891,8 @@ pub(super) enum BubbleAction {
     ToggleStar,
     ScheduleReminder,
     AddToNote,
+    /// Quote the message as a Zalo block at the end of the note open in the editor.
+    QuoteToNote,
     CreateTask(crate::personal_tasks::TaskKind),
     /// Mở editor sửa tin (chỉ text của mình, trong 15 phút).
     EditMessage,
@@ -7536,6 +7538,14 @@ pub(super) fn bubble_context_menu(
                         && menu_item(ui, lucide::FILE_TEXT, "Thêm vào ghi chú", pal.text_primary).clicked()
                     {
                         action = Some(BubbleAction::AddToNote);
+                        close_menu = true;
+                    }
+
+                    let note_open = ui.ctx().data(|data| data.get_temp::<bool>(Id::new(super::personal_notes::NOTE_OPEN_FLAG))).unwrap_or(false);
+                    if note_open && !vanished && !crate::note_message::unavailable(msg)
+                        && menu_item(ui, lucide::MESSAGE_SQUARE, "Trích vào ghi chú đang mở", pal.text_primary).clicked()
+                    {
+                        action = Some(BubbleAction::QuoteToNote);
                         close_menu = true;
                     }
 

@@ -112,6 +112,9 @@ enum CardAction {
     Check(usize),
 }
 
+/// Context-data key: a note is open in the editor, so message menus offer "Trích vào ghi chú
+/// đang mở".
+pub(super) const NOTE_OPEN_FLAG: &str = "personal_note_open";
 /// Most results "Tìm trong mọi trang" lists.
 const PAGE_SEARCH_LIMIT: usize = 30;
 /// Blocks shown on a board card before the rest is left to the editor.
@@ -1098,6 +1101,36 @@ impl ZaloGuiApp {
         true
     }
 
+    /// "Trích vào ghi chú đang mở": the message becomes a Zalo block at the end of the open note.
+    pub(super) fn quote_message_into_note(&mut self, thread: &str, message: &ChatMessage) {
+        let is_file = messages::is_zalo_file_or_video_message(message)
+            || matches!(message.kind, crate::message_model::MessageKind::Photo | crate::message_model::MessageKind::Voice);
+        let import = match crate::note_message::MessageImport::new(&self.user_uin, thread, message, is_file) {
+            Ok(import) => import,
+            Err(error) => { self.show_toast(error.to_string()); return; }
+        };
+        let Some(draft) = self.notes_ui.drafts.get_mut(&self.user_uin).filter(|_| self.notes_ui.editor_open) else {
+            self.show_toast("Chưa có ghi chú nào đang mở.");
+            return;
+        };
+        let mut blocks = draft.note.content_blocks();
+        if blocks.last().is_some_and(|block| block.kind == crate::note_blocks::BlockKind::Text && block.text.is_empty()) {
+            blocks.pop();
+        }
+        if blocks.len() >= crate::note_blocks::MAX_BLOCKS {
+            self.show_toast("Ghi chú đã quá dài, không thêm được khối mới.");
+            return;
+        }
+        let mut block = crate::note_blocks::NoteBlock::new(crate::note_blocks::BlockKind::Message, import.text.trim());
+        block.source = Some(import.source);
+        blocks.push(block);
+        let at = blocks.len() - 1;
+        draft.note.set_blocks(blocks);
+        let title = note_title_or_untitled(&draft.note);
+        self.notes_ui.blocks_ui.scroll_to = Some(at);
+        self.show_toast(format!("Đã trích tin nhắn vào “{}”.", note_board::preview(&title, 40)));
+    }
+
     pub(super) fn open_message_note(&mut self, ctx: &egui::Context, thread: &str, message: &ChatMessage) {
         if !self.is_logged_in || self.account_switch_in_flight || !self.flush_personal_note() {
             return;
@@ -1266,8 +1299,13 @@ impl ZaloGuiApp {
     /// Ctrl+Shift+N on any screen: a new note in a floating window over the current screen,
     /// without leaving it. Closing the window returns to exactly where the user was.
     pub(super) fn render_floating_note(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        let note_open = self.notes_ui.editor_open && self.notes_ui.drafts.contains_key(&self.user_uin);
+        ctx.data_mut(|data| data.insert_temp(Id::new(NOTE_OPEN_FLAG), note_open && self.is_logged_in));
         if !self.is_logged_in || self.account_switch_in_flight || self.app_locked {
             return;
+        }
+        if let Some(source) = self.notes_ui.blocks_ui.open_source.take() {
+            self.jump_to_message_source(&source, Page::Notes);
         }
         let shortcut = self.notes_ui.message_import.is_none()
             && self.notes_ui.file_chooser.is_none()

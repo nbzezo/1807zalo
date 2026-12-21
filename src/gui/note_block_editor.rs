@@ -29,6 +29,8 @@ pub(super) struct BlockEditorUi {
     slash_pick: usize,
     /// Block to scroll into view next frame (a table-of-contents click).
     pub scroll_to: Option<usize>,
+    /// "Mở tin gốc" was clicked on a Zalo message block: the note screen jumps there.
+    pub open_source: Option<crate::personal_notes::MessageSource>,
 }
 
 impl BlockEditorUi {
@@ -66,6 +68,7 @@ fn kind_icon(kind: BlockKind) -> Option<&'static str> {
         BlockKind::Callout => Some(lucide::INFO),
         BlockKind::Code => Some(lucide::FILE_TEXT),
         BlockKind::Divider => Some(lucide::MINUS),
+        BlockKind::Message => Some(lucide::MESSAGE_SQUARE),
         BlockKind::Heading1 | BlockKind::Heading2 | BlockKind::Heading3 => None,
     }
 }
@@ -94,6 +97,7 @@ fn kind_hint(kind: BlockKind) -> &'static str {
         BlockKind::Callout => "Điều cần lưu ý",
         BlockKind::Code => "Mã",
         BlockKind::Divider => "",
+        BlockKind::Message => "Nội dung tin nhắn",
     }
 }
 
@@ -205,7 +209,10 @@ pub(super) fn block_editor(ui: &mut egui::Ui, pal: &ThemePalette, blocks: &mut V
             ui.add_space(GUTTER);
             block_body(ui, pal, block, id, numbers[index], count == 1, focused)
         });
-        let (field, toggled) = row.inner;
+        let (field, toggled, open) = row.inner;
+        if open {
+            state.open_source = block.source.clone();
+        }
         let row_rect = row.response.rect;
         if state.scroll_to == Some(index) {
             ui.scroll_to_rect(row_rect, Some(egui::Align::TOP));
@@ -385,7 +392,7 @@ fn apply_shortcut(block: &mut NoteBlock, index: usize, state: &mut BlockEditorUi
 
 /// The block itself: its marker column and text field (or the divider line). Returns the
 /// text field and whether a to-do box was ticked.
-fn block_body(ui: &mut egui::Ui, pal: &ThemePalette, block: &mut NoteBlock, id: Id, number: Option<usize>, only: bool, focused: bool) -> (Option<egui::Response>, bool) {
+fn block_body(ui: &mut egui::Ui, pal: &ThemePalette, block: &mut NoteBlock, id: Id, number: Option<usize>, only: bool, focused: bool) -> (Option<egui::Response>, bool, bool) {
     let (role, weight) = kind_font(block.kind);
     let line = type_scale::line_height(role);
     let mut toggled = false;
@@ -393,7 +400,7 @@ fn block_body(ui: &mut egui::Ui, pal: &ThemePalette, block: &mut NoteBlock, id: 
         BlockKind::Divider => {
             let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::hover());
             ui.painter().hline(rect.x_range(), rect.center().y, Stroke::new(1.0_f32, pal.border));
-            return (None, false);
+            return (None, false, false);
         }
         BlockKind::Bullet => {
             let (rect, _) = ui.allocate_exact_size(Vec2::new(MARKER_WIDTH, line + FIELD_MARGIN.top * 2.0), Sense::hover());
@@ -440,7 +447,25 @@ fn block_body(ui: &mut egui::Ui, pal: &ThemePalette, block: &mut NoteBlock, id: 
         )
         .named("Khối ghi chú")
     };
+    let mut open = false;
     let response = match block.kind {
+        BlockKind::Message => egui::Frame::none()
+            .stroke(Stroke::new(1.0_f32, pal.border))
+            .rounding(Rounding::same(8.0))
+            .inner_margin(Margin::symmetric(8.0, 6.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.label(egui::RichText::new(lucide::MESSAGE_SQUARE).font(icon_font(13.0)).color(pal.primary));
+                    let name = block.source.as_ref().map_or("Tin nhắn Zalo", |source| source.display_name.as_str());
+                    ui.label(egui::RichText::new(name).role(TextRole::Caption).color(pal.text_secondary));
+                    if block.source.is_some() {
+                        open = ui.link(egui::RichText::new("Mở tin gốc").role(TextRole::Caption)).clicked();
+                    }
+                });
+                field(ui, &mut block.text, &mut layouter)
+            })
+            .inner,
         BlockKind::Callout | BlockKind::Code => {
             let fill = if block.kind == BlockKind::Code { pal.code_bg } else { pal.bg_hover };
             egui::Frame::none()
@@ -460,7 +485,7 @@ fn block_body(ui: &mut egui::Ui, pal: &ThemePalette, block: &mut NoteBlock, id: 
         }
         _ => field(ui, &mut block.text, &mut layouter),
     };
-    (Some(response), toggled)
+    (Some(response), toggled, open)
 }
 
 /// The "/" menu under a block; returns the kind picked by click.
@@ -539,6 +564,9 @@ fn convert(blocks: &mut Vec<NoteBlock>, state: &mut BlockEditorUi, index: usize,
     block.kind = kind;
     if kind != BlockKind::Todo {
         block.checked = false;
+    }
+    if kind != BlockKind::Message {
+        block.source = None;
     }
     if kind == BlockKind::Divider {
         block.text.clear();
@@ -728,6 +756,9 @@ pub(super) fn block_preview(ui: &mut egui::Ui, blocks: &[NoteBlock], colors: Pre
                         ui.painter().rect_stroke(rect, Rounding::same(4.0), Stroke::new(1.2_f32, colors.soft));
                     }
                     boxes.push((cell.expand(3.0), index));
+                }
+                BlockKind::Message => {
+                    ui.label(egui::RichText::new(lucide::MESSAGE_SQUARE).font(icon_font(12.0)).color(colors.soft));
                 }
                 BlockKind::Quote => {
                     let (rect, _) = ui.allocate_exact_size(Vec2::new(3.0, type_scale::line_height(role)), Sense::hover());

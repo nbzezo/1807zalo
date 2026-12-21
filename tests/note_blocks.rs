@@ -161,7 +161,7 @@ fn subpages_follow_their_page_to_the_trash_and_back() {
 fn task_descriptions_keep_todos_in_markdown() {
     let blocks = vec![
         block(BlockKind::Text, "Chuẩn bị"),
-        NoteBlock { kind: BlockKind::Todo, text: "In hợp đồng".into(), checked: true },
+        NoteBlock { kind: BlockKind::Todo, text: "In hợp đồng".into(), checked: true, source: None },
         block(BlockKind::Todo, "Ký"),
         block(BlockKind::Bullet, "Mang con dấu"),
     ];
@@ -200,4 +200,24 @@ fn page_search_finds_titles_then_block_text() -> anyhow::Result<()> {
     assert!(hits[1].excerpt.contains("báo giá") && !hits[1].excerpt.contains("**"));
     assert!(zalo_rust::personal_notes::search_pages(&notes, "  ", 10).is_empty());
     Ok(())
+}
+
+#[test]
+fn zalo_message_blocks_keep_their_source() {
+    let store = MessageStore::open(":memory:").expect("store");
+    let notes = PersonalNotes::new(&store.conn, "acct").expect("notes");
+    let mut quoted = block(BlockKind::Message, "Mai giao hàng nhé");
+    quoted.source = Some(zalo_rust::personal_notes::MessageSource {
+        thread_id: "t1".into(),
+        message_id: "m9".into(),
+        file_id: None,
+        display_name: "Lan".into(),
+    });
+    let mut draft = PersonalNote::new("acct").expect("draft");
+    draft.set_blocks(vec![block(BlockKind::Text, "Ghi lại"), quoted.clone()]);
+    assert!(draft.body.ends_with("> Mai giao hàng nhé\n> — Lan"), "{}", draft.body);
+    let saved = notes.save(&draft, 1).expect("save");
+    let loaded = notes.load(saved.id.expect("id")).expect("load").expect("note");
+    assert_eq!(loaded.blocks[1], quoted);
+    assert!(!note_blocks::slash_matches("tin").contains(&BlockKind::Message), "needs a message, not offered in the / menu");
 }

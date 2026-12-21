@@ -775,6 +775,11 @@ impl ZaloGuiApp {
 
     /// Leave the Tasks page for the message a task was made from, when it is loaded once.
     pub(in crate::gui) fn jump_to_task_source(&mut self, source: &crate::personal_notes::MessageSource) {
+        self.jump_to_message_source(source, Page::Tasks);
+    }
+
+    /// Leave page `from` for the message `source` points at, unless it is not loaded.
+    pub(in crate::gui) fn jump_to_message_source(&mut self, source: &crate::personal_notes::MessageSource, from: Page) {
         let thread = self.acct.thread_data.threads.iter().find(|t| t.id == source.thread_id);
         let unavailable = self.acct.thread_data.threads.iter().filter(|thread| thread.id == source.thread_id).take(2).count() > 1 || thread.is_none_or(|thread| {
             let mut matches = thread.messages.iter().filter(|message| {
@@ -789,7 +794,7 @@ impl ZaloGuiApp {
         if unavailable {
             self.show_toast("Tin gốc chưa khả dụng. Hãy đồng bộ và thử lại.");
         } else {
-            self.leave_page(Page::Tasks);
+            self.leave_page(from);
             self.jump_to_reminder(&source.thread_id, &source.message_id);
         }
     }
