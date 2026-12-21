@@ -118,6 +118,16 @@ pub fn encoded_post_url(base: &str, path: &str, common: &str) -> String {
     format!("{base}{path}?{common}")
 }
 
+/// `{base}{path}?{common}` for a `GET` that sends no encoded `params` (for example the group list).
+pub fn unencoded_get_url(base: &str, path: &str, common: &str) -> String {
+    format!("{base}{path}?{common}")
+}
+
+/// `{path}?{common}`, a [`unencoded_get_url`] for endpoints whose host comes from failover.
+pub fn unencoded_get_path(path: &str, common: &str) -> String {
+    unencoded_get_url("", path, common)
+}
+
 /// `configured`, or `fallback` when it is empty, without trailing slashes.
 pub fn api_host<'a>(configured: &'a str, fallback: &'a str) -> &'a str {
     if configured.is_empty() { fallback } else { configured }.trim_end_matches('/')
