@@ -12063,14 +12063,7 @@ pub async fn update_pinned_conversation(
         "conversations": [prefixed],
         "tab": 0
     });
-    let params = s.encoded_params(&body)?;
-    let url = format!(
-        "{}/api/pinconvers/updatev2?{}",
-        s.domains.conversation,
-        s.common_params()
-    );
-    let resp = s.post_form(&url, format!("params={params}")).await?;
-    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+    s.call_post_payload(&s.domains.conversation, "/api/pinconvers/updatev2", &body).await
 }
 
 /// Mark a conversation as unread or read (`addMarkAsUnread` / `removeMarkAsUnread` @ `compact-app-pc.js:14299958`, cmd `12013` / `12014`).
@@ -12114,10 +12107,7 @@ pub async fn set_unread_mark(
         )
     };
     let outer = json!({ "param": inner.to_string() });
-    let params = s.encoded_params(&outer)?;
-    let url = format!("{}{path}?{}", s.domains.conversation, s.common_params());
-    let resp = s.post_form(&url, format!("params={params}")).await?;
-    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+    s.call_post_payload(&s.domains.conversation, path, &outer).await
 }
 
 /// Wire action code for muting a conversation (`SET_MUTE` in Official Zalo PC JS).
@@ -12170,12 +12160,7 @@ pub async fn set_mute_conversation(
         crate::login::unix_now(),
         &s.imei,
     );
-    let params = s.encoded_params(&body)?;
-    let path = format!("/api/social/profile/setmute?{}", s.common_params());
-    let resp = s
-        .post_endpoint_form("profile", &path, format!("params={params}"))
-        .await?;
-    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+    s.call_post_payload_at("profile", "/api/social/profile/setmute", &body).await
 }
 
 /// Fetch the full mute snapshot (`chatEntries` + `groupChatEntries`) from Official Zalo PC
@@ -12187,13 +12172,7 @@ pub async fn get_mute_conversations(s: &Session) -> Result<Value> {
     let body = json!({
         "imei": s.imei
     });
-    let params = s.encoded_params(&body)?;
-    let path = format!(
-        "/api/social/profile/getmute?{}&params={params}",
-        s.common_params()
-    );
-    let resp = s.get_endpoint("profile", &path).await?;
-    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+    s.call_get_payload_at("profile", "/api/social/profile/getmute", &body, "").await
 }
 
 /// Real-time mute/unmute control notification (`act_type: "mute"`, `act: "set" | "unset"`, #67).
@@ -14202,14 +14181,7 @@ pub async fn set_hidden_conversation(
         "add_threads": add_str,
         "imei": s.imei
     });
-    let params = s.encoded_params(&body)?;
-    let url = format!(
-        "{}/api/hiddenconvers/add-remove?{}",
-        s.domains.conversation,
-        s.common_params()
-    );
-    let resp = s.post_form(&url, format!("params={params}")).await?;
-    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+    s.call_post_payload(&s.domains.conversation, "/api/hiddenconvers/add-remove", &body).await
 }
 
 /// Delete conversation history for me (`deleteOneOneConversationV2` / `deleteGroupConversationV2` @ `compact-app-pc.js:14374881`, cmd `11778` / `11835`).
@@ -14240,14 +14212,7 @@ pub async fn delete_conversation(
             "onlyMe": 1,
             "imei": s.imei
         });
-        let params = s.encoded_params(&body)?;
-        let url = format!(
-            "{}/api/group/deleteconver?{}",
-            s.domains.group,
-            s.common_params()
-        );
-        let resp = s.post_form(&url, format!("params={params}")).await?;
-        Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+        s.call_post_payload(&s.domains.group, "/api/group/deleteconver", &body).await
     } else {
         let body = json!({
             "toid": clean,
@@ -14256,14 +14221,7 @@ pub async fn delete_conversation(
             "onlyMe": 1,
             "imei": s.imei
         });
-        let params = s.encoded_params(&body)?;
-        let url = format!(
-            "{}/api/message/deleteconver?{}",
-            s.domains.chat,
-            s.common_params()
-        );
-        let resp = s.post_form(&url, format!("params={params}")).await?;
-        Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+        s.call_post_payload(&s.domains.chat, "/api/message/deleteconver", &body).await
     }
 }
 
@@ -14287,14 +14245,7 @@ pub async fn leave_group(s: &Session, grid: &str, silent: bool) -> Result<Value>
         "silent": if silent { 1 } else { 0 },
         "language": "vi"
     });
-    let params = s.encoded_params(&body)?;
-    let url = format!(
-        "{}/api/group/leave?{}",
-        s.domains.group,
-        s.common_params()
-    );
-    let resp = s.post_form(&url, format!("params={params}")).await?;
-    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let resp = s.call_post_payload(&s.domains.group, "/api/group/leave", &body).await?;
     if let Some(code) = resp.get("error_code").and_then(Value::as_i64) {
         if code != 0 {
             let msg = resp
@@ -14963,10 +14914,7 @@ pub async fn get_archived_chat_list(
         anyhow::bail!("chưa đăng nhập");
     }
     let body = build_archived_chat_list_params(version, &s.imei);
-    let params = s.encoded_params(&body)?;
-    let path = format!("/api/archivedchat/list?{}&params={params}", s.common_params());
-    let resp = s.get_endpoint("label", &path).await?;
-    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let dec = s.call_get_payload_at("label", "/api/archivedchat/list", &body, "").await?;
     parse_archived_chat_list(&dec)
 }
 
@@ -14986,12 +14934,7 @@ pub async fn update_archived_chat_list(
         anyhow::bail!("chưa đăng nhập");
     }
     let body = build_archived_chat_update_params(thread_id, is_group, archive, version, &s.imei)?;
-    let params = s.encoded_params(&body)?;
-    let path = format!("/api/archivedchat/update?{}", s.common_params());
-    let resp = s
-        .post_endpoint_form("label", &path, format!("params={params}"))
-        .await?;
-    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let dec = s.call_post_payload_at("label", "/api/archivedchat/update", &body).await?;
     parse_archived_chat_update(&dec)
 }
 
@@ -15035,10 +14978,7 @@ pub async fn update_archived_chat_status(s: &Session, enabled: bool) -> Result<(
         anyhow::bail!("chưa đăng nhập");
     }
     let body = build_archived_chat_status_update_params(enabled);
-    let params = s.encoded_params(&body)?;
-    let path = format!("/api/setting/update?{}&params={params}", s.common_params());
-    let resp = s.get_endpoint("wpa_chat", &path).await?;
-    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let dec = s.call_get_payload_at("wpa_chat", "/api/setting/update", &body, "").await?;
     parse_archived_chat_status_update(&dec)
 }
 

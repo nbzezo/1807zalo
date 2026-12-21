@@ -103,6 +103,16 @@ pub fn encoded_get_url(base: &str, path: &str, common: &str, enc: &str, tail: &s
     format!("{base}{path}?{common}&params={enc}{tail}")
 }
 
+/// `{path}?{common}&params={enc}{tail}`, for endpoints whose host comes from failover.
+pub fn encoded_get_path(path: &str, common: &str, enc: &str, tail: &str) -> String {
+    encoded_get_url("", path, common, enc, tail)
+}
+
+/// `{path}?{common}`, for endpoints whose host comes from failover.
+pub fn encoded_post_path(path: &str, common: &str) -> String {
+    encoded_post_url("", path, common)
+}
+
 /// `{base}{path}?{common}`; the encoded body goes in the form as `params=...`.
 pub fn encoded_post_url(base: &str, path: &str, common: &str) -> String {
     format!("{base}{path}?{common}")

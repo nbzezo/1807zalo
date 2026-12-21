@@ -2136,6 +2136,26 @@ impl Session {
         Ok(open_payload(resp, self.session_key_bytes())?)
     }
 
+    /// [`Self::call_get_payload`] for an `endpoint` whose host is chosen by failover
+    /// ([`Self::get_endpoint`]).
+    pub async fn call_get_payload_at(&self, endpoint: &str, path: &str, body: &Value, tail: &str) -> Result<Value> {
+        use crate::api_call::{encoded_get_path, open_payload};
+        let enc = self.encoded_params(body)?;
+        let resp = self.get_endpoint(endpoint, &encoded_get_path(path, &self.common_params(), &enc, tail)).await?;
+        Ok(open_payload(resp, self.session_key_bytes())?)
+    }
+
+    /// [`Self::call_post_payload`] for an `endpoint` whose host is chosen by failover
+    /// ([`Self::post_endpoint_form`]).
+    pub async fn call_post_payload_at(&self, endpoint: &str, path: &str, body: &Value) -> Result<Value> {
+        use crate::api_call::{encoded_post_path, open_payload};
+        let enc = self.encoded_params(body)?;
+        let resp = self
+            .post_endpoint_form(endpoint, &encoded_post_path(path, &self.common_params()), format!("params={enc}"))
+            .await?;
+        Ok(open_payload(resp, self.session_key_bytes())?)
+    }
+
     /// Encoded `POST` like [`Self::call_post`] that leaves `error_code` to the caller; errors
     /// as in [`Self::call_get_payload`].
     pub async fn call_post_payload(&self, base: &str, path: &str, body: &Value) -> Result<Value> {
