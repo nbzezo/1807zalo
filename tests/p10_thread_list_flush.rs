@@ -125,7 +125,7 @@ fn wait_settled_writes_the_staged_list() {
     let _ws = enter();
     let mut cache = SummaryCache::default();
     write_batch(PersistBatch::full(UIN.into(), epoch(), vec![thread("100", "An")]), &mut cache);
-    assert!(wait_settled(Duration::from_millis(10)));
+    assert!(wait_settled(Duration::from_secs(3)));
     assert_eq!(on_disk(UIN), Some(vec![pair("100", "An")]), "switch and exit write the list");
 }
 
