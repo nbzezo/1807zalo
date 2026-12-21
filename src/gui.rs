@@ -933,6 +933,12 @@ pub enum GuiEvent {
         purpose: PickPurpose,
         pick: FolderPick,
     },
+    /// Terminal result of a Settings history import run off the UI thread.
+    HistoryImportFinished {
+        uin: String,
+        epoch: u64,
+        result: Result<crate::history_import::HistoryImportOutcome, String>,
+    },
     /// Terminal response for a Settings authorization action.
     NotificationAuthorization {
         request_id: u64,
@@ -2748,6 +2754,7 @@ fn changes_message_data(event: &GuiEvent) -> bool {
                 | GuiEvent::ReactionEventsReceived(..)
                 | GuiEvent::VanishExpired { .. }
                 | GuiEvent::BackupImportFinished { .. }
+                | GuiEvent::HistoryImportFinished { .. }
                 | GuiEvent::LocalDataWiped
                 | GuiEvent::AccountSwitched { .. }
         )
@@ -3195,6 +3202,8 @@ pub struct ZaloGuiApp {
     user_uin: String,
     active_account_epoch: u64,
     settings_pick_in_flight: bool,
+    /// A Settings history import is running on its own thread (one at a time).
+    history_import_in_flight: bool,
     account_switch_in_flight: bool,
     user_avatar: Option<String>,
     /// UIN tài khoản đang dùng trước khi bấm "Thêm tài khoản mới" (#103):
@@ -3671,6 +3680,7 @@ impl ZaloGuiApp {
             user_uin,
             active_account_epoch,
             settings_pick_in_flight: false,
+            history_import_in_flight: false,
             account_switch_in_flight: false,
             user_avatar,
             pending_add_account_uin: None,
@@ -6999,6 +7009,15 @@ impl ZaloGuiApp {
                 ) {
                     self.apply_settings_pick(purpose, pick);
                 }
+            }
+            GuiEvent::HistoryImportFinished { uin, epoch, result } => {
+                let current = crate::chat::matches_account_activation(
+                    &uin,
+                    epoch,
+                    &self.user_uin,
+                    crate::account_manager::account_epoch(),
+                );
+                self.finish_history_import(current, result);
             }
             GuiEvent::BackupFileSelected { operation, path } => {
                 if !self.matches_backup_operation(&operation) {

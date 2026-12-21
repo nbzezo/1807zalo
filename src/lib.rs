@@ -20,6 +20,8 @@ pub mod feed;
 pub mod generation_cell;
 pub mod gui;
 pub mod history_coverage;
+/// "Nhập lịch sử" run off the UI thread.
+pub mod history_import;
 pub mod history_jump;
 pub mod history_sync;
 pub mod hydrate_match;
