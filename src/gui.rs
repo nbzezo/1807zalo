@@ -10284,6 +10284,8 @@ impl eframe::App for ZaloGuiApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Write a pending coalesced settings change first: on Windows `on_exit` does not save
+        // settings, and the update restart closes without `begin_windows_quit`.
         self.flush_pending_settings();
         self.reset_backup_ui();
         if !self.allow_quit {

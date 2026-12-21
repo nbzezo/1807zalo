@@ -250,6 +250,10 @@ fn settings_tabs_use_the_debounced_save() {
     assert!(gui.contains("        self.flush_settings_if_due(ctx);\n"));
     // P9c added the flush at the start of `on_exit` and in `queue_switch`.
     assert_eq!(gui.matches("self.flush_pending_settings();").count(), 6);
+    let exit = &gui[gui.find("fn on_exit(").expect("on_exit")..];
+    let flush = exit.find("self.flush_pending_settings();").expect("on_exit flushes settings");
+    let body = exit.find("self.reset_backup_ui();").expect("on_exit body");
+    assert!(flush < body, "on_exit flushes pending settings first (Windows does not save there)");
 }
 
 #[test]
