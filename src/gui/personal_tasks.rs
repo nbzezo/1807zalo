@@ -2,6 +2,8 @@
 mod editor;
 #[path = "personal_task_files.rs"]
 mod files;
+#[path = "personal_task_views.rs"]
+mod views;
 use super::*;
 use crate::personal_tasks::{PersonalTask, TaskFilter, TaskKind, TaskPriority, TaskState};
 use crate::task_calendar::CalendarView;
@@ -112,6 +114,20 @@ pub(super) struct TasksUi {
     pub(super) subtask_text: String,
     subtask_pending: bool,
     pub(super) subtask_refocus: bool,
+    /// Saved views of the left column.
+    views: Vec<crate::task_lists::TaskView>,
+    /// Name box of a new (`None`) or renamed saved view.
+    view_name: Option<(Option<i64>, String)>,
+    /// The saved view last applied.
+    active_view: Option<i64>,
+    timeline_scale: board::TimelineScale,
+    /// First day of the timeline grid; `None` follows today.
+    timeline_first: Option<chrono::NaiveDate>,
+    timeline_drag: Option<views::TimelineDrag>,
+    /// "Gửi vào hội thoại" picker.
+    send: Option<views::SendPick>,
+    /// Search text of the "Sau việc" chooser.
+    pub(super) after_query: String,
 }
 
 /// Tab under a task's details: the user's comments or the recorded changes.
@@ -196,6 +212,7 @@ enum PageView {
     List,
     Board,
     Calendar,
+    Timeline,
 }
 
 /// One row of the list: the task (series) id and the occurrence it shows.
@@ -287,6 +304,14 @@ impl Default for TasksUi {
             subtask_text: String::new(),
             subtask_pending: false,
             subtask_refocus: false,
+            views: Vec::new(),
+            view_name: None,
+            active_view: None,
+            timeline_scale: board::TimelineScale::Day,
+            timeline_first: None,
+            timeline_drag: None,
+            send: None,
+            after_query: String::new(),
         }
     }
 }
@@ -340,6 +365,12 @@ impl ZaloGuiApp {
         self.tasks_ui.section_name = None;
         self.tasks_ui.delete_list = None;
         self.tasks_ui.folded.clear();
+        self.tasks_ui.views.clear();
+        self.tasks_ui.view_name = None;
+        self.tasks_ui.active_view = None;
+        self.tasks_ui.timeline_drag = None;
+        self.tasks_ui.send = None;
+        self.tasks_ui.after_query.clear();
         self.tasks_ui.events = None;
         self.tasks_ui.comment_text.clear();
         self.tasks_ui.subtask_text.clear();
@@ -548,13 +579,14 @@ impl ZaloGuiApp {
                     None => self.show_toast(format!("Đã xóa {count} công việc.")),
                 }
             }
-            Ok(TaskReply::Catalog { lists, sections, created, moved_tasks }) => {
+            Ok(TaskReply::Catalog { lists, sections, created, moved_tasks, views }) => {
                 let op = match &self.tasks_ui.retry {
                     Some(TaskJob::ListOp(op)) => Some(op.clone()),
                     _ => None,
                 };
                 self.tasks_ui.lists = lists;
                 self.tasks_ui.sections = sections;
+                self.tasks_ui.views = views;
                 self.tasks_ui.catalog_loaded = true;
                 self.tasks_ui.retry = None;
                 self.tasks_ui.error.clear();
@@ -569,6 +601,12 @@ impl ZaloGuiApp {
                     Some(ListOp::CreateSection { .. } | ListOp::RenameSection { .. }) => self.tasks_ui.section_name = None,
                     Some(ListOp::DeleteList { .. }) => self.show_toast("Đã xóa danh sách. Công việc của nó được giữ lại."),
                     Some(ListOp::DeleteSection { .. }) => self.show_toast("Đã xóa mục. Công việc của nó được giữ lại trong danh sách."),
+                    Some(ListOp::SaveView { name, .. }) => {
+                        self.tasks_ui.view_name = None;
+                        self.tasks_ui.active_view = created;
+                        self.show_toast(format!("Đã lưu bộ lọc “{name}”."));
+                    }
+                    Some(ListOp::RenameView { .. }) => self.tasks_ui.view_name = None,
                     _ => {}
                 }
                 if self.tasks_ui.scope.is_some_and(|id| !self.tasks_ui.lists.iter().any(|list| list.id == id)) {
@@ -724,6 +762,7 @@ impl ZaloGuiApp {
                                 PageView::Calendar => self.tasks_calendar(ui, pal, now, &mut actions),
                                 PageView::Board => self.tasks_board(ui, pal, now, &mut actions),
                                 PageView::List => self.tasks_list(ui, pal, now, &mut actions),
+                                PageView::Timeline => self.tasks_timeline(ui, pal, now, &mut actions),
                             }
                         },
                     );
@@ -780,6 +819,10 @@ impl ZaloGuiApp {
                 self.show_toast("Công việc này đang mở. Hãy đổi trạng thái trong ngăn chi tiết rồi bấm Lưu.");
             }
         }
+        if let Some(text) = actions.send.take() {
+            self.begin_send(text);
+        }
+        self.render_send_picker(ctx, pal);
         if let Some(id) = actions.fold {
             if !self.tasks_ui.folded.remove(&id) {
                 self.tasks_ui.folded.insert(id);
@@ -1052,6 +1095,7 @@ impl ZaloGuiApp {
         }
         ui.add_space(12.0);
         self.nav_lists(ui, pal, actions);
+        self.nav_views(ui, pal, actions);
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             let item = controls::NavItem { mark: controls::NavMark::Icon(lucide::TAG), text: "Quản lý phân loại", count: None, alert: false };
             if controls::nav_item(ui, pal, &item, false).clicked() {
@@ -1250,7 +1294,12 @@ impl ZaloGuiApp {
         if actions.create.is_some() {
             self.tasks_ui.opener = Some(Id::new("task_create_button"));
         }
-        if controls::segmented(ui, pal, &mut self.tasks_ui.page_view, &[(PageView::List, "Danh sách"), (PageView::Board, "Bảng"), (PageView::Calendar, "Lịch")]) {
+        let now = chrono::Utc::now().timestamp_millis();
+        if controls::icon_button(ui, pal, lucide::SEND, "Gửi tóm tắt vào hội thoại · điền sẵn vào ô soạn tin, không tự gửi", self.tasks_ui.loaded).clicked() {
+            let heading = self.tasks_ui.scope.and_then(|id| self.tasks_ui.lists.iter().find(|list| list.id == id)).map_or_else(|| self.tasks_ui.quick.name().to_owned(), |list| list.name.clone());
+            actions.send = Some(self.summary_message(&heading, now));
+        }
+        if controls::segmented(ui, pal, &mut self.tasks_ui.page_view, &[(PageView::List, "Danh sách"), (PageView::Board, "Bảng"), (PageView::Calendar, "Lịch"), (PageView::Timeline, "Dòng thời gian")]) {
             self.tasks_ui.cursor = None;
         }
     }
@@ -1704,6 +1753,7 @@ impl ZaloGuiApp {
             scroll_cursor: self.tasks_ui.scroll_cursor,
             columns: None,
             shape: RowShape::default(),
+            tasks: &self.tasks_ui.tasks,
         }
     }
 
@@ -2183,6 +2233,8 @@ struct TaskActions {
     list_op: Option<ListOp>,
     /// Fold or unfold the subtasks of this parent.
     fold: Option<i64>,
+    /// Message for "Gửi vào hội thoại": open the conversation picker with it.
+    send: Option<String>,
 }
 
 /// A quick-add line with the date of the group it was typed in.
@@ -2212,6 +2264,8 @@ struct RowEnv<'a> {
     columns: Option<TaskColumns>,
     /// Subtask nesting of this row.
     shape: RowShape<'a>,
+    /// Every loaded task, to name the ones a row waits for.
+    tasks: &'a [PersonalTask],
 }
 
 /// How a row sits among subtasks: indented under its parent, or a parent with a fold arrow and
@@ -2839,6 +2893,10 @@ fn row_menu(ui: &mut egui::Ui, env: &RowEnv, series: &PersonalTask, task: &Perso
         actions.patch = Some((target, TaskPatch::State(TaskState::Cancelled)));
         ui.close_menu();
     }
+    if controls::menu_item(ui, pal, Some(lucide::SEND), "Gửi vào hội thoại…", None, true, false).clicked() {
+        actions.send = Some(board::task_message(task, &chrono::Local));
+        ui.close_menu();
+    }
     if controls::menu_item(ui, pal, Some(lucide::TRASH_2), "Xóa công việc…", None, enabled, true).clicked() {
         actions.delete = DeleteAsk::new(&[series]);
         ui.close_menu();
@@ -2941,6 +2999,12 @@ fn row_meta(ui: &mut egui::Ui, env: &RowEnv, series: &PersonalTask, task: &Perso
     }
     if let Some(parent) = env.shape.parent_title {
         rest.push(format!("Việc con của “{}”", note_board::preview(parent, 40)));
+    }
+    let waiting: Vec<&PersonalTask> = series.content.after.iter().filter_map(|id| env.tasks.iter().find(|other| other.id == Some(*id))).filter(|other| !other.content.state.terminal()).collect();
+    match waiting.as_slice() {
+        [] => {}
+        [one] => rest.push(format!("Chờ “{}”", note_board::preview(&one.content.title, 30))),
+        many => rest.push(format!("Chờ {} việc", many.len())),
     }
     if !task.content.location.trim().is_empty() {
         rest.push(note_board::preview(&task.content.location, 40));

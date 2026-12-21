@@ -521,3 +521,99 @@ impl TaskColumn {
         (TaskColumn::State, "Trạng thái"),
     ];
 }
+
+/// Zoom of the timeline view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TimelineScale {
+    #[default]
+    Day,
+    Week,
+    Month,
+}
+
+impl TimelineScale {
+    pub const ALL: [(TimelineScale, &'static str); 3] = [
+        (TimelineScale::Day, "Ngày"),
+        (TimelineScale::Week, "Tuần"),
+        (TimelineScale::Month, "Tháng"),
+    ];
+
+    /// Width of one day on the grid, in points.
+    pub fn day_width(self) -> f32 {
+        match self {
+            TimelineScale::Day => 36.0,
+            TimelineScale::Week => 14.0,
+            TimelineScale::Month => 5.0,
+        }
+    }
+}
+
+/// Where a task sits on the timeline: first and last day, and whether it is a milestone (a
+/// work task with only a deadline).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimelineSpan {
+    pub start: NaiveDate,
+    pub end: NaiveDate,
+    pub milestone: bool,
+}
+
+/// The days a task covers on the timeline, or `None` when it has no date.
+pub fn timeline_span<T: TimeZone>(task: &PersonalTask, zone: &T) -> Option<TimelineSpan> {
+    let day = |at: i64| zone.timestamp_millis_opt(at).single().map(|t| t.naive_local().date());
+    let start = task.content.start_at_ms.and_then(day);
+    let due = task.content.due_at_ms.and_then(day);
+    match (start, due) {
+        (Some(start), Some(due)) => Some(TimelineSpan { start: start.min(due), end: due.max(start), milestone: false }),
+        (None, Some(due)) => Some(TimelineSpan { start: due, end: due, milestone: task.content.kind == TaskKind::Work }),
+        (Some(start), None) => Some(TimelineSpan { start, end: start, milestone: false }),
+        (None, None) => None,
+    }
+}
+
+/// Days from `first` to `day` (negative before it).
+pub fn day_offset(first: NaiveDate, day: NaiveDate) -> i64 {
+    (day - first).num_days()
+}
+
+/// "Hạn 24/12 17:00" for a message, or `None` without a deadline.
+fn due_words<T: TimeZone>(task: &PersonalTask, zone: &T) -> Option<String> {
+    let due = zone.timestamp_millis_opt(task.content.due_at_ms?).single()?.naive_local();
+    Some(format!("Hạn {}", due.format("%d/%m %H:%M")))
+}
+
+/// A list of tasks as one message to paste into a conversation: heading, then one line per
+/// task with its deadline and state. At most `limit` lines; the rest is counted.
+pub fn summary_text<T: TimeZone>(heading: &str, tasks: &[&PersonalTask], zone: &T, limit: usize) -> String {
+    let mut lines = vec![format!("Tóm tắt công việc: {heading}")];
+    for (index, task) in tasks.iter().take(limit).enumerate() {
+        let mut line = format!("{}. {}", index + 1, task.content.title.trim());
+        if let Some(due) = due_words(task, zone) {
+            line.push_str(&format!(" · {due}"));
+        }
+        line.push_str(&format!(" · {}", task.content.state.name()));
+        lines.push(line);
+    }
+    if tasks.len() > limit {
+        lines.push(format!("… và {} công việc khác", tasks.len() - limit));
+    }
+    if tasks.is_empty() {
+        lines.push("Không có công việc nào.".to_owned());
+    }
+    lines.join("\n")
+}
+
+/// One task as a message: title, deadline and the start of its description.
+pub fn task_message<T: TimeZone>(task: &PersonalTask, zone: &T) -> String {
+    let mut lines = vec![task.content.title.trim().to_owned()];
+    let mut meta = Vec::new();
+    if let Some(due) = due_words(task, zone) {
+        meta.push(due);
+    }
+    meta.push(format!("Trạng thái: {}", task.content.state.name()));
+    lines.push(meta.join(" · "));
+    let description: String = crate::note_blocks::plain(task.content.description.trim()).chars().take(280).collect();
+    if !description.is_empty() {
+        lines.push(description);
+    }
+    lines.join("\n")
+}

@@ -150,7 +150,7 @@ fn task_editor_uses_the_shared_controls_and_keeps_escape_order() {
 fn tasks_page_uses_the_redesigned_layout() {
     let tasks = include_str!("../src/gui/personal_tasks.rs").replace("\r\n", "\n");
     for call in [
-        "controls::segmented(ui, pal, &mut self.tasks_ui.page_view, &[(PageView::List, \"Danh sách\"), (PageView::Board, \"Bảng\"), (PageView::Calendar, \"Lịch\")])",
+        "controls::segmented(ui, pal, &mut self.tasks_ui.page_view, &[(PageView::List, \"Danh sách\"), (PageView::Board, \"Bảng\"), (PageView::Calendar, \"Lịch\"), (PageView::Timeline, \"Dòng thời gian\")])",
         "controls::chip_menu(ui, pal, &format!(\"Nhóm: {group_name}\")",
         "controls::chip_menu(ui, pal, &format!(\"Sắp xếp: {sort_name}\")",
         "response.context_menu(|ui| row_menu(",

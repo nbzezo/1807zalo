@@ -280,6 +280,7 @@ impl ZaloGuiApp {
                             editor.task.label_ids.retain(|id| !missing.contains(id));
                         }
                         self.task_place(ui, pal, &mut editor, &mut sub);
+                        self.task_after(ui, pal, &mut editor);
                         ui.add_space(4.0);
                         controls::section_header(ui, pal, "Mô tả", None, None);
                         let hint = if appointment { "Thêm ghi chú cho lịch hẹn" } else { "Thêm ghi chú cho công việc" };
@@ -588,6 +589,60 @@ impl ZaloGuiApp {
                             content.section_id = Some(*id);
                             ui.memory_mut(|memory| memory.close_popup());
                         }
+                    }
+                });
+            }
+        });
+    }
+
+    /// "Sau việc": the tasks this one waits for, each removable, and a chooser to add one.
+    fn task_after(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, editor: &mut TaskEditor) {
+        let own = editor.task.id;
+        let after = &mut editor.task.content.after;
+        let tasks = &self.tasks_ui.tasks;
+        let query = &mut self.tasks_ui.after_query;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            ui.label(RichText::new("Sau việc").role(TextRole::Label).color(pal.text_secondary));
+            let mut remove = None;
+            for id in after.iter() {
+                let name = tasks.iter().find(|task| task.id == Some(*id)).map_or_else(|| "Công việc đã xóa".to_owned(), |task| note_board::preview(&task.content.title, 30));
+                let done = tasks.iter().any(|task| task.id == Some(*id) && task.content.state.terminal());
+                let label = if done { format!("{name} ✓") } else { name };
+                if controls::removable_chip(ui, pal, &label, None).on_hover_text("Bỏ điều kiện chờ").clicked() {
+                    remove = Some(*id);
+                }
+            }
+            if let Some(id) = remove {
+                after.retain(|other| *other != id);
+            }
+            if after.len() < crate::task_lists::MAX_DEPENDENCIES {
+                let label = if after.is_empty() { "+ Chờ việc khác xong" } else { "+ Thêm" };
+                controls::chip_menu(ui, pal, label, 0, |ui| {
+                    ui.set_width(280.0);
+                    ui.add(egui::TextEdit::singleline(query).hint_text("Tìm công việc").desired_width(f32::INFINITY)).named("Tìm công việc để chờ");
+                    let needle = query.trim().to_lowercase();
+                    let candidates = tasks
+                        .iter()
+                        .filter(|task| task.id.is_some() && task.id != own && !task.id.is_some_and(|id| after.contains(&id)))
+                        .filter(|task| !task.content.state.terminal())
+                        .filter(|task| own.is_none_or(|own| !task.content.after.contains(&own)))
+                        .filter(|task| needle.is_empty() || task.content.title.to_lowercase().contains(&needle))
+                        .take(12)
+                        .collect::<Vec<_>>();
+                    let mut any = false;
+                    for task in candidates {
+                        any = true;
+                        if controls::menu_item(ui, pal, Some(lucide::SQUARE_CHECK), &note_board::preview(&task.content.title, 40), None, true, false).clicked() {
+                            if let Some(id) = task.id {
+                                after.push(id);
+                            }
+                            query.clear();
+                            ui.memory_mut(|memory| memory.close_popup());
+                        }
+                    }
+                    if !any {
+                        ui.label(RichText::new("Không có công việc phù hợp.").role(TextRole::Caption).color(pal.text_muted));
                     }
                 });
             }

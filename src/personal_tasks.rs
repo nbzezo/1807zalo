@@ -118,6 +118,9 @@ pub struct TaskContent {
     /// Parent task of a subtask ("Việc con"), one level deep; it shares the parent's list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<i64>,
+    /// Tasks that must be done before this one starts ("Sau việc").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,6 +166,7 @@ impl PersonalTask {
                 list_id: None,
                 section_id: None,
                 parent_id: None,
+                after: Vec::new(),
             },
             related: Vec::new(),
             attachments: Vec::new(),
@@ -319,7 +323,11 @@ pub fn apply_schema(conn: &Connection) -> Result<()> {
             at_ms INTEGER NOT NULL CHECK(at_ms >= 0),
             kind TEXT NOT NULL CHECK(kind IN ('comment','activity')), body TEXT NOT NULL,
             FOREIGN KEY(account_id,task_id) REFERENCES personal_tasks(account_id,id) ON DELETE CASCADE);
-        CREATE INDEX IF NOT EXISTS personal_task_events_task ON personal_task_events(account_id,task_id,at_ms);"
+        CREATE INDEX IF NOT EXISTS personal_task_events_task ON personal_task_events(account_id,task_id,at_ms);
+        CREATE TABLE IF NOT EXISTS personal_task_views (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, account_id TEXT NOT NULL,
+            name TEXT NOT NULL CHECK(length(trim(name)) > 0), payload_json TEXT NOT NULL,
+            sort_key INTEGER NOT NULL, UNIQUE(account_id,id));"
     )?;
     Ok(())
 }

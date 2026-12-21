@@ -154,6 +154,10 @@ pub enum TaskPatch {
     /// New deadline day (the time of day is kept); `None` removes the deadline.
     Due(Option<chrono::NaiveDate>),
     AddLabel(i64),
+    /// Move the start and the deadline by this many days (a timeline bar dragged whole).
+    Shift(i64),
+    /// New start day of a task (the time of day is kept, 08:00 when it had none).
+    Start(chrono::NaiveDate),
 }
 
 /// Apply `patch` to `task` in `zone`. Refuses what the detail window must do instead: closing
@@ -181,6 +185,30 @@ pub fn apply_patch<T: chrono::TimeZone>(task: &mut PersonalTask, patch: &TaskPat
             if !task.label_ids.contains(label) {
                 task.label_ids.push(*label);
             }
+        }
+        TaskPatch::Shift(days) => {
+            if repeating {
+                bail!("Việc lặp lại: đổi lịch trong cửa sổ chi tiết.");
+            }
+            let shift = |at: i64| -> Result<i64> {
+                let local = zone.timestamp_millis_opt(at).single().map(|t| t.naive_local()).context("Ngày giờ không hợp lệ")?;
+                let moved = local.checked_add_signed(chrono::Duration::days(*days)).context("Ngày giờ không hợp lệ")?;
+                zone.from_local_datetime(&moved).earliest().map(|t| t.timestamp_millis()).context("Ngày giờ không hợp lệ")
+            };
+            task.content.start_at_ms = task.content.start_at_ms.map(shift).transpose()?;
+            task.content.due_at_ms = task.content.due_at_ms.map(shift).transpose()?;
+        }
+        TaskPatch::Start(day) => {
+            if repeating || task.content.kind == TaskKind::Appointment {
+                bail!("Đổi giờ bắt đầu của lịch hẹn hoặc việc lặp lại trong cửa sổ chi tiết.");
+            }
+            let local = |at: i64| zone.timestamp_millis_opt(at).single().map(|t| t.naive_local());
+            let time = task.content.start_at_ms.and_then(local).map(|start| start.time()).unwrap_or_else(|| chrono::NaiveTime::from_hms_opt(8, 0, 0).unwrap_or(chrono::NaiveTime::MIN));
+            let start = zone.from_local_datetime(&day.and_time(time)).earliest().map(|t| t.timestamp_millis()).context("Ngày giờ không hợp lệ")?;
+            if task.content.due_at_ms.is_some_and(|due| start > due) {
+                bail!("Ngày bắt đầu không được sau hạn hoàn thành.");
+            }
+            task.content.start_at_ms = Some(start);
         }
         TaskPatch::Due(day) => {
             if repeating {
@@ -308,6 +336,10 @@ pub enum ListOp {
     MoveSection { id: i64, before: Option<i64> },
     /// Delete a section; its tasks stay in the list without one.
     DeleteSection { id: i64 },
+    /// Save the current filter, grouping, sort and columns under a name.
+    SaveView { name: String, payload: String },
+    RenameView { id: i64, name: String },
+    DeleteView { id: i64 },
 }
 
 impl ListOp {
@@ -343,6 +375,7 @@ pub enum TaskReply {
         sections: Vec<crate::task_lists::TaskSection>,
         created: Option<i64>,
         moved_tasks: bool,
+        views: Vec<crate::task_lists::TaskView>,
     },
     /// Comments and activity of task `id`, newest first.
     Events(i64, Vec<crate::task_lists::TaskEvent>),
@@ -537,7 +570,7 @@ impl TaskJob {
             }
             Self::Lists => {
                 let lists = crate::task_lists::TaskLists::new(&store.conn, &request.account)?;
-                Ok(TaskReply::Catalog { lists: lists.lists()?, sections: lists.sections()?, created: None, moved_tasks: false })
+                Ok(TaskReply::Catalog { lists: lists.lists()?, sections: lists.sections()?, created: None, moved_tasks: false, views: lists.views()? })
             }
             Self::ListOp(op) => {
                 let lists = crate::task_lists::TaskLists::new(&store.conn, &request.account)?;
@@ -554,8 +587,11 @@ impl TaskJob {
                     ListOp::RenameSection { id, name } => lists.rename_section(*id, name).map(|()| None)?,
                     ListOp::MoveSection { id, before } => lists.move_section(*id, *before).map(|()| None)?,
                     ListOp::DeleteSection { id } => lists.delete_section(*id, now_ms).map(|_| None)?,
+                    ListOp::SaveView { name, payload } => Some(lists.save_view(name, payload)?.id),
+                    ListOp::RenameView { id, name } => lists.rename_view(*id, name).map(|()| None)?,
+                    ListOp::DeleteView { id } => lists.delete_view(*id).map(|()| None)?,
                 };
-                Ok(TaskReply::Catalog { lists: lists.lists()?, sections: lists.sections()?, created, moved_tasks: op.moves_tasks() })
+                Ok(TaskReply::Catalog { lists: lists.lists()?, sections: lists.sections()?, created, moved_tasks: op.moves_tasks(), views: lists.views()? })
             }
             Self::Events { id } => {
                 let lists = crate::task_lists::TaskLists::new(&store.conn, &request.account)?;

@@ -11,6 +11,19 @@ use crate::personal_tasks::{PersonalTask, PersonalTasks, TaskContent, TaskKind};
 pub const NAME_MAX_CHARS: usize = 80;
 /// Longest comment.
 pub const COMMENT_MAX_CHARS: usize = 2000;
+/// Most tasks one task may wait for.
+pub const MAX_DEPENDENCIES: usize = 10;
+/// Largest stored payload of a saved view, in bytes.
+pub const VIEW_PAYLOAD_MAX: usize = 16 * 1024;
+
+/// A saved combination of filter, grouping, sort and columns ("Bộ lọc đã lưu"). The payload
+/// belongs to the interface that wrote it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskView {
+    pub id: i64,
+    pub name: String,
+    pub payload: String,
+}
 
 /// Colors offered for a new list, in order.
 pub const LIST_COLORS: [[u8; 3]; 6] = [[232, 120, 12], [37, 99, 235], [22, 163, 74], [147, 51, 234], [220, 38, 38], [13, 148, 136]];
@@ -254,6 +267,43 @@ impl<'a> TaskLists<'a> {
         )
     }
 
+    /// Saved views, in the order they were saved.
+    pub fn views(&self) -> Result<Vec<TaskView>> {
+        let mut stmt = self.conn.prepare("SELECT id,name,payload_json FROM personal_task_views WHERE account_id=?1 ORDER BY sort_key,id")?;
+        let rows = stmt.query_map([self.account], |r| Ok(TaskView { id: r.get(0)?, name: r.get(1)?, payload: r.get(2)? }))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Save a view under `name`; a view of the same name is replaced.
+    pub fn save_view(&self, name: &str, payload: &str) -> Result<TaskView> {
+        let name = clean_name(name)?;
+        if payload.len() > VIEW_PAYLOAD_MAX {
+            bail!("Bộ lọc quá lớn để lưu");
+        }
+        let existing: Option<i64> = self
+            .conn
+            .query_row("SELECT id FROM personal_task_views WHERE account_id=?1 AND name=?2", params![self.account, name], |r| r.get(0))
+            .optional()?;
+        let id = if let Some(id) = existing {
+            self.conn.execute("UPDATE personal_task_views SET payload_json=?3 WHERE account_id=?1 AND id=?2", params![self.account, id, payload])?;
+            id
+        } else {
+            let next: i64 = self.conn.query_row("SELECT COALESCE(MAX(sort_key),0)+1 FROM personal_task_views WHERE account_id=?1", [self.account], |r| r.get(0))?;
+            self.conn.execute("INSERT INTO personal_task_views(account_id,name,payload_json,sort_key) VALUES(?1,?2,?3,?4)", params![self.account, name, payload, next])?;
+            self.conn.last_insert_rowid()
+        };
+        Ok(TaskView { id, name, payload: payload.to_owned() })
+    }
+
+    pub fn rename_view(&self, id: i64, name: &str) -> Result<()> {
+        let name = clean_name(name)?;
+        self.changed_one(self.conn.execute("UPDATE personal_task_views SET name=?3 WHERE account_id=?1 AND id=?2", params![self.account, id, name])?, "Bộ lọc")
+    }
+
+    pub fn delete_view(&self, id: i64) -> Result<()> {
+        self.changed_one(self.conn.execute("DELETE FROM personal_task_views WHERE account_id=?1 AND id=?2", params![self.account, id])?, "Bộ lọc")
+    }
+
     fn list_exists(&self, id: i64) -> Result<bool> {
         Ok(self.conn.query_row("SELECT EXISTS(SELECT 1 FROM personal_task_lists WHERE account_id=?1 AND id=?2)", params![self.account, id], |r| r.get(0))?)
     }
@@ -315,6 +365,23 @@ pub(crate) fn check_relations(conn: &Connection, account: &str, task: &mut Perso
         }
         task.content.list_id = parent_content.list_id;
         task.content.section_id = parent_content.section_id;
+    }
+    task.content.after.sort_unstable();
+    task.content.after.dedup();
+    if task.content.after.len() > MAX_DEPENDENCIES {
+        bail!("Một công việc chờ tối đa {MAX_DEPENDENCIES} việc khác");
+    }
+    for before in task.content.after.clone() {
+        if Some(before) == task.id {
+            bail!("Công việc không thể chờ chính nó");
+        }
+        let Some(content) = stored_content(conn, account, before)? else {
+            task.content.after.retain(|id| *id != before);
+            continue;
+        };
+        if task.id.is_some_and(|id| content.after.contains(&id)) {
+            bail!("Hai công việc không thể chờ lẫn nhau");
+        }
     }
     if let Some(list) = task.content.list_id {
         let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM personal_task_lists WHERE account_id=?1 AND id=?2)", params![account, list], |r| r.get(0))?;
