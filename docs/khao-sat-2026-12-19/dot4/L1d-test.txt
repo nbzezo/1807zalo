@@ -1,0 +1,8 @@
+# cargo test --locked --no-fail-fast (Linux, nền origin/main 7fb21ed + L1d)
+Tổng: passed=1856 failed=0 ignored=15
+     Running tests/dot4_design_bench.rs (target/debug/deps/dot4_design_bench-f13ea0af5cc54a2d)
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+--
+     Running tests/storage_stats_regressions.rs (target/debug/deps/storage_stats_regressions-d44ff46900ca834b)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+EXIT 0
