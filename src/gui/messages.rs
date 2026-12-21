@@ -5460,6 +5460,24 @@ pub(super) fn attachment_download_target(msg: &ChatMessage) -> Option<&str> {
         .find(|url| !url.is_empty())
 }
 
+/// Picture behind "Sao chép tin nhắn" for an image message: `(url, fallback_url)`. Copying such
+/// a message's text would only put the "[Hình ảnh]" placeholder on the clipboard.
+pub(super) fn message_copy_image_target(msg: &ChatMessage) -> Option<(String, Option<String>)> {
+    if is_zalo_photo_message(msg) {
+        if let Some(thumb_url) = photo_primary_url(msg) {
+            return Some((photo_open_target(msg, thumb_url), Some(thumb_url.to_string())));
+        }
+    }
+    if is_zalo_file_or_video_message(msg)
+        && matches!(classify_attachment(msg), Some(AttachmentKind::Image))
+    {
+        if let Some(url) = attachment_download_target(msg) {
+            return Some((url.to_string(), msg.link_thumb.clone()));
+        }
+    }
+    None
+}
+
 /// Full-size URL the image viewer opens for a photo message (falls back to the thumb).
 pub(super) fn photo_open_target(msg: &ChatMessage, thumb_url: &str) -> String {
     if let Some(url) = &msg.backup_media_ref {
@@ -7387,7 +7405,11 @@ pub(super) fn bubble_context_menu(
                         && menu_item(ui, lucide::COPY, "Sao chép tin nhắn", pal.text_primary)
                             .clicked()
                     {
-                        ui.ctx().copy_text(msg.text.clone());
+                        if let Some((url, fallback_url)) = message_copy_image_target(msg) {
+                            action = Some(BubbleAction::CopyImage { url, fallback_url });
+                        } else {
+                            ui.ctx().copy_text(msg.text.clone());
+                        }
                         close_menu = true;
                     }
                     if !vanished {

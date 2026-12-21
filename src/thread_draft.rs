@@ -105,3 +105,65 @@ pub fn plan_switch<'i>(
     let (composer, reply_ref) = load(maps.text, maps.reply, new_tid);
     Some(SwitchPlan::Switch { index, composer, reply_ref, persist })
 }
+
+/// Drafts read from SQLite for the GUI: threads with a draft (badges) and the stored rows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LoadedDrafts {
+    pub draft_threads: Vec<String>,
+    pub drafts: Vec<crate::store::DraftEntry>,
+}
+
+/// Draft changes the GUI made (save, clear, removal), numbered, so a draft read queued before a
+/// change can tell which of its rows the change has made stale.
+#[derive(Debug, Default)]
+pub struct DraftChangeLog {
+    seq: u64,
+    changed: HashMap<String, u64>,
+}
+
+impl DraftChangeLog {
+    /// Record that the draft of `thread_id` changed in memory now.
+    pub fn note_change(&mut self, thread_id: &str) {
+        self.seq += 1;
+        self.changed.insert(thread_id.to_string(), self.seq);
+    }
+
+    /// The position to hand to a read being queued now.
+    pub fn mark(&self) -> u64 {
+        self.seq
+    }
+
+    /// Whether the draft of `thread_id` changed after `mark` was taken.
+    pub fn changed_since(&self, thread_id: &str, mark: u64) -> bool {
+        self.changed.get(thread_id).is_some_and(|&at| at > mark)
+    }
+}
+
+/// Apply drafts read from SQLite. Badges follow the store and a stored draft fills a thread
+/// that has none in memory, except for threads whose draft changed after `mark`: the read was
+/// queued before that change, so for them what memory holds now is kept as it is.
+pub fn apply_loaded_drafts(maps: &mut DraftMaps<'_>, loaded: LoadedDrafts, log: &DraftChangeLog, mark: u64) {
+    let kept: Vec<String> = maps
+        .threads
+        .iter()
+        .filter(|tid| log.changed_since(tid, mark))
+        .cloned()
+        .collect();
+    *maps.threads = loaded
+        .draft_threads
+        .into_iter()
+        .filter(|tid| !log.changed_since(tid, mark))
+        .chain(kept)
+        .collect();
+    for d in loaded.drafts {
+        if log.changed_since(&d.thread_id, mark) || maps.text.contains_key(&d.thread_id) {
+            continue;
+        }
+        if !d.text.is_empty() {
+            maps.text.insert(d.thread_id.clone(), d.text);
+        }
+        if !d.reply_ref.is_empty() {
+            maps.reply.insert(d.thread_id, d.reply_ref);
+        }
+    }
+}
