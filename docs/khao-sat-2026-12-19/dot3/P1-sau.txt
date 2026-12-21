@@ -1,0 +1,6 @@
+time[reupsert_unchanged_1000]_us=13198
+reupsert_unchanged_rows=1000,row_changes=0
+time[reupsert_unchanged_1000]_us=13146
+reupsert_unchanged_rows=1000,row_changes=0
+time[reupsert_unchanged_1000]_us=13078
+reupsert_unchanged_rows=1000,row_changes=0
