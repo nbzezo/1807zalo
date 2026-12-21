@@ -70,6 +70,12 @@ Ghi thẳng ở các nơi khác (`save_threads_cache_for`) cũng **ghi log khi l
 - **Q3 – Khoảng gộp 3 giây** có chấp nhận được không (mục 2.3)? Hay muốn 1 giây / 5 giây?
 - **Q4 – Thu gọn DB:** cần số `db_stats` trên máy dùng lâu (`huong-dan-do-tren-may.md` mục 2). Chỉ làm khi `free_percent` ≥ 20 % và `free_bytes` ≥ 50 MB.
 
+**Trả lời của chủ dự án (2026-12-21):**
+- Q1: **chưa bỏ JSON.** SQLite vẫn chuẩn cho các trường nó có; JSON giữ 14 trường còn lại và thứ tự danh sách.
+- Q2: chưa cần trả lời, vì JSON vẫn được giữ.
+- Q3: **giữ khoảng gộp 3 giây** (`THREAD_LIST_FLUSH_EVERY`).
+- Q4: vẫn chờ số `freelist_count` trên máy dùng lâu.
+
 ## 4. D7 – Thu gọn DB
 
 Chưa làm. Lý do: chưa có số đo trên máy dùng lâu (kiểm kê mục 6). Phác thảo khi có số:
