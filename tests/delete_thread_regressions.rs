@@ -93,6 +93,7 @@ fn job(thread_id: &str) -> PersistJob {
         thread_id: thread_id.into(),
         is_group: false,
         order: vec!["U".into()],
+        held: Default::default(),
     })
 }
 
@@ -304,13 +305,13 @@ fn between<'a>(s: &'a str, start: &str, end: &str) -> &'a str {
 #[test]
 fn store_delete_runs_in_one_transaction_without_ignored_errors() {
     let store = src("src/store.rs");
-    let then = between(&store, "pub fn delete_thread_then(", "\n    }\n");
+    let then = between(&store, "fn delete_thread_marked_then(", "\n    }\n");
     assert!(
-        then.contains("let tx = self.conn.transaction()?;")
+        then.contains("transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;")
             && then.contains("Self::delete_thread_rows(&tx, thread_id)?;\n        before_commit()?;\n        tx.commit()?;"),
         "history clear / leave group: same transaction and callback order as before"
     );
-    let body = between(&store, "pub fn delete_conversation_data(", "\n    }\n");
+    let body = between(&store, "pub fn delete_conversation_data_marked(", "\n    }\n");
     assert!(
         body.contains("transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;")
             && body.contains("before_commit()?;\n        tx.commit()?;")
@@ -320,7 +321,7 @@ fn store_delete_runs_in_one_transaction_without_ignored_errors() {
     let pq = src("src/persist_queue.rs");
     let delete = between(&pq, "pub fn delete(job: &DeleteJob", "\n}\n");
     assert!(
-        delete.contains("delete_and_clean(&mut store, &root, uin, &job.thread_id, job.is_group, || write_thread_list(uin, &list))?;"),
+        delete.contains("delete_and_clean_marked(&mut store, &root, uin, &job.thread_id, job.is_group, &job.held, || write_thread_list(uin, &list))?;"),
         "the list is rewritten before the delete commits"
     );
     let gui = src("src/gui.rs");

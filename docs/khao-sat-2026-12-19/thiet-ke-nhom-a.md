@@ -142,6 +142,27 @@ Nhập bản sao lưu là lệnh khôi phục chủ động của người dùng
 - "Cloud của tôi" đổi thread id theo phiên, nên chỉ dấu id bảo vệ nó.
 - Không viết bản thứ hai của quy tắc trong RAM bằng tay: `Tombstones::admits` và trigger cùng dùng `norm` và cùng một bảng ca test.
 
+### Khác biệt khi viết mã (bản 4)
+
+- Không có trigger `BEFORE UPDATE OF thread_id`. Thay vào đó, lúc xoá, các dòng nằm dưới dạng id khác của hội thoại (id chuẩn, id nhóm có tiền tố) cũng bị ghi dấu và xoá. Mọi dạng id mang cùng một mốc cắt, nên lần gộp id sau này không còn gì để chuyển về.
+- Mã nằm ở `src/tombstone.rs` (quy tắc, `norm_ts`, SQL tạo bảng/trigger, `Tombstones`) và `src/store.rs` (`record_tombstones`, `delete_thread_marked`, `delete_conversation_data_marked`, `closed_thread_ids`, `lift_tombstones_on`).
+- Lược đồ tạo bằng `IF NOT EXISTS` mỗi lần mở, không tăng `user_version`.
+- GUI nạp dấu một lần cho mỗi lượt tài khoản, lọc ở `without_pending_deletes` (mọi lô đã chuẩn hoá) và ở `PhoneSyncFinished`. Dấu được nạp lại sau khi khôi phục bản sao lưu.
+
+### Còn tồn sau bản 4
+
+- Tin gửi đi có id `local_*` mà không có id client: echo của máy chủ dưới id máy chủ không khớp được dấu nào, nên có thể quay lại.
+- Xoá hội thoại: tin đến sau lúc GUI giữ bản sao nhưng trước lúc job chạy, nếu chưa kịp vào DB, sẽ không được đưa lại danh sách. Máy chủ vẫn còn tin đó.
+- `bridge_files` của hội thoại chỉ xoá lịch sử không bị xoá (để tránh tệp mồ côi).
+- Sau khi xoá hội thoại, tin **gửi đi** cũ mà máy chưa từng giữ (đến từ đồng bộ điện thoại/lịch sử) vẫn vào được, vì quy tắc mốc thời gian chỉ áp cho tin đến ([F3]). Hội thoại khi đó mở lại chỉ với tin của mình.
+- `bridge_file_put` báo `true` nếu đã có sẵn dòng cùng `msg_id` và đường dẫn, kể cả khi lần upsert này bị trigger bỏ qua.
+- Trigger của `bridge_files`/`message_edits` chỉ được tạo khi bảng đã có lúc mở store; bảng tạo muộn chưa được bảo vệ cho tới lần mở sau.
+- Mỗi lần ghi tệp danh sách hội thoại mở thêm một kết nối chỉ đọc để lấy tập hội thoại đóng.
+
+### Rà soát mã (Fable 5.2, thay Codex)
+
+Kết luận: đạt nếu sửa. Bốn lỗi chặn đã sửa: (1) nhánh so `cli_msg_id` trong trigger thiếu `<> ''` nên không dùng được chỉ mục (trigger đổi tên `_v1`, thêm chỉ mục `deleted_messages(thread_id)`); (2) xoá một tin không cập nhật dấu trong RAM; (3) xoá dữ liệu máy không bỏ dấu trong RAM; (4) giao dịch xoá đọc trước khi ghi, đổi sang `IMMEDIATE`. Thêm: dấu id lưu theo id chuẩn để khôi phục gỡ đúng dù khác dạng id; lỗi tạo lược đồ dấu chỉ ghi log, không làm hỏng lần mở store.
+
 ## A2. Chốt lượt tài khoản (sửa [V6])
 
 Giữ nguyên bản 2: `end_turn()`, `open_for_turn` cùng commit hook, ranh giới tuyến tính hoá [C10], truyền stamp xuống.

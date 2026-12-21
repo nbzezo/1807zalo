@@ -94,6 +94,8 @@ pub struct ConversationDeleteReport {
     pub cancelled_scheduled: usize,
     /// Paths of the bridge cache files registered for the conversation, removed after commit.
     pub bridge_paths: Vec<String>,
+    /// Delete marks written in the same transaction.
+    pub tombstone: crate::tombstone::TombstoneRecord,
 }
 
 /// 1 bản cũ của tin đã sửa (WaveA3). `edited_at`: epoch ms lúc sửa.
@@ -413,6 +415,37 @@ pub(crate) fn restored_message_id(thread_id: &str, original_id: &str) -> String 
     hasher.update(thread_id.as_bytes());
     hasher.update(original_id.as_bytes());
     format!("backup:{:x}", hasher.finalize())
+}
+
+/// Client id storage records for a message: `cli_msg_id` from its raw JSON, else the id itself
+/// when it is an epoch-ms client id, else the digits of an `out_<cli>` id.
+fn stored_cli_msg_id(msg_id: &str, raw_json: &str) -> String {
+    let from_json = extract_cli_msg_id(raw_json);
+    if !from_json.is_empty() {
+        from_json
+    } else if is_epoch_ms_client_id(msg_id) {
+        msg_id.to_string()
+    } else {
+        msg_id
+            .strip_prefix("out_")
+            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            .unwrap_or("")
+            .to_string()
+    }
+}
+
+/// Client id storage would record for the GUI message `m`.
+pub fn message_cli_msg_id(m: &ChatMessage) -> String {
+    let sm = StoredMessage::from(m);
+    stored_cli_msg_id(&sm.msg_id, &sm.raw_json)
+}
+
+/// Wall clock in milliseconds since the Unix epoch.
+fn now_unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
 }
 
 fn extract_cli_msg_id(raw_json: &str) -> String {
@@ -765,6 +798,7 @@ impl MessageStore {
         )?;
         if table_exists && user_ver >= SCHEMA_VERSION {
             Self::ensure_fts_schema(conn);
+            Self::ensure_tombstone_schema_logged(conn);
             return Ok(());
         }
 
@@ -826,7 +860,247 @@ impl MessageStore {
             Self::migrate_backup_schema(conn)?;
         }
         Self::ensure_fts_schema(conn);
+        Self::ensure_tombstone_schema_logged(conn);
 
+        Ok(())
+    }
+
+    /// Create the delete-mark tables and triggers (see [`crate::tombstone`]). Every statement is
+    /// `IF NOT EXISTS`, so it runs on each open; `user_version` is not bumped.
+    fn ensure_tombstone_schema(conn: &Connection) -> Result<()> {
+        let has_cli: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name = 'cli_msg_id')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_cli {
+            return Ok(());
+        }
+        let with_edits = Self::table_exists(conn, "message_edits")?;
+        let with_bridge = Self::table_exists(conn, "bridge_files")?;
+        conn.execute_batch(&crate::tombstone::schema_sql(with_edits, with_bridge))?;
+        Ok(())
+    }
+
+    /// [`Self::ensure_tombstone_schema`] that logs a failure instead of failing the open; a delete
+    /// retries the creation before it writes marks.
+    fn ensure_tombstone_schema_logged(conn: &Connection) {
+        if let Err(e) = Self::ensure_tombstone_schema(conn) {
+            crate::logger::log_error("store::tombstones", &format!("schema not created: {e}"));
+        }
+    }
+
+    /// Whether the delete-mark tables exist on this connection.
+    fn has_tombstone_schema(conn: &Connection) -> Result<bool> {
+        Self::table_exists(conn, "thread_cuts")
+    }
+
+    /// Write the delete marks of `thread_id` before its rows are deleted, in the caller's
+    /// transaction. Marks every stored and `held` message id, and a cut at the newest deleted
+    /// time (stored rows, the thread's `last_ts`, `held`), clamped to `now_ms` plus
+    /// [`crate::tombstone::CUT_MARGIN_MS`]. The cut is written for the raw id and both canonical
+    /// forms; a repeated delete keeps the larger cut and `hide_empty`.
+    fn record_tombstones(
+        conn: &Connection,
+        thread_id: &str,
+        is_group: bool,
+        hide_empty: bool,
+        held: &crate::tombstone::HeldMessages,
+        now_ms: i64,
+    ) -> Result<crate::tombstone::TombstoneRecord> {
+        use crate::tombstone::{norm_ts, MessageKey, TombstoneRecord, CUT_MARGIN_MS};
+        let mut record = TombstoneRecord {
+            hide_empty,
+            ..TombstoneRecord::default()
+        };
+        if !Self::has_tombstone_schema(conn)? {
+            Self::ensure_tombstone_schema(conn)?;
+            if !Self::has_tombstone_schema(conn)? {
+                return Ok(record);
+            }
+        }
+        let mut ids = vec![thread_id.to_string()];
+        for alt in [
+            crate::chat::canonical_thread_id(thread_id, is_group),
+            Self::prefixed_numeric_group_id(thread_id).unwrap_or_default(),
+        ] {
+            if !alt.is_empty() && !ids.contains(&alt) {
+                ids.push(alt);
+            }
+        }
+        let canon = crate::chat::canonical_thread_id(thread_id, is_group);
+        let canon = if canon.is_empty() { thread_id.to_string() } else { canon };
+
+        let mut newest: Option<i64> = norm_ts(held.max_ts);
+        let mut bump = |ts: i64| {
+            if let Some(t) = norm_ts(ts) {
+                newest = Some(newest.map_or(t, |n| n.max(t)));
+            }
+        };
+        for id in &ids {
+            let mut stmt = conn.prepare(
+                "SELECT msg_id, COALESCE(cli_msg_id, ''), COALESCE(ts, 0) FROM messages WHERE thread_id = ?1",
+            )?;
+            let rows = stmt.query_map(params![id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+            })?;
+            for row in rows {
+                let (msg_id, cli, ts) = row?;
+                bump(ts);
+                record.keys.push(MessageKey::new(msg_id, cli));
+            }
+            let last_ts: Option<i64> = conn
+                .query_row(
+                    "SELECT COALESCE(last_ts, 0) FROM threads WHERE thread_id = ?1",
+                    params![id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            bump(last_ts.unwrap_or(0));
+        }
+        record.keys.extend(held.keys.iter().filter(|k| !k.msg_id.is_empty()).cloned());
+        for key in &record.keys {
+            conn.execute(
+                "INSERT INTO deleted_messages (msg_id, cli_msg_id, thread_id) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(msg_id) DO UPDATE SET cli_msg_id = CASE
+                     WHEN deleted_messages.cli_msg_id = '' THEN excluded.cli_msg_id
+                     ELSE deleted_messages.cli_msg_id END",
+                params![key.msg_id, key.cli_msg_id, &canon],
+            )?;
+        }
+        record.cut_ts = newest.map(|t| t.min(now_ms.saturating_add(CUT_MARGIN_MS)));
+        for id in &ids {
+            conn.execute(
+                "INSERT INTO thread_cuts (thread_id, canon, cut_ts, hide_empty) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(thread_id) DO UPDATE SET
+                     cut_ts = CASE WHEN thread_cuts.cut_ts IS NULL THEN excluded.cut_ts
+                                   WHEN excluded.cut_ts IS NULL THEN thread_cuts.cut_ts
+                                   ELSE max(thread_cuts.cut_ts, excluded.cut_ts) END,
+                     hide_empty = max(thread_cuts.hide_empty, excluded.hide_empty),
+                     canon = excluded.canon",
+                params![id, canon, record.cut_ts, i64::from(hide_empty)],
+            )?;
+        }
+        for id in ids.iter().filter(|id| id.as_str() != thread_id) {
+            conn.execute("DELETE FROM messages WHERE thread_id = ?1", params![id])?;
+        }
+        record.thread_ids = ids;
+        let merged: (Option<i64>, i64) = conn.query_row(
+            "SELECT cut_ts, hide_empty FROM thread_cuts WHERE thread_id = ?1",
+            params![thread_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        record.cut_ts = merged.0;
+        record.hide_empty = merged.1 != 0;
+        Ok(record)
+    }
+
+    /// Whether the message id (or client id) `msg_id` is marked deleted.
+    ///
+    /// # Errors
+    /// Returns the SQLite error.
+    pub fn message_marked_deleted(&self, msg_id: &str) -> Result<bool> {
+        if msg_id.is_empty() || !Self::has_tombstone_schema(&self.conn)? {
+            return Ok(false);
+        }
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM deleted_messages WHERE msg_id = ?1)
+                 OR EXISTS(SELECT 1 FROM deleted_messages WHERE cli_msg_id = ?1 AND cli_msg_id <> '')",
+            params![msg_id],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// All delete marks of this account, for the GUI's filter.
+    ///
+    /// # Errors
+    /// Returns the SQLite error.
+    pub fn tombstones(&self) -> Result<crate::tombstone::Tombstones> {
+        let mut out = crate::tombstone::Tombstones::default();
+        if !Self::has_tombstone_schema(&self.conn)? {
+            return Ok(out);
+        }
+        let mut stmt = self.conn.prepare("SELECT thread_id, cut_ts, hide_empty FROM thread_cuts")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, i64>(2)?))
+        })?;
+        for row in rows {
+            let (id, cut_ts, hide) = row?;
+            out.set_cut(&id, crate::tombstone::Cut { cut_ts, hide_empty: hide != 0 });
+        }
+        let mut stmt = self.conn.prepare("SELECT msg_id, cli_msg_id FROM deleted_messages")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (msg_id, cli) = row?;
+            out.add_key(&crate::tombstone::MessageKey::new(msg_id, cli));
+        }
+        Ok(out)
+    }
+
+    /// Ids of every closed conversation (deleted, hidden while empty, no stored message).
+    ///
+    /// # Errors
+    /// Returns the SQLite error.
+    pub fn closed_thread_ids(&self) -> Result<std::collections::HashSet<String>> {
+        let mut out = std::collections::HashSet::new();
+        if !Self::has_tombstone_schema(&self.conn)? {
+            return Ok(out);
+        }
+        let sql = format!(
+            "SELECT t.thread_id FROM thread_cuts t WHERE {}",
+            crate::tombstone::closed_pred_sql("t.thread_id")
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        for row in rows {
+            out.insert(row?);
+        }
+        Ok(out)
+    }
+
+    /// Whether `thread_id` is a closed conversation.
+    ///
+    /// # Errors
+    /// Returns the SQLite error.
+    pub fn is_closed_thread(&self, thread_id: &str) -> Result<bool> {
+        if !Self::has_tombstone_schema(&self.conn)? {
+            return Ok(false);
+        }
+        let sql = format!("SELECT {}", crate::tombstone::closed_pred_sql("?1"));
+        Ok(self.conn.query_row(&sql, params![thread_id], |r| r.get(0))?)
+    }
+
+    /// Lift every delete mark of the conversations `thread_ids` (any id form) and of the message
+    /// ids `msg_ids`, in the caller's transaction: a backup restore is an explicit request to
+    /// bring that data back.
+    pub fn lift_tombstones_on(
+        conn: &Connection,
+        thread_ids: &[(String, bool)],
+        msg_ids: &[String],
+    ) -> Result<()> {
+        if !Self::has_tombstone_schema(conn)? {
+            return Ok(());
+        }
+        for (id, is_group) in thread_ids {
+            let canon = crate::chat::canonical_thread_id(id, *is_group);
+            for form in [id.clone(), canon.clone(), Self::prefixed_numeric_group_id(id).unwrap_or_default()] {
+                if form.is_empty() {
+                    continue;
+                }
+                conn.execute(
+                    "DELETE FROM thread_cuts WHERE thread_id = ?1
+                        OR canon IN (SELECT canon FROM thread_cuts WHERE thread_id = ?1)",
+                    params![form],
+                )?;
+                conn.execute("DELETE FROM deleted_messages WHERE thread_id = ?1", params![form])?;
+            }
+        }
+        for id in msg_ids {
+            conn.execute(
+                "DELETE FROM deleted_messages WHERE msg_id = ?1 OR (cli_msg_id = ?1 AND cli_msg_id <> '')",
+                params![id],
+            )?;
+        }
         Ok(())
     }
 
@@ -2253,8 +2527,9 @@ impl MessageStore {
     }
 
     /// Liệt kê key KV của 1 thread (A–Z).
-    /// Bridge file mapping upsert.
-    pub fn bridge_file_put(&mut self, f: &crate::tg_bridge::BridgeFile) -> Result<()> {
+    /// Bridge file mapping upsert. Returns whether the row is stored afterwards: `false` when the
+    /// delete marks dropped it (its Zalo message or its conversation was deleted).
+    pub fn bridge_file_put(&mut self, f: &crate::tg_bridge::BridgeFile) -> Result<bool> {
         let _ = Self::ensure_script_schema(&self.conn);
         self.conn.execute(
             "INSERT INTO bridge_files (msg_id, thread_id, path, tg_file_id, zalo_url, bytes, offset, done, last_access)
@@ -2264,7 +2539,11 @@ impl MessageStore {
                  done = excluded.done, last_access = excluded.last_access",
             rusqlite::params![f.msg_id, f.thread_id, f.path, f.tg_file_id, f.zalo_url, f.bytes as i64, f.offset as i64, if f.done {1} else {0}, f.last_access],
         )?;
-        Ok(())
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM bridge_files WHERE msg_id = ?1 AND path = ?2)",
+            rusqlite::params![f.msg_id, f.path],
+            |r| r.get(0),
+        )?)
     }
 
     /// All bridge files (for quota LRU).
@@ -3050,20 +3329,7 @@ impl MessageStore {
             && (trimmed == "[Tin nhắn đã thu hồi]"
                 || msg.msg_type == "chat.undo"
                 || msg.msg_type == "undo");
-        let incoming_cli = {
-            let from_json = extract_cli_msg_id(&msg.raw_json);
-            if !from_json.is_empty() {
-                from_json
-            } else if is_epoch_ms_client_id(&msg.msg_id) {
-                msg.msg_id.clone()
-            } else {
-                msg.msg_id
-                    .strip_prefix("out_")
-                    .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-                    .unwrap_or("")
-                    .to_string()
-            }
-        };
+        let incoming_cli = stored_cli_msg_id(&msg.msg_id, &msg.raw_json);
 
         let mut target_msg_id = msg.msg_id.clone();
         let same_thread_exact: Option<String> = conn
@@ -3319,11 +3585,33 @@ impl MessageStore {
             return Ok(());
         }
         if !msg_id.trim().is_empty() {
+            let restored = restored_message_id(thread_id, msg_id);
+            let canon = Some(crate::chat::canonical_thread_id(thread_id, false))
+                .filter(|c| !c.is_empty())
+                .unwrap_or_else(|| thread_id.to_string());
+            let tx = self
+                .conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            if Self::has_tombstone_schema(&tx)? {
+                tx.execute(
+                    "INSERT INTO deleted_messages (msg_id, cli_msg_id, thread_id)
+                     SELECT msg_id, COALESCE(cli_msg_id, ''), ?4 FROM messages
+                     WHERE thread_id = ?1 AND msg_id IN (?2, ?3)
+                     ON CONFLICT(msg_id) DO NOTHING",
+                    params![thread_id, msg_id, &restored, &canon],
+                )?;
+                tx.execute(
+                    "INSERT INTO deleted_messages (msg_id, cli_msg_id, thread_id) VALUES (?1, '', ?2)
+                     ON CONFLICT(msg_id) DO NOTHING",
+                    params![msg_id, &canon],
+                )?;
+            }
             // A pending action can name the original ID while SQLite stores its restored alias.
-            self.conn.execute(
+            tx.execute(
                 "DELETE FROM messages WHERE thread_id = ?1 AND msg_id IN (?2, ?3)",
-                params![thread_id, msg_id, restored_message_id(thread_id, msg_id)],
+                params![thread_id, msg_id, &restored],
             )?;
+            tx.commit()?;
         } else if ts > 0 {
             self.conn.execute(
                 "DELETE FROM messages WHERE thread_id = ?1 AND ts = ?2",
@@ -3362,14 +3650,58 @@ impl MessageStore {
         thread_id: &str,
         before_commit: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
+        self.delete_thread_marked_then(
+            thread_id,
+            false,
+            false,
+            &crate::tombstone::HeldMessages::default(),
+            before_commit,
+        )
+        .map(|_| ())
+    }
+
+    /// Clear a conversation's rows (as [`Self::delete_thread`]) and write its delete marks in
+    /// the same transaction. `hide_empty` is true when the conversation leaves the list (left
+    /// group) and false for a history clear. Also removes the edit history of the deleted
+    /// messages. Returns the marks written.
+    ///
+    /// # Errors
+    /// Returns the SQLite error; nothing changes then.
+    pub fn delete_thread_marked(
+        &mut self,
+        thread_id: &str,
+        is_group: bool,
+        hide_empty: bool,
+        held: &crate::tombstone::HeldMessages,
+    ) -> Result<crate::tombstone::TombstoneRecord> {
+        self.delete_thread_marked_then(thread_id, is_group, hide_empty, held, || Ok(()))
+    }
+
+    fn delete_thread_marked_then(
+        &mut self,
+        thread_id: &str,
+        is_group: bool,
+        hide_empty: bool,
+        held: &crate::tombstone::HeldMessages,
+        before_commit: impl FnOnce() -> Result<()>,
+    ) -> Result<crate::tombstone::TombstoneRecord> {
         if thread_id.is_empty() {
-            return Ok(());
+            return Ok(crate::tombstone::TombstoneRecord::default());
         }
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let record = Self::record_tombstones(&tx, thread_id, is_group, hide_empty, held, now_unix_ms())?;
+        if Self::table_exists(&tx, "message_edits")? {
+            tx.execute(
+                "DELETE FROM message_edits WHERE msg_id IN (SELECT msg_id FROM messages WHERE thread_id = ?1)",
+                params![thread_id],
+            )?;
+        }
         Self::delete_thread_rows(&tx, thread_id)?;
         before_commit()?;
         tx.commit()?;
-        Ok(())
+        Ok(record)
     }
 
     /// The rows every way of removing a conversation deletes (history clear, leave group and
@@ -3400,6 +3732,28 @@ impl MessageStore {
         account_id: &str,
         thread_id: &str,
         is_group: bool,
+        before_commit: impl FnOnce() -> Result<()>,
+    ) -> Result<ConversationDeleteReport> {
+        self.delete_conversation_data_marked(
+            account_id,
+            thread_id,
+            is_group,
+            &crate::tombstone::HeldMessages::default(),
+            before_commit,
+        )
+    }
+
+    /// [`Self::delete_conversation_data`] that also marks the `held` messages the GUI had.
+    /// The conversation stays hidden while storage has no message for it.
+    ///
+    /// # Errors
+    /// Returns the SQLite or `before_commit` error; nothing in SQLite changes then.
+    pub fn delete_conversation_data_marked(
+        &mut self,
+        account_id: &str,
+        thread_id: &str,
+        is_group: bool,
+        held: &crate::tombstone::HeldMessages,
         before_commit: impl FnOnce() -> Result<()>,
     ) -> Result<ConversationDeleteReport> {
         let mut report = ConversationDeleteReport::default();
@@ -3458,6 +3812,7 @@ impl MessageStore {
                 params![id],
             )?;
         }
+        report.tombstone = Self::record_tombstones(&tx, thread_id, is_group, true, held, now_unix_ms())?;
         Self::delete_thread_rows(&tx, thread_id)?;
         before_commit()?;
         tx.commit()?;
@@ -3979,9 +4334,15 @@ impl MessageStore {
 
     fn all_threads_with_contact_flag(&self) -> Result<Vec<(StoredThread, bool)>> {
         let (v_select, r_select, c_select) = self.thread_select_columns();
+        let closed = if Self::has_tombstone_schema(&self.conn)? {
+            format!("WHERE NOT {}", crate::tombstone::closed_pred_sql("threads.thread_id"))
+        } else {
+            String::new()
+        };
         let sql = format!(
             "SELECT thread_id, name, is_group, last_ts, {v_select}, {r_select}, {c_select}
              FROM threads
+             {closed}
              ORDER BY last_ts DESC"
         );
         let mut stmt = self.conn.prepare(&sql)?;
@@ -4062,6 +4423,9 @@ impl MessageStore {
                     self.0
                         .persist_snapshot_thread(&thread)
                         .map_err(serde::de::Error::custom)?;
+                    if self.0.is_closed_thread(&thread.id).map_err(serde::de::Error::custom)? {
+                        continue;
+                    }
                     thread.messages = Vec::new();
                     summaries.push(thread);
                 }

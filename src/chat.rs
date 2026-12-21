@@ -2381,12 +2381,30 @@ pub fn write_threads_cache_for(uin: &str, slim: &[Thread]) {
         return;
     }
     with_account_storage_lock(|| {
-        if let Ok(text) = serde_json::to_string(slim) {
+        let closed = closed_thread_ids_for(uin);
+        let kept: Vec<&Thread> = slim.iter().filter(|t| !closed.contains(&t.id)).collect();
+        if let Ok(text) = serde_json::to_string(&kept) {
             let _ = std::fs::create_dir_all("accounts");
             let path = crate::account_manager::threads_snapshot_path(uin);
             let _ = crate::data_dir::write_private_atomic(&path, text.as_bytes());
         }
     });
+}
+
+/// Closed conversations of `uin` (deleted, hidden while empty, nothing stored), read from its
+/// database when one exists; empty when it cannot be read.
+pub fn closed_thread_ids_for(uin: &str) -> std::collections::HashSet<String> {
+    let path = crate::store::db_path_for_account(uin);
+    if !std::path::Path::new(&path).exists() {
+        return std::collections::HashSet::new();
+    }
+    match crate::store::MessageStore::open_read_only(&path).and_then(|s| s.closed_thread_ids()) {
+        Ok(ids) => ids,
+        Err(_) => {
+            crate::logger::log_sync("threads cache: could not read closed conversations");
+            std::collections::HashSet::new()
+        }
+    }
 }
 
 /// Atomically persist account threads and messages to SQLite, then write the summary-only JSON cache.

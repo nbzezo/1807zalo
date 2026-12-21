@@ -4255,7 +4255,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     crate::persist_queue::note_settled(tickets);
                                 }
                                 crate::persist_queue::PersistJob::Clear(job) => {
-                                    let result = if job.origin == crate::account_manager::active_stamp() {
+                                    let marked = if job.origin == crate::account_manager::active_stamp() {
                                         crate::persist_queue::clear(&job).map_err(|_| {
                                             crate::logger::log_error("persist_threads::clear", "local clear failed and was rolled back");
                                             "không ghi được dữ liệu trên máy".to_string()
@@ -4264,16 +4264,21 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         crate::logger::log_error("persist_threads::clear", "account changed before the clear ran");
                                         Err("tài khoản đã đổi".to_string())
                                     };
+                                    let (result, tombstone) = match marked {
+                                        Ok(record) => (Ok(()), record),
+                                        Err(e) => (Err(e), crate::tombstone::TombstoneRecord::default()),
+                                    };
                                     let _ = gui_tx_persist.send(GuiEvent::LocalThreadCleared {
                                         origin: job.origin,
                                         op_id: job.op_id,
                                         kind: job.kind,
                                         result,
+                                        tombstone,
                                     });
                                     ctx_persist.request_repaint();
                                 }
                                 crate::persist_queue::PersistJob::Delete(job) => {
-                                    let result = if job.origin == crate::account_manager::active_stamp() {
+                                    let marked = if job.origin == crate::account_manager::active_stamp() {
                                         crate::persist_queue::delete(&job, summaries).map_err(|_| {
                                             crate::logger::log_error("persist_threads::delete", "local delete failed and was rolled back");
                                             "không ghi được dữ liệu trên máy".to_string()
@@ -4282,10 +4287,15 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         crate::logger::log_error("persist_threads::delete", "account changed before the delete ran");
                                         Err("tài khoản đã đổi".to_string())
                                     };
+                                    let (result, tombstone) = match marked {
+                                        Ok((cancelled, record)) => (Ok(cancelled), record),
+                                        Err(e) => (Err(e), crate::tombstone::TombstoneRecord::default()),
+                                    };
                                     let _ = gui_tx_persist.send(GuiEvent::LocalThreadDeleted {
                                         origin: job.origin,
                                         op_id: job.op_id,
                                         result,
+                                        tombstone,
                                     });
                                     ctx_persist.request_repaint();
                                 }
@@ -4470,6 +4480,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     op_id,
                                     kind,
                                     result: Err("hàng đợi lưu dữ liệu đã dừng".to_string()),
+                                    tombstone: crate::tombstone::TombstoneRecord::default(),
                                 });
                                 egui_ctx.request_repaint();
                             }
@@ -4482,6 +4493,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     origin,
                                     op_id,
                                     result: Err("hàng đợi lưu dữ liệu đã dừng".to_string()),
+                                    tombstone: crate::tombstone::TombstoneRecord::default(),
                                 });
                                 egui_ctx.request_repaint();
                             }

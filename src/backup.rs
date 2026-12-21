@@ -367,6 +367,8 @@ where
         bail!("Danh sách hội thoại không hợp lệ");
     }
     let tx = store.conn.transaction()?;
+    let restored: Vec<(String, bool)> = threads.iter().map(|t| (t.thread_id.clone(), t.is_group)).collect();
+    crate::store::MessageStore::lift_tombstones_on(&tx, &restored, &[])?;
     for thread in threads {
         tx.execute(
             "INSERT OR IGNORE INTO threads (thread_id, name, is_group, last_ts) VALUES (?1, ?2, ?3, ?4)",
@@ -701,6 +703,8 @@ fn import_tar_records_inner<R: Read + Seek>(
             )?;
         }
     }
+    let restored: Vec<(String, bool)> = threads.values().map(|t| (t.thread_id.clone(), t.is_group)).collect();
+    crate::store::MessageStore::lift_tombstones_on(&tx, &restored, &[])?;
     for thread in threads.values() {
         tx.execute("INSERT OR IGNORE INTO threads (thread_id, name, is_group, last_ts) VALUES (?1, ?2, ?3, ?4)", params![thread.thread_id, thread.name, thread.is_group as i64, thread.last_ts])?;
     }
@@ -889,7 +893,7 @@ fn import_tar_records_inner<R: Read + Seek>(
                     )?;
                 }
                 if message.msg_type == "backup.unknown" {
-                    tx.execute("INSERT OR IGNORE INTO backup_unknown_records (msg_id,payload) VALUES (?1,?2)", params![message.msg_id, record.to_string()])?;
+                    tx.execute("INSERT OR IGNORE INTO backup_unknown_records (msg_id,payload) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM messages WHERE msg_id = ?1)", params![message.msg_id, record.to_string()])?;
                 }
             }
         }
@@ -900,6 +904,14 @@ fn import_tar_records_inner<R: Read + Seek>(
     for (msg_id, original, preview) in wanted {
         if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
             bail!("Đã dừng nhập bản sao lưu");
+        }
+        let parent: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE msg_id = ?1)",
+            [&msg_id],
+            |r| r.get(0),
+        )?;
+        if !parent {
+            continue;
         }
         let zero_blob = |asset: &BackupAsset| rusqlite::blob::ZeroBlob(asset.size as i32);
         tx.execute(

@@ -102,7 +102,7 @@ pub fn stage_tg_upload(
         msg_id: format!("ztg-{tg_chat}-{tg_msg_id}"),
         path: dir.join(format!("tg_{tg_msg_id}_{}", upload_file_name(file_name))),
     };
-    store.bridge_file_put(&BridgeFile {
+    let registered = store.bridge_file_put(&BridgeFile {
         msg_id: staged.msg_id.clone(),
         thread_id: thread_id.to_string(),
         path: staged.path.to_string_lossy().to_string(),
@@ -111,6 +111,9 @@ pub fn stage_tg_upload(
         last_access: crate::login::unix_now(),
         ..BridgeFile::default()
     })?;
+    if !registered {
+        anyhow::bail!("hội thoại đã bị xoá trên máy này");
+    }
     if let Err(e) = std::fs::write(&staged.path, bytes) {
         let _ = std::fs::remove_file(&staged.path);
         let _ = store.bridge_file_delete(&staged.msg_id);
@@ -1356,6 +1359,10 @@ pub async fn forward_zalo_to_tg(
         .map_err(bridge_http_error)?
         .to_vec();
     ensure_quota(store, quota_bytes, bytes.len() as u64)?;
+    if store.message_marked_deleted(&msg.id)? {
+        crate::logger::log_sync("tg bridge: skipped a file of a deleted message");
+        return Ok(Vec::new());
+    }
     std::fs::write(&dest, &bytes)?;
     let is_photo = matches!(
         msg.kind,
@@ -1367,7 +1374,7 @@ pub async fn forward_zalo_to_tg(
         .unwrap_or(false);
     let label: String = if msg.text.trim().is_empty() { fname.clone() } else { msg.text.chars().take(120).collect() };
     let caption2 = format!("{caption}\n{label}");
-    store.bridge_file_put(&BridgeFile {
+    let registered = store.bridge_file_put(&BridgeFile {
         msg_id: format!("tgzalo-{}", msg.id),
         thread_id: thread.id.clone(),
         path: dest.to_string_lossy().to_string(),
@@ -1378,6 +1385,14 @@ pub async fn forward_zalo_to_tg(
         done: true,
         last_access: crate::login::unix_now(),
     })?;
+    if !registered {
+        if let Err(e) = std::fs::remove_file(&dest) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                crate::logger::log_error("tg_bridge", "could not remove a file of a deleted message");
+            }
+        }
+        return Ok(Vec::new());
+    }
     Ok(vec![TgJob::File {
         chat,
         thread: topic,
