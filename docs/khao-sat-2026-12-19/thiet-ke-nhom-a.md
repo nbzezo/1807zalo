@@ -176,6 +176,26 @@ Phủ cả `StoreJobs::submit` thường và `persist_queue::write` [C6]: cả h
 
 A2 làm sau A1 và cần phản biện thiết kế riêng trước khi viết mã.
 
+### Bản viết mã (Fable 5.2 tư vấn, thay `end_turn`/`open_for_turn`)
+
+Không thêm khái niệm lượt mới. Lượt = `AccountStamp` cộng thế hệ `POLL_STATE` (id không tái dùng). Thế hệ đổi cả khi đăng nhập lại cùng UIN, còn stamp thì không. Mọi chỗ thay thế thế hệ đều nằm trong vùng khoá phiên.
+
+1. **F-T7-2, ghi kết quả thăm dò.** Lần thăm dò đầu và làm mới chỉ lấy dữ liệu (`*_without_saving`). Bước ghi đi qua `turn::write_if_current`: kiểm `POLL_STATE.is_current(gen)` và stamp đang hoạt động trong khoá lưu trữ (re-entrant), rồi ghi ngay trong vùng đó. Lượt cũ thì bỏ cả lô, không ghi một phần. Làm mới ghi sau bước cài con trỏ (A3).
+2. **`persist_queue`.** `write`/`clear`/`delete` kiểm `turn_is_active(uin, epoch)` trong khoá. `write` của lượt cũ trả `Ok(0)`; `clear`/`delete` báo lỗi "tài khoản đã đổi".
+3. **Typing/seen đến.** Sự kiện mang `origin`; GUI bỏ qua theo `result_applies`.
+4. **Đồng bộ điện thoại.** Đổi tài khoản không xoá lần chạy cũ mà chuyển nó sang trạng thái `draining` (tối đa 300 s). Trong lúc đó `begin` trả `Draining`, worker báo người dùng thử lại; `finish_phone_sync(token cũ)` mới mở lại. Trước đây lượt mới xoá cờ huỷ toàn cục nên lần chạy cũ có thể tiếp tục ghi.
+5. **Tác vụ con tắt tiếng/lưu trữ.** Nhận `activation_gen` do nơi gọi chụp, không đọc `account_epoch()` lúc chạy.
+6. **F-T7-5, trả lời tự động và cuộc gọi.**
+   - `SendAutoReply` mang thế hệ của lần thăm dò thấy tin, `session_for_turn` kiểm thế hệ ngay trong đoạn khoá phiên lấy bản sao phiên.
+   - Các lệnh `CallEngineCmd` gây tác dụng (gọi, nghe, media, mời, sự kiện điều khiển) mang `turn: u64`. Sự kiện lấy turn từ nguồn (socket: `identity.generation`; thăm dò điều khiển: đọc cùng lúc với stamp). Lệnh từ GUI lấy turn lúc worker nhận lệnh. Engine so `live_turn()` trong đoạn khoá phiên.
+   - Bỏ tham số `_partner_avatar` không dùng của `make_call` để giữ dưới giới hạn tham số của clippy.
+7. **`SessionUnreachable`** mang origin; GUI bỏ báo lỗi của tài khoản cũ.
+
+Còn tồn của A2:
+- Một yêu cầu mạng đã gửi đi (đã lấy bản sao phiên) vẫn hoàn tất sau khi đăng nhập lại; chỉ kết quả của nó bị bỏ.
+- Lệnh gọi từ GUI phát ra trước khi đăng nhập lại cùng UIN nhưng đến worker sau đó vẫn chạy với phiên mới (cùng tài khoản, người dùng vừa bấm).
+- F-T7-7: mọi chỗ hết hạn đã đi qua `expire_if_current_gen` (kiểm thế hệ trong khoá phiên), không còn bản chỉ kiểm stamp. F-T7-8 (độ trễ vòng thăm dò điều khiển) chưa làm.
+
 ## A3. Con trỏ thăm dò (F-T7-1), đã làm
 
 Không dùng `rev`. Thay bằng so nguyên trạng thái: lấy bản chụp `PollState` lúc bắt đầu làm mới bằng `try_lock`, vì vòng thăm dò dài giữ khoá tới 35 giây. Lúc cài, chỉ gán khi `ps == bản chụp`.

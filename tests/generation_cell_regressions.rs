@@ -225,8 +225,9 @@ fn control_poll_is_a_consumer_and_drops_superseded_batches_before_side_effects()
     let ctrl = between(&w, "// 2) Background HTTP long-poll fallback", "// 3) Periodic GitHub Releases");
     assert!(!ctrl.contains("replace_poll_generation"), "the control loop never replaces state");
     assert!(!ctrl.contains("CtrlPollState::default()"), "the control loop never resets state");
-    let capture = between(ctrl, "let (s_snap, poll_stamp, gen) = {", "};");
+    let capture = between(ctrl, "let (s_snap, poll_stamp, gen, ctrl_turn) = {", "};");
     assert!(capture.contains("s_ctrl.lock().await"));
+    assert!(capture.contains("live_link_generation()"), "the turn is read with the stamp, under the session lock");
     assert!(capture.contains("crate::account_manager::active_stamp()"));
     assert!(capture.contains("CTRL_POLL_STATE.current()"));
     assert!(ctrl.contains("crate::call::poll_control_events_raw(&s_snap, &mut st)"));
@@ -303,7 +304,7 @@ fn logins_and_phone_sync_use_the_current_generation() {
     for (start, what) in [("WorkerCmd::LoginPassword { phone, pass } => {", "password"), ("match crate::qr::confirm(&s_snap, &q).await {", "QR")] {
         let login = between(&w, start, "sync_mute_snapshot_for_session(");
         assert!(!login.contains("POLL_STATE.current()"), "{what}: the initial poll uses the generation captured at installation");
-        let poll = between(login, "if login_still_current(&session_clone, &poll_gen, &uin, login_epoch).await {", "crate::chat::poll_new_messages(");
+        let poll = between(login, "if login_still_current(&session_clone, &poll_gen, &uin, login_epoch).await {", "crate::chat::poll_new_messages_without_saving(");
         assert!(poll.contains("let mut ps = poll_gen.lock().await;"), "{what}: initial poll locks the installed generation");
         assert!(login.contains("&s, &mut ps, &mut list,") && !login.contains("PollState"), "{what}: initial poll uses no private cursor");
         let rest = between(&w, start, "WorkerCmd::SyncPhoneMessages {");

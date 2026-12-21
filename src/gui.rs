@@ -1243,8 +1243,17 @@ pub enum GuiEvent {
         height: u32,
         image: egui::ColorImage,
     },
-    TypingEventsReceived(Vec<crate::chat::TypingEvent>),
-    SeenEventsReceived(Vec<crate::chat::SeenEvent>),
+    /// Typing indicators received by the `origin` activation; dropped for any other.
+    TypingEventsReceived {
+        origin: crate::account_manager::AccountStamp,
+        events: Vec<crate::chat::TypingEvent>,
+    },
+    /// Seen receipts received by the `origin` activation; dropped for any other, since a thread
+    /// id (the peer UID) is shared between accounts.
+    SeenEventsReceived {
+        origin: crate::account_manager::AccountStamp,
+        events: Vec<crate::chat::SeenEvent>,
+    },
     SendFailed {
         origin: crate::account_manager::AccountStamp,
         /// Client ID of the send, empty when it has no local echo.
@@ -1274,7 +1283,7 @@ pub enum GuiEvent {
         avatar: Option<String>,
     },
     /// The server could not be reached: the session is intact, show it and retry (#21).
-    SessionUnreachable(String),
+    SessionUnreachable { origin: crate::account_manager::AccountStamp, reason: String },
     /// `zalo_history.db` + `threads_cache.json` were removed on request (#21).
     LocalDataWiped,
     /// The worker refused to wipe local data (queued writes did not finish); nothing was deleted.
@@ -7734,7 +7743,9 @@ impl ZaloGuiApp {
                     }
                     self.status_msg = format!("{reason} (Lịch sử tin nhắn vẫn được bảo toàn)");
                 }
-                GuiEvent::SessionUnreachable(reason) => {
+                GuiEvent::SessionUnreachable { ref origin, .. }
+                    if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::SessionUnreachable { reason, .. } => {
                     // Only the network failed: stay logged in, keep the thread list, and
                     // let the next poll retry (#21).
                     self.status_msg = format!("⚠️ {reason} — đang thử lại…");
@@ -8535,7 +8546,8 @@ impl ZaloGuiApp {
                     if task { self.accept_task_attachments(ctx, account, nonce, items, errors); }
                     else { self.accept_note_attachments(ctx, account, nonce, items, errors); }
                 }
-                GuiEvent::TypingEventsReceived(evs) => {
+                GuiEvent::TypingEventsReceived { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::TypingEventsReceived { origin: _, events: evs } => {
                     for ev in evs {
                         if ev.is_typing {
                             let name = if let Some(t) =
@@ -8572,7 +8584,8 @@ impl ZaloGuiApp {
                     }
                     ctx.request_repaint();
                 }
-                GuiEvent::SeenEventsReceived(evs) => {
+                GuiEvent::SeenEventsReceived { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
+                GuiEvent::SeenEventsReceived { origin: _, events: evs } => {
                     for ev in evs {
                         if let Some(t) = self.threads.iter_mut().find(|t| t.id == ev.thread_id) {
                             for m in t

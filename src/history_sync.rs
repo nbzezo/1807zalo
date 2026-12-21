@@ -74,18 +74,32 @@ pub enum BeginPhoneSyncOutcome {
     Started(PhoneSyncRunToken),
     Busy { is_manual: bool },
     StaleEpoch,
+    /// A run cancelled by an account switch has not returned yet; try again shortly.
+    Draining,
 }
 
 struct PhoneSyncControlState {
     next_run_id: u64,
     active: Option<(u64, u64, bool)>,
+    /// Run cancelled by an account switch that has not returned yet, with when it was cancelled.
+    /// While it drains `PHONE_SYNC_CANCEL` must stay set, so no new run may start (F-T7-6).
+    draining: Option<(u64, std::time::Instant)>,
 }
+
+/// How long a cancelled run may keep a new run waiting before it is given up on.
+pub const PHONE_SYNC_DRAIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
 
 static PHONE_SYNC_CONTROL: std::sync::Mutex<PhoneSyncControlState> =
     std::sync::Mutex::new(PhoneSyncControlState {
         next_run_id: 1,
         active: None,
+        draining: None,
     });
+
+/// Whether a cancelled run that started at `since` still blocks a new one at `now`.
+pub fn drain_blocks(since: std::time::Instant, now: std::time::Instant) -> bool {
+    now.saturating_duration_since(since) < PHONE_SYNC_DRAIN_LIMIT
+}
 
 /// Atomically acquire Phone Sync ownership for `account_epoch`, syncing `PHONE_SYNC_*` flags.
 pub fn try_begin_phone_sync(account_epoch: u64, is_manual: bool) -> BeginPhoneSyncOutcome {
@@ -104,6 +118,13 @@ pub fn try_begin_phone_sync(account_epoch: u64, is_manual: bool) -> BeginPhoneSy
                 is_manual: active_manual,
             };
         }
+    }
+    if let Some((_, since)) = ctrl.draining {
+        if drain_blocks(since, std::time::Instant::now()) {
+            return BeginPhoneSyncOutcome::Draining;
+        }
+        crate::logger::log_error("history_sync", "a cancelled phone sync did not return in time; starting anyway");
+        ctrl.draining = None;
     }
     let run_id = ctrl.next_run_id;
     ctrl.next_run_id = ctrl.next_run_id.wrapping_add(1).max(1);
@@ -128,6 +149,9 @@ pub fn finish_phone_sync(token: PhoneSyncRunToken) {
         ctrl.active = None;
         PHONE_SYNC_IS_MANUAL.store(false, Ordering::SeqCst);
         PHONE_SYNC_RUNNING.store(false, Ordering::SeqCst);
+    }
+    if ctrl.draining.is_some_and(|(run_id, _)| run_id == token.run_id) {
+        ctrl.draining = None;
     }
 }
 
@@ -4270,7 +4294,9 @@ pub fn reset_for_account_switch() {
         let mut ctrl = PHONE_SYNC_CONTROL
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        ctrl.active = None;
+        if let Some((run_id, _, _)) = ctrl.active.take() {
+            ctrl.draining = Some((run_id, std::time::Instant::now()));
+        }
         PHONE_SYNC_IS_MANUAL.store(false, Ordering::SeqCst);
         PHONE_SYNC_RUNNING.store(false, Ordering::SeqCst);
     }

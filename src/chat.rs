@@ -8585,12 +8585,14 @@ pub async fn poll_new_messages_without_saving(
     poll_messages_and_previews(s, state, threads, true, false).await
 }
 
-pub(crate) async fn poll_gui_messages(
+/// The GUI refresh poll: no group history preload, and nothing written; the worker persists
+/// the result only while its turn is still current (see [`crate::turn`]).
+pub(crate) async fn poll_gui_messages_without_saving(
     s: &Session,
     state: &mut PollState,
     threads: &mut Vec<Thread>,
 ) -> Result<()> {
-    poll_messages_and_previews(s, state, threads, false, true).await
+    poll_messages_and_previews(s, state, threads, false, false).await
 }
 
 async fn poll_messages_and_previews(

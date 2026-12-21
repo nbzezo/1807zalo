@@ -940,6 +940,13 @@ fn phone_sync_epoch_token_blocks_cross_account_stale_completion_race() {
     );
 
     let epoch_b = account_epoch();
+    assert_eq!(
+        try_begin_phone_sync(epoch_b, true),
+        BeginPhoneSyncOutcome::Draining,
+        "the cancelled run of the previous account drains first, so its cancel flag stays set"
+    );
+    assert!(zalo_rust::history_sync::PHONE_SYNC_CANCEL.load(Ordering::SeqCst));
+    finish_phone_sync(token_a);
     let token_b = match try_begin_phone_sync(epoch_b, true) {
         BeginPhoneSyncOutcome::Started(t) => t,
         other => panic!("expected Started for epoch_b, got {other:?}"),

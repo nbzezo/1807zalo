@@ -142,6 +142,15 @@ impl SummaryCache {
     }
 }
 
+/// Whether the activation `(uin, epoch)` is the active one, read inside the account storage
+/// lock by every queued write so a superseded turn never writes after a newer one (A2).
+pub fn turn_is_active(uin: &str, epoch: u64) -> bool {
+    crate::turn::stamp_is_active(
+        &crate::account_manager::AccountStamp::new(uin, epoch),
+        &crate::account_manager::active_stamp(),
+    )
+}
+
 /// Write a batch: messages to SQLite, then the thread list when it is complete.
 ///
 /// # Errors
@@ -152,6 +161,10 @@ pub fn write(batch: PersistBatch, cache: &mut SummaryCache) -> anyhow::Result<us
     }
     let PersistBatch { uin, epoch, full, threads, order, .. } = batch;
     crate::chat::with_account_storage_lock(|| {
+        if !turn_is_active(&uin, epoch) {
+            crate::logger::log_sync("persist: dropped a batch of a superseded account turn");
+            return Ok(0);
+        }
         let db_path = crate::store::db_path_for_account(&uin);
         let mut store = crate::store::MessageStore::open(&db_path)?;
         store.ensure_storage_owner(&uin)?;
@@ -281,6 +294,9 @@ pub fn clear(job: &ClearJob) -> anyhow::Result<crate::tombstone::TombstoneRecord
         anyhow::bail!("các thao tác lưu trước đó chưa xong");
     }
     crate::chat::with_account_storage_lock(|| {
+        if !turn_is_active(uin, job.origin.epoch) {
+            anyhow::bail!("tài khoản đã đổi");
+        }
         let mut store = crate::store::MessageStore::open(&crate::store::db_path_for_account(uin))?;
         store.ensure_storage_owner(uin)?;
         store.delete_thread_marked(&job.thread_id, job.is_group, job.hides_when_empty(), &job.held)
@@ -342,6 +358,9 @@ pub fn delete(job: &DeleteJob, cache: &mut SummaryCache) -> anyhow::Result<(usiz
     }
     let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     crate::chat::with_account_storage_lock(|| {
+        if !turn_is_active(uin, job.origin.epoch) {
+            anyhow::bail!("tài khoản đã đổi");
+        }
         let db_path = crate::store::db_path_for_account(uin);
         let mut store = crate::store::MessageStore::open(&db_path)?;
         store.ensure_storage_owner(uin)?;

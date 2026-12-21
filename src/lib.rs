@@ -96,6 +96,7 @@ pub mod saved_view;
 pub mod thread_delete;
 pub mod switch_hold;
 pub mod tombstone;
+pub mod turn;
 pub mod thread_draft;
 pub mod thread_version;
 pub mod group_llm;

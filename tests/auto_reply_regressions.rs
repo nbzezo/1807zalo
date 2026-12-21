@@ -291,7 +291,7 @@ fn socket_and_poll_share_one_hook_that_queues_plain_text_auto_replies() {
     assert!(hook.contains("WorkerCmd::SendAutoReply {"), "through the auto-reply command");
     assert!(!hook.contains("WorkerCmd::SendMessage"), "not the composer send, which may make a link card");
     let handler = w
-        .split("WorkerCmd::SendAutoReply { origin, to_id, text, is_group } => {")
+        .split("WorkerCmd::SendAutoReply { origin, turn, to_id, text, is_group } => {")
         .nth(1)
         .and_then(|r| r.split("WorkerCmd::SendQuote {").next())
         .expect("handler");
