@@ -285,3 +285,18 @@ cần ghi nhanh vẫn thấy Ghi chú gần như cũ.
 
 Mockup “Ghi chú · Phương án lai” trên canvas đã vẽ theo quyết định 1 (cửa sổ nổi, ghim thành cột
 phải, thu nhỏ, phóng to, Toàn trang).
+
+## 5. Trạng thái triển khai (21/12/2026)
+
+Đã làm đủ năm đợt trên nhánh `claude/determined-wright-84lpoq`. Đã kiểm tra bằng
+`cargo clippy -D warnings`, `scripts/check_invariants.py` và toàn bộ `cargo test`. **Chưa chạy thử
+giao diện egui bằng mắt**: bố cục, khoảng cách, con trỏ giữa các khối và gõ tiếng Việt (IME)
+cần người dùng kiểm tra trên máy.
+
+| Đợt | Đã làm | Làm gọn hơn đề xuất | Chưa làm |
+| :-- | :-- | :-- | :-- |
+| 1 | Cột trái “Việc của tôi” (số việc, Quá hạn đỏ); bảng 5 cột bật/tắt, tự bỏ cột khi hẹp; ngăn chi tiết ghim phải mặc định, nút Mở rộng | — | CL-27 lưu ngay (vẫn giữ Lưu/Hủy); kéo đổi bề rộng cột và các cột thêm (Bắt đầu, Nhắc, Địa điểm…) |
+| 2 | Danh sách (màu, đổi tên, lưu trữ, xóa giữ việc); Mục trong danh sách, nhóm theo Mục, thêm nhanh trong Mục; việc con thật một cấp (tiến độ, thêm nhanh, mở việc con); Bình luận / Hoạt động; hộp xóa kèm số việc con | CL-43: xóa danh sách chuyển việc về “Việc của tôi” | Kéo việc giữa các Mục; hỏi “Hoàn thành luôn N việc con?”; Bảng / Lịch chưa lọc theo danh sách đang mở |
+| 3 | Mô hình khối (11 loại khối, đánh dấu chữ **đậm** / *nghiêng* / ~~gạch~~ / `mã`); menu “/”; gõ nhanh Markdown; Enter / Backspace tách, nối khối; menu ⋮⋮ (chuyển loại, lên / xuống, nhân bản, xóa); thẻ xem trước khối và tích việc ngay trên thẻ; `body` / `checklist_json` vẫn được ghi | Di chuyển khối bằng menu và Alt+Shift+↑/↓ thay cho kéo thả; định dạng chữ bằng phím tắt (Ctrl+B/I/E, Ctrl+Shift+X) thay cho thanh nổi; không lưu `preview_json`, xem trước tính từ khối | Màu khối; dán nhiều dòng thành nhiều khối; dán ảnh thành khối |
+| 4 | Trang con (đường dẫn trang cha, mục Trang con, thẻ cha hiện số trang con); Toàn trang = cửa sổ phóng to cạnh cây trang 260px (Về bảng thẻ, Trang mới, Đã ghim, cây nhiều cấp thu / mở); “Trên trang này” khi màn ≥ 1320px; số từ; trang con theo trang cha vào / ra thùng rác; Mô tả công việc dùng trình soạn khối | Xóa vĩnh viễn trang cha thì trang con thành trang gốc (không xóa theo) | Tìm trong mọi trang (Ctrl+P); lối tắt Ghi nhanh / Gần đây / Có nhắc lịch; kéo thả trong cây; biểu tượng trang; khối Zalo (trích tin nhắn) |
+| 5 | Dòng thời gian (Ngày / Tuần / Tháng, vạch Hôm nay, mốc, kéo thanh dời lịch, kéo hai đầu đổi bắt đầu / hạn, mũi tên phụ thuộc); Bộ lọc đã lưu; Gửi tóm tắt / một việc vào hội thoại (chỉ điền ô soạn, không tự gửi); phụ thuộc “Sau việc” | Việc chưa có ngày: bấm vào lưới để đặt hạn thay cho kéo vào lưới; chọn được mọi hội thoại, không chỉ nhóm | Dời việc A thì hỏi dời việc B theo |
