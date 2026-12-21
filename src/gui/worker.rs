@@ -1363,6 +1363,7 @@ fn report_login_info_missing(
     ctx: &egui::Context,
 ) {
     crate::logger::log_error("gui::login_password", "login info unavailable after authentication");
+    crate::logger::log_login_failure(&crate::login_error::LoginFailure::account_info_missing().log_line());
     send_login_event(
         ticket,
         gui_tx,
@@ -8480,10 +8481,8 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     }
                     Err(e) => {
                         let failure = crate::login_error::LoginFailure::classify(&e);
-                        crate::logger::log_error(
-                            "gui::login_password",
-                            &format!("password login failed: {:?}: {}", failure.kind, failure.detail),
-                        );
+                        crate::logger::log_error("gui::login_password", &failure.log_line());
+                        crate::logger::log_login_failure(&failure.log_line());
                         send_login_event(
                             ticket,
                             &gui_tx_clone,

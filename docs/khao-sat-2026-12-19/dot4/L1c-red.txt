@@ -3,3 +3,9 @@
       1 error: could not compile `zalo1807` (test "login_error_classify") due to 1 previous error
       1 error[E0432]: unresolved import `zalo_rust::login_error`
       3 error[E0433]: cannot find `login_error` in `zalo_rust`
+
+# Đỏ trước khi sửa (Q-L1c-1, ghi log bản thường)
+      1 error: could not compile `zalo1807` (test "login_error_classify") due to 5 previous errors
+      3 error[E0425]: cannot find function `append_login_failure_to` in module `zalo_rust::logger`
+      1 error[E0425]: cannot find value `LOGIN_LOG_MAX_BYTES` in module `zalo_rust::logger`
+      1 error[E0599]: no method named `log_line` found for struct `LoginFailure` in the current scope

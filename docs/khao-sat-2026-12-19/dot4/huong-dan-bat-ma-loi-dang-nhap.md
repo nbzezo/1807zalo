@@ -44,8 +44,9 @@ Các bước:
 5. Kiểm tra lần cuối: trong phần đã chép **không có** số điện thoại, IMEI hay tham số URL. App đã che sẵn, nhưng vẫn phải tự đọc lại.
 
 Lưu ý:
-- Ở bản thường, `logger::log_error` **không ghi** gì: nó chỉ chạy khi app mở bằng `--dev` hoặc `-v`, và chỉ ghi vào danh sách trong bộ nhớ.
-- Vì vậy nút sao chép là đường chính để lấy chi tiết.
+- Mỗi lần đăng nhập thất bại, app cũng ghi một dòng vào **`login_errors.log`** trong thư mục dữ liệu, cạnh `settings.json`. Dòng có dạng `[giờ unix] password login failed: Rejected { code: N }: server error N: …`.
+  - URL và các cặp khoá=giá trị bí mật đã được che.
+  - Có thể lấy thẳng dòng này thay cho dùng nút sao chép.
 - Khi chạy `--dev`, chế độ verbose của `Session::send` có thể in thân yêu cầu ra console. Với đường `--v1`, thân này chứa **mật khẩu dạng thô**. **Đừng** dùng `--dev`, `--dump` hay `--dump-raw` cho việc này.
 
 ## Cách 2: bắt bằng proxy

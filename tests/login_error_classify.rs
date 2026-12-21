@@ -6,6 +6,13 @@ use serde_json::json;
 use zalo_rust::login_error::{LoginFailure, LoginFailureKind, DETAIL_MAX_CHARS};
 use zalo_rust::session::{Session, SessionError};
 
+/// Source text with Windows line endings normalised, so the anchors match on every checkout.
+fn src(path: &str) -> String {
+    std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path))
+        .expect("source")
+        .replace("\r\n", "\n")
+}
+
 #[test]
 fn server_codes_map_to_kinds_and_unknown_codes_keep_their_number() {
     for (code, kind) in [
@@ -31,7 +38,7 @@ fn the_code_hidden_in_the_decrypted_envelope_is_a_session_error() {
     let err = Session::check_api_error(json!({ "error_code": 18022, "error_message": "Invalid Signature" }))
         .unwrap_err();
     assert_eq!(LoginFailure::classify(&err).kind, LoginFailureKind::ProtocolOutdated);
-    let src = std::fs::read_to_string("src/login.rs").unwrap();
+    let src = src("src/login.rs");
     let pw = src.split_once("pub async fn login_by_password(").expect("v2 login").1;
     let pw = pw.split_once("\n}\n").expect("end").0;
     assert!(pw.contains("Session::check_api_error("), "inner error code is typed");
@@ -107,7 +114,7 @@ fn every_kind_has_a_fixed_vietnamese_message() {
 
 #[test]
 fn the_gui_shows_the_kind_message_and_copies_the_detail() {
-    let gui = std::fs::read_to_string("src/gui.rs").unwrap();
+    let gui = src("src/gui.rs");
     assert!(!gui.contains("format!(\"Lỗi đăng nhập: {err}\")"), "raw error string is gone");
     let arm = gui.split_once("GuiEvent::LoginFailed(failure) => {").expect("typed failure arm").1;
     let arm = arm.split_once("\n            }\n").expect("arm end").0;
@@ -115,7 +122,40 @@ fn the_gui_shows_the_kind_message_and_copies_the_detail() {
     assert!(arm.contains("self.login_failure = Some(failure);"), "{arm}");
     assert!(gui.contains("\"Sao chép chi tiết kỹ thuật\""), "copy button");
     assert!(gui.contains(".copy_text("), "detail goes to the clipboard");
-    let worker = std::fs::read_to_string("src/gui/worker.rs").unwrap();
+    let worker = src("src/gui/worker.rs");
     assert!(worker.contains("crate::login_error::LoginFailure::classify(&e)"));
-    assert!(worker.contains("password login failed"), "detail is logged");
+    assert!(worker.contains("crate::logger::log_login_failure(&failure.log_line())"), "detail reaches the release log");
+    let helper = worker.split_once("fn report_login_info_missing(").expect("helper").1;
+    let helper = helper.split_once("\n}\n").expect("helper end").0;
+    assert!(helper.contains("log_login_failure("), "the account-info failure is logged too");
+}
+
+#[test]
+fn log_line_scrubs_secrets_outside_urls_too() {
+    let failure = LoginFailure {
+        kind: LoginFailureKind::Rejected { code: 7 },
+        detail: "server error 7: Cookie: zpw_sek=AAA; zpw_enk=BBB imei=CCC password=DDD token: EEE ok".into(),
+    };
+    let line = failure.log_line();
+    for secret in ["AAA", "BBB", "CCC", "DDD", "EEE"] {
+        assert!(!line.contains(secret), "{line}");
+    }
+    assert!(line.starts_with("password login failed: Rejected { code: 7 }: server error 7:"), "{line}");
+    assert!(line.ends_with(" ok"), "{line}");
+    assert!(line.chars().count() <= DETAIL_MAX_CHARS + 80, "{line}");
+}
+
+#[test]
+fn login_failure_log_appends_and_rotates() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("login_errors.log");
+    zalo_rust::logger::append_login_failure_to(&path, "password login failed: Unknown: one");
+    zalo_rust::logger::append_login_failure_to(&path, "password login failed: Unknown: two");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(text.lines().count(), 2, "{text}");
+    assert!(text.lines().all(|l| l.starts_with('[') && l.contains("password login failed")), "{text}");
+    std::fs::write(&path, "x".repeat(zalo_rust::logger::LOGIN_LOG_MAX_BYTES as usize + 1)).unwrap();
+    zalo_rust::logger::append_login_failure_to(&path, "password login failed: Unknown: three");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(text.lines().count(), 1, "rotated: {}", text.len());
 }

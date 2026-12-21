@@ -128,6 +128,64 @@ impl LoginFailure {
     pub fn message(&self) -> String {
         format!("{}. {}", self.kind.title(), self.kind.hint())
     }
+
+    /// English log line for `login_errors.log`: kind and detail, with `key=value` / `key: value`
+    /// secrets scrubbed even outside URLs (server text is not trusted to be clean).
+    #[must_use]
+    pub fn log_line(&self) -> String {
+        scrub_secrets(&format!("password login failed: {:?}: {}", self.kind, self.detail))
+    }
+}
+
+/// Keys whose values never reach a log line; longer keys first so `password` wins over `passw`.
+const SECRET_KEYS: [&str; 11] = [
+    "zpw_sek", "zpw_enk", "zcid_ext", "zcid", "password", "passw", "cookie", "signkey", "token",
+    "imei", "secret_key",
+];
+
+/// Replace the value after any [`SECRET_KEYS`] entry followed by `=` or `:` with `<redacted>`.
+fn scrub_secrets(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < text.len() {
+        let starts_word = text[..i]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+        if starts_word {
+            if let Some(end) = SECRET_KEYS
+                .iter()
+                .find(|key| lower[i..].starts_with(*key))
+                .and_then(|key| secret_value_span(text, i + key.len()))
+            {
+                let (value_start, value_end) = end;
+                out.push_str(&text[i..value_start]);
+                out.push_str("<redacted>");
+                i = value_end;
+                continue;
+            }
+        }
+        let Some(ch) = text[i..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// After a key ending at `at`: the byte span of its value when a `=` or `:` follows.
+fn secret_value_span(text: &str, at: usize) -> Option<(usize, usize)> {
+    let rest = &text[at..];
+    let after_key = rest.trim_start();
+    let sep = after_key.chars().next().filter(|c| *c == '=' || *c == ':')?;
+    let value = after_key[sep.len_utf8()..].trim_start();
+    let start = text.len() - value.len();
+    let len = value
+        .find(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | ',' | '"' | '\'' | ')'))
+        .unwrap_or(value.len());
+    Some((start, start + len))
 }
 
 fn truncate_chars(text: &str, max: usize) -> String {

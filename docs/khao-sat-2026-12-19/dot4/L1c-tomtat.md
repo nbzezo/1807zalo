@@ -78,13 +78,25 @@ Làm theo phương án B trong `thiet-ke-loi-dang-nhap.md`, với các quyết �
 | `cargo test --locked --no-fail-fast` | 1872 đạt / 0 lỗi / 14 bỏ qua | `L1c-test.txt` |
 | `cargo clippy --all-targets -D warnings` | đạt trên Linux và `x86_64-pc-windows-gnu` | `L1c-clippy.txt` |
 
-## Đính chính về log
+## Ghi log ở bản thường (Q-L1c-1: chủ dự án trả lời CÓ)
 
-`crate::logger::log_error` chỉ ghi khi app chạy với `--dev` hoặc `-v`, và chỉ ghi vào danh sách trong bộ nhớ (bảng log của chế độ dev). Vì vậy câu "detail ghi log" ở trên **chỉ đúng ở chế độ dev**.
+Trong lần đầu của L1c, `crate::logger::log_error` chỉ ghi khi chạy `--dev`/`-v`, và chỉ ghi vào bộ nhớ. Vì vậy ở bản thường, phần chi tiết không được lưu ở đâu.
 
-Ở bản thường, phần chi tiết chỉ lấy được qua nút "Sao chép chi tiết kỹ thuật". Đây cũng là cách đề xuất để lấy bằng chứng cho L3, xem `huong-dan-bat-ma-loi-dang-nhap.md`.
+Bổ sung trong cùng PR #29:
+- **`logger::log_login_failure(line)`** ghi một dòng vào `login_errors.log` trong thư mục dữ liệu, cạnh `ui_slow.log`.
+  - Ghi ở mọi bản, kể cả bản thường.
+  - Tệp lớn hơn 256 KB thì bị xoá và ghi lại từ đầu.
+  - Phần ghi tệp nằm ở hàm `append_login_failure_to(path, line)`, để test được với thư mục tạm.
+- **`LoginFailure::log_line()`** tạo dòng log tiếng Anh: `password login failed: <kind>: <detail>`.
+  - Trước khi ghi, dòng này được che thêm một lần các giá trị đứng sau `zpw_sek`, `zpw_enk`, `zcid`, `zcid_ext`, `password`, `passw`, `cookie`, `signkey`, `token`, `imei`, `secret_key`, khi có `=` hoặc `:` theo sau.
+  - Lý do: chữ do máy chủ trả về không chắc đã sạch. URL đã được che từ trước qua `format_transport_error`.
+- **Worker gọi ghi log ở cả hai đường lỗi:** lỗi xác thực và lỗi thiếu thông tin tài khoản.
+- **Test:**
+  - che bí mật ngay trong câu chữ, không chỉ trong URL;
+  - ghi thêm dòng vào tệp và xoay vòng khi quá cỡ;
+  - test quét nguồn xác nhận cả hai đường đều ghi log.
 
-Nếu muốn ghi chi tiết ra tệp ở cả bản thường, cần chủ dự án quyết thêm (Q-L1c-1). Chi tiết đã được che URL và giới hạn 300 ký tự.
+**Sửa CI Windows:** test quét nguồn đọc tệp có `\r\n` trên checkout Windows. Nay test chuẩn hoá xuống dòng, giống `login_lock_regressions.rs`.
 
 ## Chưa kiểm được
 
