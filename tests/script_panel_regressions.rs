@@ -97,11 +97,11 @@ fn gui_binds_the_panel_to_the_shown_conversation() {
     let gui = src("src/gui.rs");
     let bind = between(&gui, "    pub(super) fn bind_script_panel(", "\n    }\n");
     for field in ["script_tab", "script_editing_id", "script_name_draft", "script_trigger_draft", "script_arg_draft", "script_code_draft", "script_output"] {
-        assert!(bind.contains(&format!("self.{field} = next.")), "{field} restored from the conversation's panel");
+        assert!(bind.contains(&format!("self.acct.workspace.{field} = next.")), "{field} restored from the conversation's panel");
     }
-    let run = between(&gui, "GuiEvent::ThreadScriptRunResult {\n                    origin: _,", "GuiEvent::SystemWakeDetected");
-    assert!(run.contains("if thread_id == self.script_editor_thread {\n                        self.script_output = output;"));
-    assert!(run.contains("self.script_panels.set_output(&thread_id, output);"), "a hidden conversation's result waits for it");
-    let saved = between(&gui, "GuiEvent::ThreadScriptSaved {\n                    thread_id,", "GuiEvent::InChatDbSearchDone");
-    assert!(saved.contains("self.script_panels.close_editor(&thread_id);"), "saving elsewhere never closes the shown editor");
+    let run = between(&gui, "GuiEvent::ThreadScriptRunResult {\n                origin: _,", "GuiEvent::SystemWakeDetected");
+    assert!(run.contains("if thread_id == self.acct.workspace.script_editor_thread {\n                    self.acct.workspace.script_output = output;"));
+    assert!(run.contains("self.acct.workspace.script_panels.set_output(&thread_id, output);"), "a hidden conversation's result waits for it");
+    let saved = between(&gui, "GuiEvent::ThreadScriptSaved {\n                thread_id,", "GuiEvent::InChatDbSearchDone");
+    assert!(saved.contains("self.acct.workspace.script_panels.close_editor(&thread_id);"), "saving elsewhere never closes the shown editor");
 }

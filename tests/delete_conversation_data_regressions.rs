@@ -489,33 +489,33 @@ fn production_paths_use_the_conversation_policy() {
         "self.refresh_scheduled_items();",
         "self.refresh_saved_items();",
         "self.refresh_draft_reminder_cache();",
-        "self.draft_map.remove(thread_id);",
-        "self.draft_reply_map.remove(thread_id);",
-        "self.shared_labels.threads.remove(thread_id);",
-        "self.thread_list_cache = None;",
-        "self.script_list_cache.remove(thread_id);",
-        "self.script_logs_cache.remove(thread_id);",
+        "self.acct.drafts.draft_map.remove(thread_id);",
+        "self.acct.drafts.draft_reply_map.remove(thread_id);",
+        "self.acct.profile.shared_labels.threads.remove(thread_id);",
+        "self.acct.thread_data.thread_list_cache = None;",
+        "self.acct.workspace.script_list_cache.remove(thread_id);",
+        "self.acct.workspace.script_logs_cache.remove(thread_id);",
     ] {
         assert!(forget.contains(call), "{call}");
     }
-    let editor = between(forget, "if self.script_editor_thread == thread_id {", "\n        }");
-    for call in ["self.script_tab = 0;", "self.script_editing_id = None;", "self.script_code_draft.clear();", "self.script_output.clear();"] {
+    let editor = between(forget, "if self.acct.workspace.script_editor_thread == thread_id {", "\n        }");
+    for call in ["self.acct.workspace.script_tab = 0;", "self.acct.workspace.script_editing_id = None;", "self.acct.workspace.script_code_draft.clear();", "self.acct.workspace.script_output.clear();"] {
         assert!(editor.contains(call), "only the deleted conversation's editor is closed: {call}");
     }
     let outside = forget.replace(editor, "");
     assert!(!outside.contains("script_code_draft"), "another conversation's unsaved script is kept");
-    let picker = between(forget, "if self.remind_pick_msg.as_ref().is_some_and(|(tid, _, _)| tid == thread_id) {", "\n        }");
-    assert!(picker.contains("self.remind_pick_msg = None;") && picker.contains("self.remind_custom_input.clear();"));
-    for call in ["self.group_note_drafts.remove(thread_id);", "self.group_note_edited_at.remove(thread_id);", "self.group_watch_cache.remove(thread_id);"] {
+    let picker = between(forget, "if self.acct.dialogs.remind_pick_msg.as_ref().is_some_and(|(tid, _, _)| tid == thread_id) {", "\n        }");
+    assert!(picker.contains("self.acct.dialogs.remind_pick_msg = None;") && picker.contains("self.acct.dialogs.remind_custom_input.clear();"));
+    for call in ["self.acct.workspace.group_note_drafts.remove(thread_id);", "self.acct.workspace.group_note_edited_at.remove(thread_id);", "self.acct.workspace.group_watch_cache.remove(thread_id);"] {
         assert!(forget.contains(call), "an unsaved group note cannot be flushed back: {call}");
     }
     let ws_src = src("src/gui/workspace.rs");
     let panel = between(&ws_src, "fn render_script_tab(", "let list_btn");
     assert!(
-        panel.contains("self.bind_script_panel(&tid);") && gui.contains("let next = self.script_panels.switch(&from, shown, thread_id);"),
+        panel.contains("self.bind_script_panel(&tid);") && gui.contains("let next = self.acct.workspace.script_panels.switch(&from, shown, thread_id);"),
         "another conversation's editor is never shown or run in this panel"
     );
-    assert_eq!(ws_src.matches("self.script_editor_thread = tid.clone();").count(), 2, "both ways of opening the editor record its conversation");
+    assert_eq!(ws_src.matches("self.acct.workspace.script_editor_thread = tid.clone();").count(), 2, "both ways of opening the editor record its conversation");
     assert!(gui.contains("self.show_toast(format!(\"⏰ Đã lưu tới hạn ({}): {}\", crate::scheduler::format_schedule_time(s.due_at), crate::saved_view::view(&s).body"));
 
     let bridge = src("src/tg_bridge.rs");

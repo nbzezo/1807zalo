@@ -149,20 +149,20 @@ fn worker_long_polls_are_bound_to_the_turn() {
     let worker = src("src/gui/worker.rs");
     assert!(!worker.contains("IS_POLLING"), "no account-blind poll flag is left");
     let poll = worker
-        .split("WorkerCmd::PollMessages {\n                            account_uin,")
+        .split("WorkerCmd::PollMessages {\n            account_uin,")
         .nth(1)
         .and_then(|rest| rest.split("WorkerCmd::SyncHistory").next())
         .unwrap();
     assert!(poll.contains("static MESSAGE_POLL: crate::poll_slot::PollSlot<(crate::account_manager::AccountStamp, u64)>"));
     assert!(poll.contains("let (gen_id, gen) = POLL_STATE.current_with_id();"));
-    assert!(poll.contains("&(turn.clone(), gen_id),\n                                &(crate::account_manager::active_stamp(), gen_id),"));
+    assert!(poll.contains("&(turn.clone(), gen_id),\n                &(crate::account_manager::active_stamp(), gen_id),"));
     let lock = poll.find("let g = session_clone.lock().await;").expect("session lock");
-    let check = poll.find("if !POLL_STATE.is_current(&gen) {\n                                        return;").expect("generation check");
+    let check = poll.find("if !POLL_STATE.is_current(&gen) {\n                        return;").expect("generation check");
     assert!(lock < check && check < poll.find("g.clone()").expect("clone"), "a replaced generation never polls");
     assert!(poll.contains("crate::account_manager::active_stamp() == turn && POLL_STATE.is_current(&gen)"));
     assert!(poll.contains("let _poll_turn = poll_turn;"), "the slot lives as long as the poll task");
     assert!(poll.contains(
-        "res = crate::chat::get_chat_from_polling(&s, &mut ps) => res,\n                                                () = crate::poll_slot::until_ended(turn_live) => break,"
+        "res = crate::chat::get_chat_from_polling(&s, &mut ps) => res,\n                                () = crate::poll_slot::until_ended(turn_live) => break,"
     ));
     assert!(worker.contains(
         "res = crate::call::poll_control_events_raw(&s_snap, &mut st) => res,\n                                        () = crate::poll_slot::until_ended(|| {\n                                            crate::account_manager::active_stamp() == poll_stamp\n                                                && CTRL_POLL_STATE.is_current(&gen)\n                                        }) => continue,"

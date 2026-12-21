@@ -300,7 +300,7 @@ impl ZaloGuiApp {
         if !self.note_reminder_request_current(&popup.request) || self.app_locked
             || !self.settings.enable_notifications || self.settings.tray_bubble_mode == super::TrayBubbleMode::Off
             || (activation.is_none() && !self.notes_ui.reminder_work.opening && ctx.input(|i| i.time) - popup.created_at >= 6.5) { return; }
-        if !self.is_parked_in_windows_tray() && self.incoming_popup.is_some() {
+        if !self.is_parked_in_windows_tray() && self.acct.thread_data.incoming_popup.is_some() {
             popup.created_at = ctx.input(|i| i.time);
             self.notes_ui.reminder_popup = Some(popup);
             return;
@@ -468,8 +468,8 @@ impl ZaloGuiApp {
             return;
         };
         let key = format!("note-view-{account}-{nonce}");
-        let stepping = self.image_viewer.as_ref().is_some_and(|viewer| viewer.tex_key == key);
-        if self.image_viewer.is_some() && !stepping {
+        let stepping = self.acct.dialogs.image_viewer.as_ref().is_some_and(|viewer| viewer.tex_key == key);
+        if self.acct.dialogs.image_viewer.is_some() && !stepping {
             return;
         }
         let images: Vec<String> = self.notes_ui.drafts.get(&account).map(|draft| draft.note.attachments.iter().filter_map(|attachment| match attachment {
@@ -489,7 +489,7 @@ impl ZaloGuiApp {
             .take()
             .unwrap_or_else(|| Id::new(("note_title", &account, nonce)));
         self.notes_ui.image_view = Some((key.clone(), focus));
-        self.image_viewer = Some(ImageViewerModal {
+        self.acct.dialogs.image_viewer = Some(ImageViewerModal {
             tex_key: key.clone(),
             hd_tex_key: None,
             full_url: String::new(),
@@ -533,11 +533,11 @@ impl ZaloGuiApp {
         self.notes_ui.image_opener = None;
         if let Some((key, _)) = self.notes_ui.image_view.take() {
             if self
-                .image_viewer
+                .acct.dialogs.image_viewer
                 .as_ref()
                 .is_some_and(|viewer| viewer.tex_key == key)
             {
-                self.image_viewer = None;
+                self.acct.dialogs.image_viewer = None;
             }
             self.sticker_textures.remove(&key);
             self.texture_lru.remove(&key);
@@ -708,10 +708,10 @@ impl ZaloGuiApp {
         self.invalidate_tasks();
         self.invalidate_note_reminder_reads();
         self.notes_ui.loaded = false;
-        if self.shared_labels.ready {
+        if self.acct.profile.shared_labels.ready {
             self.notes_ui
                 .labels
-                .retain(|id| self.shared_labels.catalog.iter().any(|l| l.id == *id));
+                .retain(|id| self.acct.profile.shared_labels.catalog.iter().any(|l| l.id == *id));
         }
     }
 
@@ -895,10 +895,10 @@ impl ZaloGuiApp {
         if self.notes_ui.loaded || self.account_switch_in_flight {
             return;
         }
-        if self.shared_labels.ready {
+        if self.acct.profile.shared_labels.ready {
             self.notes_ui
                 .labels
-                .retain(|id| self.shared_labels.catalog.iter().any(|l| l.id == *id));
+                .retain(|id| self.acct.profile.shared_labels.catalog.iter().any(|l| l.id == *id));
         }
         self.notes_ui.loaded = true;
         let result = (|| -> anyhow::Result<_> {
@@ -1251,7 +1251,7 @@ impl ZaloGuiApp {
                                     manage_labels = true;
                                 }
                             });
-                            let catalog = &self.shared_labels.catalog;
+                            let catalog = &self.acct.profile.shared_labels.catalog;
                             if !catalog.is_empty() {
                                 let labels = &mut self.notes_ui.labels;
                                 ui.horizontal_wrapped(|ui| {
@@ -1381,8 +1381,8 @@ impl ZaloGuiApp {
                                                             && pointer.zip(last_rect).is_some_and(|(at, rect)| rect.contains(at));
                                                         let card = NoteCard {
                                                             note,
-                                                            labels: &self.shared_labels.catalog,
-                                                            threads: &self.threads,
+                                                            labels: &self.acct.profile.shared_labels.catalog,
+                                                            threads: &self.acct.thread_data.threads,
                                                             reminder,
                                                             account: &self.user_uin,
                                                             view,
@@ -1563,12 +1563,12 @@ impl ZaloGuiApp {
     fn attach_new_label(&mut self, account: &str, name: &str, now_ms: u64) {
         let key = name.trim().to_lowercase();
         let existing = |catalog: &[crate::labels::Label]| catalog.iter().find(|label| label.name.trim().to_lowercase() == key).map(|label| label.id);
-        let mut id = existing(&self.shared_labels.catalog);
+        let mut id = existing(&self.acct.profile.shared_labels.catalog);
         if id.is_none() {
-            let color = crate::labels::DEFAULT_LABELS[self.shared_labels.catalog.len() % crate::labels::DEFAULT_LABELS.len()].1;
+            let color = crate::labels::DEFAULT_LABELS[self.acct.profile.shared_labels.catalog.len() % crate::labels::DEFAULT_LABELS.len()].1;
             let name = name.trim().to_owned();
             if self.change_labels(move |labels| labels.create(&name, color).map(|_| ())) {
-                id = existing(&self.shared_labels.catalog);
+                id = existing(&self.acct.profile.shared_labels.catalog);
             }
         }
         if let (Some(id), Some(draft)) = (id, self.notes_ui.drafts.get_mut(account)) {
@@ -1806,7 +1806,7 @@ impl ZaloGuiApp {
                 chooser.error.clear();
             }
             Ok(crate::note_history::HistoryReply::Selected(selection)) => {
-                let applied = selection.validate_live(&self.user_uin, chooser.nonce, &self.threads)
+                let applied = selection.validate_live(&self.user_uin, chooser.nonce, &self.acct.thread_data.threads)
                     .and_then(|import| {
                         if chooser.task {
                             let editor = self.tasks_ui.editor.as_mut().ok_or_else(|| anyhow::anyhow!("Không còn bản nháp công việc."))?;
@@ -1835,7 +1835,7 @@ impl ZaloGuiApp {
 
     fn note_history_catalog(&self) -> crate::note_history::HistoryJob {
         crate::note_history::HistoryJob::Catalog {
-            loaded: self.threads.iter().map(|thread| (thread.id.clone(), thread.name.clone())).collect(),
+            loaded: self.acct.thread_data.threads.iter().map(|thread| (thread.id.clone(), thread.name.clone())).collect(),
         }
     }
 
@@ -2022,7 +2022,7 @@ impl ZaloGuiApp {
         }
         if let Some((key, focus)) = self.notes_ui.image_view.clone() {
             if self
-                .image_viewer
+                .acct.dialogs.image_viewer
                 .as_ref()
                 .is_some_and(|viewer| viewer.tex_key == key)
             {
@@ -2245,7 +2245,7 @@ impl ZaloGuiApp {
                             draft.note.checklist.push(ChecklistItem::default());
                             self.notes_ui.focus_check = Some(draft.note.checklist.len() - 1);
                         }
-                        let attached: Vec<_> = self.shared_labels.catalog.iter().filter(|label| draft.note.label_ids.contains(&label.id)).collect();
+                        let attached: Vec<_> = self.acct.profile.shared_labels.catalog.iter().filter(|label| draft.note.label_ids.contains(&label.id)).collect();
                         if !attached.is_empty() || draft.note.reminder.is_some() {
                             let mut remove_label = None;
                             let mut clear_reminder = false;
@@ -2344,7 +2344,7 @@ impl ZaloGuiApp {
                         }
                         if let Some(source) = draft.note.source.clone() {
                             controls::section_header(ui, pal, "Tin gốc", None, None);
-                            if source_card(ui, pal, &self.threads, &source, None) {
+                            if source_card(ui, pal, &self.acct.thread_data.threads, &source, None) {
                                 source_to_open = Some(source);
                             }
                         }
@@ -2358,12 +2358,12 @@ impl ZaloGuiApp {
                         .note
                         .label_ids
                         .iter()
-                        .any(|id| !self.shared_labels.catalog.iter().any(|l| l.id == *id));
-                    if missing && self.shared_labels.ready
+                        .any(|id| !self.acct.profile.shared_labels.catalog.iter().any(|l| l.id == *id));
+                    if missing && self.acct.profile.shared_labels.ready
                         && controls::notice(ui, pal, controls::Tone::Warning, "Có nhãn đã bị xóa. Nội dung bản nháp vẫn được giữ.", Some("Gỡ nhãn không còn tồn tại"))
                     {
                         draft.note.label_ids.retain(|id| {
-                            self.shared_labels.catalog.iter().any(|l| l.id == *id)
+                            self.acct.profile.shared_labels.catalog.iter().any(|l| l.id == *id)
                         });
                     }
                 });
@@ -2454,7 +2454,7 @@ impl ZaloGuiApp {
                     });
                 });
                 menu_open |= reminder.open;
-                let catalog = &self.shared_labels.catalog;
+                let catalog = &self.acct.profile.shared_labels.catalog;
                 let label_ids = &mut draft.note.label_ids;
                 let new_label = &mut self.notes_ui.new_label;
                 let pending_label = &mut self.notes_ui.pending_label;

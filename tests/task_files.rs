@@ -91,7 +91,7 @@ fn task_file_viewer_history_and_resolver_are_scoped_and_off_ui() {
     assert!(editor.contains("WorkerCmd::ResolveNoteFile"));
     assert!(!editor.contains("files.resolve("));
     assert!(worker.contains("WorkerCmd::ResolveNoteFile"));
-    assert!(gui.contains("if permit.is_cancelled() { continue; }"));
+    assert!(gui.contains("if permit.is_cancelled() { return EventFlow::Next; }"));
     assert!(notes.contains("if chooser.task"));
     assert!(notes.contains("selection.validate_live(&self.user_uin, chooser.nonce"));
 }

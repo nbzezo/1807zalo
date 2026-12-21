@@ -12,8 +12,8 @@ impl ZaloGuiApp {
     /// Follow the chat filter for this frame and start a scan once typing pauses. Returns how
     /// many stored hits are not in RAM, to add to the RAM result count.
     pub(super) fn in_chat_db_search_frame(&mut self, ctx: &egui::Context, thread_id: &str, version: u64) -> usize {
-        let query = if self.in_chat_search_open {
-            self.in_chat_search_query.as_str()
+        let query = if self.acct.dialogs.in_chat_search_open {
+            self.acct.dialogs.in_chat_search_query.as_str()
         } else {
             ""
         };
@@ -32,8 +32,8 @@ impl ZaloGuiApp {
             }
         }
         let messages = self
-            .threads
-            .get(self.selected_thread_index)
+            .acct.thread_data.threads
+            .get(self.acct.thread_data.selected_thread_index)
             .map_or(&[][..], |t| t.messages.as_slice());
         self.in_chat_db_search.outside_ram(version, messages).len()
     }
@@ -63,8 +63,8 @@ impl ZaloGuiApp {
     /// Stored results under the search bar: progress, "Tìm tiếp tin cũ hơn", and the hits that
     /// are not in RAM. Hidden when the view does not filter.
     pub(super) fn show_in_chat_db_results(&mut self, ui: &mut egui::Ui, thread_id: &str, version: u64, ram_count: usize) {
-        let query = if self.in_chat_search_open {
-            self.in_chat_search_query.as_str()
+        let query = if self.acct.dialogs.in_chat_search_open {
+            self.acct.dialogs.in_chat_search_query.as_str()
         } else {
             ""
         };
@@ -72,8 +72,8 @@ impl ZaloGuiApp {
             return;
         }
         let messages = self
-            .threads
-            .get(self.selected_thread_index)
+            .acct.thread_data.threads
+            .get(self.acct.thread_data.selected_thread_index)
             .map_or(&[][..], |t| t.messages.as_slice());
         let hits = self.in_chat_db_search.outside_ram(version, messages).to_vec();
         let searching = self.in_chat_db_search.is_searching();

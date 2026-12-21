@@ -118,7 +118,7 @@ fn after<'a>(s: &'a str, start: &str, len: usize) -> &'a str {
 #[test]
 fn the_gui_routes_pin_answers_through_the_tracker() {
     let gui = src("src/gui.rs");
-    let handler = after(&gui, "GuiEvent::MessagePinResult {\n                    origin: _,", 1500);
+    let handler = after(&gui, "GuiEvent::MessagePinResult {\n                origin: _,", 1500);
     assert!(handler.contains("self.pin_tracker.settle("), "answers settle through the tracker");
     assert!(!handler.contains("m.is_pinned = !pin;"), "no blind flip-back");
     assert!(handler.contains("error.filter(|_| !stale)"), "an ignored answer shows no error");

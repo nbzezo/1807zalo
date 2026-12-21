@@ -31,7 +31,7 @@ fn check(body: &str, what: &str) {
 #[test]
 fn qr_login_works_on_a_copy() {
     let w = src("src/gui/worker.rs");
-    let qr = arm(&w, "WorkerCmd::RequestQr => {", "current_qr_task = Some(handle);");
+    let qr = arm(&w, "async fn request_qr_login(", "current_qr_task = Some(handle);");
     let ticket = qr.find("let ticket = LOGIN_ATTEMPTS.begin();").expect("QR starts an attempt");
     let spawn = qr.find("tokio::spawn(async move {").expect("spawn");
     assert!(ticket < spawn, "the attempt starts before the task can run");
@@ -44,7 +44,7 @@ fn qr_login_works_on_a_copy() {
 #[test]
 fn password_login_works_on_a_copy() {
     let w = src("src/gui/worker.rs");
-    let pw = arm(&w, "WorkerCmd::LoginPassword { phone, pass } => {", "                            }));");
+    let pw = arm(&w, "WorkerCmd::LoginPassword { phone, pass } => {", "            }));");
     check(pw, "password");
     let ticket = pw.find("let ticket = LOGIN_ATTEMPTS.begin();").expect("password starts an attempt");
     let spawn = pw.find("tokio::spawn(async move {").expect("spawn");
@@ -73,7 +73,7 @@ fn switch_logout_forget_and_wipe_supersede_pending_logins() {
 #[test]
 fn password_login_without_login_info_reports_failure() {
     let w = src("src/gui/worker.rs");
-    let pw = arm(&w, "WorkerCmd::LoginPassword { phone, pass } => {", "                            }));");
+    let pw = arm(&w, "WorkerCmd::LoginPassword { phone, pass } => {", "            }));");
     let missing = pw.find("let Some(cfg) = cfg else {\n").expect("missing login info handled");
     let report = pw[missing..]
         .find("report_login_info_missing(ticket, &gui_tx_clone, &ctx_clone);")
@@ -95,7 +95,7 @@ fn password_login_without_login_info_reports_failure() {
 #[test]
 fn stale_attempts_cannot_send_progress_or_failure() {
     let w = src("src/gui/worker.rs");
-    let qr = arm(&w, "WorkerCmd::RequestQr => {", "current_qr_task = Some(handle);");
+    let qr = arm(&w, "async fn request_qr_login(", "current_qr_task = Some(handle);");
     let task = qr.split_once("tokio::spawn(async move {").expect("task").1;
     for ungated in [".send(GuiEvent::Qr", ".send(GuiEvent::StatusUpdate", ".send(GuiEvent::LoginSuccess"] {
         assert!(!task.contains(ungated), "`{ungated}` must go through send_login_event or install_login");
@@ -105,7 +105,7 @@ fn stale_attempts_cannot_send_progress_or_failure() {
         assert!(task[..at].rfind("send_login_event(").is_some_and(|s| at - s < 400), "{ev} gated by the attempt");
     }
     assert_eq!(task.matches("GuiEvent::QrFailed(").count(), task.matches("send_login_event(").count() - 3, "every QrFailed gated");
-    let pw = arm(&w, "WorkerCmd::LoginPassword { phone, pass } => {", "                            }));");
+    let pw = arm(&w, "WorkerCmd::LoginPassword { phone, pass } => {", "            }));");
     let abort = pw.find("abort_pending_login_tasks(").expect("password login aborts the QR task");
     assert!(abort < pw.find("LOGIN_ATTEMPTS.begin()").expect("begin"));
     let failed = pw.find("GuiEvent::LoginFailed(e.to_string())").expect("auth failure");
@@ -155,8 +155,8 @@ fn every_session_clear_forgets_the_installed_attempt_under_the_lock() {
     let sites = [
         ("async fn reset_worker_session_state(", "let mut s = session.lock().await;", "LOGIN_ATTEMPTS.clear_installed(&mut s);\n        s.logout();"),
         ("async fn forget_lock_and_sign_out_all_in(", "let mut s = session.lock().await;", "LOGIN_ATTEMPTS.clear_installed(&mut s);\n        s.logout();"),
-        ("WorkerCmd::SwitchAccount { target_uin, seq } => {", "let mut s = session.lock().await;", "LOGIN_ATTEMPTS.clear_installed(&mut s);\n                                            *s = fresh;"),
-        ("WorkerCmd::RequestQr => {", "let mut s = session_clone.lock().await;", "LOGIN_ATTEMPTS.clear_installed(&mut s);\n                                    s.logout();"),
+        ("WorkerCmd::SwitchAccount { target_uin, seq } => {", "let mut s = session.lock().await;", "LOGIN_ATTEMPTS.clear_installed(&mut s);\n                            *s = fresh;"),
+        ("async fn request_qr_login(", "let mut s = session_clone.lock().await;", "LOGIN_ATTEMPTS.clear_installed(&mut s);\n            s.logout();"),
     ];
     for (start, lock, clear) in sites {
         let body = arm(&w, start, "\n}\n");

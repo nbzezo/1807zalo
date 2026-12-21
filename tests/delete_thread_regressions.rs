@@ -350,15 +350,15 @@ fn gui_deletes_locally_first_and_never_by_stale_index() {
     let take = between(&gui, "fn take_thread_for_delete(", "\n    }\n");
     assert!(take.contains("crate::thread_delete::plan_removal("), "removal by id only");
     assert!(
-        take.contains(".filter_map(|&i| self.threads.get(i).map(|t| t.id.clone()))") && take.contains("&visible,"),
+        take.contains(".filter_map(|&i| self.acct.thread_data.threads.get(i).map(|t| t.id.clone()))") && take.contains("&visible,"),
         "the neighbour comes from the visible sidebar order"
     );
     for moved in [
         ".editing_message\n                .take()",
-        "std::mem::take(&mut self.input_message)",
-        "self.replying_to.take()",
-        "std::mem::take(&mut self.pending_attachments)",
-        "self.draft_map.remove(thread_id)",
+        "std::mem::take(&mut self.acct.composer.input_message)",
+        "self.acct.composer.replying_to.take()",
+        "std::mem::take(&mut self.acct.composer.pending_attachments)",
+        "self.acct.drafts.draft_map.remove(thread_id)",
         "recorder.cancel();",
     ] {
         assert!(take.contains(moved), "deleting the open conversation moves out {moved}");
@@ -367,19 +367,23 @@ fn gui_deletes_locally_first_and_never_by_stale_index() {
     assert!(restore.contains("crate::thread_delete::restore_position(&ids, &before, &tid, pos)"));
     assert!(restore.contains("let open = self.selected_thread_id();"), "restoring keeps the open conversation by id");
     assert!(
-        restore.contains("if let Some(existing) = self.threads.iter_mut().find(|t| t.id == tid) {\n            crate::thread_delete::fold_incoming(existing, thread);"),
+        restore.contains("if let Some(existing) = self.acct.thread_data.threads.iter_mut().find(|t| t.id == tid) {\n            crate::thread_delete::fold_incoming(existing, thread);"),
         "no duplicate on restore"
     );
-    assert!(restore.contains("self.draft_map.insert(tid.clone(), text)"), "unsent text comes back");
-    assert!(restore.contains("self.pending_attachments = attachments"), "files come back when reopened");
-    assert_eq!(gui.matches("self.pending_thread_deletes.clear();").count(), 1, "only the account reset drops pending deletes");
+    assert!(restore.contains("self.acct.drafts.draft_map.insert(tid.clone(), text)"), "unsent text comes back");
+    assert!(restore.contains("self.acct.composer.pending_attachments = attachments"), "files come back when reopened");
+    // P8: only the account reset drops pending deletes, by resetting the dialogs group.
+    assert_eq!(gui.matches("pending_thread_deletes.clear()").count(), 0, "nothing else drops pending deletes");
     let reset = between(&gui, "pub(super) fn reset_account_scoped_state(", "\n    }\n");
-    assert!(reset.contains("self.pending_thread_deletes.clear();"));
+    assert!(reset.contains("self.acct.dialogs = account_state::OpenDialogsState::default();"));
+    let state = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui/account_state.rs")).expect("account_state.rs");
+    let dialogs = between(&state, "pub(crate) struct OpenDialogsState {", "\n}");
+    assert!(dialogs.contains(" pending_thread_deletes:"));
     let lock = between(&gui, "fn lock_now(", "\n    }\n");
     assert!(!lock.contains("pending_thread_deletes"), "locking the app keeps in-flight deletes");
     assert!(restore.contains("if user_stayed && composer_untouched {"), "files come back only to an untouched composer");
     assert!(
-        restore.contains("let as_opened = self.input_message == replacement_composer.0")
+        restore.contains("let as_opened = self.acct.composer.input_message == replacement_composer.0")
             && restore.contains("let composer_untouched = (as_opened || emptied)"),
         "a draft the replacement opened with is not mistaken for a user edit"
     );
@@ -394,14 +398,14 @@ fn gui_deletes_locally_first_and_never_by_stale_index() {
     let server = handler.find("WorkerCmd::DeleteThread {").expect("server delete after local success");
     let ok_arm = handler.find("AfterLocal::DeleteOnServer").expect("success arm");
     assert!(ok_arm < server);
-    let failure = between(handler, "AfterLocal::RestoreAndReport(text) => {", "\n                            }");
+    let failure = between(handler, "AfterLocal::RestoreAndReport(text) => {", "\n                        }");
     assert!(failure.contains("self.restore_deleted_thread(pending);"), "a failed local delete puts the conversation back");
     assert!(failure.contains("self.show_error_toast(text, None);"), "and shows the local error");
     assert!(!failure.contains("WorkerCmd::DeleteThread"), "and never asks the server");
     let ok_branch = between(handler, "AfterLocal::DeleteOnServer", "AfterLocal::RestoreAndReport(");
     assert!(ok_branch.contains("if sent {") && ok_branch.contains("show_error_toast(crate::thread_delete::SERVER_FAIL_TEXT"), "a request that was never sent is not reported as success");
     assert!(ok_branch.contains("op_id,"), "the server phase keeps the operation id");
-    let server_failed = between(&gui, "GuiEvent::ThreadServerDeleteFailed { .. } => {", "\n                }");
+    let server_failed = between(&gui, "GuiEvent::ThreadServerDeleteFailed { .. } => {", "\n            }");
     assert!(server_failed.contains("show_error_toast(crate::thread_delete::SERVER_FAIL_TEXT"), "the server-failure event shows the warning");
     for event in ["LocalThreadDeleted", "ThreadServerDeleteFailed"] {
         assert!(
@@ -431,7 +435,7 @@ fn worker_reports_local_and_server_results() {
     let gate = between(&w, "fn dropped_send_failure(cmd: &WorkerCmd)", "\n}\n");
     let rejected = between(gate, "WorkerCmd::DeleteThread {", "_ => return None,");
     assert!(rejected.contains("GuiEvent::ThreadServerDeleteFailed {"), "a rejected server delete is reported");
-    let arm = between(&w, "WorkerCmd::DeleteThread {\n                            origin,", "WorkerCmd::LeaveGroup {");
+    let arm = between(&w, "WorkerCmd::DeleteThread {\n            origin,", "WorkerCmd::LeaveGroup {");
     assert!(arm.contains("crate::thread_delete::server_outcome("));
     assert_eq!(arm.matches("GuiEvent::ThreadServerDeleteFailed {").count(), 2, "stale account and server failure both report");
     assert!(!arm.contains("SendProgress"));

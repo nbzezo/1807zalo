@@ -1,0 +1,5 @@
+P8 chặng 2 – cargo clippy --all-targets -- -D warnings
+Linux: đạt, 0 cảnh báo (mốc ban đầu: 0).
+Windows (x86_64-pc-windows-gnu, --all-targets): đạt, 0 cảnh báo.
+Không thêm #[allow]. Đã xử lý trong lúc làm: type_complexity (thêm type HistoryMap<V>), needless_borrow (17 chỗ &x thừa
+sau khi biến thành tham chiếu), too_many_arguments (ThreadDelivery thay 5 tham số bool).

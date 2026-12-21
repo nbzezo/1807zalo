@@ -171,7 +171,7 @@ fn search_hit_click_goes_through_the_id_switch() {
     let block = &src[start..start + 1200];
     let end = block.find("if let Some((idx, tid, is_group)) = clicked_thread").unwrap_or(block.len());
     let block = &block[..end];
-    assert!(!block.contains("self.selected_thread_index ="), "{block}");
+    assert!(!block.contains("self.acct.thread_data.selected_thread_index ="), "{block}");
     assert!(block.contains("switch_to_thread_id("), "{block}");
 }
 
@@ -192,17 +192,17 @@ fn front_insert_sites_switch_by_id() {
     for (name, src) in [("workspace.rs", &workspace), ("modals.rs", &modals)] {
         let mut from = 0;
         let mut seen = 0;
-        while let Some(pos) = src[from..].find("self.threads.insert(") {
+        while let Some(pos) = src[from..].find("self.acct.thread_data.threads.insert(") {
             let at = from + pos;
             from = at + 1;
-            let args = src[at + "self.threads.insert(".len()..].trim_start();
+            let args = src[at + "self.acct.thread_data.threads.insert(".len()..].trim_start();
             if !args.starts_with("0,") {
                 continue;
             }
             seen += 1;
             let tail = &src[at..(at + 2000).min(src.len())];
             assert!(
-                !tail.contains("self.selected_thread_index = 0;"),
+                !tail.contains("self.acct.thread_data.selected_thread_index = 0;"),
                 "{name}: front insert followed by raw index reset:\n{tail}"
             );
         }

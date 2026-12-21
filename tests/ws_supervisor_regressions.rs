@@ -168,7 +168,7 @@ fn worker_wiring_keeps_the_generation_guards() {
         "the identity requires the session's account to be the active one"
     );
     let gui = std::fs::read_to_string("src/gui.rs").expect("gui source").replace("\r\n", "\n");
-    let applied = between(&gui, "                    self.switch_reconcile_tried = false;\n                    self.active_call = None;", "let switch_now");
+    let applied = between(&gui, "                self.switch_reconcile_tried = false;\n                self.active_call = None;", "let switch_now");
     let install = applied.find("set_active_uin(&self.user_uin)").expect("install");
     let release = applied.find("crate::account_bind::finish_switch(seq);").expect("release");
     assert!(install < release, "the switch guard drops only after the identity is installed");

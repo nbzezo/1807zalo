@@ -33,11 +33,11 @@ impl ZaloGuiApp {
     pub(super) fn clear_task_viewer(&mut self) {
         if let Some((key, _)) = self.tasks_ui.files.image_view.take() {
             if self
-                .image_viewer
+                .acct.dialogs.image_viewer
                 .as_ref()
                 .is_some_and(|viewer| viewer.tex_key == key)
             {
-                self.image_viewer = None;
+                self.acct.dialogs.image_viewer = None;
             }
             self.sticker_textures.remove(&key);
             self.texture_lru.remove(&key);
@@ -159,7 +159,7 @@ impl ZaloGuiApp {
             self.tasks_ui.files.error = "Không mở được ảnh. Tệp có thể bị thiếu, hỏng hoặc vượt giới hạn giải mã. Hãy thử lại.".into();
             return;
         };
-        if self.image_viewer.is_some() {
+        if self.acct.dialogs.image_viewer.is_some() {
             return;
         }
         let key = format!("task-view-{account}-{nonce}");
@@ -174,7 +174,7 @@ impl ZaloGuiApp {
             .take()
             .unwrap_or_else(|| Id::new(("task_title", &account, nonce)));
         self.tasks_ui.files.image_view = Some((key.clone(), focus));
-        self.image_viewer = Some(ImageViewerModal {
+        self.acct.dialogs.image_viewer = Some(ImageViewerModal {
             tex_key: key.clone(),
             hd_tex_key: None,
             full_url: String::new(),

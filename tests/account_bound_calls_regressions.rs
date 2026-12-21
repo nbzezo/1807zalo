@@ -28,7 +28,7 @@ fn incoming_calls_carry_their_account() {
     let call = src("src/call.rs");
     assert!(call.contains("GuiEvent::IncomingCall {\n                                        origin:"));
     let gui = src("src/gui.rs");
-    assert!(gui.contains("GuiEvent::IncomingCall { ref origin, .. }\n                    if !crate::account_bind::result_applies("));
+    assert!(gui.contains("GuiEvent::IncomingCall { ref origin, .. }\n                if !crate::account_bind::result_applies("));
 }
 
 #[test]
@@ -49,7 +49,7 @@ fn call_state_and_engine_commands_are_stamped_and_checked() {
 #[test]
 fn worker_drops_stale_call_commands() {
     let worker = src("src/gui/worker.rs");
-    let gate = between(&worker, "WorkerCmd::StartCall { ref origin, .. }", "WorkerCmd::StartCall {\n                            origin,");
+    let gate = between(&worker, "WorkerCmd::StartCall { ref origin, .. }", "WorkerCmd::StartCall {\n            origin,");
     for v in ["AnswerCall { ref origin, accept: true, .. }", "SetCallMediaState { ref origin, .. }", "InviteGroupCallMembers { ref origin, .. }"] {
         assert!(gate.contains(v), "{v}");
     }
@@ -167,7 +167,7 @@ fn switching_clears_leftover_calls_and_defers_the_new_accounts_ring() {
     assert!(drop_arm.contains("st.origin != crate::account_manager::active_stamp()"));
     let gui = src("src/gui.rs");
     assert!(gui.contains("self.deferred_incoming_call = Some(event);"));
-    let switched = between(&gui, "GuiEvent::AccountSwitched {\n                    uin,", "let prev_uin = self.user_uin.clone();");
+    let switched = between(&gui, "GuiEvent::AccountSwitched {\n                uin,", "let prev_uin = self.user_uin.clone();");
     assert!(switched.contains("self.event_tx.send(call)"));
 }
 
@@ -184,5 +184,5 @@ fn round_three_guards() {
     let worker = src("src/gui/worker.rs");
     assert_eq!(worker.matches("call_bridge.drop_stale_call();").count(), 3, "switch, QR login and logout");
     let gui = src("src/gui.rs");
-    assert!(gui.contains("if state == \"free\" {\n                        self.deferred_incoming_call = None;"));
+    assert!(gui.contains("if state == \"free\" {\n                    self.deferred_incoming_call = None;"));
 }

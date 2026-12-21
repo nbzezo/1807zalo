@@ -91,7 +91,7 @@ impl ZaloGuiApp {
                     display_name: message.sender.clone(),
                 });
             }
-            if let Some(group) = self.threads.iter().find(|t| t.id == thread && t.is_group) {
+            if let Some(group) = self.acct.thread_data.threads.iter().find(|t| t.id == thread && t.is_group) {
                 task.related.push(RelatedParty {
                     kind: RelatedKind::Group,
                     id: group.id.clone(),
@@ -120,7 +120,7 @@ impl ZaloGuiApp {
         }
         if self.task_history_open() { self.render_note_file_chooser(ctx); return; }
         if let Some((key, focus)) = self.tasks_ui.files.image_view.clone() {
-            if self.image_viewer.as_ref().is_some_and(|viewer| viewer.tex_key == key) { return; }
+            if self.acct.dialogs.image_viewer.as_ref().is_some_and(|viewer| viewer.tex_key == key) { return; }
             self.clear_task_viewer();
             ctx.memory_mut(|memory| memory.request_focus(focus));
             ctx.request_repaint();
@@ -273,7 +273,7 @@ impl ZaloGuiApp {
                             if self.tasks_ui.focus_editor { title.request_focus(); self.tasks_ui.focus_editor = false; }
                         });
                         menu_open |= self.task_properties(ui, pal, &mut editor, files_enabled, &mut requests, !wide);
-                        let missing: Vec<_> = editor.task.label_ids.iter().copied().filter(|id| !self.shared_labels.catalog.iter().any(|label| label.id == *id)).collect();
+                        let missing: Vec<_> = editor.task.label_ids.iter().copied().filter(|id| !self.acct.profile.shared_labels.catalog.iter().any(|label| label.id == *id)).collect();
                         if !missing.is_empty() && controls::notice(ui, pal, controls::Tone::Warning, "Một số nhãn không còn trong danh sách.", Some("Gỡ nhãn không còn tồn tại")) {
                             editor.task.label_ids.retain(|id| !missing.contains(id));
                         }
@@ -292,7 +292,7 @@ impl ZaloGuiApp {
                         }
                         if let Some(source) = editor.task.content.source.clone() {
                             controls::section_header(ui, pal, "Tin gốc", None, None);
-                            if super::super::personal_notes::source_card(ui, pal, &self.threads, &source, editor.task.content.source_quote.as_deref()) {
+                            if super::super::personal_notes::source_card(ui, pal, &self.acct.thread_data.threads, &source, editor.task.content.source_quote.as_deref()) {
                                 source_jump = Some(source);
                             }
                         }
@@ -340,7 +340,7 @@ impl ZaloGuiApp {
             editor.task.content.source_quote = None;
         }
         if let Some(name) = requests.create_label.take() {
-            let color = crate::labels::DEFAULT_LABELS[self.shared_labels.catalog.len() % crate::labels::DEFAULT_LABELS.len()].1;
+            let color = crate::labels::DEFAULT_LABELS[self.acct.profile.shared_labels.catalog.len() % crate::labels::DEFAULT_LABELS.len()].1;
             let mut created = None;
             if self.change_labels(|labels| {
                 created = Some(labels.create(&name, color)?);
@@ -481,8 +481,8 @@ impl ZaloGuiApp {
 
     /// Leave the Tasks page for the message a task was made from, when it is loaded once.
     pub(in crate::gui) fn jump_to_task_source(&mut self, source: &crate::personal_notes::MessageSource) {
-        let thread = self.threads.iter().find(|t| t.id == source.thread_id);
-        let unavailable = self.threads.iter().filter(|thread| thread.id == source.thread_id).take(2).count() > 1 || thread.is_none_or(|thread| {
+        let thread = self.acct.thread_data.threads.iter().find(|t| t.id == source.thread_id);
+        let unavailable = self.acct.thread_data.threads.iter().filter(|thread| thread.id == source.thread_id).take(2).count() > 1 || thread.is_none_or(|thread| {
             let mut matches = thread.messages.iter().filter(|message| {
                 crate::message_navigation::message_matches_reference(
                     message,
@@ -515,9 +515,9 @@ impl ZaloGuiApp {
         let now = chrono::Local::now().naive_local();
         let mut open = false;
         let mut env = PropEnv {
-            catalog: &self.shared_labels.catalog,
-            threads: &self.threads,
-            send2me: &self.send2me_id,
+            catalog: &self.acct.profile.shared_labels.catalog,
+            threads: &self.acct.thread_data.threads,
+            send2me: &self.acct.profile.send2me_id,
             label_query: &mut self.tasks_ui.label_query,
             related_query: &mut self.tasks_ui.related_query,
             requests,
@@ -555,9 +555,9 @@ impl ZaloGuiApp {
             return false;
         }
         let mut env = PropEnv {
-            catalog: &self.shared_labels.catalog,
-            threads: &self.threads,
-            send2me: &self.send2me_id,
+            catalog: &self.acct.profile.shared_labels.catalog,
+            threads: &self.acct.thread_data.threads,
+            send2me: &self.acct.profile.send2me_id,
             label_query: &mut self.tasks_ui.label_query,
             related_query: &mut self.tasks_ui.related_query,
             requests,

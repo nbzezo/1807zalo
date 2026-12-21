@@ -138,7 +138,7 @@ fn window(s: &str, at: usize, len: usize) -> &str {
 #[test]
 fn edit_commit_no_longer_ignores_the_recall_result() {
     let worker = src("src/gui/worker.rs");
-    let arm = worker.find("WorkerCmd::EditMessageCommit {\n                            origin,").expect("edit arm carries origin");
+    let arm = worker.find("WorkerCmd::EditMessageCommit {\n            origin,").expect("edit arm carries origin");
     let body = window(&worker, arm, 9000);
     let end = body.find("WorkerCmd::SendSticker").unwrap_or(body.len());
     let body = &body[..end];
@@ -181,17 +181,17 @@ fn client_only_identity_is_not_editable() {
 #[test]
 fn unchanged_edit_sends_nothing_and_keeps_composer_state() {
     let ws = src("src/gui/workspace.rs");
-    let at = ws.find("let editing = self.editing_message.take();").unwrap();
+    let at = ws.find("let editing = self.acct.composer.editing_message.take();").unwrap();
     let start = at.saturating_sub(800);
     let mut s = start;
     while !ws.is_char_boundary(s) {
         s += 1;
     }
     let flow = window(&ws, s, 5200);
-    assert!(flow.contains("let typed = std::mem::take(&mut self.input_message);"), "{flow}");
-    assert!(flow.contains("self.replying_to = quoted;"));
+    assert!(flow.contains("let typed = std::mem::take(&mut self.acct.composer.input_message);"), "{flow}");
+    assert!(flow.contains("self.acct.composer.replying_to = quoted;"));
     assert!(flow.contains("(text.is_empty() || text == em.old_text.trim())"));
-    assert!(flow.contains("self.input_message = typed;"), "channel failure restores the untrimmed text");
+    assert!(flow.contains("self.acct.composer.input_message = typed;"), "channel failure restores the untrimmed text");
     let gui = src("src/gui.rs");
     let ev = gui.find("GuiEvent::EditFailed { origin, thread_id, old_msg_id, new_text, stage, reason } => {").unwrap();
     assert!(window(&gui, ev, 700).contains("self.status_msg = crate::message_edit::fail_toast(stage).to_string();"));
@@ -200,8 +200,8 @@ fn unchanged_edit_sends_nothing_and_keeps_composer_state() {
 #[test]
 fn empty_submit_reaches_the_edit_cancel_branch() {
     let ws = src("src/gui/workspace.rs");
-    let at = ws.find("let can_send = !self.input_message.trim().is_empty()").unwrap();
-    assert!(window(&ws, at, 300).contains("|| self.editing_message.is_some();"));
+    let at = ws.find("let can_send = !self.acct.composer.input_message.trim().is_empty()").unwrap();
+    assert!(window(&ws, at, 300).contains("|| self.acct.composer.editing_message.is_some();"));
 }
 
 #[test]
@@ -220,15 +220,15 @@ fn only_an_explicit_zero_error_code_is_a_successful_recall() {
 #[test]
 fn edit_mode_never_sends_attachments_or_stickers() {
     let ws = src("src/gui/workspace.rs");
-    let att = ws.find("&& !self.pending_attachments.is_empty()\n                                        && self.editing_message.is_none()");
+    let att = ws.find("&& !self.acct.composer.pending_attachments.is_empty()\n                                        && self.acct.composer.editing_message.is_none()");
     assert!(att.is_some(), "attachments wait while editing");
-    assert!(ws.contains("if enter_pressed && self.editing_message.is_none() {\n                                        if let Some(sel) = self.composer_sticker_selected {"));
+    assert!(ws.contains("if enter_pressed && self.acct.composer.editing_message.is_none() {\n                                        if let Some(sel) = self.acct.composer.composer_sticker_selected {"));
 }
 
 #[test]
 fn replacement_send_also_needs_an_explicit_success() {
     let worker = src("src/gui/worker.rs");
-    let arm = worker.find("WorkerCmd::EditMessageCommit {\n                            origin,").unwrap();
+    let arm = worker.find("WorkerCmd::EditMessageCommit {\n            origin,").unwrap();
     let body = window(&worker, arm, 9000);
     let body = &body[..body.find("WorkerCmd::SendSticker").unwrap_or(body.len())];
     assert_eq!(body.matches("crate::message_edit::classify_recall(&resp)").count(), 2, "{body}");
