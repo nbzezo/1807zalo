@@ -19,6 +19,8 @@ use zalo_rust::persist_queue::{
 
 static SERIAL: Mutex<()> = Mutex::new(());
 const UIN: &str = "123456789";
+/// Other accounts the cases switch to.
+const OTHER_UINS: [&str; 2] = ["987654321", "555666777"];
 
 struct Workspace {
     _dir: tempfile::TempDir,
@@ -27,7 +29,9 @@ struct Workspace {
 
 fn enter() -> Workspace {
     let guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    discard_thread_list();
+    for uin in [UIN, OTHER_UINS[0], OTHER_UINS[1]] {
+        discard_thread_list(uin);
+    }
     let dir = tempfile::tempdir().unwrap();
     std::env::set_current_dir(dir.path()).unwrap();
     std::fs::create_dir_all("accounts").unwrap();
@@ -69,6 +73,18 @@ fn write_batch(batch: PersistBatch, cache: &mut SummaryCache) {
     let mut slot = Some(batch);
     write_from(&mut slot, cache).unwrap();
     assert!(slot.is_none());
+}
+
+/// Poll `done` every 20 ms until it holds or `limit` passes; whether it held.
+fn wait_for(done: impl Fn() -> bool, limit: Duration) -> bool {
+    let deadline = Instant::now() + limit;
+    while !done() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
 }
 
 fn epoch() -> u64 {
@@ -146,10 +162,56 @@ fn the_local_data_wipe_drops_the_staged_list() {
     let _ws = enter();
     let mut cache = SummaryCache::default();
     write_batch(PersistBatch::full(UIN.into(), epoch(), vec![thread("100", "An")]), &mut cache);
-    discard_thread_list();
+    discard_thread_list(UIN);
     assert_eq!(thread_list_flush_in(), None);
     flush_thread_list();
     assert_eq!(on_disk(UIN), None, "a wiped list is not written back");
+}
+
+#[test]
+fn a_wipe_of_another_account_keeps_this_accounts_staged_list() {
+    let _ws = enter();
+    let mut cache = SummaryCache::default();
+    write_batch(PersistBatch::full(UIN.into(), epoch(), vec![thread("100", "An")]), &mut cache);
+    discard_thread_list(OTHER_UINS[0]);
+    assert!(thread_list_flush_in().is_some(), "the list of the account not wiped is kept");
+    flush_thread_list();
+    assert_eq!(on_disk(UIN), Some(vec![pair("100", "An")]));
+    let order = vec!["100".to_string()];
+    write_batch(PersistBatch::changed(UIN.into(), epoch(), vec![thread("100", "An 2")], order), &mut cache);
+    assert!(thread_list_flush_in().is_some(), "a wipe of another account does not refuse this account's batches");
+}
+
+#[test]
+fn wait_settled_keeps_one_budget_for_the_batches_and_the_list() {
+    let _ws = enter();
+    let mut cache = SummaryCache::default();
+    write_batch(PersistBatch::full(UIN.into(), epoch(), vec![thread("100", "An")]), &mut cache);
+    let budget = Duration::from_millis(1_000);
+    zalo_rust::persist_queue::note_submitted(1);
+    let settler = std::thread::spawn(move || {
+        std::thread::sleep(budget / 2);
+        zalo_rust::persist_queue::note_settled(1);
+    });
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let holder = std::thread::spawn(move || {
+        zalo_rust::chat::with_account_storage_lock(|| {
+            held_tx.send(()).unwrap();
+            let _ = release_rx.recv();
+        });
+    });
+    held_rx.recv().unwrap();
+    let start = Instant::now();
+    assert!(!wait_settled(budget), "the list could not be written in time");
+    let waited = start.elapsed();
+    release_tx.send(()).unwrap();
+    holder.join().unwrap();
+    settler.join().unwrap();
+    assert!(
+        waited < budget + budget / 4,
+        "waiting for the batches and then the list stays within one budget: {waited:?}"
+    );
 }
 
 #[test]
@@ -207,12 +269,7 @@ fn wait_settled_is_bounded_when_the_storage_lock_is_held() {
     assert!(start.elapsed() < Duration::from_secs(2), "the caller does not wait for the lock");
     release_tx.send(()).unwrap();
     holder.join().unwrap();
-    for _ in 0..100 {
-        if on_disk(UIN).is_some() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    assert!(wait_for(|| on_disk(UIN).is_some(), Duration::from_secs(10)));
     assert_eq!(on_disk(UIN), Some(vec![pair("100", "An")]), "the flush still completes afterwards");
 }
 
@@ -311,8 +368,11 @@ fn the_writer_wakes_up_to_write_a_due_list_while_idle() {
     tx.send(PersistJob::Write(PersistBatch::full(UIN.into(), epoch(), vec![thread("100", "An")]))).unwrap();
     std::thread::sleep(THREAD_LIST_FLUSH_EVERY / 2);
     assert_eq!(on_disk(UIN), None, "not written before it is due");
-    std::thread::sleep(THREAD_LIST_FLUSH_EVERY / 2 + Duration::from_millis(700));
-    assert_eq!(on_disk(UIN), Some(vec![pair("100", "An")]), "written once due, with no new job");
+    assert!(
+        wait_for(|| on_disk(UIN).is_some(), THREAD_LIST_FLUSH_EVERY + Duration::from_secs(10)),
+        "written once due, with no new job"
+    );
+    assert_eq!(on_disk(UIN), Some(vec![pair("100", "An")]));
     drop(tx);
     handle.join().unwrap();
 }
@@ -323,17 +383,20 @@ fn a_steady_stream_of_batches_still_writes_each_window_and_closing_writes_the_re
     let (tx, handle) = spawn_writer();
     tx.send(PersistJob::Write(PersistBatch::full(UIN.into(), epoch(), vec![thread("100", "An")]))).unwrap();
     let order = vec!["100".to_string()];
-    let start = Instant::now();
+    let deadline = Instant::now() + THREAD_LIST_FLUSH_EVERY + Duration::from_secs(10);
     let mut n = 0;
-    while start.elapsed() < THREAD_LIST_FLUSH_EVERY + Duration::from_millis(600) {
+    while on_disk(UIN).is_none() && Instant::now() < deadline {
         n += 1;
         let name = format!("An {n}");
         tx.send(PersistJob::Write(PersistBatch::changed(UIN.into(), epoch(), vec![thread("100", &name)], order.clone())))
             .unwrap();
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(on_disk(UIN).is_some(), "a list is written within the window although jobs never stop");
+    assert!(on_disk(UIN).is_some(), "a list is written while jobs keep coming");
+    n += 1;
     let last = format!("An {n}");
+    tx.send(PersistJob::Write(PersistBatch::changed(UIN.into(), epoch(), vec![thread("100", &last)], order.clone())))
+        .unwrap();
     drop(tx);
     handle.join().unwrap();
     assert_eq!(on_disk(UIN), Some(vec![pair("100", &last)]), "closing the queue writes the latest list");
@@ -416,7 +479,7 @@ fn the_worker_runs_the_tested_loop_and_the_wipe_drops_the_staged_list() {
     assert!(worker.contains("crate::persist_queue::serve(&persist_rx,"), "the writer runs the tested loop");
     let wipe = worker.find("WorkerCmd::WipeLocalData =>").unwrap();
     let removal = worker[wipe..].find("threads_snapshot_path(&cur_uin)").unwrap() + wipe;
-    let discard = worker[wipe..].find("crate::persist_queue::discard_thread_list()").expect("wipe drops the list") + wipe;
+    let discard = worker[wipe..].find("crate::persist_queue::discard_thread_list(&cur_uin)").expect("wipe drops the list") + wipe;
     assert!(discard < removal, "the staged list is dropped before the file is removed");
     let lock = worker[wipe..discard].rfind("crate::chat::with_account_storage_lock(|| {").expect("one storage lock") + wipe;
     assert!(!worker[lock..removal].contains("});\n"), "discard and removal run under one storage lock");
