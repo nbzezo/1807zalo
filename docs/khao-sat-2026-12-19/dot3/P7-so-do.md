@@ -19,3 +19,11 @@ Gói tin không đổi: test `urls_match_the_hand_built_ones_byte_for_byte` so U
 | Chỗ tự giải mã ngoài `session.rs` | 85 | 78 |
 | Chỗ tự mã hoá tham số | 77 | 70 |
 | Nhóm endpoint đã chuyển | 1 | 2 (thêm nhóm kết bạn, 7 lời gọi) |
+
+## Đợt 3
+
+| | Sau đợt 2 | Sau đợt 3 |
+|---|---:|---:|
+| Chỗ tự giải mã ngoài `session.rs` | 78 | 67 |
+| Chỗ tự mã hoá tham số | 70 | 59 |
+| Nhóm endpoint đã chuyển | 2 | 3 (thêm nhóm cài đặt hội thoại, 11 lời gọi) |

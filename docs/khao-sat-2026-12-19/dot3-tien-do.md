@@ -33,3 +33,4 @@
 | Tài liệu | xong | KIEN_TRUC_HE_THONG (thêm mục mô hình đe doạ), DA_BIET sinh lại, AGENTS.md có R15. |
 | P4 đợt 2 | xong | `dot3/P4b-*`. R15 36 → 32: ghi "Đã lưu" qua `store_jobs`, đọc "Lịch sử sửa" qua `store_reads`. |
 | P7 đợt 2 | xong | `dot3/P7b-*`. Nhóm kết bạn (7 lời gọi) qua `call_*_payload`; `ApiError::Transport` giữ nguyên lỗi gốc. Phản biện subagent: 1 thay đổi hành vi (giải mã hỏng thành lỗi), giữ có chủ đích và ghi lý do. |
+| P7 đợt 3 | xong | `dot3/P7c-*`. Nhóm cài đặt hội thoại (ghim, chưa đọc, tắt thông báo, ẩn, xoá, rời nhóm, lưu trữ: 11 lời gọi). Thêm `call_*_payload_at` cho endpoint có dự phòng. Phản biện subagent: gói tin giống từng byte, không thêm thay đổi hành vi ngoài "giải mã hỏng thành lỗi". |
