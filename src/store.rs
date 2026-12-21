@@ -6015,12 +6015,35 @@ pub struct ImportReport {
 
 /// Import / migrate message history from an existing SQLite database (`.db`/`.sqlite`),
 /// a JSON backup (`threads_cache.json` or export JSON), or a directory containing them (#9).
+///
+/// The source is only ever read: an SQLite source is copied byte for byte (with its `-wal` and
+/// `-journal`) into a private scratch directory under the system temp directory, and that copy
+/// is upgraded and imported. No file next to the source is created or modified.
+///
+/// # Errors
+/// Returns a Vietnamese message for a missing, unreadable, corrupt, unrecognised or newer source.
 pub fn import_history_from_path(src: &std::path::Path, dst_db_path: &str) -> Result<ImportReport> {
+    import_history_from_path_with_scratch(src, dst_db_path, &std::env::temp_dir())
+}
+
+/// [`import_history_from_path`] with the scratch directory created under `scratch_root`
+/// (removed again before returning, on success and on error).
+///
+/// # Errors
+/// As [`import_history_from_path`], plus a scratch directory that cannot be created.
+pub fn import_history_from_path_with_scratch(
+    src: &std::path::Path,
+    dst_db_path: &str,
+    scratch_root: &std::path::Path,
+) -> Result<ImportReport> {
+    use anyhow::Context as _;
     if !src.exists() {
         anyhow::bail!("Đường dẫn nguồn không tồn tại: {}", src.display());
     }
     let mut dst = MessageStore::open(dst_db_path)?;
     let mut report = ImportReport::default();
+    ImportScratch::sweep_stale(scratch_root);
+    let mut scratch: Option<ImportScratch> = None;
 
     let mut files_to_import = Vec::new();
     if src.is_dir() {
@@ -6062,72 +6085,26 @@ pub fn import_history_from_path(src: &std::path::Path, dst_db_path: &str) -> Res
         );
     }
 
-    for file_path in files_to_import {
+    let mut skipped_self = false;
+    let mut recognised = false;
+    for (index, file_path) in files_to_import.into_iter().enumerate() {
         if let Ok(canon_src) = std::fs::canonicalize(&file_path) {
             if let Ok(canon_dst) = std::fs::canonicalize(dst_db_path) {
                 if canon_src == canon_dst {
+                    skipped_self = true;
                     continue;
                 }
             }
         }
-        let bytes = std::fs::read(&file_path)?;
-        if bytes.starts_with(b"SQLite format 3") {
-            let src_store = MessageStore::open(file_path.to_string_lossy().as_ref())?;
-            let src_threads = src_store.all_threads().unwrap_or_default();
-            dst.conn.execute_batch("BEGIN")?;
-            let step = (|| -> Result<(usize, usize)> {
-                let mut t_cnt = 0;
-                let mut m_cnt = 0;
-                for st in &src_threads {
-                    dst.upsert_thread(st)?;
-                    t_cnt += 1;
-                }
-                let mut stmt = src_store.conn.prepare(
-                    "SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
-                     FROM messages ORDER BY ts ASC",
-                )?;
-                let rows = stmt.query_map([], |row| {
-                    let is_out: i64 = row.get(7).unwrap_or(0);
-                    Ok(StoredMessage {
-                        msg_id: row.get(0)?,
-                        thread_id: row.get(1)?,
-                        sender_id: row.get(2).unwrap_or_default(),
-                        sender_name: row.get(3).unwrap_or_default(),
-                        text: row.get(4).unwrap_or_default(),
-                        msg_type: row.get(5).unwrap_or_default(),
-                        ts: row.get(6).unwrap_or(0),
-                        is_outgoing: is_out != 0,
-                        raw_json: row.get(8).unwrap_or_default(),
-                    })
-                })?;
-                for r in rows {
-                    let sm = r?;
-                    if dst.upsert_message(&sm)? {
-                        m_cnt += 1;
-                    }
-                }
-                Ok((t_cnt, m_cnt))
-            })();
-            match step {
-                Ok((tc, mc)) => {
-                    dst.conn.execute_batch("COMMIT")?;
-                    report.threads_imported += tc;
-                    report.messages_imported += mc;
-                    report.sources_read.push(
-                        file_path
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into(),
-                    );
-                }
-                Err(e) => {
-                    let _ = dst.conn.execute_batch("ROLLBACK");
-                    return Err(e);
-                }
-            }
-        } else if let Ok(text) = std::str::from_utf8(&bytes) {
+        if is_sqlite_file(&file_path)? {
+            import_sqlite_source(&file_path, &mut dst, scratch_root, &mut report)?;
+            continue;
+        }
+        let bytes = std::fs::read(&file_path)
+            .with_context(|| format!("Không đọc được tệp {}", file_path.display()))?;
+        if let Ok(text) = std::str::from_utf8(&bytes) {
             if let Ok(threads) = serde_json::from_str::<Vec<Thread>>(text) {
+                recognised = true;
                 let added = persist_threads(&mut dst, &threads)?;
                 report.threads_imported += threads.len();
                 report.messages_imported += added;
@@ -6140,6 +6117,7 @@ pub fn import_history_from_path(src: &std::path::Path, dst_db_path: &str) -> Res
                 );
             } else if let Ok(val) = serde_json::from_str::<serde_json::Value>(text) {
                 if let Some(arr) = val.get("threads").and_then(|v| v.as_array()) {
+                    recognised = true;
                     let threads: Vec<Thread> = arr
                         .iter()
                         .filter_map(|item| serde_json::from_value(item.clone()).ok())
@@ -6160,13 +6138,8 @@ pub fn import_history_from_path(src: &std::path::Path, dst_db_path: &str) -> Res
             }
         } else if bytes.len() >= 4096 {
             if let Some(decrypted_bytes) = try_decrypt_zalo_pc_database(&bytes) {
-                let tmp_dir = std::env::temp_dir();
-                let tmp_name = format!(
-                    "1807zalo_import_{}_{}.db",
-                    std::process::id(),
-                    report.sources_read.len()
-                );
-                let tmp_path = tmp_dir.join(tmp_name);
+                recognised = true;
+                let tmp_path = ImportScratch::lazy(&mut scratch, scratch_root)?.join(format!("pc_{index}.db"));
                 if std::fs::write(&tmp_path, &decrypted_bytes).is_ok() {
                     if let Ok(src_conn) = Connection::open(&tmp_path) {
                         let _ = import_official_zalo_pc_db(
@@ -6183,16 +6156,344 @@ pub fn import_history_from_path(src: &std::path::Path, dst_db_path: &str) -> Res
     }
 
     if src.is_dir() {
-        let _ = scan_and_import_zalo_data_dir(src, &mut dst, &mut report);
+        if let Ok(dir) = ImportScratch::lazy(&mut scratch, scratch_root) {
+            let _ = scan_and_import_zalo_data_dir(src, &mut dst, &dir, &mut report);
+        }
+    } else if report.sources_read.is_empty() && !recognised {
+        let name = src.file_name().unwrap_or_default().to_string_lossy();
+        if skipped_self {
+            anyhow::bail!("Tệp {name} chính là cơ sở dữ liệu lịch sử đang dùng, không cần nhập");
+        }
+        anyhow::bail!(
+            "Không nhận dạng được tệp {name}: không phải cơ sở dữ liệu lịch sử SQLite hay tệp JSON sao lưu hợp lệ"
+        );
     }
 
     Ok(report)
 }
 
+/// A private directory for one import's temporary copies, removed with everything in it when
+/// dropped (on success, on error and while unwinding). Connections into it must be dropped
+/// first (Windows cannot delete an open file), so it is declared before them. It is created
+/// with `create`, not `recursive`, so an existing path is never reused.
+struct ImportScratch {
+    dir: std::path::PathBuf,
+}
+
+impl ImportScratch {
+    const PREFIX: &'static str = "ctdozlite-import-";
+
+    fn create(root: &std::path::Path) -> Result<Self> {
+        use anyhow::Context as _;
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let dir = root.join(format!(
+            "{}{}-{}-{nanos}",
+            Self::PREFIX,
+            std::process::id(),
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder
+            .create(&dir)
+            .with_context(|| format!("Không tạo được thư mục tạm để nhập lịch sử trong {}", root.display()))?;
+        Ok(Self { dir })
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.dir
+    }
+
+    /// The directory in `slot`, created under `root` on first use, so imports that need no
+    /// temporary file (JSON) do not depend on a writable temp directory.
+    fn lazy(slot: &mut Option<Self>, root: &std::path::Path) -> Result<std::path::PathBuf> {
+        if let Some(existing) = slot {
+            return Ok(existing.dir.clone());
+        }
+        let created = Self::create(root)?;
+        let dir = created.dir.clone();
+        *slot = Some(created);
+        Ok(dir)
+    }
+
+    /// Best effort: remove scratch directories older than a day that a killed or crashed import
+    /// left under `root` (they hold plaintext copies of message history). A running import
+    /// touches its directory far more recently than that.
+    fn sweep_stale(root: &std::path::Path) {
+        const STALE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+        let Ok(entries) = std::fs::read_dir(root) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if !entry.file_name().to_string_lossy().starts_with(Self::PREFIX) {
+                continue;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            let old = meta
+                .modified()
+                .ok()
+                .and_then(|m| m.elapsed().ok())
+                .is_some_and(|age| age > STALE);
+            if meta.is_dir() && old {
+                if let Err(e) = std::fs::remove_dir_all(entry.path()) {
+                    crate::logger::log_error("store::import_scratch_sweep", &e.to_string());
+                }
+            }
+        }
+    }
+}
+
+impl Drop for ImportScratch {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_dir_all(&self.dir) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                crate::logger::log_error("store::import_scratch_cleanup", &e.to_string());
+            }
+        }
+    }
+}
+
+/// Whether `path` starts with the SQLite file header (reads 16 bytes only).
+fn is_sqlite_file(path: &std::path::Path) -> Result<bool> {
+    use anyhow::Context as _;
+    use std::io::Read;
+    let mut header = [0_u8; 16];
+    let mut file = std::fs::File::open(path)
+        .with_context(|| format!("Không đọc được tệp {}", path.display()))?;
+    let mut filled = 0;
+    while filled < header.len() {
+        match file.read(&mut header[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => {
+                return Err(anyhow::Error::from(e).context(format!("Không đọc được tệp {}", path.display())))
+            }
+        }
+    }
+    Ok(filled == header.len() && &header == b"SQLite format 3\0")
+}
+
+/// Size, modification time and first 32 bytes of a file (the main file's change counter, the
+/// WAL header's salts and checksum), `None` when it does not exist. Size and mtime alone miss a
+/// WAL restarted in place on a file system with a coarse clock (FAT32, some network shares).
+type FileStamp = Option<(u64, Option<std::time::SystemTime>, Vec<u8>)>;
+
+/// The [`FileStamp`] of `path`.
+fn file_stamp(path: &std::path::Path) -> std::io::Result<FileStamp> {
+    use std::io::Read;
+    let mut file = match open_shared_read(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let meta = file.metadata()?;
+    let mut head = Vec::with_capacity(32);
+    (&mut file).take(32).read_to_end(&mut head)?;
+    Ok(Some((meta.len(), meta.modified().ok(), head)))
+}
+
+/// Open `path` for reading while other programs (SQLite) keep it open for writing. Rust's
+/// `File::open` already shares read, write and delete on Windows; `fs::copy` (`CopyFileExW`)
+/// does not, and it also copies a read-only attribute that would make SQLite open the copy
+/// read-only.
+fn open_shared_read(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
+
+/// SQLite's lock page: bytes Windows readers and writers lock with `LockFileEx` (mandatory, so
+/// a read fails while held). The page never holds data, so an unreadable range is zero-filled.
+const SQLITE_LOCK_BYTES: std::ops::Range<u64> = 0x4000_0000..0x4000_0200;
+
+/// Copy `src` into a new file `dst` with plain reads (see [`open_shared_read`]).
+fn copy_shared(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let mut input = open_shared_read(src)?;
+    let mut output = std::fs::File::create(dst)?;
+    let mut buf = vec![0_u8; 64 * 1024];
+    let mut pos: u64 = 0;
+    loop {
+        let limit = if pos < SQLITE_LOCK_BYTES.start {
+            usize::try_from(SQLITE_LOCK_BYTES.start - pos).map_or(buf.len(), |n| n.min(buf.len()))
+        } else if pos < SQLITE_LOCK_BYTES.end {
+            usize::try_from(SQLITE_LOCK_BYTES.end - pos).map_or(buf.len(), |n| n.min(buf.len()))
+        } else {
+            buf.len()
+        };
+        let Some(chunk) = buf.get_mut(..limit) else {
+            break;
+        };
+        let read = match input.read(chunk) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) if SQLITE_LOCK_BYTES.contains(&pos) => {
+                chunk.fill(0);
+                input.seek(SeekFrom::Start(pos + limit as u64))?;
+                limit
+            }
+            Err(e) => return Err(e),
+        };
+        if read == 0 {
+            break;
+        }
+        output.write_all(chunk.get(..read).unwrap_or_default())?;
+        pos += read as u64;
+    }
+    output.sync_all()?;
+    Ok(())
+}
+
+/// `<path><suffix>`, e.g. the `-wal` beside a database.
+fn with_suffix(path: &std::path::Path, suffix: &str) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    std::path::PathBuf::from(name)
+}
+
+/// Copy the SQLite database `src` with its `-wal` and `-journal` into `scratch/source.db` using
+/// plain file reads. SQLite is never pointed at the source: even a read-only connection creates
+/// or rewrites `-shm` beside a WAL database. The copy is retried when the source changed while
+/// it was read (another program writing it), so the main file and its log belong together; a
+/// log that vanished mid-copy (folded back by its writer) shows up as a changed stamp.
+fn copy_sqlite_source(src: &std::path::Path, scratch: &std::path::Path) -> Result<std::path::PathBuf> {
+    use anyhow::Context as _;
+    const COMPANIONS: [&str; 2] = ["-wal", "-journal"];
+    const ATTEMPTS: usize = 3;
+    let copy = scratch.join("source.db");
+    let name = src.file_name().unwrap_or_default().to_string_lossy();
+    let unreadable = || format!("Không đọc được tệp {name} để nhập");
+    let stamps = || -> Result<Vec<FileStamp>> {
+        let mut out = vec![file_stamp(src).with_context(unreadable)?];
+        for suffix in COMPANIONS {
+            out.push(file_stamp(&with_suffix(src, suffix)).with_context(unreadable)?);
+        }
+        Ok(out)
+    };
+    for _ in 0..ATTEMPTS {
+        let before = stamps()?;
+        copy_shared(src, &copy).with_context(|| format!("Không chép được tệp {name} ra thư mục tạm"))?;
+        for (suffix, stamp) in COMPANIONS.iter().zip(&before[1..]) {
+            let target = with_suffix(&copy, suffix);
+            if stamp.is_some() {
+                match copy_shared(&with_suffix(src, suffix), &target) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        let _ = std::fs::remove_file(&target);
+                    }
+                    Err(e) => {
+                        return Err(anyhow::Error::from(e)
+                            .context(format!("Không chép được tệp {name}{suffix} ra thư mục tạm")))
+                    }
+                }
+            } else {
+                let _ = std::fs::remove_file(&target);
+            }
+        }
+        if stamps()? == before {
+            return Ok(copy);
+        }
+    }
+    anyhow::bail!("Tệp {name} đang được một chương trình khác ghi; hãy đóng chương trình đó rồi thử lại")
+}
+
+/// Import one SQLite history database through an upgraded scratch copy (see
+/// [`copy_sqlite_source`]); the destination writes are one transaction. The copy is migrated
+/// without a pre-upgrade backup (`db_path` cleared): it is discarded afterwards.
+fn import_sqlite_source(
+    file_path: &std::path::Path,
+    dst: &mut MessageStore,
+    scratch_root: &std::path::Path,
+    report: &mut ImportReport,
+) -> Result<()> {
+    use anyhow::Context as _;
+    let name = file_path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let scratch = ImportScratch::create(scratch_root)?;
+    let copy = copy_sqlite_source(file_path, scratch.path())?;
+    let copy_str = copy.to_string_lossy();
+    let unreadable = || format!("Không đọc được cơ sở dữ liệu {name}: tệp hỏng hoặc không phải SQLite hợp lệ");
+    let version: i64 = Connection::open(&copy)
+        .and_then(|c| c.query_row("PRAGMA user_version", [], |r| r.get(0)))
+        .with_context(unreadable)?;
+    if version > SCHEMA_VERSION {
+        anyhow::bail!(
+            "Tệp {name} được tạo bởi phiên bản ứng dụng mới hơn (dữ liệu v{version}, ứng dụng này đọc tới v{SCHEMA_VERSION}); hãy cập nhật ứng dụng rồi nhập lại"
+        );
+    }
+    let mut src_store = MessageStore::open_no_migrate(&copy_str).with_context(unreadable)?;
+    src_store.db_path = None;
+    src_store
+        .migrate()
+        .with_context(|| format!("Không nâng cấp được bản sao tạm của {name} để nhập"))?;
+    let src_threads = src_store.all_threads().unwrap_or_default();
+    let failed = || format!("Không nhập được lịch sử từ {name}");
+    dst.conn.execute_batch("BEGIN").with_context(failed)?;
+    let step = (|| -> Result<(usize, usize)> {
+        let mut t_cnt = 0;
+        let mut m_cnt = 0;
+        for st in &src_threads {
+            dst.upsert_thread(st)?;
+            t_cnt += 1;
+        }
+        let mut stmt = src_store.conn.prepare(
+            "SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
+             FROM messages ORDER BY ts ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let is_out: i64 = row.get(7).unwrap_or(0);
+            Ok(StoredMessage {
+                msg_id: row.get(0)?,
+                thread_id: row.get(1)?,
+                sender_id: row.get(2).unwrap_or_default(),
+                sender_name: row.get(3).unwrap_or_default(),
+                text: row.get(4).unwrap_or_default(),
+                msg_type: row.get(5).unwrap_or_default(),
+                ts: row.get(6).unwrap_or(0),
+                is_outgoing: is_out != 0,
+                raw_json: row.get(8).unwrap_or_default(),
+            })
+        })?;
+        for r in rows {
+            let sm = r?;
+            if dst.upsert_message(&sm)? {
+                m_cnt += 1;
+            }
+        }
+        Ok((t_cnt, m_cnt))
+    })();
+    match step {
+        Ok((tc, mc)) => {
+            if let Err(e) = dst.conn.execute_batch("COMMIT") {
+                let _ = dst.conn.execute_batch("ROLLBACK");
+                return Err(anyhow::Error::from(e).context(failed()));
+            }
+            report.threads_imported += tc;
+            report.messages_imported += mc;
+            report.sources_read.push(name);
+            Ok(())
+        }
+        Err(e) => {
+            let _ = dst.conn.execute_batch("ROLLBACK");
+            Err(e.context(failed()))
+        }
+    }
+}
+
 /// Scan a directory for Zalo PC's `Core/Message` database folder and `Index.db`, decrypting and importing them.
+/// Decrypted copies go to `scratch`, numbered rather than named after the foreign file stem.
 fn scan_and_import_zalo_data_dir(
     root: &std::path::Path,
     dst: &mut MessageStore,
+    scratch: &std::path::Path,
     report: &mut ImportReport,
 ) -> Result<()> {
     // 1. Recover the 32-char XOR key from Local Storage LevelDB if present
@@ -6230,7 +6531,7 @@ fn scan_and_import_zalo_data_dir(
     for idx_path in index_files {
         if let Ok(bytes) = std::fs::read(&idx_path) {
             if let Some(dec) = decrypt_sqlcipher_bytes(&bytes, cipher_key.as_bytes()) {
-                let tmp_p = std::env::temp_dir().join(format!("idx_{}.db", std::process::id()));
+                let tmp_p = scratch.join("index.db");
                 if std::fs::write(&tmp_p, &dec).is_ok() {
                     if let Ok(conn) = Connection::open(&tmp_p) {
                         let _ = query_names_from_index_db(&conn, &mut id_to_name);
@@ -6241,6 +6542,7 @@ fn scan_and_import_zalo_data_dir(
         }
     }
 
+    let mut msg_seq = 0_usize;
     for msg_dir in message_dirs {
         if let Ok(entries) = std::fs::read_dir(msg_dir) {
             for entry in entries.flatten() {
@@ -6253,11 +6555,8 @@ fn scan_and_import_zalo_data_dir(
                         .to_string();
                     if let Ok(bytes) = std::fs::read(&p) {
                         if let Some(dec) = decrypt_sqlcipher_bytes(&bytes, cipher_key.as_bytes()) {
-                            let tmp_p = std::env::temp_dir().join(format!(
-                                "msg_{}_{}.db",
-                                std::process::id(),
-                                stem
-                            ));
+                            let tmp_p = scratch.join(format!("msg_{msg_seq}.db"));
+                            msg_seq += 1;
                             if std::fs::write(&tmp_p, &dec).is_ok() {
                                 if let Ok(conn) = Connection::open(&tmp_p) {
                                     let is_prefixed_group = stem.starts_with('g')
