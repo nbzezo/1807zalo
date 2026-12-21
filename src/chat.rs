@@ -7759,14 +7759,7 @@ pub async fn fetch_group_profiles(
     }
     let gv_str = serde_json::to_string(&gv_zero)?;
     let body = obj(&[("gridVerMap", json!(gv_str)), ("imei", json!(s.imei))]);
-    let params = s.encoded_params(&body)?;
-    let mg_url = format!(
-        "{}/api/group/getmg-v2?{}",
-        s.domains.group,
-        s.common_params()
-    );
-    let mg_resp = s.post_form(&mg_url, format!("params={params}")).await?;
-    let mut mg_dec = s.maybe_decrypt(mg_resp, s.session_key_bytes()).await;
+    let mut mg_dec = s.call_post_payload(&s.domains.group, "/api/group/getmg-v2", &body).await?;
     if let Some(d_str) = mg_dec.get("data").and_then(Value::as_str) {
         if let Ok(parsed) = serde_json::from_str::<Value>(d_str.trim()) {
             mg_dec["data"] = parsed;
@@ -7923,13 +7916,7 @@ pub async fn get_groups(s: &Session) -> Result<Vec<Thread>> {
     if s.login.is_none() {
         return Ok(Vec::new());
     }
-    let url = format!(
-        "{}/api/group/getlg/v4?{}",
-        s.domains.group,
-        s.common_params()
-    );
-    let resp = s.get(&url).await?;
-    let mut resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let mut resp = s.call_get_no_params(&s.domains.group, "/api/group/getlg/v4").await?;
     if let Some(d_str) = resp.get("data").and_then(Value::as_str) {
         if let Ok(parsed) = serde_json::from_str::<Value>(d_str.trim()) {
             resp["data"] = parsed;
@@ -8044,15 +8031,7 @@ pub async fn get_mini_profiles(
         })
         .collect();
     let body = obj(&[("friend_pversion_map", json!(versioned_ids))]);
-    let params = s.encoded_params(&body)?;
-    let url = format!(
-        "{}/api/social/group/members?{}",
-        s.domains.profile,
-        s.common_params()
-    );
-    let form = format!("params={params}");
-    let resp = s.post_form(&url, form).await?;
-    let mut resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let mut resp = s.call_post_payload(&s.domains.profile, "/api/social/group/members", &body).await?;
     if let Some(d_str) = resp.get("data").and_then(Value::as_str) {
         if let Ok(parsed) = serde_json::from_str::<Value>(d_str.trim()) {
             resp["data"] = parsed;
@@ -8449,7 +8428,6 @@ pub async fn get_cloud_messages(
     map.insert("src".into(), json!(if is_old { 3 } else { 1 }));
 
     let body = Value::Object(map);
-    let params = s.encoded_params(&body)?;
     let ep = if is_old {
         "/api/cm/getoldv2"
     } else {
@@ -8460,13 +8438,7 @@ pub async fn get_cloud_messages(
     } else {
         &s.domains.cloud_msg
     };
-    let url = format!(
-        "{}{ep}?{}&params={params}&nretry=0",
-        host.trim_end_matches('/'),
-        s.common_params()
-    );
-    let resp = s.get(&url).await?;
-    let mut dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let mut dec = s.call_get_payload(host.trim_end_matches('/'), ep, &body, "&nretry=0").await?;
     if let Some(d_str) = dec.get("data").and_then(Value::as_str) {
         let trimmed = d_str.trim();
         if (trimmed.starts_with('{') && trimmed.ends_with('}'))
@@ -14983,20 +14955,19 @@ pub async fn update_archived_chat_list(
 /// Fetch account privacy/inbox settings via `GET {wpa_chat}/api/setting/me` (`commandId 12113`).
 ///
 /// # Errors
-/// Returns an error when not signed in or the HTTP call fails.
+/// Returns an error when not signed in, the HTTP call fails, or the body does not decrypt.
 pub async fn get_user_settings(s: &Session) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
-    let path = format!("/api/setting/me?{}", s.common_params());
-    let resp = s.get_endpoint("wpa_chat", &path).await?;
-    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+    s.call_get_no_params_at("wpa_chat", "/api/setting/me").await
 }
 
 /// Fetch the server's `archived_chat_status` setting via `GET {wpa_chat}/api/setting/me`.
 ///
 /// # Errors
-/// Returns an error when not signed in, the HTTP call fails, or Zalo returns a non-zero `error_code`.
+/// Returns an error when not signed in, the HTTP call fails, the body does not decrypt, or Zalo
+/// returns a non-zero `error_code`.
 pub async fn get_archived_chat_status(s: &Session) -> Result<Option<bool>> {
     let dec = get_user_settings(s).await?;
     parse_archived_chat_status_setting(&dec)
