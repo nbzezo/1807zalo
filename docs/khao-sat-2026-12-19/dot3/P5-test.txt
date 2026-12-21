@@ -1,0 +1,348 @@
+# cargo test --locked --no-fail-fast (Linux, 2026-12-20), nhánh perf/dot3 với baseline + P5
+     Running unittests src/lib.rs (target/debug/deps/zalo_rust-6b366370373b0c50)
+test result: ok. 47 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/main.rs (target/debug/deps/1807zalo-c9ee153c29fe09f0)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/call_probe.rs (target/debug/deps/call_probe-5d28d113198e7d4c)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/compare.rs (target/debug/deps/compare-23f2bff533f61ca0)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/db_stats.rs (target/debug/deps/db_stats-2c20428ef297b91f)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/decrypt_capture.rs (target/debug/deps/decrypt_capture-c2ef4d709b3ecdd6)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/probe_media.rs (target/debug/deps/probe_media-60bd3841d92499e8)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/sync_probe.rs (target/debug/deps/sync_probe-2f3a67d198fcb25c)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/test_fetch.rs (target/debug/deps/test_fetch-18e9da7ea0669f9a)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/test_qr_tag.rs (target/debug/deps/test_qr_tag-0b14d7fc8a048458)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/view_feed.rs (target/debug/deps/view_feed-4993bb1c76d016a1)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/a11y_label_regressions.rs (target/debug/deps/a11y_label_regressions-59494baa1029ef85)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/accesskit_focus.rs (target/debug/deps/accesskit_focus-53ed7d2d435c5e5a)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/account_bound_calls_regressions.rs (target/debug/deps/account_bound_calls_regressions-32817878b2ff48b2)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/account_bound_commands_regressions.rs (target/debug/deps/account_bound_commands_regressions-6724a4de2cbdc3b1)
+test results_apply_by_stamp_only ... ok
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/account_bound_message_ops_regressions.rs (target/debug/deps/account_bound_message_ops_regressions-b71cd8cff265211b)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/account_bound_sends_regressions.rs (target/debug/deps/account_bound_sends_regressions-ff03fbd1841f2c0f)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/account_bound_thread_ops_regressions.rs (target/debug/deps/account_bound_thread_ops_regressions-00e4bc77b3c891c1)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+     Running tests/account_migration_safety.rs (target/debug/deps/account_migration_safety-6c8a1c810be5b273)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/account_reset_regressions.rs (target/debug/deps/account_reset_regressions-d475c906be16475a)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/account_stamp_regressions.rs (target/debug/deps/account_stamp_regressions-f270b15393a66fb8)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/api_auth_and_scheduled_tools_regressions.rs (target/debug/deps/api_auth_and_scheduled_tools_regressions-2a6731e0b725e0d8)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/api_mcp_regressions.rs (target/debug/deps/api_mcp_regressions-10052920d2a3fb6c)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/archived_chat_regressions.rs (target/debug/deps/archived_chat_regressions-7906afe0181c8e84)
+test result: ok. 89 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/auto_reply_regressions.rs (target/debug/deps/auto_reply_regressions-7e325ec8bd732e05)
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/autostart.rs (target/debug/deps/autostart-dbba4d765cd0e7e8)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/backup_crypto.rs (target/debug/deps/backup_crypto-54b02b5e017dd7cf)
+test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.19s
+     Running tests/backup_store_regressions.rs (target/debug/deps/backup_store_regressions-df47f16108dd2f9b)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/bridge_account_cache_regressions.rs (target/debug/deps/bridge_account_cache_regressions-29a81cbb40eee90c)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/call_signal_failover_regressions.rs (target/debug/deps/call_signal_failover_regressions-8c1712b0102bf3c2)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/call_signaling_regressions.rs (target/debug/deps/call_signaling_regressions-0bce25f862ffa4f1)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/call_ui_and_qr_regressions.rs (target/debug/deps/call_ui_and_qr_regressions-31bd3c2bdc78e1bd)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/canonical_group_id_regressions.rs (target/debug/deps/canonical_group_id_regressions-20d3aebb7ed8d478)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/chat_culling_headless.rs (target/debug/deps/chat_culling_headless-66e668088c39d652)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/chat_list_baseline.rs (target/debug/deps/chat_list_baseline-1383145d72390c13)
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/ci_workflow_regressions.rs (target/debug/deps/ci_workflow_regressions-1954cc1b20deb430)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/clear_thread_local_regressions.rs (target/debug/deps/clear_thread_local_regressions-ebb71ee58f416096)
+test results_are_filtered_reported_and_restored ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/clipboard_image_file.rs (target/debug/deps/clipboard_image_file-a4da891e7f4268bc)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/cloud_list_visibility.rs (target/debug/deps/cloud_list_visibility-74c3c05f4106abad)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/composer_layout_regressions.rs (target/debug/deps/composer_layout_regressions-0a6a72fea7a46cd5)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/connection_state_regressions.rs (target/debug/deps/connection_state_regressions-059ffa22729943a6)
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/data_directory_cli.rs (target/debug/deps/data_directory_cli-c1c8f8a72b7bdb60)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/data_sched_regressions.rs (target/debug/deps/data_sched_regressions-b8c29a034ec3b3b2)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/delete_conversation_data_regressions.rs (target/debug/deps/delete_conversation_data_regressions-c53a460f27ca6b87)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running tests/delete_thread_regressions.rs (target/debug/deps/delete_thread_regressions-d35fc8bd72b7204c)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/design_doc_sync.rs (target/debug/deps/design_doc_sync-9f7e487f476a145b)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/download_dir_regressions.rs (target/debug/deps/download_dir_regressions-fdaaef0b2472a648)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/download_regressions.rs (target/debug/deps/download_regressions-4c2fbb076a9e5a33)
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/edit_message_regressions.rs (target/debug/deps/edit_message_regressions-69e183c1898dea24)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/exit_flush_regressions.rs (target/debug/deps/exit_flush_regressions-9b90344572e59635)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/expire_generation_regressions.rs (target/debug/deps/expire_generation_regressions-02cc65a41ab9a985)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/expiry_marker_regressions.rs (target/debug/deps/expiry_marker_regressions-8e6f6ef1fb98eabe)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/feed_lifecycle.rs (target/debug/deps/feed_lifecycle-51e966df9ef09968)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/floating_pane.rs (target/debug/deps/floating_pane-3b838f5750042069)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/focus_ring_regressions.rs (target/debug/deps/focus_ring_regressions-717bc453da5aa235)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/font_icon_and_shortcut_regressions.rs (target/debug/deps/font_icon_and_shortcut_regressions-5e3e1311b1ecdcf4)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/frame_event_budget_baseline.rs (target/debug/deps/frame_event_budget_baseline-081f494bfce08f5b)
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/frame_event_budget_regressions.rs (target/debug/deps/frame_event_budget_regressions-25edbe5b21b93275)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/fts_search_and_unread_regressions.rs (target/debug/deps/fts_search_and_unread_regressions-f3c6d3f8b406643a)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/generation_cell_regressions.rs (target/debug/deps/generation_cell_regressions-dfc27a6b1f85885c)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/glyph_coverage_regressions.rs (target/debug/deps/glyph_coverage_regressions-7e33a305761951e7)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/group_privacy_toggle_regressions.rs (target/debug/deps/group_privacy_toggle_regressions-0c616a7ceefcc3f3)
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/held_send_result_regressions.rs (target/debug/deps/held_send_result_regressions-2e43843ef0c7c9a8)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/history_cursor_pages.rs (target/debug/deps/history_cursor_pages-bf6e33eaaad636c6)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.87s
+     Running tests/history_pagination_regressions.rs (target/debug/deps/history_pagination_regressions-016585b41b1ed245)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+     Running tests/hit_target_regressions.rs (target/debug/deps/hit_target_regressions-90099435f1c61d28)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/hydrate_match_index.rs (target/debug/deps/hydrate_match_index-6f8ffae92a172ec0)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+     Running tests/image_print_regressions.rs (target/debug/deps/image_print_regressions-b5e622c4ad134647)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.62s
+     Running tests/ime_commit_integration.rs (target/debug/deps/ime_commit_integration-b3f52d6e23305b80)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/in_chat_db_search.rs (target/debug/deps/in_chat_db_search-f13eaeab42475fd8)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.03s
+     Running tests/in_chat_filter.rs (target/debug/deps/in_chat_filter-379b4478ea4218a2)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/load_around_message.rs (target/debug/deps/load_around_message-6e4ec2e2b501ceba)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+     Running tests/location_map_integration.rs (target/debug/deps/location_map_integration-a82f6127b002ab76)
+test result: ok. 32 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.07s
+     Running tests/log_redaction_regressions.rs (target/debug/deps/log_redaction_regressions-25787ab0f2a722f0)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/login_attempt_regressions.rs (target/debug/deps/login_attempt_regressions-28cfb9d70c7b6678)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/login_layout_regressions.rs (target/debug/deps/login_layout_regressions-32a13e4b785c4279)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/login_lock_regressions.rs (target/debug/deps/login_lock_regressions-a3cc6cbc3ab54735)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/macos_ui_regressions.rs (target/debug/deps/macos_ui_regressions-133192a0500b37c8)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/media_audio_latency_regressions.rs (target/debug/deps/media_audio_latency_regressions-632014bd92274573)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/media_owner_regressions.rs (target/debug/deps/media_owner_regressions-7d73753e1c9ec87a)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/media_resources_regressions.rs (target/debug/deps/media_resources_regressions-f75285b4d5919ddb)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/media_rtcp_nack_regressions.rs (target/debug/deps/media_rtcp_nack_regressions-c1dda84224627346)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/mem_compact_regressions.rs (target/debug/deps/mem_compact_regressions-4cafd190c47c3e20)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/member_lookup.rs (target/debug/deps/member_lookup-e9791c649a09358d)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/mention_draft_regressions.rs (target/debug/deps/mention_draft_regressions-abee1e620443e75e)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/message_identity_integration.rs (target/debug/deps/message_identity_integration-aab83e9a5b17c53f)
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+     Running tests/message_reminder_ack_regressions.rs (target/debug/deps/message_reminder_ack_regressions-bca9c5265ee6af42)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/message_search.rs (target/debug/deps/message_search-3f7e145a6e04eb16)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/mute_sync_regressions.rs (target/debug/deps/mute_sync_regressions-f2fed18ba06866c7)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/note_autosave.rs (target/debug/deps/note_autosave-9f38105e7a65a8c3)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/note_board.rs (target/debug/deps/note_board-fcecd692a80c2f05)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/note_board_quick_notes.rs (target/debug/deps/note_board_quick_notes-c7be30dda957d3db)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/note_conversation_files.rs (target/debug/deps/note_conversation_files-a1a5e285b8a1d394)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/note_files.rs (target/debug/deps/note_files-fda386d696fed507)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+     Running tests/note_history.rs (target/debug/deps/note_history-fdc8819984914bb9)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+     Running tests/note_image.rs (target/debug/deps/note_image-99e61ebcec7757c4)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+     Running tests/note_image_work.rs (target/debug/deps/note_image_work-44de41b75466150f)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/note_message.rs (target/debug/deps/note_message-d3a2ce5b72536471)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/note_reminder_work.rs (target/debug/deps/note_reminder_work-a1bb7a4041c9185f)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/note_reminders.rs (target/debug/deps/note_reminders-30465e89860347bc)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running tests/notes_tasks_integration.rs (target/debug/deps/notes_tasks_integration-ec1493fb73065f80)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/notification_text_regressions.rs (target/debug/deps/notification_text_regressions-857d060dd12a1b51)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/oa_ui_regressions.rs (target/debug/deps/oa_ui_regressions-2e9242b48a34ab05)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.09s
+     Running tests/outgoing_echo.rs (target/debug/deps/outgoing_echo-db634045b1f546dd)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+     Running tests/performance_baseline.rs (target/debug/deps/performance_baseline-c64e391ddc6578c1)
+test result: ok. 1 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/persist_ticket_regressions.rs (target/debug/deps/persist_ticket_regressions-4d04ea2e1f79651e)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/personal_notes.rs (target/debug/deps/personal_notes-791a30d108ce458f)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running tests/personal_tasks.rs (target/debug/deps/personal_tasks-077f465d4714205a)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/pin_pending_regressions.rs (target/debug/deps/pin_pending_regressions-06125e3a50bac7e6)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/poll_slot_regressions.rs (target/debug/deps/poll_slot_regressions-f40b5edced58a084)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/poll_state_refresh_regressions.rs (target/debug/deps/poll_state_refresh_regressions-d06ac644723adb35)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/proxy_tunnel_regressions.rs (target/debug/deps/proxy_tunnel_regressions-7c43b21ed04ebad3)
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/qa_cross_platform_regression.rs (target/debug/deps/qa_cross_platform_regression-e1a4980609a7f73e)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/quote_index.rs (target/debug/deps/quote_index-224e032104be9209)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+     Running tests/read_point_regressions.rs (target/debug/deps/read_point_regressions-0b6b7c1826e4afa4)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+     Running tests/rebrand_appearance_regressions.rs (target/debug/deps/rebrand_appearance_regressions-ea33f4619ae2928b)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/reduce_motion_regressions.rs (target/debug/deps/reduce_motion_regressions-bdd3226b573a15d8)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/release_notes.rs (target/debug/deps/release_notes-c69b4a39a803db1a)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/row_layout.rs (target/debug/deps/row_layout-2777c93cfd06ad91)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/scheduled_in_flight_delete_regressions.rs (target/debug/deps/scheduled_in_flight_delete_regressions-172e389e4fb1e447)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/scheduler_safety_regressions.rs (target/debug/deps/scheduler_safety_regressions-148c3227189b20c7)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/script_panel_regressions.rs (target/debug/deps/script_panel_regressions-7a953b514b0338d5)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/send_queue_regressions.rs (target/debug/deps/send_queue_regressions-d8c1062d20c066aa)
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+     Running tests/send_retry_scope_regressions.rs (target/debug/deps/send_retry_scope_regressions-076e201cb257ef56)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/session_vault_regressions.rs (target/debug/deps/session_vault_regressions-c7dba6d3236dda1e)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/shared_controls.rs (target/debug/deps/shared_controls-ae2868d09ccc55bf)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/shared_labels.rs (target/debug/deps/shared_labels-232c1f52762f7fcc)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/sidebar_sync_regressions.rs (target/debug/deps/sidebar_sync_regressions-bc0bc647184bcd8e)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/single_instance_regressions.rs (target/debug/deps/single_instance_regressions-f7b9d6aa49dc6637)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/startup_history_regressions.rs (target/debug/deps/startup_history_regressions-d4e96f9002432b4d)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/storage_isolation_regressions.rs (target/debug/deps/storage_isolation_regressions-9e6a1587fd34416c)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/storage_stats_regressions.rs (target/debug/deps/storage_stats_regressions-818b213dc3df1ea6)
+test reports_rows_and_free_pages_without_content ... FAILED
+thread 'reports_rows_and_free_pages_without_content' (21483) panicked at tests/storage_stats_regressions.rs:27:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/store_jobs.rs (target/debug/deps/store_jobs-14b1ca617d76f2b9)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+     Running tests/store_jobs_reply_regressions.rs (target/debug/deps/store_jobs_reply_regressions-e133867bb36ae2f2)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+     Running tests/streaming_and_sync_limits_regressions.rs (target/debug/deps/streaming_and_sync_limits_regressions-556e764bc9b5eaad)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running tests/switch_flag_release_regressions.rs (target/debug/deps/switch_flag_release_regressions-81c4c1fa52425093)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/sync_photo_album_regressions.rs (target/debug/deps/sync_photo_album_regressions-2c64024e7c690585)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/sync_protocol_regressions.rs (target/debug/deps/sync_protocol_regressions-0ffd5a4c706d9ee3)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/sync_v2_crypto_regressions.rs (target/debug/deps/sync_v2_crypto_regressions-b5ecd21ae66f97da)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/sync_v2_integration.rs (target/debug/deps/sync_v2_integration-5f37d43cd474df08)
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+     Running tests/sync_v2_protocol_regressions.rs (target/debug/deps/sync_v2_protocol_regressions-fc483ee21236d134)
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+     Running tests/task_board.rs (target/debug/deps/task_board-81b34440da7bde16)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/task_editor.rs (target/debug/deps/task_editor-619468f22e71c452)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/task_files.rs (target/debug/deps/task_files-9587d2b26d2c17cd)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/task_periods.rs (target/debug/deps/task_periods-8678b9dd4382c3dd)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/task_quick_add.rs (target/debug/deps/task_quick_add-c7a439673c0c090b)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/task_reminders.rs (target/debug/deps/task_reminders-5b35b743c6e984a3)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/task_work.rs (target/debug/deps/task_work-9b1571bcffb50226)
+test result_completed_after_identity_change_is_not_accepted ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/test_message_forward.rs (target/debug/deps/test_message_forward-22337bc666c71035)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/text_norm_regressions.rs (target/debug/deps/text_norm_regressions-fccfe94c196e093b)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/tg_bridge_progress_regressions.rs (target/debug/deps/tg_bridge_progress_regressions-0c0e8b4ad5bf1e10)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/theme_contrast_regressions.rs (target/debug/deps/theme_contrast_regressions-41e8cdbeafded8c2)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/thread_persist_batches.rs (target/debug/deps/thread_persist_batches-5bffec0e7ca70b06)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/thread_switch_draft_regressions.rs (target/debug/deps/thread_switch_draft_regressions-ec65bcfa5255af3a)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/toast_regressions.rs (target/debug/deps/toast_regressions-d7023aff12f19a6f)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/tui_opencode_regressions.rs (target/debug/deps/tui_opencode_regressions-3675ac02732b0d3a)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/type_scale_regressions.rs (target/debug/deps/type_scale_regressions-f21be6144d1c317a)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/ui_frame_stats.rs (target/debug/deps/ui_frame_stats-95b8044d64fdf0c1)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/ui_media_issue_regressions.rs (target/debug/deps/ui_media_issue_regressions-938903e5562b8871)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+     Running tests/ui_perf.rs (target/debug/deps/ui_perf-412229602415858f)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/updater_regressions.rs (target/debug/deps/updater_regressions-3131bb82d833dae5)
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/video_quality_regressions.rs (target/debug/deps/video_quality_regressions-3ea6a36c0558f72e)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/wave1_pr_regressions.rs (target/debug/deps/wave1_pr_regressions-76b08ab2abb75935)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/workspace_layout_regressions.rs (target/debug/deps/workspace_layout_regressions-31e20ed977bdbdf9)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/ws_active_slot_regressions.rs (target/debug/deps/ws_active_slot_regressions-4132acb14bea8396)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/ws_retry_regressions.rs (target/debug/deps/ws_retry_regressions-3e397962b74fbb2e)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/ws_stall_regressions.rs (target/debug/deps/ws_stall_regressions-a34b82da8518aa4c)
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/ws_supervisor_regressions.rs (target/debug/deps/ws_supervisor_regressions-8f6c34810746d7b2)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/zinstant_oa_regressions.rs (target/debug/deps/zinstant_oa_regressions-16e99213eeb59188)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+# Ghi chú: storage_stats_regressions hỏng ở lần chạy đầy đủ vì giả định freelist=0 sau khi mở DB; đã sửa test (so tương đối), chạy lại:
+test result: ok. 1 passed; 0 failed

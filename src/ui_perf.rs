@@ -61,9 +61,11 @@ const ORDER: [&str; 10] = [
 /// Per-frame counters, kept as the largest value seen in the frame:
 /// `messages` in RAM for the open conversation, `filtered` search/starred results, `rows`
 /// drawn, `passes` run by egui (more than 1 after `request_discard`), `events` handled,
-/// `event_age_us` of the oldest event when its pass began, and `draw_latency_us` from
-/// receiving a message update to the next drawn chat list.
-pub const COUNTERS: [&str; 7] = [
+/// `event_age_us` of the oldest event when its pass began, `draw_latency_us` from
+/// receiving a message update to the next drawn chat list, `events_deferred` (1 when the
+/// frame's event budget ran out with events still queued) and `events_coalesced` (live batches
+/// folded into the batch before them).
+pub const COUNTERS: [&str; 9] = [
     "messages",
     "filtered",
     "rows",
@@ -71,6 +73,8 @@ pub const COUNTERS: [&str; 7] = [
     "events",
     "event_age_us",
     "draw_latency_us",
+    "events_deferred",
+    "events_coalesced",
 ];
 
 /// The parent stage that already contains `name`, if `name` is a sub-stage.
@@ -419,6 +423,19 @@ fn event_epoch() -> Instant {
 pub fn mark_event_sent() {
     let stamp = micros(Instant::now().saturating_duration_since(event_epoch())).saturating_add(1);
     let _ = OLDEST_SENT.compare_exchange(0, stamp, Ordering::Relaxed, Ordering::Relaxed);
+}
+
+/// Put back the send time of the oldest event still queued after a drain that stopped early, so
+/// the next pass reports its full age. An event sent meanwhile keeps the stamp only if older.
+pub fn keep_oldest_event(sent: Instant) {
+    let stamp = micros(sent.saturating_duration_since(event_epoch())).saturating_add(1);
+    let mut current = OLDEST_SENT.load(Ordering::Relaxed);
+    while current == 0 || stamp < current {
+        match OLDEST_SENT.compare_exchange_weak(current, stamp, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => break,
+            Err(seen) => current = seen,
+        }
+    }
 }
 
 /// Age at `now` of the oldest event sent since the last call, and clear the stamp. Call it

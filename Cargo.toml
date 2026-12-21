@@ -132,6 +132,10 @@ name = "call_probe"
 path = "src/bin/call_probe.rs"
 
 [[bin]]
+name = "db_stats"
+path = "src/bin/db_stats.rs"
+
+[[bin]]
 name = "view_feed"
 path = "src/bin/view_feed.rs"
 

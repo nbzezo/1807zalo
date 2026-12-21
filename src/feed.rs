@@ -6,6 +6,7 @@
 //! - Đóng gói binary RequestPacket chuẩn bytecode Zalo (`pw0.e`: cmd=1230/subcmd=6, `mw0.c`: cmd=2030/subcmd=0, `o41.g`: cmd=1234/2045)
 //! - Nạp và hợp nhất bài viết Nhật ký thực tế + trạng thái like/comment thời gian thực từ SQLite (`timeline_feed_1`, `user_feed`, `table_feed_real_time_like_comment`)
 
+use crate::api_call::{has_zero_code, ApiError};
 use anyhow::{anyhow, Result};
 use chrono::{FixedOffset, TimeZone};
 use serde::{Deserialize, Serialize};
@@ -615,18 +616,13 @@ impl crate::session::Session {
             "avatar_size": 240,
             "imei": self.imei,
         });
-        if let Ok(enc) = self.encoded_params(&body) {
-            let url = format!(
-                "{}/api/social/profile/me-v2?{}&params={enc}&os=8",
-                self.domains.profile,
-                self.common_params()
-            );
-            if let Ok(resp) = self.get(&url).await {
-                let dec = self.maybe_decrypt(resp, self.session_key_bytes()).await;
-                if dec.get("error_code").and_then(Value::as_i64) == Some(0) {
-                    if let Some(p) = parse_my_social_profile_response(&my_uid, &dec) {
-                        return Ok(p);
-                    }
+        if let Ok(dec) = self
+            .call_get(&self.domains.profile, "/api/social/profile/me-v2", &body, "&os=8")
+            .await
+        {
+            if has_zero_code(&dec) {
+                if let Some(p) = parse_my_social_profile_response(&my_uid, &dec) {
+                    return Ok(p);
                 }
             }
         }
@@ -643,21 +639,21 @@ impl crate::session::Session {
             "imei": self.imei,
         });
 
-        let enc = self.encoded_params(&body)?;
-        let url = format!(
-            "{}/api/social/friend/getprofiles?{}&params={enc}&os=8",
-            self.domains.profile,
-            self.common_params()
-        );
-
-        let resp = self.get(&url).await?;
-        let dec = self.maybe_decrypt(resp, self.session_key_bytes()).await;
-
-        if dec.get("error_code").and_then(Value::as_i64) == Some(0) {
-            if let Some(p) = parse_friend_social_profile_response(&clean_target, &dec) {
-                return Ok(p);
+        let first = match self
+            .call_get(&self.domains.profile, "/api/social/friend/getprofiles", &body, "&os=8")
+            .await
+        {
+            Ok(dec) => {
+                if has_zero_code(&dec) {
+                    if let Some(p) = parse_friend_social_profile_response(&clean_target, &dec) {
+                        return Ok(p);
+                    }
+                }
+                "thiếu dữ liệu hồ sơ".to_string()
             }
-        }
+            Err(e @ (ApiError::NotLoggedIn | ApiError::Transport(_) | ApiError::Rejected { .. })) => return Err(e.into_anyhow()),
+            Err(e) => e.to_string(),
+        };
 
         // Fallback sang batch v2 cho 1 UID nếu endpoint v1 trả lỗi
         if let Ok(mut list) = self
@@ -669,9 +665,7 @@ impl crate::session::Session {
             }
         }
 
-        Err(anyhow!(
-            "Server returned error or missing data for uid {target_uid}: {dec}"
-        ))
+        Err(anyhow!("Không lấy được hồ sơ của {target_uid}: {first}"))
     }
 
     /// Lấy kho ảnh Nhật ký cá nhân (CDN zpsocial)
@@ -682,15 +676,14 @@ impl crate::session::Session {
             "imei": self.imei,
         });
 
-        let enc = self.encoded_params(&body)?;
-        let url = format!(
-            "{}/api/social/avatar-list?{}&params={enc}&os=8",
-            self.domains.profile,
-            self.common_params()
-        );
-
-        let resp = self.get(&url).await?;
-        let dec = self.maybe_decrypt(resp, self.session_key_bytes()).await;
+        let dec = match self
+            .call_get(&self.domains.profile, "/api/social/avatar-list", &body, "&os=8")
+            .await
+        {
+            Ok(dec) => dec,
+            Err(e @ (ApiError::NotLoggedIn | ApiError::Transport(_) | ApiError::Rejected { .. })) => return Err(e.into_anyhow()),
+            Err(_) => return Ok(Vec::new()),
+        };
 
         let mut photos = Vec::new();
         if let Some(photo_arr) = dec
@@ -759,15 +752,14 @@ impl crate::session::Session {
                 "show_online_status": 1,
                 "imei": self.imei,
             });
-            let enc = self.encoded_params(&body)?;
-            let url = format!(
-                "{}/api/social/friend/getprofiles/v2?{}",
-                self.domains.profile,
-                self.common_params()
-            );
-            let form = format!("params={enc}");
-            let resp = self.post_form(&url, form).await?;
-            let dec = self.maybe_decrypt(resp, self.session_key_bytes()).await;
+            let dec = match self
+                .call_post(&self.domains.profile, "/api/social/friend/getprofiles/v2", &body)
+                .await
+            {
+                Ok(dec) => dec,
+                Err(e @ (ApiError::NotLoggedIn | ApiError::Transport(_) | ApiError::Rejected { .. })) => return Err(e.into_anyhow()),
+                Err(_) => continue,
+            };
 
             for p in parse_social_profiles_batch_response(&dec) {
                 if let Some(&existing_idx) = idx_by_uid.get(&p.uid) {

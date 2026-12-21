@@ -1,0 +1,36 @@
+# Tiến độ Đợt 3 – Hiệu năng và cấu trúc (phiên cloud)
+
+- Nhánh: `claude/confident-allen-fzlh16` (nhánh được chỉ định cho phiên), tách từ `origin/main` = 93bdae0.
+- Môi trường: Linux, 4 lõi. Không có Codex hay jev: thay bằng tự soát và subagent soát độc lập (mục 5 của yêu cầu phiên).
+
+## Chuẩn bị môi trường
+
+- Build lần đầu hỏng vì thiếu `alsa-sys`. Đã cài bằng `apt-get`, theo danh sách gói của `.github/workflows/ci.yml`:
+  - `libasound2-dev`, `pkg-config`, `nasm`, `cmake`;
+  - `libxcb-render0-dev`, `libxcb-shape0-dev`, `libxcb-xfixes0-dev`, `libxkbcommon-dev`;
+  - `libssl-dev`, `libgtk-3-dev`;
+  - và `libwayland-dev`, `libx11-dev`, `libxcursor-dev`, `libxrandr-dev`, `libxi-dev`, `libgl1-mesa-dev`, `libfontconfig1-dev`, `libdbus-1-dev`.
+- `.cargo/config.toml` đã đặt `CMAKE_POLICY_VERSION_MINIMUM=3.5`.
+
+## Phối hợp với nhóm A/B (kiểm lúc bắt đầu)
+
+- `origin/handoff/dot1-nhom-ab` chỉ có một commit tài liệu bàn giao (2c61f7f). **A1, A2, F-T7-3 chưa vào `origin/main`.**
+- Theo mục 4 của yêu cầu phiên, các việc sau được làm sau cùng hoặc hoãn:
+  - P1, P2, P3, P10 hoãn vì đụng đúng migration và trigger mà A1 sửa. P2 nằm trong chuỗi P1→P2→P3→P10.
+  - P8 dừng vì A2 và F-T7-3 chưa vào `main`.
+- Kiểm lại trước mỗi việc bằng `git fetch`.
+
+## Nhật ký
+
+| Bước | Trạng thái | Ghi chú |
+|---|---|---|
+| Đo nền | xong | `dot3/do-nen.md`, `dot3/huong-dan-do-tren-may.md`. Thêm công cụ `db_stats` và `storage_stats`. Sửa `performance_baseline` để đo `search_messages_advanced`. Có DB giả 200k tin / 2k hội thoại. |
+| P5 | xong | `dot3/P5-*`. Có subagent phản biện thiết kế: 6 điểm, đã xử lý (một điểm bác vì sai). |
+| P6 | đo xong, không sửa mã | `dot3/P6-so-do.md`. Dựng lại danh sách ≤ 1,4 ms; tra ID khoảng 8,5 µs. Không đáng làm khi so với rủi ro "nhiều chỗ ghi". Có điều kiện mở lại. |
+| P4 | xong (một phần theo thiết kế) | `dot3/P4-*`. Luật R15 đếm chỗ mở SQLite trên luồng giao diện theo ngữ cảnh gọi: 40 → 36. Chuyển 4 lần làm mới chỉ đọc sang `store_jobs`. Phản biện subagent: 1 lỗi thật (chuông tự gửi), đã sửa. |
+| P9 | xong một phần | `dot3/P9-*`. Làm U4 (tìm kiếm giữ ID tin, 3 trạng thái) và U10 (từ ngữ). U3, U8, U9 chờ P8; U11, U12 không kiểm được trên Linux. |
+| P7 | xong lát đầu | `dot3/P7-*`. `ApiError` có kiểu, `Session::call_get`/`call_post`, nhóm hồ sơ mạng xã hội. Gói tin giống từng byte. Phản biện subagent: 2 điểm hành vi, đã sửa. |
+| Tài liệu | xong | KIEN_TRUC_HE_THONG (thêm mục mô hình đe doạ), DA_BIET sinh lại, AGENTS.md có R15. |
+| P4 đợt 2 | xong | `dot3/P4b-*`. R15 36 → 32: ghi "Đã lưu" qua `store_jobs`, đọc "Lịch sử sửa" qua `store_reads`. |
+| P7 đợt 2 | xong | `dot3/P7b-*`. Nhóm kết bạn (7 lời gọi) qua `call_*_payload`; `ApiError::Transport` giữ nguyên lỗi gốc. Phản biện subagent: 1 thay đổi hành vi (giải mã hỏng thành lỗi), giữ có chủ đích và ghi lý do. |
+| P7 đợt 3 | xong | `dot3/P7c-*`. Nhóm cài đặt hội thoại (ghim, chưa đọc, tắt thông báo, ẩn, xoá, rời nhóm, lưu trữ: 11 lời gọi). Thêm `call_*_payload_at` cho endpoint có dự phòng. Phản biện subagent: gói tin giống từng byte, không thêm thay đổi hành vi ngoài "giải mã hỏng thành lỗi". |

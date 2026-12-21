@@ -117,6 +117,25 @@ FONT_SIZE_LITERAL_RE = re.compile(
 )
 
 
+# R15: SQLite opened on the UI thread. Each open in GUI code (worker.rs excluded) is judged by
+# its calling context, not its file: inside a closure handed to a background runner, or in a
+# function every caller of which is such a context, it is off the UI thread. The rest may only
+# shrink (P4 of batch 3 moved the display refreshes to `store_jobs`).
+MAX_UI_THREAD_DB_OPENS = 32
+DB_OPEN_RE = re.compile(
+    r"MessageStore::(?:open|open_no_migrate|open_for_backup_account)\s*\("
+    r"|rusqlite::Connection::open"
+    # Library helpers that open the database from a path themselves.
+    r"|scheduler::(?:schedule_message|list_pending_scheduled|update_scheduled_message"
+    r"|cancel_scheduled_message|claim_due_scheduled_messages|release_claimed_in"
+    r"|mark_scheduled_sent|mark_scheduled_failed|begin_send|recover_stale_sending_messages)\s*\("
+)
+BACKGROUND_RUNNER_RE = re.compile(
+    r"thread::spawn|thread::Builder|spawn_blocking|tokio::spawn|\.spawn\("
+    r"|\.submit\(|submit_with_reply\("
+)
+
+
 @dataclass
 class Violation:
     rule: str
@@ -671,7 +690,216 @@ def check_r12_canonical_group_id_boundary() -> list[Violation]:
                     )
                 )
     return violations
+_RAW_STR_RE = re.compile(r'b?r(#*)"')
+_CHAR_RE = re.compile(r"'(\\.[^']{0,8}|[^'\\])'")
+_FN_RE = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def mask_rust(text: str) -> str:
+    """Blank comments, strings and char literals (newlines kept) so brackets can be matched."""
+    out = list(text)
+    i, n = 0, len(text)
+
+    def blank(a: int, b: int) -> None:
+        for k in range(a, b):
+            if out[k] != "\n":
+                out[k] = " "
+
+    while i < n:
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            blank(i, j)
+            i = j
+            continue
+        if text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            blank(i, j)
+            i = j
+            continue
+        m = _RAW_STR_RE.match(text, i)
+        if m and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+            end = '"' + m.group(1)
+            j = text.find(end, i + len(m.group(0)))
+            j = n if j < 0 else j + len(end)
+            blank(i + len(m.group(0)), max(i + len(m.group(0)), j - len(end)))
+            i = j
+            continue
+        if text[i] == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            blank(i + 1, min(j, n))
+            i = j + 1
+            continue
+        if text[i] == "'":
+            m = _CHAR_RE.match(text, i)
+            if m:
+                blank(i + 1, i + len(m.group(0)) - 1)
+                i += len(m.group(0))
+                continue
+        i += 1
+    return "".join(out)
+
+
+def _enclosing(code: str, positions: list[int]) -> dict[int, list[int]]:
+    """Open-bracket positions enclosing each of `positions` (outermost first)."""
+    targets = sorted(set(positions))
+    found: dict[int, list[int]] = {}
+    stack: list[int] = []
+    ti = 0
+    for i, c in enumerate(code):
+        while ti < len(targets) and targets[ti] == i:
+            found[i] = list(stack)
+            ti += 1
+        if c in "({[":
+            stack.append(i)
+        elif c in ")}]" and stack:
+            stack.pop()
+    return found
+
+
+def _header(code: str, opener: int) -> str:
+    """Text that introduces the block or call opened at `opener` (since the previous ; { })."""
+    window = code[max(0, opener - 600) : opener + 1]
+    cut = max(window.rfind(ch, 0, len(window) - 1) for ch in ";{}")
+    return window[cut + 1 :]
+
+
+def _context(code: str, enclosing: list[int]) -> tuple[bool, str | None]:
+    """(inside a background runner, innermost enclosing fn name)."""
+    fn_name = None
+    for opener in reversed(enclosing):
+        head = _header(code, opener)
+        if fn_name is None and code[opener] == "{":
+            fm = _FN_RE.search(head)
+            if fm:
+                fn_name = fm.group(1)
+                # A fn item ends the closure chain: what calls it decides.
+                return False, fn_name
+        if BACKGROUND_RUNNER_RE.search(head):
+            return True, fn_name
+    return False, fn_name
+
+
+def ui_thread_db_opens(sources: dict[str, str], background_files: set[str]) -> list[tuple[str, int, str | None]]:
+    """DB opens in `sources` (path -> text) that run on the UI thread.
+
+    An open is off the UI thread when a closure around it is handed to a background runner, when
+    its file is in `background_files`, or when its enclosing function is only ever called from
+    such places (followed through up to four calling functions).
+    """
+    masked = {path: mask_rust(text) for path, text in sources.items()}
+    calls: dict[str, list[tuple[str, int]]] = {}
+    call_re = re.compile(r"(?<![A-Za-z0-9_])(?:self\.|Self::|super::)?([a-z_][a-z0-9_]*)\s*\(")
+    for path, code in masked.items():
+        for m in call_re.finditer(code):
+            before = code[max(0, m.start() - 3) : m.start()]
+            if before.endswith("fn "):
+                continue
+            # `x.name(` is a method of another value (e.g. `hasher.update(`), not this function.
+            qualified = m.group(0).startswith(("self.", "Self::", "super::"))
+            if not qualified and code[m.start() - 1 : m.start()] == ".":
+                continue
+            calls.setdefault(m.group(1), []).append((path, m.start(1)))
+    enclosing_cache: dict[str, dict[int, list[int]]] = {}
+
+    def context_at(path: str, pos: int) -> tuple[bool, str | None]:
+        if path in background_files:
+            return True, None
+        cache = enclosing_cache.setdefault(path, {})
+        if pos not in cache:
+            cache.update(_enclosing(masked[path], [pos]))
+        return _context(masked[path], cache[pos])
+
+    def off_ui(path: str, pos: int, depth: int, seen: frozenset[str]) -> bool:
+        background, fn_name = context_at(path, pos)
+        if background:
+            return True
+        if fn_name is None or depth == 0 or fn_name in seen or fn_name == "main":
+            return False
+        sites = calls.get(fn_name, [])
+        if not sites:
+            return False
+        return all(off_ui(p, q, depth - 1, seen | {fn_name}) for p, q in sites)
+
+    result = []
+    for path, code in masked.items():
+        if path in background_files:
+            continue
+        for m in DB_OPEN_RE.finditer(code):
+            if not off_ui(path, m.start(), 4, frozenset()):
+                line = code.count("\n", 0, m.start()) + 1
+                result.append((path, line, context_at(path, m.start())[1]))
+    return result
+
+
+def _r15_self_test() -> list[str]:
+    """Fixtures the R15 analysis must classify right; a failure here fails R15."""
+    fixture = {
+        "a.rs": (
+            "fn on_click(&mut self) { let s = MessageStore::open(&db); }\n"
+            "fn bg(&self) { std::thread::spawn(move || { let s = MessageStore::open(&db); }); }\n"
+            "fn job(&self) { crate::store_jobs::shared().submit_with_reply(db, \"l\", move |st| { MessageStore::open(&x) }, |r| {}); }\n"
+            "fn helper(db: &str) { let s = MessageStore::open(db); }\n"
+            "fn caller(&self) { std::thread::spawn(move || { helper(&db); }); }\n"
+            "fn shared(db: &str) { let s = MessageStore::open(db); }\n"
+            "fn ui_caller(&self) { shared(&db); }\n"
+            "fn bg_caller(&self) { std::thread::spawn(move || shared(&db)); }\n"
+            "fn update(&mut self) { let s = MessageStore::open(&db); }\n"
+            "fn other(&self) { std::thread::spawn(move || hasher.update(&db)); }\n"
+            "fn quoted(&self) { let t = \"MessageStore::open(\"; let c = '{'; }\n"
+        ),
+        "worker.rs": "fn w() { MessageStore::open(&db); }\n",
+    }
+    found = {(p, line) for p, line, _ in ui_thread_db_opens(fixture, {"worker.rs"})}
+    expected = {("a.rs", 1), ("a.rs", 6), ("a.rs", 9)}
+    if found != expected:
+        return [f"R15 analysis self-test: expected UI-thread opens {sorted(expected)}, got {sorted(found)}"]
+    return []
+
+
+def check_r15_ui_thread_db_opens() -> list[Violation]:
+    errors = _r15_self_test()
+    if errors:
+        return [
+            Violation(
+                rule="R15:ui-thread-db-open",
+                location="scripts/check_invariants.py",
+                snippet=errors[0],
+                fix_hint="FIX ROOT CAUSE: repair the context analysis of R15 before trusting its count.",
+            )
+        ]
+    sources = {
+        path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8") for path in GUI_FILES
+    }
+    sites = ui_thread_db_opens(sources, {"src/gui/worker.rs"})
+    if len(sites) <= MAX_UI_THREAD_DB_OPENS:
+        return []
+    listing = ", ".join(f"{p}:{line}" for p, line, _ in sites)
+    return [
+        Violation(
+            rule="R15:ui-thread-db-open",
+            location=f"{len(sites)} > limit {MAX_UI_THREAD_DB_OPENS}",
+            snippet=listing,
+            fix_hint=(
+                "FIX ROOT CAUSE: Do not open SQLite on the UI thread. Queue the work with "
+                "`crate::store_jobs::shared().submit_with_reply` and apply the result from a GuiEvent "
+                f"checked against the account stamp (limit <= {MAX_UI_THREAD_DB_OPENS})."
+            ),
+        )
+    ]
+
+
 def main() -> int:
+    if "--list-ui-db-opens" in sys.argv:
+        sources = {
+            path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8") for path in GUI_FILES
+        }
+        for p, line, fn_name in ui_thread_db_opens(sources, {"src/gui/worker.rs"}):
+            print(f"{p}:{line} fn={fn_name}")
+        return 0
     checks = [
         ("R1 Panic-free GUI (.unwrap/.expect)", check_r1_no_gui_unwrap),
         ("R2 Safe dynamic .clamp(min, max)", check_r2_safe_clamp),
@@ -690,6 +918,7 @@ def main() -> int:
         ("R12 Canonical group ID boundary (group_wire_id)", check_r12_canonical_group_id_boundary),
         (f"R13 Font size literal ratchet (<= {MAX_FONT_SIZE_LITERALS})", check_r13_font_size_literals),
         (f"R14 Palette-only colors ratchet (<= {MAX_HARDCODED_COLORS})", check_r14_palette_only),
+        (f"R15 UI-thread SQLite open ratchet (<= {MAX_UI_THREAD_DB_OPENS})", check_r15_ui_thread_db_opens),
     ]
 
     all_violations: list[Violation] = []

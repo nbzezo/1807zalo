@@ -1,0 +1,20 @@
+error[E0432]: unresolved import `zalo_rust::store_reads::announces_auto_send`
+  --> tests/ui_store_reads_regressions.rs:98:9
+   |
+98 |     use zalo_rust::store_reads::announces_auto_send;
+--
+error[E0559]: variant `StoreReadKind::Scheduled` has no field named `announce_sent`
+  --> tests/ui_store_reads_regressions.rs:29:69
+   |
+29 |     let StoreRead::Scheduled(rows) = run(StoreReadKind::Scheduled { announce_sent: false }, &st, "1").unwrap() else {
+--
+error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+  --> tests/ui_store_reads_regressions.rs:72:13
+   |
+72 |     assert!(applies(&origin, "1", 7));
+--
+error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+  --> tests/ui_store_reads_regressions.rs:73:14
+   |
+73 |     assert!(!applies(&origin, "1", 8), "a new turn of the same account");
+--

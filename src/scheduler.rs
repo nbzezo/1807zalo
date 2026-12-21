@@ -439,7 +439,7 @@ pub fn list_pending_scheduled(
     list_pending_scheduled_on(&conn, thread_id)
 }
 
-pub(crate) fn list_pending_scheduled_on(
+pub fn list_pending_scheduled_on(
     conn: &Connection,
     thread_id: Option<&str>,
 ) -> Result<Vec<ScheduledMessage>> {

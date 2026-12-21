@@ -1,0 +1,17 @@
+[PASS] R1 Panic-free GUI (.unwrap/.expect)
+[PASS] R2 Safe dynamic .clamp(min, max)
+[PASS] R3 Layer boundaries (non-GUI -> GUI)
+[PASS] R4 No UI sleep & no HACK/WORKAROUND comments
+[PASS] R5 Session/data & git tracking hygiene
+[PASS] R6 Regular comment ratchet (<= 1238)
+[PASS] R7 Manual GUI timer ratchet (<= 33)
+[PASS] R8 Custom popup on Windows (no PowerShell notify)
+[PASS] R9 Single source of truth for Zalo hosts (endpoints.rs)
+[PASS] R10 Lint suppression ratchet (allow attributes)
+[PASS] R11 Legacy top-level re-notes prohibition
+[PASS] R12 Canonical group ID boundary (group_wire_id)
+[PASS] R13 Font size literal ratchet (<= 0)
+[PASS] R14 Palette-only colors ratchet (<= 0)
+[PASS] R15 UI-thread SQLite open ratchet (<= 36)
+
+All repository invariants satisfied (0 violations).

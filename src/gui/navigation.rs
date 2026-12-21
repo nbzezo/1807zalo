@@ -29,7 +29,7 @@ pub const NAVIGATION_SHORTCUTS: [Shortcut; 5] = [
     Shortcut { keys: "Ctrl+K", action: "Chuyển nhanh tới hội thoại" },
     Shortcut { keys: "Alt+↑ / Alt+↓", action: "Hội thoại trước / sau" },
     Shortcut { keys: "Alt+Shift+↑ / Alt+Shift+↓", action: "Hội thoại chưa đọc trước / sau" },
-    Shortcut { keys: "Esc", action: "Đóng popover → Info Drawer → hộp tìm kiếm" },
+    Shortcut { keys: "Esc", action: "Đóng cửa sổ nổi → bảng thông tin → hộp tìm kiếm" },
     Shortcut { keys: "Ctrl+/", action: "Bảng phím tắt" },
 ];
 
@@ -46,7 +46,7 @@ pub const CHEAT_SHEET: [Shortcut; 14] = [
     Shortcut { keys: "Ctrl+L", action: "Khoá ứng dụng" },
     Shortcut { keys: "Ctrl+Shift+P", action: "Cài đặt quyền riêng tư" },
     Shortcut { keys: "Ctrl+Shift+N", action: "Ghi nhanh một ghi chú ở mọi màn hình" },
-    Shortcut { keys: "Esc", action: "Đóng popover → Info Drawer → hộp tìm kiếm" },
+    Shortcut { keys: "Esc", action: "Đóng cửa sổ nổi → bảng thông tin → hộp tìm kiếm" },
     Shortcut { keys: "Ctrl+/", action: "Bảng phím tắt" },
     Shortcut { keys: "Ctrl+Q", action: "Thoát" },
 ];

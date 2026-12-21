@@ -1,0 +1,74 @@
+//! Display refreshes of the GUI that read the account database on the store writer thread.
+//!
+//! The GUI used to open SQLite on the UI thread for these lists. It now queues a
+//! [`StoreReadKind`] through `store_jobs::submit_with_reply`, stamped with the account turn
+//! that asked, and applies the [`StoreRead`] only if [`applies`] still holds when it arrives.
+//! Reads queue behind the writes submitted before them, so they see those writes.
+
+use std::collections::HashMap;
+
+use anyhow::Result;
+
+use crate::account_manager::AccountStamp;
+use crate::scheduler::ScheduledMessage;
+use crate::store::{MessageEditRecord, MessageStore, SavedItem};
+
+/// What to read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StoreReadKind {
+    /// Scheduled messages still waiting (pending, sending, failed). `announce_sent` is set when
+    /// the worker reported a send, so a shorter list means it went out on its own.
+    Scheduled { announce_sent: bool },
+    /// The whole "Đã lưu" box.
+    Saved,
+    /// Saved items whose reminder is due at `now_sec`.
+    DueSaved { now_sec: i64 },
+    /// Items per shared label of the account.
+    LabelUsage,
+    /// Earlier texts of one edited message ("Lịch sử sửa").
+    EditHistory { msg_id: String },
+}
+
+/// The rows read for one [`StoreReadKind`].
+#[derive(Debug)]
+pub enum StoreRead {
+    Scheduled(Vec<ScheduledMessage>),
+    Saved(Vec<SavedItem>),
+    DueSaved(Vec<SavedItem>),
+    LabelUsage(HashMap<i64, usize>),
+    EditHistory { msg_id: String, rows: Vec<MessageEditRecord> },
+}
+
+/// Run `kind` against `store` for `account`.
+///
+/// # Errors
+/// Returns the SQLite error of the read.
+pub fn run(kind: StoreReadKind, store: &MessageStore, account: &str) -> Result<StoreRead> {
+    Ok(match kind {
+        StoreReadKind::Scheduled { .. } => {
+            StoreRead::Scheduled(crate::scheduler::list_pending_scheduled_on(&store.conn, None)?)
+        }
+        StoreReadKind::Saved => StoreRead::Saved(store.list_saved_items()),
+        StoreReadKind::DueSaved { now_sec } => StoreRead::DueSaved(store.due_saved_items(now_sec)),
+        StoreReadKind::EditHistory { msg_id } => {
+            let rows = store.list_message_edits(&msg_id);
+            StoreRead::EditHistory { msg_id, rows }
+        }
+        StoreReadKind::LabelUsage => {
+            StoreRead::LabelUsage(crate::labels::Labels::new(&store.conn, account)?.usage()?)
+        }
+    })
+}
+
+/// Whether a read stamped `origin` may change what the GUI shows for `gui_uin` / `gui_epoch`:
+/// the same account turn. A switch that is still in flight keeps the turn, so a switch that
+/// fails does not lose the reply; one that succeeds starts a new turn and drops it.
+pub fn applies(origin: &AccountStamp, gui_uin: &str, gui_epoch: u64) -> bool {
+    crate::account_bind::result_applies(origin, gui_uin, gui_epoch)
+}
+
+/// Whether applying a scheduled list of `new_len` rows over `prev_len` means the worker sent
+/// a scheduled message on its own (chime and toast).
+pub fn announces_auto_send(kind: &StoreReadKind, prev_len: usize, new_len: usize) -> bool {
+    matches!(kind, StoreReadKind::Scheduled { announce_sent: true }) && new_len < prev_len
+}

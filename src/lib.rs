@@ -15,6 +15,7 @@ pub mod clock;
 pub mod crypto;
 pub mod doc_preview;
 pub mod endpoints;
+pub mod event_budget;
 pub mod feed;
 pub mod generation_cell;
 pub mod gui;
@@ -78,9 +79,11 @@ pub mod connection_state;
 /// Pure decisions of the GUI's WebSocket supervisor (identity, cooldown, rejection policy).
 pub mod ws_supervisor;
 pub mod storage_manager;
+pub mod storage_stats;
 pub mod store;
 /// Ordered background SQLite writes requested by the UI thread.
 pub mod store_jobs;
+pub mod store_reads;
 /// Pure Sync V2 protobuf decoder, message/conversation normalizer, and bounded decompression.
 pub mod sync_proto;
 /// Typed, `sync_id`-keyed Sync V2 session state machine and Idle/Active timer engine.
@@ -92,6 +95,7 @@ pub mod system_font;
 pub mod system_motion;
 /// Display-side Unicode normalization (NFC) for text rendered without a shaper.
 pub mod text_norm;
+pub mod saved_accounts_cache;
 pub mod saved_view;
 pub mod thread_delete;
 pub mod switch_hold;
@@ -123,6 +127,7 @@ pub mod updater;
 pub mod scheduler;
 /// Local HTTP REST API, MCP JSON-RPC 2.0 server, and auto-reply rules (#35).
 pub mod agent;
+pub mod api_call;
 pub mod api_mcp;
 pub mod auth;
 pub mod llm;

@@ -1294,6 +1294,9 @@ impl ZaloGuiApp {
             // Destructive and irreversible, so it asks first.
             self.wipe_confirm_open = true;
         }
+        if switch_target.is_some() || add_account {
+            self.drain_event_backlog(ctx);
+        }
         if let Some(target_uin) = switch_target {
             self.switch_to_saved_account(target_uin);
             close_menu = true;
@@ -3839,15 +3842,20 @@ impl ZaloGuiApp {
                                                             );
                                                             ui.add_space(6.0);
 
-                                                            let saved = crate::account_manager::list_saved_accounts(&self.user_uin);
+                                                            let saved = self.saved_accounts_for_frame(ui.ctx());
                                                             let mut delete_target: Option<String> = None;
 
                                                             if saved.is_empty() {
                                                                 settings_card_frame(pal).show(ui, |ui| {
                                                                     ui.set_min_width(card_w);
                                                                     ui.set_max_width(card_w);
+                                                                    let empty_text = if self.saved_accounts.loaded() {
+                                                                        "Chưa có tài khoản khác được lưu trên thiết bị."
+                                                                    } else {
+                                                                        "Đang tải danh sách tài khoản…"
+                                                                    };
                                                                     ui.label(
-                                                                        RichText::new("Chưa có tài khoản khác được lưu trên thiết bị.")
+                                                                        RichText::new(empty_text)
                                                                             .role(TextRole::Label)
                                                                             .color(pal.text_muted),
                                                                     );
@@ -6900,6 +6908,9 @@ impl ZaloGuiApp {
             self.settings_modal_open = false;
             self.lock_now(ctx);
         }
+        if switch_to_uin.is_some() || add_new_account {
+            self.drain_event_backlog(ctx);
+        }
         if let Some(target) = switch_to_uin {
             self.settings_modal_open = false;
             // Lưu note pending của acc A vào đúng DB A trước khi worker snapshot/switch.
@@ -7953,8 +7964,15 @@ impl ZaloGuiApp {
                 (screen.height() - 32.0).clamp(220.0, 320.0),
             ])
             .show(ctx, |ui| {
-                let items = self.edit_history_cache.get(&msg_id).cloned().unwrap_or_default();
-                if items.is_empty() {
+                let loaded = self.edit_history_cache.get(&msg_id).cloned();
+                let items = loaded.clone().unwrap_or_default();
+                if loaded.is_none() {
+                    ui.label(
+                        egui::RichText::new("Đang tải lịch sử sửa…")
+                            .role(TextRole::Label)
+                            .color(pal.text_muted),
+                    );
+                } else if items.is_empty() {
                     ui.label(
                         egui::RichText::new("Không tìm thấy bản cũ (có thể DB đã xóa).")
                             .role(TextRole::Label)
@@ -8252,9 +8270,8 @@ impl ZaloGuiApp {
             });
         if let Some(mid) = unsave {
             let db = crate::store::db_path_for_account(&self.user_uin);
-            if let Ok(mut st) = crate::store::MessageStore::open(&db) {
-                let _ = st.unsave_message_item(&mid);
-            }
+            let job_mid = mid.clone();
+            crate::store_jobs::shared().submit(db, "gui::unsave", move |st| st.unsave_message_item(&job_mid).map(drop));
             // Đồng bộ star RAM: bỏ star tin tương ứng.
             for t in self.threads.iter_mut() {
                 if let Some(m) = t.messages.iter_mut().find(|m| m.id == mid) {
@@ -8267,9 +8284,10 @@ impl ZaloGuiApp {
         }
         if let Some((mid, tid, note, due_at)) = save_note {
             let db = crate::store::db_path_for_account(&self.user_uin);
-            if let Ok(mut st) = crate::store::MessageStore::open(&db) {
-                let _ = st.set_saved_note_due(&mid, &tid, &note, due_at);
-            }
+            let job_mid = mid.clone();
+            crate::store_jobs::shared().submit(db, "gui::saved_note", move |st| {
+                st.set_saved_note_due(&job_mid, &tid, &note, due_at)
+            });
             self.saved_note_drafts.remove(&mid);
             self.saved_due_drafts.remove(&mid);
             self.refresh_saved_items();
@@ -11142,6 +11160,7 @@ impl ZaloGuiApp {
             });
         if confirm {
             if !self.flush_personal_note() { return; }
+            self.drain_event_backlog(ctx);
             self.logout_confirm_open = false;
             self.settings_modal_open = false;
             self.profile_menu_open = false;
@@ -15209,7 +15228,7 @@ impl ZaloGuiApp {
                     (
                         FeedModalTab::Packet50001,
                         lucide::FILE_TEXT,
-                        "Giao thức Feed (Cmd 50001)",
+                        "Dữ liệu kỹ thuật Nhật ký",
                     ),
                 ];
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(tab_inner), |ui| {

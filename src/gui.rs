@@ -1633,7 +1633,19 @@ pub enum GuiEvent {
     MessageSearchDone {
         uin: String,
         query: String,
-        hits: Vec<crate::message_search::DbHit>,
+        /// `Err` when SQLite could not be read.
+        hits: Result<Vec<crate::message_search::DbHit>, String>,
+    },
+    /// A display read queued by `request_store_read`, back from the store writer.
+    StoreReadDone {
+        origin: crate::account_manager::AccountStamp,
+        kind: crate::store_reads::StoreReadKind,
+        result: Result<crate::store_reads::StoreRead, String>,
+    },
+    /// Saved-account list read off the UI thread for [`crate::saved_accounts_cache`].
+    SavedAccountsLoaded {
+        ticket: crate::saved_accounts_cache::LoadTicket,
+        list: Vec<crate::account_manager::AccountProfile>,
     },
     /// New messages of threads that have a message script, found by the store writer.
     MessageScriptsDue {
@@ -2642,6 +2654,51 @@ impl QuoteJump {
 const CHAT_RENDER_STEP: usize = 150;
 
 /// Events that merge message data into `threads`; their handling is timed as `merge`.
+/// Fold the live batch `next` into `into` when both are raw `LiveThreadsUpdated` of the same
+/// account turn and every conversation of `next` is already listed under its exact id
+/// (`listed`), and return `None`. Otherwise `next` is handed back unchanged.
+///
+/// The id rule keeps a folded pass equal to handling the batches one by one: a batch with a new
+/// or aliased conversation would reach the alias and new-thread branches of the merge, whose
+/// outcome depends on the ids of the whole batch (`update_ids`), so it is never folded.
+pub fn fold_live_batch(
+    into: &mut GuiEvent,
+    next: GuiEvent,
+    listed: impl Fn(&str) -> bool,
+) -> Option<GuiEvent> {
+    let GuiEvent::LiveThreadsUpdated {
+        account,
+        epoch,
+        threads,
+    } = into
+    else {
+        return Some(next);
+    };
+    if !live_batch_is_listed(threads, &listed) {
+        return Some(next);
+    }
+    match next {
+        GuiEvent::LiveThreadsUpdated {
+            account: next_account,
+            epoch: next_epoch,
+            threads: more,
+        } if next_account == *account
+            && next_epoch == *epoch
+            && live_batch_is_listed(&more, &listed) =>
+        {
+            threads.extend(more);
+            None
+        }
+        other => Some(other),
+    }
+}
+
+fn live_batch_is_listed(threads: &[Thread], listed: &impl Fn(&str) -> bool) -> bool {
+    threads
+        .iter()
+        .all(|t| !t.id.is_empty() && t.id != "0" && listed(&t.id))
+}
+
 fn is_thread_merge_event(event: &GuiEvent) -> bool {
     matches!(
         event,
@@ -2767,7 +2824,19 @@ impl IncomingPopupState {
 }
 
 /// Message search hits: (thread id, thread name, message text, time, is group).
-pub(crate) type MsgHits = Vec<(String, String, String, String, bool)>;
+/// One message listed under "TIN NHẮN TÌM THẤY".
+#[derive(Clone, Debug)]
+pub(crate) struct MsgHit {
+    pub(crate) thread_id: String,
+    /// Empty when the message has no id yet; a click then falls back to the in-chat search.
+    pub(crate) msg_id: String,
+    pub(crate) thread_name: String,
+    pub(crate) text: String,
+    pub(crate) time: String,
+    pub(crate) is_group: bool,
+}
+
+pub(crate) type MsgHits = Vec<MsgHit>;
 
 /// Active passcode management workflow inside the Settings -> Security panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -3481,6 +3550,8 @@ pub struct ZaloGuiApp {
     tray: Option<tray::TrayHandle>,
     event_rx: Receiver<GuiEvent>,
     event_tx: Sender<GuiEvent>,
+    /// Wakes the UI when a store read queued off the UI thread replies.
+    repaint_ctx: egui::Context,
     /// (thread id, number of newest bubbles rendered) — see `CHAT_RENDER_STEP`.
     chat_render_window: (String, usize),
     /// Row layout and reading position of the culled chat list.
@@ -3506,6 +3577,12 @@ pub struct ZaloGuiApp {
     vanish_user_disabled: HashSet<String>,
     force_scroll_to_bottom: bool,
     frame_log: crate::ui_perf::FrameLog,
+    /// Event pulled from `event_rx` but not handled yet: the frame's event budget ran out, or it
+    /// ended a run of folded live batches. Handled before anything else in `event_rx`.
+    deferred_event: Option<GuiEvent>,
+    /// Saved-account list of the login screen and the Settings account tab, loaded off the UI
+    /// thread (`list_saved_accounts` decrypts every session file).
+    saved_accounts: crate::saved_accounts_cache::SavedAccountsCache<crate::account_manager::AccountProfile>,
     /// Data version of the open conversation; keys the caches below.
     chat_data_version: crate::thread_version::ThreadVersion,
     /// In-chat search / starred filter result, shared by the list and the result count.
@@ -4023,6 +4100,7 @@ impl ZaloGuiApp {
             tray: tray::spawn(cc.egui_ctx.clone()),
             event_rx: rx,
             event_tx: tx.clone(),
+            repaint_ctx: cc.egui_ctx.clone(),
             chat_render_window: (String::new(), CHAT_RENDER_STEP),
             chat_cull: chat_culling::ChatCullView::default(),
             local_history_request: None,
@@ -4040,6 +4118,8 @@ impl ZaloGuiApp {
             vanish_user_disabled: HashSet::new(),
             force_scroll_to_bottom: false,
             frame_log: crate::ui_perf::FrameLog::default(),
+            deferred_event: None,
+            saved_accounts: crate::saved_accounts_cache::SavedAccountsCache::default(),
             chat_data_version: crate::thread_version::ThreadVersion::default(),
             in_chat_filter: crate::in_chat_filter::FilterCache::default(),
             quote_index: crate::quote_index::QuoteIndex::default(),
@@ -4883,9 +4963,82 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn refresh_scheduled_items(&mut self) {
-        let db = crate::store::db_path_for_account(&self.user_uin);
-        self.scheduled_items =
-            crate::scheduler::list_pending_scheduled(&db, None).unwrap_or_default();
+        self.request_store_read(crate::store_reads::StoreReadKind::Scheduled { announce_sent: false });
+    }
+
+    /// Queue a display read on the store writer; the result comes back as
+    /// [`GuiEvent::StoreReadDone`] stamped with the current account turn.
+    fn request_store_read(&self, kind: crate::store_reads::StoreReadKind) {
+        if !crate::account_manager::is_safe_uin(&self.user_uin) {
+            return;
+        }
+        let origin = self.stamp();
+        let db = crate::store::db_path_for_account(&origin.uin);
+        let account = origin.uin.clone();
+        let tx = self.event_tx.clone();
+        let ctx = self.repaint_ctx.clone();
+        let job_kind = kind.clone();
+        crate::store_jobs::shared().submit_with_reply(
+            db,
+            "gui::store_read",
+            move |st| crate::store_reads::run(job_kind, st, &account),
+            move |result| {
+                let event = GuiEvent::StoreReadDone {
+                    origin,
+                    kind,
+                    result: result.map_err(|e| e.to_string()),
+                };
+                if tx.send(event).is_err() {
+                    crate::logger::log_error("gui::store_read", "GUI event channel closed");
+                }
+                ctx.request_repaint();
+            },
+        );
+    }
+
+    /// Apply a [`GuiEvent::StoreReadDone`]. A failed read keeps the old behaviour of each list:
+    /// scheduled and saved lists empty, label counts unchanged, no due toast, no edit history.
+    fn apply_store_read(
+        &mut self,
+        origin: &crate::account_manager::AccountStamp,
+        kind: crate::store_reads::StoreReadKind,
+        result: Result<crate::store_reads::StoreRead, String>,
+    ) {
+        use crate::store_reads::{StoreRead, StoreReadKind};
+        if !crate::store_reads::applies(origin, &self.user_uin, self.active_account_epoch) {
+            return;
+        }
+        let announce_kind = kind.clone();
+        match (kind, result) {
+            (_, Ok(StoreRead::Scheduled(rows))) => {
+                let announce = crate::store_reads::announces_auto_send(&announce_kind, self.scheduled_items.len(), rows.len());
+                self.scheduled_items = rows;
+                if announce {
+                    if self.settings.enable_notifications && self.settings.play_notification_sound {
+                        crate::media::play_notification_chime();
+                    }
+                    self.show_toast("⏰ Đã gửi tự động tin nhắn hẹn giờ / nhắc hẹn");
+                }
+            }
+            (_, Ok(StoreRead::Saved(rows))) => self.saved_items = rows,
+            (_, Ok(StoreRead::DueSaved(due))) => {
+                for s in due {
+                    self.show_toast(format!("⏰ Đã lưu tới hạn ({}): {}", crate::scheduler::format_schedule_time(s.due_at), crate::saved_view::view(&s).body.chars().take(60).collect::<String>()));
+                }
+            }
+            (_, Ok(StoreRead::LabelUsage(usage))) => {
+                self.apply_label_usage(&origin.uin, usage);
+            }
+            (_, Ok(StoreRead::EditHistory { msg_id, rows })) => {
+                self.edit_history_cache.insert(msg_id, rows);
+            }
+            (StoreReadKind::EditHistory { msg_id }, Err(_)) => {
+                self.edit_history_cache.insert(msg_id, Vec::new());
+            }
+            (StoreReadKind::Scheduled { .. }, Err(_)) => self.scheduled_items.clear(),
+            (StoreReadKind::Saved, Err(_)) => self.saved_items.clear(),
+            (StoreReadKind::DueSaved { .. } | StoreReadKind::LabelUsage, Err(_)) => {}
+        }
     }
     /// Drop what the GUI still holds for a conversation whose local data was just deleted
     /// (scheduled, saved, draft and reminder lists, label links, script caches). A script editor
@@ -4930,23 +5083,14 @@ impl ZaloGuiApp {
     }
     /// Tải lại hộp Đã lưu từ DB acc hiện tại (WaveA2).
     pub(super) fn refresh_saved_items(&mut self) {
-        let db = crate::store::db_path_for_account(&self.user_uin);
-        self.saved_items = crate::store::MessageStore::open(&db)
-            .map(|st| st.list_saved_items())
-            .unwrap_or_default();
+        self.request_store_read(crate::store_reads::StoreReadKind::Saved);
     }
 
     /// Toast các tin đã lưu tới hạn (WaveA2). Gọi mỗi lần mở hộp Đã lưu / tick 2s.
     /// `due_at` nối scheduler: dùng format_schedule_time + toast, không gửi tin.
     pub(super) fn toast_due_saved(&mut self) {
-        let now = chrono::Local::now().timestamp();
-        let db = crate::store::db_path_for_account(&self.user_uin);
-        let due = crate::store::MessageStore::open(&db)
-            .map(|st| st.due_saved_items(now))
-            .unwrap_or_default();
-        for s in due {
-            self.show_toast(format!("⏰ Đã lưu tới hạn ({}): {}", crate::scheduler::format_schedule_time(s.due_at), crate::saved_view::view(&s).body.chars().take(60).collect::<String>()));
-        }
+        let now_sec = chrono::Local::now().timestamp();
+        self.request_store_read(crate::store_reads::StoreReadKind::DueSaved { now_sec });
     }
     /// Write a draft row in the background (blank text and reply deletes it).
     /// Give the text of a failed edit back to the user without losing anything already typed.
@@ -5139,6 +5283,25 @@ impl ZaloGuiApp {
         });
     }
 
+    /// Saved accounts for this frame from [`crate::saved_accounts_cache`]; starts a background
+    /// reload when the cache asks for one.
+    pub(crate) fn saved_accounts_for_frame(
+        &mut self,
+        ctx: &egui::Context,
+    ) -> Vec<crate::account_manager::AccountProfile> {
+        if let Some(ticket) = self.saved_accounts.request_now(&self.user_uin) {
+            let uin = self.user_uin.clone();
+            let tx = self.event_tx.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let list = crate::account_manager::list_saved_accounts(&uin);
+                let _ = tx.send(GuiEvent::SavedAccountsLoaded { ticket, list });
+                ctx.request_repaint();
+            });
+        }
+        self.saved_accounts.list().to_vec()
+    }
+
     /// Search messages in SQLite on a background thread; the result comes back as an event.
     pub(super) fn start_message_search(&self, ctx: &egui::Context, query: String) {
         let db = crate::store::db_path_for_account(&self.user_uin);
@@ -5153,12 +5316,13 @@ impl ZaloGuiApp {
                     rows.into_iter()
                         .map(|sm| crate::message_search::DbHit {
                             thread_id: sm.thread_id,
+                            msg_id: sm.msg_id,
                             text: sm.text,
                             ts: sm.ts,
                         })
                         .collect()
                 })
-                .unwrap_or_default();
+                .map_err(|e| e.to_string());
             let _ = tx.send(GuiEvent::MessageSearchDone { uin, query, hits });
             ctx.request_repaint();
         });
@@ -6754,6 +6918,21 @@ impl ZaloGuiApp {
     }
 
     fn check_events(&mut self, ctx: &egui::Context) {
+        self.handle_events(ctx, Some(crate::event_budget::EVENT_BUDGET));
+    }
+
+    /// Handle the events a budget-limited frame left queued, all of them, before an action that
+    /// ends the shown account turn (switch, add account, logout): a live batch still waiting
+    /// would otherwise fail the turn check of the next frame and never reach the list or disk.
+    pub(crate) fn drain_event_backlog(&mut self, ctx: &egui::Context) {
+        if self.deferred_event.is_some() {
+            self.handle_events(ctx, None);
+        }
+    }
+
+    /// Drain the event queue. With a `budget`, the drain stops once it has passed (after at
+    /// least one event) and asks for another frame; the rest of the queue keeps its order.
+    fn handle_events(&mut self, ctx: &egui::Context, budget: Option<std::time::Duration>) {
         #[cfg(windows)]
         if self.windows_quit_ready {
             return;
@@ -6763,23 +6942,59 @@ impl ZaloGuiApp {
             &self.failed_stickers,
             |last_fail| last_fail.elapsed(),
         );
-        if let Some(age) = crate::ui_perf::take_oldest_event_age(crate::ui_perf::start()) {
+        let drain_started = crate::ui_perf::start();
+        let oldest_sent = crate::ui_perf::take_oldest_event_age(drain_started).map(|age| {
             self.frame_log
                 .counter("event_age_us", u64::try_from(age.as_micros()).unwrap_or(u64::MAX));
-        }
+            drain_started.checked_sub(age).unwrap_or(drain_started)
+        });
+        let budget = budget.map(|b| crate::event_budget::EventBudget::new(drain_started, b));
         let mut handled: u64 = 0;
+        let mut coalesced: u64 = 0;
         let mut merge_started: Option<std::time::Instant> = None;
         loop {
             if let Some(started) = merge_started.take() {
                 self.frame_log.stage("merge", started.elapsed());
             }
-            let Ok(event) = self.event_rx.try_recv() else {
+            if budget.is_some_and(|b| b.exhausted(crate::ui_perf::start(), handled)) {
+                if self.deferred_event.is_none() {
+                    self.deferred_event = self.event_rx.try_recv().ok();
+                }
+                if self.deferred_event.is_some() {
+                    self.frame_log.counter("events_deferred", 1);
+                    crate::ui_perf::keep_oldest_event(oldest_sent.unwrap_or(drain_started));
+                    ctx.request_repaint();
+                }
                 break;
+            }
+            let event = if let Some(event) = self.deferred_event.take() {
+                event
+            } else {
+                let Ok(event) = self.event_rx.try_recv() else {
+                    break;
+                };
+                event
             };
             handled += 1;
             let Some(event) = accept_login_attempt_event(&crate::login_attempt::ATTEMPTS, event) else {
                 continue;
             };
+            let mut event = event;
+            if matches!(&event, GuiEvent::LiveThreadsUpdated { .. }) {
+                // Fold the live batches queued right behind this one into a single merge pass;
+                // the first event that does not fold is handled next.
+                let threads = &self.threads;
+                let rx = &self.event_rx;
+                let (folded, refused) = crate::event_budget::coalesce_following(
+                    &mut event,
+                    || rx.try_recv().ok(),
+                    |into, next| fold_live_batch(into, next, |id| threads.iter().any(|t| t.id == id)),
+                    crate::event_budget::MAX_COALESCED,
+                );
+                self.deferred_event = refused;
+                handled += folded as u64;
+                coalesced += folded as u64;
+            }
             if changes_message_data(&event) {
                 self.chat_data_version.bump();
             }
@@ -7099,6 +7314,7 @@ impl ZaloGuiApp {
                     }
                 }
                 GuiEvent::LoginSuccess { name, uin, avatar } => {
+                    self.saved_accounts.invalidate();
                     // Đổi acc: flush note pending của acc cũ TRƯỚC khi đổi identity,
                     // rồi clear cache workspace để acc mới không thấy/đè state cũ.
                     if self.user_uin != uin {
@@ -7807,6 +8023,7 @@ impl ZaloGuiApp {
                     mut threads,
                     seq,
                 } => {
+                    self.saved_accounts.invalidate();
                     if epoch < self.active_account_epoch
                         || crate::account_manager::account_epoch() != epoch
                     {
@@ -9285,16 +9502,8 @@ impl ZaloGuiApp {
                 }
                 GuiEvent::ScheduledListUpdated { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
                 GuiEvent::ScheduledListUpdated { .. } => {
-                    let prev_cnt = self.scheduled_items.len();
-                    self.refresh_scheduled_items();
-                    if self.scheduled_items.len() < prev_cnt {
-                        if self.settings.enable_notifications
-                            && self.settings.play_notification_sound
-                        {
-                            crate::media::play_notification_chime();
-                        }
-                        self.show_toast("⏰ Đã gửi tự động tin nhắn hẹn giờ / nhắc hẹn");
-                    }
+                    // The chime and toast wait for the reply: see `apply_store_read`.
+                    self.request_store_read(crate::store_reads::StoreReadKind::Scheduled { announce_sent: true });
                 }
                 GuiEvent::NoteReminderTick { account, epoch } => {
                     self.poll_note_reminders(&account, epoch);
@@ -10047,9 +10256,24 @@ impl ZaloGuiApp {
                 GuiEvent::InChatDbSearchDone { request, batch } => {
                     self.in_chat_db_search.accept(&request, batch);
                 }
+                GuiEvent::StoreReadDone { origin, kind, result } => {
+                    self.apply_store_read(&origin, kind, result);
+                }
+                GuiEvent::SavedAccountsLoaded { ticket, list } => {
+                    self.saved_accounts.install_now(ticket, list);
+                }
                 GuiEvent::MessageSearchDone { uin, query, hits } => {
-                    if uin == self.user_uin && self.message_search.accept(query, hits) {
-                        self.thread_list_cache = None;
+                    if uin == self.user_uin {
+                        let kept = match hits {
+                            Ok(hits) => self.message_search.accept(query, hits),
+                            Err(error) => {
+                                crate::logger::log_error("gui::message_search", &error);
+                                self.message_search.fail(query)
+                            }
+                        };
+                        if kept {
+                            self.thread_list_cache = None;
+                        }
                     }
                 }
                 GuiEvent::MessageScriptsDue { uin, epoch, pending } => {
@@ -10151,6 +10375,9 @@ impl ZaloGuiApp {
             self.frame_log.stage("merge", started.elapsed());
         }
         self.frame_log.counter("events", handled);
+        if coalesced > 0 {
+            self.frame_log.counter("events_coalesced", coalesced);
+        }
     }
 }
 
@@ -11667,7 +11894,7 @@ pub fn compute_login_layout(avail_w: f32, avail_h: f32) -> LoginLayoutMetrics {
 
 impl ZaloGuiApp {
     fn render_login_screen(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
-        let saved = crate::account_manager::list_saved_accounts(&self.user_uin);
+        let saved = self.saved_accounts_for_frame(ui.ctx());
         let adding_account = self.pending_add_account_uin.is_some();
         egui::ScrollArea::vertical()
             .id_salt("login_screen_scroll")
@@ -12750,12 +12977,14 @@ impl ZaloGuiApp {
 
     /// Refresh the cached saved-credentials flag without running disk checks per frame.
     pub(crate) fn refresh_saved_credentials_cache(&mut self) {
+        self.saved_accounts.invalidate();
         self.has_saved_credentials_cached =
             self.is_logged_in || crate::account_manager::has_any_saved_credentials();
     }
 
     /// Reload the saved accounts shown in the account menu.
     pub(crate) fn refresh_account_menu_accounts(&mut self) {
+        self.saved_accounts.invalidate();
         self.account_menu_accounts = crate::account_manager::list_saved_accounts(&self.user_uin);
         self.has_saved_credentials_cached = self.is_logged_in
             || !self.account_menu_accounts.is_empty()

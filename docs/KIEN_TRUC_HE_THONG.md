@@ -65,6 +65,17 @@ Phần giao diện đồ họa gồm `src/gui.rs` và **13 module con** phân t�
 ### 3.1. Tách biệt luồng UI và Shared Tokio Runtime
 - Luồng giao diện (UI thread) không bao giờ gọi trực tiếp hàm mạng chặn hoặc `std::thread::sleep`. Mọi lệnh được gửi qua `tokio::sync::mpsc::unbounded_channel` (`WorkerCmd`).
 - Chế độ GUI sử dụng một Tokio runtime dùng chung (giảm số thread nền), xử lý WebSocket `zpw_ws` (kèm bộ đệm gói trước khi `authed`), HTTP fallback, Dual Sync và giải mã ảnh nền. Kết quả trả về qua `GuiTx` tự động gọi `egui_ctx.request_repaint()`.
+- **Ghi và đọc SQLite ngoài luồng giao diện:**
+  - `src/store_jobs.rs` là một luồng ghi tuần tự (`store-jobs`). Việc gửi qua `submit` hoặc `submit_with_reply` chạy theo thứ tự gửi; phản hồi về giao diện cũng theo thứ tự đó.
+  - `src/store_reads.rs` gom các lần đọc chỉ để hiển thị (tin hẹn giờ, Đã lưu, mục tới hạn, số mục mỗi nhãn). Kết quả mang `AccountStamp` lúc gửi việc và chỉ được áp khi còn đúng lượt tài khoản.
+  - Luật `R15` đếm các chỗ còn mở SQLite trên luồng giao diện, theo ngữ cảnh gọi chứ không theo tên tệp, và chỉ cho phép giảm.
+- **Ngân sách sự kiện mỗi khung:**
+  - `src/event_budget.rs` giới hạn vòng xử lý `GuiEvent` ở 8 ms mỗi khung. Phần còn lại để sang khung sau (`events_deferred`).
+  - Các lô `LiveThreadsUpdated` liên tiếp chỉ được gộp khi mọi hội thoại trong lô đã có trong danh sách (`events_coalesced`). Không tin nào bị bỏ.
+- **Gọi API:**
+  - `src/api_call.rs` cùng `Session::call_get` và `Session::call_post` dựng yêu cầu mã hoá và mở phong bì phản hồi ở một chỗ.
+  - Lỗi có kiểu `ApiError`: `NotLoggedIn`, `Transport`, `Decrypt`, `Rejected`, `Api`. Giải mã thất bại là lỗi.
+  - Nhóm hồ sơ mạng xã hội trong `feed.rs` đã chuyển sang cách này; các nhóm khác chuyển dần.
 
 ### 3.2. Dual Sync di động (Pure-Rust iOS V2 + Android V1 fallback)
 - `src/sync_v2_crypto.rs`, `src/sync_proto.rs` và `src/sync_state.rs` triển khai **Pure-Rust iOS Sync V2** (`#274`: X25519/Curve25519, AES-GCM, bộ giải mã protobuf và state machine thuần Rust). Runtime Wasmtime cũ (`src/zproto_host.rs`) chỉ còn là feature tùy chọn (`--features wasm-zproto`, tắt mặc định).
@@ -80,4 +91,21 @@ Phần giao diện đồ họa gồm `src/gui.rs` và **13 module con** phân t�
 2. **SQLite WAL v8 (`accounts/<uin>_history.db`)**: Lược đồ `PRAGMA user_version = 8` gắn khóa chủ sở hữu `owner_uin` trong bảng `storage_meta`, khử trùng bằng `msg_id`/`cli_msg_id` cùng cơ chế tự phục hồi bản ghi trùng hoặc lệch sender.
 3. **Bảo mật & cô lập trạng thái**: `src/session_vault.rs` mã hoá tệp phiên khi lưu (Windows DPAPI; macOS/Linux AEAD gắn theo máy/user); luồng UI/worker lọc sự kiện theo cặp `(account, epoch)` và tách `AppSettings` (ghim, nhãn, thư mục tải) theo từng UIN.
 4. **Storage Manager (`src/storage_manager.rs`)**: Thống kê dung lượng root / media / cache / system, hỗ trợ dọn dẹp và di chuyển thư mục dữ liệu (`relocate_storage_root`).
-5. **Invariants & Testing (`scripts/check_invariants.py`, `tests/`)**: Toàn bộ 8 rule tự động (`R1`–`R8`: panic-free GUI, safe clamp, ranh giới GUI, no sleep/hack, hygiene, comment/timer ratchets, popup Windows) và **33 tệp integration tests** được đặt tập trung trong `tests/`.
+5. **Invariants & Testing (`scripts/check_invariants.py`, `tests/`)**:
+   - 15 luật tự động `R1`–`R15`. Bảng luật nằm trong `AGENTS.md`; `R15` là ratchet số chỗ mở SQLite trên luồng giao diện.
+   - **164 tệp integration tests**, đặt tập trung trong `tests/`.
+   - Bài đo hiệu năng (bị bỏ qua theo mặc định) nằm trong `tests/*_baseline.rs`. Công cụ `db_stats` đọc DB ở chế độ chỉ đọc và in số liệu không kèm nội dung.
+
+---
+
+## 4. Mô hình đe doạ (những gì ứng dụng bảo vệ và không bảo vệ)
+
+| Tài sản | Bảo vệ | Không bảo vệ |
+|---|---|---|
+| Tệp phiên (`session.json`: cookie, `zpw_enk`, IMEI) | Mã hoá khi lưu (`session_vault.rs`: DPAPI trên Windows, AEAD gắn máy/người dùng trên macOS/Linux). Không ghi log, không commit. | Phần mềm độc hại chạy dưới **cùng tài khoản hệ điều hành** vẫn giải mã được (DPAPI và khoá gắn máy chỉ chặn người khác hoặc máy khác). |
+| Lịch sử tin nhắn (`accounts/<uin>_history.db`), ảnh, tệp tải về, ghi chú | Tách theo tài khoản (`owner_uin`, lọc sự kiện theo `(account, epoch)`). | **Không mã hoá trên đĩa.** Ai đọc được thư mục dữ liệu là đọc được nội dung. Muốn bảo vệ thì dùng mã hoá ổ đĩa (BitLocker, FileVault, LUKS). |
+| Màn hình ứng dụng | **Khoá ứng dụng** (`app_lock.rs`: PBKDF2-HMAC-SHA256, so sánh thời gian hằng) chỉ **che giao diện** khi rời máy. | Khoá ứng dụng không mã hoá dữ liệu và không chặn việc đọc tệp trực tiếp. |
+| Hội thoại ẩn | Cần mã PIN để hiện trong giao diện. | Tin của hội thoại ẩn vẫn nằm trong DB như mọi tin khác. |
+| API cục bộ (MCP/REST) | Token so sánh thời gian hằng. | Tiến trình nào có token đều gọi được. Giữ token như mật khẩu. |
+
+Hệ quả: Khoá ứng dụng là lớp riêng tư khi rời bàn phím, không phải lớp mã hoá. Máy dùng chung hoặc dễ bị mất cần bật mã hoá ổ đĩa.
