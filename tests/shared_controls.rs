@@ -172,7 +172,8 @@ fn tasks_page_uses_the_redesigned_layout() {
         assert!(tasks.contains(call), "{call}");
     }
     // Rows and cells are whole-surface click targets with children on top, not bare buttons.
-    assert!(tasks.contains("egui::UiBuilder::new().sense(Sense::click())"));
+    assert!(tasks.contains("Sense::click_and_drag() } else { Sense::click() };"));
+    assert!(tasks.contains("egui::UiBuilder::new().sense(sense)"));
     assert!(!tasks.contains("ui.group("));
     assert!(!tasks.contains("ui.columns("));
     let editor = include_str!("../src/gui/personal_task_editor.rs");
