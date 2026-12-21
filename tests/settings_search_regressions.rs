@@ -202,7 +202,7 @@ fn settings_tabs_use_the_debounced_save() {
     assert!(tabs.matches("self.save_settings_soon(ui.ctx());").count() >= 30);
     let gui = std::fs::read_to_string("src/gui.rs").expect("read gui.rs");
     assert!(gui.contains("        self.flush_settings_if_due(ctx);\n"));
-    assert_eq!(gui.matches("self.flush_pending_settings();").count(), 2);
+    assert_eq!(gui.matches("self.flush_pending_settings();").count(), 4);
 }
 
 #[test]

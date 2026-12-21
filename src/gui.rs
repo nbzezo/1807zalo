@@ -13383,6 +13383,7 @@ impl ZaloGuiApp {
                 WindowsCloseAction::Quit => self.begin_windows_quit(ctx),
                 WindowsCloseAction::Minimize => {
                     self.try_trigger_lock(ctx);
+                    self.flush_pending_settings();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                 }
                 WindowsCloseAction::Park if self.windows_tray.is_none() => {
@@ -13392,6 +13393,7 @@ impl ZaloGuiApp {
                             self.windows_tray = Some(tray);
                             self.acct.thread_data.incoming_popup = None;
                             self.try_trigger_lock(ctx);
+                            self.flush_pending_settings();
                         }
                         Err(err) => {
                             crate::logger::log_error("gui::windows_tray", &err.to_string());

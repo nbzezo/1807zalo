@@ -102,3 +102,11 @@ Ghi nhận, không sửa: khi khoá máy có bật "ẩn nội dung", mọi thô
 - U11 trên Windows.
 
 Chờ duyệt để commit: có
+
+## Sửa sau CI của PR #16
+
+Job Windows (MSVC) đỏ với `dead_code` ở `flush_pending_settings`. Lý do: cả hai chỗ gọi đều nằm trong khối `#[cfg(not(windows))]`, nên Linux không bắt được.
+
+Đã thêm lệnh ghi ngay vào hai đường ẩn cửa sổ của Windows: thu nhỏ (`WindowsCloseAction::Minimize`) và cất xuống khay (`WindowsCloseAction::Park`). Hành vi nay giống Linux/macOS. Test ghim số chỗ gọi tăng từ 2 lên 4.
+
+Máy này không kiểm chéo được đích Windows, vì `ring` cần MSVC. Kết quả trên Windows chờ CI.
