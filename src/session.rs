@@ -2175,6 +2175,16 @@ impl Session {
         Ok(open_sent_payload(resp, self.session_key_bytes()))
     }
 
+    /// Encoded `GET` like [`Self::call_get_payload`] for a request that creates something (for
+    /// example a pinned board topic): a body that does not decrypt comes back as the raw envelope,
+    /// as in [`Self::call_post_sent`], so the caller is not invited to create it a second time.
+    pub async fn call_get_sent(&self, base: &str, path: &str, body: &Value, tail: &str) -> Result<Value> {
+        use crate::api_call::{encoded_get_url, open_sent_payload};
+        let enc = self.encoded_params(body)?;
+        let resp = self.get(&encoded_get_url(base, path, &self.common_params(), &enc, tail)).await?;
+        Ok(open_sent_payload(resp, self.session_key_bytes()))
+    }
+
     /// Same as [`Self::get_encoded`] and fails on any non-zero `error_code`.
     pub async fn get_encoded_checked(&self, base_url: &str, body: &Value) -> Result<Value> {
         Self::check_api_error(self.get_encoded(base_url, body).await?)

@@ -18,6 +18,7 @@ Phiên cloud Linux: không có tài khoản Zalo, `session.json` hay DB thật. 
 | P7 đợt 2 | `80836c7` | 85 chỗ tự giải mã; lỗi mạng mất nguyên nhân gốc khi qua `ApiError` | 78 chỗ; nhóm kết bạn (7 lời gọi) qua lời gọi chung; lỗi mạng giữ nguyên nguyên nhân | `dot3/P7b-*` |
 | P7 đợt 3 | `d3bd0be` | 78 chỗ tự giải mã, 70 chỗ tự mã hoá tham số | 67 và 59 chỗ; nhóm cài đặt hội thoại (11 lời gọi), kể cả endpoint có dự phòng qua `call_*_payload_at` | `dot3/P7c-*` |
 | P7 đợt 4 | (nhánh `perf/dot3-p7d`) | 67 chỗ tự giải mã, 59 chỗ tự mã hoá tham số | 52 và 44 chỗ; nhóm gửi tin và trạng thái (15 lời gọi). Hàm gửi tin giữ hành vi cũ khi giải mã hỏng (`call_post_sent`), không mở đường gửi trùng | `dot3/P7d-*` |
+| P7 đợt 5 (P7e) | (nhánh `perf/dot3-p7e`) | 52 chỗ tự giải mã, 44 chỗ tự mã hoá tham số | 45 và 35 chỗ; nhóm bảng tin, ghim tin và bình chọn (9 lời gọi). Ghim tin giữ hành vi cũ khi giải mã hỏng (`call_post_sent` / `call_get_sent`) | `dot3/P7e-*` |
 | P1 – chặn ghi thừa | `a6a4360` | Ghi lại 1.000 tin không đổi: 164–185 ms, 13.625 lượt đổi dòng | 13 ms, 0 lượt đổi dòng (DB tệp: ~900 → 57 ms cho 5.000 tin) | `dot3/P1-*` |
 | Tài liệu chung | `7354ba5` | — | KIEN_TRUC_HE_THONG cập nhật; có mục mô hình đe doạ; DA_BIET sinh lại đúng repo; AGENTS.md có R15 | — |
 
@@ -43,7 +44,7 @@ Phản biện độc lập bằng subagent (đưa mã, không đưa kết luận
 | P9: U12 (công tắc cho trình đọc màn hình) | Cần trình đọc màn hình để kiểm. | — |
 | "Workspace nhóm" | Hai test có sẵn dùng chuỗi này làm mốc; đổi cần sửa test. | Chủ dự án quyết. |
 | P4 phần còn lại (26 chỗ) | Lịch gửi (4), huỷ lịch, đếm khi xoá hội thoại, `save_reminder_at`, ghi chú cá nhân (13), nhãn chung (2), tra số điện thoại, `new`, `flush_group_note_pending`. | Thiết kế lại người gọi; R15 giữ ratchet. |
-| P7 phần còn lại | Điểm xử lý hết phiên duy nhất có kiểm dấu tài khoản và xô token đụng `worker.rs` (P8, nhóm A/B). Còn 44 chỗ chưa chuyển (P7 đợt 4: tải tệp và gửi nhiều bước còn lại cho đợt sau). | Chuyển từng nhóm; `ApiError::is_auth()` là móc sẵn. |
+| P7 phần còn lại | Điểm xử lý hết phiên duy nhất có kiểm dấu tài khoản và xô token đụng `worker.rs` (P8, nhóm A/B). Còn 35 chỗ chưa chuyển (sau P7e; còn tải tệp, gửi nhiều bước, đồng bộ điện thoại, nhãn dán, đọc tin/nhóm có đường `plain_params` dự phòng). | Chuyển từng nhóm; `ApiError::is_auth()` là móc sẵn. |
 
 ## 3. Chủ máy cần đo hoặc kiểm trên Windows
 
