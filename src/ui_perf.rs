@@ -429,9 +429,13 @@ pub fn mark_event_sent() {
 /// the next pass reports its full age. An event sent meanwhile keeps the stamp only if older.
 pub fn keep_oldest_event(sent: Instant) {
     let stamp = micros(sent.saturating_duration_since(event_epoch())).saturating_add(1);
-    let _ = OLDEST_SENT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-        Some(if current == 0 { stamp } else { current.min(stamp) })
-    });
+    let mut current = OLDEST_SENT.load(Ordering::Relaxed);
+    while current == 0 || stamp < current {
+        match OLDEST_SENT.compare_exchange_weak(current, stamp, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => break,
+            Err(seen) => current = seen,
+        }
+    }
 }
 
 /// Age at `now` of the oldest event sent since the last call, and clear the stamp. Call it
