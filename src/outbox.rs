@@ -48,9 +48,21 @@ impl RowState {
     }
 }
 
-/// Create or upgrade the outbox tables. When they are already current this only reads, so
-/// opening a store never needs the writer lock.
+/// Create or upgrade the outbox tables in their own transaction. When they are already current
+/// this only reads, so it never needs the writer lock. The account database reaches this schema
+/// through the `user_version` ladder ([`crate::store_migration`]); a change of
+/// [`OUTBOX_SCHEMA_VERSION`] needs a ladder step too, or current databases never see it.
 pub fn ensure_schema(conn: &Connection) -> Result<()> {
+    if outbox_version(conn)? == OUTBOX_SCHEMA_VERSION {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    apply_schema(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn outbox_version(conn: &Connection) -> Result<i64> {
     let has_meta: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'outbox_meta')",
         [],
@@ -66,11 +78,18 @@ pub fn ensure_schema(conn: &Connection) -> Result<()> {
     if version > OUTBOX_SCHEMA_VERSION {
         anyhow::bail!("Phiên bản hộp thư đi mới hơn ứng dụng");
     }
-    if version == OUTBOX_SCHEMA_VERSION {
+    Ok(version)
+}
+
+/// [`ensure_schema`] for a caller that already holds a write transaction (the ladder).
+///
+/// # Errors
+/// Refuses a newer outbox; otherwise returns the SQLite error.
+pub fn apply_schema(conn: &Connection) -> Result<()> {
+    if outbox_version(conn)? == OUTBOX_SCHEMA_VERSION {
         return Ok(());
     }
-    let tx = conn.unchecked_transaction()?;
-    tx.execute_batch(
+    conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS outbox_meta (
             key TEXT PRIMARY KEY,
             version INTEGER NOT NULL
@@ -83,20 +102,19 @@ pub fn ensure_schema(conn: &Connection) -> Result<()> {
             created_at INTEGER NOT NULL
         );",
     )?;
-    let has_state: bool = tx.query_row(
+    let has_state: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('outbox') WHERE name = 'state')",
         [],
         |r| r.get(0),
     )?;
     if !has_state {
-        tx.execute_batch("ALTER TABLE outbox ADD COLUMN state TEXT NOT NULL DEFAULT 'pending';")?;
+        conn.execute_batch("ALTER TABLE outbox ADD COLUMN state TEXT NOT NULL DEFAULT 'pending';")?;
     }
-    tx.execute(
+    conn.execute(
         "INSERT INTO outbox_meta(key, version) VALUES('schema', ?1)
          ON CONFLICT(key) DO UPDATE SET version = excluded.version",
         params![OUTBOX_SCHEMA_VERSION],
     )?;
-    tx.commit()?;
     Ok(())
 }
 

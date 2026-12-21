@@ -332,16 +332,23 @@ fn schema_is_idempotent_and_initialized_before_current_version_fast_path() -> Re
     personal_notes::ensure_schema(&db.conn)?;
     personal_notes::ensure_schema(&db.conn)?;
     assert_eq!(notes.load(id(&saved)?)?, Some(saved));
-    // Verify the integration order without opening an on-disk account database.
-    let store_source = include_str!("../src/store.rs");
-    let init = store_source
-        .find("pub(crate) fn ensure_schema")
-        .ok_or_else(|| anyhow::anyhow!("missing schema initializer"))?;
-    let source = &store_source[init..];
-    let supported = source.find("Self::supported_schema_version(conn)?");
-    let notes = source.find("crate::personal_notes::ensure_schema(conn)?");
-    let fast = source.find("if table_exists && user_ver >= SCHEMA_VERSION");
-    assert!(supported.is_some() && notes.is_some() && fast.is_some());
-    assert!(supported < notes && notes < fast);
+    // P3: the notes schema is part of the `user_version` ladder. A database left at the previous
+    // version without the notes tables gets them before the current-version fast path applies.
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("v9.db");
+    let name = path.to_str().ok_or_else(|| anyhow::anyhow!("path"))?;
+    drop(MessageStore::open(name)?);
+    {
+        let conn = rusqlite::Connection::open(&path)?;
+        conn.execute_batch(
+            "DROP TABLE personal_note_stickies; DROP TABLE personal_note_reminder_deliveries;
+             DROP TABLE personal_note_attachments; DROP TABLE personal_notes;
+             PRAGMA user_version = 9;",
+        )?;
+    }
+    let upgraded = MessageStore::open(name)?;
+    let notes = PersonalNotes::new(&upgraded.conn, "1001")?;
+    let saved = notes.save(&PersonalNote::new("1001")?, 1)?;
+    assert_eq!(notes.load(id(&saved)?)?, Some(saved));
     Ok(())
 }

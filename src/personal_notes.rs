@@ -163,7 +163,18 @@ pub enum NoteView {
 /// New colors were appended to `NoteColor`; serde keeps the old names, so stored notes load.
 pub fn ensure_schema(conn: &Connection) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
-    tx.execute_batch(
+    apply_schema(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// [`ensure_schema`] for a caller that already holds a write transaction (the `user_version`
+/// ladder, [`crate::store_migration`]). A schema change here needs a ladder step too.
+///
+/// # Errors
+/// Returns the SQLite error.
+pub fn apply_schema(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS personal_notes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             account_id TEXT NOT NULL,
@@ -205,13 +216,12 @@ pub fn ensure_schema(conn: &Connection) -> Result<()> {
                 ON DELETE CASCADE
         );",
     )?;
-    let has_sort_key = tx
+    let has_sort_key = conn
         .prepare("SELECT 1 FROM pragma_table_info('personal_notes') WHERE name='sort_key'")?
         .exists([])?;
     if !has_sort_key {
-        tx.execute_batch("ALTER TABLE personal_notes ADD COLUMN sort_key REAL;")?;
+        conn.execute_batch("ALTER TABLE personal_notes ADD COLUMN sort_key REAL;")?;
     }
-    tx.commit()?;
     Ok(())
 }
 

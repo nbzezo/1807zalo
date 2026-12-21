@@ -2071,6 +2071,7 @@ impl<'a> TuiApp<'a> {
             ConfirmKind::WipeLocalData => {
                 // History only: the session and the thread list stay usable (#21).
                 let _ = std::fs::remove_file("zalo_history.db");
+                let _ = crate::store_migration::remove_backups_for(std::path::Path::new("zalo_history.db"));
                 let _ = std::fs::remove_file("threads_cache.json");
                 for t in self.threads.iter_mut() {
                     t.messages.clear();

@@ -525,6 +525,7 @@ pub fn remove_legacy_shared_caches_in(data_dir: &Path) {
     ] {
         let _ = std::fs::remove_file(data_dir.join(legacy));
     }
+    let _ = crate::store_migration::remove_backups_for(&data_dir.join("zalo_history.db"));
 }
 
 /// Remove legacy root cache/DB files (`threads_cache.json`, `zalo_history.db` + WAL/SHM)
@@ -978,6 +979,9 @@ pub fn delete_saved_account_in(data_dir: &Path, uin: &str) -> Result<()> {
         if let Err(e) = remove_file_if_exists(&target) {
             errors.push(format!("{}: {e}", target.display()));
         }
+    }
+    if let Err(e) = crate::store_migration::remove_backups_for(&dir.join(format!("{uin}_history.db"))) {
+        errors.push(format!("{uin}_history.db.v*.bak: {e}"));
     }
 
     let pending =

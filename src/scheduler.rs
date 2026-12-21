@@ -50,13 +50,17 @@ pub struct ScheduledMessage {
     pub error_msg: String,
 }
 
+/// Open `db_path` for a scheduled-send operation. The ladder creates the table; only a database
+/// that has not been through it yet (a fresh file, `:memory:`) gets it here.
 fn open_scheduler_db(db_path: &str) -> Result<Connection> {
     let conn = if db_path == ":memory:" {
         Connection::open_in_memory()?
     } else {
         Connection::open(db_path)?
     };
-    init_scheduler_schema(&conn)?;
+    if !crate::store_migration::is_current(&conn)? {
+        init_scheduler_schema(&conn)?;
+    }
     Ok(conn)
 }
 
@@ -121,6 +125,9 @@ pub fn count_cancellable_for_thread(conn: &Connection, thread_id: &str, is_group
     Ok(cancellable_ids_for(conn, thread_id, is_group)?.len())
 }
 
+/// Create the scheduled-sends table (idempotent, no transaction of its own). The account
+/// database gets it from the `user_version` ladder ([`crate::store_migration`]); a schema
+/// change here needs a ladder step too.
 pub fn init_scheduler_schema(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS scheduled_messages (
