@@ -1,0 +1,7 @@
+# P2b – cargo test --locked --no-fail-fast (CMAKE_POLICY_VERSION_MINIMUM=3.5), nhánh perf/dot3-p2b
+Tổng: 1738 đạt, 0 lỗi, 11 bỏ qua (ignored), 197 bộ test. Mã thoát: 0
+Mốc main 344eacb (sau P2 gộp main): 1736 đạt.
+
+tests/persist_dirty_messages.rs: test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+tests/redundant_update_regressions.rs: test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+tests/thread_upsert_cache.rs: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
