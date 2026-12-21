@@ -194,7 +194,14 @@ Không thêm khái niệm lượt mới. Lượt = `AccountStamp` cộng thế h
 Còn tồn của A2:
 - Một yêu cầu mạng đã gửi đi (đã lấy bản sao phiên) vẫn hoàn tất sau khi đăng nhập lại; chỉ kết quả của nó bị bỏ.
 - Lệnh gọi từ GUI phát ra trước khi đăng nhập lại cùng UIN nhưng đến worker sau đó vẫn chạy với phiên mới (cùng tài khoản, người dùng vừa bấm).
-- F-T7-7: mọi chỗ hết hạn đã đi qua `expire_if_current_gen` (kiểm thế hệ trong khoá phiên), không còn bản chỉ kiểm stamp. F-T7-8 (độ trễ vòng thăm dò điều khiển) chưa làm.
+- F-T7-7: mọi chỗ hết hạn đã đi qua `expire_if_current_gen` (kiểm thế hệ trong khoá phiên), không còn bản chỉ kiểm stamp.
+
+### F-T7-8, đã làm
+
+Đổi sang tài khoản khác đã không phải chờ (`PollSlot` theo stamp, `until_changed`). Còn hở khi đăng nhập lại cùng UIN: stamp không đổi nên cả hai vòng thăm dò dài vẫn chờ yêu cầu 35 s của phiên cũ.
+- Chỗ thăm dò tin khoá theo `(stamp, id thế hệ)`: thế hệ mới lấy chỗ ngay, thế hệ cũ không giải phóng được chỗ của thế hệ mới.
+- Thế hệ được kiểm trong khoá phiên lúc sao chép phiên; thế hệ đã bị thay thì không thăm dò.
+- Yêu cầu đang treo của cả thăm dò tin lẫn thăm dò điều khiển đua với `until_ended` (stamp còn hoạt động và thế hệ còn hiện hành), nên bị bỏ trong vòng 250 ms sau khi đăng nhập lại.
 
 ## A3. Con trỏ thăm dò (F-T7-1), đã làm
 

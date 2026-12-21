@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use zalo_rust::account_manager::AccountStamp;
-use zalo_rust::poll_slot::{until_changed, PollSlot, TURN_CHECK_INTERVAL};
+use zalo_rust::poll_slot::{until_changed, until_ended, PollSlot, TURN_CHECK_INTERVAL};
 
 fn turn(uin: &str, epoch: u64) -> AccountStamp {
     AccountStamp::new(uin, epoch)
@@ -153,12 +153,51 @@ fn worker_long_polls_are_bound_to_the_turn() {
         .nth(1)
         .and_then(|rest| rest.split("WorkerCmd::SyncHistory").next())
         .unwrap();
-    assert!(poll.contains("MESSAGE_POLL.try_take(&turn, &crate::account_manager::active_stamp())"));
+    assert!(poll.contains("static MESSAGE_POLL: crate::poll_slot::PollSlot<(crate::account_manager::AccountStamp, u64)>"));
+    assert!(poll.contains("let (gen_id, gen) = POLL_STATE.current_with_id();"));
+    assert!(poll.contains("&(turn.clone(), gen_id),\n                                &(crate::account_manager::active_stamp(), gen_id),"));
+    let lock = poll.find("let g = session_clone.lock().await;").expect("session lock");
+    let check = poll.find("if !POLL_STATE.is_current(&gen) {\n                                        return;").expect("generation check");
+    assert!(lock < check && check < poll.find("g.clone()").expect("clone"), "a replaced generation never polls");
+    assert!(poll.contains("crate::account_manager::active_stamp() == turn && POLL_STATE.is_current(&gen)"));
     assert!(poll.contains("let _poll_turn = poll_turn;"), "the slot lives as long as the poll task");
     assert!(poll.contains(
-        "res = crate::chat::get_chat_from_polling(&s, &mut ps) => res,\n                                                () = crate::poll_slot::until_changed(&turn, crate::account_manager::active_stamp) => break,"
+        "res = crate::chat::get_chat_from_polling(&s, &mut ps) => res,\n                                                () = crate::poll_slot::until_ended(turn_live) => break,"
     ));
     assert!(worker.contains(
-        "res = crate::call::poll_control_events_raw(&s_snap, &mut st) => res,\n                                        () = crate::poll_slot::until_changed(&poll_stamp, crate::account_manager::active_stamp) => continue,"
+        "res = crate::call::poll_control_events_raw(&s_snap, &mut st) => res,\n                                        () = crate::poll_slot::until_ended(|| {\n                                            crate::account_manager::active_stamp() == poll_stamp\n                                                && CTRL_POLL_STATE.is_current(&gen)\n                                        }) => continue,"
     ));
+}
+
+#[test]
+fn a_same_account_relogin_takes_the_slot_at_once() {
+    static SLOT: PollSlot<(AccountStamp, u64)> = PollSlot::new();
+    let a = turn("A", 1);
+    let old = SLOT.try_take(&(a.clone(), 5), &(a.clone(), 5)).unwrap();
+    assert!(SLOT.try_take(&(a.clone(), 5), &(a.clone(), 5)).is_none(), "one poll per generation");
+    let new = SLOT
+        .try_take(&(a.clone(), 6), &(a.clone(), 6))
+        .expect("same stamp, new generation: the old 35 s request does not block it");
+    drop(old);
+    assert_eq!(SLOT.holder(), Some((a.clone(), 6)), "the old generation cannot free the new slot");
+    drop(new);
+    assert_eq!(SLOT.holder(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn until_ended_notices_a_new_generation_with_the_same_stamp() {
+    let live_gen = Arc::new(AtomicU64::new(5));
+    let seen = live_gen.clone();
+    let stamp = turn("A", 1);
+    let wait = tokio::spawn(async move {
+        until_ended(move || stamp == turn("A", 1) && seen.load(Ordering::SeqCst) == 5).await
+    });
+    tokio::time::sleep(TURN_CHECK_INTERVAL * 8).await;
+    assert!(!wait.is_finished());
+    live_gen.store(6, Ordering::SeqCst);
+    tokio::time::sleep(TURN_CHECK_INTERVAL).await;
+    for _ in 0..4 {
+        tokio::task::yield_now().await;
+    }
+    assert!(wait.is_finished(), "a same-UIN relogin ends the old request within one interval");
 }

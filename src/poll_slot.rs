@@ -14,13 +14,14 @@ use crate::account_manager::AccountStamp;
 /// How often [`until_changed`] looks at the active turn.
 pub const TURN_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 
-/// Who may run the next long poll: free, or the account turn that runs it.
+/// Who may run the next long poll: free, or the turn that runs it. A turn is an account stamp,
+/// or a stamp with the poll generation where a same-UIN relogin must count as a new turn too.
 #[derive(Debug, Default)]
-pub struct PollSlot {
-    owner: Mutex<Option<AccountStamp>>,
+pub struct PollSlot<K = AccountStamp> {
+    owner: Mutex<Option<K>>,
 }
 
-impl PollSlot {
+impl<K: PartialEq + Clone> PollSlot<K> {
     #[must_use]
     pub const fn new() -> Self {
         Self { owner: Mutex::new(None) }
@@ -28,7 +29,7 @@ impl PollSlot {
 
     /// Take the slot for `turn` when `turn` is the `active` one and the slot is free or held by
     /// an ended turn. `None` for an ended turn, or while a poll of the active turn still runs.
-    pub fn try_take(&'static self, turn: &AccountStamp, active: &AccountStamp) -> Option<PollTurn> {
+    pub fn try_take(&'static self, turn: &K, active: &K) -> Option<PollTurn<K>> {
         if turn != active {
             return None;
         }
@@ -42,19 +43,19 @@ impl PollSlot {
 
     /// The turn holding the slot, if any.
     #[must_use]
-    pub fn holder(&self) -> Option<AccountStamp> {
+    pub fn holder(&self) -> Option<K> {
         self.owner.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
 /// The slot held by one turn; dropping it frees the slot unless a newer turn took it meanwhile.
 #[derive(Debug)]
-pub struct PollTurn {
-    slot: &'static PollSlot,
-    turn: AccountStamp,
+pub struct PollTurn<K: PartialEq + Clone + 'static = AccountStamp> {
+    slot: &'static PollSlot<K>,
+    turn: K,
 }
 
-impl Drop for PollTurn {
+impl<K: PartialEq + Clone + 'static> Drop for PollTurn<K> {
     fn drop(&mut self) {
         let mut owner = self.slot.owner.lock().unwrap_or_else(|e| e.into_inner());
         if owner.as_ref() == Some(&self.turn) {
@@ -66,7 +67,13 @@ impl Drop for PollTurn {
 /// Resolve once `active()` no longer returns `turn`; race a long poll against it so the request
 /// of an ended turn is dropped instead of awaited.
 pub async fn until_changed(turn: &AccountStamp, active: impl Fn() -> AccountStamp) {
-    while active() == *turn {
+    until_ended(|| active() == *turn).await;
+}
+
+/// Resolve once `still_current()` turns false. Used where the turn also covers the poll
+/// generation, which a same-UIN relogin replaces while the account stamp stays the same.
+pub async fn until_ended(still_current: impl Fn() -> bool) {
+    while still_current() {
         tokio::time::sleep(TURN_CHECK_INTERVAL).await;
     }
 }

@@ -271,8 +271,9 @@ fn raw_control_poll_does_not_dispatch_file_done() {
 fn message_poll_and_refresh_drop_results_of_a_superseded_generation() {
     let w = worker();
     let poll = between(&w, "WorkerCmd::PollMessages {\n                            account_uin,", "WorkerCmd::SyncHistory { threads } => {");
-    let capture = between(poll, "let (s, gen) = {", "};");
-    assert!(capture.contains("session_clone.lock().await") && capture.contains("POLL_STATE.current()"));
+    assert!(poll.find("let (gen_id, gen) = POLL_STATE.current_with_id();").expect("gen") < poll.find("let s = {").expect("capture"));
+    let capture = between(poll, "let s = {", "};");
+    assert!(capture.contains("session_clone.lock().await") && capture.contains("if !POLL_STATE.is_current(&gen) {"), "the generation is still current where the session is cloned");
     assert!(poll.contains("let mut ps = gen.lock().await;"));
     let ok = poll.find("Ok(lp_resp) => {").expect("poll ok arm");
     let merge = poll.find("crate::chat::merge_previews_for_account(").expect("merge");
