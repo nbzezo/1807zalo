@@ -95,6 +95,6 @@ Việc đề xuất sau P10:
 - `SummaryCache::update` sao chép cả danh sách mỗi lô; chỉ nên dựng danh sách khi ghi tệp.
 - Gom các nơi ghi thẳng khác (`history_sync`, poll, đồng bộ điện thoại) về hàng ghi.
 
-Câu hỏi cho chủ dự án: Q1–Q4 ở P10-thiet-ke mục 3.
+Câu hỏi cho chủ dự án: Q1–Q4 ở P10-thiet-ke mục 3. Đã trả lời (2026-12-21): giữ khoảng gộp 3 giây, chưa bỏ JSON; Q4 (thu gọn DB) vẫn chờ số đo.
 
 Chờ duyệt để commit: có
