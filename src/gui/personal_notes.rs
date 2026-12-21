@@ -1531,7 +1531,7 @@ impl ZaloGuiApp {
         let account = before.account_id.clone();
         let Some(id) = before.id else { return; };
         if account != self.user_uin || self.account_switch_in_flight {
-            self.show_toast("Không thể hoàn tác sau khi đổi tài khoản.");
+            self.show_toast_kind("Không thể hoàn tác sau khi đổi tài khoản.", super::toast::ToastKind::Warning);
             return;
         }
         if self.notes_ui.drafts.get(&account).is_some_and(|draft| draft.note.id == Some(id)) {

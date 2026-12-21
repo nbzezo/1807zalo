@@ -33,9 +33,16 @@ pub const NAVIGATION_SHORTCUTS: [Shortcut; 5] = [
     Shortcut { keys: "Ctrl+/", action: "Bảng phím tắt" },
 ];
 
+/// Ctrl+1..6 page shortcut (P9b, U8); `Cmd` on macOS.
+pub const PAGE_SHORTCUT: Shortcut = Shortcut {
+    keys: "Ctrl+1 … Ctrl+6",
+    action: "Chuyển trang: Tin nhắn, Cloud, Danh bạ, Nhật ký, Ghi chú, Công việc",
+};
+
 /// Every shortcut listed in the Ctrl+/ cheat sheet.
-pub const CHEAT_SHEET: [Shortcut; 14] = [
+pub const CHEAT_SHEET: [Shortcut; 15] = [
     Shortcut { keys: "Ctrl+K", action: "Chuyển nhanh tới hội thoại" },
+    PAGE_SHORTCUT,
     Shortcut { keys: "Ctrl+J", action: "Thêm công việc nhanh (gắn hội thoại đang mở)" },
     Shortcut { keys: "Alt+↑ / Alt+↓", action: "Hội thoại trước / sau" },
     Shortcut { keys: "Alt+Shift+↑ / Alt+Shift+↓", action: "Hội thoại chưa đọc trước / sau" },
@@ -112,3 +119,63 @@ pub fn quick_switch_matches(query: &str, names: &[&str], limit: usize) -> Vec<us
 }
 
 pub use crate::vn_search::fold_vn_search;
+
+/// Top-level page of the chat workspace, in Ctrl+1..6 order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Messages,
+    Cloud,
+    Contacts,
+    Feed,
+    Notes,
+    Tasks,
+}
+
+/// The page flags `ZaloGuiApp` keeps today (`tasks_ui.open`, `notes_ui.open`,
+/// `feed_modal_open`, `contacts_view_open`, `nav_cloud_active`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PageFlags {
+    pub tasks: bool,
+    pub notes: bool,
+    pub feed: bool,
+    pub contacts: bool,
+    pub cloud: bool,
+}
+
+/// Page shown for `flags`, with the priority the navigation highlight already uses:
+/// Tasks > Notes > Feed > Contacts > Cloud > Messages.
+pub fn current_page(flags: PageFlags) -> Page {
+    if flags.tasks {
+        Page::Tasks
+    } else if flags.notes {
+        Page::Notes
+    } else if flags.feed {
+        Page::Feed
+    } else if flags.contacts {
+        Page::Contacts
+    } else if flags.cloud {
+        Page::Cloud
+    } else {
+        Page::Messages
+    }
+}
+
+/// Page for Ctrl+`digit`. Numbers are fixed so they stay memorable; with the feed turned off
+/// Ctrl+4 does nothing instead of shifting the later pages.
+pub fn page_for_digit(digit: u8, feed_enabled: bool) -> Option<Page> {
+    match digit {
+        1 => Some(Page::Messages),
+        2 => Some(Page::Cloud),
+        3 => Some(Page::Contacts),
+        4 if feed_enabled => Some(Page::Feed),
+        5 => Some(Page::Notes),
+        6 => Some(Page::Tasks),
+        _ => None,
+    }
+}
+
+/// Whether Alt(+Shift)+↑/↓ and Esc-clears-search act on `page`. The Tasks page owns its arrow
+/// and Esc keys; elsewhere the conversation list keeps them as before.
+pub fn thread_steps_allowed(page: Page) -> bool {
+    page != Page::Tasks
+}

@@ -22,12 +22,14 @@ use crate::qr::QrLogin;
 use crate::session::Session;
 
 pub mod a11y;
+pub mod a11y_widgets;
 pub mod appearance;
 pub mod chat_culling;
 pub mod connection_banner;
 pub mod focus;
 pub mod navigation;
 pub mod responsive;
+pub mod settings_search;
 pub mod toast;
 pub mod tokens;
 pub mod type_scale;
@@ -3023,6 +3025,24 @@ pub(super) fn toast_overlay_allows_standard_toast(app_locked: bool) -> bool {
 }
 
 
+/// Button attached to a toast.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ToastAction {
+    /// "Thử lại" on an error toast.
+    Retry(RetryAction),
+    /// "Hoàn tác".
+    Undo(UndoAction),
+    /// "Mở thư mục": reveal this saved file.
+    Reveal(String),
+}
+
+impl ToastAction {
+    /// Undo and reveal buttons lengthen an info toast's lifetime to 6 s (as before the queue).
+    fn extends_lifetime(&self) -> bool {
+        !matches!(self, Self::Retry(_))
+    }
+}
+
 /// Action behind a toast's "Hoàn tác" button.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum UndoAction {
@@ -3272,14 +3292,10 @@ pub struct ZaloGuiApp {
     wipe_confirm_open: bool,
     /// "Đăng xuất" is pending confirmation (#130).
     pub(crate) logout_confirm_open: bool,
-    toast_notice: Option<(String, std::time::Instant)>,
-    /// Kind of the current toast; `Error` toasts never auto-dismiss (PR-8).
-    toast_kind: ToastKind,
-    /// Action behind the error toast's "Thử lại" button.
-    toast_retry: Option<RetryAction>,
-    toast_undo: Option<UndoAction>,
-    /// Saved file shown by the current toast's "Mở thư mục" button, if any.
-    toast_reveal_path: Option<String>,
+    toasts: toast::ToastQueue<ToastAction>,
+    /// egui input clock (`InputState::time`) at the start of the current frame; dates toasts
+    /// raised from code that has no `egui::Context` at hand.
+    ui_clock_secs: f64,
     /// Rich corner notification popup for incoming messages
     incoming_popup: Option<IncomingPopupState>,
     phone_modal_open: bool,
@@ -3456,6 +3472,10 @@ pub struct ZaloGuiApp {
     backup_operation: Option<std::sync::Arc<BackupOperation>>,
     backup_status: String,
     settings_tab: SettingsTab,
+    /// Text of the "Tìm trong Cài đặt…" box in the settings sidebar.
+    settings_search_query: String,
+    /// Coalesces settings writes made from the settings tabs (P9b, U9).
+    settings_save_debounce: settings_search::SaveDebouncer,
     storage_media_expanded: bool,
     notification_authorization: crate::native_notifications::AuthorizationState,
     settings: AppSettings,
@@ -3880,11 +3900,8 @@ impl ZaloGuiApp {
             sync_btn_rect: None,
             wipe_confirm_open: false,
             logout_confirm_open: false,
-            toast_notice: None,
-            toast_kind: ToastKind::Info,
-            toast_retry: None,
-            toast_undo: None,
-            toast_reveal_path: None,
+            toasts: Default::default(),
+            ui_clock_secs: 0.0,
             incoming_popup: None,
             phone_modal_open: false,
             phone_modal_input: String::new(),
@@ -4021,6 +4038,8 @@ impl ZaloGuiApp {
             backup_operation: None,
             backup_status: String::new(),
             settings_tab: SettingsTab::General,
+            settings_search_query: String::new(),
+            settings_save_debounce: Default::default(),
             storage_media_expanded: false,
             notification_authorization: Default::default(),
             settings: loaded_settings,
@@ -4152,7 +4171,7 @@ impl ZaloGuiApp {
         };
         let mut app = app;
         if session.proxy_blocked() {
-            app.show_toast(format!("⚠️ Lỗi cấu hình Proxy: {}", crate::session::PROXY_BLOCKED_NOTICE));
+            app.show_toast_kind(format!("⚠️ Lỗi cấu hình Proxy: {}", crate::session::PROXY_BLOCKED_NOTICE), toast::ToastKind::Warning);
         }
         let _ = app.reload_custom_sticker_packs();
 
@@ -6141,8 +6160,7 @@ impl ZaloGuiApp {
     pub(super) fn lock_now(&mut self, ctx: &egui::Context) {
         self.app_locked = true;
         self.incoming_popup = None;
-        self.toast_notice = None;
-        self.toast_reveal_path = None;
+        self.clear_toast();
         self.settings_modal_open = false;
         self.contacts_view_open = false;
         self.feed_modal_open = false;
@@ -7398,8 +7416,9 @@ impl ZaloGuiApp {
                         crate::chat::merge_thread_into(selected, page, true);
                     } else {
                         self.local_history_failed = true;
-                        self.show_toast(
+                        self.show_toast_kind(
                             "Không tải được tin nhắn đã lưu. Chọn lại hội thoại để thử lại.",
+                            toast::ToastKind::Warning,
                         );
                     }
                 }
@@ -10455,6 +10474,7 @@ impl eframe::App for ZaloGuiApp {
             self.log_frame_startup(ctx, frame);
         }
         note_input_modality(ctx);
+        self.ui_clock_secs = ctx.input(|i| i.time);
         self.update_frame(ctx, frame);
         paint_keyboard_focus_ring(ctx, &self.cached_palette);
         if !ctx.will_discard() && !self.is_parked_in_windows_tray() {
@@ -10582,6 +10602,7 @@ impl ZaloGuiApp {
             let close_requested = ctx.input(|i| i.viewport().close_requested());
             if close_requested && !self.allow_quit && self.hides_to_tray() {
                 self.try_trigger_lock(ctx);
+                self.flush_pending_settings();
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 #[cfg(target_os = "macos")]
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
@@ -10920,6 +10941,7 @@ impl ZaloGuiApp {
             self.render_shortcut_sheet(ctx, &pal);
             self.pending_thread_step = None;
         }
+        self.flush_settings_if_due(ctx);
 
         // Auto-notification modal for new GitHub Releases (works on both Login & Chat screens)
         if !self.app_locked {
@@ -11244,6 +11266,7 @@ impl ZaloGuiApp {
         #[cfg(not(windows))]
         if self.hides_to_tray() {
             self.try_trigger_lock(ctx);
+            self.flush_pending_settings();
             #[cfg(target_os = "macos")]
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             #[cfg(not(target_os = "macos"))]
@@ -13117,34 +13140,38 @@ impl ZaloGuiApp {
     }
 
     fn show_toast(&mut self, msg: impl Into<String>) {
-        let raw = msg.into();
+        self.push_toast(msg.into(), ToastKind::Info, None);
+    }
+
+    /// Toast of the given severity; `Warning` uses the warning colour and lasts 8 s.
+    fn show_toast_kind(&mut self, msg: impl Into<String>, kind: ToastKind) {
+        self.push_toast(msg.into(), kind, None);
+    }
+
+    /// Queue a toast (at most three on screen, errors pinned; see `toast::ToastQueue`). The text
+    /// and action are masked while the lock screen hides notification content.
+    fn push_toast(&mut self, raw: String, kind: ToastKind, action: Option<ToastAction>) {
         let mask = self.should_mask_notifications();
-        let (text, _) = prepare_toast_payload::<String>(
+        let (text, action) = prepare_toast_payload(
             self.app_locked,
             self.app_lock_config.hide_notifications_when_locked,
             raw.clone(),
-            None,
+            action,
         );
         if !mask {
             self.status_msg = raw;
         }
-        self.toast_notice = Some((text, std::time::Instant::now()));
-        self.toast_reveal_path = None;
-        self.toast_kind = ToastKind::Info;
-        self.toast_retry = None;
-        self.toast_undo = None;
+        self.toasts.push(text, kind, action, self.ui_clock_secs);
+    }
+
+    /// Drop every toast on screen, pinned errors included.
+    fn clear_toast(&mut self) {
+        self.toasts.clear();
     }
 
     /// Info toast with a "Hoàn tác" button that runs `undo`.
     fn show_toast_with_undo(&mut self, msg: impl Into<String>, undo: UndoAction) {
-        let (_, undo) = prepare_toast_payload(
-            self.app_locked,
-            self.app_lock_config.hide_notifications_when_locked,
-            String::new(),
-            Some(undo),
-        );
-        self.show_toast(msg);
-        self.toast_undo = undo;
+        self.push_toast(msg.into(), ToastKind::Info, Some(ToastAction::Undo(undo)));
     }
 
     /// Run the action behind a toast's "Hoàn tác" button.
@@ -13179,17 +13206,6 @@ impl ZaloGuiApp {
         }
     }
 
-    /// Drop the current toast and everything attached to it.
-    fn clear_toast(&mut self) {
-        self.toast_notice = None;
-        self.toast_reveal_path = None;
-        self.toast_kind = ToastKind::Info;
-        self.toast_retry = None;
-        self.toast_undo = None;
-    }
-
-    /// Error toast: stays until dismissed, painted in `danger`, with a "Thử lại" button when
-    /// `retry` is given. Lock-screen masking applies exactly as for other toasts.
     /// Queue the local delete of a history clear or a left group. `messages` and `preview` are
     /// what a failed history clear puts back. A job that cannot reach the worker fails at once.
     pub(super) fn send_clear_job(
@@ -13247,16 +13263,10 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Error toast: stays until dismissed, painted in `danger`, with a "Thử lại" button when
+    /// `retry` is given. A later toast never replaces it.
     fn show_error_toast(&mut self, msg: impl Into<String>, retry: Option<RetryAction>) {
-        let (_, retry) = prepare_toast_payload(
-            self.app_locked,
-            self.app_lock_config.hide_notifications_when_locked,
-            String::new(),
-            retry,
-        );
-        self.show_toast(msg);
-        self.toast_kind = ToastKind::Error;
-        self.toast_retry = retry;
+        self.push_toast(msg.into(), ToastKind::Error, retry.map(ToastAction::Retry));
     }
 
     /// Run the action behind an error toast's "Thử lại" button.
@@ -13275,14 +13285,7 @@ impl ZaloGuiApp {
 
     /// Toast with an "Mở thư mục" button that reveals `path` in the OS file manager.
     fn show_toast_with_reveal(&mut self, msg: impl Into<String>, path: String) {
-        let (_, reveal) = prepare_toast_payload(
-            self.app_locked,
-            self.app_lock_config.hide_notifications_when_locked,
-            String::new(),
-            Some(path),
-        );
-        self.show_toast(msg);
-        self.toast_reveal_path = reveal;
+        self.push_toast(msg.into(), ToastKind::Info, Some(ToastAction::Reveal(path)));
     }
 
     /// Append files to the composer queue, skipping duplicates and anything past the cap,

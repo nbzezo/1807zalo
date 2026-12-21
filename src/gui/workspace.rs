@@ -520,7 +520,7 @@ impl ZaloGuiApp {
                         && self
                             .threads
                             .get(self.selected_thread_index)
-                            .map(|t| t.name.contains("Cloud của tôi"))
+                            .map(|t| crate::chat::is_cloud_thread(t, &self.send2me_id))
                             .unwrap_or(false);
                     let is_msg_nav = !self.tasks_ui.open && !self.notes_ui.open && !self.feed_modal_open
                         && !self.contacts_view_open
@@ -2122,7 +2122,7 @@ impl ZaloGuiApp {
                     Ok(pair) => pair,
                     Err(_) => {
                         self.search_query.clear();
-                        self.show_toast("⚠️ Đã đặt lại bộ lọc tìm kiếm");
+                        self.show_toast_kind("⚠️ Đã đặt lại bộ lọc tìm kiếm", super::toast::ToastKind::Warning);
                         ((0..self.threads.len()).collect(), Vec::new())
                     }
                 };
@@ -5200,8 +5200,9 @@ impl ZaloGuiApp {
                                                         iresp.request_focus();
                                                     }
                                                     _ => {
-                                                        self.show_toast(
+                                                        self.show_toast_kind(
                                                             "Từ khóa đã có hoặc lưu thất bại",
+                                                            super::toast::ToastKind::Warning,
                                                         );
                                                     }
                                                 }
@@ -11523,9 +11524,9 @@ impl ZaloGuiApp {
         });
         if save_req {
             if self.script_name_draft.trim().is_empty() {
-                self.show_toast("⚠️ Nhập tên script trước khi lưu");
+                self.show_toast_kind("⚠️ Nhập tên script trước khi lưu", super::toast::ToastKind::Warning);
             } else if self.script_code_draft.trim().is_empty() {
-                self.show_toast("⚠️ Script rỗng — chưa lưu");
+                self.show_toast_kind("⚠️ Script rỗng — chưa lưu", super::toast::ToastKind::Warning);
             } else {
                 let uin_bg = self.user_uin.clone();
                 let tid_bg = tid.clone();
@@ -12396,17 +12397,17 @@ impl ZaloGuiApp {
                             .is_err()
                         {
                             record.cleanup();
-                            self.show_toast("Không gửi được thoại: kênh worker đã đóng");
+                            self.show_toast_kind("Không gửi được thoại: kênh worker đã đóng", super::toast::ToastKind::Warning);
                         }
                     }
                     None => {
                         record.cleanup();
-                        self.show_toast("Không gửi được thoại: worker chưa sẵn sàng");
+                        self.show_toast_kind("Không gửi được thoại: worker chưa sẵn sàng", super::toast::ToastKind::Warning);
                     }
                 }
             }
             Err(e) => {
-                self.show_toast(format!("Không gửi được thoại: {e}"));
+                self.show_toast_kind(format!("Không gửi được thoại: {e}"), super::toast::ToastKind::Warning);
             }
         }
     }
@@ -13118,7 +13119,7 @@ impl ZaloGuiApp {
         }
         if let Some(ts) = save_at {
             if let Err(e) = self.save_reminder_at(ts) {
-                self.show_toast(format!("⚠️ {e}"));
+                self.show_toast_kind(format!("⚠️ {e}"), super::toast::ToastKind::Warning);
             }
             let _ = ctx;
         }
@@ -13380,10 +13381,60 @@ impl ZaloGuiApp {
 
     pub(super) fn nav_toggle_contacts(&mut self) {
         if !self.flush_personal_note() { return; }
+        let open = !self.contacts_view_open;
+        self.show_contacts_page(open);
+    }
+
+    /// Show or hide the contacts page; callers have already flushed the open note.
+    fn show_contacts_page(&mut self, open: bool) {
         self.tasks_ui.open = false;
         self.notes_ui.open = false;
         self.feed_modal_open = false;
-        self.contacts_view_open = !self.contacts_view_open;
+        self.contacts_view_open = open;
+    }
+
+    /// Page the workspace currently shows (derived from the page flags).
+    pub(super) fn current_page(&self) -> super::navigation::Page {
+        super::navigation::current_page(super::navigation::PageFlags {
+            tasks: self.tasks_ui.open,
+            notes: self.notes_ui.open,
+            feed: self.feed_modal_open,
+            contacts: self.contacts_view_open,
+            cloud: self.nav_cloud_active
+                && self
+                    .threads
+                    .get(self.selected_thread_index)
+                    .is_some_and(|t| crate::chat::is_cloud_thread(t, &self.send2me_id)),
+        })
+    }
+
+    /// Switch to `page` (Ctrl+1..6); nothing happens when it is already shown.
+    pub(super) fn nav_open_page(&mut self, page: super::navigation::Page) {
+        use super::navigation::Page;
+        if self.current_page() == page {
+            return;
+        }
+        match page {
+            Page::Messages => self.nav_open_messages(),
+            Page::Cloud => self.nav_open_cloud(),
+            Page::Contacts => {
+                if self.flush_personal_note() {
+                    self.show_contacts_page(true);
+                }
+            }
+            Page::Feed => self.nav_open_feed(),
+            Page::Notes => self.nav_open_notes(),
+            Page::Tasks => self.nav_open_tasks(),
+        }
+    }
+
+    /// Index of the "Cloud của tôi" conversation: by `send2me_id`, by name only when the id is
+    /// unknown or not listed.
+    fn cloud_thread_index(&self) -> Option<usize> {
+        let by_id = (!self.send2me_id.is_empty())
+            .then(|| self.threads.iter().position(|t| t.id == self.send2me_id))
+            .flatten();
+        by_id.or_else(|| self.threads.iter().position(|t| crate::chat::is_cloud_thread(t, "")))
     }
 
     pub(super) fn nav_open_cloud(&mut self) {
@@ -13393,10 +13444,8 @@ impl ZaloGuiApp {
         self.feed_modal_open = false;
         self.contacts_view_open = false;
         if let Some((cidx, cthread)) = self
-            .threads
-            .iter()
-            .enumerate()
-            .find(|(_, t)| t.name.contains("Cloud của tôi"))
+            .cloud_thread_index()
+            .and_then(|i| self.threads.get(i).map(|t| (i, t)))
         {
             let cid = cthread.id.clone();
             let cur_len = cthread.messages.len();
@@ -13517,7 +13566,7 @@ impl ZaloGuiApp {
             && self
                 .threads
                 .get(self.selected_thread_index)
-                .map(|t| t.name.contains("Cloud của tôi"))
+                .map(|t| crate::chat::is_cloud_thread(t, &self.send2me_id))
                 .unwrap_or(false);
         let is_msg_nav = !self.tasks_ui.open && !self.notes_ui.open && !self.feed_modal_open
             && !self.contacts_view_open
@@ -13578,7 +13627,7 @@ impl ZaloGuiApp {
         let direct_cnt = self
             .threads
             .iter()
-            .filter(|t| !t.is_group && !t.name.contains("Cloud của tôi"))
+            .filter(|t| !t.is_group && !crate::chat::is_cloud_thread(t, &self.send2me_id))
             .count();
         let group_cnt = self.threads.iter().filter(|t| t.is_group).count();
         let is_contacts_nav = !self.tasks_ui.open && !self.notes_ui.open && !self.feed_modal_open && self.contacts_view_open;
@@ -13701,8 +13750,8 @@ impl ZaloGuiApp {
     /// Read Ctrl+K, Ctrl+/, Alt(+Shift)+↑/↓ and Esc for the chat workspace. Skipped while an
     /// IME composition is in flight so committing a Vietnamese/CJK word never jumps threads.
     pub(super) fn handle_navigation_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.tasks_ui.open { return; }
         if (self.notes_ui.open || self.notes_ui.floating) && self.notes_ui.editor_open { return; }
+        let page = self.current_page();
         if self.quick_switch_open {
             self.quick_switch_keys = ctx.input_mut(|i| {
                 [
@@ -13715,15 +13764,31 @@ impl ZaloGuiApp {
         } else {
             self.quick_switch_keys = [false; 4];
         }
+        if self.shortcut_sheet_open && page == super::navigation::Page::Tasks {
+            self.shortcut_sheet_owns_task_keys(ctx);
+        }
         if self.ime_active || self.ime_just_committed {
             return;
         }
         use super::navigation::Direction;
         let alt_shift = egui::Modifiers { alt: true, shift: true, ..Default::default() };
-        let (quick, sheet, step) = ctx.input_mut(|i| {
+        let page_keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6];
+        let steps_allowed = super::navigation::thread_steps_allowed(page);
+        let digits_allowed = !self.settings_modal_open && !ctx.memory(|m| m.any_popup_open());
+        let (quick, sheet, step, digit) = ctx.input_mut(|i| {
             let quick = i.consume_key(egui::Modifiers::COMMAND, Key::K);
             let sheet = i.consume_key(egui::Modifiers::COMMAND, Key::Slash);
-            let step = if i.consume_key(alt_shift, Key::ArrowUp) {
+            let digit = if digits_allowed && !i.modifiers.alt {
+                (1u8..)
+                    .zip(page_keys)
+                    .find(|(_, key)| i.consume_key(egui::Modifiers::COMMAND, *key))
+                    .map(|(d, _)| d)
+            } else {
+                None
+            };
+            let step = if !steps_allowed {
+                None
+            } else if i.consume_key(alt_shift, Key::ArrowUp) {
                 Some((Direction::Prev, true))
             } else if i.consume_key(alt_shift, Key::ArrowDown) {
                 Some((Direction::Next, true))
@@ -13734,8 +13799,11 @@ impl ZaloGuiApp {
             } else {
                 None
             };
-            (quick, sheet, step)
+            (quick, sheet, step, digit)
         });
+        if let Some(target) = digit.and_then(|d| super::navigation::page_for_digit(d, self.feed_enabled())) {
+            self.nav_open_page(target);
+        }
         if quick {
             self.quick_switch_open = !self.quick_switch_open;
             self.quick_switch_query.clear();
@@ -13749,7 +13817,8 @@ impl ZaloGuiApp {
         if step.is_some() && !self.quick_switch_open {
             self.pending_thread_step = step;
         }
-        if !self.quick_switch_open
+        if steps_allowed
+            && !self.quick_switch_open
             && !self.shortcut_sheet_open
             && !self.search_query.is_empty()
             && !(self.info_drawer_open && self.drawer_overlay_last == Some(true))
@@ -13757,6 +13826,21 @@ impl ZaloGuiApp {
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
         {
             self.search_query.clear();
+        }
+    }
+
+    /// While the shortcut sheet floats over the Tasks page, Esc closes the sheet and the task
+    /// list keys (↑/↓, Enter, Ctrl+Enter, /) stay with the sheet instead of acting behind it.
+    fn shortcut_sheet_owns_task_keys(&mut self, ctx: &egui::Context) {
+        let close = ctx.input_mut(|i| {
+            for key in [Key::ArrowUp, Key::ArrowDown, Key::Enter, Key::Slash] {
+                i.consume_key(egui::Modifiers::NONE, key);
+            }
+            i.consume_key(egui::Modifiers::COMMAND, Key::Enter);
+            i.consume_key(egui::Modifiers::NONE, Key::Escape)
+        });
+        if close {
+            self.shortcut_sheet_open = false;
         }
     }
 
@@ -13899,7 +13983,12 @@ impl ZaloGuiApp {
                 );
             });
         if let Some(idx) = pick {
-            if let Some(t) = self.threads.get(idx) {
+            use super::navigation::Page;
+            if matches!(self.current_page(), Page::Tasks | Page::Notes) {
+                self.nav_open_messages();
+            }
+            let switched = !matches!(self.current_page(), Page::Tasks | Page::Notes);
+            if let Some(t) = self.threads.get(idx).filter(|_| switched) {
                 self.quick_switch_pick = Some(t.id.clone());
             }
             open = false;

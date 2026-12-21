@@ -1,0 +1,4 @@
+# P9b – cargo clippy --all-targets -- -D warnings
+0 cảnh báo, 0 lỗi.
+    Finished `dev` profile [unoptimized] target(s) in 35.30s
+CLIPPY_EXIT=0

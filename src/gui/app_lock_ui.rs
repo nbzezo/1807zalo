@@ -1214,7 +1214,7 @@ fn render_setup_quick_defaults(
                             .role(TextRole::Label),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        render_toggle_switch(ui, &mut state.lock_on_sleep, pal);
+                        render_toggle_switch(ui, &mut state.lock_on_sleep, "Tự khoá khi máy ngủ", pal);
                     });
                 });
                 ui.add_space(8.0);
@@ -1261,7 +1261,12 @@ fn render_setup_quick_defaults(
                             .role(TextRole::Label),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        render_toggle_switch(ui, &mut state.hide_notifications_when_locked, pal);
+                        render_toggle_switch(
+                            ui,
+                            &mut state.hide_notifications_when_locked,
+                            "Ẩn nội dung thông báo khi khoá",
+                            pal,
+                        );
                     });
                 });
             }
@@ -2070,6 +2075,7 @@ impl ZaloGuiApp {
         }
 
         ui.add_space(4.0);
+        super::modals::settings_scroll_anchor(ui, "Khoá bảo mật ứng dụng");
         ui.label(
             RichText::new("Khoá bảo mật ứng dụng")
                 .color(pal.text_primary)
@@ -2656,6 +2662,7 @@ impl ZaloGuiApp {
                         let mut prefs_changed = false;
 
                         ui.horizontal(|ui| {
+                            super::modals::settings_scroll_anchor(ui, "Tự khoá khi máy ở chế độ ngủ");
                             ui.label(
                                 RichText::new("Tự khoá khi máy ở chế độ ngủ")
                                     .color(pal.text_primary)
@@ -2665,6 +2672,7 @@ impl ZaloGuiApp {
                                 if render_toggle_switch(
                                     ui,
                                     &mut self.app_lock_config.lock_on_sleep,
+                                    "Tự khoá khi máy ở chế độ ngủ",
                                     pal,
                                 )
                                 .changed()
@@ -2676,6 +2684,7 @@ impl ZaloGuiApp {
                         ui.add_space(8.0);
 
                         ui.horizontal(|ui| {
+                            super::modals::settings_scroll_anchor(ui, "Tự khoá khi không thao tác");
                             ui.label(
                                 RichText::new("Tự khoá khi không thao tác")
                                     .color(pal.text_primary)
@@ -2704,6 +2713,7 @@ impl ZaloGuiApp {
                         ui.add_space(8.0);
 
                         ui.horizontal(|ui| {
+                            super::modals::settings_scroll_anchor(ui, "Ẩn nội dung thông báo khi đang khoá");
                             ui.label(
                                 RichText::new("Ẩn nội dung thông báo khi đang khoá")
                                     .color(pal.text_primary)
@@ -2713,6 +2723,7 @@ impl ZaloGuiApp {
                                 if render_toggle_switch(
                                     ui,
                                     &mut self.app_lock_config.hide_notifications_when_locked,
+                                    "Ẩn nội dung thông báo khi đang khoá",
                                     pal,
                                 )
                                 .changed()
