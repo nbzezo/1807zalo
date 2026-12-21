@@ -124,6 +124,8 @@ pub(crate) struct OpenDialogsState {
 
 /// Group workspace (notes, watch, stats, scripts) and document preview state.
 pub(crate) struct GroupWorkspaceState {
+    /// Messages picked in multi-select mode (batch delete); `None` when the mode is off.
+    pub(super) message_selection: Option<crate::message_selection::MessageSelection>,
     /// Group Workspace: ghi chú đang sửa theo thread (thread_id → text).
     pub(super) group_note_drafts: HashMap<String, String>,
     /// Thread đã nạp ghi chú từ SQLite (tránh đọc lại mỗi frame).
@@ -176,6 +178,7 @@ pub(crate) struct GroupWorkspaceState {
 impl Default for GroupWorkspaceState {
     fn default() -> Self {
         Self {
+            message_selection: None,
             group_note_drafts: Default::default(),
             group_note_loaded: Default::default(),
             group_note_edited_at: Default::default(),

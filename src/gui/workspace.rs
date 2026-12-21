@@ -8043,8 +8043,22 @@ impl ZaloGuiApp {
                                 92.0
                             })
                             + (if has_sched_banner { 36.0 } else { 0.0 })
+                    } + if self.acct.workspace.message_selection.is_some() {
+                        MULTI_SELECT_BAR_RESERVE
+                    } else {
+                        0.0
                     };
                     let mut pending_action: Option<(usize, BubbleAction)> = None;
+                    if self
+                        .acct.workspace.message_selection
+                        .as_ref()
+                        .is_some_and(|sel| sel.thread_id() != thread_id)
+                    {
+                        self.acct.workspace.message_selection = None;
+                    }
+                    let selection_snapshot = self.acct.workspace.message_selection.clone();
+                    let selecting = selection_snapshot.is_some();
+                    let mut selection_toggles: Vec<Vec<usize>> = Vec::new();
                     let mut poll_actions: Vec<(String, PollCardAction)> = Vec::new();
                     let mut poll_fetches: Vec<(String, i64)> = Vec::new();
                     let mut load_older_clicked = false;
@@ -8360,8 +8374,13 @@ impl ZaloGuiApp {
                                                 || self.map_viewer.is_some()
                                                 || self.acct.dialogs.video_player.is_some()
                                                 || self.acct.dialogs.doc_viewer.is_some()
-                                                || self.acct.dialogs.edit_history_open.is_some();
+                                                || self.acct.dialogs.edit_history_open.is_some()
+                                                || selecting;
                                             ctx.data_mut(|d| {
+                                                d.insert_temp(
+                                                    Id::new(messages::MULTI_SELECT_ACTIVE_KEY),
+                                                    selecting,
+                                                );
                                                 d.insert_temp(
                                                     Id::new("pref_double_click_to_reply"),
                                                     self.settings.double_click_to_reply,
@@ -8414,7 +8433,11 @@ impl ZaloGuiApp {
                                                     ui.add_space(10.0);
                                                 }
 
+                                                let select_gutter = if selecting { MULTI_SELECT_GUTTER } else { 0.0 };
                                                 let row = ui.scope(|ui| {
+                                                    egui::Frame::none()
+                                                        .inner_margin(Margin { left: select_gutter, ..Margin::ZERO })
+                                                        .show(ui, |ui| {
                                                     if is_system_notice_message(msg) {
                                                         render_system_notice_pill(ui, msg, pal);
                                                         ui.add_space(6.0);
@@ -8536,7 +8559,23 @@ impl ZaloGuiApp {
                                                         || crate::gui::messages::is_zalo_file_or_video_message(msg);
                                                     let space = density.message_gap(next_same_sender, has_badge || is_card);
                                                     ui.add_space(space);
+                                                        });
                                                 });
+                                                if let Some(sel) = selection_snapshot.as_ref() {
+                                                    if !is_system_notice_message(msg) {
+                                                        let members: Vec<usize> = if album.is_empty() {
+                                                            vec![idx]
+                                                        } else {
+                                                            album.iter().map(|(i, _)| *i).collect()
+                                                        };
+                                                        let picked = members
+                                                            .iter()
+                                                            .all(|i| thread.messages.get(*i).is_some_and(|m| sel.contains(m)));
+                                                        if paint_multi_select_row(ui, row.response.rect, idx, picked, pal) {
+                                                            selection_toggles.push(members);
+                                                        }
+                                                    }
+                                                }
                                                 if jump_index == Some(idx) {
                                                     render_quote_target(
                                                         ui,
@@ -8685,6 +8724,16 @@ impl ZaloGuiApp {
                         self.show_toast(msg);
                     } else if load_older_clicked {
                         self.show_toast("Đang kiểm tra tin nhắn cũ từ máy chủ Zalo…");
+                    }
+                    if !selection_toggles.is_empty() {
+                        if let (Some(sel), Some(t)) = (
+                            self.acct.workspace.message_selection.as_mut(),
+                            self.acct.thread_data.threads.get(self.acct.thread_data.selected_thread_index),
+                        ) {
+                            for members in &selection_toggles {
+                                sel.toggle_group(members.iter().filter_map(|i| t.messages.get(*i)));
+                            }
+                        }
                     }
                     if let Some((idx, action)) = pending_action {
                         // A tile inside an album row targets its own photo.
@@ -8919,6 +8968,18 @@ impl ZaloGuiApp {
                                             msg: m,
                                         });
                                     }
+                                }
+                                BubbleAction::StartMultiSelect => {
+                                    let mut selection =
+                                        crate::message_selection::MessageSelection::new(thread_id.clone());
+                                    selection.select(&m);
+                                    self.acct.workspace.message_selection = Some(selection);
+                                }
+                                BubbleAction::CopyImage { url, fallback_url } => {
+                                    self.copy_image_to_clipboard(url, fallback_url);
+                                }
+                                BubbleAction::RevealFile { url, file_name, is_media } => {
+                                    self.reveal_attachment(url, file_name, is_media);
                                 }
                                 BubbleAction::RecallForEveryone => {
                                     self.show_toast("Đang thu hồi tin nhắn…");
@@ -9171,6 +9232,13 @@ impl ZaloGuiApp {
                         }
                     }
 
+                    if let Some(count) = self.acct.workspace.message_selection.as_ref().map(|sel| sel.len()) {
+                        match render_multi_select_bar(ui, count, pal) {
+                            MultiSelectBarAction::None => {}
+                            MultiSelectBarAction::Cancel => self.acct.workspace.message_selection = None,
+                            MultiSelectBarAction::Delete => self.delete_selected_messages(&thread_id, is_group),
+                        }
+                    }
                     if posting_restricted {
                         let restricted_w = (central_rect.width() - 28.0).max(0.0);
                         egui::Frame::none()
@@ -11962,6 +12030,126 @@ impl ZaloGuiApp {
         }
         self.frame_log.mark_drawn(crate::ui_perf::start());
     }
+}
+
+/// Left space kept free for the check circle of each row while multi-select is on.
+const MULTI_SELECT_GUTTER: f32 = 34.0;
+
+/// Height the multi-select bar takes above the composer.
+const MULTI_SELECT_BAR_RESERVE: f32 = 44.0;
+
+/// What the multi-select bar asked for this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MultiSelectBarAction {
+    None,
+    Cancel,
+    Delete,
+}
+
+/// Paint the check circle and pick tint of one chat row in multi-select mode; true when the row
+/// was clicked (toggle it).
+fn paint_multi_select_row(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    idx: usize,
+    picked: bool,
+    pal: &ThemePalette,
+) -> bool {
+    let resp = ui
+        .interact(rect, ui.id().with(("multi_select_row", idx)), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let painter = ui.painter();
+    if picked {
+        painter.rect_filled(rect, Rounding::same(6.0), pal.primary.gamma_multiply(0.12));
+    } else if resp.hovered() {
+        painter.rect_filled(rect, Rounding::same(6.0), pal.primary.gamma_multiply(0.05));
+    }
+    let center = Pos2::new(
+        rect.left() + MULTI_SELECT_GUTTER / 2.0,
+        rect.center().y.min(rect.top() + 22.0),
+    );
+    if picked {
+        painter.circle_filled(center, 9.0, pal.primary);
+        draw_lucide_icon(painter, center, lucide::CHECK, 12.0, pal.primary_fg);
+    } else {
+        painter.circle_stroke(center, 9.0, Stroke::new(1.5_f32, pal.text_muted));
+    }
+    resp.clicked()
+}
+
+/// Bar above the composer while multi-select is on: count, delete (with a confirm step), cancel.
+/// Escape cancels.
+fn render_multi_select_bar(ui: &mut egui::Ui, count: usize, pal: &ThemePalette) -> MultiSelectBarAction {
+    let confirm_id = Id::new("multi_select_confirm_delete");
+    let mut confirming: bool = ui.data(|d| d.get_temp(confirm_id)).unwrap_or(false) && count > 0;
+    let mut action = MultiSelectBarAction::None;
+    egui::Frame::none()
+        .fill(pal.bg_elevated)
+        .stroke(Stroke::new(1.0_f32, pal.border))
+        .inner_margin(Margin::symmetric(14.0, 8.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let label = if confirming {
+                    format!("Xóa {count} tin nhắn ở phía bạn? Không thể hoàn tác.")
+                } else if count == 0 {
+                    "Bấm vào tin nhắn để chọn".to_string()
+                } else {
+                    format!("Đã chọn {count} tin nhắn")
+                };
+                ui.label(RichText::new(label).role(TextRole::Body).color(if confirming {
+                    pal.danger_text
+                } else {
+                    pal.text_primary
+                }));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if confirming {
+                        if ui.button("Không").clicked() {
+                            confirming = false;
+                        }
+                        if ui
+                            .button(RichText::new(format!("{} Xóa", lucide::TRASH_2)).color(pal.danger_text))
+                            .clicked()
+                        {
+                            confirming = false;
+                            action = MultiSelectBarAction::Delete;
+                        }
+                    } else {
+                        if ui.button("Hủy").clicked() {
+                            action = MultiSelectBarAction::Cancel;
+                        }
+                        let delete = ui.add_enabled(
+                            count > 0,
+                            egui::Button::new(
+                                RichText::new(format!("{} Xóa ở phía tôi", lucide::TRASH_2))
+                                    .color(pal.danger_text),
+                            ),
+                        );
+                        if delete.clicked() {
+                            confirming = true;
+                        }
+                    }
+                });
+            });
+        });
+    if ui.input(|i| i.key_pressed(Key::Escape)) {
+        if confirming {
+            confirming = false;
+        } else {
+            action = MultiSelectBarAction::Cancel;
+        }
+    }
+    if action != MultiSelectBarAction::None {
+        confirming = false;
+    }
+    ui.data_mut(|d| {
+        if confirming {
+            d.insert_temp(confirm_id, true);
+        } else {
+            d.remove::<bool>(confirm_id);
+        }
+    });
+    action
 }
 
 /// Highlight the exact resolved row and optionally center it in the message viewport.

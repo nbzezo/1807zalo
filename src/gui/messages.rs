@@ -6881,6 +6881,8 @@ pub(super) enum BubbleAction {
     /// WaveA1: nhắc về tin này (modal chọn giờ). Xử lý ở workspace.
     RemindMessage,
     DeleteForMe,
+    /// Turn on multi-select with this message picked.
+    StartMultiSelect,
     RecallForEveryone,
     CallAgain {
         is_video: bool,
@@ -6910,6 +6912,18 @@ pub(super) enum BubbleAction {
     DownloadFile {
         url: String,
         file_name: String,
+    },
+    /// Put the picture on the OS clipboard.
+    CopyImage {
+        url: String,
+        fallback_url: Option<String>,
+    },
+    /// Show the saved copy of an attachment in the file manager (download it first if needed).
+    RevealFile {
+        url: String,
+        file_name: String,
+        /// Photos and videos are saved through `SaveMedia`, other files through `DownloadFile`.
+        is_media: bool,
     },
     /// Save a photo or video into the OS user's Downloads folder.
     SaveMedia {
@@ -7013,6 +7027,8 @@ fn menu_text_item(ui: &mut egui::Ui, label: &str, text_color: Color32) -> egui::
 }
 
 const BUBBLE_CTX_MENU_KEY: &str = "active_bubble_context_menu";
+/// Temp flag set while multi-select mode is on; bubbles then open no context menu.
+pub(super) const MULTI_SELECT_ACTIVE_KEY: &str = "chat_multi_select_active";
 const BUBBLE_CTX_OPEN_TIME_KEY: &str = "bubble_context_menu_open_time";
 const BUBBLE_TRANSLATE_SUB_KEY: &str = "bubble_translate_submenu";
 const BUBBLE_FLYOUT_RECT_KEY: &str = "bubble_translate_flyout_rect";
@@ -7044,7 +7060,7 @@ fn compute_context_menu_metrics(msg: &ChatMessage, now_ms: i64) -> ContextMenuMe
         rows += 2;
     }
     if !vanished && is_zalo_photo_message(msg) && photo_primary_url(msg).is_some() {
-        rows += 2;
+        rows += 4;
     }
     if !vanished && is_zalo_file_or_video_message(msg) && attachment_download_target(msg).is_some() {
         if msg.link_url.as_deref().is_some_and(|url| !url.is_empty()) && matches!(
@@ -7053,7 +7069,10 @@ fn compute_context_menu_metrics(msg: &ChatMessage, now_ms: i64) -> ContextMenuMe
         ) {
             rows += 1;
         }
-        rows += 1;
+        if matches!(classify_attachment(msg), Some(AttachmentKind::Image)) {
+            rows += 2;
+        }
+        rows += 2;
     }
     if crate::chat::can_edit_message(msg, now_ms) && crate::outgoing::can_edit(msg) {
         rows += 1;
@@ -7068,7 +7087,7 @@ fn compute_context_menu_metrics(msg: &ChatMessage, now_ms: i64) -> ContextMenuMe
     {
         rows += 1;
     }
-    rows += 1;
+    rows += 2;
     let outer_w = inner_w + 22.0;
     if !vanished && !crate::note_message::unavailable(msg) {
         rows += 3;
@@ -7248,7 +7267,11 @@ pub(super) fn bubble_context_menu(
     });
     let in_bubble = pointer_pos.is_some_and(|p| bubble.rect.contains(p));
 
-    if in_bubble && secondary_clicked {
+    let selecting = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(Id::new(MULTI_SELECT_ACTIVE_KEY)))
+        .unwrap_or(false);
+    if in_bubble && secondary_clicked && !selecting {
         let click_pos = pointer_pos.unwrap_or(bubble.rect.left_top());
         open_bubble_context_menu(ui.ctx(), this_key.clone(), click_pos, idx, current_time);
     }
@@ -7538,6 +7561,15 @@ pub(super) fn bubble_context_menu(
                                 });
                                 close_menu = true;
                             }
+                            if menu_item(ui, lucide::COPY, "Sao chép ảnh", pal.text_primary)
+                                .clicked()
+                            {
+                                action = Some(BubbleAction::CopyImage {
+                                    url: photo_open_target(msg, thumb_url),
+                                    fallback_url: Some(thumb_url.to_string()),
+                                });
+                                close_menu = true;
+                            }
                             if menu_item(ui, lucide::PRINTER, "In ảnh…", pal.text_primary)
                                 .clicked()
                             {
@@ -7596,6 +7628,16 @@ pub(super) fn bubble_context_menu(
                                 Some(AttachmentKind::Image | AttachmentKind::Video)
                             );
                             if matches!(att_kind, Some(AttachmentKind::Image))
+                                && menu_item(ui, lucide::COPY, "Sao chép ảnh", pal.text_primary)
+                                    .clicked()
+                            {
+                                action = Some(BubbleAction::CopyImage {
+                                    url: url.to_string(),
+                                    fallback_url: msg.link_thumb.clone(),
+                                });
+                                close_menu = true;
+                            }
+                            if matches!(att_kind, Some(AttachmentKind::Image))
                                 && menu_item(ui, lucide::PRINTER, "In ảnh…", pal.text_primary)
                                     .clicked()
                             {
@@ -7603,6 +7645,16 @@ pub(super) fn bubble_context_menu(
                                     url: url.to_string(),
                                     fallback_url: msg.link_thumb.clone(),
                                     title: resolved_name.clone(),
+                                });
+                                close_menu = true;
+                            }
+                            if menu_item(ui, lucide::FOLDER_OPEN, "Mở thư mục", pal.text_primary)
+                                .clicked()
+                            {
+                                action = Some(BubbleAction::RevealFile {
+                                    url: url.to_string(),
+                                    file_name: resolved_name.clone(),
+                                    is_media,
                                 });
                                 close_menu = true;
                             }
@@ -7666,6 +7718,12 @@ pub(super) fn bubble_context_menu(
                             close_menu = true;
                         }
 
+                    if menu_item(ui, lucide::CHECK, "Chọn nhiều tin nhắn", pal.text_primary)
+                        .clicked()
+                    {
+                        action = Some(BubbleAction::StartMultiSelect);
+                        close_menu = true;
+                    }
                     if menu_item(
                         ui,
                         lucide::TRASH_2,

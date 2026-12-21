@@ -154,6 +154,12 @@ pub mod autostart;
 mod clipboard_dib;
 
 pub mod clipboard_image_file;
+/// Copy a received picture onto the OS clipboard.
+pub mod clipboard_image_copy;
+/// Where received attachments were saved, for "Mở thư mục".
+pub mod downloaded_files;
+/// Multi-select of chat messages for batch delete.
+pub mod message_selection;
 pub mod note_image;
 pub mod note_image_work;
 pub mod note_message;

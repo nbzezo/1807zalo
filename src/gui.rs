@@ -1456,12 +1456,16 @@ pub enum GuiEvent {
     },
     ProxyUpdated(Result<Option<String>, String>),
     FileDownloaded(Result<(String, String), String>),
+    /// Answer to `WorkerCmd::CopyImageToClipboard`.
+    ImageCopied(Result<(), String>),
     /// An attachment download for account `origin` started; `id` cancels it with
     /// `WorkerCmd::CancelDownload`.
     DownloadStarted {
         id: u64,
         origin: crate::account_manager::AccountStamp,
         file_name: String,
+        /// Attachment URL, so the saved path can be remembered for "Mở thư mục".
+        url: String,
     },
     /// Bytes received so far of download `id`; `total` when the server sent a length.
     DownloadProgress {
@@ -2764,6 +2768,7 @@ fn held_batch_owner(event: &GuiEvent) -> Option<(&str, u64)> {
 pub(crate) struct ActiveDownload {
     pub(crate) origin: crate::account_manager::AccountStamp,
     pub(crate) file_name: String,
+    pub(crate) url: String,
     pub(crate) received: u64,
     pub(crate) total: Option<u64>,
 }
@@ -3333,6 +3338,8 @@ pub struct ZaloGuiApp {
     saving_media: HashSet<String>,
     /// Attachment downloads in flight, by worker id.
     active_downloads: std::collections::BTreeMap<u64, ActiveDownload>,
+    /// Where received attachments were saved this session ("Mở thư mục").
+    pub(crate) downloaded_files: crate::downloaded_files::DownloadedFiles,
     allow_quit: bool,
     #[cfg(windows)]
     windows_tray: Option<windows_tray::Tray>,
@@ -3775,6 +3782,7 @@ impl ZaloGuiApp {
             doc_preview_thumbs: crate::mem_compact::BoundedCache::new(6, 3 * 1024 * 1024),
             saving_media: HashSet::new(),
             active_downloads: std::collections::BTreeMap::new(),
+            downloaded_files: crate::downloaded_files::DownloadedFiles::default(),
             allow_quit: false,
             #[cfg(windows)]
             windows_tray: None,
@@ -6289,6 +6297,88 @@ impl ZaloGuiApp {
 
     /// Toast for a finished file download: the saved path, a plain note for a cancel, or the
     /// error.
+    /// Remember where the attachment at `url` was saved; reveal it when the user asked for
+    /// "Mở thư mục" before it was downloaded.
+    fn note_saved_attachment(&mut self, url: &str, res: &Result<(String, String), String>) {
+        match res {
+            Ok((_, path)) => {
+                self.downloaded_files.record(url, path.as_str());
+                if self.downloaded_files.take_reveal(url) {
+                    reveal_in_file_manager(path);
+                }
+            }
+            Err(_) => self.downloaded_files.cancel_reveal(url),
+        }
+    }
+
+    /// Ask the worker to put the picture at `url` (or `fallback_url`) on the OS clipboard.
+    pub(super) fn copy_image_to_clipboard(&mut self, url: String, fallback_url: Option<String>) {
+        self.show_toast("⏳ Đang sao chép ảnh…");
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::CopyImageToClipboard {
+                url,
+                fallback_url,
+                backup_scope: backup_media_scope(),
+            });
+        }
+    }
+
+    /// Delete the messages picked in multi-select mode (for this account only) and end the mode.
+    pub(super) fn delete_selected_messages(&mut self, thread_id: &str, is_group: bool) {
+        let Some(selection) = self.acct.workspace.message_selection.take() else {
+            return;
+        };
+        let msgs: Vec<ChatMessage> = self
+            .acct.thread_data.threads
+            .iter()
+            .find(|t| t.id == thread_id)
+            .map(|t| selection.picked(&t.messages).into_iter().cloned().collect())
+            .unwrap_or_default();
+        if msgs.is_empty() {
+            return;
+        }
+        self.show_toast(format!("⏳ Đang xóa {} tin nhắn…", msgs.len()));
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::DeleteForMeBatch {
+                origin: self.stamp(),
+                to_id: thread_id.to_string(),
+                is_group,
+                msgs,
+            });
+        }
+    }
+
+    /// "Mở thư mục" on an attachment: reveal its saved copy, or download it and reveal it once
+    /// the download finishes.
+    pub(super) fn reveal_attachment(&mut self, url: String, file_name: String, is_media: bool) {
+        let dir = crate::storage_manager::resolve_user_download_dir_path(&self.settings.download_dir);
+        let clean = crate::chat::resolve_attachment_file_name(Some(&file_name), &file_name, &url);
+        let found = crate::downloaded_files::locate_saved_file(
+            self.downloaded_files.path_for(&url),
+            &dir,
+            &clean,
+            |p| p.is_file(),
+        );
+        if let Some(path) = found {
+            reveal_in_file_manager(&path.display().to_string());
+            return;
+        }
+        self.downloaded_files.forget(&url);
+        self.downloaded_files.reveal_when_done(&url);
+        self.show_toast(format!("⏳ Tập tin chưa có trên máy, đang tải \"{clean}\" rồi mở thư mục…"));
+        if is_media {
+            self.save_media(url, file_name);
+        } else if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::DownloadFile {
+                origin: self.stamp(),
+                url,
+                file_name,
+                download_dir: self.settings.download_dir.clone(),
+                backup_scope: backup_media_scope(),
+            });
+        }
+    }
+
     fn report_file_download(&mut self, res: Result<(String, String), String>) {
         match res {
             Ok((fname, path)) => {
@@ -9008,11 +9098,11 @@ impl ZaloGuiApp {
                     self.show_toast(msg);
                 }
             },
-            GuiEvent::DownloadStarted { id, origin, file_name } => {
+            GuiEvent::DownloadStarted { id, origin, file_name, url } => {
                 if crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch) {
                     self.active_downloads.insert(
                         id,
-                        ActiveDownload { origin, file_name, received: 0, total: None },
+                        ActiveDownload { origin, file_name, url, received: 0, total: None },
                     );
                 }
             }
@@ -9023,16 +9113,24 @@ impl ZaloGuiApp {
                 }
             }
             GuiEvent::DownloadFinished { id, origin, result } => {
-                self.active_downloads.remove(&id);
+                let url = self.active_downloads.remove(&id).map(|d| d.url).unwrap_or_default();
                 if let Some(res) = result.filter(|_| {
                     crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch)
                 }) {
+                    self.note_saved_attachment(&url, &res);
                     self.report_file_download(res);
+                } else {
+                    self.downloaded_files.cancel_reveal(&url);
                 }
             }
             GuiEvent::FileDownloaded(res) => self.report_file_download(res),
+            GuiEvent::ImageCopied(res) => match res {
+                Ok(()) => self.show_toast("Đã sao chép ảnh vào bộ nhớ tạm"),
+                Err(e) => self.show_error_toast(format!("Không sao chép được ảnh: {e}"), None),
+            },
             GuiEvent::MediaSaved { url, result } => {
                 self.saving_media.remove(&url);
+                self.note_saved_attachment(&url, &result);
                 match result {
                     Ok((fname, path)) => self.show_toast_with_reveal(
                         format!("Đã lưu \"{fname}\" tại {path}"),

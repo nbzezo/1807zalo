@@ -5,8 +5,13 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-21
+
 ### Thêm mới
 
+- **Chọn nhiều tin nhắn để xóa**: Bấm chuột phải vào tin, chọn "Chọn nhiều tin nhắn" rồi bấm vào các tin cần chọn (album ảnh được chọn cả cụm). Thanh phía trên ô soạn tin cho xóa tất cả tin đã chọn ở phía bạn sau một bước xác nhận; Esc để hủy.
+- **"Mở thư mục" cho tệp gửi tới**: Menu của tệp, video và tin thoại có mục "Mở thư mục", mở trình quản lý tệp và chọn sẵn tệp đã tải. Tệp chưa có trên máy thì được tải về rồi tự mở thư mục.
+- **Sao chép ảnh**: Ảnh trong tin nhắn và trong trình xem ảnh phóng to có thêm "Sao chép ảnh", đưa ảnh vào bộ nhớ tạm để dán vào ứng dụng khác (Windows).
 - **Băng báo kết nối**: Khi mất kết nối máy chủ tin nhắn, phía trên hội thoại hiện băng báo đang kết nối lại, kèm nút "Thử lại" để kết nối ngay.
 - **Proxy cho cả kết nối tin nhắn**: Proxy HTTP và SOCKS5 trong cài đặt nay áp dụng cho cả kết nối websocket, không chỉ yêu cầu web. Proxy đã lưu mà không hợp lệ thì tài khoản bị chặn kết nối và có thông báo, không lặng lẽ đi thẳng.
 - **Tải tệp bền hơn**: Tải tệp hiện tiến độ và có nút "Hủy". Mạng chập chờn thì tự thử lại và tải tiếp phần còn lại khi máy chủ hỗ trợ (có ETag mạnh); nếu không thì báo lỗi để tải lại từ đầu.
