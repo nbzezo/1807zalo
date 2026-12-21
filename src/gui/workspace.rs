@@ -5165,29 +5165,32 @@ impl ZaloGuiApp {
                                         let enter_pressed = iresp.lost_focus()
                                             && ui.input(|i| i.key_pressed(egui::Key::Enter));
                                         if add_clicked || enter_pressed {
-                                            let kw = watch_input.trim().to_string();
-                                            if !kw.is_empty() {
-                                                let db =
-                                                    crate::store::db_path_for_account(&self.user_uin);
-                                                let added = crate::store::MessageStore::open(&db)
-                                                    .map(|mut s| {
-                                                        s.add_group_watch(&ws_id, &kw)
-                                                    })
-                                                    .unwrap_or(Ok(false));
-                                                match added {
-                                                    Ok(true) => {
-                                                        let list =
-                                                            crate::store::MessageStore::open(&db)
-                                                                .map(|s| {
-                                                                    s.list_group_watch(&ws_id)
-                                                                })
-                                                                .unwrap_or_default();
+                                            let existing = self
+                                                .acct.workspace.group_watch_cache
+                                                .get(&ws_id)
+                                                .cloned()
+                                                .unwrap_or_default();
+                                            if !watch_input.trim().is_empty() {
+                                                match crate::store_reads::watch_keyword_to_add(&existing, &watch_input) {
+                                                    Some(kw) => {
+                                                        let mut list = existing;
+                                                        list.push(kw.clone());
+                                                        list.sort();
                                                         self.acct.workspace.group_watch_cache
                                                             .insert(ws_id.clone(), list);
+                                                        let db = crate::store::db_path_for_account(&self.user_uin);
+                                                        let (tid, word) = (ws_id.clone(), kw.clone());
+                                                        crate::store_jobs::shared().submit(db, "gui::add_group_watch", move |st| {
+                                                            st.add_group_watch(&tid, &word).map(|_| ())
+                                                        });
+                                                        self.request_store_read(crate::store_reads::StoreReadKind::GroupWatch {
+                                                            thread_id: ws_id.clone(),
+                                                            added: Some(kw),
+                                                        });
                                                         watch_input.clear();
                                                         iresp.request_focus();
                                                     }
-                                                    _ => {
+                                                    None => {
                                                         self.show_toast_kind(
                                                             "Từ khóa đã có hoặc lưu thất bại",
                                                             super::toast::ToastKind::Warning,
@@ -5236,16 +5239,19 @@ impl ZaloGuiApp {
                                         });
                                     }
                                     if let Some(kw) = removed_kw {
-                                        let db = crate::store::db_path_for_account(&self.user_uin);
-                                        if let Ok(mut s) =
-                                            crate::store::MessageStore::open(&db)
-                                        {
-                                            let _ = s.remove_group_watch(&ws_id, &kw);
-                                            self.acct.workspace.group_watch_cache.insert(
-                                                ws_id.clone(),
-                                                s.list_group_watch(&ws_id),
-                                            );
+                                        let norm = kw.trim().to_lowercase();
+                                        if let Some(list) = self.acct.workspace.group_watch_cache.get_mut(&ws_id) {
+                                            list.retain(|k| k.trim().to_lowercase() != norm);
                                         }
+                                        let db = crate::store::db_path_for_account(&self.user_uin);
+                                        let tid = ws_id.clone();
+                                        crate::store_jobs::shared().submit(db, "gui::remove_group_watch", move |st| {
+                                            st.remove_group_watch(&tid, &kw)
+                                        });
+                                        self.request_store_read(crate::store_reads::StoreReadKind::GroupWatch {
+                                            thread_id: ws_id.clone(),
+                                            added: None,
+                                        });
                                     }
                                     // Tin khớp mới nhất (10 tin, click nhảy tới tin dùng QuoteJump).
                                     if !kws.is_empty() {
@@ -13371,9 +13377,8 @@ impl ZaloGuiApp {
             }
             if let Some(id) = del {
                 let db = crate::store::db_path_for_account(&self.user_uin);
-                if let Ok(mut st) = crate::store::MessageStore::open(&db) {
-                    let _ = st.delete_reminder(id);
-                }
+                crate::store_jobs::shared()
+                    .submit(db, "gui::delete_reminder", move |st| st.delete_reminder(id).map(|_| ()));
                 self.refresh_draft_reminder_cache();
             }
             if close {

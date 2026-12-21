@@ -121,7 +121,7 @@ FONT_SIZE_LITERAL_RE = re.compile(
 # its calling context, not its file: inside a closure handed to a background runner, or in a
 # function every caller of which is such a context, it is off the UI thread. The rest may only
 # shrink (P4 of batch 3 moved the display refreshes to `store_jobs`).
-MAX_UI_THREAD_DB_OPENS = 32
+MAX_UI_THREAD_DB_OPENS = 26
 DB_OPEN_RE = re.compile(
     r"MessageStore::(?:open|open_no_migrate|open_for_backup_account)\s*\("
     r"|rusqlite::Connection::open"

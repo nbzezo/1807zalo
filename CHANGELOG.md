@@ -5,6 +5,22 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-21
+
+### Cải thiện
+
+- **Nhập lịch sử không làm đứng ứng dụng**: "Nhập lịch sử" trong Cài đặt chạy ở nền, nên trong lúc nhập bạn vẫn cuộn, đọc và gõ tin bình thường; xong thì có thông báo số tin đã nhập. Mỗi lúc chỉ nhập một lần, và không thể nhập trong khi đang xoá dữ liệu cục bộ (hay ngược lại). Nếu bạn đã chuyển sang tài khoản khác khi việc nhập xong, ứng dụng chỉ báo kết quả, không đụng danh sách hội thoại đang mở.
+- **Phím Esc đóng đúng cửa sổ**: Khi có nhiều cửa sổ hoặc bảng chồng lên nhau, Esc đóng cái mở sau cùng (ví dụ đóng hộp "Có gì mới" hay cài khoá ứng dụng trước, rồi mới đến Cài đặt). Ctrl+1..6 không chuyển trang khi đang có cửa sổ mở.
+- **Chuyển trang nhất quán**: Rời trang Công việc khi đang sửa thì ứng dụng hỏi trước; ghi chú đang soạn được lưu trước khi chuyển trang. Đóng hộp "thêm tin vào ghi chú" thì quay về đúng trang trước đó.
+- **Ít ghi đĩa hơn khi có nhiều tin đến**: Danh sách hội thoại được ghi xuống tệp tối đa 3 giây một lần thay vì sau mỗi lô tin; lỗi ghi được ghi vào nhật ký và thử lại.
+
+### Sửa lỗi
+
+- **Không mất thay đổi Cài đặt khi thoát**: Thay đổi Cài đặt vừa làm (kể cả khi đang kéo thanh trượt) được ghi ngay khi thoát ứng dụng, khi ứng dụng tự khởi động lại sau cập nhật và khi chuyển tài khoản.
+- **Thông báo có nút Hoàn tác không bị mất** khi đang có nhiều thông báo lỗi được ghim; lỗi thật hiện ở mức "Lỗi" thay vì thông báo thường.
+- **Không xoá được tài khoản đang nhập lịch sử**: "Xoá tài khoản đã lưu" bị từ chối, kèm thông báo, khi đang nhập lịch sử vào chính tài khoản đó; nếu không, việc nhập có thể tạo lại dữ liệu của tài khoản vừa xoá.
+- **Thoát và chuyển tài khoản không chờ quá lâu**: Thời gian chờ ghi dữ liệu khi thoát hoặc chuyển tài khoản không còn có thể kéo dài gấp đôi. Xoá dữ liệu cục bộ của một tài khoản không còn bỏ dở danh sách hội thoại đang chờ ghi của tài khoản khác.
+
 ## [0.14.0] - 2026-12-21
 
 ### Thêm mới
@@ -15,6 +31,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Băng báo kết nối**: Khi mất kết nối máy chủ tin nhắn, phía trên hội thoại hiện băng báo đang kết nối lại, kèm nút "Thử lại" để kết nối ngay.
 - **Proxy cho cả kết nối tin nhắn**: Proxy HTTP và SOCKS5 trong cài đặt nay áp dụng cho cả kết nối websocket, không chỉ yêu cầu web. Proxy đã lưu mà không hợp lệ thì tài khoản bị chặn kết nối và có thông báo, không lặng lẽ đi thẳng.
 - **Tải tệp bền hơn**: Tải tệp hiện tiến độ và có nút "Hủy". Mạng chập chờn thì tự thử lại và tải tiếp phần còn lại khi máy chủ hỗ trợ (có ETag mạnh); nếu không thì báo lỗi để tải lại từ đầu.
+- **Thông báo không che mất lỗi**: Tối đa 3 thông báo hiện cùng lúc. Thông báo lỗi được ghim, không bị thông báo khác đè lên và không tự tắt, nên nút "Thử lại" vẫn còn đó. Cảnh báo hiện ở mức riêng và tự tắt sau 8 giây.
+- **Tìm trong Cài đặt**: Ô "Tìm trong Cài đặt…" tìm theo tên tùy chọn (gõ không dấu cũng được) và cuộn tới đúng dòng. Thay đổi Cài đặt được gộp lại trước khi ghi xuống máy, không ghi liên tục khi kéo thanh trượt.
+- **Phím tắt chuyển trang**: Ctrl+1..6 chuyển nhanh giữa các trang, kể cả từ trang Công việc. "Cloud của tôi" mở đúng hội thoại Cloud của tài khoản.
+- **Trình đọc màn hình**: Các công tắc trong ứng dụng được trình đọc màn hình đọc đúng tên và trạng thái bật/tắt.
 
 ### Sửa lỗi
 
