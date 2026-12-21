@@ -1,148 +1,154 @@
 # 1807zalo
 
-**[Tiếng Việt](README.md)** · **[English](docs/i18n/README_EN.md)** · **[한국어](docs/i18n/README_KO.md)** · **[日本語](docs/i18n/README_JA.md)** · **[简体中文](docs/i18n/README_ZH.md)**
-
-[![Website](https://img.shields.io/badge/website-ctdozlite.ctdo.net-0068FF.svg)](https://ctdozlite.ctdo.net/)
-[![Release](https://img.shields.io/github/v/release/nbzezo/1807zalo?label=release)](https://github.com/nbzezo/1807zalo/releases)
-[![CI](https://github.com/nbzezo/1807zalo/actions/workflows/ci.yml/badge.svg)](https://github.com/nbzezo/1807zalo/actions/workflows/ci.yml) [![Release](https://github.com/nbzezo/1807zalo/actions/workflows/ci-release.yml/badge.svg)](https://github.com/nbzezo/1807zalo/actions/workflows/ci-release.yml)
+[![Release](https://img.shields.io/github/v/release/nbzezo/1807zalo?label=release)](https://github.com/nbzezo/1807zalo/releases/latest)
+[![CI](https://github.com/nbzezo/1807zalo/actions/workflows/ci.yml/badge.svg)](https://github.com/nbzezo/1807zalo/actions/workflows/ci.yml)
+[![Website](https://img.shields.io/badge/website-nbzezo.github.io%2F1807zalo-0068FF.svg)](https://nbzezo.github.io/1807zalo/)
+[![Platform](https://img.shields.io/badge/platform-Windows-blue.svg)](https://github.com/nbzezo/1807zalo/releases/latest)
 [![Rust](https://img.shields.io/badge/rust-stable-orange.svg)](https://www.rust-lang.org/)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-blue.svg)](https://github.com/nbzezo/1807zalo/releases)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 
-Client Zalo Desktop thuần **Rust** (`eframe`/`egui` + `ratatui`), kết nối trực tiếp API & WebSocket của Zalo Web/PC — **không Electron, không Chromium, không Node.js**.
+Ứng dụng Zalo cho máy tính viết bằng **Rust** (`eframe`/`egui`, kèm giao diện terminal `ratatui`). Kết nối thẳng tới API và WebSocket của Zalo Web/PC: **không Electron, không Chromium, không Node.js**. Ngoài nhắn tin, ứng dụng có thêm **Ghi chú** và **Công việc** gắn với hội thoại.
 
-- **Tải nhanh:** [Website](https://ctdozlite.ctdo.net/) · [GitHub Releases](https://github.com/nbzezo/1807zalo/releases) · [Hướng dẫn cài đặt](docs/CAI_DAT.md)
-- **Tra cứu trước khi mở Issue:** [Tính năng & giới hạn](docs/TINH_NANG.md) · [Lỗi đã biết](docs/DA_BIET.md) · [Xử lý sự cố](docs/KHAC_PHUC_SU_CO.md)
+`1807zalo` là nhánh phát triển độc lập từ [`ctdoteam1110/ctdozlite`](https://github.com/ctdoteam1110/ctdozlite) (tên cũ `ctdozlite`, đổi tên từ `v0.3.0`).
 
-![Cảnh báo miễn trừ trách nhiệm & sở hữu trí tuệ](docs/assets/warning-vi.svg)
+- **Tải về:** [Bản mới nhất](https://github.com/nbzezo/1807zalo/releases/latest) · [Hướng dẫn cài đặt](docs/CAI_DAT.md) · [Bắt đầu nhanh](docs/BAT_DAU_NHANH.md)
+- **Trước khi mở Issue:** [Tính năng & giới hạn](docs/TINH_NANG.md) · [Lỗi đã biết](docs/DA_BIET.md) · [Xử lý sự cố](docs/KHAC_PHUC_SU_CO.md)
 
 > [!CAUTION]
-> **Miễn trừ trách nhiệm:** Dự án chỉ phục vụ học tập & nghiên cứu tương thích giao thức (*Educational & Interoperability Research Only*), **hoàn toàn phi thương mại** (không thu phí, không quảng cáo, không thu thập dữ liệu) và **không liên kết với VNG / Zalo**. Chi tiết pháp lý & cam kết gỡ bỏ trong 72h xem tại mục [Pháp lý & Ghi công](#-pháp-lý--ghi-công).
+> **Miễn trừ trách nhiệm:** Dự án chỉ phục vụ học tập và nghiên cứu tương thích giao thức, **phi thương mại** (không thu phí, không quảng cáo, không thu thập dữ liệu) và **không liên kết với VNG / Zalo**. Xem mục [Pháp lý & ghi công](#pháp-lý--ghi-công).
 
-![Giao diện 1807zalo Native trên Windows](docs/assets/demo-windows.png)
+## Ảnh chụp màn hình
 
----
+| Tin nhắn | Ghi chú |
+| :---: | :---: |
+| ![Khung tin nhắn nhóm với thông tin nhóm bên phải](docs/assets/screenshots/chat.png) | ![Bảng ghi chú dạng lưới với nhãn và ô ghi nhanh](docs/assets/screenshots/ghi-chu.png) |
 
-## Có gì mới trong v0.2.0
+<sub>Ảnh chụp từ bản `v0.13.3` trên Windows 11, chế độ sáng. Tên, ảnh đại diện và nội dung đã được làm mờ.</sub>
 
-- **[`v0.2.0`](https://github.com/nbzezo/1807zalo/releases/tag/v0.2.0) — bản đầu tiên của nhánh phát triển độc lập:** Trình cập nhật lấy bản mới từ GitHub Releases của [`nbzezo/1807zalo`](https://github.com/nbzezo/1807zalo); giao diện phong cách macOS; tìm kiếm tin nhắn không dấu bằng SQLite FTS5; công cụ MCP/REST cho tin chưa đọc, đánh dấu đã đọc, gửi tệp và quản lý tin hẹn giờ; so sánh token API constant-time. Xem [Changelog v0.2.0](CHANGELOG.md#020---2026-12-15).
-- *Các bản trước từ repo gốc [`ctdoteam1110/ctdozlite`](https://github.com/ctdoteam1110/ctdozlite):*
-- **Thử nghiệm ([`v0.1.9-beta` Pre-release](https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.9-beta)):** Làm mới giao diện **Cài đặt** theo nhóm thẻ đồng nhất Dark/Light Mode, thiết kế lại bộ chọn **Nhãn dán & Emoji** dạng popover nổi theo phong cách Zalo PC (lưới 4/6 cột mở rộng, tìm kiếm tích hợp, thanh dock bộ nhãn dán, tab Emoji Twemoji và gợi ý ngữ cảnh tinh gọn), đồng thời sửa triệt để lỗi cắt mép phải / sát mép dưới khung nhập chat. Xem [Changelog v0.1.9-beta](CHANGELOG.md#019-beta---2026-12-15).
-- **Ổn định ([`v0.1.8`](https://github.com/ctdoteam1110/ctdozlite/releases/tag/v0.1.8) — mới nhất cho mọi người dùng):**
-  - **Nâng cấp toàn diện gọi thoại & gọi video (Call / Video Call):** Giải mã video nhận & PIP bằng OpenH264 native (hỗ trợ dọc tới 1080p), tối ưu truyền webcam `640×480 @ 24fps` độ trễ thấp giữ nguyên thứ tự P-frame FIFO, sửa trễ âm thanh và bổ sung đầy đủ RTCP `SR+SDES`, TWCC feedback, Audio/Video NACK retransmission, Opus FEC cùng bảo mật log ở Production Mode.
-  - **In ảnh trực tiếp ngay trong ứng dụng (`#277`):** Cửa sổ in ảnh native chuyên dụng với xem trước trực tiếp (WYSIWYG), xoay/lật, 8 khổ giấy, lưới `1`–`9` ảnh, chế độ Tài liệu, lưu PNG và in trực tiếp qua Win32 GDI / CUPS `lp`.
-  - **Ổn định đồng bộ & trải nghiệm khung chat sau bản beta:** Hợp nhất chuẩn mã nhóm `group_wire_id` ([#296](https://github.com/ctdoteam1110/ctdozlite/pull/296)), phục hồi WebSocket Sync V2 & chống lặp lỗi `502` ([#295](https://github.com/ctdoteam1110/ctdozlite/pull/295)), khôi phục lịch sử nhóm đã lưu sau khởi động lại ([#264](https://github.com/ctdoteam1110/ctdozlite/pull/264)), giữ yên vị trí cuộn khi gộp tin nhắn ([#270](https://github.com/ctdoteam1110/ctdozlite/pull/270)), giữ ngắt dòng trong bong bóng chat ([#292](https://github.com/ctdoteam1110/ctdozlite/pull/292)), chọn thư mục Cài đặt trên luồng nền ([#283](https://github.com/ctdoteam1110/ctdozlite/pull/283)) và gia cố QR / HTTP REST / kiểm chứng rollback trình cập nhật. Xem chi tiết tại [Changelog v0.1.8](CHANGELOG.md#018---2026-12-15).
-- *Các bản phát hành trước ([`v0.1.8-beta`](CHANGELOG.md#018-beta---2026-12-12) · [`v0.1.7`](CHANGELOG.md#017---2026-12-12) · [`v0.1.6`](CHANGELOG.md#016---2026-12-08)):* Pure-Rust Phone Sync V2 ([#274](https://github.com/ctdoteam1110/ctdozlite/pull/274)), sửa dán ảnh `Cmd+V` trên macOS ([#273](https://github.com/ctdoteam1110/ctdozlite/pull/273)), đồng bộ tắt thông báo & thư mục tải về ([#269](https://github.com/ctdoteam1110/ctdozlite/pull/269), [#275](https://github.com/ctdoteam1110/ctdozlite/pull/275)), mã hóa `session_vault`, SQLite v8 đa tài khoản và trình xem trước 40+ định dạng.
+## Có gì mới
 
-## ⚡ Hiệu năng thực tế (`v0.1.4` → `v0.1.8`)
+Bản mới nhất: **[`v0.13.3`](https://github.com/nbzezo/1807zalo/releases/tag/v0.13.3)** (21/12/2026). Xem đầy đủ trong [CHANGELOG](CHANGELOG.md).
 
-| Chỉ số (Windows 11) | Zalo PC (Electron) | `1807zalo` (Rust Native) |
-| :--- | :--- | :--- |
-| **RAM khi chờ (Working Set)** | 1.800 – 1.975 MB | **~97 MB** *(v0.1.7 / v0.1.8; tiết kiệm >94%)* |
-| **Số tiến trình nền** | 7 tiến trình | **1 tiến trình duy nhất** |
-| **Kích thước binary** | ~136 MB | **~47,6 MB** *(~17,2 MB khi strip symbols)* |
-| **Khởi động cửa sổ** | 2,5 – 4,0 giây | **~0,04 – 0,15 giây** |
-| **Phụ thuộc runtime** | Chromium + Node.js | **Thuần native** (`ffmpeg` tùy chọn khi gọi video) |
+- **`0.13.x`**: Công việc có chế độ **Bảng** (kéo thẻ giữa Chưa làm / Đang làm / Chờ xử lý / Đã xong), thêm nhanh hiểu cách viết tự nhiên ("3h chiều mai", "thứ 6 tuần sau"), chọn nhiều, menu chuột phải, `Ctrl+J` ở mọi màn hình. Kết nối nhận tin tự kết nối lại khi bị treo; thao tác không còn rơi sang tài khoản khác khi chuyển tài khoản giữa chừng; nhật ký không ghi dữ liệu nhạy cảm.
+- **`0.12.0`**: Ghi chú kiểu Sticky Notes: 12 màu giấy, thao tác ngay trên thẻ, hoàn tác, lọc, sắp xếp bằng kéo thả, dán ghi chú lên màn hình thành cửa sổ riêng, `Ctrl+Shift+N` ở mọi màn hình.
+- **`0.11.0`**: Hội thoại nhiều tin cuộn mượt hơn (chỉ vẽ tin gần màn hình), "Tải thêm" đọc theo trang, bấm trích dẫn mở được cả tin gốc chưa tải, tìm trong hội thoại gồm cả tin cũ đã lưu.
+- **`0.6.0` – `0.10.0`**: Thêm **Ghi chú** và **Công việc / Lịch hẹn** (danh sách, lịch ngày/tuần/tháng, nhắc lịch, nhãn dùng chung với hội thoại), cửa sổ chi tiết nổi, khởi động cùng Windows, hộp "Có gì mới" sau khi cập nhật, tin gửi đi hiện ngay với trạng thái "Đang gửi…".
+- **`0.3.0` – `0.5.0`**: Đổi tên thành `1807zalo` và logo mới, font theo hệ thống, mật độ hội thoại, thu gọn thanh điều hướng, thang cỡ chữ thống nhất, phím tắt (`Ctrl+K`, `Ctrl+/`), hỗ trợ trình đọc màn hình.
 
----
+**Sắp có** (đã vào `main`, chưa phát hành): băng báo mất kết nối kèm nút "Thử lại", proxy áp dụng cho cả kết nối tin nhắn, tải tệp có tiến độ, nút Hủy và tải tiếp khi mạng chập chờn, gửi tin đúng thứ tự và không mất tin khi tắt ứng dụng.
 
-## ✨ Tính năng nổi bật
+## Tính năng
 
-- **Nhắn tin & Media thời gian thực:** Chat 1-1, Nhóm, Cloud của tôi, trả lời trích dẫn, chuyển tiếp, thả cảm xúc (`❤️` hover nhanh), ghim, thu hồi, bình chọn nhóm (Polls), `@mention` chuẩn UTF-16, dán ảnh `Ctrl+V` / `Cmd+V`, gợi ý sticker tiếng Việt và xem trực tiếp PDF/SVG/Word/Excel/PPT/CSV/tệp nén/mã nguồn.
-- **Đồng bộ lịch sử Dual Sync thuần Rust:** Tự động thử iOS Sync V2 thuần Rust ([#274](https://github.com/ctdoteam1110/ctdozlite/pull/274), không cần Wasmtime mặc định) và chuyển sang Android Sync V1 (RSA-2048 + AES-256 + LZMA2) nếu cần.
-- **Quản lý dữ liệu 3 tầng & Đa tài khoản:** Lưu trữ SQLite WAL tách biệt theo từng tài khoản (`accounts/<uin>_history.db`), phân tách dung lượng **Media / Bộ nhớ đệm / Hệ thống**, dọn dẹp nhanh và đổi thư mục lưu trữ.
-- **Khóa PIN 4 số & Khay hệ thống:** Đặt PIN khóa nhanh (`Ctrl+L`), tự khóa khi máy rảnh/ngủ, ẩn nội dung thông báo; hỗ trợ System Tray trên Windows & Linux.
-- **Gọi thoại & Video 1-1 thuần Rust:** Báo hiệu cuộc gọi, bắt tay ZRTP, âm thanh `cpal` + `opus` và video H.264 RTP/RTCP không cần `ZaloCall.exe`.
-- **GUI + TUI + Tự động hóa:** Giao diện desktop `egui` (Dark/Light) hoặc terminal `ratatui`, tích hợp Local REST/MCP Server, kịch bản Rhai, hẹn giờ gửi tin và cầu nối 2 chiều Telegram ↔ Zalo.
+- **Nhắn tin:** Chat 1-1, nhóm, Cloud của tôi; trả lời trích dẫn, chuyển tiếp, thả cảm xúc, ghim, thu hồi, sửa tin, bình chọn, `@nhắc tên`, tin hẹn giờ, trả lời tự động theo từng tài khoản; dán ảnh bằng `Ctrl+V`; xem trước PDF, Word, Excel, PowerPoint, CSV, tệp nén, mã nguồn.
+- **Ghi chú:** Văn bản hoặc checklist, màu, ghim, nhãn, ảnh và tệp đính kèm, tạo từ tin nhắn, nhắc lịch, lưu trữ, thùng rác, dán lên màn hình.
+- **Công việc & lịch hẹn:** Danh sách theo hạn, chế độ Bảng, lịch ngày/tuần/tháng, ưu tiên, nhãn, việc lặp, nhắc việc, gắn với hội thoại và tin gốc.
+- **Lịch sử & tìm kiếm:** Đồng bộ lịch sử từ điện thoại (Sync V2 thuần Rust, dự phòng Sync V1), lưu SQLite riêng cho từng tài khoản, tìm tin không dấu (SQLite FTS5).
+- **Nhiều tài khoản:** Dữ liệu, tệp tải về và thao tác tách theo tài khoản; chuyển tài khoản không cần đăng xuất.
+- **Gọi thoại & video 1-1:** Âm thanh `cpal` + `opus`, video H.264, không cần `ZaloCall.exe`.
+- **Bảo mật:** Phiên đăng nhập mã hóa trên máy (DPAPI trên Windows), khóa PIN (`Ctrl+L`), tự khóa khi máy rảnh, ẩn nội dung thông báo.
+- **Tự động hóa:** REST/MCP cục bộ (tin chưa đọc, gửi tin, gửi tệp, tin hẹn giờ), kịch bản Rhai, cầu nối Telegram ↔ Zalo, trợ lý AI dùng endpoint LLM tự chọn.
+- **Giao diện:** Sáng/tối, font theo hệ thống, ba mức mật độ, phím tắt (`Ctrl+/` xem toàn bộ), hỗ trợ NVDA/Narrator; tự cập nhật từ GitHub Releases.
 
----
+Trạng thái chi tiết của từng tính năng: [docs/TINH_NANG.md](docs/TINH_NANG.md).
 
-## 📥 Cài đặt & Sử dụng nhanh
+## Cài đặt
 
-Tải gói dựng sẵn mới nhất tại **[GitHub Releases](https://github.com/nbzezo/1807zalo/releases)** (xem kiểm tra SHA-256 chi tiết ở [`docs/CAI_DAT.md`](docs/CAI_DAT.md)):
+Tải tại **[GitHub Releases](https://github.com/nbzezo/1807zalo/releases/latest)** (Windows 10/11, x86_64):
 
-| Hệ điều hành | Gói phát hành | Cách dùng |
-| :--- | :--- | :--- |
-| **Windows** | Bộ cài `.exe` / Portable `.exe` | Chạy bộ cài hoặc mở trực tiếp `1807zalo.exe` |
-| **macOS** | `.dmg` (`arm64`, `x86_64`, Universal) | Mở `.dmg`, kéo `1807zalo.app` vào `/Applications` |
-| **Linux** | `.deb` (chuẩn & glibc 2.31), `.rpm`, `.AppImage`, `.tar.gz` | Cài qua `apt`/`dnf` hoặc `chmod +x` rồi chạy `.AppImage` |
+| Tệp | Cách dùng |
+| :--- | :--- |
+| `1807zalo-<phiên bản>-setup-windows-x86_64.exe` | Bộ cài: tạo lối tắt Start menu, có gỡ cài đặt |
+| `1807zalo-<phiên bản>-portable-windows-x86_64.exe` | Bản chạy ngay, không cần cài |
+| `1807zalo-<phiên bản>-portable-windows-x86_64.zip` | Bản chạy ngay, nén kèm giấy phép |
+| `SHA256SUMS.txt` | Mã băm để kiểm tra tệp tải về |
 
-### Lệnh CLI thường dùng
+Kiểm tra mã băm trong PowerShell:
+
+```powershell
+Get-FileHash .\1807zalo-0.13.3-setup-windows-x86_64.exe -Algorithm SHA256
+```
+
+Sau khi cài, ứng dụng tự kiểm tra bản mới từ GitHub Releases (Cài đặt → Phiên bản ứng dụng).
+
+> [!NOTE]
+> Bản phát hành chỉ có Windows. Gói Linux (`.deb`, `.rpm`, `.AppImage`, `.tar.gz`) và macOS (`.dmg`) chưa được phát hành; có thể tự biên dịch theo hướng dẫn bên dưới.
+
+### Lệnh dòng lệnh thường dùng
 
 | Lệnh | Chức năng |
 | :--- | :--- |
-| `1807zalo --gui` | Mở giao diện đồ họa desktop *(mặc định)* |
-| `1807zalo --tui --qr` | Mở giao diện Terminal (TUI) kèm mã QR đăng nhập |
-| `1807zalo --data-dir <PATH> --gui` | Chỉ định thư mục riêng lưu session, DB, media & cache |
-| `1807zalo --gui --dev` | Bật thêm khay chẩn đoán mạng (Dev Inspector) |
-| `1807zalo --logout` | Đăng xuất và xóa phiên lưu cục bộ |
+| `1807zalo` | Mở giao diện đồ họa (mặc định) |
+| `1807zalo --tui --qr` | Mở giao diện terminal, đăng nhập bằng mã QR |
+| `1807zalo --data-dir <thư mục>` | Dùng thư mục riêng cho phiên, dữ liệu, media và bộ nhớ đệm |
+| `1807zalo --print-data-dir` | In thư mục dữ liệu đang dùng |
+| `1807zalo --proxy <url>` | Kết nối qua proxy HTTP hoặc SOCKS5 |
+| `1807zalo --check-update` | Kiểm tra bản mới |
+| `1807zalo --dev` | Bật khay chẩn đoán mạng |
+| `1807zalo --logout` | Đăng xuất và xóa phiên lưu trên máy |
+| `1807zalo --version` | In phiên bản |
+
+Phím tắt và các cờ khác: [docs/HUONG_DAN_SU_DUNG.md](docs/HUONG_DAN_SU_DUNG.md).
 
 <details>
-<summary><b>🛠️ Tự biên dịch từ mã nguồn (Windows / Linux / macOS) — Nhấn để mở</b></summary>
+<summary><b>Tự biên dịch từ mã nguồn</b></summary>
 
-Yêu cầu: **Rust stable**, **CMake 3.15+**, trình biên dịch C/C++ (để biên dịch tĩnh `libopus` & `sqlite3`), và `ffmpeg` trong `PATH` *(tùy chọn cho gọi video)*. Với CMake 4.x, đặt `CMAKE_POLICY_VERSION_MINIMUM=3.5`.
+Cần **Rust stable**, **CMake 3.15+** và trình biên dịch C/C++ (để biên dịch tĩnh `libopus` và `sqlite3`). Với CMake 4.x, đặt `CMAKE_POLICY_VERSION_MINIMUM=3.5`.
 
-```bash
-# Linux (Ubuntu/Debian cài phụ thuộc trước):
-# sudo apt install -y build-essential cmake pkg-config libasound2-dev libxcb-render0-dev \
-#   libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libgtk-3-dev zenity xclip wl-clipboard ffmpeg
+Windows (PowerShell):
 
+```powershell
 git clone https://github.com/nbzezo/1807zalo.git
 cd 1807zalo
+$env:CMAKE_POLICY_VERSION_MINIMUM = "3.5"
+cargo build --release --locked --bin 1807zalo
+```
+
+Kết quả: `target\release\1807zalo.exe`.
+
+Linux (Ubuntu/Debian), chưa được kiểm thử thường xuyên:
+
+```bash
+sudo apt install -y build-essential cmake pkg-config libasound2-dev libxcb-render0-dev \
+  libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libgtk-3-dev zenity xclip wl-clipboard
 CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --locked --bin 1807zalo
 ```
 
-Trên Windows PowerShell: `$env:CMAKE_POLICY_VERSION_MINIMUM="3.5"; cargo build --release --locked --bin 1807zalo` → đầu ra `target\release\1807zalo.exe`.
+Kiểm tra trước khi gửi PR:
+
+```bash
+python -B scripts/check_invariants.py
+cargo test --locked
+cargo clippy --all-targets -- -D warnings
+```
+
 </details>
 
----
-
-## 🔒 Bảo mật & Quyền riêng tư
-
-![Cảnh báo bảo mật dữ liệu & khóa phiên](docs/assets/security-vi.svg)
+## Bảo mật & quyền riêng tư
 
 > [!CAUTION]
-> - **Bảo vệ khóa phiên (`SESSION_SECURITY.md`):** Tệp `session.json` (từ `v0.1.7` được mã hoá cục bộ qua `session_vault` — DPAPI trên Windows, khóa theo máy/người dùng trên macOS/Linux) chứa thông tin phiên `zpw_sek`, `zpw_enk` và IMEI. Tuyệt đối **không gửi, đính kèm vào Issue hay commit** `session.json`, `*.db`, `app_settings.json`, `*.log`. Nếu lỡ lộ, mở ngay Zalo trên điện thoại (*Cài đặt → Tài khoản và bảo mật → Lịch sử đăng nhập*) để đăng xuất.
-> - **Dữ liệu hoàn toàn cục bộ:** Mặc định ứng dụng chỉ kết nối trực tiếp máy chủ Zalo chính thức (giống `chat.zalo.me`). Nội dung chat chỉ đi tới bên thứ ba khi chính bạn bật **Trợ lý AI** (endpoint LLM tự chọn) hoặc **Cầu nối Telegram ↔ Zalo**.
+> - `session.json` (đã mã hóa bằng `session_vault`) chứa phiên đăng nhập `zpw_sek`, `zpw_enk` và IMEI. **Không gửi, đính kèm vào Issue hay commit** `session.json`, `*.db`, `app_settings.json`, `*.log`. Nếu lỡ lộ, vào Zalo trên điện thoại → *Cài đặt → Tài khoản và bảo mật → Lịch sử đăng nhập* để đăng xuất thiết bị đó. Chi tiết: [SESSION_SECURITY.md](SESSION_SECURITY.md).
+> - Ứng dụng chỉ kết nối tới máy chủ Zalo và GitHub (để kiểm tra cập nhật). Nội dung chat chỉ đi tới bên thứ ba khi bạn tự bật **Trợ lý AI** hoặc **Cầu nối Telegram ↔ Zalo**.
 
----
-
-## 📚 Tài liệu dự án
+## Tài liệu
 
 | Tài liệu | Nội dung |
 | :--- | :--- |
-| [Tính năng & giới hạn](docs/TINH_NANG.md) | Trạng thái hoạt động thực tế của từng tính năng |
-| [Hướng dẫn cài đặt](docs/CAI_DAT.md) · [Sử dụng](docs/HUONG_DAN_SU_DUNG.md) | Cài đặt đa nền tảng, kiểm tra SHA-256, phím tắt & cờ CLI |
-| [Kiến trúc hệ thống](docs/KIEN_TRUC_HE_THONG.md) · [Giao thức](docs/GIAO_THUC_ZALO.md) | Thiết kế UI/Worker, SQLite WAL, `ParamCipher v2` & `signkey` |
-| [Xử lý sự cố](docs/KHAC_PHUC_SU_CO.md) · [Cầu nối Telegram](docs/CAU_TELEGRAM_ZALO.md) | Bảng mã lỗi Zalo thường gặp & thiết lập đồng bộ Telegram |
-| [AGENTS.md](AGENTS.md) · [SESSION_SECURITY.md](SESSION_SECURITY.md) | Quy chuẩn bảo mật, đóng góp mã nguồn & cổng kiểm tra tự động |
+| [Tính năng & giới hạn](docs/TINH_NANG.md) | Trạng thái thực tế của từng tính năng |
+| [Cài đặt](docs/CAI_DAT.md) · [Sử dụng](docs/HUONG_DAN_SU_DUNG.md) · [Sao lưu](docs/HUONG_DAN_SAO_LUU_ZALO.md) | Cài đặt, kiểm tra SHA-256, phím tắt, cờ dòng lệnh, sao lưu dữ liệu |
+| [Kiến trúc](docs/KIEN_TRUC_HE_THONG.md) · [Giao thức](docs/GIAO_THUC_ZALO.md) · [Thiết kế giao diện](docs/DESIGN.md) | Luồng UI/worker, SQLite WAL, mã hóa tham số, bảng màu và cỡ chữ |
+| [Xử lý sự cố](docs/KHAC_PHUC_SU_CO.md) · [Cầu nối Telegram](docs/CAU_TELEGRAM_ZALO.md) | Mã lỗi thường gặp, thiết lập cầu nối |
+| [AGENTS.md](AGENTS.md) · [SESSION_SECURITY.md](SESSION_SECURITY.md) | Quy tắc đóng góp, bảo mật và kiểm tra tự động |
 
----
+## Pháp lý & ghi công
 
-## 🏆 Đóng góp tiêu biểu (Key Contributors)
+`1807zalo` cảm ơn **VNG Corporation** và đội ngũ **Zalo** đã xây dựng nền tảng nhắn tin phục vụ hàng chục triệu người dùng Việt Nam.
 
-| Thành viên | GitHub | Đóng góp chính |
-| :--- | :--- | :--- |
-| **TIPC1110** | [@TIPC1110](https://github.com/TIPC1110) | Kiến trúc lõi, VoIP engine, `egui` shell, Danh bạ/Nhật ký, App Lock, Quản lý dữ liệu 3 tầng & phát hành |
-| **Đỗ Trung Thành** | [@thanhdo1110](https://github.com/thanhdo1110) | GUI modular, Atom One Dark, MCP/REST API, Hẹn giờ tin nhắn, Auto-Updater & xử lý 25+ Issues |
-| **Thuong Tin** | [@thuongtin](https://github.com/thuongtin) | 10 PRs: `--data-dir`, macOS helpers, atomic session, media cache, updater, định danh tin nhắn & trích dẫn |
-| **Đỗ Mạnh Cường** | [@cuongdm75](https://github.com/cuongdm75) | Chọn thư mục tải native, tùy chỉnh UI, trả lời trích dẫn, chuyển tiếp tin nhắn & bảo toàn link card |
-| **Trần Đức Thịnh** | [@Fin12n](https://github.com/Fin12n) | Thiết kế lại thẻ tập tin, phát video trực tiếp, cải tiến UI/UX & giải mã Sync V2 protobuf |
-| **hoanglong149** | [@hoanglong149](https://github.com/hoanglong149) | Wasmtime Sync V2, chống thu hồi, tối ưu CPU/RAM, TUI + LLM Agent & cầu nối Telegram ↔ Zalo |
-| **ngxccc · TraiNguyenVan · ducseul · gr219 · GrootTheDeveloper · minhngoc2512 · Leoaxo098 · ziq3 · NamGTitm · Keinamvy · NguyenThoaizippro · thanhtrieunguyen** | Cộng đồng GitHub | Pure-Rust Sync V2 ([`#274`](https://github.com/ctdoteam1110/ctdozlite/pull/274)), macOS `Cmd+V`/`NSImage` ([`#273`](https://github.com/ctdoteam1110/ctdozlite/pull/273)), đồng bộ tắt thông báo & `download_dir` ([`#269`](https://github.com/ctdoteam1110/ctdozlite/pull/269), [`#275`](https://github.com/ctdoteam1110/ctdozlite/pull/275)), bộ gõ Linux IME, đa tài khoản, album đa tệp, Tray, Twemoji & Polls |
+- **Không sở hữu thương hiệu, không phân phối lại mã gốc:** Ứng dụng được viết lại độc lập bằng Rust nhằm nghiên cứu tương thích giao thức. Dự án không sở hữu thương hiệu `Zalo` (chỉ dùng để mô tả tương thích) và không đóng gói mã máy hay tài nguyên gốc của Zalo.
+- **Tài nguyên bên thứ ba:** Bộ ảnh `src/assets/ami_fat_cat/` thuộc về họa sĩ gốc và sẽ được gỡ ngay khi chủ sở hữu yêu cầu.
+- **Phản hồi trong 72 giờ:** Mọi yêu cầu hợp pháp (gỡ bỏ, đổi tên, điều chỉnh nội dung) gửi qua [GitHub Issues](https://github.com/nbzezo/1807zalo/issues) đều được phản hồi trong vòng 72 giờ.
 
-👉 Danh sách vinh danh đầy đủ **117+ thành viên** đóng góp mã nguồn, kiểm thử và báo lỗi: **[Bảng vàng Contributors](https://ctdozlite.ctdo.net/contributors.html)**.
+**Ghi công dự án gốc:** Phần lõi (giao thức, gọi thoại/video, đồng bộ lịch sử, giao diện `egui`, REST/MCP) đến từ [`ctdozlite`](https://github.com/ctdoteam1110/ctdozlite) do **TIPC1110**, **Đỗ Trung Thành** cùng hơn 100 người đóng góp xây dựng. Danh sách đầy đủ: [Bảng vàng contributors của ctdozlite](https://ctdozlite.ctdo.net/contributors.html).
 
----
+## Giấy phép
 
-## 🙏 Pháp lý & Ghi công
-
-`1807zalo` trân trọng cảm ơn **VNG Corporation** và đội ngũ **Zalo** đã xây dựng nền tảng nhắn tin phục vụ hàng chục triệu người dùng Việt Nam.
-
-- **Không sở hữu thương hiệu & Không phân phối lại mã gốc:** Toàn bộ ứng dụng được viết lại độc lập bằng Rust từ nghiên cứu phân tích tĩnh gói cài đặt công khai nhằm mục đích học tập tương thích giao thức. Chúng tôi không sở hữu thương hiệu/logo `Zalo` (chỉ dùng ở mức mô tả tương thích) và không đóng gói mã máy hay tài nguyên gốc của Zalo trong bản phát hành.
-- **Tài nguyên thử nghiệm bên thứ ba:** Bộ ảnh thử nghiệm `src/assets/ami_fat_cat/` (tác phẩm của họa sĩ gốc) không thuộc quyền sở hữu của dự án và sẽ được **gỡ bỏ ngay lập tức** khi chủ sở hữu yêu cầu. Thư mục `web-bundle/` trước đây đã được gỡ bỏ hoàn toàn khỏi kho mã nguồn.
-- **Cam kết phản hồi trong 72 giờ:** Mọi yêu cầu hợp pháp từ VNG Corporation, đại diện Zalo hoặc chủ sở hữu quyền (gỡ bỏ, đổi tên, điều chỉnh nội dung) qua **GitHub Issues** hoặc email maintainer đều được phản hồi và thực thi trong vòng **72 giờ**.
-
-## 📜 Giấy phép
-
-Phân phối dưới giấy phép kép **[MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE)** cho mục đích học tập và nghiên cứu kỹ thuật hệ thống.
+Phân phối theo giấy phép kép **[MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE)**.
