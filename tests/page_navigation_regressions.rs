@@ -1,44 +1,9 @@
 //! Page model and Ctrl+1..6 page shortcuts (P9b, U8 first slice). Pure logic only.
 
 use zalo_rust::gui::navigation::{
-    current_page, page_for_digit, thread_steps_allowed, Page, PageFlags, CHEAT_SHEET,
-    EXISTING_SHORTCUTS, NAVIGATION_SHORTCUTS, PAGE_SHORTCUT,
+    page_for_digit, thread_steps_allowed, Page, CHEAT_SHEET, EXISTING_SHORTCUTS,
+    NAVIGATION_SHORTCUTS, PAGE_SHORTCUT,
 };
-
-fn flags(tasks: bool, notes: bool, feed: bool, contacts: bool, cloud: bool) -> PageFlags {
-    PageFlags {
-        tasks,
-        notes,
-        feed,
-        contacts,
-        cloud,
-    }
-}
-
-#[test]
-fn current_page_follows_the_existing_priority() {
-    assert_eq!(current_page(PageFlags::default()), Page::Messages);
-    assert_eq!(
-        current_page(flags(false, false, false, false, true)),
-        Page::Cloud
-    );
-    assert_eq!(
-        current_page(flags(false, false, false, true, true)),
-        Page::Contacts
-    );
-    assert_eq!(
-        current_page(flags(false, false, true, true, true)),
-        Page::Feed
-    );
-    assert_eq!(
-        current_page(flags(false, true, true, true, true)),
-        Page::Notes
-    );
-    assert_eq!(
-        current_page(flags(true, true, true, true, true)),
-        Page::Tasks
-    );
-}
 
 #[test]
 fn digits_map_to_fixed_pages() {
@@ -95,15 +60,14 @@ fn workspace_wiring() {
     assert!(!body.contains("if self.tasks_ui.open { return; }"));
     assert!(body.contains("page_for_digit"));
     assert!(body.contains("digits_allowed && !i.modifiers.alt"));
+    // P9c: `page` replaced the page flags and `current_page()` reads it; Cloud is found by
+    // `send2me_id` only (tests/p9c_page_overlay_regressions.rs).
     assert!(body.contains("self.shortcut_sheet_owns_task_keys(ctx);"));
     let start = src.find("fn nav_open_cloud(").expect("fn");
     let body: String = src[start..].chars().take(900).collect();
-    assert!(body.contains(".cloud_thread_index()"));
+    assert!(body.contains("cloud_thread_position("));
     assert!(!body.contains("t.name.contains(\"Cloud của tôi\")"));
-    let start = src.find("fn cloud_thread_index(").expect("fn");
-    let body: String = src[start..].chars().take(600).collect();
-    assert!(body.contains("t.id == self.acct.profile.send2me_id"));
     let start = src.find("fn current_page(&self)").expect("fn");
-    let body: String = src[start..].chars().take(900).collect();
-    assert!(body.contains("is_cloud_thread(t, &self.acct.profile.send2me_id)"));
+    let body: String = src[start..].chars().take(200).collect();
+    assert!(body.contains("self.page"));
 }

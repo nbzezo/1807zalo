@@ -28,6 +28,7 @@ pub mod chat_culling;
 pub mod connection_banner;
 pub mod focus;
 pub mod navigation;
+pub mod overlay;
 pub mod responsive;
 pub mod settings_search;
 pub mod toast;
@@ -85,6 +86,8 @@ use stickers::*;
 use theme::*;
 use tokens::fixed;
 use type_scale::TextRole;
+use navigation::Page;
+use overlay::Overlay;
 use toast::{prepare_toast_payload, ToastKind};
 pub use crate::media::run_bounded_pipe_command;
 pub use modals::{
@@ -3379,10 +3382,11 @@ pub struct ZaloGuiApp {
     selected_log: Option<LogEntry>,
     scanner_findings: Vec<ScanFinding>,
     feed_permit: Option<feed_lifecycle::FeedPermit>,
-    feed_modal_open: bool,
-    /// True only while the user entered the chat via the "Cloud của tôi" nav row;
+    /// Page next to the navigation rail. `Cloud` is the chat entered through "Cloud của tôi";
     /// selecting the Cloud thread from the message list keeps "Tất cả tin nhắn" active.
-    nav_cloud_active: bool,
+    page: navigation::Page,
+    /// Open main-window overlays in opening order; the newest owns Esc (P9c).
+    overlays: overlay::OverlayStack,
     /// Narrow windows: the Nhật ký friend list is open full-width instead of the timeline.
     feed_sidebar_open: bool,
     /// Narrow windows: the Danh bạ menu is open full-width instead of the list.
@@ -3404,7 +3408,6 @@ pub struct ZaloGuiApp {
     feed_pkt_tab: u32,
     feed_pkt_page: u32,
     feed_pkt_count: u32,
-    contacts_view_open: bool,
     contacts_sub_tab: ContactsSubTab,
     contacts_search_query: String,
     schedule_custom_input: String,
@@ -3819,8 +3822,8 @@ impl ZaloGuiApp {
             selected_log: None,
             scanner_findings: Vec::new(),
             feed_permit: None,
-            feed_modal_open: false,
-            nav_cloud_active: false,
+            page: navigation::Page::Messages,
+            overlays: overlay::OverlayStack::default(),
             feed_sidebar_open: false,
             contacts_sidebar_open: false,
             feed_modal_tab: FeedModalTab::Profile,
@@ -3840,7 +3843,6 @@ impl ZaloGuiApp {
             feed_pkt_tab: 0,
             feed_pkt_page: 1,
             feed_pkt_count: 20,
-            contacts_view_open: false,
             contacts_sub_tab: ContactsSubTab::Friends,
             contacts_search_query: String::new(),
             schedule_custom_input: String::new(),
@@ -5267,7 +5269,7 @@ impl ZaloGuiApp {
             return;
         };
         let old_tid = self.selected_thread_id();
-        self.nav_cloud_active = false;
+        self.leave_page(Page::Cloud);
         self.switch_to_thread_id(&old_tid, &new_tid);
     }
 
@@ -5930,8 +5932,9 @@ impl ZaloGuiApp {
         self.acct.thread_data.incoming_popup = None;
         self.clear_toast();
         self.settings_modal_open = false;
-        self.contacts_view_open = false;
-        self.feed_modal_open = false;
+        if matches!(self.page, Page::Contacts | Page::Feed) {
+            self.page = Page::Messages;
+        }
         self.saved_modal_open = false;
         self.profile_menu_open = false;
         self.sync_popover_open = false;
@@ -10717,7 +10720,7 @@ impl ZaloGuiApp {
             self.render_toast_overlay(ctx, &pal);
         } else {
             self.mark_active_thread_read_if_focused(ctx);
-            self.handle_label_manager_escape(ctx);
+            self.handle_overlay_escape(ctx);
             self.render_app_lock_setup_modal(ctx, &pal);
             self.handle_navigation_shortcuts(ctx);
             self.handle_task_capture_shortcut(ctx);
@@ -12805,6 +12808,7 @@ impl ZaloGuiApp {
     /// Queue a switch. Background producers stop from this moment, not only once the worker
     /// picks the command up, so nothing of the old account is queued behind it.
     fn queue_switch(&mut self, target_uin: String) {
+        self.flush_pending_settings();
         let seq = crate::account_bind::raise_switch();
         let queued = WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::SwitchAccount { target_uin, seq }).is_ok());
         if !queued {
@@ -12933,6 +12937,30 @@ impl ZaloGuiApp {
         self.push_toast(msg.into(), ToastKind::Info, None);
     }
 
+    /// Show `page` after the leave guards: the open note (page or floating editor) is saved
+    /// first, and leaving Công việc asks the task editor. Returns false, staying put, when a
+    /// guard refuses.
+    fn enter_page(&mut self, page: Page) -> bool {
+        if !self.flush_personal_note() {
+            return false;
+        }
+        if self.page == page {
+            return true;
+        }
+        if self.page == Page::Tasks && !self.guard_task_editor(false) {
+            return false;
+        }
+        self.page = page;
+        true
+    }
+
+    /// Return to "Tất cả tin nhắn" if `page` is the page shown.
+    fn leave_page(&mut self, page: Page) {
+        if self.page == page {
+            self.page = Page::Messages;
+        }
+    }
+
     /// Toast of the given severity; `Warning` uses the warning colour and lasts 8 s.
     fn show_toast_kind(&mut self, msg: impl Into<String>, kind: ToastKind) {
         self.push_toast(msg.into(), kind, None);
@@ -12941,6 +12969,11 @@ impl ZaloGuiApp {
     /// Queue a toast (at most three on screen, errors pinned; see `toast::ToastQueue`). The text
     /// and action are masked while the lock screen hides notification content.
     fn push_toast(&mut self, raw: String, kind: ToastKind, action: Option<ToastAction>) {
+        self.push_toast_with(raw, kind, action, false);
+    }
+
+    /// Queue a toast; `urgent` ones (an undo button) are never dropped by pinned errors.
+    fn push_toast_with(&mut self, raw: String, kind: ToastKind, action: Option<ToastAction>, urgent: bool) {
         let mask = self.should_mask_notifications();
         let (text, action) = prepare_toast_payload(
             self.app_locked,
@@ -12951,7 +12984,11 @@ impl ZaloGuiApp {
         if !mask {
             self.status_msg = raw;
         }
-        self.toasts.push(text, kind, action, self.ui_clock_secs);
+        if urgent {
+            self.toasts.push_urgent(text, kind, action, self.ui_clock_secs);
+        } else {
+            self.toasts.push(text, kind, action, self.ui_clock_secs);
+        }
     }
 
     /// Drop every toast on screen, pinned errors included.
@@ -12961,7 +12998,7 @@ impl ZaloGuiApp {
 
     /// Info toast with a "Hoàn tác" button that runs `undo`.
     fn show_toast_with_undo(&mut self, msg: impl Into<String>, undo: UndoAction) {
-        self.push_toast(msg.into(), ToastKind::Info, Some(ToastAction::Undo(undo)));
+        self.push_toast_with(msg.into(), ToastKind::Info, Some(ToastAction::Undo(undo)), true);
     }
 
     /// Run the action behind a toast's "Hoàn tác" button.

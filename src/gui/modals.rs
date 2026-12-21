@@ -956,10 +956,6 @@ impl ZaloGuiApp {
         if !self.profile_menu_open {
             return;
         }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.profile_menu_open = false;
-            return;
-        }
 
         let mut close_menu = false;
         let mut do_logout = false;
@@ -1158,8 +1154,9 @@ impl ZaloGuiApp {
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked()
                         {
-                            self.feed_modal_open = true;
-                            self.trigger_feed_timeline_load();
+                            if self.enter_page(Page::Feed) {
+                                self.trigger_feed_timeline_load();
+                            }
                             close_menu = true;
                         }
 
@@ -1455,10 +1452,6 @@ impl ZaloGuiApp {
 
     pub(super) fn render_sync_popover(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         if !self.sync_popover_open {
-            return;
-        }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.sync_popover_open = false;
             return;
         }
 
@@ -2363,7 +2356,7 @@ impl ZaloGuiApp {
         let mut retry_clicked = false;
         let mut undo_clicked = false;
         let mut dismiss_clicked = false;
-        let (toast_align, toast_offset) = if self.tasks_ui.open || self.notes_ui.open {
+        let (toast_align, toast_offset) = if matches!(self.page, Page::Tasks | Page::Notes) {
             (egui::Align2::RIGHT_BOTTOM, Vec2::new(-16.0, -16.0 - stack_offset + slide_y))
         } else {
             (egui::Align2::RIGHT_TOP, Vec2::new(-16.0, top_gap + stack_offset - slide_y))
@@ -2582,10 +2575,6 @@ impl ZaloGuiApp {
 
     pub(super) fn render_phone_lookup_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         if !self.acct.dialogs.phone_modal_open {
-            return;
-        }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.acct.dialogs.phone_modal_open = false;
             return;
         }
 
@@ -3042,6 +3031,13 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Close the Settings window from Esc (overlay stack) and write the settings file.
+    pub(super) fn close_settings_on_escape(&mut self) {
+        self.settings_modal_open = false;
+        self.app_lock_ui.reset_settings_drafts();
+        self.save_settings_now();
+    }
+
     /// Write settings now and drop any pending coalesced write.
     fn save_settings_now(&mut self) {
         self.settings_save_debounce.take();
@@ -3125,16 +3121,6 @@ impl ZaloGuiApp {
             }
             self.app_lock_ui.reset_settings_drafts();
             return;
-        }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            if !self.settings_search_query.is_empty() {
-                self.settings_search_query.clear();
-            } else {
-                self.settings_modal_open = false;
-                self.app_lock_ui.reset_settings_drafts();
-                self.save_settings_now();
-                return;
-            }
         }
 
         let mut open = true;
@@ -4204,9 +4190,9 @@ impl ZaloGuiApp {
                     self.show_toast("✅ Đã xóa tài khoản đã lưu khỏi thiết bị.");
                 }
                 Err(e) => {
-                    self.show_toast_kind(format!(
-                        "⚠️ Không thể xóa hết dữ liệu tài khoản: {e}"
-                    ), super::toast::ToastKind::Warning);
+                    self.show_error_toast(format!(
+                        "Không thể xóa hết dữ liệu tài khoản: {e}"
+                    ), None);
                 }
             }
             self.refresh_saved_credentials_cache();
@@ -7168,7 +7154,7 @@ impl ZaloGuiApp {
                             );
                             if link_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                                 if let Err(e) = open_external_url(&info.html_url) {
-                                    self.show_toast_kind(format!("Lỗi: {e}"), super::toast::ToastKind::Warning);
+                                    self.show_error_toast(format!("Lỗi: {e}"), None);
                                 }
                             }
                         });
@@ -7419,9 +7405,6 @@ impl ZaloGuiApp {
         let Some(mut st) = self.acct.dialogs.hidden_pin_modal.take() else {
             return;
         };
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            return;
-        }
 
         let mut close = false;
         let screen = ctx.screen_rect();
@@ -7813,11 +7796,6 @@ impl ZaloGuiApp {
 
     pub(super) fn render_schedule_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         if !self.acct.dialogs.schedule_modal_open {
-            return;
-        }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.acct.dialogs.schedule_modal_open = false;
-            self.acct.dialogs.schedule_editing_id = None;
             return;
         }
 
@@ -10753,11 +10731,6 @@ impl ZaloGuiApp {
         let Some((msg_id, file_name, text)) = self.acct.dialogs.doc_viewer.clone() else {
             return;
         };
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.acct.dialogs.doc_viewer = None;
-            self.acct.workspace.doc_viewer_textures = None;
-            return;
-        }
         let ext = crate::chat::attachment_file_extension(&file_name);
         let is_sheet = crate::doc_preview::is_spreadsheet_ext(&ext);
         let is_code = crate::doc_preview::is_code_ext(&ext);
@@ -11385,10 +11358,6 @@ impl ZaloGuiApp {
         if !self.acct.dialogs.logout_confirm_open {
             return;
         }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.acct.dialogs.logout_confirm_open = false;
-            return;
-        }
         let screen = ctx.screen_rect();
         let mut open = true;
         let mut confirm = false;
@@ -11716,14 +11685,6 @@ impl ZaloGuiApp {
         let Some(ref fwd_msg) = self.acct.dialogs.forward_msg else {
             return;
         };
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.acct.dialogs.forward_msg = None;
-            self.acct.dialogs.forward_selected_ids.clear();
-            self.acct.dialogs.forward_note.clear();
-            self.acct.dialogs.forward_filter.clear();
-            self.acct.profile.forward_category.clear();
-            return;
-        }
 
         let is_photo_msg = fwd_msg.kind == crate::message_model::MessageKind::Photo
             || fwd_msg.text.trim().starts_with("[Hình ảnh]");
@@ -12304,10 +12265,6 @@ impl ZaloGuiApp {
             return;
         };
 
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.acct.dialogs.mention_profile_sheet = None;
-            return;
-        }
 
         let screen = ctx.screen_rect();
         egui::Area::new(Id::new("mention_profile_sheet_backdrop"))
@@ -12459,9 +12416,8 @@ impl ZaloGuiApp {
                     });
             });
 
-        if action_view_profile {
+        if action_view_profile && self.enter_page(Page::Feed) {
             let uid = sheet.uid.clone();
-            self.feed_modal_open = true;
             self.feed_modal_tab = FeedModalTab::Profile;
             self.feed_target_uid = uid.clone();
             self.feed_loading_profile = true;
@@ -12529,14 +12485,6 @@ impl ZaloGuiApp {
             return;
         };
 
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            if let Some(ref hk) = viewer.hd_tex_key {
-                self.sticker_textures.remove(hk);
-                self.texture_lru.remove(hk);
-            }
-            self.acct.dialogs.image_viewer = None;
-            return;
-        }
         let mut open_print_from_shortcut =
             !viewer.full_url.is_empty() && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::P));
 
@@ -13604,10 +13552,6 @@ impl ZaloGuiApp {
             return;
         };
 
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.map_viewer = None;
-            return;
-        }
 
         let screen_rect = ctx.screen_rect();
         let viewer_top = (screen_rect.top() + 32.0).min(screen_rect.bottom());
@@ -13954,10 +13898,6 @@ impl ZaloGuiApp {
             return;
         };
 
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.acct.dialogs.video_player = None;
-            return;
-        }
 
         let screen_rect = ctx.screen_rect();
         // Start below the 32px custom frameless title bar so window controls stay accessible
@@ -15186,7 +15126,7 @@ impl ZaloGuiApp {
                     if let Some(idx) = self.acct.thread_data.threads.iter().position(|t| t.id == tid) {
                         let have = self.acct.thread_data.threads[idx].messages.len();
                         self.switch_thread_with_draft(idx);
-                        self.contacts_view_open = false;
+                        self.leave_page(Page::Contacts);
                         self.thread_filter = ThreadFilter::All;
                         if is_grp {
                             if let Some(tx) = WORKER_TX.get() {
@@ -15234,10 +15174,7 @@ impl ZaloGuiApp {
         if let Some(permit) = self.feed_permit.take() {
             permit.cancel();
         }
-        if self.feed_modal_open {
-            self.contacts_view_open = false;
-        }
-        self.feed_modal_open = false;
+        self.leave_page(Page::Feed);
         self.feed_sidebar_open = false;
         self.feed_modal_tab = FeedModalTab::Profile;
         self.feed_target_uid = String::new();

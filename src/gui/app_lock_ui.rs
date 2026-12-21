@@ -1299,6 +1299,13 @@ impl ZaloGuiApp {
     }
 
     /// Render the dedicated frosted-backdrop Quick-Setup Modal when open.
+    /// Whether the app-lock quick-setup window is open (it reads its own Esc).
+    pub(super) fn app_lock_setup_open(&self, ctx: &egui::Context) -> bool {
+        load_ctx_temp::<AppLockSetupModalState>(ctx, APP_LOCK_SETUP_STATE_KEY).open
+            && !self.app_locked
+            && !self.app_lock_config.enabled
+    }
+
     pub(super) fn render_app_lock_setup_modal(
         &mut self,
         ctx: &egui::Context,

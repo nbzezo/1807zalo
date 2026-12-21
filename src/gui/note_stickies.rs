@@ -231,7 +231,7 @@ impl ZaloGuiApp {
         self.notes_ui.stickies.list = list;
         if let Some(note) = open_in_app {
             self.nav_open_notes();
-            if self.notes_ui.open && self.edit_personal_note(ctx, note) {
+            if self.page == Page::Notes && self.edit_personal_note(ctx, note) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

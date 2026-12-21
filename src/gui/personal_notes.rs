@@ -7,7 +7,6 @@ use crate::personal_notes::{
 
 #[derive(Default)]
 pub(super) struct NotesUi {
-    pub open: bool,
     account: String,
     pub(super) loaded: bool,
     notes: Vec<PersonalNote>,
@@ -128,7 +127,7 @@ struct NoteImportUi {
     focus: bool,
     opener: Option<Id>,
     previous_editor_open: bool,
-    previous_notes_open: bool,
+    previous_page: Page,
     initial_text: String,
     confirm_cancel: bool,
 }
@@ -685,7 +684,7 @@ impl ZaloGuiApp {
             self.notes_ui.import_recovery.retain(pending.import, pending.initial_text);
         }
         self.clear_note_image();
-        self.notes_ui.open = false;
+        self.leave_page(Page::Notes);
         self.notes_ui.editor_open = false;
         self.notes_ui.notes.clear();
         self.notes_ui.reminder_form = None;
@@ -744,7 +743,7 @@ impl ZaloGuiApp {
                 if let Some(draft) = self.notes_ui.drafts.get_mut(&account) {
                     draft.error = Some(format!("Chưa lưu được ghi chú: {error}"));
                 }
-                self.notes_ui.open = true;
+                self.page = Page::Notes;
                 self.notes_ui.editor_open = true;
                 self.show_error_toast("Chưa lưu được ghi chú. Nội dung vẫn giữ trong ngăn soạn.", Some(super::RetryAction::NoteDraft));
                 false
@@ -867,10 +866,7 @@ impl ZaloGuiApp {
 
     pub(super) fn nav_open_notes(&mut self) {
         if !self.guard_task_editor(false) { return; }
-        self.tasks_ui.open = false;
-        self.feed_modal_open = false;
-        self.contacts_view_open = false;
-        self.notes_ui.open = true;
+        self.page = Page::Notes;
         self.notes_ui.loaded = false;
     }
 
@@ -986,7 +982,7 @@ impl ZaloGuiApp {
         if pending.import.text == pending.initial_text { return false; }
         pending.confirm_cancel = true;
         pending.error = "Chọn ghi chú để lưu nội dung vừa sửa, hoặc bấm Bỏ thay đổi rồi thực hiện lại thao tác rời đi.".into();
-        self.notes_ui.open = true;
+        self.page = Page::Notes;
         self.notes_ui.editor_open = true;
         true
     }
@@ -1007,7 +1003,7 @@ impl ZaloGuiApp {
             Err(_) => (Vec::new(), "Chưa tải được danh sách ghi chú. Đóng và thử lại để chọn ghi chú có sẵn.".into()),
         };
         let previous_editor_open = self.notes_ui.editor_open;
-        let previous_notes_open = self.notes_ui.open;
+        let previous_page = self.page;
         self.nav_open_notes();
         self.load_personal_notes();
         // Reuse the existing navigation/key guards while the chooser owns input.
@@ -1016,7 +1012,7 @@ impl ZaloGuiApp {
         self.notes_ui.message_import = Some(NoteImportUi {
             import, notes, query: String::new(), error, focus: true,
             opener: ctx.memory(|m| m.focused()),
-            previous_editor_open, previous_notes_open,
+            previous_editor_open, previous_page,
             initial_text, confirm_cancel: false,
         });
     }
@@ -1110,7 +1106,7 @@ impl ZaloGuiApp {
         }
         if dismiss || discard {
             self.notes_ui.editor_open = pending.previous_editor_open;
-            self.notes_ui.open = pending.previous_notes_open;
+            self.page = pending.previous_page;
             if let Some(id) = pending.opener { ctx.memory_mut(|m| m.request_focus(id)); }
             return;
         }
@@ -1144,7 +1140,7 @@ impl ZaloGuiApp {
         if shortcut {
             if let Ok(note) = PersonalNote::new(&self.user_uin) {
                 if self.edit_personal_note(ctx, note) {
-                    self.notes_ui.floating = !self.notes_ui.open;
+                    self.notes_ui.floating = self.page != Page::Notes;
                     self.notes_ui.focus_editor = false;
                     self.notes_ui.focus_body = true;
                 } else {
@@ -1153,7 +1149,7 @@ impl ZaloGuiApp {
             }
         }
         self.render_note_stickies(ctx, pal);
-        if self.notes_ui.open || !self.notes_ui.editor_open {
+        if self.page == Page::Notes || !self.notes_ui.editor_open {
             self.notes_ui.floating = false;
             return;
         }
@@ -2701,7 +2697,7 @@ impl ZaloGuiApp {
             self.notes_ui.previews_loading = false;
             self.notes_ui.preview_error.clear();
             if let Some(source) = source_to_open {
-                self.notes_ui.open = false;
+                self.leave_page(Page::Notes);
                 self.jump_to_reminder(&source.thread_id, &source.message_id);
             }
         }
