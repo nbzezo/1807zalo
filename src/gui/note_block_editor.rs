@@ -51,6 +51,8 @@ enum Op {
     FocusPrev(usize),
     FocusNext(usize),
     Append,
+    /// Multi-line text pasted over the selection `from..to` of a block.
+    Paste { index: usize, from: usize, to: usize, text: String },
 }
 
 /// Icon shown next to a kind in the "/" and block menus.
@@ -276,6 +278,19 @@ fn blocks_kind(block: &NoteBlock) -> BlockKind {
 
 /// Keys a focused block handles before its text field sees them.
 fn block_keys(ui: &mut egui::Ui, ctx: &egui::Context, id: Id, index: usize, block: &mut NoteBlock, state: &mut BlockEditorUi, slash_open: bool) -> Option<Op> {
+    if block.kind != BlockKind::Code {
+        let pasted = ui.input_mut(|input| {
+            let at = input.events.iter().position(|event| matches!(event, egui::Event::Paste(text) if text.trim_matches(['\r', '\n']).contains('\n')))?;
+            match input.events.remove(at) {
+                egui::Event::Paste(text) => Some(text),
+                _ => None,
+            }
+        });
+        if let Some(text) = pasted {
+            let (from, to) = selection(ctx, id, &block.text);
+            return Some(Op::Paste { index, from, to, text });
+        }
+    }
     let shift = ui.input(|input| input.modifiers.shift);
     if slash_open {
         let matches = note_blocks::slash_matches(&block.text[1..]);
@@ -569,6 +584,30 @@ fn apply(blocks: &mut Vec<NoteBlock>, state: &mut BlockEditorUi, op: Op) {
             state.focus = Some((index - 1, Some(at)));
         }
         Op::Convert(index, kind) => convert(blocks, state, index, kind),
+        Op::Paste { index, from, to, text } => {
+            let mut pasted = note_blocks::paste_blocks(&text);
+            pasted.truncate(note_blocks::MAX_BLOCKS.saturating_sub(blocks.len()).max(1));
+            let Some(first) = pasted.first().cloned() else { return; };
+            let chars: Vec<char> = blocks[index].text.chars().collect();
+            let (from, to) = (from.min(to).min(chars.len()), from.max(to).min(chars.len()));
+            let left: String = chars[..from].iter().collect();
+            let right: String = chars[to..].iter().collect();
+            if left.is_empty() && right.is_empty() {
+                blocks[index] = first;
+            } else {
+                blocks[index].text = format!("{left}{}", first.text);
+            }
+            let rest = pasted.len() - 1;
+            for (offset, block) in pasted.into_iter().skip(1).enumerate() {
+                blocks.insert(index + 1 + offset, block);
+            }
+            let last = &mut blocks[index + rest];
+            let at = last.text.chars().count();
+            last.text.push_str(&right);
+            state.slash = None;
+            state.focus = Some((index + rest, Some(at)));
+            state.scroll_to = Some(index + rest);
+        }
         Op::Slash(index, kind) => {
             blocks[index].text.clear();
             state.slash = None;

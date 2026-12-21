@@ -182,6 +182,61 @@ pub enum NoteView {
 /// `sort_key` holds the manual board order (drag or Alt+arrow). NULL means "not sorted yet":
 /// such notes fall back to their edit time, in the same millisecond range as written keys.
 /// New colors were appended to `NoteColor`; serde keeps the old names, so stored notes load.
+/// One result of "Tìm trong mọi trang": the note, the first block that matched (none when
+/// only the title did) and a short plain-text excerpt around the match.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageHit {
+    pub note: usize,
+    pub block: Option<usize>,
+    pub excerpt: String,
+}
+
+/// Notes (not in the trash) whose title or block text contains `query`, case-insensitively.
+/// Title matches come first; at most `limit` results.
+pub fn search_pages(notes: &[PersonalNote], query: &str, limit: usize) -> Vec<PageHit> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let mut titled = Vec::new();
+    let mut inside = Vec::new();
+    for (at, note) in notes.iter().enumerate().filter(|(_, note)| note.deleted_at_ms.is_none()) {
+        let blocks = note.content_blocks();
+        let found = blocks.iter().enumerate().find_map(|(index, block)| {
+            let text = note_blocks::plain(&block.text);
+            text.to_lowercase().contains(&query).then(|| (index, excerpt(&text, &query)))
+        });
+        if note.title.to_lowercase().contains(&query) {
+            let (block, text) = found.map_or((None, String::new()), |(index, text)| (Some(index), text));
+            titled.push(PageHit { note: at, block, excerpt: text });
+        } else if let Some((index, text)) = found {
+            inside.push(PageHit { note: at, block: Some(index), excerpt: text });
+        }
+    }
+    titled.extend(inside);
+    titled.truncate(limit);
+    titled
+}
+
+/// About 80 characters of `text` around the first occurrence of `query` (already lowercase).
+fn excerpt(text: &str, query: &str) -> String {
+    const SPAN: usize = 80;
+    let lower: Vec<char> = text.to_lowercase().chars().collect();
+    let chars: Vec<char> = text.chars().collect();
+    let needle: Vec<char> = query.chars().collect();
+    let hit = (0..lower.len().saturating_sub(needle.len() - 1)).find(|at| lower[*at..].starts_with(&needle)).unwrap_or(0);
+    let start = if lower.len() == chars.len() { hit.saturating_sub(SPAN / 3) } else { 0 };
+    let end = (start + SPAN).min(chars.len());
+    let mut out: String = chars[start..end].iter().collect::<String>().replace('\n', " ");
+    if start > 0 {
+        out.insert(0, '…');
+    }
+    if end < chars.len() {
+        out.push('…');
+    }
+    out
+}
+
 pub fn ensure_schema(conn: &Connection) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
     apply_schema(&tx)?;

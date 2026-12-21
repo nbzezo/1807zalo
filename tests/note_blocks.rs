@@ -170,3 +170,34 @@ fn task_descriptions_keep_todos_in_markdown() {
     assert_eq!(note_blocks::from_legacy(&text, &[]), blocks);
     assert_eq!(note_blocks::to_markdown(&[]), "");
 }
+
+#[test]
+fn pasted_lines_become_blocks() {
+    let blocks = note_blocks::paste_blocks("# Họp tuần\r\n\r\n- Chốt giá\n[x] Gửi báo giá\n```\nlet a = 1;\n\n```\nCuối\n");
+    let kinds: Vec<BlockKind> = blocks.iter().map(|block| block.kind).collect();
+    assert_eq!(kinds, vec![BlockKind::Heading1, BlockKind::Bullet, BlockKind::Todo, BlockKind::Code, BlockKind::Text]);
+    assert_eq!(blocks[0].text, "Họp tuần");
+    assert!(blocks[2].checked);
+    assert_eq!(blocks[3].text, "let a = 1;\n");
+    assert!(note_blocks::paste_blocks("\n\n").is_empty());
+}
+
+#[test]
+fn page_search_finds_titles_then_block_text() -> anyhow::Result<()> {
+    let mut first = PersonalNote::new("acc")?;
+    first.title = "Kế hoạch quý".into();
+    first.set_blocks(vec![block(BlockKind::Text, "Mở đầu"), block(BlockKind::Bullet, "Chốt **báo giá** với đối tác")]);
+    let mut second = PersonalNote::new("acc")?;
+    second.title = "Báo giá tháng 12".into();
+    let mut gone = PersonalNote::new("acc")?;
+    gone.title = "Báo giá cũ".into();
+    gone.deleted_at_ms = Some(1);
+    let notes = vec![first, second, gone];
+    let hits = zalo_rust::personal_notes::search_pages(&notes, "BÁO GIÁ", 10);
+    assert_eq!(hits.len(), 2, "the trashed note is left out");
+    assert_eq!((hits[0].note, hits[0].block), (1, None), "title matches come first");
+    assert_eq!((hits[1].note, hits[1].block), (0, Some(1)));
+    assert!(hits[1].excerpt.contains("báo giá") && !hits[1].excerpt.contains("**"));
+    assert!(zalo_rust::personal_notes::search_pages(&notes, "  ", 10).is_empty());
+    Ok(())
+}

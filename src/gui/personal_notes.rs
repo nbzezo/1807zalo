@@ -61,6 +61,10 @@ pub(super) struct NotesUi {
     /// Relative path of the image open in the viewer, for ←/→ stepping.
     image_current: Option<String>,
     focus_check: Option<usize>,
+    /// Block to put the cursor in once the note just opened is drawn ("Tìm trong mọi trang").
+    focus_block: Option<usize>,
+    /// Ctrl+P "Tìm trong mọi trang": the query and the highlighted result.
+    page_search: Option<(String, usize)>,
     /// Focus and "/" menu of the block editor.
     blocks_ui: super::note_block_editor::BlockEditorUi,
     /// The open note fills the page next to the page tree ("Toàn trang").
@@ -102,10 +106,14 @@ enum CardAction {
     Color(NoteColor),
     /// Alt+arrow reorder within the card's group.
     Move(KeyStep),
+    /// Make the note a subpage of another one (`None`: a top page), from the page tree.
+    Reparent(Option<i64>),
     /// Tick or untick the to-do block at this index.
     Check(usize),
 }
 
+/// Most results "Tìm trong mọi trang" lists.
+const PAGE_SEARCH_LIMIT: usize = 30;
 /// Blocks shown on a board card before the rest is left to the editor.
 const CARD_PREVIEW_BLOCKS: usize = 8;
 /// Narrowest screen that shows the "Trên trang này" outline next to a full page.
@@ -123,6 +131,24 @@ enum TreeAction {
     NewPage,
     NewChild(i64),
     Back,
+    /// A page was dropped on another page (or on "Trang của tôi" for the top level).
+    Reparent(i64, Option<i64>),
+}
+
+/// What a page dragged in the tree carries.
+struct PageDrag(i64);
+
+/// True when `id` is `target` or one of its ancestors: dropping it there would make a cycle.
+fn is_ancestor(notes: &[PersonalNote], id: i64, target: i64) -> bool {
+    let mut next = Some(target);
+    for _ in 0..32 {
+        let Some(at) = next else { return false; };
+        if at == id {
+            return true;
+        }
+        next = notes.iter().find(|note| note.id == Some(at)).and_then(|note| note.parent_id);
+    }
+    true
 }
 
 /// What every row of the page tree reads and writes.
@@ -155,6 +181,21 @@ fn tree_rows(ui: &mut egui::Ui, pal: &ThemePalette, env: &mut TreeEnv, note: &Pe
         controls::nav_item(ui, pal, &item, Some(id) == current)
     });
     let response = row.inner;
+    let grab = ui.interact(response.rect, response.id.with("page_drag"), Sense::drag());
+    grab.dnd_set_drag_payload(PageDrag(id));
+    if grab.dragged() {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+    }
+    if let Some(drag) = egui::DragAndDrop::payload::<PageDrag>(ui.ctx()) {
+        let allowed = drag.0 != id && !is_ancestor(notes, drag.0, id) && note.id != notes.iter().find(|page| page.id == Some(drag.0)).and_then(|page| page.parent_id);
+        if allowed && ui.rect_contains_pointer(response.rect) {
+            ui.painter().rect_stroke(response.rect, Rounding::same(6.0), Stroke::new(1.5_f32, pal.primary));
+            if ui.input(|input| input.pointer.any_released()) {
+                env.action = Some(TreeAction::Reparent(drag.0, Some(id)));
+                egui::DragAndDrop::clear_payload(ui.ctx());
+            }
+        }
+    }
     if response.clicked() {
         env.action = Some(TreeAction::Open(Box::new(note.clone())));
     }
@@ -1253,6 +1294,91 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Ctrl+P "Tìm trong mọi trang": titles and block text of every page; Enter opens the note
+    /// with the cursor in the block that matched.
+    fn render_page_search(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        let Some((query, pick)) = self.notes_ui.page_search.as_mut() else { return; };
+        let hits = crate::personal_notes::search_pages(&self.notes_ui.notes, query, PAGE_SEARCH_LIMIT);
+        let (up, down, enter, escape) = ctx.input_mut(|input| {
+            (
+                input.consume_key(egui::Modifiers::NONE, Key::ArrowUp),
+                input.consume_key(egui::Modifiers::NONE, Key::ArrowDown),
+                input.consume_key(egui::Modifiers::NONE, Key::Enter),
+                input.consume_key(egui::Modifiers::NONE, Key::Escape),
+            )
+        });
+        if up {
+            *pick = pick.saturating_sub(1);
+        }
+        if down {
+            *pick = (*pick + 1).min(hits.len().saturating_sub(1));
+        }
+        let mut chosen = enter.then_some(*pick).filter(|at| *at < hits.len());
+        let mut close = escape;
+        let screen = ctx.screen_rect();
+        let width = 560.0_f32.min(screen.width() - 32.0);
+        egui::Area::new(Id::new("note_page_search"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(Pos2::new(screen.center().x - width / 2.0, screen.top() + 80.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).fill(pal.bg_elevated).rounding(Rounding::same(12.0)).inner_margin(Margin::same(12.0)).show(ui, |ui| {
+                    ui.set_width(width - 24.0);
+                    let field = ui.add(egui::TextEdit::singleline(query).hint_text("Tìm trong mọi trang…").desired_width(f32::INFINITY).font(role_font_weighted(TextRole::Body, Weight::Regular)));
+                    if !field.has_focus() && !close {
+                        field.request_focus();
+                    }
+                    if field.changed() {
+                        *pick = 0;
+                    }
+                    ui.add_space(6.0);
+                    if query.trim().is_empty() {
+                        ui.label(RichText::new("Gõ để tìm theo tiêu đề và nội dung. ↑/↓ để chọn, Enter để mở, Esc để đóng.").role(TextRole::Caption).color(pal.text_muted));
+                    } else if hits.is_empty() {
+                        ui.label(RichText::new("Không tìm thấy trang nào.").role(TextRole::Caption).color(pal.text_muted));
+                    }
+                    egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                        for (at, hit) in hits.iter().enumerate() {
+                            let note = &self.notes_ui.notes[hit.note];
+                            let title = if note.title.trim().is_empty() { "Không có tiêu đề".to_owned() } else { note_board::preview(&note.title, 70) };
+                            let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(lucide::FILE_TEXT).font(icon_font(14.0)).color(pal.text_muted));
+                                    ui.label(RichText::new(title).role(TextRole::Body).color(pal.text_primary));
+                                });
+                                if !hit.excerpt.is_empty() {
+                                    ui.label(RichText::new(&hit.excerpt).role(TextRole::Caption).color(pal.text_secondary));
+                                }
+                            });
+                            let response = row.response.on_hover_cursor(CursorIcon::PointingHand);
+                            if at == *pick || response.hovered() {
+                                ui.painter().rect_filled(response.rect, Rounding::same(6.0), pal.bg_hover.gamma_multiply(0.6));
+                            }
+                            if at == *pick && (up || down) {
+                                response.scroll_to_me(None);
+                            }
+                            if response.clicked() {
+                                chosen = Some(at);
+                            }
+                        }
+                    });
+                });
+            });
+        if let Some(hit) = chosen.and_then(|at| hits.get(at)) {
+            let note = self.notes_ui.notes[hit.note].clone();
+            if self.edit_personal_note(ctx, note) {
+                self.notes_ui.focus_editor = false;
+                self.notes_ui.focus_block = hit.block;
+                close = true;
+            } else {
+                self.show_toast("Hãy lưu hoặc hoàn tất ghi chú đang mở trước khi mở trang khác.");
+            }
+        }
+        if close {
+            self.notes_ui.page_search = None;
+        }
+    }
+
     pub(super) fn render_personal_notes(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         self.load_personal_notes();
         let mut create: Option<NewNote> = None;
@@ -1275,6 +1401,10 @@ impl ZaloGuiApp {
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::N)) && board_enabled {
             create = Some(NewNote::Capture { checklist: false });
         }
+        if self.notes_ui.message_import.is_none() && ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::P)) {
+            self.notes_ui.page_search = Some((String::new(), 0));
+        }
+        self.render_page_search(ctx, pal);
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(pal.bg_app).inner_margin(Margin::symmetric(20.0, 16.0)))
             .show(ctx, |ui| {
@@ -1611,7 +1741,17 @@ impl ZaloGuiApp {
                         }
                         ui.add_space(6.0);
                     }
-                    controls::section_header(ui, pal, "Trang của tôi", None, None);
+                    let top = ui.scope(|ui| controls::section_header(ui, pal, "Trang của tôi", None, None)).response.rect;
+                    if let Some(drag) = egui::DragAndDrop::payload::<PageDrag>(ui.ctx()) {
+                        let nested = notes.iter().any(|note| note.id == Some(drag.0) && note.parent_id.is_some());
+                        if nested && ui.rect_contains_pointer(top) {
+                            ui.painter().rect_stroke(top, Rounding::same(6.0), Stroke::new(1.5_f32, pal.primary));
+                            if ui.input(|input| input.pointer.any_released()) {
+                                env.action = Some(TreeAction::Reparent(drag.0, None));
+                                egui::DragAndDrop::clear_payload(ui.ctx());
+                            }
+                        }
+                    }
                     let roots: Vec<&PersonalNote> = notes.iter().filter(|note| note.parent_id.is_none_or(|parent| !ids.contains(&parent))).collect();
                     if roots.is_empty() {
                         ui.label(RichText::new("Chưa có trang nào.").role(TextRole::Caption).color(pal.text_muted));
@@ -1641,6 +1781,16 @@ impl ZaloGuiApp {
             Some(TreeAction::Back) => {
                 self.notes_ui.full_page = false;
                 controls::pane_float(ctx, "note");
+            }
+            Some(TreeAction::Reparent(id, parent)) => {
+                if let Some(draft) = self.notes_ui.drafts.get_mut(&self.user_uin).filter(|draft| draft.note.id == Some(id)) {
+                    draft.note.parent_id = parent;
+                } else if let Some(note) = self.notes_ui.notes.iter().find(|note| note.id == Some(id)).cloned() {
+                    self.note_card_action(CardAction::Reparent(parent), note);
+                }
+                if let Some(parent) = parent {
+                    self.notes_ui.tree_folded.remove(&parent);
+                }
             }
             None => {}
         }
@@ -1771,6 +1921,7 @@ impl ZaloGuiApp {
             CardAction::Archive => changed.archived = true,
             CardAction::Trash => changed.deleted_at_ms = Some(now_ms),
             CardAction::Color(color) => changed.color = color,
+            CardAction::Reparent(parent) => changed.parent_id = parent,
             CardAction::Check(index) => {
                 let mut blocks = note.content_blocks();
                 let Some(block) = blocks.get_mut(index) else { return; };
@@ -2463,6 +2614,10 @@ impl ZaloGuiApp {
                         if self.notes_ui.focus_body {
                             self.notes_ui.blocks_ui.focus_end(0);
                             self.notes_ui.focus_body = false;
+                        }
+                        if let Some(at) = self.notes_ui.focus_block.take().filter(|at| *at < blocks.len()) {
+                            self.notes_ui.blocks_ui.focus_end(at);
+                            self.notes_ui.blocks_ui.scroll_to = Some(at);
                         }
                         if let Some(item) = self.notes_ui.focus_check.take() {
                             let todo = blocks.iter().enumerate().filter(|(_, block)| block.kind == crate::note_blocks::BlockKind::Todo).nth(item).map(|(at, _)| at);

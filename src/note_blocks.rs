@@ -227,6 +227,13 @@ pub fn from_legacy(body: &str, items: &[ChecklistItem]) -> Vec<NoteBlock> {
     blocks
 }
 
+/// Blocks for text pasted into the editor: one block per non-blank line, Markdown prefixes
+/// (`# `, `- `, `[ ] `, ``` fences...) recognized the same way as typed shortcuts.
+pub fn paste_blocks(text: &str) -> Vec<NoteBlock> {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    from_legacy(text.trim_matches('\n'), &[]).into_iter().filter(|block| block.kind != BlockKind::Text || !block.text.trim().is_empty()).collect()
+}
+
 /// Blocks that agree with `body` and `checklist`. Kept as they are when they still produce
 /// both; when only the checklist changed item for item (ticked on a card or a sticky), its
 /// items are copied into the to-do blocks in order; otherwise rebuilt with [`from_legacy`].
