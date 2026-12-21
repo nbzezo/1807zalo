@@ -1449,6 +1449,12 @@ pub mod lucide {
     pub const FLIP_VERTICAL: &str = "\u{e360}";
     pub const UNDO_2: &str = "\u{e2a1}";
     pub const FRAME: &str = "\u{e291}";
+    pub const EYE_OFF: &str = "\u{e0bb}";
+    pub const SAVE: &str = "\u{e14d}";
+    pub const TIMER: &str = "\u{e1e0}";
+    pub const HISTORY: &str = "\u{e1f5}";
+    pub const FOLDER: &str = "\u{e0d7}";
+    pub const VOTE: &str = "\u{e3ad}";
 }
 
 /// Count pill (unread / "9+" / "99+") centered on `center`, sized from the label so it never

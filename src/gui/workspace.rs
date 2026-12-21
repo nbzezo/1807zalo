@@ -1731,7 +1731,7 @@ impl ZaloGuiApp {
                                             }
                                             // Nút mở quản lý folders.
                                             if ui
-                                                .small_button("⚙").widen_hit(ui)
+                                                .small_button(lucide::SETTINGS).widen_hit(ui)
                                                 .on_hover_text_named("Quản lý thư mục hội thoại")
                                                 .clicked()
                                             {
@@ -4567,12 +4567,14 @@ impl ZaloGuiApp {
                                         }
                                     } else {
                                         if group_members.len() > 5 {
-                                            ui.add(
-                                                egui::TextEdit::singleline(
-                                                    &mut self.group_member_search,
-                                                )
-                                                .hint_text("🔍 Tìm thành viên…")
-                                                .margin(Margin::symmetric(6.0, 3.0)),
+                                            let width = ui.available_width();
+                                            controls::search_field(
+                                                ui,
+                                                pal,
+                                                &mut self.group_member_search,
+                                                "Tìm thành viên…",
+                                                "Tìm thành viên nhóm",
+                                                width,
                                             );
                                             ui.add_space(4.0);
                                         }
@@ -5210,7 +5212,7 @@ impl ZaloGuiApp {
                                     for kw in &kws {
                                         ui.horizontal(|ui| {
                                             ui.label(
-                                                RichText::new(format!("🔎 {kw}"))
+                                                RichText::new(format!("{} {kw}", lucide::SEARCH))
                                                     .role(TextRole::Label)
                                                     .color(pal.text_secondary),
                                             );
@@ -5220,7 +5222,7 @@ impl ZaloGuiApp {
                                                     if ui
                                                         .add(
                                                             egui::Button::new(
-                                                                RichText::new("✕")
+                                                                RichText::new(lucide::X)
                                                                     .icon_size(10.5)
                                                                     .color(pal.text_muted),
                                                             )
@@ -6021,7 +6023,7 @@ impl ZaloGuiApp {
                                         };
                                         let v_resp = clickable_full_row(ui, pal, |ui| {
                                             ui.label(
-                                                RichText::new("⏱")
+                                                RichText::new(lucide::TIMER)
                                                     .icon_size(14.0)
                                                     .color(pal.text_muted),
                                             );
@@ -6048,7 +6050,7 @@ impl ZaloGuiApp {
                                         // Row 2: Ẩn trò chuyện + Toggle Switch
                                         ui.horizontal(|ui| {
                                             ui.label(
-                                                RichText::new("👁")
+                                                RichText::new(lucide::EYE_OFF)
                                                     .icon_size(13.5)
                                                     .color(pal.text_secondary),
                                             );
@@ -6793,9 +6795,9 @@ impl ZaloGuiApp {
                                                     .or(self.acct.thread_data.threads.get(self.acct.thread_data.selected_thread_index).and_then(|t| t.presentation.member_count).map(|c| c as usize))
                                                     .unwrap_or(0);
                                                 let txt = if m_cnt > 0 {
-                                                    format!("👥 {m_cnt} thành viên")
+                                                    format!("{} {m_cnt} thành viên", lucide::USERS)
                                                 } else if self.acct.thread_data.fetching_group_members.contains(&thread_id) {
-                                                    "👥 Đang tải thành viên…".into()
+                                                    format!("{} Đang tải thành viên…", lucide::USERS)
                                                 } else {
                                                     "Nhóm trò chuyện".into()
                                                 };
@@ -11038,7 +11040,7 @@ impl ZaloGuiApp {
         self.bind_script_panel(&tid);
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("⚙️ Scripts")
+                RichText::new(format!("{} Scripts", lucide::SETTINGS))
                     .role(TextRole::Label)
                     .color(pal.text_primary)
                     .strong(),
@@ -11216,7 +11218,7 @@ impl ZaloGuiApp {
                     if ui
                         .add(
                             egui::Button::new(
-                                RichText::new("✕").icon_size(10.5).color(pal.text_muted),
+                                RichText::new(lucide::X).icon_size(10.5).color(pal.text_muted),
                             )
                             .fill(Color32::TRANSPARENT)
                             .frame(false),
@@ -11508,7 +11510,7 @@ impl ZaloGuiApp {
             if ui
                 .add(
                     egui::Button::new(
-                        RichText::new("💾 Lưu").role(TextRole::Label).color(pal.primary_hover),
+                        RichText::new(format!("{} Lưu", lucide::SAVE)).role(TextRole::Label).color(pal.primary_hover),
                     )
                     .fill(pal.soft_tint(pal.primary))
                     .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)))
@@ -11537,7 +11539,7 @@ impl ZaloGuiApp {
                 && ui
                     .add(
                         egui::Button::new(
-                            RichText::new("✕ Xóa").role(TextRole::Caption).color(pal.text_muted),
+                            RichText::new(format!("{} Xóa", lucide::TRASH_2)).role(TextRole::Caption).color(pal.text_muted),
                         )
                         .fill(Color32::TRANSPARENT)
                         .frame(false),
@@ -12644,7 +12646,7 @@ impl ZaloGuiApp {
 
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new("👥  NHẮC ĐẾN THÀNH VIÊN (@mention)")
+                                RichText::new(format!("{}  NHẮC ĐẾN THÀNH VIÊN (@mention)", lucide::USERS))
                                     .role(TextRole::Label)
                                     .color(pal.primary_text)
                                     .strong(),
@@ -13344,7 +13346,7 @@ impl ZaloGuiApp {
                                     if ui.small_button("Xem").widen_hit(ui).clicked() {
                                         jump = Some((r.thread_id.clone(), r.msg_id.clone()));
                                     }
-                                    if ui.small_button("🗑 Xoá").widen_hit(ui).clicked() {
+                                    if ui.small_button(format!("{} Xoá", lucide::TRASH_2)).widen_hit(ui).clicked() {
                                         del = Some(r.id);
                                     }
                                 });

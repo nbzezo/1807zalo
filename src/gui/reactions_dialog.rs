@@ -161,7 +161,7 @@ impl ZaloGuiApp {
                     if total > 0 {
                         let clear_btn = ui.add(
                             egui::Button::new(
-                                RichText::new("✕ Bỏ thả cảm xúc")
+                                RichText::new(format!("{} Bỏ thả cảm xúc", lucide::X))
                                     .role(TextRole::Label)
                                     .color(pal.danger_text),
                             ),

@@ -3009,7 +3009,7 @@ pub(super) fn render_message_body(
             .show(ui, |ui| {
                 ui.set_max_width(max_text_width);
                 ui.label(
-                    RichText::new("📍 Vị trí đã chia sẻ")
+                    RichText::new(format!("{} Vị trí đã chia sẻ", lucide::MAP_PIN))
                         .role(TextRole::Body)
                         .color(text_col)
                         .strong(),
@@ -3054,7 +3054,7 @@ pub(super) fn render_message_body(
         let title_tag = if card_text.starts_with("[Album]") {
             format!("{} Album ảnh", lucide::IMAGE)
         } else {
-            "📊 Bình chọn nhóm".to_string()
+            format!("{} Bình chọn nhóm", lucide::VOTE)
         };
         let rest = card_text
             .split_once(']')
@@ -7362,7 +7362,7 @@ pub(super) fn bubble_context_menu(
                         if has_reactions {
                             let clear_resp = ui.add(
                                 egui::Button::new(
-                                    RichText::new("✕").icon_size(13.0).color(pal.text_muted),
+                                    RichText::new(lucide::X).icon_size(13.0).color(pal.text_muted),
                                 )
                                 .fill(Color32::TRANSPARENT)
                                 .min_size(Vec2::splat(20.0))
@@ -7382,7 +7382,7 @@ pub(super) fn bubble_context_menu(
                     ui.separator();
                     if has_reactions
                         && !vanished
-                        && menu_item(ui, "✕", "Bỏ thả cảm xúc", pal.danger_text).clicked()
+                        && menu_item(ui, lucide::X, "Bỏ thả cảm xúc", pal.danger_text).clicked()
                     {
                         action = Some(BubbleAction::React(crate::chat::CLEAR_REACTION_CODE));
                         close_menu = true;
@@ -7717,7 +7717,7 @@ pub(super) fn bubble_context_menu(
                             && msg.edited
                             && menu_item(
                                 ui,
-                                "🕘",
+                                lucide::HISTORY,
                                 "Xem lịch sử sửa",
                                 pal.text_primary,
                             )
@@ -8462,7 +8462,7 @@ pub(super) fn render_translation(ui: &mut egui::Ui, msg: &ChatMessage, pal: &The
     ui.add_space(4.0);
     ui.separator();
     ui.label(
-        RichText::new(format!("🌐 {tr}"))
+        RichText::new(format!("{} {tr}", lucide::GLOBE))
             .role(TextRole::Label)
             .color(pal.text_muted)
             .italics(),
