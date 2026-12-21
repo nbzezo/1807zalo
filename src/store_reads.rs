@@ -11,10 +11,10 @@ use anyhow::Result;
 
 use crate::account_manager::AccountStamp;
 use crate::scheduler::ScheduledMessage;
-use crate::store::{MessageStore, SavedItem};
+use crate::store::{MessageEditRecord, MessageStore, SavedItem};
 
 /// What to read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StoreReadKind {
     /// Scheduled messages still waiting (pending, sending, failed). `announce_sent` is set when
     /// the worker reported a send, so a shorter list means it went out on its own.
@@ -25,6 +25,8 @@ pub enum StoreReadKind {
     DueSaved { now_sec: i64 },
     /// Items per shared label of the account.
     LabelUsage,
+    /// Earlier texts of one edited message ("Lịch sử sửa").
+    EditHistory { msg_id: String },
 }
 
 /// The rows read for one [`StoreReadKind`].
@@ -34,6 +36,7 @@ pub enum StoreRead {
     Saved(Vec<SavedItem>),
     DueSaved(Vec<SavedItem>),
     LabelUsage(HashMap<i64, usize>),
+    EditHistory { msg_id: String, rows: Vec<MessageEditRecord> },
 }
 
 /// Run `kind` against `store` for `account`.
@@ -47,6 +50,10 @@ pub fn run(kind: StoreReadKind, store: &MessageStore, account: &str) -> Result<S
         }
         StoreReadKind::Saved => StoreRead::Saved(store.list_saved_items()),
         StoreReadKind::DueSaved { now_sec } => StoreRead::DueSaved(store.due_saved_items(now_sec)),
+        StoreReadKind::EditHistory { msg_id } => {
+            let rows = store.list_message_edits(&msg_id);
+            StoreRead::EditHistory { msg_id, rows }
+        }
         StoreReadKind::LabelUsage => {
             StoreRead::LabelUsage(crate::labels::Labels::new(&store.conn, account)?.usage()?)
         }
@@ -62,6 +69,6 @@ pub fn applies(origin: &AccountStamp, gui_uin: &str, gui_epoch: u64) -> bool {
 
 /// Whether applying a scheduled list of `new_len` rows over `prev_len` means the worker sent
 /// a scheduled message on its own (chime and toast).
-pub fn announces_auto_send(kind: StoreReadKind, prev_len: usize, new_len: usize) -> bool {
+pub fn announces_auto_send(kind: &StoreReadKind, prev_len: usize, new_len: usize) -> bool {
     matches!(kind, StoreReadKind::Scheduled { announce_sent: true }) && new_len < prev_len
 }

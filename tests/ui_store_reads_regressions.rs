@@ -98,11 +98,11 @@ fn only_the_worker_refresh_announces_an_auto_send() {
     use zalo_rust::store_reads::announces_auto_send;
     let worker = StoreReadKind::Scheduled { announce_sent: true };
     let ui = StoreReadKind::Scheduled { announce_sent: false };
-    assert!(announces_auto_send(worker, 3, 2), "the worker sent one item");
-    assert!(!announces_auto_send(worker, 2, 2), "nothing left the list");
-    assert!(!announces_auto_send(worker, 2, 3), "an item was added");
-    assert!(!announces_auto_send(ui, 3, 2), "a cancel from the UI is not an auto send");
-    assert!(!announces_auto_send(StoreReadKind::Saved, 3, 2));
+    assert!(announces_auto_send(&worker, 3, 2), "the worker sent one item");
+    assert!(!announces_auto_send(&worker, 2, 2), "nothing left the list");
+    assert!(!announces_auto_send(&worker, 2, 3), "an item was added");
+    assert!(!announces_auto_send(&ui, 3, 2), "a cancel from the UI is not an auto send");
+    assert!(!announces_auto_send(&StoreReadKind::Saved, 3, 2));
 }
 
 #[test]

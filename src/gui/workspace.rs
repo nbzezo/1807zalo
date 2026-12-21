@@ -8650,13 +8650,14 @@ impl ZaloGuiApp {
                                             // Đồng bộ 2 chiều star = saved (WaveA2).
                                             let db = crate::store::db_path_for_account(&self.user_uin);
                                             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-                                            if let Ok(mut st) = crate::store::MessageStore::open(&db) {
+                                            let (mid2, tid2) = (mid2.clone(), tid2.clone());
+                                            crate::store_jobs::shared().submit(db, "gui::star_saved", move |st| {
                                                 if starred2 {
-                                                    let _ = st.save_message_item(&mid2, &tid2, now);
+                                                    st.save_message_item(&mid2, &tid2, now).map(drop)
                                                 } else {
-                                                    let _ = st.unsave_message_item(&mid2);
+                                                    st.unsave_message_item(&mid2).map(drop)
                                                 }
-                                            }
+                                            });
                                             self.refresh_saved_items();
                                         }
                                     }
@@ -8698,11 +8699,10 @@ impl ZaloGuiApp {
                                     }
                                 }
                                 BubbleAction::ShowEditHistory => {
-                                    let db = crate::store::db_path_for_account(&self.user_uin);
-                                    let items = crate::store::MessageStore::open_no_migrate(&db)
-                                        .map(|s| s.list_message_edits(&m.id))
-                                        .unwrap_or_default();
-                                    self.edit_history_cache.insert(m.id.clone(), items);
+                                    self.edit_history_cache.remove(&m.id);
+                                    self.request_store_read(crate::store_reads::StoreReadKind::EditHistory {
+                                        msg_id: m.id.clone(),
+                                    });
                                     self.edit_history_open = Some((m.id.clone(), m.text.clone()));
                                 }
                                 BubbleAction::RemindMessage => {

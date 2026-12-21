@@ -4945,10 +4945,11 @@ impl ZaloGuiApp {
         let account = origin.uin.clone();
         let tx = self.event_tx.clone();
         let ctx = self.repaint_ctx.clone();
+        let job_kind = kind.clone();
         crate::store_jobs::shared().submit_with_reply(
             db,
             "gui::store_read",
-            move |st| crate::store_reads::run(kind, st, &account),
+            move |st| crate::store_reads::run(job_kind, st, &account),
             move |result| {
                 let event = GuiEvent::StoreReadDone {
                     origin,
@@ -4964,7 +4965,7 @@ impl ZaloGuiApp {
     }
 
     /// Apply a [`GuiEvent::StoreReadDone`]. A failed read keeps the old behaviour of each list:
-    /// scheduled and saved lists empty, label counts unchanged, no due toast.
+    /// scheduled and saved lists empty, label counts unchanged, no due toast, no edit history.
     fn apply_store_read(
         &mut self,
         origin: &crate::account_manager::AccountStamp,
@@ -4975,9 +4976,10 @@ impl ZaloGuiApp {
         if !crate::store_reads::applies(origin, &self.user_uin, self.active_account_epoch) {
             return;
         }
+        let announce_kind = kind.clone();
         match (kind, result) {
             (_, Ok(StoreRead::Scheduled(rows))) => {
-                let announce = crate::store_reads::announces_auto_send(kind, self.scheduled_items.len(), rows.len());
+                let announce = crate::store_reads::announces_auto_send(&announce_kind, self.scheduled_items.len(), rows.len());
                 self.scheduled_items = rows;
                 if announce {
                     if self.settings.enable_notifications && self.settings.play_notification_sound {
@@ -4994,6 +4996,12 @@ impl ZaloGuiApp {
             }
             (_, Ok(StoreRead::LabelUsage(usage))) => {
                 self.apply_label_usage(&origin.uin, usage);
+            }
+            (_, Ok(StoreRead::EditHistory { msg_id, rows })) => {
+                self.edit_history_cache.insert(msg_id, rows);
+            }
+            (StoreReadKind::EditHistory { msg_id }, Err(_)) => {
+                self.edit_history_cache.insert(msg_id, Vec::new());
             }
             (StoreReadKind::Scheduled { .. }, Err(_)) => self.scheduled_items.clear(),
             (StoreReadKind::Saved, Err(_)) => self.saved_items.clear(),
