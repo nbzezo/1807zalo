@@ -141,6 +141,18 @@ pub fn open_payload(resp: Value, key: &[u8]) -> Result<Value, ApiError> {
     }
 }
 
+/// [`open_payload`] for the answer to a message send: a body that does not decrypt gives back
+/// the raw envelope, as `Session::maybe_decrypt` did. `Session::send` has already accepted that
+/// envelope (HTTP success, no non-zero `error_code`), so the server most likely took the message;
+/// an error here would read as a certain failure (`outgoing::failure_state`) and the message
+/// could go out twice.
+pub fn open_sent_payload(resp: Value, key: &[u8]) -> Value {
+    match open_payload(resp.clone(), key) {
+        Ok(opened) => opened,
+        Err(_) => resp,
+    }
+}
+
 /// [`open_payload`], then a non-zero `error_code` becomes [`ApiError::Api`].
 ///
 /// # Errors

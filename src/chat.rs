@@ -2820,8 +2820,6 @@ pub(crate) async fn send_message_with_client_id(
     if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
         map.insert("textProperties".into(), json!(tp));
     }
-    let params = s.encoded_params(&body)?;
-
     let host = if s.domains.chat.contains("-msg-chat.")
         || s.domains.chat.contains("tt-chat2-wpa")
         || s.domains.chat.is_empty()
@@ -2831,10 +2829,7 @@ pub(crate) async fn send_message_with_client_id(
         &s.domains.chat
     };
 
-    let url = format!("{host}/api/message/sms?{}", s.common_params());
-    let form = format!("params={params}");
-    let resp = s.post_form(&url, form).await?;
-    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let resp = s.call_post_sent(host, "/api/message/sms", &body).await?;
     if let Some(code) = resp.get("error_code").and_then(Value::as_i64) {
         if code != 0 {
             let msg = resp
@@ -2877,15 +2872,7 @@ pub(crate) async fn send_group_message_with_client_id(
     if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
         map.insert("textProperties".into(), json!(tp));
     }
-    let params = s.encoded_params(&body)?;
-    let url = format!(
-        "{}/api/group/sendmsg?{}",
-        s.domains.group,
-        s.common_params()
-    );
-    let form = format!("params={params}");
-    let resp = s.post_form(&url, form).await?;
-    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let resp = s.call_post_sent(&s.domains.group, "/api/group/sendmsg", &body).await?;
     if let Some(code) = resp.get("error_code").and_then(Value::as_i64) {
         if code != 0 {
             let msg = resp
@@ -4957,14 +4944,7 @@ where
                 ("ttl", json!(0)),
                 ("imei", json!(s.imei)),
             ]);
-            let params = s.encoded_params(&body)?;
-            let url = format!(
-                "{}/api/group/sendlink?{}",
-                s.domains.group,
-                s.common_params()
-            );
-            let resp = s.post_form(&url, format!("params={params}")).await?;
-            let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+            let dec = s.call_post_sent(&s.domains.group, "/api/group/sendlink", &body).await?;
             if let Some(code) = dec.get("error_code").and_then(Value::as_i64) {
                 if code != 0 {
                     anyhow::bail!("sendlink group error {code}");
@@ -4996,10 +4976,7 @@ where
                 ("ttl", json!(0)),
                 ("imei", json!(s.imei)),
             ]);
-            let params = s.encoded_params(&body)?;
-            let url = format!("{host}/api/message/link?{}", s.common_params());
-            let resp = s.post_form(&url, format!("params={params}")).await?;
-            let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+            let dec = s.call_post_sent(host, "/api/message/link", &body).await?;
             if let Some(code) = dec.get("error_code").and_then(Value::as_i64) {
                 if code != 0 {
                     anyhow::bail!("sendlink error {code}");
@@ -5081,7 +5058,7 @@ pub(crate) async fn send_sticker_with_client_id(
         anyhow::bail!("chưa đăng nhập");
     }
 
-    let url = if is_group {
+    let host = if is_group {
         let clean_grid = to_id
             .trim_start_matches("group_")
             .trim_start_matches('g')
@@ -5095,15 +5072,7 @@ pub(crate) async fn send_sticker_with_client_id(
             ("imei", json!(s.imei)),
             ("zsource", json!(101)),
         ]);
-        let params = s.encoded_params(&body)?;
-        let url = format!(
-            "{}/api/group/sticker?{}",
-            s.domains.group,
-            s.common_params()
-        );
-        let form = format!("params={params}");
-        let resp = s.post_form(&url, form).await?;
-        let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+        let resp = s.call_post_sent(&s.domains.group, "/api/group/sticker", &body).await?;
         if let Some(code) = resp.get("error_code").and_then(Value::as_i64) {
             if code != 0 {
                 let msg = resp
@@ -5114,16 +5083,13 @@ pub(crate) async fn send_sticker_with_client_id(
             }
         }
         return Ok(resp);
+    } else if s.domains.chat.contains("-msg-chat.")
+        || s.domains.chat.contains("tt-chat2-wpa")
+        || s.domains.chat.is_empty()
+    {
+        "https://tt-chat3-wpa.api.zaloapp.com"
     } else {
-        let host = if s.domains.chat.contains("-msg-chat.")
-            || s.domains.chat.contains("tt-chat2-wpa")
-            || s.domains.chat.is_empty()
-        {
-            "https://tt-chat3-wpa.api.zaloapp.com"
-        } else {
-            &s.domains.chat
-        };
-        format!("{host}/api/message/sticker?{}", s.common_params())
+        &s.domains.chat
     };
 
     let body = obj(&[
@@ -5135,10 +5101,7 @@ pub(crate) async fn send_sticker_with_client_id(
         ("imei", json!(s.imei)),
         ("zsource", json!(101)),
     ]);
-    let params = s.encoded_params(&body)?;
-    let form = format!("params={params}");
-    let resp = s.post_form(&url, form).await?;
-    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let resp = s.call_post_sent(host, "/api/message/sticker", &body).await?;
     if let Some(code) = resp.get("error_code").and_then(Value::as_i64) {
         if code != 0 {
             let msg = resp
@@ -6658,10 +6621,7 @@ pub(crate) async fn send_quote_message_with_client_id(
             if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
                 map.insert("textProperties".into(), json!(tp));
             }
-            let params = s.encoded_params(&body)?;
-            let url = format!("{}/api/group/quote?{}", s.domains.group, s.common_params());
-            let resp = s.post_form(&url, format!("params={params}")).await?;
-            let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+            let resp = s.call_post_sent(&s.domains.group, "/api/group/quote", &body).await?;
             if let Some(code) = resp.get("error_code").and_then(Value::as_i64) {
                 if code != 0 {
                     anyhow::bail!(
@@ -6700,10 +6660,7 @@ pub(crate) async fn send_quote_message_with_client_id(
             if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
                 map.insert("textProperties".into(), json!(tp));
             }
-            let params = s.encoded_params(&body)?;
-            let url = format!("{host}/api/message/quote?{}", s.common_params());
-            let resp = s.post_form(&url, format!("params={params}")).await?;
-            let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+            let resp = s.call_post_sent(host, "/api/message/quote", &body).await?;
             if let Some(code) = resp.get("error_code").and_then(Value::as_i64) {
                 if code != 0 {
                     anyhow::bail!(
@@ -6721,6 +6678,13 @@ pub(crate) async fn send_quote_message_with_client_id(
 
     match quote_res {
         Ok(r) => Ok(r),
+        Err(err) if !crate::outgoing::link_fallback_allowed(&err) => {
+            crate::logger::log_error(
+                "chat::send_quote",
+                &format!("quote outcome unknown ({err}); no text fallback, it could deliver twice"),
+            );
+            Err(err)
+        }
         Err(err) => {
             // The plain message still goes out, but the reply link is lost; leave a trace.
             crate::logger::log_error(
@@ -7090,16 +7054,13 @@ pub async fn send_reaction(
         "clientId": now
     }]);
 
-    let (url, body) = if is_group {
+    let (path, body) = if is_group {
         let clean_grid = to_id
             .trim_start_matches("group_")
             .trim_start_matches('g')
             .trim_start_matches('G');
         (
-            format!(
-                "https://reaction.api.zaloapp.com/api/group/reaction?{}",
-                s.common_params()
-            ),
+            "/api/group/reaction",
             obj(&[
                 ("react_list", react_list),
                 ("grid", json!(clean_grid)),
@@ -7108,17 +7069,12 @@ pub async fn send_reaction(
         )
     } else {
         (
-            format!(
-                "https://reaction.api.zaloapp.com/api/message/reaction?{}",
-                s.common_params()
-            ),
+            "/api/message/reaction",
             obj(&[("react_list", react_list), ("toid", json!(to_id))]),
         )
     };
 
-    let params = s.encoded_params(&body)?;
-    let resp = s.post_form(&url, format!("params={params}")).await?;
-    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+    s.call_post_sent("https://reaction.api.zaloapp.com", path, &body).await
 }
 
 /// Delete a message for me (`deleteOneOneMessageV2` / `deleteGroupMessageV2` @ `compact-app-pc.js:14373319`, cmd `11779` / `11834`).
@@ -7179,14 +7135,7 @@ pub async fn delete_message_for_me(
             ("msgs", msgs_arr),
             ("onlyMe", json!(1)),
         ]);
-        let params = s.encoded_params(&body)?;
-        let url = format!(
-            "{}/api/group/deletemsg?{}",
-            s.domains.group,
-            s.common_params()
-        );
-        let resp = s.post_form(&url, format!("params={params}")).await?;
-        Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+        s.call_post_payload(&s.domains.group, "/api/group/deletemsg", &body).await
     } else {
         let host = if s.domains.chat.contains("-msg-chat.")
             || s.domains.chat.contains("tt-chat2-wpa")
@@ -7203,10 +7152,7 @@ pub async fn delete_message_for_me(
             ("onlyMe", json!(1)),
             ("imei", json!(s.imei)),
         ]);
-        let params = s.encoded_params(&body)?;
-        let url = format!("{host}/api/message/delete?{}", s.common_params());
-        let resp = s.post_form(&url, format!("params={params}")).await?;
-        Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+        s.call_post_payload(host, "/api/message/delete", &body).await
     }
 }
 
@@ -7319,15 +7265,14 @@ pub async fn recall_message(
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
     let body = build_recall_payload(to_id, is_group, msg, now, &s.imei)?;
-    let params = s.encoded_params(&body)?;
 
-    let url = if is_group {
+    let (base, path) = if is_group {
         let group_host = if s.domains.group.is_empty() {
             "https://tt-group-wpa.chat.zalo.me"
         } else {
             s.domains.group.trim_end_matches('/')
         };
-        format!("{group_host}/api/group/undomsg?{}", s.common_params())
+        (group_host, "/api/group/undomsg")
     } else {
         let host = if s.domains.chat.contains("-msg-chat.")
             || s.domains.chat.contains("tt-chat2-wpa")
@@ -7337,10 +7282,9 @@ pub async fn recall_message(
         } else {
             s.domains.chat.trim_end_matches('/')
         };
-        format!("{host}/api/message/undo?{}", s.common_params())
+        (host, "/api/message/undo")
     };
-    let resp = s.post_form(&url, format!("params={params}")).await?;
-    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let dec = s.call_post_payload(base, path, &body).await?;
     if let Some(code) = dec.get("error_code").and_then(Value::as_i64) {
         if code != 0 {
             let emsg = dec
@@ -12643,10 +12587,7 @@ pub async fn send_typing(s: &Session, to_id: &str, is_group: bool) -> Result<Val
     } else {
         m.insert("toid".into(), json!(clean_target));
     }
-    let params = s.encoded_params(&Value::Object(m))?;
-    let url = format!("{host}{ep}?{}", s.common_params());
-    let r = s.post_form(&url, format!("params={params}")).await?;
-    Ok(s.maybe_decrypt(r, s.session_key_bytes()).await)
+    s.call_post_payload(host, ep, &Value::Object(m)).await
 }
 
 /// Send a real-time "is typing" indicator to a 1-1 contact (`cmd 11144`, `/api/message/typing`)
@@ -12667,10 +12608,10 @@ pub async fn send_typing_indicator(s: &Session, thread_id: &str, is_group: bool)
     if clean.is_empty() {
         return Ok(json!({"error_code": 0, "data": {}}));
     }
-    let (endpoint, path_and_q, body) = if is_group {
+    let (endpoint, path, body) = if is_group {
         (
             "group",
-            format!("/api/group/typing?{}", s.common_params()),
+            "/api/group/typing",
             json!({
                 "grid": clean,
                 "imei": s.imei,
@@ -12679,7 +12620,7 @@ pub async fn send_typing_indicator(s: &Session, thread_id: &str, is_group: bool)
     } else {
         (
             "chat",
-            format!("/api/message/typing?{}", s.common_params()),
+            "/api/message/typing",
             json!({
                 "toid": clean,
                 "destType": 0,
@@ -12687,11 +12628,7 @@ pub async fn send_typing_indicator(s: &Session, thread_id: &str, is_group: bool)
             }),
         )
     };
-    let params = s.encoded_params(&body)?;
-    let resp = s
-        .post_endpoint_form(endpoint, &path_and_q, format!("params={params}"))
-        .await?;
-    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+    s.call_post_payload_at(endpoint, path, &body).await
 }
 
 /// Send a "seen" receipt (`cmd 12118` `/api/message/seenv2` or `cmd 12124` `/api/group/seenv2`),
@@ -12717,10 +12654,10 @@ pub async fn send_seen_v2(
     if clean.is_empty() || last_msg_id.trim().is_empty() {
         return Ok(json!({"error_code": 0, "data": {}}));
     }
-    let (endpoint, path_and_q, body) = if is_group {
+    let (endpoint, path, body) = if is_group {
         (
             "group",
-            format!("/api/group/seenv2?{}", s.common_params()),
+            "/api/group/seenv2",
             json!({
                 "msgInfos": json!({
                     "data": [{ "gmi": last_msg_id, "cmi": last_msg_id }],
@@ -12732,7 +12669,7 @@ pub async fn send_seen_v2(
     } else {
         (
             "chat",
-            format!("/api/message/seenv2?{}", s.common_params()),
+            "/api/message/seenv2",
             json!({
                 "msgInfos": json!({
                     "data": [{ "gmi": last_msg_id, "cmi": last_msg_id }],
@@ -12742,11 +12679,7 @@ pub async fn send_seen_v2(
             }),
         )
     };
-    let params = s.encoded_params(&body)?;
-    let resp = s
-        .post_endpoint_form(endpoint, &path_and_q, format!("params={params}"))
-        .await?;
-    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+    s.call_post_payload_at(endpoint, path, &body).await
 }
 
 /// Request mobile message sync (`pullMobileMsg` @ `app.asar`, cmd `12000`, `file` endpoint, #68, #73).
