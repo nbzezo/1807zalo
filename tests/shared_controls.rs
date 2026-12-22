@@ -230,3 +230,22 @@ fn notes_board_uses_cards_quick_capture_and_a_detail_pane() {
     // Errors in the editor read as errors, not as body text.
     assert!(editor.contains("controls::notice(ui, pal, controls::Tone::Danger, error, None)"));
 }
+
+#[test]
+fn notices_stay_one_row_high_and_the_draft_notice_waits_for_the_editor_to_close() {
+    let controls = include_str!("../src/gui/controls.rs").replace("\r\n", "\n");
+    let notice = controls
+        .split("pub(super) fn notice(")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+        .unwrap_or_default();
+    // A bare centered `with_layout` fills the page and hides the board below the notice.
+    assert!(notice.contains("Vec2::new(ui.available_width(), CONTROL_HEIGHT)"));
+    assert!(notice.contains("ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center)"));
+    assert!(!notice.contains("ui.with_layout(egui::Layout::right_to_left"));
+
+    let notes = include_str!("../src/gui/personal_notes.rs").replace("\r\n", "\n");
+    let before = notes.split("\"Bạn có một bản nháp chưa lưu.\"").next().unwrap_or_default();
+    let condition = before.rsplit("if ").next().unwrap_or_default();
+    assert!(condition.starts_with("!self.notes_ui.editor_open"));
+}

@@ -1286,7 +1286,8 @@ impl ZaloGuiApp {
                                     draft.cleanup_warning.is_some()
                                 });
                             }
-                            if self.notes_ui.drafts.get(&self.user_uin).is_some_and(|draft| draft.dirty)
+                            if !self.notes_ui.editor_open
+                                && self.notes_ui.drafts.get(&self.user_uin).is_some_and(|draft| draft.dirty)
                                 && controls::notice(ui, pal, controls::Tone::Info, "Bạn có một bản nháp chưa lưu.", Some("Tiếp tục bản nháp chưa lưu"))
                             {
                                 self.notes_ui.editor_open = true;

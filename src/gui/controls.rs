@@ -448,8 +448,9 @@ pub(super) fn notice(ui: &mut egui::Ui, pal: &ThemePalette, tone: Tone, text: &s
         .rounding(Rounding::same(8.0))
         .inner_margin(Margin::symmetric(12.0, 6.0))
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let row = Vec2::new(ui.available_width(), CONTROL_HEIGHT);
+            ui.set_width(row.x);
+            ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(action) = action {
                     clicked = secondary_button(ui, pal, action, ui.is_enabled()).clicked();
                 }

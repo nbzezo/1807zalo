@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- **Trang Ghi chú không còn trống khi đang gõ**: Thông báo "Bạn có một bản nháp chưa lưu" không còn chiếm hết trang và che danh sách ghi chú, và chỉ hiện khi cửa sổ ghi chú đã đóng.
+
 ## [0.14.0] - 2026-12-21
 
 ### Thêm mới
