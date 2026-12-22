@@ -4209,7 +4209,7 @@ pub(crate) fn take_pending_upload_batch<T>(
     (batch, !queue.is_empty())
 }
 
-/// Stores an uploaded texture in the cache and marks it live for the current frame before LRU eviction.
+/// Stores an uploaded texture in the cache, protected from LRU eviction until its first paint.
 pub(super) fn install_uploaded_texture<T>(
     textures: &mut HashMap<String, T>,
     texture_lru: &mut crate::media_resources::ResourceLru,
@@ -4219,7 +4219,6 @@ pub(super) fn install_uploaded_texture<T>(
     protect_call_frame: bool,
 ) {
     loading_stickers.remove(&key);
-    last_frame_textures.insert(key.clone());
     insert_texture_with_lru(
         textures,
         texture_lru,
@@ -4267,8 +4266,9 @@ pub(super) const CALL_REMOTE_VIDEO_KEYS: [&str; 6] = [
     "call_remote_video_5",
 ];
 
-/// Inserts or replaces a texture in both `textures` and `texture_lru`, protecting active call
-/// video frames from same-batch eviction before their first paint in `render_call_overlay`.
+/// Inserts or replaces a texture in both `textures` and `texture_lru`, protected until its first
+/// paint (see [`crate::media_resources::ResourceLru::insert_until_painted`]); active call video
+/// frames are also marked used so `render_call_overlay` keeps them across frames.
 pub(super) fn insert_texture_with_lru<T>(
     textures: &mut HashMap<String, T>,
     texture_lru: &mut crate::media_resources::ResourceLru,
@@ -4281,9 +4281,8 @@ pub(super) fn insert_texture_with_lru<T>(
     textures.insert(key.clone(), tex);
     if protect_call_frame && key.starts_with("call_") {
         mark_texture_used(&key);
-        last_frame_textures.insert(key.clone());
     }
-    for evicted_key in texture_lru.insert_protecting(key, bytes, last_frame_textures) {
+    for evicted_key in texture_lru.insert_until_painted(key, bytes, last_frame_textures) {
         textures.remove(&evicted_key);
     }
 }

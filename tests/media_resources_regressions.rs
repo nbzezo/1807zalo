@@ -62,6 +62,29 @@ fn lru_accounting_evicts_and_touches() {
     assert_eq!(lru.insert("huge".into(), 20), vec!["b", "huge"]);
     assert_eq!(lru.used(), 0);
 }
+/// Textures arriving in one batch while the painted set already fills the budget must not evict
+/// each other before their first paint; otherwise the image viewer reloads them forever.
+#[test]
+fn lru_keeps_same_batch_textures_until_painted() {
+    let mut lru = ResourceLru::new(10);
+    let mut painted = std::collections::HashSet::new();
+    assert!(lru.insert_until_painted("old".into(), 6, &mut painted).is_empty());
+    painted.clear();
+    painted.insert("on_screen".to_owned());
+    assert_eq!(lru.insert_until_painted("on_screen".into(), 6, &mut painted), vec!["old"]);
+
+    assert!(lru.insert_until_painted("hd".into(), 6, &mut painted).is_empty());
+    assert!(lru.insert_until_painted("thumb".into(), 6, &mut painted).is_empty());
+    assert!(painted.contains("hd") && painted.contains("thumb"));
+    assert_eq!(lru.used(), 18);
+
+    // Next frame paints only `hd`: the over-budget entries that were not painted go first.
+    painted.clear();
+    painted.insert("hd".to_owned());
+    assert_eq!(lru.shrink_to_budget(10, &painted), vec!["on_screen", "thumb"]);
+    assert_eq!(lru.used(), 6);
+}
+
 #[tokio::test]
 async fn bounded_status_and_cancellation() {
     let client = reqwest::Client::new();

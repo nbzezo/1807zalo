@@ -12158,7 +12158,6 @@ fn render_quote_target(ui: &egui::Ui, rect: egui::Rect, scroll_pending: bool, co
 /// player. Runs on a plain thread (called from the `PlayVoice` dispatch): never blocks
 /// the UI, never panics on network/OS errors — worst case the file is cached for "Lưu về máy".
 fn play_voice_attachment(url: &str, file_name: &str, msg_id: &str, download_dir: &str, proxy: Option<&str>) {
-    let clean = crate::chat::resolve_attachment_file_name(Some(file_name), file_name, url);
     let bytes = std::thread::scope(|s| {
         s.spawn(|| {
             tokio::runtime::Builder::new_current_thread()
@@ -12195,12 +12194,7 @@ fn play_voice_attachment(url: &str, file_name: &str, msg_id: &str, download_dir:
         &uin,
         crate::storage_manager::MediaCategory::Voices,
     );
-    let safe_name = if clean.is_empty() {
-        format!("voice_{msg_id}.m4a")
-    } else {
-        format!("voice_{msg_id}_{clean}")
-    };
-    path.push(safe_name);
+    path.push(crate::chat::voice_playback_file_name(msg_id, file_name, url));
     if std::fs::write(&path, &bytes).is_err() {
         return;
     }

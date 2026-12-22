@@ -93,3 +93,45 @@ fn format_call_init_error_redacts_encrypted_params_and_summarizes_transport() {
     assert!(redacted.contains("params=<redacted>"));
     assert!(redacted.contains("zpw_sek=<redacted>"));
 }
+
+/// `12006 /api/voicecall/conf` carries ZaloCall's `isMute` as `isOnMic` (`1` = muted,
+/// `0` = mic active); group `12098` `audioState` is the opposite (`1` = mic active).
+/// Evidence: `docs/re-notes/08_video_call.md` ("1-1 Mic Mute Polarity").
+#[test]
+fn conf_12006_is_on_mic_uses_mute_polarity() {
+    use zalo_rust::call::{conf_is_on_mic_wire_value, group_audio_state_wire_value};
+    assert_eq!(conf_is_on_mic_wire_value(true), 0);
+    assert_eq!(conf_is_on_mic_wire_value(false), 1);
+    assert_eq!(group_audio_state_wire_value(true), 1);
+    assert_eq!(group_audio_state_wire_value(false), 0);
+}
+
+#[test]
+fn conf_12006_media_state_request_reports_active_mic_as_zero() {
+    use zalo_rust::call::conf_media_state_request;
+    let live = conf_media_state_request("123456", 42, true, true);
+    assert_eq!(live["calleeId"], json!("123456"));
+    assert_eq!(live["callId"], json!(42));
+    assert_eq!(live["isOnCam"], json!(1));
+    assert_eq!(live["isOnMic"], json!(0));
+    assert_eq!(live["data"], json!(""));
+
+    let muted = conf_media_state_request("123456", 42, false, false);
+    assert_eq!(muted["isOnCam"], json!(0));
+    assert_eq!(muted["isOnMic"], json!(1));
+}
+
+#[test]
+fn conf_12006_body_defaults_to_active_mic() {
+    use zalo_rust::call::build_conf_12006_body;
+    let body = build_conf_12006_body(&json!({ "calleeId": "123", "callId": 7, "isOnCam": 1 }));
+    assert_eq!(body["isOnMic"], json!(0));
+    assert_eq!(body["isOnCam"], json!(1));
+    assert_eq!(body["calleeId"], json!("123"));
+    assert_eq!(body["callId"], json!(7));
+    assert_eq!(body["data"], json!(""));
+
+    let explicit = build_conf_12006_body(&json!({ "calleeId": "123", "callId": 7, "isOnMic": 1 }));
+    assert_eq!(explicit["isOnMic"], json!(1));
+    assert_eq!(explicit["isOnCam"], json!(0));
+}
