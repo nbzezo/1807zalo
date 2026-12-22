@@ -318,7 +318,14 @@ toàn bộ `cargo test`; vẫn **chưa chạy thử giao diện bằng mắt**.
 | Kéo thả trong cây trang | Kéo trang thả lên trang khác để thành trang con; thả lên “Trang của tôi” để thành trang gốc; chặn thả tạo vòng |
 | Khối Zalo | Menu tin nhắn “Trích vào ghi chú đang mở”: thêm khối Tin nhắn Zalo (tên người gửi, “Mở tin gốc”) cuối ghi chú đang mở |
 
-Còn lại, chưa làm: dán ảnh thành khối (egui 0.29 chỉ đưa chữ khi dán, cần thêm đọc ảnh từ clipboard
-riêng cho từng hệ điều hành); kéo đổi bề rộng cột và các cột thêm; màu khối; biểu tượng trang; lối
-tắt Ghi nhanh / Gần đây / Có nhắc lịch trong cây trang; tự lưu khi đóng ngăn trong lúc đang lưu
-(hiện vẫn hỏi “Bỏ thay đổi?” nếu đóng ngay trong giây đang lưu).
+### 5.2 Đợt bổ sung thứ hai (22/12/2026)
+
+| Mục | Cách làm |
+| :-- | :-- |
+| Dán / thả ảnh thành khối | Ảnh dán (Ctrl+V) hoặc kéo thả vào ghi chú vẫn được chép làm tệp đính kèm như trước, và thêm khối Ảnh ngay sau khối đang có con trỏ (thay dòng trống nếu có), có chú thích. Bấm ảnh để xem lớn. Ảnh vẫn hiện trong “Tệp đính kèm”; xóa khối không xóa tệp, gỡ tệp thì khối báo “Ảnh đã bị gỡ khỏi ghi chú”. Trên Linux/macOS, Ctrl+V không kèm chữ thì thử đọc ảnh (`wl-paste` / `xclip`) |
+| Đóng ngăn khi đang lưu | Việc đã lưu: bấm Hủy / Esc / đóng thì lưu luôn rồi đóng; nếu đang tự lưu dở thì đóng khi lưu xong. Chỉ hỏi “Bỏ thay đổi?” khi lưu không được (vd giờ nhập sai) |
+| Hoàn thành việc cha trong ngăn chi tiết | Lưu (tay hoặc tự động) mà đổi việc cha sang Hoàn thành còn việc con mở: hỏi “Chỉ việc này” / “Hoàn thành cả việc con”; chọn cả thì lưu việc cha rồi hoàn thành các việc con |
+| Màu khối | Menu ⋮⋮ có “Màu nền” dùng 13 màu giấy của ghi chú |
+| Biểu tượng trang | “Thêm biểu tượng” trên tiêu đề, chọn trong 40 emoji. Biểu tượng là emoji đứng đầu tiêu đề (không thêm cột DB, không nâng phiên bản DB); cây trang hiện emoji thay cho biểu tượng trang mặc định |
+| Lối tắt cây trang | Ghi nhanh (ghi chú mới, con trỏ vào nội dung), Gần đây (5 trang sửa gần nhất), Có nhắc lịch (5 trang nhắc sớm nhất) |
+| Cột thêm, kéo bề rộng | Cột Địa điểm, Bắt đầu, Nhắc (bật trong “Cột”, lưu cùng Bộ lọc đã lưu). Kéo mép trái tiêu đề cột để đổi bề rộng (56–360px), nhấp đúp để về mặc định; bề rộng giữ trong phiên, chưa lưu qua lần mở app sau |
