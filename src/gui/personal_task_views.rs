@@ -29,6 +29,9 @@ pub(super) struct ViewPayload {
     sort: usize,
     page: u8,
     columns: [bool; 5],
+    /// Bắt đầu, Nhắc, Địa điểm (views saved before these columns existed have none).
+    #[serde(default)]
+    more_columns: [bool; 3],
     states: Vec<TaskState>,
     priorities: Vec<TaskPriority>,
     labels: Vec<i64>,
@@ -88,6 +91,7 @@ impl ZaloGuiApp {
                 PageView::Timeline => 3,
             },
             columns: [ui.columns.related, ui.columns.due, ui.columns.priority, ui.columns.state, ui.columns.labels],
+            more_columns: [ui.columns.start, ui.columns.remind, ui.columns.location],
             states: ui.filter.states.clone(),
             priorities: ui.filter.priorities.clone(),
             labels: ui.filter.labels.clone(),
@@ -118,7 +122,8 @@ impl ZaloGuiApp {
             _ => PageView::List,
         };
         let [related, due, priority, state, labels] = payload.columns;
-        ui.columns = TaskColumns { related, due, priority, state, labels };
+        let [start, remind, location] = payload.more_columns;
+        ui.columns = TaskColumns { related, due, priority, state, labels, start, remind, location, widths: ui.columns.widths };
         ui.filter = TaskFilter { query: payload.query, states: payload.states, priorities: payload.priorities, labels: payload.labels, thread_id: payload.thread };
         ui.active_view = Some(view.id);
         ui.page = 0;

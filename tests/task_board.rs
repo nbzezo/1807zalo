@@ -298,3 +298,24 @@ fn table_columns_drop_from_the_right_on_narrow_pages() {
     assert!(with_labels.get(TaskColumn::Labels));
     assert_eq!(with_labels.width(), full + TaskColumns::LABELS_WIDTH + TaskColumns::GAP);
 }
+
+#[test]
+fn extra_columns_and_dragged_widths() {
+    use zalo_rust::gui::task_board::{remind_text, TaskColumn, TaskColumns};
+    let mut columns = TaskColumns::default();
+    columns.set(TaskColumn::Start, true);
+    columns.set(TaskColumn::Location, true);
+    let names: Vec<&str> = columns.shown().iter().map(|(_, name, _)| *name).collect();
+    assert_eq!(names, ["Liên quan", "Địa điểm", "Bắt đầu", "Hạn", "Ưu tiên", "Trạng thái"]);
+    let narrow = columns.fit(columns.width() + 120.0, 240.0);
+    assert!(!narrow.location, "the extra columns go before the standard ones");
+    columns.set_width(TaskColumn::Due, 10.0);
+    assert_eq!(columns.column_width(TaskColumn::Due), TaskColumns::MIN_WIDTH);
+    columns.set_width(TaskColumn::Due, 9_000.0);
+    assert_eq!(columns.column_width(TaskColumn::Due), TaskColumns::MAX_WIDTH);
+    assert_eq!(remind_text(None), "—");
+    assert_eq!(remind_text(Some(0)), "Đúng giờ");
+    assert_eq!(remind_text(Some(15 * 60_000)), "Trước 15 phút");
+    assert_eq!(remind_text(Some(2 * 3_600_000)), "Trước 2 giờ");
+    assert_eq!(remind_text(Some(86_400_000)), "Trước 1 ngày");
+}

@@ -1585,7 +1585,9 @@ impl ZaloGuiApp {
             && !rows.iter().any(|row| row.key.group == Some(TaskGroup::Today));
         let last_page = range.end == rows.len();
         if let Some(columns) = table_columns(self.tasks_ui.columns, ui.available_width()) {
-            table_header(ui, pal, columns, self.tasks_ui.picked.is_empty());
+            if let Some((column, width)) = table_header(ui, pal, columns, self.tasks_ui.picked.is_empty()) {
+                self.tasks_ui.columns.set_width(column, width);
+            }
         }
         let page_rows = TaskPage { sections: by_section, rows: &rows, children: &children, nest };
         egui::ScrollArea::vertical()
@@ -3258,23 +3260,36 @@ fn table_columns(columns: TaskColumns, width: f32) -> Option<TaskColumns> {
     fitted.any().then_some(fitted)
 }
 
-/// Column titles above the list table, aligned with `row_cells`.
-fn table_header(ui: &mut egui::Ui, pal: &ThemePalette, columns: TaskColumns, _no_pick: bool) {
+/// Column titles above the list table, aligned with `row_cells`. The left edge of each title
+/// is a handle: drag it to widen or narrow that column, double-click to reset it. Returns the
+/// column and its new width while one is dragged.
+fn table_header(ui: &mut egui::Ui, pal: &ThemePalette, columns: TaskColumns, _no_pick: bool) -> Option<(TaskColumn, f32)> {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 24.0), Sense::hover());
-    let painter = ui.painter();
     let font = role_font_weighted(TextRole::Caption, Weight::SemiBold);
-    painter.text(Pos2::new(rect.left() + 8.0 + 18.0 + 10.0 + 22.0 + 10.0, rect.center().y), egui::Align2::LEFT_CENTER, "Tên công việc", font.clone(), pal.text_muted);
+    ui.painter().text(Pos2::new(rect.left() + 8.0 + 18.0 + 10.0 + 22.0 + 10.0, rect.center().y), egui::Align2::LEFT_CENTER, "Tên công việc", font.clone(), pal.text_muted);
     let mut x = rect.right() - 8.0 - columns.width();
-    for (_, name, cell) in columns.shown() {
+    let mut resized = None;
+    for (column, name, cell) in columns.shown() {
+        let handle = Rect::from_center_size(Pos2::new(x + TaskColumns::GAP * 0.5, rect.center().y), Vec2::new(TaskColumns::GAP, rect.height()));
+        let grip = ui.interact(handle, ui.id().with(("task_column_resize", column.index())), Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeHorizontal);
+        if grip.hovered() || grip.dragged() {
+            ui.painter().vline(handle.center().x, handle.y_range(), Stroke::new(1.5_f32, pal.primary));
+        }
+        if grip.dragged() {
+            resized = Some((column, cell - grip.drag_delta().x));
+        } else if grip.double_clicked() {
+            resized = Some((column, f32::from(column.default_width())));
+        }
         x += TaskColumns::GAP;
-        painter.text(Pos2::new(x, rect.center().y), egui::Align2::LEFT_CENTER, name, font.clone(), pal.text_muted);
+        ui.painter().text(Pos2::new(x, rect.center().y), egui::Align2::LEFT_CENTER, name, font.clone(), pal.text_muted);
         x += cell;
     }
-    painter.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0_f32, pal.border));
+    ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0_f32, pal.border));
+    resized
 }
 
-/// Table cells at the right of a row: Liên quan, Nhãn, Hạn, Ưu tiên, Trạng thái.
+/// Table cells at the right of a row, one per shown column of [`TaskColumn::ALL`].
 fn row_cells(ui: &mut egui::Ui, env: &RowEnv, columns: TaskColumns, task: &PersonalTask, deadline: TaskGroup, closed: bool) {
     let pal = env.pal;
     ui.spacing_mut().item_spacing.x = TaskColumns::GAP;
@@ -3288,6 +3303,19 @@ fn row_cells(ui: &mut egui::Ui, env: &RowEnv, columns: TaskColumns, task: &Perso
             TaskColumn::Labels => match env.labels.iter().find(|label| task.label_ids.contains(&label.id)) {
                 Some(label) => (label.name.clone(), pal.text_secondary, Some(rgb(label.color))),
                 None => ("—".into(), pal.text_muted, None),
+            },
+            TaskColumn::Start => match task.content.start_at_ms {
+                Some(_) => (crate::task_editor::format_time(task.content.start_at_ms), pal.text_secondary, None),
+                None => ("—".into(), pal.text_muted, None),
+            },
+            TaskColumn::Remind => {
+                let text = board::remind_text(task.content.remind_before_ms);
+                let color = if task.content.remind_before_ms.is_some() { pal.text_secondary } else { pal.text_muted };
+                (text, color, None)
+            }
+            TaskColumn::Location => match task.content.location.trim() {
+                "" => ("—".into(), pal.text_muted, None),
+                place => (place.to_owned(), pal.text_secondary, None),
             },
             TaskColumn::Due => match when_text(task, deadline, closed) {
                 Some((time, tone)) => (time, tone_color(pal, tone), None),

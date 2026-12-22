@@ -429,11 +429,26 @@ pub struct TaskColumns {
     pub priority: bool,
     pub state: bool,
     pub labels: bool,
+    pub start: bool,
+    pub remind: bool,
+    pub location: bool,
+    /// Width of each column in pixels, by [`TaskColumn::index`]; dragged in the header.
+    pub widths: [u16; TaskColumn::COUNT],
 }
 
 impl Default for TaskColumns {
     fn default() -> Self {
-        Self { related: true, due: true, priority: true, state: true, labels: false }
+        Self {
+            related: true,
+            due: true,
+            priority: true,
+            state: true,
+            labels: false,
+            start: false,
+            remind: false,
+            location: false,
+            widths: TaskColumn::ALL.map(|(column, _)| column.default_width()),
+        }
     }
 }
 
@@ -445,20 +460,24 @@ impl TaskColumns {
     pub const LABELS_WIDTH: f32 = 110.0;
     /// Gap between two cells.
     pub const GAP: f32 = 10.0;
+    /// Narrowest and widest a dragged column gets.
+    pub const MIN_WIDTH: f32 = 56.0;
+    pub const MAX_WIDTH: f32 = 360.0;
 
     /// Shown columns with their header and width, left to right after the title.
     pub fn shown(self) -> Vec<(TaskColumn, &'static str, f32)> {
-        [
-            (self.related, TaskColumn::Related, "Liên quan", Self::RELATED_WIDTH),
-            (self.labels, TaskColumn::Labels, "Nhãn", Self::LABELS_WIDTH),
-            (self.due, TaskColumn::Due, "Hạn", Self::DUE_WIDTH),
-            (self.priority, TaskColumn::Priority, "Ưu tiên", Self::PRIORITY_WIDTH),
-            (self.state, TaskColumn::State, "Trạng thái", Self::STATE_WIDTH),
-        ]
-        .into_iter()
-        .filter(|(on, ..)| *on)
-        .map(|(_, column, name, width)| (column, name, width))
-        .collect()
+        TaskColumn::ALL.into_iter().filter(|(column, _)| self.get(*column)).map(|(column, name)| (column, name, self.column_width(column))).collect()
+    }
+
+    /// Current width of `column`.
+    pub fn column_width(self, column: TaskColumn) -> f32 {
+        f32::from(self.widths[column.index()])
+    }
+
+    /// Set the width of `column`, kept between [`Self::MIN_WIDTH`] and [`Self::MAX_WIDTH`].
+    pub fn set_width(&mut self, column: TaskColumn, width: f32) {
+        let width = width.clamp(Self::MIN_WIDTH.min(Self::MAX_WIDTH), Self::MAX_WIDTH);
+        self.widths[column.index()] = width.round() as u16;
     }
 
     /// Width taken by the shown cells, gaps included.
@@ -468,7 +487,7 @@ impl TaskColumns {
 
     /// Drop columns from the right until the title keeps `min_title` of `available`.
     pub fn fit(mut self, available: f32, min_title: f32) -> Self {
-        for column in [TaskColumn::Labels, TaskColumn::Related, TaskColumn::State, TaskColumn::Priority, TaskColumn::Due] {
+        for column in [TaskColumn::Location, TaskColumn::Remind, TaskColumn::Start, TaskColumn::Labels, TaskColumn::Related, TaskColumn::State, TaskColumn::Priority, TaskColumn::Due] {
             if available - self.width() >= min_title {
                 break;
             }
@@ -484,6 +503,9 @@ impl TaskColumns {
             TaskColumn::Priority => self.priority,
             TaskColumn::State => self.state,
             TaskColumn::Labels => self.labels,
+            TaskColumn::Start => self.start,
+            TaskColumn::Remind => self.remind,
+            TaskColumn::Location => self.location,
         }
     }
 
@@ -494,11 +516,14 @@ impl TaskColumns {
             TaskColumn::Priority => self.priority = on,
             TaskColumn::State => self.state = on,
             TaskColumn::Labels => self.labels = on,
+            TaskColumn::Start => self.start = on,
+            TaskColumn::Remind => self.remind = on,
+            TaskColumn::Location => self.location = on,
         }
     }
 
     pub fn any(self) -> bool {
-        self.related || self.due || self.priority || self.state || self.labels
+        TaskColumn::ALL.iter().any(|(column, _)| self.get(*column))
     }
 }
 
@@ -510,16 +535,63 @@ pub enum TaskColumn {
     Priority,
     State,
     Labels,
+    Start,
+    Remind,
+    Location,
 }
 
 impl TaskColumn {
-    pub const ALL: [(TaskColumn, &'static str); 5] = [
+    pub const COUNT: usize = 8;
+    /// Every column, in table order (left to right after the title).
+    pub const ALL: [(TaskColumn, &'static str); TaskColumn::COUNT] = [
         (TaskColumn::Related, "Liên quan"),
         (TaskColumn::Labels, "Nhãn"),
+        (TaskColumn::Location, "Địa điểm"),
+        (TaskColumn::Start, "Bắt đầu"),
         (TaskColumn::Due, "Hạn"),
+        (TaskColumn::Remind, "Nhắc"),
         (TaskColumn::Priority, "Ưu tiên"),
         (TaskColumn::State, "Trạng thái"),
     ];
+
+    /// Position in [`TaskColumns::widths`].
+    pub fn index(self) -> usize {
+        match self {
+            TaskColumn::Related => 0,
+            TaskColumn::Labels => 1,
+            TaskColumn::Location => 2,
+            TaskColumn::Start => 3,
+            TaskColumn::Due => 4,
+            TaskColumn::Remind => 5,
+            TaskColumn::Priority => 6,
+            TaskColumn::State => 7,
+        }
+    }
+
+    /// Width before the user drags it.
+    pub fn default_width(self) -> u16 {
+        match self {
+            TaskColumn::Related => 120,
+            TaskColumn::Labels => 110,
+            TaskColumn::Location => 120,
+            TaskColumn::Start => 116,
+            TaskColumn::Due => 116,
+            TaskColumn::Remind => 96,
+            TaskColumn::Priority => 84,
+            TaskColumn::State => 96,
+        }
+    }
+}
+
+/// "Nhắc" cell text: how long before the start or deadline the reminder rings.
+pub fn remind_text(before_ms: Option<i64>) -> String {
+    let Some(minutes) = before_ms.map(|ms| ms / 60_000) else { return "—".into() };
+    match minutes {
+        0 => "Đúng giờ".into(),
+        m if m % 1440 == 0 => format!("Trước {} ngày", m / 1440),
+        m if m % 60 == 0 => format!("Trước {} giờ", m / 60),
+        m => format!("Trước {m} phút"),
+    }
 }
 
 /// Zoom of the timeline view.
