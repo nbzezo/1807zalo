@@ -161,7 +161,7 @@ fn subpages_follow_their_page_to_the_trash_and_back() {
 fn task_descriptions_keep_todos_in_markdown() {
     let blocks = vec![
         block(BlockKind::Text, "Chuẩn bị"),
-        NoteBlock { kind: BlockKind::Todo, text: "In hợp đồng".into(), checked: true, source: None, image: None },
+        NoteBlock { checked: true, ..NoteBlock::new(BlockKind::Todo, "In hợp đồng") },
         block(BlockKind::Todo, "Ký"),
         block(BlockKind::Bullet, "Mang con dấu"),
     ];
@@ -237,4 +237,27 @@ fn pasted_images_go_in_after_the_cursor() {
     assert_eq!(note_blocks::insert_images(&mut blocks, None, vec!["d.png".into()]), Some(2), "no cursor: at the end");
     assert!(!blocks[2].is_empty(), "an image without caption still counts");
     assert_eq!(note_blocks::to_body(&blocks), "Một\n[Ảnh]\n[Ảnh]");
+}
+
+#[test]
+fn page_icons_live_at_the_start_of_the_title() {
+    use zalo_rust::personal_notes::{page_icon, title_without_icon, with_page_icon};
+    assert_eq!(page_icon("🚀 Kế hoạch"), Some("🚀"));
+    assert_eq!(page_icon("Kế hoạch 🚀"), None);
+    assert_eq!(page_icon("2026 kế hoạch"), None);
+    assert_eq!(title_without_icon("🚀 Kế hoạch"), "Kế hoạch");
+    assert_eq!(with_page_icon("Kế hoạch", Some("📌")), "📌 Kế hoạch");
+    assert_eq!(with_page_icon("🚀 Kế hoạch", Some("📌")), "📌 Kế hoạch");
+    assert_eq!(with_page_icon("🚀 Kế hoạch", None), "Kế hoạch");
+    assert_eq!(with_page_icon("", Some("📌")), "📌 ");
+}
+
+#[test]
+fn block_colors_round_trip_and_default_is_not_stored() {
+    let mut colored = block(BlockKind::Callout, "Lưu ý");
+    colored.color = zalo_rust::personal_notes::NoteColor::Yellow;
+    let json = serde_json::to_string(&vec![colored.clone(), block(BlockKind::Text, "a")]).expect("json");
+    assert_eq!(json.matches("color").count(), 1, "{json}");
+    let back: Vec<NoteBlock> = serde_json::from_str(&json).expect("parse");
+    assert_eq!(back[0], colored);
 }

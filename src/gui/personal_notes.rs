@@ -117,6 +117,10 @@ enum CardAction {
 /// Context-data key: a note is open in the editor, so message menus offer "Trích vào ghi chú
 /// đang mở".
 pub(super) const NOTE_OPEN_FLAG: &str = "personal_note_open";
+/// Notes listed under "Gần đây" and "Có nhắc lịch" in the page tree.
+const TREE_SHORTCUT_ROWS: usize = 5;
+/// Emoji per row of the page icon picker.
+const PAGE_ICON_COLUMNS: usize = 8;
 /// Most results "Tìm trong mọi trang" lists.
 const PAGE_SEARCH_LIMIT: usize = 30;
 /// Blocks shown on a board card before the rest is left to the editor.
@@ -134,6 +138,8 @@ const TREE_INDENT: f32 = 14.0;
 enum TreeAction {
     Open(Box<PersonalNote>),
     NewPage,
+    /// "Ghi nhanh": a new note with the cursor in its body.
+    Quick,
     NewChild(i64),
     Back,
     /// A page was dropped on another page (or on "Trang của tôi" for the top level).
@@ -182,7 +188,7 @@ fn tree_rows(ui: &mut egui::Ui, pal: &ThemePalette, env: &mut TreeEnv, note: &Pe
                 if open { folded.insert(id); } else { folded.remove(&id); }
             }
         }
-        let item = controls::NavItem { mark: controls::NavMark::Icon(lucide::FILE_TEXT), text: &note_title_or_untitled(note), count: (!children.is_empty()).then_some(children.len()), alert: false };
+        let item = controls::NavItem { mark: page_mark(note, lucide::FILE_TEXT), text: &page_name(note), count: (!children.is_empty()).then_some(children.len()), alert: false };
         controls::nav_item(ui, pal, &item, Some(id) == current)
     });
     let response = row.inner;
@@ -215,6 +221,48 @@ fn tree_rows(ui: &mut egui::Ui, pal: &ThemePalette, env: &mut TreeEnv, note: &Pe
             tree_rows(ui, pal, env, child, depth + 1);
         }
     }
+}
+
+/// The page's emoji icon as a nav mark, else `fallback`.
+fn page_mark<'a>(note: &'a PersonalNote, fallback: &'a str) -> controls::NavMark<'a> {
+    crate::personal_notes::page_icon(&note.title).map_or(controls::NavMark::Icon(fallback), controls::NavMark::Emoji)
+}
+
+/// The page's name in the tree: its title without the icon, or "Ghi chú không tiêu đề".
+fn page_name(note: &PersonalNote) -> String {
+    let title = crate::personal_notes::title_without_icon(&note.title).trim();
+    if title.is_empty() { "Ghi chú không tiêu đề".to_owned() } else { title.to_owned() }
+}
+
+/// "Biểu tượng trang" above the title: the icon (or "Thêm biểu tượng") opens a grid of emoji.
+fn page_icon_picker(ui: &mut egui::Ui, pal: &ThemePalette, title: &mut String) {
+    let current = crate::personal_notes::page_icon(title).map(str::to_owned);
+    let popup = ui.make_persistent_id("note_page_icon");
+    let response = match &current {
+        Some(icon) => ui.add(egui::Button::new(RichText::new(icon).font(role_font_weighted(TextRole::Heading, Weight::Regular))).frame(false)).on_hover_text("Đổi biểu tượng trang"),
+        None => controls::text_button(ui, pal, Some(lucide::SMILE), "Thêm biểu tượng", true),
+    };
+    if response.clicked() {
+        ui.memory_mut(|memory| memory.toggle_popup(popup));
+    }
+    egui::popup::popup_below_widget(ui, popup, &response, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+        ui.set_width(PAGE_ICON_COLUMNS as f32 * 30.0);
+        egui::Grid::new("note_page_icons").spacing(Vec2::splat(2.0)).show(ui, |ui| {
+            for (at, icon) in crate::personal_notes::PAGE_ICONS.iter().enumerate() {
+                if ui.add(egui::Button::new(RichText::new(*icon).font(role_font_weighted(TextRole::Title, Weight::Regular))).frame(false).min_size(Vec2::splat(28.0))).clicked() {
+                    *title = crate::personal_notes::with_page_icon(title, Some(icon));
+                    ui.memory_mut(|memory| memory.close_popup());
+                }
+                if (at + 1) % PAGE_ICON_COLUMNS == 0 {
+                    ui.end_row();
+                }
+            }
+        });
+        if current.is_some() && controls::text_button(ui, pal, Some(lucide::X), "Gỡ biểu tượng", true).clicked() {
+            *title = crate::personal_notes::with_page_icon(title, None);
+            ui.memory_mut(|memory| memory.close_popup());
+        }
+    });
 }
 
 /// "Ghi chú không tiêu đề" for a note without a title.
@@ -1789,6 +1837,36 @@ impl ZaloGuiApp {
                 ui.add_space(6.0);
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     let ids: std::collections::HashSet<i64> = notes.iter().filter_map(|note| note.id).collect();
+                    let quick = controls::NavItem { mark: controls::NavMark::Icon(lucide::PENCIL), text: "Ghi nhanh", count: None, alert: false };
+                    if controls::nav_item(ui, pal, &quick, false).on_hover_text("Ghi chú mới (Ctrl+N)").clicked() {
+                        env.action = Some(TreeAction::Quick);
+                    }
+                    let live = |note: &&PersonalNote| note.deleted_at_ms.is_none() && !note.archived;
+                    let mut recent: Vec<&PersonalNote> = notes.iter().filter(live).collect();
+                    recent.sort_by_key(|note| std::cmp::Reverse(note.updated_at_ms));
+                    recent.truncate(TREE_SHORTCUT_ROWS);
+                    let mut reminded: Vec<&PersonalNote> = notes.iter().filter(live).filter(|note| note.reminder.is_some()).collect();
+                    reminded.sort_by_key(|note| note.reminder.as_ref().map_or(i64::MAX, |reminder| reminder.due_at_ms));
+                    reminded.truncate(TREE_SHORTCUT_ROWS);
+                    for (title, icon, rows) in [("Gần đây", lucide::HISTORY, recent), ("Có nhắc lịch", lucide::BELL, reminded)] {
+                        if rows.is_empty() {
+                            continue;
+                        }
+                        ui.add_space(6.0);
+                        controls::section_header(ui, pal, title, None, None);
+                        for note in rows {
+                            let item = controls::NavItem { mark: page_mark(note, icon), text: &page_name(note), count: None, alert: false };
+                            let response = controls::nav_item(ui, pal, &item, note.id == current);
+                            let response = match note.reminder.as_ref().filter(|_| icon == lucide::BELL) {
+                                Some(reminder) => response.on_hover_text(format!("Nhắc lúc {}", crate::task_editor::format_time(Some(reminder.due_at_ms)))),
+                                None => response,
+                            };
+                            if response.clicked() {
+                                env.action = Some(TreeAction::Open(Box::new(note.clone())));
+                            }
+                        }
+                    }
+                    ui.add_space(6.0);
                     let pinned: Vec<&PersonalNote> = notes.iter().filter(|note| note.pinned).collect();
                     if !pinned.is_empty() {
                         controls::section_header(ui, pal, "Đã ghim", None, None);
@@ -1829,6 +1907,14 @@ impl ZaloGuiApp {
             Some(TreeAction::NewPage) => {
                 if let Ok(note) = PersonalNote::new(&self.user_uin) {
                     self.edit_personal_note(ctx, note);
+                }
+            }
+            Some(TreeAction::Quick) => {
+                if let Ok(note) = PersonalNote::new(&self.user_uin) {
+                    if self.edit_personal_note(ctx, note) {
+                        self.notes_ui.focus_editor = false;
+                        self.notes_ui.focus_body = true;
+                    }
                 }
             }
             Some(TreeAction::NewChild(parent)) => {
@@ -2638,6 +2724,7 @@ impl ZaloGuiApp {
                         });
                     }
                     ui.add_enabled_ui(live, |ui| {
+                        page_icon_picker(ui, pal, &mut draft.note.title);
                         // Right-to-left rows: a guessed width reserve would widen the window each frame.
                         let row = Vec2::new(ui.available_width(), 30.0);
                         ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {

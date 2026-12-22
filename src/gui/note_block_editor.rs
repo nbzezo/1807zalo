@@ -63,6 +63,8 @@ enum Op {
     FocusPrev(usize),
     FocusNext(usize),
     Append,
+    /// New background of a block.
+    Color(usize, crate::personal_notes::NoteColor),
     /// Multi-line text pasted over the selection `from..to` of a block.
     Paste { index: usize, from: usize, to: usize, text: String },
 }
@@ -219,6 +221,7 @@ pub(super) fn block_editor(ui: &mut egui::Ui, pal: &ThemePalette, blocks: &mut V
                 set_selection(&ctx, id, at, at);
             }
         }
+        let backdrop = ui.painter().add(egui::Shape::Noop);
         let row = ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.add_space(GUTTER);
@@ -235,6 +238,10 @@ pub(super) fn block_editor(ui: &mut egui::Ui, pal: &ThemePalette, blocks: &mut V
             }
         });
         let (field, toggled, open) = row.inner;
+        if let Some((paper, _)) = super::personal_notes::note_paper(pal, block.color) {
+            let area = Rect::from_min_max(Pos2::new(row.response.rect.left() + GUTTER - 4.0, row.response.rect.top()), row.response.rect.right_bottom());
+            ui.painter().set(backdrop, egui::Shape::rect_filled(area, Rounding::same(6.0), paper));
+        }
         if open {
             state.open_source = block.source.clone();
         }
@@ -284,7 +291,7 @@ pub(super) fn block_editor(ui: &mut egui::Ui, pal: &ThemePalette, blocks: &mut V
             }
             egui::popup::popup_below_widget(ui, menu_id, &handle, egui::PopupCloseBehavior::CloseOnClick, |ui| {
                 ui.set_min_width(220.0);
-                if let Some(chosen) = block_menu(ui, pal, index, count, blocks_kind(block)) {
+                if let Some(chosen) = block_menu(ui, pal, index, count, (blocks_kind(block), block.color)) {
                     op = Some(chosen);
                 }
             });
@@ -571,7 +578,7 @@ fn slash_menu(ui: &mut egui::Ui, pal: &ThemePalette, salt: Id, field: &egui::Res
 }
 
 /// The block's handle menu: change kind, move, duplicate, delete.
-fn block_menu(ui: &mut egui::Ui, pal: &ThemePalette, index: usize, count: usize, current: BlockKind) -> Option<Op> {
+fn block_menu(ui: &mut egui::Ui, pal: &ThemePalette, index: usize, count: usize, (current, current_color): (BlockKind, crate::personal_notes::NoteColor)) -> Option<Op> {
     let mut op = None;
     ui.label(egui::RichText::new("Chuyển thành").font(role_font_weighted(TextRole::Caption, Weight::SemiBold)).color(pal.text_muted));
     for kind in BlockKind::ALL {
@@ -580,6 +587,20 @@ fn block_menu(ui: &mut egui::Ui, pal: &ThemePalette, index: usize, count: usize,
             op = Some(Op::Convert(index, kind));
         }
     }
+    ui.separator();
+    ui.label(egui::RichText::new("Màu nền").font(role_font_weighted(TextRole::Caption, Weight::SemiBold)).color(pal.text_muted));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(4.0);
+        for color in crate::personal_notes::NoteColor::PICKER {
+            let (rect, response) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
+            let fill = super::personal_notes::note_paper(pal, color).map_or(pal.bg_elevated, |(paper, _)| paper);
+            let stroke = if color == current_color { Stroke::new(2.0_f32, pal.primary) } else { Stroke::new(1.0_f32, pal.border) };
+            ui.painter().circle(rect.center(), 8.0, fill, stroke);
+            if response.on_hover_text(color.name()).clicked() {
+                op = Some(Op::Color(index, color));
+            }
+        }
+    });
     ui.separator();
     if controls::menu_item(ui, pal, Some(lucide::CHEVRON_UP), "Lên trên", Some("Alt+Shift+↑"), index > 0, false).clicked() {
         op = Some(Op::Move(index, -1));
@@ -662,6 +683,7 @@ fn apply(blocks: &mut Vec<NoteBlock>, state: &mut BlockEditorUi, op: Op) {
             state.focus = Some((index - 1, Some(at)));
         }
         Op::Convert(index, kind) => convert(blocks, state, index, kind),
+        Op::Color(index, color) => blocks[index].color = color,
         Op::Paste { index, from, to, text } => {
             let mut pasted = note_blocks::paste_blocks(&text);
             pasted.truncate(note_blocks::MAX_BLOCKS.saturating_sub(blocks.len()).max(1));

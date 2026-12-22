@@ -630,6 +630,8 @@ pub(super) fn badge(
 #[derive(Clone, Copy)]
 pub(super) enum NavMark<'a> {
     Icon(&'a str),
+    /// A page's emoji icon, drawn with the text font (which falls back to Noto Emoji).
+    Emoji(&'a str),
     Dot(Color32),
 }
 
@@ -669,6 +671,9 @@ pub(super) fn nav_item(ui: &mut egui::Ui, pal: &ThemePalette, item: &NavItem, se
                 painter.circle_filled(Pos2::new(x + 7.0, rect.center().y), 5.0, color);
             }
             NavMark::Icon(icon) => draw_lucide_icon(painter, Pos2::new(x + 8.0, rect.center().y), icon, 15.0, if selected { pal.text_primary } else { pal.text_secondary }),
+            NavMark::Emoji(icon) => {
+                painter.text(Pos2::new(x + 8.0, rect.center().y), egui::Align2::CENTER_CENTER, icon, role_font_weighted(TextRole::Body, Weight::Regular), pal.text_primary);
+            }
         }
         x += 24.0;
         let right = if count.is_some() { 36.0 } else { 8.0 };

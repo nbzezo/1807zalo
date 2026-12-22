@@ -182,6 +182,44 @@ pub enum NoteView {
 /// `sort_key` holds the manual board order (drag or Alt+arrow). NULL means "not sorted yet":
 /// such notes fall back to their edit time, in the same millisecond range as written keys.
 /// New colors were appended to `NoteColor`; serde keeps the old names, so stored notes load.
+/// Emoji offered as page icons.
+pub const PAGE_ICONS: [&str; 40] = [
+    "📄", "📝", "📌", "📎", "📚", "📖", "📅", "🗓", "⏰", "✅", "☑", "⭐", "🔥", "💡", "🎯", "🚀", "📈", "📊", "💼", "🏠",
+    "🛒", "💰", "🧾", "📦", "✈", "🚗", "🍜", "☕", "🎉", "🎁", "❤", "👥", "📞", "💬", "📷", "🎵", "⚙", "🔒", "🌱", "🐛",
+];
+
+/// Whether `ch` reads as an emoji (the pictographic blocks, plus the joiner and selector that
+/// build sequences).
+fn emoji_char(ch: char) -> bool {
+    matches!(ch as u32, 0x1F000..=0x1FAFF | 0x2190..=0x21FF | 0x2300..=0x23FF | 0x2460..=0x27BF | 0x2900..=0x2BFF | 0x200D | 0xFE0F)
+}
+
+/// The page icon: a leading emoji in the title, set apart by a space (Notion keeps it apart;
+/// keeping it in the title needs no extra column and shows everywhere the title does).
+pub fn page_icon(title: &str) -> Option<&str> {
+    let title = title.trim_start();
+    let token = title.split(char::is_whitespace).next().filter(|token| !token.is_empty())?;
+    (token.chars().count() <= 8 && token.chars().all(emoji_char) && token.chars().next().is_some_and(|ch| ch != '\u{200D}' && ch != '\u{FE0F}')).then_some(token)
+}
+
+/// The title without its page icon.
+pub fn title_without_icon(title: &str) -> &str {
+    match page_icon(title) {
+        Some(icon) => title.trim_start()[icon.len()..].trim_start(),
+        None => title,
+    }
+}
+
+/// `title` with `icon` as its page icon (`None` removes it).
+pub fn with_page_icon(title: &str, icon: Option<&str>) -> String {
+    let rest = title_without_icon(title);
+    match icon {
+        Some(icon) if rest.is_empty() => format!("{icon} "),
+        Some(icon) => format!("{icon} {rest}"),
+        None => rest.to_owned(),
+    }
+}
+
 /// One result of "Tìm trong mọi trang": the note, the first block that matched (none when
 /// only the title did) and a short plain-text excerpt around the match.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -133,11 +133,19 @@ pub struct NoteBlock {
     /// Attachment path (relative, as in `NoteAttachment::LocalCopy`) an image block shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+    /// Background of the block, from the note paper colors.
+    #[serde(default, skip_serializing_if = "default_color")]
+    pub color: crate::personal_notes::NoteColor,
+}
+
+/// Whether a block color is the default (not stored).
+fn default_color(color: &crate::personal_notes::NoteColor) -> bool {
+    *color == crate::personal_notes::NoteColor::Default
 }
 
 impl NoteBlock {
     pub fn new(kind: BlockKind, text: impl Into<String>) -> Self {
-        Self { kind, text: text.into(), checked: false, source: None, image: None }
+        Self { kind, text: text.into(), checked: false, source: None, image: None, color: Default::default() }
     }
 
     /// Whether the block shows nothing.
@@ -246,7 +254,7 @@ pub fn from_legacy(body: &str, items: &[ChecklistItem]) -> Vec<NoteBlock> {
             });
         }
     }
-    blocks.extend(items.iter().map(|item| NoteBlock { kind: BlockKind::Todo, text: item.text.clone(), checked: item.checked, source: None, image: None }));
+    blocks.extend(items.iter().map(|item| NoteBlock { checked: item.checked, ..NoteBlock::new(BlockKind::Todo, item.text.clone()) }));
     blocks
 }
 
@@ -294,7 +302,7 @@ pub fn reconcile(blocks: &[NoteBlock], body: &str, items: &[ChecklistItem]) -> V
             return blocks
                 .iter()
                 .map(|block| match (block.kind == BlockKind::Todo).then(|| next.next()).flatten() {
-                    Some(item) => NoteBlock { kind: BlockKind::Todo, text: item.text.clone(), checked: item.checked, source: None, image: None },
+                    Some(item) => NoteBlock { checked: item.checked, ..NoteBlock::new(BlockKind::Todo, item.text.clone()) },
                     None => block.clone(),
                 })
                 .collect();
