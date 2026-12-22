@@ -319,3 +319,20 @@ fn extra_columns_and_dragged_widths() {
     assert_eq!(remind_text(Some(2 * 3_600_000)), "Trước 2 giờ");
     assert_eq!(remind_text(Some(86_400_000)), "Trước 1 ngày");
 }
+
+#[test]
+fn saved_column_widths_come_back_within_limits() {
+    use zalo_rust::gui::task_board::{TaskColumn, TaskColumns};
+    let mut columns = TaskColumns::default();
+    columns.set_width(TaskColumn::Due, 200.0);
+    let saved = columns.widths.to_vec();
+    let mut next = TaskColumns::default();
+    next.restore_widths(&saved);
+    assert_eq!(next.column_width(TaskColumn::Due), 200.0);
+    let mut odd = TaskColumns::default();
+    odd.restore_widths(&[300, 300]);
+    assert_eq!(odd, TaskColumns::default(), "a list from another version is ignored");
+    let mut wild = TaskColumns::default();
+    wild.restore_widths(&[u16::MAX; TaskColumn::COUNT]);
+    assert_eq!(wild.column_width(TaskColumn::State), TaskColumns::MAX_WIDTH);
+}

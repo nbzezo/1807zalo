@@ -134,6 +134,8 @@ pub(super) struct TasksUi {
     then_complete: Vec<(i64, i64)>,
     /// The save in flight was started by the detail panel on its own: keep the panel open.
     autosaving: bool,
+    /// Column widths from `app_settings.json` were applied to `columns`.
+    widths_restored: bool,
     /// Last form of the open task, when it last changed and whether that form was tried.
     autosave_seen: Option<(AutosaveForm, f64, bool)>,
 }
@@ -339,6 +341,7 @@ impl Default for TasksUi {
             follow_ask: None,
             then_complete: Vec::new(),
             autosaving: false,
+            widths_restored: false,
             autosave_seen: None,
         }
     }
@@ -770,6 +773,10 @@ impl ZaloGuiApp {
     pub(super) fn render_personal_tasks(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         let mut actions = TaskActions::default();
         let now = chrono::Utc::now().timestamp_millis();
+        if !self.tasks_ui.widths_restored {
+            self.tasks_ui.widths_restored = true;
+            self.tasks_ui.columns.restore_widths(&self.settings.task_column_widths);
+        }
         self.render_task_editor(ctx, pal);
         let list_enabled = self.tasks_ui.editor.is_none() || !controls::pane_modal(ctx);
         self.tasks_ui.counts = board::quick_counts(&self.quick_rows(now));
@@ -1585,8 +1592,12 @@ impl ZaloGuiApp {
             && !rows.iter().any(|row| row.key.group == Some(TaskGroup::Today));
         let last_page = range.end == rows.len();
         if let Some(columns) = table_columns(self.tasks_ui.columns, ui.available_width()) {
-            if let Some((column, width)) = table_header(ui, pal, columns, self.tasks_ui.picked.is_empty()) {
+            if let Some((column, width, done)) = table_header(ui, pal, columns, self.tasks_ui.picked.is_empty()) {
                 self.tasks_ui.columns.set_width(column, width);
+                if done {
+                    self.settings.task_column_widths = self.tasks_ui.columns.widths.to_vec();
+                    self.settings.save();
+                }
             }
         }
         let page_rows = TaskPage { sections: by_section, rows: &rows, children: &children, nest };
@@ -3262,8 +3273,8 @@ fn table_columns(columns: TaskColumns, width: f32) -> Option<TaskColumns> {
 
 /// Column titles above the list table, aligned with `row_cells`. The left edge of each title
 /// is a handle: drag it to widen or narrow that column, double-click to reset it. Returns the
-/// column and its new width while one is dragged.
-fn table_header(ui: &mut egui::Ui, pal: &ThemePalette, columns: TaskColumns, _no_pick: bool) -> Option<(TaskColumn, f32)> {
+/// column, its new width and whether the change is final (drag released or reset).
+fn table_header(ui: &mut egui::Ui, pal: &ThemePalette, columns: TaskColumns, _no_pick: bool) -> Option<(TaskColumn, f32, bool)> {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 24.0), Sense::hover());
     let font = role_font_weighted(TextRole::Caption, Weight::SemiBold);
@@ -3276,10 +3287,10 @@ fn table_header(ui: &mut egui::Ui, pal: &ThemePalette, columns: TaskColumns, _no
         if grip.hovered() || grip.dragged() {
             ui.painter().vline(handle.center().x, handle.y_range(), Stroke::new(1.5_f32, pal.primary));
         }
-        if grip.dragged() {
-            resized = Some((column, cell - grip.drag_delta().x));
+        if grip.dragged() || grip.drag_stopped() {
+            resized = Some((column, cell - grip.drag_delta().x, grip.drag_stopped()));
         } else if grip.double_clicked() {
-            resized = Some((column, f32::from(column.default_width())));
+            resized = Some((column, f32::from(column.default_width()), true));
         }
         x += TaskColumns::GAP;
         ui.painter().text(Pos2::new(x, rect.center().y), egui::Align2::LEFT_CENTER, name, font.clone(), pal.text_muted);

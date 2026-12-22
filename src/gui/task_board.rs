@@ -480,6 +480,17 @@ impl TaskColumns {
         self.widths[column.index()] = width.round() as u16;
     }
 
+    /// Take widths saved by an earlier run (by [`TaskColumn::index`]); a list of another
+    /// length (from another version) is ignored, each width is kept within the limits.
+    pub fn restore_widths(&mut self, saved: &[u16]) {
+        if saved.len() != TaskColumn::COUNT {
+            return;
+        }
+        for (column, _) in TaskColumn::ALL {
+            self.set_width(column, f32::from(saved[column.index()]));
+        }
+    }
+
     /// Width taken by the shown cells, gaps included.
     pub fn width(self) -> f32 {
         self.shown().iter().map(|(_, _, width)| width + Self::GAP).sum()
