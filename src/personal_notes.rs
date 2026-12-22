@@ -5,6 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::labels::{self, LabelTarget, Labels};
+use crate::note_blocks::{self, NoteBlock};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChecklistItem {
@@ -125,6 +126,11 @@ pub struct PersonalNote {
     pub source: Option<MessageSource>,
     pub attachments: Vec<NoteAttachment>,
     pub label_ids: Vec<i64>,
+    /// Content as blocks; `body` and `checklist` are derived from it (see
+    /// [`crate::note_blocks`]). Empty on a note never opened in the block editor.
+    pub blocks: Vec<NoteBlock>,
+    /// The note this one is a subpage of.
+    pub parent_id: Option<i64>,
 }
 
 impl PersonalNote {
@@ -147,7 +153,22 @@ impl PersonalNote {
             source: None,
             attachments: Vec::new(),
             label_ids: Vec::new(),
+            blocks: Vec::new(),
+            parent_id: None,
         })
+    }
+
+    /// Replace the content with `blocks`, deriving `body` and `checklist` from them.
+    pub fn set_blocks(&mut self, blocks: Vec<NoteBlock>) {
+        self.body = note_blocks::to_body(&blocks);
+        self.checklist = note_blocks::checklist(&blocks);
+        self.blocks = blocks;
+    }
+
+    /// The blocks to edit or show: the stored ones when they still agree with `body` and
+    /// `checklist`, otherwise read from those.
+    pub fn content_blocks(&self) -> Vec<NoteBlock> {
+        note_blocks::reconcile(&self.blocks, &self.body, &self.checklist)
     }
 }
 
@@ -161,6 +182,99 @@ pub enum NoteView {
 /// `sort_key` holds the manual board order (drag or Alt+arrow). NULL means "not sorted yet":
 /// such notes fall back to their edit time, in the same millisecond range as written keys.
 /// New colors were appended to `NoteColor`; serde keeps the old names, so stored notes load.
+/// Emoji offered as page icons.
+pub const PAGE_ICONS: [&str; 40] = [
+    "📄", "📝", "📌", "📎", "📚", "📖", "📅", "🗓", "⏰", "✅", "☑", "⭐", "🔥", "💡", "🎯", "🚀", "📈", "📊", "💼", "🏠",
+    "🛒", "💰", "🧾", "📦", "✈", "🚗", "🍜", "☕", "🎉", "🎁", "❤", "👥", "📞", "💬", "📷", "🎵", "⚙", "🔒", "🌱", "🐛",
+];
+
+/// Whether `ch` reads as an emoji (the pictographic blocks, plus the joiner and selector that
+/// build sequences).
+fn emoji_char(ch: char) -> bool {
+    matches!(ch as u32, 0x1F000..=0x1FAFF | 0x2190..=0x21FF | 0x2300..=0x23FF | 0x2460..=0x27BF | 0x2900..=0x2BFF | 0x200D | 0xFE0F)
+}
+
+/// The page icon: a leading emoji in the title, set apart by a space (Notion keeps it apart;
+/// keeping it in the title needs no extra column and shows everywhere the title does).
+pub fn page_icon(title: &str) -> Option<&str> {
+    let title = title.trim_start();
+    let token = title.split(char::is_whitespace).next().filter(|token| !token.is_empty())?;
+    (token.chars().count() <= 8 && token.chars().all(emoji_char) && token.chars().next().is_some_and(|ch| ch != '\u{200D}' && ch != '\u{FE0F}')).then_some(token)
+}
+
+/// The title without its page icon.
+pub fn title_without_icon(title: &str) -> &str {
+    match page_icon(title) {
+        Some(icon) => title.trim_start()[icon.len()..].trim_start(),
+        None => title,
+    }
+}
+
+/// `title` with `icon` as its page icon (`None` removes it).
+pub fn with_page_icon(title: &str, icon: Option<&str>) -> String {
+    let rest = title_without_icon(title);
+    match icon {
+        Some(icon) if rest.is_empty() => format!("{icon} "),
+        Some(icon) => format!("{icon} {rest}"),
+        None => rest.to_owned(),
+    }
+}
+
+/// One result of "Tìm trong mọi trang": the note, the first block that matched (none when
+/// only the title did) and a short plain-text excerpt around the match.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageHit {
+    pub note: usize,
+    pub block: Option<usize>,
+    pub excerpt: String,
+}
+
+/// Notes (not in the trash) whose title or block text contains `query`, case-insensitively.
+/// Title matches come first; at most `limit` results.
+pub fn search_pages(notes: &[PersonalNote], query: &str, limit: usize) -> Vec<PageHit> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let mut titled = Vec::new();
+    let mut inside = Vec::new();
+    for (at, note) in notes.iter().enumerate().filter(|(_, note)| note.deleted_at_ms.is_none()) {
+        let blocks = note.content_blocks();
+        let found = blocks.iter().enumerate().find_map(|(index, block)| {
+            let text = note_blocks::plain(&block.text);
+            text.to_lowercase().contains(&query).then(|| (index, excerpt(&text, &query)))
+        });
+        if note.title.to_lowercase().contains(&query) {
+            let (block, text) = found.map_or((None, String::new()), |(index, text)| (Some(index), text));
+            titled.push(PageHit { note: at, block, excerpt: text });
+        } else if let Some((index, text)) = found {
+            inside.push(PageHit { note: at, block: Some(index), excerpt: text });
+        }
+    }
+    titled.extend(inside);
+    titled.truncate(limit);
+    titled
+}
+
+/// About 80 characters of `text` around the first occurrence of `query` (already lowercase).
+fn excerpt(text: &str, query: &str) -> String {
+    const SPAN: usize = 80;
+    let lower: Vec<char> = text.to_lowercase().chars().collect();
+    let chars: Vec<char> = text.chars().collect();
+    let needle: Vec<char> = query.chars().collect();
+    let hit = (0..lower.len().saturating_sub(needle.len() - 1)).find(|at| lower[*at..].starts_with(&needle)).unwrap_or(0);
+    let start = if lower.len() == chars.len() { hit.saturating_sub(SPAN / 3) } else { 0 };
+    let end = (start + SPAN).min(chars.len());
+    let mut out: String = chars[start..end].iter().collect::<String>().replace('\n', " ");
+    if start > 0 {
+        out.insert(0, '…');
+    }
+    if end < chars.len() {
+        out.push('…');
+    }
+    out
+}
+
 pub fn ensure_schema(conn: &Connection) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
     apply_schema(&tx)?;
@@ -221,6 +335,14 @@ pub fn apply_schema(conn: &Connection) -> Result<()> {
         .exists([])?;
     if !has_sort_key {
         conn.execute_batch("ALTER TABLE personal_notes ADD COLUMN sort_key REAL;")?;
+    }
+    for (column, kind) in [("blocks_json", "TEXT"), ("parent_id", "INTEGER")] {
+        let exists = conn
+            .prepare("SELECT 1 FROM pragma_table_info('personal_notes') WHERE name=?1")?
+            .exists([column])?;
+        if !exists {
+            conn.execute_batch(&format!("ALTER TABLE personal_notes ADD COLUMN {column} {kind};"))?;
+        }
     }
     Ok(())
 }
@@ -537,6 +659,8 @@ impl<'a> PersonalNotes<'a> {
             validate_attachment(attachment)?;
         }
         let mut note = draft.clone();
+        note.blocks = note.content_blocks();
+        note_blocks::validate(&note.blocks)?;
         if note.deleted_at_ms.is_some() {
             note.reminder = None;
         }
@@ -555,24 +679,33 @@ impl<'a> PersonalNotes<'a> {
             bail!("Phiên bản ghi chú không hợp lệ");
         }
         let tx = self.conn.unchecked_transaction()?;
+        if let Some(parent) = note.parent_id {
+            if !check_parent(&tx, self.account, note.id, parent)? {
+                note.parent_id = None;
+            }
+        }
+        let blocks_json = serde_json::to_string(&note.blocks)?;
+        let mut was_deleted = None;
         if let Some(id) = note.id {
-            let created: Option<(i64, i64)> = tx
+            let created: Option<(i64, i64, Option<i64>)> = tx
                 .query_row(
-                    "SELECT created_at_ms,updated_at_ms FROM personal_notes
+                    "SELECT created_at_ms,updated_at_ms,deleted_at_ms FROM personal_notes
                  WHERE account_id=?1 AND id=?2 AND revision=?3",
                     params![self.account, id, draft.revision],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()?;
-            let Some((created, updated)) = created else {
+            let Some((created, updated, deleted)) = created else {
                 bail!("Ghi chú đã thay đổi hoặc không còn tồn tại. Hãy tải lại trước khi lưu");
             };
             note.created_at_ms = created;
             note.updated_at_ms = now_ms.max(updated);
+            was_deleted = deleted;
             tx.execute(
                 "UPDATE personal_notes SET revision=?3,title=?4,body=?5,
                 checklist_json=?6,color_json=?7,pinned=?8,archived=?9,deleted_at_ms=?10,
-                updated_at_ms=?11,reminder_json=?12,source_json=?13 WHERE account_id=?1 AND id=?2",
+                updated_at_ms=?11,reminder_json=?12,source_json=?13,blocks_json=?14,parent_id=?15
+                WHERE account_id=?1 AND id=?2",
                 params![
                     self.account,
                     id,
@@ -592,23 +725,28 @@ impl<'a> PersonalNotes<'a> {
                     note.source
                         .as_ref()
                         .map(serde_json::to_string)
-                        .transpose()?
+                        .transpose()?,
+                    blocks_json,
+                    note.parent_id
                 ],
             )?;
         } else {
             note.created_at_ms = now_ms;
             note.updated_at_ms = now_ms;
             tx.execute("INSERT INTO personal_notes(account_id,revision,title,body,checklist_json,
-                color_json,pinned,archived,deleted_at_ms,created_at_ms,updated_at_ms,reminder_json,source_json)
-                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?10,?11,?12)",
+                color_json,pinned,archived,deleted_at_ms,created_at_ms,updated_at_ms,reminder_json,source_json,
+                blocks_json,parent_id)
+                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?10,?11,?12,?13,?14)",
                 params![self.account,note.revision,note.title,note.body,
                     serde_json::to_string(&note.checklist)?,serde_json::to_string(&note.color)?,
                     note.pinned,note.archived,note.deleted_at_ms,now_ms,
                     note.reminder.as_ref().map(serde_json::to_string).transpose()?,
-                    note.source.as_ref().map(serde_json::to_string).transpose()?])?;
+                    note.source.as_ref().map(serde_json::to_string).transpose()?,
+                    blocks_json, note.parent_id])?;
             note.id = Some(tx.last_insert_rowid());
         }
         let id = note.id.ok_or_else(|| anyhow::anyhow!("Thiếu mã ghi chú"))?;
+        follow_parent_trash(&tx, self.account, id, was_deleted, note.deleted_at_ms)?;
         tx.execute(
             "DELETE FROM personal_note_reminder_deliveries
              WHERE account_id=?1 AND note_id=?2 AND schedule_json IS NOT ?3",
@@ -658,14 +796,15 @@ impl<'a> PersonalNotes<'a> {
     fn load_snapshot(&self, id: i64) -> Result<Option<PersonalNote>> {
         let row = self.conn.query_row(
             "SELECT revision,title,body,checklist_json,color_json,pinned,archived,deleted_at_ms,
-             created_at_ms,updated_at_ms,reminder_json,source_json FROM personal_notes
+             created_at_ms,updated_at_ms,reminder_json,source_json,blocks_json,parent_id FROM personal_notes
              WHERE account_id=?1 AND id=?2", params![self.account,id], |r| {
-                Ok((r.get::<_,i64>(0)?, r.get::<_,String>(1)?,r.get::<_,String>(2)?,
+                Ok(((r.get::<_,i64>(0)?, r.get::<_,String>(1)?,r.get::<_,String>(2)?,
                     r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,bool>(5)?,r.get::<_,bool>(6)?,
                     r.get::<_,Option<i64>>(7)?,r.get::<_,i64>(8)?,r.get::<_,i64>(9)?,
-                    r.get::<_,Option<String>>(10)?,r.get::<_,Option<String>>(11)?))
+                    r.get::<_,Option<String>>(10)?,r.get::<_,Option<String>>(11)?),
+                    (r.get::<_,Option<String>>(12)?, r.get::<_,Option<i64>>(13)?)))
             }).optional()?;
-        let Some((
+        let Some(((
             revision,
             title,
             body,
@@ -678,7 +817,7 @@ impl<'a> PersonalNotes<'a> {
             updated_at_ms,
             reminder,
             source,
-        )) = row
+        ), (blocks_json, parent_id))) = row
         else {
             return Ok(None);
         };
@@ -717,6 +856,13 @@ impl<'a> PersonalNotes<'a> {
             source: source.as_deref().map(serde_json::from_str).transpose()?,
             attachments,
             label_ids,
+            blocks: Vec::new(),
+            parent_id,
+        })
+        .map(|mut note| {
+            let stored: Vec<NoteBlock> = blocks_json.as_deref().and_then(|json| serde_json::from_str(json).ok()).unwrap_or_default();
+            note.blocks = note_blocks::reconcile(&stored, &note.body, &note.checklist);
+            note
         }))
     }
 
@@ -882,7 +1028,70 @@ impl<'a> PersonalNotes<'a> {
             params![self.account, id],
         )?;
         Labels::new(&tx, self.account)?.clear_links(LabelTarget::Note, &id.to_string())?;
+        tx.execute(
+            "UPDATE personal_notes SET parent_id=NULL WHERE account_id=?1 AND parent_id=?2",
+            params![self.account, id],
+        )?;
         tx.commit()?;
         Ok(())
     }
+}
+
+/// A note may be a subpage of another note of the same account, never of itself or of one
+/// of its own subpages. `false` when the parent is gone: the note then becomes a top page.
+fn check_parent(conn: &Connection, account: &str, id: Option<i64>, parent: i64) -> Result<bool> {
+    let mut current = Some(parent);
+    let mut steps = 0;
+    while let Some(at) = current {
+        if Some(at) == id {
+            bail!("Không thể đặt ghi chú làm trang con của chính nó.");
+        }
+        let row: Option<Option<i64>> = conn
+            .query_row(
+                "SELECT parent_id FROM personal_notes WHERE account_id=?1 AND id=?2",
+                params![account, at],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(next) = row else {
+            return Ok(false);
+        };
+        current = next;
+        steps += 1;
+        if steps > 64 {
+            bail!("Cây trang quá sâu.");
+        }
+    }
+    Ok(true)
+}
+
+/// Subpages go to the trash with their page and come back with it (those trashed at the same
+/// moment). Their reminders end like the page's.
+fn follow_parent_trash(conn: &Connection, account: &str, id: i64, before: Option<i64>, after: Option<i64>) -> Result<()> {
+    const SUBPAGES: &str = "WITH RECURSIVE sub(id) AS (
+            SELECT id FROM personal_notes WHERE account_id=?1 AND parent_id=?2
+            UNION SELECT n.id FROM personal_notes n JOIN sub ON n.parent_id=sub.id WHERE n.account_id=?1)";
+    match (before, after) {
+        (None, Some(at)) => {
+            conn.execute(
+                &format!("{SUBPAGES} DELETE FROM personal_note_reminder_deliveries
+                    WHERE account_id=?1 AND note_id IN sub AND ?3 IS NOT NULL"),
+                params![account, id, at],
+            )?;
+            conn.execute(
+                &format!("{SUBPAGES} UPDATE personal_notes SET deleted_at_ms=?3, reminder_json=NULL,
+                    revision=revision+1 WHERE account_id=?1 AND id IN sub AND deleted_at_ms IS NULL"),
+                params![account, id, at],
+            )?;
+        }
+        (Some(at), None) => {
+            conn.execute(
+                &format!("{SUBPAGES} UPDATE personal_notes SET deleted_at_ms=NULL, revision=revision+1
+                    WHERE account_id=?1 AND id IN sub AND deleted_at_ms=?3"),
+                params![account, id, at],
+            )?;
+        }
+        _ => {}
+    }
+    Ok(())
 }

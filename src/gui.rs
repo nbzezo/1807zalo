@@ -55,6 +55,7 @@ mod thread_visibility;
 mod feed_lifecycle;
 mod shared_labels;
 mod personal_notes;
+mod note_block_editor;
 mod note_stickies;
 mod personal_tasks;
 mod release_updates;
@@ -2329,6 +2330,9 @@ pub(crate) struct AppSettings {
     skipped_update_version: String,
     #[serde(default)]
     release_notes_cache: Vec<crate::release_notes::CachedRelease>,
+    /// Column widths of the task table per account, by `TaskColumn::index`; an account with
+    /// none keeps the defaults.
+    pub(crate) task_column_widths_by_uin: HashMap<String, Vec<u16>>,
     #[serde(default)]
     viewed_release_versions: HashSet<String>,
     proxy_url: String,
@@ -2434,6 +2438,7 @@ impl Default for AppSettings {
             receive_beta_updates: false,
             skipped_update_version: String::new(),
             release_notes_cache: Vec::new(),
+            task_column_widths_by_uin: HashMap::new(),
             viewed_release_versions: HashSet::new(),
             proxy_url: String::new(),
             multi_profile_name: "acc2".into(),
