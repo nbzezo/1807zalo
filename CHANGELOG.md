@@ -5,6 +5,14 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Cải thiện
+
+- **Tìm theo người gửi nhanh hơn**: Toán tử `from:` trong ô tìm kiếm không còn dò toàn bộ tin nhắn. Ứng dụng giữ một danh sách tên người gửi và chỉ mục theo tên, nên `from:tên` trả kết quả gần như tức thì kể cả khi lịch sử có hàng trăm nghìn tin. Kết quả giống hệt trước: vẫn khớp một phần tên, vẫn tính cả tên cũ của người đã đổi tên. Lưu tin mới tốn thêm một chút (đo trên máy thử: khoảng 14 %) và lịch sử lớn thêm khoảng 6,6 MB cho mỗi 200 nghìn tin.
+
+### Lưu ý khi nâng cấp
+
+- **Dữ liệu lên phiên bản 14**: Lần mở đầu tiên, dữ liệu lịch sử được nâng lên phiên bản 14 (thêm bảng việc, khối ghi chú, bộ lọc đã lưu và chỉ mục tên người gửi; không sửa tin nào nên không tạo bản sao lưu). Sau đó các bản ứng dụng cũ hơn sẽ báo "Phiên bản dữ liệu mới hơn ứng dụng" và không mở hay nhập được tệp lịch sử này.
+
 ## [0.15.0] - 2026-12-21
 
 ### Thêm mới
