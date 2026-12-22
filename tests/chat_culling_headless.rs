@@ -41,6 +41,7 @@ struct Harness {
     content_h: f32,
     passes: usize,
     jump_flag_consumed: usize,
+    copied: String,
 }
 
 fn heights(n: usize, seed: u64) -> Vec<f32> {
@@ -90,6 +91,7 @@ impl Harness {
             content_h: 0.0,
             passes: 0,
             jump_flag_consumed: 0,
+            copied: String::new(),
         };
         h.frames(3);
         h
@@ -125,7 +127,8 @@ impl Harness {
         };
         let ctx = self.ctx.clone();
         self.passes = 0;
-        let _ = ctx.run(input, |ctx| self.pass(ctx));
+        let out = ctx.run(input, |ctx| self.pass(ctx));
+        self.copied = out.platform_output.copied_text;
     }
 
     fn pass(&mut self, ctx: &Context) {
@@ -459,13 +462,13 @@ fn case7_jump_to_far_unmeasured_row_lands_within_three_frames() {
 }
 
 #[test]
-fn case8_held_button_or_selection_draws_every_row() {
+fn case8_drag_outside_text_draws_every_row() {
     let mut h = Harness::new(300, true);
     h.labels = true;
     h.settle_in_middle();
     assert!(h.drawn.len() < 300);
     let (key, _) = h.top_visible();
-    let start = h.rects[&key].left_top() + Vec2::new(4.0, 6.0);
+    let start = h.rects[&key].left_top() + Vec2::new(150.0, 6.0);
     h.frame_with(vec![
         Event::PointerMoved(start),
         Event::PointerButton {
@@ -486,10 +489,7 @@ fn case8_held_button_or_selection_draws_every_row() {
         modifiers: egui::Modifiers::NONE,
     }]);
     h.frames(1);
-    let selecting = egui::text_selection::LabelSelectionState::load(&h.ctx).has_selection();
-    if selecting {
-        assert_eq!(h.drawn.len(), h.rows.len(), "selection: no row skipped");
-    }
+    assert!(h.drawn.len() < h.rows.len(), "released: culled again");
 }
 
 /// A real click spans frames: press, hold still, release. While it can still be a click the
@@ -524,6 +524,127 @@ fn case8b_click_held_across_frames_keeps_culling_and_rows_in_place() {
         modifiers: egui::Modifiers::NONE,
     }]);
     assert_eq!(h.rects[&key], before, "the row moved on release");
+}
+
+fn primary(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+impl Harness {
+    /// Drags from `from` to `to` over several frames like a real mouse, then releases.
+    fn drag_select(&mut self, from: Pos2, to: Pos2) {
+        self.frame_with(vec![Event::PointerMoved(from)]);
+        self.frame_with(vec![primary(from, true)]);
+        for step in 1..=80 {
+            self.frame_with(vec![Event::PointerMoved(from.lerp(to, step as f32 / 80.0))]);
+        }
+        self.frame_with(vec![primary(to, false)]);
+        self.frames(3);
+    }
+
+    fn copy(&mut self) -> String {
+        self.frame_with(vec![Event::Copy]);
+        self.copied.clone()
+    }
+
+    /// Rows whose label is on screen, top to bottom.
+    fn rows_on_screen(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self
+            .drawn
+            .iter()
+            .filter(|k| {
+                let r = self.rects[*k];
+                r.top() >= self.viewport.top() && r.top() + 20.0 <= self.viewport.bottom()
+            })
+            .cloned()
+            .collect();
+        keys.sort_by(|a, b| self.rects[a].top().total_cmp(&self.rects[b].top()));
+        keys
+    }
+}
+
+/// Rows above were never measured. Starting a selection must not move the label off screen or
+/// change its id, or egui drops the selection and Ctrl+C copies nothing.
+#[test]
+fn drag_selects_text_in_one_message_and_copies_it() {
+    for at_bottom in [true, false] {
+        let mut h = Harness::new(300, true);
+        h.labels = true;
+        h.frames(3);
+        if !at_bottom {
+            h.settle_in_middle();
+        }
+        assert!(h.drawn.len() < 300, "the list starts culled");
+        let key = h.rows_on_screen()[0].clone();
+        let from = h.rects[&key].left_top() + Vec2::new(0.0, 6.0);
+        h.drag_select(from, from + Vec2::new(150.0, 0.0));
+        assert!(h.drawn.len() < 300, "selecting text keeps the list culled");
+        assert_eq!(h.copy(), format!("dòng {}", h.index_of(&key)), "at_bottom={at_bottom}");
+    }
+}
+
+#[test]
+fn drag_selects_text_across_messages_and_copies_it() {
+    let mut h = Harness::new(300, true);
+    h.labels = true;
+    h.settle_in_middle();
+    let keys = h.rows_on_screen();
+    let from = h.rects[&keys[0]].left_top() + Vec2::new(0.0, 6.0);
+    let to = h.rects[&keys[1]].left_top() + Vec2::new(51.0, 6.0);
+    h.drag_select(from, to);
+    let copied = h.copy();
+    let lines: Vec<&str> = copied.lines().filter(|l| !l.is_empty()).collect();
+    let first = h.index_of(&keys[0]);
+    assert_eq!(lines, [format!("dòng {first}"), format!("dòng {}", first + 1)]);
+}
+
+/// History loading above shifts every row index; the selection must stay on its message.
+#[test]
+fn selection_survives_rows_inserted_above() {
+    let mut h = Harness::new(100, true);
+    h.labels = true;
+    h.settle_in_middle();
+    let key = h.rows_on_screen()[0].clone();
+    let from = h.rects[&key].left_top() + Vec2::new(0.0, 6.0);
+    h.drag_select(from, from + Vec2::new(150.0, 0.0));
+    let old: Vec<TestRow> = (0..5)
+        .map(|i| TestRow { key: format!("old{i}"), height: 60.0, sig: 1 })
+        .collect();
+    h.rows.splice(0..0, old);
+    h.dirty = true;
+    h.frames(3);
+    assert_eq!(h.copy(), format!("dòng {}", h.index_of(&key)));
+}
+
+/// Scrolling draws and measures other rows; the selection stays while its label is on screen.
+#[test]
+fn selection_survives_scrolling() {
+    for dy in [40.0, -40.0] {
+        let mut h = Harness::new(300, true);
+        h.labels = true;
+        h.settle_in_middle();
+        let keys = h.rows_on_screen();
+        let key = keys[keys.len() / 2].clone();
+        let from = h.rects[&key].left_top() + Vec2::new(0.0, 6.0);
+        h.drag_select(from, from + Vec2::new(150.0, 0.0));
+        let want = format!("dòng {}", h.index_of(&key));
+        let mut steps = 0;
+        loop {
+            h.frame_with(wheel(dy));
+            h.frames(12);
+            if !h.rows_on_screen().contains(&key) {
+                break;
+            }
+            steps += 1;
+            assert_eq!(h.copy(), want, "dy={dy} step={steps}");
+        }
+        assert!(steps > 2, "scrolled with the label on screen");
+    }
 }
 
 #[test]

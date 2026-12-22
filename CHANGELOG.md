@@ -13,6 +13,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 - **Dữ liệu lên phiên bản 14**: Lần mở đầu tiên, dữ liệu lịch sử được nâng lên phiên bản 14 (thêm bảng việc, khối ghi chú, bộ lọc đã lưu và chỉ mục tên người gửi; không sửa tin nào nên không tạo bản sao lưu). Sau đó các bản ứng dụng cũ hơn sẽ báo "Phiên bản dữ liệu mới hơn ứng dụng" và không mở hay nhập được tệp lịch sử này.
 
+### Sửa lỗi
+
+- **Quét chọn chữ trong tin nhắn**: Kéo chuột để chọn chữ trong tin nhắn rồi Ctrl+C lại hoạt động, kể cả khi chọn qua nhiều tin. Trước đó vùng chọn bị mất ngay khi bắt đầu kéo.
+
 ## [0.15.0] - 2026-12-21
 
 ### Thêm mới
