@@ -170,14 +170,14 @@ impl ZaloGuiApp {
         let mut skip = false;
         let mut download = false;
         let screen = ctx.screen_rect();
-        egui::Area::new(Id::new("update_modal_backdrop"))
+        let scrim = egui::Area::new(Id::new("update_modal_backdrop"))
             .order(egui::Order::Foreground)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
                 let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::hover());
                 ui.painter().rect_filled(rect, Rounding::ZERO, pal.scrim);
             });
-        egui::Window::new("Đã có phiên bản mới")
+        let card = egui::Window::new("Đã có phiên bản mới")
             .id(Id::new("update_modal_card"))
             .order(egui::Order::Foreground)
             .open(&mut open)
@@ -249,6 +249,9 @@ impl ZaloGuiApp {
                     .max_height((screen.height() - 300.0).max(48.0))
                     .show(ui, |ui| render_notes(ui, &info.release_notes, pal));
             });
+        if let Some(card) = &card {
+            super::overlay::keep_card_above_scrim(ctx, &scrim.response, &card.response);
+        }
         if download {
             if !self.flush_all_personal_notes() {
                 return;
