@@ -19,6 +19,8 @@ const MARKER_WIDTH: f32 = 22.0;
 const FIELD_MARGIN: Margin = Margin { left: 2.0, right: 2.0, top: 3.0, bottom: 3.0 };
 /// Width of the "/" menu.
 const SLASH_WIDTH: f32 = 260.0;
+/// Widest an image block is drawn.
+const IMAGE_MAX_WIDTH: f32 = 520.0;
 
 /// Editor state kept between frames: which block takes focus next and the "/" menu.
 #[derive(Default)]
@@ -31,6 +33,14 @@ pub(super) struct BlockEditorUi {
     pub scroll_to: Option<usize>,
     /// "Mở tin gốc" was clicked on a Zalo message block: the note screen jumps there.
     pub open_source: Option<crate::personal_notes::MessageSource>,
+    /// Block that last had the cursor: pasted or dropped images go in after it.
+    pub current: Option<usize>,
+    /// Previews of the note's images, by attachment path, set by the note screen each frame.
+    pub images: HashMap<String, TextureHandle>,
+    /// Image attachments the note still has; a block whose image is gone says so.
+    pub files: std::collections::HashSet<String>,
+    /// An image block was clicked: the note screen opens that attachment in the viewer.
+    pub open_image: Option<String>,
 }
 
 impl BlockEditorUi {
@@ -69,6 +79,7 @@ fn kind_icon(kind: BlockKind) -> Option<&'static str> {
         BlockKind::Code => Some(lucide::FILE_TEXT),
         BlockKind::Divider => Some(lucide::MINUS),
         BlockKind::Message => Some(lucide::MESSAGE_SQUARE),
+        BlockKind::Image => Some(lucide::IMAGE),
         BlockKind::Heading1 | BlockKind::Heading2 | BlockKind::Heading3 => None,
     }
 }
@@ -98,6 +109,7 @@ fn kind_hint(kind: BlockKind) -> &'static str {
         BlockKind::Code => "Mã",
         BlockKind::Divider => "",
         BlockKind::Message => "Nội dung tin nhắn",
+        BlockKind::Image => "Thêm chú thích ảnh",
     }
 }
 
@@ -190,6 +202,9 @@ pub(super) fn block_editor(ui: &mut egui::Ui, pal: &ThemePalette, blocks: &mut V
         let block = &mut blocks[index];
         let focused = ui.memory(|memory| memory.has_focus(id));
         focused_any |= focused;
+        if focused {
+            state.current = Some(index);
+        }
         if focused && state.slash.is_some_and(|open| open != index) {
             state.slash = None;
         }
@@ -207,7 +222,17 @@ pub(super) fn block_editor(ui: &mut egui::Ui, pal: &ThemePalette, blocks: &mut V
         let row = ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.add_space(GUTTER);
-            block_body(ui, pal, block, id, numbers[index], count == 1, focused)
+            if block.kind == BlockKind::Image {
+                ui.vertical(|ui| {
+                    if image_view(ui, pal, block, state) {
+                        state.open_image = block.image.clone();
+                    }
+                    block_body(ui, pal, block, id, numbers[index], count == 1, focused)
+                })
+                .inner
+            } else {
+                block_body(ui, pal, block, id, numbers[index], count == 1, focused)
+            }
         });
         let (field, toggled, open) = row.inner;
         if open {
@@ -276,6 +301,26 @@ pub(super) fn block_editor(ui: &mut egui::Ui, pal: &ThemePalette, blocks: &mut V
         apply(blocks, state, op);
         ctx.request_repaint();
     }
+}
+
+/// The picture of an image block: its preview, or a placeholder while it loads or once the
+/// file was taken off the note. Returns true when the picture was clicked.
+fn image_view(ui: &mut egui::Ui, pal: &ThemePalette, block: &NoteBlock, state: &BlockEditorUi) -> bool {
+    let path = block.image.as_deref().unwrap_or_default();
+    if let Some(texture) = state.images.get(path) {
+        let width = ui.available_width().min(IMAGE_MAX_WIDTH);
+        let response = ui.add(egui::Image::new(texture).max_width(width).rounding(Rounding::same(8.0)).sense(Sense::click()));
+        return response.on_hover_cursor(CursorIcon::ZoomIn).on_hover_text("Xem lớn").clicked();
+    }
+    let gone = !state.files.contains(path);
+    let text = if gone { "Ảnh đã bị gỡ khỏi ghi chú" } else { "Đang tải ảnh xem trước…" };
+    egui::Frame::none().stroke(Stroke::new(1.0_f32, pal.border)).rounding(Rounding::same(8.0)).inner_margin(Margin::same(12.0)).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(lucide::IMAGE).font(icon_font(16.0)).color(pal.text_muted));
+            ui.label(egui::RichText::new(text).role(TextRole::Caption).color(pal.text_muted));
+        });
+    });
+    false
 }
 
 /// The kind of a block (helper so the menu closure does not borrow the block).
@@ -422,7 +467,9 @@ fn block_body(ui: &mut egui::Ui, pal: &ThemePalette, block: &mut NoteBlock, id: 
         }
         _ => {}
     }
-    let hint = if block.text.is_empty() && (focused || only) {
+    let hint = if block.text.is_empty() && block.kind == BlockKind::Image {
+        kind_hint(block.kind)
+    } else if block.text.is_empty() && (focused || only) {
         if only && !focused { "Viết ghi chú… gõ “/” để chèn khối" } else { kind_hint(block.kind) }
     } else {
         ""
@@ -567,6 +614,9 @@ fn convert(blocks: &mut Vec<NoteBlock>, state: &mut BlockEditorUi, index: usize,
     }
     if kind != BlockKind::Message {
         block.source = None;
+    }
+    if kind != BlockKind::Image {
+        block.image = None;
     }
     if kind == BlockKind::Divider {
         block.text.clear();
@@ -759,6 +809,9 @@ pub(super) fn block_preview(ui: &mut egui::Ui, blocks: &[NoteBlock], colors: Pre
                 }
                 BlockKind::Message => {
                     ui.label(egui::RichText::new(lucide::MESSAGE_SQUARE).font(icon_font(12.0)).color(colors.soft));
+                }
+                BlockKind::Image => {
+                    ui.label(egui::RichText::new(lucide::IMAGE).font(icon_font(12.0)).color(colors.soft));
                 }
                 BlockKind::Quote => {
                     let (rect, _) = ui.allocate_exact_size(Vec2::new(3.0, type_scale::line_height(role)), Sense::hover());

@@ -65,6 +65,8 @@ pub(super) struct NotesUi {
     focus_block: Option<usize>,
     /// Ctrl+P "Tìm trong mọi trang": the query and the highlighted result.
     page_search: Option<(String, usize)>,
+    /// Editor nonce whose pasted or dropped images go into the text as image blocks.
+    image_blocks_for: Option<u64>,
     /// Focus and "/" menu of the block editor.
     blocks_ui: super::note_block_editor::BlockEditorUi,
     /// The open note fills the page next to the page tree ("Toàn trang").
@@ -752,8 +754,16 @@ impl ZaloGuiApp {
                 .drafts
                 .get(&account)
                 .is_some_and(|draft| draft.note.deleted_at_ms.is_none());
+        let as_blocks = std::mem::take(&mut self.notes_ui.image_blocks_for) == Some(nonce);
         if active {
             if let Some(draft) = self.notes_ui.drafts.get_mut(&account) {
+                let images: Vec<String> = items
+                    .iter()
+                    .filter_map(|(attachment, _)| match attachment {
+                        NoteAttachment::LocalCopy { relative_path, is_image: true, .. } if as_blocks => Some(relative_path.clone()),
+                        _ => None,
+                    })
+                    .collect();
                 for (attachment, preview) in items {
                     if let (NoteAttachment::LocalCopy { relative_path, .. }, Some(image)) =
                         (&attachment, preview)
@@ -770,6 +780,17 @@ impl ZaloGuiApp {
                         }
                     }
                     draft.add_attachment(attachment, ui_now_ms(ctx));
+                }
+                if !images.is_empty() {
+                    let mut blocks = draft.note.content_blocks();
+                    if let Some(last) = crate::note_blocks::insert_images(&mut blocks, self.notes_ui.blocks_ui.current, images) {
+                        if blocks.get(last + 1).is_none() {
+                            blocks.push(crate::note_blocks::NoteBlock::default());
+                        }
+                        draft.note.set_blocks(blocks);
+                        self.notes_ui.blocks_ui.focus = Some((last + 1, Some(0)));
+                        self.notes_ui.blocks_ui.scroll_to = Some(last);
+                    }
                 }
                 self.notes_ui.file_error = errors.join("\n");
             }
@@ -2143,7 +2164,7 @@ impl ZaloGuiApp {
         if paste {
             paths = attachments::read_clipboard_file_list();
         }
-        let clipboard_image = paste && paths.is_empty() && clipboard_has_image();
+        let clipboard_image = (paste && paths.is_empty() && clipboard_has_image()) || (paste && paths.is_empty() && unprobed_clipboard_image(ctx));
         if paths.is_empty() && !clipboard_image {
             return;
         }
@@ -2159,6 +2180,7 @@ impl ZaloGuiApp {
             .is_ok()
         }) {
             self.notes_ui.picking = Some((self.user_uin.clone(), nonce));
+            self.notes_ui.image_blocks_for = Some(nonce);
             self.notes_ui.file_error.clear();
             if paste {
                 ctx.input_mut(|i| {
@@ -2663,6 +2685,11 @@ impl ZaloGuiApp {
                                 self.notes_ui.blocks_ui.focus_end(at);
                             }
                         }
+                        self.notes_ui.blocks_ui.images.clone_from(&self.notes_ui.previews);
+                        self.notes_ui.blocks_ui.files = draft.note.attachments.iter().filter_map(|attachment| match attachment {
+                            NoteAttachment::LocalCopy { relative_path, is_image: true, .. } => Some(relative_path.clone()),
+                            _ => None,
+                        }).collect();
                         ui.scope(|ui| {
                             ui.set_max_width(ui.available_width());
                             super::note_block_editor::block_editor(ui, pal, &mut blocks, &mut self.notes_ui.blocks_ui, Id::new(("note_blocks", nonce)));
@@ -2720,7 +2747,10 @@ impl ZaloGuiApp {
                         }
                         let mut remove_attachment = None;
                         let mut open_file = None;
-                        let mut view_image = None;
+                        let mut view_image = self.notes_ui.blocks_ui.open_image.take().map(|relative| {
+                            let opener = Id::new(("note_image_block", nonce, &relative));
+                            (relative, opener)
+                        });
                         let mut add_file = false;
                         let count = draft.note.attachments.len();
                         if count > 0 {
@@ -3708,4 +3738,10 @@ fn note_filter_button(ui: &mut egui::Ui, pal: &ThemePalette, filter: &mut NoteFi
             }
         }
     });
+}
+
+/// Off Windows the clipboard formats cannot be probed cheaply on the UI thread: a paste that
+/// brought no text may be an image, which the worker then tries to read.
+fn unprobed_clipboard_image(ctx: &egui::Context) -> bool {
+    !cfg!(target_os = "windows") && !ctx.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::Paste(_))))
 }

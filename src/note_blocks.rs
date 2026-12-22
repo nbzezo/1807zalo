@@ -31,6 +31,9 @@ pub enum BlockKind {
     Divider,
     /// A Zalo message quoted into the note, linked to the original (see [`NoteBlock::source`]).
     Message,
+    /// An image of the note's attachments shown in place ([`NoteBlock::image`]); the text is
+    /// its caption.
+    Image,
 }
 
 impl BlockKind {
@@ -64,6 +67,7 @@ impl BlockKind {
             BlockKind::Code => "Mã",
             BlockKind::Divider => "Đường kẻ",
             BlockKind::Message => "Tin nhắn Zalo",
+            BlockKind::Image => "Ảnh",
         }
     }
 
@@ -81,7 +85,7 @@ impl BlockKind {
             BlockKind::Callout => "!>",
             BlockKind::Code => "```",
             BlockKind::Divider => "---",
-            BlockKind::Message => "",
+            BlockKind::Message | BlockKind::Image => "",
         }
     }
 
@@ -100,6 +104,7 @@ impl BlockKind {
             BlockKind::Code => "ma code",
             BlockKind::Divider => "duong ke divider line",
             BlockKind::Message => "tin nhan zalo message",
+            BlockKind::Image => "anh image hinh",
         }
     }
 
@@ -125,16 +130,19 @@ pub struct NoteBlock {
     /// The conversation message a [`BlockKind::Message`] block quotes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<crate::personal_notes::MessageSource>,
+    /// Attachment path (relative, as in `NoteAttachment::LocalCopy`) an image block shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
 }
 
 impl NoteBlock {
     pub fn new(kind: BlockKind, text: impl Into<String>) -> Self {
-        Self { kind, text: text.into(), checked: false, source: None }
+        Self { kind, text: text.into(), checked: false, source: None, image: None }
     }
 
     /// Whether the block shows nothing.
     pub fn is_empty(&self) -> bool {
-        self.kind != BlockKind::Divider && self.text.trim().is_empty()
+        !matches!(self.kind, BlockKind::Divider | BlockKind::Image) && self.text.trim().is_empty()
     }
 }
 
@@ -160,6 +168,7 @@ pub fn to_body(blocks: &[NoteBlock]) -> String {
                 lines.push("```".to_owned());
             }
             BlockKind::Divider => lines.push("---".to_owned()),
+            BlockKind::Image => lines.push(if text.trim().is_empty() { "[Ảnh]".to_owned() } else { format!("[Ảnh] {text}") }),
             BlockKind::Message => {
                 lines.extend(text.split('\n').map(|line| format!("> {line}")));
                 if let Some(name) = block.source.as_ref().map(|source| source.display_name.trim()).filter(|name| !name.is_empty()) {
@@ -237,8 +246,28 @@ pub fn from_legacy(body: &str, items: &[ChecklistItem]) -> Vec<NoteBlock> {
             });
         }
     }
-    blocks.extend(items.iter().map(|item| NoteBlock { kind: BlockKind::Todo, text: item.text.clone(), checked: item.checked, source: None }));
+    blocks.extend(items.iter().map(|item| NoteBlock { kind: BlockKind::Todo, text: item.text.clone(), checked: item.checked, source: None, image: None }));
     blocks
+}
+
+/// Image blocks for `paths`, put after block `after` (in place of it when it is an empty text
+/// block, at the end when `None`). Returns the index of the last image block.
+pub fn insert_images(blocks: &mut Vec<NoteBlock>, after: Option<usize>, paths: Vec<String>) -> Option<usize> {
+    let room = MAX_BLOCKS.saturating_sub(blocks.len());
+    let images: Vec<NoteBlock> = paths.into_iter().take(room).map(|path| NoteBlock { image: Some(path), ..NoteBlock::new(BlockKind::Image, "") }).collect();
+    if images.is_empty() {
+        return None;
+    }
+    let count = images.len();
+    let mut at = after.filter(|at| *at < blocks.len()).map_or(blocks.len(), |at| at + 1);
+    if at > 0 && blocks.get(at - 1).is_some_and(|block| block.kind == BlockKind::Text && block.text.is_empty()) {
+        at -= 1;
+        blocks.remove(at);
+    }
+    for (offset, block) in images.into_iter().enumerate() {
+        blocks.insert(at + offset, block);
+    }
+    Some(at + count - 1)
 }
 
 /// Blocks for text pasted into the editor: one block per non-blank line, Markdown prefixes
@@ -265,7 +294,7 @@ pub fn reconcile(blocks: &[NoteBlock], body: &str, items: &[ChecklistItem]) -> V
             return blocks
                 .iter()
                 .map(|block| match (block.kind == BlockKind::Todo).then(|| next.next()).flatten() {
-                    Some(item) => NoteBlock { kind: BlockKind::Todo, text: item.text.clone(), checked: item.checked, source: None },
+                    Some(item) => NoteBlock { kind: BlockKind::Todo, text: item.text.clone(), checked: item.checked, source: None, image: None },
                     None => block.clone(),
                 })
                 .collect();

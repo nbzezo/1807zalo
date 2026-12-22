@@ -161,7 +161,7 @@ fn subpages_follow_their_page_to_the_trash_and_back() {
 fn task_descriptions_keep_todos_in_markdown() {
     let blocks = vec![
         block(BlockKind::Text, "Chuẩn bị"),
-        NoteBlock { kind: BlockKind::Todo, text: "In hợp đồng".into(), checked: true, source: None },
+        NoteBlock { kind: BlockKind::Todo, text: "In hợp đồng".into(), checked: true, source: None, image: None },
         block(BlockKind::Todo, "Ký"),
         block(BlockKind::Bullet, "Mang con dấu"),
     ];
@@ -220,4 +220,21 @@ fn zalo_message_blocks_keep_their_source() {
     let loaded = notes.load(saved.id.expect("id")).expect("load").expect("note");
     assert_eq!(loaded.blocks[1], quoted);
     assert!(!note_blocks::slash_matches("tin").contains(&BlockKind::Message), "needs a message, not offered in the / menu");
+}
+
+#[test]
+fn pasted_images_go_in_after_the_cursor() {
+    let mut blocks = vec![block(BlockKind::Text, "Trước"), block(BlockKind::Text, ""), block(BlockKind::Text, "Sau")];
+    let last = note_blocks::insert_images(&mut blocks, Some(0), vec!["a.png".into(), "b.png".into()]);
+    assert_eq!(last, Some(2));
+    let kinds: Vec<BlockKind> = blocks.iter().map(|block| block.kind).collect();
+    assert_eq!(kinds, vec![BlockKind::Text, BlockKind::Image, BlockKind::Image, BlockKind::Text, BlockKind::Text]);
+    assert_eq!(blocks[1].image.as_deref(), Some("a.png"));
+
+    let mut blocks = vec![block(BlockKind::Text, "Một"), block(BlockKind::Text, "")];
+    assert_eq!(note_blocks::insert_images(&mut blocks, Some(1), vec!["c.png".into()]), Some(1), "an empty line is replaced");
+    assert_eq!(blocks.len(), 2);
+    assert_eq!(note_blocks::insert_images(&mut blocks, None, vec!["d.png".into()]), Some(2), "no cursor: at the end");
+    assert!(!blocks[2].is_empty(), "an image without caption still counts");
+    assert_eq!(note_blocks::to_body(&blocks), "Một\n[Ảnh]\n[Ảnh]");
 }
