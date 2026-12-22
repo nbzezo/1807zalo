@@ -309,6 +309,55 @@ pub fn pick_single_file() -> Option<PathBuf> {
     pick_native_files(false, false).into_iter().next()
 }
 
+/// Native "save as" dialog opened on `start_dir` with `file_name` filled in. Asks before an
+/// existing file is replaced. Blocking: call from a worker thread. The AppleScript takes its
+/// values as arguments, never spliced into the script.
+pub(super) fn pick_save_path(start_dir: &Path, file_name: &str) -> super::messages::FolderPick {
+    use super::messages::FolderPick;
+    #[cfg(target_os = "windows")]
+    {
+        match win::save_file_dialog(start_dir, file_name) {
+            Ok(Some(path)) => FolderPick::Picked(path),
+            Ok(None) => FolderPick::Cancelled,
+            Err(code) => {
+                crate::logger::log_error(
+                    "gui::file_dialog",
+                    &format!("GetSaveFileNameW failed: 0x{code:04X}"),
+                );
+                FolderPick::LaunchFailed("Không mở được hộp thoại chọn nơi lưu".into())
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        #[cfg(target_os = "macos")]
+        let picked = {
+            let dir = start_dir.display().to_string();
+            let script = "on run argv\n\
+                return POSIX path of (choose file name with prompt \"Lưu tập tin\" \
+                default name (item 2 of argv) default location (POSIX file (item 1 of argv)))\n\
+                end run";
+            run_dialog_command("osascript", &["-e", script, &dir, file_name])
+        };
+        #[cfg(not(target_os = "macos"))]
+        let picked = {
+            let start = start_dir.join(file_name).display().to_string();
+            run_dialog_command(
+                "zenity",
+                &["--file-selection", "--save", "--confirm-overwrite", "--filename", &start],
+            )
+            .or_else(|| run_dialog_command("kdialog", &["--getsavefilename", &start]))
+        };
+        match picked {
+            Some(paths) => match paths.into_iter().next() {
+                Some(path) => FolderPick::Picked(path),
+                None => FolderPick::Cancelled,
+            },
+            None => FolderPick::LaunchFailed("Không mở được hộp thoại chọn nơi lưu".into()),
+        }
+    }
+}
+
 /// Copied files on the clipboard (Explorer / Finder / file managers), in clipboard order.
 pub fn read_clipboard_file_list() -> Vec<PathBuf> {
     #[cfg(target_os = "windows")]
@@ -572,6 +621,7 @@ pub(super) mod win {
     #[link(name = "comdlg32")]
     extern "system" {
         fn GetOpenFileNameW(lpofn: *mut OpenFileNameW) -> i32;
+        fn GetSaveFileNameW(lpofn: *mut OpenFileNameW) -> i32;
         fn CommDlgExtendedError() -> u32;
     }
     #[link(name = "shell32")]
@@ -597,6 +647,12 @@ pub(super) mod win {
     /// NUL-terminated UTF-16 for Win32 wide-string parameters.
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// Why the last common dialog on this thread returned nothing; 0 means the user cancelled.
+    fn dialog_error_code() -> u32 {
+        // SAFETY: plain query of the thread-local common dialog error code.
+        unsafe { CommDlgExtendedError() }
     }
 
     /// Show `GetOpenFileNameW` and return the chosen paths; logs dialog errors, empty on cancel.
@@ -652,8 +708,7 @@ pub(super) mod win {
         // SAFETY: every pointer in `ofn` references a buffer that outlives this call.
         let ok = unsafe { GetOpenFileNameW(&mut ofn) };
         if ok == 0 {
-            // SAFETY: plain query of the thread-local common dialog error code.
-            let code = unsafe { CommDlgExtendedError() };
+            let code = dialog_error_code();
             if code != 0 {
                 crate::logger::log_error(
                     "gui::file_dialog",
@@ -663,6 +718,67 @@ pub(super) mod win {
             return Vec::new();
         }
         super::parse_multiselect_buffer(&file_buf)
+    }
+
+    /// Show `GetSaveFileNameW` with `dir\\name` filled in. `Ok(None)` on cancel, `Err` with the
+    /// common dialog error code when it could not open. The folder also travels with the
+    /// name because Windows may prefer the last browsed one over a repeated initial folder. The
+    /// extension of `name` is added when the user types a name without one.
+    pub(super) fn save_file_dialog(dir: &std::path::Path, name: &str) -> Result<Option<PathBuf>, u32> {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        const OFN_OVERWRITEPROMPT: u32 = 0x0000_0002;
+        const OFN_HIDEREADONLY: u32 = 0x0000_0004;
+        const OFN_NOCHANGEDIR: u32 = 0x0000_0008;
+        const OFN_PATHMUSTEXIST: u32 = 0x0000_0800;
+        const OFN_EXPLORER: u32 = 0x0008_0000;
+        const PATH_CHARS: usize = 32 * 1024;
+
+        let filter = wide("Tất cả tập tin (*.*)\0*.*\0");
+        let title = wide("Chọn nơi lưu tập tin");
+        let extension = std::path::Path::new(name)
+            .extension()
+            .map(|e| wide(&e.to_string_lossy()));
+        let initial_dir: Vec<u16> =
+            dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let mut file_buf: Vec<u16> = dir.join(name).as_os_str().encode_wide().collect();
+        file_buf.truncate(PATH_CHARS - 1);
+        file_buf.resize(PATH_CHARS, 0);
+        let mut ofn = OpenFileNameW {
+            l_struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
+            hwnd_owner: std::ptr::null_mut(),
+            h_instance: std::ptr::null_mut(),
+            lpstr_filter: filter.as_ptr(),
+            lpstr_custom_filter: std::ptr::null_mut(),
+            n_max_cust_filter: 0,
+            n_filter_index: 1,
+            lpstr_file: file_buf.as_mut_ptr(),
+            n_max_file: file_buf.len() as u32,
+            lpstr_file_title: std::ptr::null_mut(),
+            n_max_file_title: 0,
+            lpstr_initial_dir: initial_dir.as_ptr(),
+            lpstr_title: title.as_ptr(),
+            flags: OFN_EXPLORER
+                | OFN_OVERWRITEPROMPT
+                | OFN_HIDEREADONLY
+                | OFN_PATHMUSTEXIST
+                | OFN_NOCHANGEDIR,
+            n_file_offset: 0,
+            n_file_extension: 0,
+            lpstr_def_ext: extension.as_ref().map_or(std::ptr::null(), |e| e.as_ptr()),
+            l_cust_data: 0,
+            lpfn_hook: std::ptr::null(),
+            lp_template_name: std::ptr::null(),
+            pv_reserved: std::ptr::null_mut(),
+            dw_reserved: 0,
+            flags_ex: 0,
+        };
+        // SAFETY: every pointer in `ofn` references a buffer that outlives this call.
+        if unsafe { GetSaveFileNameW(&mut ofn) } == 0 {
+            let code = dialog_error_code();
+            return if code == 0 { Ok(None) } else { Err(code) };
+        }
+        let len = file_buf.iter().position(|c| *c == 0).unwrap_or(file_buf.len());
+        Ok((len > 0).then(|| PathBuf::from(std::ffi::OsString::from_wide(&file_buf[..len]))))
     }
 
     /// Show `SHBrowseForFolderW` with COM initialised for this thread; `None` on cancel.

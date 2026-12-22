@@ -1466,7 +1466,19 @@ pub enum GuiEvent {
         error: Option<String>,
     },
     ProxyUpdated(Result<Option<String>, String>),
-    FileDownloaded(Result<(String, String), String>),
+    /// A restored backup file was saved; `result` is `(file_name, full_path)`.
+    FileDownloaded {
+        url: String,
+        result: Result<(String, String), String>,
+    },
+    /// The "save as" dialog for the attachment at `url` closed.
+    SaveTargetPicked {
+        origin: crate::account_manager::AccountStamp,
+        url: String,
+        pick: FolderPick,
+        /// The picked path already existed (the dialog asked before replacing it).
+        replace: bool,
+    },
     /// Answer to `WorkerCmd::CopyImageToClipboard`.
     ImageCopied(Result<(), String>),
     /// An attachment download for account `origin` started; `id` cancels it with
@@ -2236,6 +2248,8 @@ pub(crate) struct AppSettings {
     close_to_tray: bool,
     remember_login: bool,
     download_dir: String,
+    /// Folder last picked in the "save as" dialog of a received file.
+    last_save_dir: String,
     #[serde(default)]
     pub(crate) storage_root: String,
     /// Mã ngôn ngữ đích cho dịch tin nhắn (vi/en/zh/ja/ko...). Mặc định vi.
@@ -2376,6 +2390,7 @@ impl Default for AppSettings {
             close_to_tray: true,
             remember_login: true,
             download_dir: default_dl,
+            last_save_dir: String::new(),
             storage_root: String::new(),
             translate_target: "vi".into(),
             show_birthday: "Không hiện".into(),
@@ -3379,6 +3394,8 @@ pub struct ZaloGuiApp {
     active_downloads: std::collections::BTreeMap<u64, ActiveDownload>,
     /// Where received attachments were saved this session ("Mở thư mục").
     pub(crate) downloaded_files: crate::downloaded_files::DownloadedFiles,
+    /// A "save as" dialog is showing, so another click does not open a second one.
+    save_dialog_open: bool,
     allow_quit: bool,
     #[cfg(windows)]
     windows_tray: Option<windows_tray::Tray>,
@@ -3827,6 +3844,7 @@ impl ZaloGuiApp {
             saving_media: HashSet::new(),
             active_downloads: std::collections::BTreeMap::new(),
             downloaded_files: crate::downloaded_files::DownloadedFiles::default(),
+            save_dialog_open: false,
             allow_quit: false,
             #[cfg(windows)]
             windows_tray: None,
@@ -6546,9 +6564,79 @@ impl ZaloGuiApp {
         }
     }
 
-    /// "Mở thư mục" on an attachment: reveal its saved copy, or download it and reveal it once
-    /// the download finishes.
-    pub(super) fn reveal_attachment(&mut self, url: String, file_name: String, is_media: bool) {
+    /// "Lưu về máy" on a file: ask where to save it, then download it there and show it in the
+    /// file manager.
+    pub(super) fn save_file_as(&mut self, ctx: &egui::Context, url: String, file_name: String) {
+        if url.is_empty() {
+            return;
+        }
+        if self.save_dialog_open {
+            self.show_toast("Hộp thoại chọn nơi lưu đang mở");
+            return;
+        }
+        let name = crate::chat::resolve_attachment_file_name(Some(&file_name), &file_name, &url);
+        let last_dir = self.settings.last_save_dir.clone();
+        let download_dir = self.settings.download_dir.clone();
+        let origin = self.stamp();
+        let tx = GuiTx::new(self.event_tx.clone(), ctx.clone());
+        let spawned = std::thread::Builder::new().name("save-file-dialog".into()).spawn(move || {
+            let fallback = crate::storage_manager::ensure_user_download_dir(&download_dir)
+                .unwrap_or_else(|_| crate::account_manager::os_downloads_dir());
+            let start =
+                crate::downloaded_files::save_dialog_start_dir(&last_dir, &fallback, |p| p.is_dir());
+            let pick = attachments::pick_save_path(&start, &name);
+            let replace = matches!(&pick, FolderPick::Picked(path) if path.exists());
+            let _ = tx.send(GuiEvent::SaveTargetPicked { origin, url, pick, replace });
+        });
+        match spawned {
+            Ok(_) => self.save_dialog_open = true,
+            Err(e) => {
+                crate::logger::log_error("gui::save_file_as", &format!("thread spawn failed: {e}"));
+                self.show_error_toast("Không mở được hộp thoại chọn nơi lưu", None);
+            }
+        }
+    }
+
+    /// Start the download picked in the "save as" dialog; a cancel downloads nothing.
+    fn apply_save_target(&mut self, url: String, pick: FolderPick, replace: bool) {
+        let path = match pick {
+            FolderPick::Picked(path) => path,
+            FolderPick::Cancelled => return,
+            FolderPick::LaunchFailed(e) => {
+                self.show_error_toast(e, None);
+                return;
+            }
+        };
+        let target = crate::downloaded_files::SaveTarget { path, replace };
+        let dir = target.dir().display().to_string();
+        if self.settings.last_save_dir != dir {
+            self.settings.last_save_dir = dir;
+            self.settings.save();
+        }
+        let file_name = target.file_name();
+        self.show_toast(format!("⏳ Đang tải tập tin \"{file_name}\"…"));
+        self.downloaded_files.reveal_when_done(&url);
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::DownloadFile {
+                origin: self.stamp(),
+                url,
+                file_name,
+                download_dir: self.settings.download_dir.clone(),
+                target: Some(target),
+                backup_scope: backup_media_scope(),
+            });
+        }
+    }
+
+    /// "Mở thư mục" on an attachment: reveal its saved copy. Without one, a photo or video is
+    /// downloaded and then revealed; any other file asks where to save it first.
+    pub(super) fn reveal_attachment(
+        &mut self,
+        ctx: &egui::Context,
+        url: String,
+        file_name: String,
+        is_media: bool,
+    ) {
         let dir = crate::storage_manager::resolve_user_download_dir_path(&self.settings.download_dir);
         let clean = crate::chat::resolve_attachment_file_name(Some(&file_name), &file_name, &url);
         let found = crate::downloaded_files::locate_saved_file(
@@ -6556,25 +6644,26 @@ impl ZaloGuiApp {
             &dir,
             &clean,
             |p| p.is_file(),
-        );
+        )
+        .or_else(|| {
+            let last = self.settings.last_save_dir.trim();
+            if is_media || last.is_empty() {
+                return None;
+            }
+            crate::downloaded_files::locate_saved_file(None, last.as_ref(), &clean, |p| p.is_file())
+        });
         if let Some(path) = found {
             reveal_in_file_manager(&path.display().to_string());
             return;
         }
         self.downloaded_files.forget(&url);
+        if !is_media {
+            self.save_file_as(ctx, url, file_name);
+            return;
+        }
         self.downloaded_files.reveal_when_done(&url);
         self.show_toast(format!("⏳ Tập tin chưa có trên máy, đang tải \"{clean}\" rồi mở thư mục…"));
-        if is_media {
-            self.save_media(url, file_name);
-        } else if let Some(tx) = WORKER_TX.get() {
-            let _ = tx.send(WorkerCmd::DownloadFile {
-                origin: self.stamp(),
-                url,
-                file_name,
-                download_dir: self.settings.download_dir.clone(),
-                backup_scope: backup_media_scope(),
-            });
-        }
+        self.save_media(url, file_name);
     }
 
     fn report_file_download(&mut self, res: Result<(String, String), String>) {
@@ -9339,7 +9428,16 @@ impl ZaloGuiApp {
                     self.downloaded_files.cancel_reveal(&url);
                 }
             }
-            GuiEvent::FileDownloaded(res) => self.report_file_download(res),
+            GuiEvent::FileDownloaded { url, result } => {
+                self.note_saved_attachment(&url, &result);
+                self.report_file_download(result);
+            }
+            GuiEvent::SaveTargetPicked { origin, url, pick, replace } => {
+                self.save_dialog_open = false;
+                if crate::account_bind::result_applies(&origin, &self.user_uin, self.active_account_epoch) {
+                    self.apply_save_target(url, pick, replace);
+                }
+            }
             GuiEvent::ImageCopied(res) => match res {
                 Ok(()) => self.show_toast("Đã sao chép ảnh vào bộ nhớ tạm"),
                 Err(e) => self.show_error_toast(format!("Không sao chép được ảnh: {e}"), None),

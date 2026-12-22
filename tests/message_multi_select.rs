@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 use zalo_rust::chat::ChatMessage;
 use zalo_rust::clipboard_image_copy::{encode_dib, prepare_clipboard_payloads, MAX_SIDE};
-use zalo_rust::downloaded_files::{locate_saved_file, DownloadedFiles};
+use zalo_rust::downloaded_files::{
+    locate_saved_file, save_dialog_start_dir, settle_saved_file, DownloadedFiles, SaveTarget,
+};
 use zalo_rust::message_selection::{batch_delete_summary, MessageSelection};
 
 fn msg(id: &str, ts: i64) -> ChatMessage {
@@ -94,6 +96,50 @@ fn reveal_request_fires_once_and_can_be_cancelled() {
     files.record("u3", "C:/x");
     files.forget("u3");
     assert_eq!(files.path_for("u3"), None);
+}
+
+#[test]
+fn save_dialog_starts_in_the_last_folder_that_still_exists() {
+    let downloads = Path::new("C:/dl");
+    assert_eq!(save_dialog_start_dir("D:/hop dong", downloads, |_| true), Path::new("D:/hop dong"));
+    assert_eq!(save_dialog_start_dir("D:/gone", downloads, |_| false), downloads);
+    assert_eq!(save_dialog_start_dir("  ", downloads, |_| true), downloads);
+}
+
+#[test]
+fn finished_download_lands_on_the_picked_path() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let write = |name: &str, body: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, body).expect("write");
+        path
+    };
+    let read = |path: &Path| std::fs::read_to_string(path).expect("read");
+
+    // Confirmed replacement: the old file is overwritten and no "(1)" copy stays behind.
+    let old = write("a.docx", "old");
+    let fresh = write("a (1).docx", "new");
+    let target = SaveTarget { path: old.clone(), replace: true };
+    assert_eq!(settle_saved_file(fresh.clone(), &target), old);
+    assert_eq!(read(&old), "new");
+    assert!(!fresh.exists());
+
+    // A file that appeared after the dialog closed was never agreed to be replaced.
+    let taken = write("b.docx", "other");
+    let fresh = write("b (1).docx", "new");
+    let target = SaveTarget { path: taken.clone(), replace: false };
+    assert_eq!(settle_saved_file(fresh.clone(), &target), fresh);
+    assert_eq!(read(&taken), "other");
+
+    // A free name typed by the user is applied, and a file already in place is left alone.
+    let fresh = write("server name.docx", "new");
+    let target = SaveTarget { path: dir.path().join("typed.docx"), replace: false };
+    assert_eq!(target.dir(), dir.path());
+    assert_eq!(target.file_name(), "typed.docx");
+    let placed = settle_saved_file(fresh, &target);
+    assert_eq!(placed, target.path);
+    assert_eq!(settle_saved_file(placed.clone(), &target), placed);
+    assert_eq!(read(&placed), "new");
 }
 
 #[test]
