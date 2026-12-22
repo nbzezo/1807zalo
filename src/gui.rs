@@ -56,6 +56,7 @@ mod thread_visibility;
 mod feed_lifecycle;
 mod shared_labels;
 mod personal_notes;
+mod note_block_editor;
 mod note_stickies;
 mod personal_tasks;
 mod release_updates;
@@ -987,7 +988,7 @@ pub enum GuiEvent {
         uin: String,
         avatar: Option<String>,
     },
-    LoginFailed(String),
+    LoginFailed(crate::login_error::LoginFailure),
     FriendsLoaded {
         account: String,
         epoch: u64,
@@ -1663,6 +1664,17 @@ pub enum GuiEvent {
         kind: crate::store_reads::StoreReadKind,
         result: Result<crate::store_reads::StoreRead, String>,
     },
+    /// A write queued by `request_store_write`, back from the store writer.
+    StoreWriteDone {
+        origin: crate::account_manager::AccountStamp,
+        kind: crate::store_writes::StoreWriteKind,
+        result: Result<crate::store_writes::StoreWritten, String>,
+    },
+    /// A personal-note write queued by `queue_note_job`, back from the store writer.
+    NoteJobDone {
+        origin: crate::account_manager::AccountStamp,
+        done: crate::note_jobs::NoteJobDone,
+    },
     /// Saved-account list read off the UI thread for [`crate::saved_accounts_cache`].
     SavedAccountsLoaded {
         ticket: crate::saved_accounts_cache::LoadTicket,
@@ -2326,6 +2338,9 @@ pub(crate) struct AppSettings {
     skipped_update_version: String,
     #[serde(default)]
     release_notes_cache: Vec<crate::release_notes::CachedRelease>,
+    /// Column widths of the task table per account, by `TaskColumn::index`; an account with
+    /// none keeps the defaults.
+    pub(crate) task_column_widths_by_uin: HashMap<String, Vec<u16>>,
     #[serde(default)]
     viewed_release_versions: HashSet<String>,
     proxy_url: String,
@@ -2431,6 +2446,7 @@ impl Default for AppSettings {
             receive_beta_updates: false,
             skipped_update_version: String::new(),
             release_notes_cache: Vec::new(),
+            task_column_widths_by_uin: HashMap::new(),
             viewed_release_versions: HashSet::new(),
             proxy_url: String::new(),
             multi_profile_name: "acc2".into(),
@@ -3232,6 +3248,9 @@ pub struct ZaloGuiApp {
     password_input: String,
     login_in_progress: bool,
     login_status_msg: String,
+    /// Last classified password-login failure; its copy button shows only while
+    /// `login_status_msg` still holds its message.
+    login_failure: Option<crate::login_error::LoginFailure>,
 
     qr_texture: Option<TextureHandle>,
     /// Engine call id of the incoming call on screen; answers name it so they never reach another call.
@@ -3450,6 +3469,9 @@ pub struct ZaloGuiApp {
     /// Row layout and reading position of the culled chat list.
     chat_cull: chat_culling::ChatCullView,
     local_history_sequence: u64,
+    /// In-memory draft changes, so a draft read queued before one cannot undo it. Lives outside
+    /// the per-account state, so its marks keep growing across resets.
+    draft_change_log: crate::thread_draft::DraftChangeLog,
     /// Jumps to stored messages that are not in RAM (wave 4c.2), and the way back.
     history_jump: crate::history_jump::JumpState,
     /// Twemoji textures painted over emoji glyphs at the end of each frame.
@@ -3701,6 +3723,7 @@ impl ZaloGuiApp {
             password_input: String::new(),
             login_in_progress: false,
             login_status_msg: String::new(),
+            login_failure: None,
             switch_reconcile_tried: false,
             ringing_call_id: None,
             deferred_incoming_call: None,
@@ -3879,6 +3902,7 @@ impl ZaloGuiApp {
             chat_render_window: (String::new(), CHAT_RENDER_STEP),
             chat_cull: chat_culling::ChatCullView::default(),
             local_history_sequence: 0,
+            draft_change_log: Default::default(),
             history_jump: crate::history_jump::JumpState::default(),
             color_emoji: Default::default(),
             ime_active: false,
@@ -4797,6 +4821,142 @@ impl ZaloGuiApp {
         );
     }
 
+    /// Queue a write on the store writer. It lands in the database of the account that asked;
+    /// the outcome comes back as [`GuiEvent::StoreWriteDone`] stamped with this account turn.
+    /// Returns `false` (nothing queued) when the account id is not safe to use as a path.
+    fn request_store_write(&self, kind: crate::store_writes::StoreWriteKind) -> bool {
+        if !crate::account_manager::is_safe_uin(&self.user_uin) {
+            return false;
+        }
+        let origin = self.stamp();
+        let db = crate::store::db_path_for_account(&origin.uin);
+        let tx = self.event_tx.clone();
+        let ctx = self.repaint_ctx.clone();
+        let job_kind = kind.clone();
+        crate::store_jobs::shared().submit_with_reply(
+            db,
+            "gui::store_write",
+            move |st| crate::store_writes::run(&job_kind, st),
+            move |result| {
+                let event = GuiEvent::StoreWriteDone { origin, kind, result: result.map_err(|e| e.to_string()) };
+                if tx.send(event).is_err() {
+                    crate::logger::log_error("gui::store_write", "GUI event channel closed");
+                }
+                ctx.request_repaint();
+            },
+        );
+        true
+    }
+
+    /// [`Self::request_store_write`] for a schedule or reminder button: one at a time per
+    /// account. Returns `false` (and says so) while the previous one is not back.
+    fn queue_dialog_write(&mut self, kind: crate::store_writes::StoreWriteKind) -> bool {
+        if self.dialog_write_busy() {
+            return false;
+        }
+        let queued = self.request_store_write(kind);
+        if queued {
+            self.acct.dialogs.store_writes_in_flight += 1;
+        }
+        queued
+    }
+
+    /// Whether a schedule or reminder write is still on its way; shows a toast if so.
+    fn dialog_write_busy(&mut self) -> bool {
+        let busy = self.acct.dialogs.store_writes_in_flight > 0;
+        if busy {
+            self.show_toast_kind("Đang lưu thao tác trước. Hãy thử lại sau giây lát.", toast::ToastKind::Warning);
+        }
+        busy
+    }
+
+    /// Apply a [`GuiEvent::StoreWriteDone`]: the toasts and dialog changes the old synchronous
+    /// writes showed. Lists are re-read after every schedule write, failed or not.
+    fn apply_store_write(
+        &mut self,
+        origin: &crate::account_manager::AccountStamp,
+        kind: crate::store_writes::StoreWriteKind,
+        result: Result<crate::store_writes::StoreWritten, String>,
+    ) {
+        use crate::store_writes::{StoreWriteKind, StoreWritten};
+        if !crate::store_reads::applies(origin, &self.user_uin, self.active_account_epoch) {
+            return;
+        }
+        if !matches!(kind, StoreWriteKind::GroupNote { .. }) {
+            self.acct.dialogs.store_writes_in_flight = self.acct.dialogs.store_writes_in_flight.saturating_sub(1);
+        }
+        match (kind, result) {
+            (StoreWriteKind::ScheduleAdd { thread_name, deliver_at, text, .. }, Ok(_)) => {
+                if crate::store_writes::schedule_save_clears_composer(&text, &self.acct.composer.input_message) {
+                    self.acct.composer.input_message.clear();
+                }
+                self.refresh_scheduled_items();
+                self.show_toast(format!(
+                    "✅ Đã hẹn giờ gửi tới {thread_name} lúc {}",
+                    crate::scheduler::format_schedule_time(deliver_at)
+                ));
+            }
+            (StoreWriteKind::ScheduleAdd { .. }, Err(e)) => {
+                self.show_error_toast(format!("⚠️ Lỗi đặt lịch hẹn giờ: {e}"), None);
+            }
+            (StoreWriteKind::ScheduleUpdate { deliver_at, text, .. }, Ok(StoreWritten::ScheduleUpdated(true))) => {
+                if crate::store_writes::schedule_save_clears_composer(&text, &self.acct.composer.input_message) {
+                    self.acct.composer.input_message.clear();
+                }
+                self.refresh_scheduled_items();
+                self.show_toast(format!(
+                    "✅ Đã cập nhật lịch gửi lúc {}",
+                    crate::scheduler::format_schedule_time(deliver_at)
+                ));
+            }
+            (StoreWriteKind::ScheduleUpdate { .. }, Ok(_)) => {
+                self.refresh_scheduled_items();
+                self.show_toast_kind(
+                    "⚠️ Không thể cập nhật: tin nhắn đang gửi hoặc không còn trong hàng đợi.",
+                    toast::ToastKind::Warning,
+                );
+            }
+            (StoreWriteKind::ScheduleUpdate { .. }, Err(e)) => {
+                self.show_error_toast(format!("⚠️ Lỗi cập nhật lịch hẹn: {e}"), None);
+            }
+            (StoreWriteKind::ScheduleCancel { .. }, result) => {
+                match result {
+                    Ok(StoreWritten::ScheduleCancelled(true)) => self.show_toast("Đã hủy tin nhắn hẹn giờ"),
+                    Ok(_) => self.show_toast("Không tìm thấy tin nhắn có thể hủy"),
+                    Err(error) => self.show_toast(error),
+                }
+                self.refresh_scheduled_items();
+            }
+            (StoreWriteKind::ReminderAdd { thread_id, msg_id, due_at, now_sec, .. }, Ok(_)) => {
+                let picked = self.acct.dialogs.remind_pick_msg.as_ref().map(|(t, m, _)| (t.as_str(), m.as_str()));
+                if crate::store_writes::reminder_save_closes_picker(&thread_id, &msg_id, picked) {
+                    self.acct.dialogs.remind_pick_msg = None;
+                    self.acct.dialogs.remind_custom_open = false;
+                    self.acct.dialogs.remind_custom_input.clear();
+                }
+                self.refresh_draft_reminder_cache();
+                self.show_toast(format!(
+                    "⏰ Sẽ nhắc lại lúc {}",
+                    crate::scheduler::format_reminder_time(due_at, now_sec)
+                ));
+            }
+            (StoreWriteKind::ReminderAdd { .. }, Err(e)) => {
+                self.show_toast_kind(format!("⚠️ {e}"), toast::ToastKind::Warning);
+            }
+            (StoreWriteKind::GroupNote { thread_id, text, .. }, Ok(_)) => {
+                let current = self.acct.workspace.group_note_drafts.get(&thread_id).map(String::as_str);
+                if crate::store_writes::group_note_save_settles(&text, current) {
+                    let saved_at = crate::clock::message_time(chrono::Local::now().timestamp_millis());
+                    self.acct.workspace.group_note_saved_label.insert(thread_id.clone(), format!("Đã lưu {saved_at}"));
+                    self.acct.workspace.group_note_edited_at.remove(&thread_id);
+                }
+            }
+            (StoreWriteKind::GroupNote { .. }, Err(_)) => {
+                crate::logger::log_error("gui::group_note", "group note flush failed; kept pending");
+            }
+        }
+    }
+
     /// Apply a [`GuiEvent::StoreReadDone`]. A failed read keeps the old behaviour of each list:
     /// scheduled and saved lists empty, label counts unchanged, no due toast, no edit history.
     fn apply_store_read(
@@ -4833,6 +4993,40 @@ impl ZaloGuiApp {
             (_, Ok(StoreRead::EditHistory { msg_id, rows })) => {
                 self.acct.thread_data.edit_history_cache.insert(msg_id, rows);
             }
+            (_, Ok(StoreRead::DraftsReminders { change_mark, drafts, reminders })) => {
+                crate::thread_draft::apply_loaded_drafts(
+                    &mut crate::thread_draft::DraftMaps {
+                        text: &mut self.acct.drafts.draft_map,
+                        reply: &mut self.acct.drafts.draft_reply_map,
+                        threads: &mut self.acct.drafts.draft_threads,
+                    },
+                    drafts,
+                    &self.draft_change_log,
+                    change_mark,
+                );
+                self.acct.saved.reminder_items = reminders;
+            }
+            (_, Ok(StoreRead::GroupWatch { thread_id, added, keywords })) => {
+                if added.is_some_and(|kw| crate::store_reads::watch_list_lacks(&keywords, &kw)) {
+                    self.show_toast_kind("Từ khóa đã có hoặc lưu thất bại", toast::ToastKind::Warning);
+                }
+                self.acct.workspace.group_watch_cache.insert(thread_id, keywords);
+            }
+            (StoreReadKind::GroupWatch { added, .. }, Err(_)) => {
+                if added.is_some() {
+                    self.show_toast_kind("Từ khóa đã có hoặc lưu thất bại", toast::ToastKind::Warning);
+                }
+            }
+            (_, Ok(StoreRead::DeleteThreadConfirm { thread_id, thread_name, is_group, last_msg_id, scheduled })) => {
+                self.acct.dialogs.pending_delete_thread = Some((thread_id, thread_name, is_group, last_msg_id, Some(scheduled)));
+            }
+            (StoreReadKind::DeleteThreadConfirm { thread_id, thread_name, is_group, last_msg_id }, Err(_)) => {
+                self.acct.dialogs.pending_delete_thread = Some((thread_id, thread_name, is_group, last_msg_id, None));
+            }
+            (StoreReadKind::DraftsReminders { .. }, Err(_)) => {
+                self.acct.drafts.draft_threads.clear();
+                self.acct.saved.reminder_items.clear();
+            }
             (StoreReadKind::EditHistory { msg_id }, Err(_)) => {
                 self.acct.thread_data.edit_history_cache.insert(msg_id, Vec::new());
             }
@@ -4848,6 +5042,7 @@ impl ZaloGuiApp {
     fn forget_deleted_thread_data(&mut self, thread_id: &str) {
         self.refresh_scheduled_items();
         self.refresh_saved_items();
+        self.draft_change_log.note_change(thread_id);
         self.refresh_draft_reminder_cache();
         self.acct.drafts.draft_map.remove(thread_id);
         self.acct.drafts.draft_reply_map.remove(thread_id);
@@ -5068,7 +5263,8 @@ impl ZaloGuiApp {
 
     /// [`Self::persist_draft`] for a thread whose unsent text is being restored: what the store
     /// writer saved for it is kept, and typed text is added after it.
-    fn merge_persist_draft(&self, row: crate::thread_draft::PersistDraft) {
+    fn merge_persist_draft(&mut self, row: crate::thread_draft::PersistDraft) {
+        self.draft_change_log.note_change(&row.thread_id);
         let db = crate::store::db_path_for_account(&self.user_uin);
         let now = crate::login::unix_now();
         crate::store_jobs::shared().submit(db, "gui::merge_draft", move |st| {
@@ -5076,7 +5272,8 @@ impl ZaloGuiApp {
         });
     }
 
-    fn persist_draft(&self, row: crate::thread_draft::PersistDraft) {
+    fn persist_draft(&mut self, row: crate::thread_draft::PersistDraft) {
+        self.draft_change_log.note_change(&row.thread_id);
         let db = crate::store::db_path_for_account(&self.user_uin);
         let now = crate::login::unix_now();
         crate::store_jobs::shared().submit(db, "gui::save_draft", move |st| {
@@ -5131,6 +5328,7 @@ impl ZaloGuiApp {
 
     /// Forget the draft of a thread (RAM now, SQLite in the background).
     fn clear_draft(&mut self, thread_id: &str) {
+        self.draft_change_log.note_change(thread_id);
         self.acct.drafts.draft_map.remove(thread_id);
         self.acct.drafts.draft_reply_map.remove(thread_id);
         self.acct.drafts.draft_threads.remove(thread_id);
@@ -5144,6 +5342,7 @@ impl ZaloGuiApp {
     /// is deleted only if it is the text just sent, so the restored draft written meanwhile by
     /// the store writer survives a send of other text.
     fn clear_sent_draft_during_recovery(&mut self, thread_id: &str, sent: &str) {
+        self.draft_change_log.note_change(thread_id);
         self.acct.drafts.draft_map.remove(thread_id);
         self.acct.drafts.draft_reply_map.remove(thread_id);
         self.acct.drafts.draft_threads.remove(thread_id);
@@ -5336,6 +5535,7 @@ impl ZaloGuiApp {
         };
         let thread = self.acct.thread_data.threads.remove(removal.pos);
         self.acct.thread_data.thread_list_cache = None;
+        self.draft_change_log.note_change(thread_id);
         let mut draft_text = self.acct.drafts.draft_map.remove(thread_id);
         let mut draft_reply = self.acct.drafts.draft_reply_map.remove(thread_id);
         let mut had_draft = self.acct.drafts.draft_threads.remove(thread_id);
@@ -5408,6 +5608,7 @@ impl ZaloGuiApp {
             self.acct.thread_data.threads.insert(pos, thread);
             self.acct.thread_data.thread_list_cache = None;
         }
+        self.draft_change_log.note_change(&tid);
         if let Some(text) = draft_text {
             self.acct.drafts.draft_map.insert(tid.clone(), text);
         }
@@ -5732,29 +5933,8 @@ impl ZaloGuiApp {
 
     /// Tải lại badge nháp + list reminder từ DB acc hiện tại (WaveA1).
     pub(super) fn refresh_draft_reminder_cache(&mut self) {
-        let db = crate::store::db_path_for_account(&self.user_uin);
-        if let Ok(store) = crate::store::MessageStore::open(&db) {
-            self.acct.drafts.draft_threads = store.list_draft_threads().into_iter().collect();
-            self.acct.saved.reminder_items = store.list_reminders();
-        } else {
-            self.acct.drafts.draft_threads.clear();
-            self.acct.saved.reminder_items.clear();
-        }
-        // Nạp nháp RAM từ DB cho các thread chưa có (mở app lại vẫn giữ nháp).
-        if let Ok(store) = crate::store::MessageStore::open(&db) {
-            for tid in self.acct.drafts.draft_threads.clone() {
-                if !self.acct.drafts.draft_map.contains_key(&tid) {
-                    if let Some(d) = store.get_draft(&tid) {
-                        if !d.text.is_empty() {
-                            self.acct.drafts.draft_map.insert(tid.clone(), d.text);
-                        }
-                        if !d.reply_ref.is_empty() {
-                            self.acct.drafts.draft_reply_map.insert(tid, d.reply_ref);
-                        }
-                    }
-                }
-            }
-        }
+        let change_mark = self.draft_change_log.mark();
+        self.request_store_read(crate::store_reads::StoreReadKind::DraftsReminders { change_mark });
     }
 
     /// Nhảy tới tin của reminder (đổi thread giữ nháp + QuoteJump highlight) (WaveA1).
@@ -5923,7 +6103,8 @@ impl ZaloGuiApp {
 
     /// Lưu ngay mọi ghi chú nhóm đang treo debounce (không chờ đủ ~1s).
     /// Gọi khi đổi nhóm / nhận merge / đóng drawer, để không mất chữ đã gõ.
-    /// Chạy đồng bộ trên UI thread: 1 UPDATE SQLite nhỏ, rẻ như autosave.
+    /// Writes go through the store writer in the account that typed them, even when the
+    /// account changes right after; the "pending" mark clears when the save comes back.
     fn flush_group_note_pending(&mut self) {
         if self.acct.workspace.group_note_edited_at.is_empty() {
             return;
@@ -5931,15 +6112,11 @@ impl ZaloGuiApp {
         let ids: Vec<String> = self.acct.workspace.group_note_edited_at.keys().cloned().collect();
         for tid in ids {
             let draft = self.acct.workspace.group_note_drafts.get(&tid).cloned().unwrap_or_default();
-            let db = crate::store::db_path_for_account(&self.user_uin);
-            if let Ok(mut st) = crate::store::MessageStore::open(&db) {
-                if st.set_group_note(&tid, &draft, chrono::Local::now().timestamp()).is_ok() {
-                    let saved_at =
-                        crate::clock::message_time(chrono::Local::now().timestamp_millis());
-                    self.acct.workspace.group_note_saved_label.insert(tid.clone(), format!("Đã lưu {saved_at}"));
-                    self.acct.workspace.group_note_edited_at.remove(&tid);
-                }
-            }
+            self.request_store_write(crate::store_writes::StoreWriteKind::GroupNote {
+                thread_id: tid,
+                text: draft,
+                updated_at: chrono::Local::now().timestamp(),
+            });
         }
     }
 
@@ -7169,9 +7346,13 @@ impl ZaloGuiApp {
                     self.app_lock_ui.last_activity_ui_time = ctx.input(|i| i.time);
                 }
             }
-            GuiEvent::LoginFailed(err) => {
+            GuiEvent::LoginFailed(failure) => {
                 self.login_in_progress = false;
-                self.login_status_msg = format!("Lỗi đăng nhập: {err}");
+                if self.status_msg == crate::login_error::AUTHENTICATING_STATUS {
+                    self.status_msg.clear();
+                }
+                self.login_status_msg = failure.message();
+                self.login_failure = Some(failure);
             }
             GuiEvent::FriendsLoaded { ids, .. } => {
                 if !ids.is_empty() {
@@ -9335,6 +9516,12 @@ impl ZaloGuiApp {
             }
             GuiEvent::StoreReadDone { origin, kind, result } => {
                 self.apply_store_read(&origin, kind, result);
+            }
+            GuiEvent::StoreWriteDone { origin, kind, result } => {
+                self.apply_store_write(&origin, kind, result);
+            }
+            GuiEvent::NoteJobDone { origin, done } => {
+                self.apply_note_job(&origin, done);
             }
             GuiEvent::SavedAccountsLoaded { ticket, list } => {
                 self.saved_accounts.install_now(ticket, list);
@@ -12642,6 +12829,15 @@ impl ZaloGuiApp {
                                 pal.danger_text,
                             )
                         };
+                        let copy_detail = self
+                            .login_failure
+                            .as_ref()
+                            .filter(|f| {
+                                !self.login_in_progress
+                                    && !f.detail.is_empty()
+                                    && f.message() == self.login_status_msg
+                            })
+                            .map(|f| f.detail.clone());
                         egui::Frame::none()
                             .fill(fill)
                             .stroke(Stroke::new(1.0_f32, stroke))
@@ -12657,6 +12853,16 @@ impl ZaloGuiApp {
                                     )
                                     .wrap(),
                                 );
+                                if let Some(detail) = copy_detail {
+                                    let copy = ui.small_button(
+                                        RichText::new("Sao chép chi tiết kỹ thuật")
+                                            .color(pal.text_secondary)
+                                            .role(TextRole::Caption),
+                                    );
+                                    if copy.clicked() {
+                                        ui.ctx().copy_text(detail);
+                                    }
+                                }
                             });
                         ui.add_space(12.0);
                     }

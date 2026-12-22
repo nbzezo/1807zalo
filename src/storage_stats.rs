@@ -15,6 +15,10 @@ pub struct StorageStats {
     pub freelist_count: i64,
     /// `(table, rows)` for the tables that exist among [`COUNTED_TABLES`].
     pub rows: Vec<(&'static str, i64)>,
+    /// Length of the longest all-digit `messages.msg_id` (0 when there is none).
+    pub numeric_msg_id_max_len: i64,
+    /// All-digit message ids longer than 18 digits: the unread index leaves them out.
+    pub numeric_msg_ids_too_long: i64,
 }
 
 /// Tables whose row counts are reported.
@@ -47,6 +51,8 @@ impl StorageStats {
             format!("free_percent={:.1}", self.free_percent()),
         ];
         lines.extend(self.rows.iter().map(|(t, n)| format!("rows_{t}={n}")));
+        lines.push(format!("numeric_msg_id_max_len={}", self.numeric_msg_id_max_len));
+        lines.push(format!("numeric_msg_ids_too_long={}", self.numeric_msg_ids_too_long));
         lines
     }
 }
@@ -60,6 +66,7 @@ pub fn read(conn: &Connection) -> Result<StorageStats> {
         Ok(conn.query_row(&format!("PRAGMA {name}"), [], |r| r.get(0))?)
     };
     let mut rows = Vec::new();
+    let mut has_messages = false;
     for table in COUNTED_TABLES {
         let exists: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = ?1 AND type = 'table')",
@@ -69,13 +76,26 @@ pub fn read(conn: &Connection) -> Result<StorageStats> {
         if exists {
             let n: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;
             rows.push((table, n));
+            has_messages |= table == "messages";
         }
     }
+    let (numeric_msg_id_max_len, numeric_msg_ids_too_long) = if has_messages {
+        conn.query_row(
+            "SELECT COALESCE(MAX(length(msg_id)), 0), COALESCE(SUM(length(msg_id) > 18), 0)
+             FROM messages WHERE msg_id != '' AND msg_id NOT GLOB '*[^0-9]*'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?
+    } else {
+        (0, 0)
+    };
     Ok(StorageStats {
         user_version: pragma("user_version")?,
         page_size: pragma("page_size")?,
         page_count: pragma("page_count")?,
         freelist_count: pragma("freelist_count")?,
         rows,
+        numeric_msg_id_max_len,
+        numeric_msg_ids_too_long,
     })
 }

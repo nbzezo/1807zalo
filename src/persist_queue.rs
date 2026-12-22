@@ -41,10 +41,12 @@ pub fn note_settled(n: u64) {
     cvar.notify_all();
 }
 
-/// Wait until every submission made before this call is settled, at most `timeout`, then write
-/// the staged thread list, waiting at most `timeout` again. True when both are done (the exit and
-/// the account switch only go on with a bounded wait).
+/// Wait until every submission made before this call is settled, then write the staged thread
+/// list, both within one `timeout` (the exit and the account switch only go on with a bounded
+/// wait). The list write starts even when the batches ran out of time and then finishes in the
+/// background. True when both are done.
 pub fn wait_settled(timeout: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
     let target = SUBMITTED.load(std::sync::atomic::Ordering::SeqCst);
     let (lock, cvar) = &SETTLED;
     let settled = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -53,7 +55,8 @@ pub fn wait_settled(timeout: std::time::Duration) -> bool {
         .unwrap_or_else(|e| e.into_inner());
     let done = *settled >= target;
     drop(settled);
-    done && flush_thread_list_within(timeout)
+    let flushed = flush_thread_list_within(deadline.saturating_duration_since(std::time::Instant::now()));
+    done && flushed
 }
 
 /// [`flush_thread_list`] on a helper thread, waiting at most `timeout` for it: the caller may be
@@ -651,7 +654,7 @@ pub fn write_from(slot: &mut Option<PersistBatch>, cache: &mut SummaryCache) -> 
         *slot = None;
         anyhow::bail!("từ chối lưu dữ liệu khi thiếu UIN hợp lệ");
     }
-    let generation = list_generation();
+    let generation = list_generation(&uin);
     crate::chat::with_account_storage_lock(|| {
         if !turn_is_active(&uin, epoch) {
             *slot = None;
@@ -937,24 +940,31 @@ struct StagedList {
     due: std::time::Instant,
 }
 
-/// The staged list, the wipe generation that invalidates it, and whether the last write failed
-/// (so a lasting failure is logged once, not every few seconds).
+/// The staged list, how many times each account's local data was wiped (a list staged across a
+/// wipe of its account is refused), and whether the last write failed (so a lasting failure is
+/// logged once, not every few seconds).
 struct ListSlot {
     staged: Option<StagedList>,
-    generation: u64,
+    wipes: Vec<(String, u64)>,
     failing: bool,
 }
 
+impl ListSlot {
+    fn generation(&self, uin: &str) -> u64 {
+        self.wipes.iter().find(|(u, _)| u == uin).map_or(0, |(_, n)| *n)
+    }
+}
+
 static LIST_SLOT: std::sync::Mutex<ListSlot> =
-    std::sync::Mutex::new(ListSlot { staged: None, generation: 0, failing: false });
+    std::sync::Mutex::new(ListSlot { staged: None, wipes: Vec::new(), failing: false });
 
 fn list_slot() -> std::sync::MutexGuard<'static, ListSlot> {
     LIST_SLOT.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The wipe generation, read by [`write_from`] before its SQLite write.
-fn list_generation() -> u64 {
-    list_slot().generation
+/// The wipe generation of `uin`, read by [`write_from`] before its SQLite write.
+fn list_generation(uin: &str) -> u64 {
+    list_slot().generation(uin)
 }
 
 /// Stage `list` for `(uin, epoch)` after its batch committed; the caller holds the account
@@ -964,7 +974,7 @@ fn list_generation() -> u64 {
 fn stage_thread_list(uin: &str, epoch: u64, list: Vec<Thread>, generation: u64) {
     let earlier = {
         let mut slot = list_slot();
-        if slot.generation != generation {
+        if slot.generation(uin) != generation {
             drop(slot);
             crate::logger::log_sync("thread list: dropped a list staged before a local data wipe");
             return;
@@ -1087,12 +1097,18 @@ pub fn drop_thread_list_for(uin: &str) {
     }
 }
 
-/// Drop the staged list and refuse lists of batches that started before this call (local data
-/// wipe), so a wiped file is not written back.
-pub fn discard_thread_list() {
+/// Drop the staged list of `uin` and refuse lists of its batches that started before this call
+/// (local data wipe of that account), so its wiped file is not written back. Another account's
+/// staged list is kept.
+pub fn discard_thread_list(uin: &str) {
     crate::chat::with_account_storage_lock(|| {
         let mut slot = list_slot();
-        slot.staged = None;
-        slot.generation = slot.generation.wrapping_add(1);
+        if slot.staged.as_ref().is_some_and(|s| s.uin == uin) {
+            slot.staged = None;
+        }
+        match slot.wipes.iter_mut().find(|(u, _)| u == uin) {
+            Some((_, n)) => *n = n.wrapping_add(1),
+            None => slot.wipes.push((uin.to_string(), 1)),
+        }
     });
 }

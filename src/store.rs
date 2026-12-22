@@ -272,6 +272,47 @@ macro_rules! merged_read_point_sql {
 
 use crate::store_migration::SCHEMA_VERSION;
 
+/// SQL of [`MessageStore::list_unread_threads`] with an extra `WHERE` filter and a `LIMIT`
+/// expression, so the one-thread lookup [`MessageStore::unread_thread`] counts exactly the same way.
+macro_rules! unread_threads_sql {
+    ($filter:literal, $limit:literal) => {
+        concat!(
+            "SELECT t.thread_id, COALESCE(t.name, ''), COALESCE(t.is_group, 0), t.last_read_msg_id,
+                    COUNT(m.msg_id), MAX(m.ts),
+                    (SELECT COALESCE(l.text, '') FROM messages l
+                      WHERE l.thread_id = t.thread_id AND l.is_outgoing = 0
+                      ORDER BY l.ts DESC LIMIT 1),
+                    (SELECT COALESCE(l.sender_name, '') FROM messages l
+                      WHERE l.thread_id = t.thread_id AND l.is_outgoing = 0
+                      ORDER BY l.ts DESC LIMIT 1)
+             FROM threads t CROSS JOIN messages m
+             WHERE m.thread_id = t.thread_id
+               AND length(t.last_read_msg_id) BETWEEN 1 AND 18 AND t.last_read_msg_id NOT GLOB '*[^0-9]*'
+               AND COALESCE(m.is_outgoing, 0) = 0
+               AND length(m.msg_id) BETWEEN 1 AND 18 AND m.msg_id NOT GLOB '*[^0-9]*'
+               AND CAST(m.msg_id AS INTEGER) > CAST(t.last_read_msg_id AS INTEGER) ",
+            $filter,
+            " GROUP BY t.thread_id
+             ORDER BY MAX(m.ts) DESC, t.thread_id
+             LIMIT ",
+            $limit
+        )
+    };
+}
+
+fn unread_summary_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<UnreadThreadSummary> {
+    Ok(UnreadThreadSummary {
+        thread_id: r.get(0)?,
+        name: r.get(1)?,
+        is_group: r.get::<_, i64>(2)? != 0,
+        last_read_msg_id: r.get(3)?,
+        unread_count: r.get::<_, i64>(4)?.max(0) as usize,
+        latest_ts: r.get(5).unwrap_or(0),
+        latest_text: r.get(6).unwrap_or_default(),
+        latest_sender: r.get(7).unwrap_or_default(),
+    })
+}
+
 /// One thread with unread incoming messages (see [`MessageStore::list_unread_threads`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnreadThreadSummary {
@@ -292,6 +333,28 @@ pub struct UnreadThreadSummary {
 const FTS_AU_WHEN: &str = "WHEN OLD.text IS NOT NEW.text OR OLD.sender_name IS NOT NEW.sender_name";
 
 const FTS_TABLE: &str = "messages_fts";
+
+/// Schema step 14: every distinct non-empty `sender_name` (kept current by two triggers) and
+/// the `(sender_name, ts)` index, so `from:` matches the substring on the few names, then reads
+/// only those senders' rows. A name whose messages are all gone leaves a harmless extra row.
+/// It also adds `idx_messages_unread_num` on incoming numeric ids, which lets
+/// `unread_threads_sql!` seek each thread straight past its read point.
+const SENDER_NAMES_SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS sender_names (name TEXT PRIMARY KEY) WITHOUT ROWID;
+    INSERT OR IGNORE INTO sender_names(name)
+        SELECT DISTINCT sender_name FROM messages WHERE COALESCE(sender_name, '') != '';
+    CREATE INDEX IF NOT EXISTS idx_messages_sender_name_ts ON messages(sender_name, ts);
+    CREATE INDEX IF NOT EXISTS idx_messages_unread_num
+        ON messages(thread_id, CAST(msg_id AS INTEGER), ts)
+        WHERE COALESCE(is_outgoing, 0) = 0
+          AND length(msg_id) BETWEEN 1 AND 18 AND msg_id NOT GLOB '*[^0-9]*';
+    CREATE TRIGGER IF NOT EXISTS sender_names_ai AFTER INSERT ON messages
+        WHEN COALESCE(NEW.sender_name, '') != ''
+        BEGIN INSERT OR IGNORE INTO sender_names(name) VALUES (NEW.sender_name); END;
+    CREATE TRIGGER IF NOT EXISTS sender_names_au AFTER UPDATE OF sender_name ON messages
+        WHEN COALESCE(NEW.sender_name, '') != '' AND NEW.sender_name IS NOT OLD.sender_name
+        BEGIN INSERT OR IGNORE INTO sender_names(name) VALUES (NEW.sender_name); END;
+";
 
 /// Columns every history read hydrates, in `StoredMessage` field order.
 macro_rules! history_columns {
@@ -1300,6 +1363,12 @@ impl MessageStore {
         Self::table_exists(&self.conn, FTS_TABLE).unwrap_or(false)
     }
 
+    /// Whether the sender name table of schema step 14 exists. A database opened without the
+    /// ladder may predate it; `from:` then filters `sender_name` directly.
+    pub fn has_sender_names(&self) -> bool {
+        Self::table_exists(&self.conn, "sender_names").unwrap_or(false)
+    }
+
     /// Drop and repopulate `messages_fts` from `messages` (e.g. after a `VACUUM`).
     ///
     /// # Errors
@@ -1417,7 +1486,10 @@ impl MessageStore {
             9 => {
                 Self::migrate_v9_canonical_group_thread_ids(conn)?;
             }
-            10 => {}
+            10..=13 => {}
+            14 => {
+                conn.execute_batch(SENDER_NAMES_SCHEMA)?;
+            }
             other => anyhow::bail!("unknown schema step {other} (from v{from})"),
         }
         Ok(())
@@ -3189,7 +3261,13 @@ impl MessageStore {
         let mut args: Vec<P> = Vec::new();
         let like = |s: &str| format!("%{}%", s.replace('%', "\\%").replace('_', "\\_"));
         if let Some(f) = &query.from {
-            sql.push_str(" AND (LOWER(sender_name) LIKE LOWER(?) ESCAPE '\\')");
+            if self.has_sender_names() {
+                sql.push_str(
+                    " AND sender_name IN (SELECT name FROM sender_names WHERE LOWER(name) LIKE LOWER(?) ESCAPE '\\')",
+                );
+            } else {
+                sql.push_str(" AND (LOWER(sender_name) LIKE LOWER(?) ESCAPE '\\')");
+            }
             args.push(P::S(like(f)));
         }
         if let Some(t) = &query.in_thread {
@@ -4198,45 +4276,32 @@ impl MessageStore {
     ///
     /// Only threads whose `last_read_msg_id` is a known numeric server id are counted: without an
     /// authoritative read point the unread count is unknown (see `unread::UnreadState`).
-    /// Message ids are compared numerically (length first, then lexicographically).
+    /// Message ids of 1 to 18 digits are compared as integers (leading zeros ignored, longer
+    /// ids not counted); `threads` drives the join so each thread seeks `idx_messages_unread_num`
+    /// past its read point. Ties on the latest time are ordered by `thread_id`.
     ///
     /// # Errors
     /// Returns an error if the query fails.
     pub fn list_unread_threads(&self, limit: usize) -> Result<Vec<UnreadThreadSummary>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT t.thread_id, COALESCE(t.name, ''), COALESCE(t.is_group, 0), t.last_read_msg_id,
-                    COUNT(m.msg_id), MAX(m.ts),
-                    (SELECT COALESCE(l.text, '') FROM messages l
-                      WHERE l.thread_id = t.thread_id AND l.is_outgoing = 0
-                      ORDER BY l.ts DESC LIMIT 1),
-                    (SELECT COALESCE(l.sender_name, '') FROM messages l
-                      WHERE l.thread_id = t.thread_id AND l.is_outgoing = 0
-                      ORDER BY l.ts DESC LIMIT 1)
-             FROM threads t
-             JOIN messages m ON m.thread_id = t.thread_id
-             WHERE t.last_read_msg_id != '' AND t.last_read_msg_id NOT GLOB '*[^0-9]*'
-               AND COALESCE(m.is_outgoing, 0) = 0
-               AND m.msg_id != '' AND m.msg_id NOT GLOB '*[^0-9]*'
-               AND (length(m.msg_id) > length(t.last_read_msg_id)
-                    OR (length(m.msg_id) = length(t.last_read_msg_id)
-                        AND m.msg_id > t.last_read_msg_id))
-             GROUP BY t.thread_id
-             ORDER BY MAX(m.ts) DESC
-             LIMIT ?1",
-        )?;
-        let rows = stmt.query_map(params![limit as i64], |r| {
-            Ok(UnreadThreadSummary {
-                thread_id: r.get(0)?,
-                name: r.get(1)?,
-                is_group: r.get::<_, i64>(2)? != 0,
-                last_read_msg_id: r.get(3)?,
-                unread_count: r.get::<_, i64>(4)?.max(0) as usize,
-                latest_ts: r.get(5).unwrap_or(0),
-                latest_text: r.get(6).unwrap_or_default(),
-                latest_sender: r.get(7).unwrap_or_default(),
-            })
-        })?;
+        let mut stmt = self.conn.prepare(unread_threads_sql!("", "?1"))?;
+        let rows = stmt.query_map(params![limit as i64], unread_summary_from_row)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    /// The [`Self::list_unread_threads`] entry of `thread_id` alone, whatever its rank among the
+    /// other unread threads; `None` when it has no unread incoming message (or no read point).
+    ///
+    /// # Errors
+    /// Returns an error if the query fails.
+    pub fn unread_thread(&self, thread_id: &str) -> Result<Option<UnreadThreadSummary>> {
+        self.conn
+            .query_row(
+                unread_threads_sql!("AND t.thread_id = ?1 AND m.thread_id = ?1", "1"),
+                params![thread_id],
+                unread_summary_from_row,
+            )
+            .optional()
+            .map_err(Into::into)
     }
 
     /// Newest stored message with a numeric server id in `thread_id`, as `(msg_id, is_group)`.

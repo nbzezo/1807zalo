@@ -37,3 +37,33 @@ fn reports_rows_and_free_pages_without_content() {
         assert!(value.parse::<f64>().is_ok(), "{line}");
     }
 }
+
+/// The unread design (Đợt 4, A3) leaves numeric ids longer than 18 digits uncounted: the report
+/// says how long the stored numeric ids are, and how many exceed 18 digits, without printing any.
+#[test]
+fn reports_numeric_message_id_lengths_without_ids() {
+    let store = MessageStore::open(":memory:").unwrap();
+    let ids = ["7100000000001", "0000000000000000000123", "out_cli_99", "", "12345678901234567890"];
+    for (i, id) in ids.iter().enumerate() {
+        store
+            .conn
+            .execute(
+                "INSERT INTO messages (msg_id, thread_id, text, ts, is_outgoing) VALUES (?1, 't', 'x', ?2, 0)",
+                rusqlite::params![id, i as i64],
+            )
+            .unwrap();
+    }
+    let stats = zalo_rust::storage_stats::read(&store.conn).unwrap();
+    assert_eq!(stats.numeric_msg_id_max_len, 22);
+    assert_eq!(stats.numeric_msg_ids_too_long, 2);
+    let lines = stats.report_lines();
+    assert!(lines.contains(&"numeric_msg_id_max_len=22".to_string()), "{lines:?}");
+    assert!(lines.contains(&"numeric_msg_ids_too_long=2".to_string()), "{lines:?}");
+    for line in &lines {
+        assert!(!line.contains("7100000000001") && !line.contains("out_cli"), "{line}");
+    }
+
+    let empty = MessageStore::open(":memory:").unwrap();
+    let stats = zalo_rust::storage_stats::read(&empty.conn).unwrap();
+    assert_eq!((stats.numeric_msg_id_max_len, stats.numeric_msg_ids_too_long), (0, 0));
+}

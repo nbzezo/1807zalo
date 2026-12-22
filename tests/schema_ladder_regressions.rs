@@ -203,7 +203,11 @@ fn the_steps_are_ordered_and_end_at_the_current_version() {
     let versions: Vec<i64> = STEPS.iter().map(|s| s.version).collect();
     assert!(versions.windows(2).all(|w| w[0] < w[1]), "{versions:?}");
     assert_eq!(versions.last().copied(), Some(SCHEMA_VERSION));
-    assert_eq!(SCHEMA_VERSION, 10, "P3 adds exactly one step");
+    assert_eq!(SCHEMA_VERSION, 14, "the sender name and unread indexes add exactly one step");
+    assert!(!store_migration::needs_backup(13), "v13 -> v14 only adds a table, indexes and triggers");
+    assert!(!store_migration::needs_backup(10), "v10 -> v11 only adds tables");
+    assert!(!store_migration::needs_backup(11), "v11 -> v12 only adds columns");
+    assert!(!store_migration::needs_backup(12), "v12 -> v13 only adds a table");
     // Step 2 also reruns for databases left at 3 or 4 by an older heal.
     assert!(store_migration::step_applies(2, 3) && store_migration::step_applies(2, 4));
     assert!(!store_migration::step_applies(2, 5));

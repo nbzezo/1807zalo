@@ -627,6 +627,69 @@ pub(super) fn badge(
     response
 }
 
+/// What leads a left-column row: a Lucide icon or a color dot (task lists, labels).
+#[derive(Clone, Copy)]
+pub(super) enum NavMark<'a> {
+    Icon(&'a str),
+    /// A page's emoji icon, drawn with the text font (which falls back to Noto Emoji).
+    Emoji(&'a str),
+    Dot(Color32),
+}
+
+/// One row of a page's left column.
+pub(super) struct NavItem<'a> {
+    pub(super) mark: NavMark<'a>,
+    pub(super) text: &'a str,
+    pub(super) count: Option<usize>,
+    /// Draw a non-zero count in the danger color (Quá hạn).
+    pub(super) alert: bool,
+}
+
+/// Row of a page's left column ("Hôm nay 3"): mark, name, count at the right; the selected row
+/// gets the selection fill.
+pub(super) fn nav_item(ui: &mut egui::Ui, pal: &ThemePalette, item: &NavItem, selected: bool) -> egui::Response {
+    let NavItem { mark, text, count, alert } = *item;
+    let width = ui.available_width().max(120.0);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, CONTROL_HEIGHT + 2.0), Sense::click());
+    let name = match count {
+        Some(count) => format!("{text}, {count}"),
+        None => text.to_owned(),
+    };
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), selected, &name));
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let fill = match (selected, response.hovered()) {
+            (true, _) => Some(pal.bg_selected),
+            (false, true) => Some(pal.bg_hover),
+            (false, false) => None,
+        };
+        if let Some(fill) = fill {
+            painter.rect_filled(rect, Rounding::same(6.0), fill);
+        }
+        let mut x = rect.left() + 8.0;
+        match mark {
+            NavMark::Dot(color) => {
+                painter.circle_filled(Pos2::new(x + 7.0, rect.center().y), 5.0, color);
+            }
+            NavMark::Icon(icon) => draw_lucide_icon(painter, Pos2::new(x + 8.0, rect.center().y), icon, 15.0, if selected { pal.text_primary } else { pal.text_secondary }),
+            NavMark::Emoji(icon) => {
+                painter.text(Pos2::new(x + 8.0, rect.center().y), egui::Align2::CENTER_CENTER, icon, role_font_weighted(TextRole::Body, Weight::Regular), pal.text_primary);
+            }
+        }
+        x += 24.0;
+        let right = if count.is_some() { 36.0 } else { 8.0 };
+        let font = if selected { role_font_weighted(TextRole::Body, Weight::SemiBold) } else { role_font(TextRole::Body) };
+        let galley = one_line(ui, text, font, pal.text_primary, (rect.right() - right - x).max(20.0));
+        painter.galley(Pos2::new(x, rect.center().y - galley.size().y * 0.5), galley, pal.text_primary);
+        if let Some(count) = count {
+            let color = if alert && count > 0 { pal.danger_text } else { pal.text_muted };
+            let font = if alert && count > 0 { role_font_weighted(TextRole::Caption, Weight::SemiBold) } else { role_font(TextRole::Caption) };
+            painter.text(Pos2::new(rect.right() - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER, count.to_string(), font, color);
+        }
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
 /// Frameless accent action inside a pane ("+ Thêm mục", "Gỡ nguồn").
 pub(super) fn text_button(ui: &mut egui::Ui, pal: &ThemePalette, icon: Option<&str>, text: &str, enabled: bool) -> egui::Response {
     let label = match icon {
@@ -667,6 +730,8 @@ pub(super) struct Pane {
     pub(super) closed: bool,
     /// The pane's contents were drawn (false while minimized). Keys such as Esc apply only then.
     pub(super) shown: bool,
+    /// The extra title-bar action of `PaneSpec::action` was clicked.
+    pub(super) action: bool,
 }
 
 /// What a detail pane shows in its title bar and how wide its floating window starts.
@@ -680,6 +745,10 @@ pub(super) struct PaneSpec<'a> {
     pub(super) max_content: f32,
     /// Note color washed over `bg_elevated`.
     pub(super) tint: Option<Color32>,
+    /// Open as the right-hand column until the user unpins it (task details, Lark-style).
+    pub(super) default_pinned: bool,
+    /// Extra title-bar action before Ghim ("Toàn trang"): icon and name.
+    pub(super) action: Option<(&'a str, &'a str)>,
 }
 
 /// Pinned / minimized / maximized choice of one kind of detail window, kept for the session.
@@ -704,6 +773,41 @@ pub(super) fn pane_modal(ctx: &egui::Context) -> bool {
     ctx.screen_rect().width() < SHEET_BELOW
 }
 
+/// Whether the detail window of `kind` shows as the right-hand column (pinned on a window wide
+/// enough to dock).
+pub(super) fn pane_docked(ctx: &egui::Context, kind: &str, default_pinned: bool) -> bool {
+    ctx.screen_rect().width() >= DOCK_MIN_SCREEN
+        && ctx.data(|data| data.get_temp::<PaneState>(pane_state_id(kind))).map_or(default_pinned, |state| state.pinned)
+}
+
+/// "Mở rộng" of a pinned column: unpin it and open the window maximized.
+pub(super) fn pane_expand(ctx: &egui::Context, kind: &str) {
+    let id = pane_state_id(kind);
+    ctx.data_mut(|data| {
+        let mut state: PaneState = data.get_temp(id).unwrap_or_default();
+        state.pinned = false;
+        state.minimized = false;
+        state.maximized = true;
+        data.insert_temp(id, state);
+    });
+}
+
+/// Leave the maximized state: the window floats again at its last size.
+pub(super) fn pane_float(ctx: &egui::Context, kind: &str) {
+    let id = pane_state_id(kind);
+    ctx.data_mut(|data| {
+        let mut state: PaneState = data.get_temp(id).unwrap_or_default();
+        state.maximized = false;
+        state.pinned = false;
+        data.insert_temp(id, state);
+    });
+}
+
+/// Whether the detail window of `kind` is maximized (and neither minimized nor pinned).
+pub(super) fn pane_maximized(ctx: &egui::Context, kind: &str) -> bool {
+    ctx.data(|data| data.get_temp::<PaneState>(pane_state_id(kind))).is_some_and(|state| state.maximized && !state.minimized && !state.pinned)
+}
+
 /// Bring a minimized detail window back, e.g. when another item is opened.
 pub(super) fn pane_restore(ctx: &egui::Context, kind: &str) {
     let id = pane_state_id(kind);
@@ -723,8 +827,9 @@ fn paint_pane_tint(ui: &egui::Ui, tint: Option<Color32>, rounding: f32) {
 
 /// Title bar of a detail window: icon, title, then Ghim · Thu nhỏ · Phóng to · Đóng. `window`
 /// false leaves only Đóng (narrow sheet). Returns true when Đóng was clicked.
-fn pane_title_bar(ui: &mut egui::Ui, pal: &ThemePalette, spec: &PaneSpec, state: &mut PaneState, window: bool, dock_ok: bool) -> bool {
+fn pane_title_bar(ui: &mut egui::Ui, pal: &ThemePalette, spec: &PaneSpec, state: &mut PaneState, window: bool, dock_ok: bool) -> (bool, bool) {
     let mut close = false;
+    let mut action = false;
     let width = ui.available_width();
     ui.allocate_ui_with_layout(Vec2::new(width, PANE_TITLE_HEIGHT), egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.set_min_size(Vec2::new(width, PANE_TITLE_HEIGHT));
@@ -733,7 +838,8 @@ fn pane_title_bar(ui: &mut egui::Ui, pal: &ThemePalette, spec: &PaneSpec, state:
         let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(ICON_SIZE + 4.0), Sense::hover());
         draw_lucide_icon(ui.painter(), icon_rect.center(), spec.icon, ICON_SIZE, pal.text_secondary);
         ui.add_space(6.0);
-        let buttons = if window { 4.0 } else { 1.0 } * (CONTROL_HEIGHT + 2.0) + 12.0;
+        let extra = if spec.action.is_some() { 1.0 } else { 0.0 };
+        let buttons = (if window { 4.0 } else { 1.0 } + extra) * (CONTROL_HEIGHT + 2.0) + 12.0;
         let galley = one_line(ui, spec.title, role_font_weighted(TextRole::Label, Weight::SemiBold), pal.text_primary, ui.available_width() - buttons);
         ui.label(galley);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -742,6 +848,9 @@ fn pane_title_bar(ui: &mut egui::Ui, pal: &ThemePalette, spec: &PaneSpec, state:
                 close = true;
             }
             if !window {
+                if let Some((icon, name)) = spec.action {
+                    action |= icon_button(ui, pal, icon, name, true).clicked();
+                }
                 return;
             }
             let (icon, name) = if state.maximized { (lucide::MINIMIZE_2, "Thu về cỡ cũ") } else { (lucide::MAXIMIZE_2, "Phóng to") };
@@ -766,9 +875,12 @@ fn pane_title_bar(ui: &mut egui::Ui, pal: &ThemePalette, spec: &PaneSpec, state:
             if !dock_ok && !state.pinned {
                 pin.on_disabled_hover_text(hint);
             }
+            if let Some((icon, name)) = spec.action {
+                action |= icon_button(ui, pal, icon, name, true).clicked();
+            }
         });
     });
-    close
+    (close, action)
 }
 
 /// Detail window for the task and note editors. By default it floats over the page (movable,
@@ -783,7 +895,9 @@ pub(super) fn detail_pane(
     add_contents: impl FnOnce(&mut egui::Ui),
 ) -> Pane {
     let state_id = pane_state_id(spec.kind);
-    let mut state: PaneState = ctx.data(|data| data.get_temp(state_id)).unwrap_or_default();
+    let mut state: PaneState = ctx
+        .data(|data| data.get_temp(state_id))
+        .unwrap_or(PaneState { pinned: spec.default_pinned, ..PaneState::default() });
     let was_maximized = state.maximized;
     let screen = ctx.screen_rect();
     // Side panels drawn before this call (the navigation rail) are already taken out.
@@ -791,6 +905,7 @@ pub(super) fn detail_pane(
     let sheet = screen.width() < SHEET_BELOW;
     let dock_ok = screen.width() >= DOCK_MIN_SCREEN;
     let mut closed = false;
+    let mut action = false;
     let mut shown = true;
     let mut contents = Some(add_contents);
     let max_content = spec.max_content;
@@ -833,7 +948,9 @@ pub(super) fn detail_pane(
                         ui.set_max_size(size);
                         ui.spacing_mut().item_spacing.y = 0.0;
                         paint_pane_tint(ui, spec.tint, PANE_ROUNDING);
-                        closed |= pane_title_bar(ui, pal, spec, &mut state, false, false);
+                        let (close, act) = pane_title_bar(ui, pal, spec, &mut state, false, false);
+                        closed |= close;
+                        action |= act;
                         separator(ui);
                         body(ui);
                     });
@@ -847,7 +964,9 @@ pub(super) fn detail_pane(
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 paint_pane_tint(ui, spec.tint, 0.0);
-                closed |= pane_title_bar(ui, pal, spec, &mut state, true, dock_ok);
+                let (close, act) = pane_title_bar(ui, pal, spec, &mut state, true, dock_ok);
+                        closed |= close;
+                        action |= act;
                 separator(ui);
                 body(ui);
             });
@@ -905,7 +1024,9 @@ pub(super) fn detail_pane(
         let shown_window = window.show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             paint_pane_tint(ui, spec.tint, PANE_ROUNDING);
-            closed |= pane_title_bar(ui, pal, spec, &mut state, true, dock_ok);
+            let (close, act) = pane_title_bar(ui, pal, spec, &mut state, true, dock_ok);
+                        closed |= close;
+                        action |= act;
             separator(ui);
             body(ui);
         });
@@ -919,7 +1040,7 @@ pub(super) fn detail_pane(
         state.generation = state.generation.wrapping_add(1);
     }
     ctx.data_mut(|data| data.insert_temp(state_id, state));
-    Pane { closed, shown }
+    Pane { closed, shown, action }
 }
 
 /// Text and state of a `confirm_dialog`.

@@ -260,3 +260,79 @@ fn duplicate_starts_over_and_copy_text_lists_the_checklist() -> Result<()> {
     assert_eq!(task_as_text(&work("Chỉ tiêu đề", None)?), "Chỉ tiêu đề");
     Ok(())
 }
+
+#[test]
+fn my_tasks_entries_split_rows_like_lark() {
+    use zalo_rust::gui::task_board::{quick_counts, QuickView};
+    let rows = [
+        (TaskGroup::Overdue, false),
+        (TaskGroup::Today, true),
+        (TaskGroup::Tomorrow, false),
+        (TaskGroup::ThisWeek, false),
+        (TaskGroup::Later, false),
+        (TaskGroup::NoDeadline, true),
+        (TaskGroup::Done, true),
+    ];
+    // Tất cả, Hôm nay, 7 ngày tới, Quá hạn, Từ tin nhắn, Chưa có hạn, Đã hoàn thành.
+    assert_eq!(quick_counts(&rows), [7, 1, 3, 1, 2, 1, 1]);
+    assert!(!QuickView::FromMessage.matches(TaskGroup::Done, true), "finished tasks leave Từ tin nhắn");
+    assert!(QuickView::Done.matches(TaskGroup::Done, false));
+    assert_eq!(QuickView::Week.quick_group(), Some(TaskGroup::Today));
+    assert_eq!(QuickView::Overdue.quick_group(), None);
+    assert_eq!(QuickView::Week.name(), "7 ngày tới");
+}
+
+#[test]
+fn table_columns_drop_from_the_right_on_narrow_pages() {
+    use zalo_rust::gui::task_board::{TaskColumn, TaskColumns};
+    let columns = TaskColumns::default();
+    assert_eq!(columns.shown().iter().map(|(_, name, _)| *name).collect::<Vec<_>>(), ["Liên quan", "Hạn", "Ưu tiên", "Trạng thái"]);
+    let full = columns.width();
+    assert_eq!(columns.fit(full + 300.0, 240.0), columns);
+    let narrow = columns.fit(full + 100.0, 240.0);
+    assert!(!narrow.related, "Liên quan goes first");
+    assert!(narrow.due && narrow.priority);
+    assert!(!columns.fit(100.0, 240.0).any());
+    let mut with_labels = columns;
+    with_labels.set(TaskColumn::Labels, true);
+    assert!(with_labels.get(TaskColumn::Labels));
+    assert_eq!(with_labels.width(), full + TaskColumns::LABELS_WIDTH + TaskColumns::GAP);
+}
+
+#[test]
+fn extra_columns_and_dragged_widths() {
+    use zalo_rust::gui::task_board::{remind_text, TaskColumn, TaskColumns};
+    let mut columns = TaskColumns::default();
+    columns.set(TaskColumn::Start, true);
+    columns.set(TaskColumn::Location, true);
+    let names: Vec<&str> = columns.shown().iter().map(|(_, name, _)| *name).collect();
+    assert_eq!(names, ["Liên quan", "Địa điểm", "Bắt đầu", "Hạn", "Ưu tiên", "Trạng thái"]);
+    let narrow = columns.fit(columns.width() + 120.0, 240.0);
+    assert!(!narrow.location, "the extra columns go before the standard ones");
+    columns.set_width(TaskColumn::Due, 10.0);
+    assert_eq!(columns.column_width(TaskColumn::Due), TaskColumns::MIN_WIDTH);
+    columns.set_width(TaskColumn::Due, 9_000.0);
+    assert_eq!(columns.column_width(TaskColumn::Due), TaskColumns::MAX_WIDTH);
+    assert_eq!(remind_text(None), "—");
+    assert_eq!(remind_text(Some(0)), "Đúng giờ");
+    assert_eq!(remind_text(Some(15 * 60_000)), "Trước 15 phút");
+    assert_eq!(remind_text(Some(2 * 3_600_000)), "Trước 2 giờ");
+    assert_eq!(remind_text(Some(86_400_000)), "Trước 1 ngày");
+}
+
+#[test]
+fn saved_column_widths_come_back_within_limits() {
+    use zalo_rust::gui::task_board::{TaskColumn, TaskColumns};
+    let mut columns = TaskColumns::default();
+    columns.set_width(TaskColumn::Due, 200.0);
+    let saved = columns.widths.to_vec();
+    let mut next = TaskColumns::default();
+    next.restore_widths(&saved);
+    assert_eq!(next.column_width(TaskColumn::Due), 200.0);
+    let mut odd = TaskColumns::default();
+    odd.restore_widths(&[300, 300]);
+    assert_eq!(odd, TaskColumns::default(), "a list from another version is ignored");
+    let mut wild = TaskColumns::default();
+    wild.restore_widths(&[u16::MAX; TaskColumn::COUNT]);
+    assert_eq!(wild.column_width(TaskColumn::State), TaskColumns::MAX_WIDTH);
+}

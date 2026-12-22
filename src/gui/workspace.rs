@@ -1732,7 +1732,7 @@ impl ZaloGuiApp {
                                             }
                                             // Nút mở quản lý folders.
                                             if ui
-                                                .small_button("⚙").widen_hit(ui)
+                                                .small_button(lucide::SETTINGS).widen_hit(ui)
                                                 .on_hover_text_named("Quản lý thư mục hội thoại")
                                                 .clicked()
                                             {
@@ -3444,13 +3444,12 @@ impl ZaloGuiApp {
                             self.acct.dialogs.schedule_modal_open = true;
                         }
                         ThreadCtxAction::DeleteConv(tid, tname, is_group, last_msg_id) => {
-                            let scheduled = crate::store::MessageStore::open(
-                                &crate::store::db_path_for_account(&self.user_uin),
-                            )
-                            .and_then(|st| crate::scheduler::count_cancellable_for_thread(&st.conn, &tid, is_group))
-                            .ok();
-                            self.acct.dialogs.pending_delete_thread =
-                                Some((tid, tname, is_group, last_msg_id, scheduled));
+                            self.request_store_read(crate::store_reads::StoreReadKind::DeleteThreadConfirm {
+                                thread_id: tid,
+                                thread_name: tname,
+                                is_group,
+                                last_msg_id,
+                            });
                         }
                         ThreadCtxAction::LeaveGroup(idx, tid, tname) => {
                             self.acct.dialogs.pending_leave_group = Some((idx, tid, tname));
@@ -4574,12 +4573,14 @@ impl ZaloGuiApp {
                                         }
                                     } else {
                                         if group_members.len() > 5 {
-                                            ui.add(
-                                                egui::TextEdit::singleline(
-                                                    &mut self.group_member_search,
-                                                )
-                                                .hint_text("🔍 Tìm thành viên…")
-                                                .margin(Margin::symmetric(6.0, 3.0)),
+                                            let width = ui.available_width();
+                                            controls::search_field(
+                                                ui,
+                                                pal,
+                                                &mut self.group_member_search,
+                                                "Tìm thành viên…",
+                                                "Tìm thành viên nhóm",
+                                                width,
                                             );
                                             ui.add_space(4.0);
                                         }
@@ -5171,29 +5172,32 @@ impl ZaloGuiApp {
                                         let enter_pressed = iresp.lost_focus()
                                             && ui.input(|i| i.key_pressed(egui::Key::Enter));
                                         if add_clicked || enter_pressed {
-                                            let kw = watch_input.trim().to_string();
-                                            if !kw.is_empty() {
-                                                let db =
-                                                    crate::store::db_path_for_account(&self.user_uin);
-                                                let added = crate::store::MessageStore::open(&db)
-                                                    .map(|mut s| {
-                                                        s.add_group_watch(&ws_id, &kw)
-                                                    })
-                                                    .unwrap_or(Ok(false));
-                                                match added {
-                                                    Ok(true) => {
-                                                        let list =
-                                                            crate::store::MessageStore::open(&db)
-                                                                .map(|s| {
-                                                                    s.list_group_watch(&ws_id)
-                                                                })
-                                                                .unwrap_or_default();
+                                            let existing = self
+                                                .acct.workspace.group_watch_cache
+                                                .get(&ws_id)
+                                                .cloned()
+                                                .unwrap_or_default();
+                                            if !watch_input.trim().is_empty() {
+                                                match crate::store_reads::watch_keyword_to_add(&existing, &watch_input) {
+                                                    Some(kw) => {
+                                                        let mut list = existing;
+                                                        list.push(kw.clone());
+                                                        list.sort();
                                                         self.acct.workspace.group_watch_cache
                                                             .insert(ws_id.clone(), list);
+                                                        let db = crate::store::db_path_for_account(&self.user_uin);
+                                                        let (tid, word) = (ws_id.clone(), kw.clone());
+                                                        crate::store_jobs::shared().submit(db, "gui::add_group_watch", move |st| {
+                                                            st.add_group_watch(&tid, &word).map(|_| ())
+                                                        });
+                                                        self.request_store_read(crate::store_reads::StoreReadKind::GroupWatch {
+                                                            thread_id: ws_id.clone(),
+                                                            added: Some(kw),
+                                                        });
                                                         watch_input.clear();
                                                         iresp.request_focus();
                                                     }
-                                                    _ => {
+                                                    None => {
                                                         self.show_toast_kind(
                                                             "Từ khóa đã có hoặc lưu thất bại",
                                                             super::toast::ToastKind::Warning,
@@ -5214,7 +5218,7 @@ impl ZaloGuiApp {
                                     for kw in &kws {
                                         ui.horizontal(|ui| {
                                             ui.label(
-                                                RichText::new(format!("🔎 {kw}"))
+                                                RichText::new(format!("{} {kw}", lucide::SEARCH))
                                                     .role(TextRole::Label)
                                                     .color(pal.text_secondary),
                                             );
@@ -5224,7 +5228,7 @@ impl ZaloGuiApp {
                                                     if ui
                                                         .add(
                                                             egui::Button::new(
-                                                                RichText::new("✕")
+                                                                RichText::new(lucide::X)
                                                                     .icon_size(10.5)
                                                                     .color(pal.text_muted),
                                                             )
@@ -5242,16 +5246,19 @@ impl ZaloGuiApp {
                                         });
                                     }
                                     if let Some(kw) = removed_kw {
-                                        let db = crate::store::db_path_for_account(&self.user_uin);
-                                        if let Ok(mut s) =
-                                            crate::store::MessageStore::open(&db)
-                                        {
-                                            let _ = s.remove_group_watch(&ws_id, &kw);
-                                            self.acct.workspace.group_watch_cache.insert(
-                                                ws_id.clone(),
-                                                s.list_group_watch(&ws_id),
-                                            );
+                                        let norm = kw.trim().to_lowercase();
+                                        if let Some(list) = self.acct.workspace.group_watch_cache.get_mut(&ws_id) {
+                                            list.retain(|k| k.trim().to_lowercase() != norm);
                                         }
+                                        let db = crate::store::db_path_for_account(&self.user_uin);
+                                        let tid = ws_id.clone();
+                                        crate::store_jobs::shared().submit(db, "gui::remove_group_watch", move |st| {
+                                            st.remove_group_watch(&tid, &kw)
+                                        });
+                                        self.request_store_read(crate::store_reads::StoreReadKind::GroupWatch {
+                                            thread_id: ws_id.clone(),
+                                            added: None,
+                                        });
                                     }
                                     // Tin khớp mới nhất (10 tin, click nhảy tới tin dùng QuoteJump).
                                     if !kws.is_empty() {
@@ -6022,7 +6029,7 @@ impl ZaloGuiApp {
                                         };
                                         let v_resp = clickable_full_row(ui, pal, |ui| {
                                             ui.label(
-                                                RichText::new("⏱")
+                                                RichText::new(lucide::TIMER)
                                                     .icon_size(14.0)
                                                     .color(pal.text_muted),
                                             );
@@ -6049,7 +6056,7 @@ impl ZaloGuiApp {
                                         // Row 2: Ẩn trò chuyện + Toggle Switch
                                         ui.horizontal(|ui| {
                                             ui.label(
-                                                RichText::new("👁")
+                                                RichText::new(lucide::EYE_OFF)
                                                     .icon_size(13.5)
                                                     .color(pal.text_secondary),
                                             );
@@ -6794,9 +6801,9 @@ impl ZaloGuiApp {
                                                     .or(self.acct.thread_data.threads.get(self.acct.thread_data.selected_thread_index).and_then(|t| t.presentation.member_count).map(|c| c as usize))
                                                     .unwrap_or(0);
                                                 let txt = if m_cnt > 0 {
-                                                    format!("👥 {m_cnt} thành viên")
+                                                    format!("{} {m_cnt} thành viên", lucide::USERS)
                                                 } else if self.acct.thread_data.fetching_group_members.contains(&thread_id) {
-                                                    "👥 Đang tải thành viên…".into()
+                                                    format!("{} Đang tải thành viên…", lucide::USERS)
                                                 } else {
                                                     "Nhóm trò chuyện".into()
                                                 };
@@ -8916,6 +8923,9 @@ impl ZaloGuiApp {
                                 BubbleAction::AddToNote => {
                                     self.open_message_note(ctx, &thread_id, &m);
                                 }
+                                BubbleAction::QuoteToNote => {
+                                    self.quote_message_into_note(&thread_id, &m);
+                                }
                                 BubbleAction::ScheduleReminder => {
                                     let snippet = m.text.trim();
                                     if self.acct.composer.input_message.trim().is_empty() && !snippet.is_empty() {
@@ -9720,13 +9730,7 @@ impl ZaloGuiApp {
                                 });
                             });
                         if let Some(cid) = cancel_sched_id {
-                            let db = crate::store::db_path_for_account(&self.user_uin);
-                            match crate::scheduler::cancel_scheduled_message(&db, cid) {
-                                Ok(true) => self.show_toast("Đã hủy tin nhắn hẹn giờ"),
-                                Ok(false) => self.show_toast("Không tìm thấy tin nhắn có thể hủy"),
-                                Err(error) => self.show_toast(error.to_string()),
-                            }
-                            self.refresh_scheduled_items();
+                            self.queue_dialog_write(crate::store_writes::StoreWriteKind::ScheduleCancel { id: cid });
                         }
                         if open_sched_mgr {
                             self.acct.dialogs.schedule_modal_open = true;
@@ -11046,7 +11050,7 @@ impl ZaloGuiApp {
         self.bind_script_panel(&tid);
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("⚙️ Scripts")
+                RichText::new(format!("{} Scripts", lucide::SETTINGS))
                     .role(TextRole::Label)
                     .color(pal.text_primary)
                     .strong(),
@@ -11224,7 +11228,7 @@ impl ZaloGuiApp {
                     if ui
                         .add(
                             egui::Button::new(
-                                RichText::new("✕").icon_size(10.5).color(pal.text_muted),
+                                RichText::new(lucide::X).icon_size(10.5).color(pal.text_muted),
                             )
                             .fill(Color32::TRANSPARENT)
                             .frame(false),
@@ -11516,7 +11520,7 @@ impl ZaloGuiApp {
             if ui
                 .add(
                     egui::Button::new(
-                        RichText::new("💾 Lưu").role(TextRole::Label).color(pal.primary_hover),
+                        RichText::new(format!("{} Lưu", lucide::SAVE)).role(TextRole::Label).color(pal.primary_hover),
                     )
                     .fill(pal.soft_tint(pal.primary))
                     .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)))
@@ -11545,7 +11549,7 @@ impl ZaloGuiApp {
                 && ui
                     .add(
                         egui::Button::new(
-                            RichText::new("✕ Xóa").role(TextRole::Caption).color(pal.text_muted),
+                            RichText::new(format!("{} Xóa", lucide::TRASH_2)).role(TextRole::Caption).color(pal.text_muted),
                         )
                         .fill(Color32::TRANSPARENT)
                         .frame(false),
@@ -12646,7 +12650,7 @@ impl ZaloGuiApp {
 
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new("👥  NHẮC ĐẾN THÀNH VIÊN (@mention)")
+                                RichText::new(format!("{}  NHẮC ĐẾN THÀNH VIÊN (@mention)", lucide::USERS))
                                     .role(TextRole::Label)
                                     .color(pal.primary_text)
                                     .strong(),
@@ -13108,30 +13112,23 @@ impl ZaloGuiApp {
         self.refresh_draft_reminder_cache();
     }
 
-    /// Lưu 1 reminder vào SQLite (gọi từ picker/modal). Trả `Ok(())` hoặc message lỗi.
+    /// Queue a reminder for the picked message on the store writer (from the picker or modal).
+    /// The picker closes and the toast shows when the write is back; `Err` only when nothing
+    /// was queued.
     pub(super) fn save_reminder_at(&mut self, due_at: i64) -> Result<(), String> {
         let (thread_id, msg_id, preview) = match self.acct.dialogs.remind_pick_msg.clone() {
             Some(v) => v,
             None => return Err("Chưa chọn tin nhắn để nhắc".into()),
         };
         let now_sec = crate::login::unix_now();
-        let db = crate::store::db_path_for_account(&self.user_uin);
-        match crate::store::MessageStore::open(&db) {
-            Ok(mut st) => match st.add_reminder(&thread_id, &msg_id, due_at, &preview, now_sec) {
-                Ok(_) => {
-                    self.acct.dialogs.remind_pick_msg = None;
-                    self.acct.dialogs.remind_custom_open = false;
-                    self.acct.dialogs.remind_custom_input.clear();
-                    self.refresh_draft_reminder_cache();
-                    self.show_toast(format!(
-                        "⏰ Sẽ nhắc lại lúc {}",
-                        crate::scheduler::format_reminder_time(due_at, now_sec)
-                    ));
-                    Ok(())
-                }
-                Err(e) => Err(e.to_string()),
-            },
-            Err(e) => Err(e.to_string()),
+        if self.acct.dialogs.store_writes_in_flight > 0 {
+            return Err("Đang lưu thao tác trước. Hãy thử lại sau giây lát.".into());
+        }
+        let kind = crate::store_writes::StoreWriteKind::ReminderAdd { thread_id, msg_id, due_at, preview, now_sec };
+        if self.queue_dialog_write(kind) {
+            Ok(())
+        } else {
+            Err("Tài khoản hiện tại không hợp lệ".into())
         }
     }
 
@@ -13353,7 +13350,7 @@ impl ZaloGuiApp {
                                     if ui.small_button("Xem").widen_hit(ui).clicked() {
                                         jump = Some((r.thread_id.clone(), r.msg_id.clone()));
                                     }
-                                    if ui.small_button("🗑 Xoá").widen_hit(ui).clicked() {
+                                    if ui.small_button(format!("{} Xoá", lucide::TRASH_2)).widen_hit(ui).clicked() {
                                         del = Some(r.id);
                                     }
                                 });
@@ -13372,9 +13369,8 @@ impl ZaloGuiApp {
             }
             if let Some(id) = del {
                 let db = crate::store::db_path_for_account(&self.user_uin);
-                if let Ok(mut st) = crate::store::MessageStore::open(&db) {
-                    let _ = st.delete_reminder(id);
-                }
+                crate::store_jobs::shared()
+                    .submit(db, "gui::delete_reminder", move |st| st.delete_reminder(id).map(|_| ()));
                 self.refresh_draft_reminder_cache();
             }
             if close {

@@ -104,6 +104,9 @@ pub(crate) struct OpenDialogsState {
     pub(super) remind_custom_input: String,
     pub(super) schedule_modal_open: bool,
     pub(super) schedule_editing_id: Option<i64>,
+    /// Schedule and reminder writes queued and not back yet. Their buttons wait meanwhile, so
+    /// a second click cannot queue the same message or reminder twice.
+    pub(super) store_writes_in_flight: usize,
     pub(super) phone_modal_open: bool,
     pub(super) phone_lookup_loading: bool,
     pub(super) phone_lookup_result: Option<crate::chat::PhoneLookupResult>,

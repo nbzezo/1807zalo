@@ -1,0 +1,13 @@
+src/gui.rs:3939 fn=new
+src/gui/modals.rs:2882 fn=render_phone_lookup_modal
+src/gui/modals.rs:8230 fn=render_schedule_modal
+src/gui/note_stickies.rs:49 fn=with_notes
+src/gui/personal_notes.rs:646 fn=discard_note_files
+src/gui/personal_notes.rs:720 fn=flush_personal_note
+src/gui/personal_notes.rs:760 fn=flush_all_personal_notes
+src/gui/personal_notes.rs:892 fn=load_personal_notes
+src/gui/personal_notes.rs:986 fn=begin_note_import
+src/gui/personal_notes.rs:2183 fn=render_note_editor
+src/gui/personal_notes.rs:2693 fn=render_note_editor
+src/gui/shared_labels.rs:83 fn=load_shared_labels
+src/gui/shared_labels.rs:118 fn=change_labels

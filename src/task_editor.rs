@@ -15,7 +15,12 @@ pub struct TaskEditor {
     pub error: String,
     pub operation: Option<(String, PersonalTask)>,
     pub file_candidates: Vec<NoteAttachment>,
+    /// What the form held when `operation` was prepared, to tell later edits apart.
+    sent_form: Option<EditorForm>,
 }
+
+/// The editable state of a [`TaskEditor`]: the task, both time fields and the files.
+type EditorForm = (PersonalTask, String, String, Vec<NoteAttachment>);
 
 pub fn message_quote(text: &str) -> String {
     text.chars().take(240).collect()
@@ -63,7 +68,55 @@ impl TaskEditor {
             due,
             error: String::new(),
             operation: None,
+            sent_form: None,
         }
+    }
+
+    fn form(&self) -> EditorForm {
+        (self.task.clone(), self.start.clone(), self.due.clone(), self.file_candidates.clone())
+    }
+
+    /// Take in a save that left the editor open (the detail panel saves as you go): the stored
+    /// task becomes the baseline, and edits made while the save was in flight stay on top.
+    pub fn accept_saved(&mut self, saved: PersonalTask) {
+        let untouched = self.operation.is_some() && self.sent_form.as_ref() == Some(&self.form());
+        self.operation = None;
+        self.sent_form = None;
+        self.imported = false;
+        self.initial_start = format_time(saved.content.start_at_ms);
+        self.initial_due = format_time(saved.content.due_at_ms);
+        if untouched {
+            self.start = self.initial_start.clone();
+            self.due = self.initial_due.clone();
+            self.file_candidates = saved.attachments.clone();
+            self.task = saved.clone();
+        } else {
+            self.task.id = saved.id;
+            self.task.revision = saved.revision;
+            self.task.updated_at_ms = saved.updated_at_ms;
+        }
+        self.original = saved;
+    }
+
+    /// Whether the form changed since the save in flight was prepared.
+    pub fn edited_since_sent(&self) -> bool {
+        self.sent_form.as_ref().is_some_and(|sent| *sent != self.form())
+    }
+
+    /// Drop a prepared save that was never sent (the user cancelled a question about it).
+    pub fn cancel_save(&mut self) {
+        self.operation = None;
+        self.sent_form = None;
+    }
+
+    /// Whether saving now marks a task completed that was not completed before.
+    pub fn completes(&self) -> bool {
+        self.task.content.state == crate::personal_tasks::TaskState::Completed && self.original.content.state != crate::personal_tasks::TaskState::Completed
+    }
+
+    /// Whether the editor is waiting for, or unsure of, a save it sent.
+    pub fn saving(&self) -> bool {
+        self.operation.is_some()
     }
     pub fn new_import(task: PersonalTask) -> Self {
         let mut editor = Self::new(task);
@@ -129,6 +182,7 @@ impl TaskEditor {
         let token: String = random.iter().map(|b| format!("{b:02x}")).collect();
         let operation = (token, task);
         self.operation = Some(operation.clone());
+        self.sent_form = Some(self.form());
         Ok(operation)
     }
 }

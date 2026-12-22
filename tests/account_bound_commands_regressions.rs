@@ -285,7 +285,8 @@ fn every_send_entry_point_is_gated_while_switching() {
     assert!(between(&ws, "pub(super) fn finish_voice_recording(", "self.acct.composer.voice_recorder.take()").contains("send_gate_closed"));
     assert_eq!(stickers.matches("self.send_gate_closed()").count(), 2);
     assert!(modals.contains("if submit_share && !self.send_gate_closed() {"));
-    assert!(between(&modals, "let action_send_now = ", "cancel_scheduled_message").contains("send_gate_closed"));
+    // P4d: "Gửi ngay" now takes the stored row (`take_scheduled_for_send`); the gate still comes first.
+    assert!(between(&modals, "let action_send_now = ", "take_scheduled_for_send").contains("send_gate_closed"));
     assert!(modals.contains("let send_open = crate::account_bind::send_allowed(self.account_switch_in_flight);"));
 }
 
