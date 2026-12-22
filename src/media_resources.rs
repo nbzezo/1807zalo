@@ -364,6 +364,19 @@ impl ResourceLru {
     ) -> Vec<String> {
         self.insert_with_policy(key, bytes, protected, true)
     }
+    /// Insert `key` and add it to `painted` (the textures drawn last frame) so it is protected,
+    /// together with the painted set, from this and later evictions until the next frame replaces
+    /// the set. Textures arriving in one batch then cannot evict each other before their first
+    /// paint, which made the image viewer reload them forever.
+    pub fn insert_until_painted(
+        &mut self,
+        key: String,
+        bytes: u64,
+        painted: &mut std::collections::HashSet<String>,
+    ) -> Vec<String> {
+        painted.insert(key.clone());
+        self.insert_protecting(key, bytes, painted)
+    }
     /// Evict oldest entries not in `protected` until `used <= target_budget`.
     pub fn shrink_to_budget(
         &mut self,

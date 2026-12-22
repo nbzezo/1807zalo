@@ -5048,9 +5048,9 @@ fn render_voice_card(
             pal.primary_fg,
         );
         if play_resp.clicked() {
-            if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
+            if let Some(url) = msg.voice_playback_url() {
                 action = Some(BubbleAction::PlayVoice {
-                    url: url.to_string(),
+                    url,
                     file_name: file_name.to_string(),
                     msg_id: msg.id.clone(),
                 });
@@ -5412,21 +5412,7 @@ fn voice_duration_secs(msg: &ChatMessage) -> Option<u64> {
             .and_then(|a| a.first())
             .or(Some(v))
     });
-    from_src.and_then(|node| {
-        let raw: u64 = node
-            .get("duration")
-            .or_else(|| node.get("dur"))
-            .or_else(|| node.get("time"))
-            .and_then(|d| match d {
-                serde_json::Value::Number(n) => {
-                    n.as_u64().or_else(|| n.as_i64().map(|i| i.max(0) as u64))
-                }
-                serde_json::Value::String(s) => s.trim().parse::<u64>().ok(),
-                _ => None,
-            })?;
-        // Params voice Zalo là ms (vd 1610); >3600 thì chắc chắn là ms.
-        Some(if raw > 3600 { raw / 1000 } else { raw })
-    })
+    from_src.and_then(crate::chat::voice_duration_secs_from_value)
 }
 
 fn format_duration_mmss(secs: Option<u64>) -> String {
@@ -7645,7 +7631,9 @@ pub(super) fn bubble_context_menu(
                                     .clicked()
                                 {
                                     action = Some(BubbleAction::PlayVoice {
-                                        url: remote_url.to_string(),
+                                        url: msg
+                                            .voice_playback_url()
+                                            .unwrap_or_else(|| remote_url.to_string()),
                                         file_name: resolved_name.clone(),
                                         msg_id: msg.id.clone(),
                                     });

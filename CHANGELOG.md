@@ -5,9 +5,26 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-21
+
+### Thêm mới
+
+- **Báo lỗi đăng nhập rõ ràng**: Đăng nhập bằng mật khẩu thất bại thì hiện lý do bằng tiếng Việt kèm cách xử lý, thay cho thông báo lỗi kỹ thuật thô: không kết nối được máy chủ, máy chủ bận, đăng nhập quá nhiều lần, phiên bản ứng dụng chưa tương thích, không lấy được thông tin tài khoản, hoặc máy chủ từ chối (kèm mã lỗi). Bản phát hành ghi chi tiết lỗi vào tệp `login_errors.log` trong thư mục dữ liệu để hỗ trợ tra cứu; mật khẩu, cookie, khoá phiên và các thông tin nhạy cảm khác được che trước khi ghi.
+
 ### Giao diện
 
+- **Biểu tượng thống nhất**: Các nút và nhãn trước đây dùng emoji (bảng thông tin hội thoại, kịch bản, hẹn giờ gửi, mục đã lưu, trình xem tệp, bong bóng tin nhắn, cảm xúc) nay dùng bộ biểu tượng Lucide chung. Ô tìm kiếm trong danh sách thành viên nhóm và trong xem trước tài liệu dùng khung tìm kiếm chuẩn.
+
 - **Logo mới tông cam đồng**: Icon ứng dụng đổi sang logo Zalo màu cam đồng, chuyển màu chéo từ cam (#DA4C00) ở góc trên trái sang đồng sẫm ở góc dưới phải; bong bóng và chữ vẫn trắng. Ở cỡ nhỏ (thanh tiêu đề, khay hệ thống, icon ≤ 48px) chỉ giữ chữ "Z" phóng to cho dễ nhìn. Áp dụng cho cửa sổ, taskbar (kể cả badge tin chưa đọc), khay hệ thống, file `.exe` và các gói `.deb`/`.rpm`/AppImage/DMG. Logo được tạo lại bằng `scripts/generate_logo.py` từ logo Zalo gốc.
+
+### Cải thiện
+
+- **Giao diện không khựng khi lưu**: Lưu nháp, lời nhắc, lịch hẹn gửi tin, theo dõi nhóm, ghi chú nhóm và bảng ghi chú cá nhân (lưu thẻ, hoàn tác, sắp xếp, xoá vĩnh viễn) chạy ở nền thay vì trên luồng giao diện. Nháp vừa xoá không bị khôi phục nhầm; lưu thất bại thì có thông báo.
+
+### Sửa lỗi
+
+- **Sao chép tin ảnh**: "Sao chép tin nhắn" trên tin ảnh hoặc tệp ảnh nay chép chính bức ảnh vào bộ nhớ tạm (giống "Sao chép ảnh"), không còn chép chữ "[Hình ảnh]".
+- **MCP: tin chưa đọc của hội thoại đã gắn**: `zalo_list_unread` cho client gắn với một hội thoại không còn trả về rỗng khi hội thoại đó nằm sau hơn 500 hội thoại chưa đọc khác.
 
 ## [0.14.1] - 2026-12-21
 
