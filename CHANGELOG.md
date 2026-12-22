@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-22
+
 ### Thêm mới
 
 - **Chọn cảm xúc ngay trên tin nhắn**: Trỏ vào icon tim cạnh tin nhắn để chọn một trong 6 cảm xúc; bấm "+" để chọn thêm 18 cảm xúc khác.
