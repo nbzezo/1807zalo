@@ -806,7 +806,7 @@ pub fn can_edit_message(msg: &ChatMessage, now_ms: i64) -> bool {
     if !msg.is_outgoing {
         return false;
     }
-    if msg.sticker_id.is_some() {
+    if msg.sticker_id.is_some() || msg.kind == crate::message_model::MessageKind::Contact {
         return false;
     }
     if msg.link_url.as_deref().is_some_and(|u| !u.is_empty()) {
@@ -2231,7 +2231,7 @@ pub fn load_threads_cache_for(uin: &str) -> Vec<Thread> {
             if let Ok(text) = std::fs::read_to_string(&acc_path) {
                 if let Ok(mut threads) = serde_json::from_str::<Vec<Thread>>(&text) {
                     deduplicate_threads(&mut threads, None);
-                    repair_poll_notices(&mut threads);
+                    repair_cached_messages(&mut threads);
                     prune_invalid_placeholder_threads(&mut threads);
                     return threads;
                 }
@@ -2246,7 +2246,7 @@ pub fn load_threads_cache_for(uin: &str) -> Vec<Thread> {
         if let Ok(text) = std::fs::read_to_string("threads_cache.json") {
             if let Ok(mut threads) = serde_json::from_str::<Vec<Thread>>(&text) {
                 deduplicate_threads(&mut threads, None);
-                repair_poll_notices(&mut threads);
+                repair_cached_messages(&mut threads);
                 prune_invalid_placeholder_threads(&mut threads);
                 return threads;
             }
@@ -2341,9 +2341,12 @@ pub(crate) fn poll_notice_text(content: &Value, actor: &str) -> Option<String> {
 }
 
 /// Cached threads saved before poll events were parsed hold them as "[Hình ảnh]" text.
-/// Rebuild the notice from the raw wire content kept in `wire_ref`.
-pub(crate) fn repair_poll_notices(threads: &mut [Thread]) {
+/// Rebuild the notice from the raw wire content kept in `wire_ref`. Contact cards cached as a
+/// photo with a JSON caption are rebuilt in the same pass.
+pub(crate) fn repair_cached_messages(threads: &mut [Thread]) {
     for msg in threads.iter_mut().flat_map(|t| t.messages.iter_mut()) {
+        let known_contact = msg.kind == crate::message_model::MessageKind::Contact;
+        crate::contact_card::normalize(msg, known_contact);
         let is_poll =
             msg.wire_ref.original_type.as_ref().and_then(Value::as_str) == Some("group.poll");
         if !is_poll {
@@ -6007,6 +6010,9 @@ pub(crate) fn quote_preview_text(quoted: &ChatMessage) -> String {
             .or_else(|| clean_media_quote_caption(quoted.link_desc.as_deref(), false, &["Video"]));
         return format_media_quote_label("[Video]", None, cap);
     }
+    if quoted.kind == crate::message_model::MessageKind::Contact {
+        return raw_text.to_string();
+    }
     let is_photo_like = quoted.kind == crate::message_model::MessageKind::Photo
         || quoted.kind == crate::message_model::MessageKind::Gif
         || quoted.link_src.as_deref() == Some("Hình ảnh Zalo")
@@ -6248,7 +6254,8 @@ fn resolve_quote_text(q: &Value) -> Option<String> {
         return Some(format_media_quote_label("[Video]", None, cap));
     }
 
-    let is_contact_or_call = matches!(q_type.as_str(), "chat.contact" | "contact");
+    let is_contact_or_call = matches!(q_type.as_str(), "chat.contact" | "contact")
+        || crate::contact_card::is_contact_action(&attach_action);
     if is_contact_or_call {
         if attach_action == "recommened.link" {
             let fallback = clean_quote_text_candidate(
@@ -10809,7 +10816,12 @@ pub(crate) fn parse_chat_message_for_account(
         crate::message_model::MessageKind::Text
     };
 
-    Some(ChatMessage {
+    let is_contact_action = raw_content_val
+        .and_then(parse_embedded_json)
+        .and_then(|c| c.get("action").and_then(Value::as_str).map(crate::contact_card::is_contact_action))
+        .unwrap_or(false);
+
+    let mut message = ChatMessage {
         kind: msg_kind,
         id: msg_id,
         client_message_id: parsed_client_id,
@@ -10857,7 +10869,11 @@ pub(crate) fn parse_chat_message_for_account(
         history_source,
 
         ..Default::default()
-    })
+    };
+    if !is_undo_type {
+        crate::contact_card::normalize(&mut message, is_contact_action);
+    }
+    Some(message)
 }
 
 fn extract_reactions(it: &Value) -> Vec<String> {

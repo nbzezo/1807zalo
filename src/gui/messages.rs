@@ -2512,6 +2512,101 @@ fn sanitize_message_markers(text: &str) -> String {
     out
 }
 
+/// Width of the contact card content inside its bubble.
+const CONTACT_CARD_WIDTH: f32 = 280.0;
+
+/// Contact card: avatar, name and phone number with a copy button.
+fn render_contact_card(
+    ui: &mut egui::Ui,
+    msg: &ChatMessage,
+    pal: &ThemePalette,
+    max_text_width: f32,
+    sticker_textures: &HashMap<String, TextureHandle>,
+    loading_stickers: &mut HashSet<String>,
+    failed_stickers: &HashMap<String, (u8, std::time::Instant)>,
+) {
+    let non_empty = |v: Option<&'_ str>| v.map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+    let detail = non_empty(msg.link_desc.as_deref());
+    let name = non_empty(msg.link_title.as_deref())
+        .or_else(|| detail.clone())
+        .or_else(|| non_empty(strip_recall_prefix(msg.text.trim()).strip_prefix(crate::contact_card::CONTACT_TEXT_PREFIX)))
+        .unwrap_or_else(|| "Người dùng Zalo".to_string());
+    egui::Frame::none()
+        .fill(pal.bg_elevated)
+        .stroke(Stroke::new(1.0_f32, pal.border))
+        .rounding(Rounding::same(8.0))
+        .inner_margin(Margin::symmetric(10.0, 8.0))
+        .show(ui, |ui| {
+            ui.set_width((max_text_width.min(CONTACT_CARD_WIDTH) - 22.0).max(0.0));
+            ui.horizontal(|ui| {
+                let size = Vec2::splat(44.0);
+                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                let mut texture = None;
+                if let Some(url) = msg.link_thumb.as_deref().filter(|u| u.starts_with("https://") || u.starts_with("http://")) {
+                    let key = crate::gui::thumb_cache_key(url);
+                    crate::gui::queue_sticker_fetch(
+                        sticker_textures,
+                        loading_stickers,
+                        failed_stickers,
+                        key.clone(),
+                        url.to_string(),
+                    );
+                    texture = sticker_textures.get(&key).filter(|t| t.size()[0] > 2 && t.size()[1] > 2);
+                }
+                if let Some(tex) = texture {
+                    let [tw, th] = tex.size();
+                    egui::Image::new(tex)
+                        .uv(cover_uv_for(tw as f32, th as f32, 1.0))
+                        .fit_to_exact_size(size)
+                        .maintain_aspect_ratio(false)
+                        .rounding(Rounding::same(size.x / 2.0))
+                        .paint_at(ui, rect);
+                } else {
+                    ui.painter().circle_filled(rect.center(), size.x / 2.0, pal.border);
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        lucide::USER,
+                        role_font(TextRole::Title),
+                        pal.text_muted,
+                    );
+                }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&name).role(TextRole::Body).color(pal.text_primary).strong(),
+                        )
+                        .truncate(),
+                    );
+                    if let Some(detail) = detail.as_deref().filter(|d| *d != name) {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(detail).role(TextRole::Body).color(pal.text_primary),
+                            )
+                            .wrap(),
+                        );
+                    }
+                    ui.label(
+                        RichText::new(crate::contact_card::CONTACT_LINK_SRC)
+                            .role(TextRole::Caption)
+                            .color(pal.text_muted),
+                    );
+                });
+            });
+            if let Some(phone) = detail.filter(|d| crate::contact_card::is_phone_number(d)) {
+                ui.add_space(4.0);
+                if ui
+                    .small_button(format!("{} Sao chép số", lucide::COPY))
+                    .widen_hit(ui)
+                    .clicked()
+                {
+                    ui.ctx().copy_text(phone);
+                }
+            }
+        });
+}
+
 pub(super) struct MessageBodyOpts<'a> {
     pub thread_name: &'a str,
     pub pal: &'a ThemePalette,
@@ -3052,30 +3147,16 @@ pub(super) fn render_message_body(
             });
         return None;
     }
-    if msg.kind == crate::message_model::MessageKind::Contact
-        || card_text.starts_with("[Danh thiếp]")
-    {
-        egui::Frame::none()
-            .fill(pal.bg_elevated)
-            .stroke(Stroke::new(1.0_f32, pal.border))
-            .rounding(Rounding::same(8.0))
-            .inner_margin(Margin::symmetric(10.0, 7.0))
-            .show(ui, |ui| {
-                ui.set_max_width(max_text_width);
-                ui.label(
-                    RichText::new(format!("{} Danh thiếp Zalo", lucide::USER))
-                        .role(TextRole::Body)
-                        .color(text_col)
-                        .strong(),
-                );
-                let detail = card_text
-                    .strip_prefix("[Danh thiếp]")
-                    .unwrap_or(card_text)
-                    .trim();
-                if !detail.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(detail).role(TextRole::Label).color(meta_col)).wrap());
-                }
-            });
+    if msg.kind == crate::message_model::MessageKind::Contact {
+        render_contact_card(
+            ui,
+            msg,
+            pal,
+            max_text_width,
+            sticker_textures,
+            loading_stickers,
+            failed_stickers,
+        );
         return None;
     }
     if card_text.starts_with("[Khảo sát]")
@@ -5909,8 +5990,10 @@ fn render_photo_album_grid(
 }
 
 pub(super) fn is_zalo_photo_message(msg: &ChatMessage) -> bool {
-    if msg.kind == crate::message_model::MessageKind::Location
-        || is_sticker_message(msg).is_some()
+    if matches!(
+        msg.kind,
+        crate::message_model::MessageKind::Location | crate::message_model::MessageKind::Contact
+    ) || is_sticker_message(msg).is_some()
         || is_zalo_file_or_video_message(msg)
     {
         return false;
@@ -6181,7 +6264,9 @@ pub(super) fn render_chat_bubble(
         && !is_oa_card
         && !is_location_card
         && extract_message_link_view(msg).is_some();
+    let is_contact_card = !suppress_cards && msg.kind == crate::message_model::MessageKind::Contact;
     let has_interactive_card = is_call_card
+        || is_contact_card
         || is_oa_card
         || is_location_card
         || has_link_card
@@ -6265,6 +6350,8 @@ pub(super) fn render_chat_bubble(
             oa_card_has_banner(oa_card),
             !oa_card.items.is_empty(),
         )
+    } else if is_contact_card {
+        max_text_width.min(CONTACT_CARD_WIDTH)
     } else if is_location_card {
         max_text_width.min(280.0).max(220.0_f32.min(max_text_width))
     } else if is_photo_card && album.len() >= 2 {

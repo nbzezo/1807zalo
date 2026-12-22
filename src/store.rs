@@ -4658,7 +4658,7 @@ impl MessageStore {
                         thread.id = cid;
                         thread.is_group = true;
                     }
-                    crate::chat::repair_poll_notices(std::slice::from_mut(&mut thread));
+                    crate::chat::repair_cached_messages(std::slice::from_mut(&mut thread));
                     thread.refresh_sidebar_presentation();
                     if thread.preview.is_empty() {
                         if let Some(last) = thread.messages.iter().max_by_key(|m| m.ts) {
@@ -5613,6 +5613,8 @@ impl MessageStore {
                     cm.wire_ref = crate::message_model::WireMessageRef::from_raw(&wire);
                     cm.backup_local_id = Some(cm.id.clone());
                 }
+                let known_contact = cm.kind == crate::message_model::MessageKind::Contact;
+                crate::contact_card::normalize(&mut cm, known_contact);
                 let outgoing_recalled = cm.is_outgoing
                     && (matches!(sm.msg_type.as_str(), "chat.undo" | "undo")
                         || cm.text.trim() == "[Tin nhắn đã thu hồi]");

@@ -81,6 +81,7 @@ pub mod outbox;
 pub mod send_queue;
 pub mod socket;
 pub mod connection_state;
+pub mod contact_card;
 /// Pure decisions of the GUI's WebSocket supervisor (identity, cooldown, rejection policy).
 pub mod ws_supervisor;
 pub mod storage_manager;

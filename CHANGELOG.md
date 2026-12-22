@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- **Danh thiếp hiển thị đúng**: Tin chia sẻ số điện thoại hiện thành thẻ danh thiếp có ảnh đại diện, tên, số điện thoại và nút sao chép số, thay vì một tấm ảnh kèm đoạn mã JSON. Các danh thiếp đã lưu từ trước cũng hiện đúng.
+
 ## [0.17.0] - 2026-12-22
 
 ### Thêm mới
