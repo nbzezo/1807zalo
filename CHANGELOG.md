@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-22
+
 ### Thêm mới
 
 - **Thêm thành viên vào nhóm**: Khung thông tin nhóm có nút "Thêm thành viên" để chọn một hoặc nhiều bạn bè chưa ở trong nhóm. Kết quả báo rõ ai đã vào nhóm, ai có thể đang chờ duyệt và ai không thêm được.
