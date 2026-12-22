@@ -163,3 +163,21 @@ fn the_detail_panel_keeps_editing_across_its_own_saves() -> Result<()> {
     assert_eq!(next.revision, 3, "the next save starts from the stored revision");
     Ok(())
 }
+
+#[test]
+fn the_detail_panel_knows_when_a_save_completes_the_task() -> Result<()> {
+    use zalo_rust::task_editor::TaskEditor;
+    let mut stored = work("Báo cáo")?;
+    stored.id = Some(9);
+    let mut editor = TaskEditor::new(stored);
+    assert!(!editor.completes());
+    editor.task.content.state = TaskState::Completed;
+    assert!(editor.completes());
+    editor.prepare_save()?;
+    assert!(!editor.edited_since_sent());
+    editor.task.content.title = "Báo cáo quý".into();
+    assert!(editor.edited_since_sent());
+    editor.cancel_save();
+    assert!(!editor.saving() && editor.dirty(), "cancelling the question keeps the edits");
+    Ok(())
+}

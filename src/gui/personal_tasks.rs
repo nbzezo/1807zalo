@@ -130,6 +130,8 @@ pub(super) struct TasksUi {
     pub(super) after_query: String,
     /// "Hoàn thành luôn việc con?" / "Dời luôn việc chờ?" waiting for an answer.
     follow_ask: Option<FollowAsk>,
+    /// Subtasks to complete once the detail panel's save is back ("Hoàn thành cả việc con").
+    then_complete: Vec<(i64, i64)>,
     /// The save in flight was started by the detail panel on its own: keep the panel open.
     autosaving: bool,
     /// Last form of the open task, when it last changed and whether that form was tried.
@@ -183,7 +185,9 @@ const AUTOSAVE_IDLE: f64 = 1.0;
 type AutosaveForm = (PersonalTask, String, String, Vec<crate::personal_notes::NoteAttachment>);
 
 /// A change that could carry other tasks along, kept until the user answers.
-enum FollowAsk {
+pub(super) enum FollowAsk {
+    /// Saving the detail panel completes a parent whose subtasks are still open.
+    Editor { job: TaskJob, auto: bool, title: String, children: Vec<(i64, i64)> },
     /// Completing a parent whose subtasks are still open.
     Children { job: TaskJob, title: String, children: Vec<(i64, i64)> },
     /// Moving a task on the timeline that others wait for.
@@ -333,6 +337,7 @@ impl Default for TasksUi {
             send: None,
             after_query: String::new(),
             follow_ask: None,
+            then_complete: Vec::new(),
             autosaving: false,
             autosave_seen: None,
         }
@@ -721,8 +726,13 @@ impl ZaloGuiApp {
                 }
                 self.tasks_ui.retry = None;
                 self.tasks_ui.error.clear();
+                let children = std::mem::take(&mut self.tasks_ui.then_complete);
+                if !children.is_empty() && editor_save {
+                    self.send_task_job(TaskJob::Patch { targets: children, patch: TaskPatch::Complete(true) });
+                }
             }
             Err(error) => {
+                self.tasks_ui.then_complete.clear();
                 if matches!(self.tasks_ui.retry, Some(TaskJob::Cleanup { .. })) {
                     self.tasks_ui.files.cleanup_warning = "Chưa dọn được bản sao tệp. Dữ liệu đã lưu được giữ nguyên; bấm Thử dọn tệp lại.".into();
                     self.tasks_ui.retry = None;
@@ -2045,7 +2055,7 @@ impl ZaloGuiApp {
     fn render_follow_ask(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         let Some(ask) = &self.tasks_ui.follow_ask else { return; };
         let (title, body, only, all) = match ask {
-            FollowAsk::Children { title, children, .. } => (
+            FollowAsk::Children { title, children, .. } | FollowAsk::Editor { title, children, .. } => (
                 format!("Hoàn thành luôn {} việc con?", children.len()),
                 format!("“{title}” còn {} việc con chưa xong.", children.len()),
                 "Chỉ việc này",
@@ -2062,6 +2072,19 @@ impl ZaloGuiApp {
         let Some(choice) = controls::dialog(ctx, pal, Id::new("task_follow_ask"), &spec) else { return; };
         let Some(ask) = self.tasks_ui.follow_ask.take() else { return; };
         let job = match (ask, choice) {
+            (FollowAsk::Editor { .. }, controls::DialogChoice::Cancel) => {
+                if let Some(editor) = self.tasks_ui.editor.as_mut() {
+                    editor.cancel_save();
+                }
+                None
+            }
+            (FollowAsk::Editor { job, auto, children, .. }, choice) => {
+                self.tasks_ui.autosaving = auto;
+                if choice == controls::DialogChoice::Alternate {
+                    self.tasks_ui.then_complete = children;
+                }
+                Some(job)
+            }
             (_, controls::DialogChoice::Cancel) => None,
             (FollowAsk::Children { job: TaskJob::Complete { id, revision, .. }, children, .. }, controls::DialogChoice::Alternate) => {
                 Some(TaskJob::Patch { targets: std::iter::once((id, revision)).chain(children).collect(), patch: TaskPatch::Complete(true) })

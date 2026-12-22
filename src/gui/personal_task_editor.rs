@@ -454,14 +454,27 @@ impl ZaloGuiApp {
             close = true;
         }
         save |= ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
+        let stored = editor.task.id.is_some();
+        let close_save = close && stored && editor.dirty() && !editor.saving() && !self.tasks_ui.loading;
+        save |= close_save;
         let auto = !save && !close && !menu_open && self.task_autosave_due(ctx, &editor);
         let job = if (save || auto) && !self.tasks_ui.loading && !self.task_files_busy() {
+            let completes = editor.completes();
             match editor.prepare_save() {
                 Ok((token, task)) => {
                     editor.error.clear();
                     self.tasks_ui.pending_dismissed = false;
-                    self.tasks_ui.autosaving = auto;
-                    Some(TaskJob::Save { task: Box::new(task), token })
+                    let job = TaskJob::Save { task: Box::new(task), token };
+                    let children = if completes { self.open_subtasks(editor.task.id) } else { Vec::new() };
+                    if children.is_empty() {
+                        self.tasks_ui.autosaving = auto;
+                        Some(job)
+                    } else {
+                        let title = note_board::preview(&editor.task.content.title, 50);
+                        self.tasks_ui.pending_dismissed = true;
+                        self.tasks_ui.follow_ask = Some(super::FollowAsk::Editor { job, auto, title, children });
+                        None
+                    }
                 }
                 Err(_) if auto => None,
                 Err(error) => {
@@ -472,7 +485,13 @@ impl ZaloGuiApp {
         } else {
             None
         };
-        if close || source_jump.is_some() {
+        let asking = self.tasks_ui.follow_ask.is_some();
+        let land_closes = close && stored && self.tasks_ui.autosaving && self.tasks_ui.loading && !editor.edited_since_sent();
+        if land_closes {
+            self.tasks_ui.autosaving = false;
+        }
+        let handled = land_closes || (close_save && job.is_some()) || (close && asking);
+        if !handled && (close || source_jump.is_some()) {
             if editor.dirty() {
                 self.tasks_ui.confirm_discard = true;
                 self.tasks_ui.pending_source = source_jump.take();
@@ -521,6 +540,17 @@ impl ZaloGuiApp {
         } else if let Some(opener) = requests.history {
             if self.tasks_ui.editor.is_some() { self.open_task_history(self.tasks_ui.editor_nonce, opener); }
         }
+    }
+
+    /// Open (not repeating, not closed) subtasks of task `parent`, with their revisions.
+    fn open_subtasks(&self, parent: Option<i64>) -> Vec<(i64, i64)> {
+        let Some(parent) = parent else { return Vec::new(); };
+        self.tasks_ui
+            .tasks
+            .iter()
+            .filter(|task| task.content.parent_id == Some(parent) && !task.content.state.terminal() && task.content.repeat == crate::personal_tasks::TaskRepeat::Once)
+            .filter_map(|task| task.id.map(|id| (id, task.revision)))
+            .collect()
     }
 
     /// Whether the open (already stored) task should be saved now: its form changed and then

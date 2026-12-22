@@ -98,6 +98,22 @@ impl TaskEditor {
         self.original = saved;
     }
 
+    /// Whether the form changed since the save in flight was prepared.
+    pub fn edited_since_sent(&self) -> bool {
+        self.sent_form.as_ref().is_some_and(|sent| *sent != self.form())
+    }
+
+    /// Drop a prepared save that was never sent (the user cancelled a question about it).
+    pub fn cancel_save(&mut self) {
+        self.operation = None;
+        self.sent_form = None;
+    }
+
+    /// Whether saving now marks a task completed that was not completed before.
+    pub fn completes(&self) -> bool {
+        self.task.content.state == crate::personal_tasks::TaskState::Completed && self.original.content.state != crate::personal_tasks::TaskState::Completed
+    }
+
     /// Whether the editor is waiting for, or unsure of, a save it sent.
     pub fn saving(&self) -> bool {
         self.operation.is_some()
