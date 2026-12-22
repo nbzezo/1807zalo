@@ -7906,7 +7906,7 @@ impl ZaloGuiApp {
 
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new("🕒 Hẹn giờ gửi tin nhắn & Nhắc hẹn")
+                                RichText::new(format!("{} Hẹn giờ gửi tin nhắn & Nhắc hẹn", lucide::CALENDAR_CLOCK))
                                     .role(TextRole::Title)
                                     .color(pal.text_primary)
                                     .strong(),
@@ -7980,9 +7980,9 @@ impl ZaloGuiApp {
                                     ui.horizontal(|ui| {
                                         ui.label(
                                             RichText::new(if is_grp {
-                                                "👥 Nhóm đích:"
+                                                format!("{} Nhóm đích:", lucide::USERS)
                                             } else {
-                                                "👤 Người nhận:"
+                                                format!("{} Người nhận:", lucide::USER)
                                             })
                                             .role(TextRole::Label)
                                             .color(pal.text_secondary),
@@ -8087,9 +8087,9 @@ impl ZaloGuiApp {
                                 && ui.input(|i| i.key_pressed(Key::Enter));
                             let sub_btn = egui::Button::new(
                                 RichText::new(if self.acct.dialogs.schedule_editing_id.is_some() {
-                                    "Cập nhật lịch"
+                                    "Cập nhật lịch".to_owned()
                                 } else {
-                                    "🕒 Đặt lịch"
+                                    format!("{} Đặt lịch", lucide::CALENDAR_CLOCK)
                                 })
                                 .role(TextRole::Label)
                                 .color(Color32::WHITE)
@@ -8194,70 +8194,30 @@ impl ZaloGuiApp {
             }
         }
         let sched_db = crate::store::db_path_for_account(&self.user_uin);
-        if let Some(target_ts) = schedule_at {
+        if let Some(target_ts) = schedule_at.filter(|_| !self.dialog_write_busy()) {
             let text = self.acct.composer.input_message.trim().to_string();
             if text.is_empty() {
                 self.show_toast("Vui lòng nhập nội dung tin nhắn trước khi hẹn giờ");
             } else if let Some((tid, tname, is_group)) = cur_thread {
-                if let Some(edit_id) = self.acct.dialogs.schedule_editing_id.take() {
-                    match crate::scheduler::update_scheduled_message(
-                        &sched_db,
-                        edit_id,
-                        &text,
-                        target_ts,
-                    ) {
-                        Ok(true) => {
-                            self.acct.composer.input_message.clear();
-                            self.refresh_scheduled_items();
-                            self.show_toast(format!(
-                                "✅ Đã cập nhật lịch gửi lúc {}",
-                                crate::scheduler::format_schedule_time(target_ts)
-                            ));
-                        }
-                        Ok(false) => {
-                            self.refresh_scheduled_items();
-                            self.show_toast_kind(
-                                "⚠️ Không thể cập nhật: tin nhắn đang gửi hoặc không còn trong hàng đợi.",
-                                super::toast::ToastKind::Warning,
-                            );
-                        }
-                        Err(e) => {
-                            self.show_error_toast(format!("⚠️ Lỗi cập nhật lịch hẹn: {e}"), None);
-                        }
+                if let Some(edit_id) = self.acct.dialogs.schedule_editing_id {
+                    let kind = crate::store_writes::StoreWriteKind::ScheduleUpdate { id: edit_id, text, deliver_at: target_ts };
+                    if self.queue_dialog_write(kind) {
+                        self.acct.dialogs.schedule_editing_id = None;
                     }
                 } else {
-                    match crate::scheduler::schedule_message(
-                        &sched_db,
-                        &tid,
-                        &tname,
+                    self.queue_dialog_write(crate::store_writes::StoreWriteKind::ScheduleAdd {
+                        thread_id: tid,
+                        thread_name: tname,
                         is_group,
-                        &text,
-                        target_ts,
+                        text,
+                        deliver_at: target_ts,
                         now_ts,
-                    ) {
-                        Ok(_) => {
-                            self.acct.composer.input_message.clear();
-                            self.refresh_scheduled_items();
-                            self.show_toast(format!(
-                                "✅ Đã hẹn giờ gửi tới {tname} lúc {}",
-                                crate::scheduler::format_schedule_time(target_ts)
-                            ));
-                        }
-                        Err(e) => {
-                            self.show_error_toast(format!("⚠️ Lỗi đặt lịch hẹn giờ: {e}"), None);
-                        }
-                    }
+                    });
                 }
             }
         }
         if let Some(id) = action_cancel {
-            let cancelled = crate::scheduler::cancel_scheduled_message(&sched_db, id);
-            match cancelled {
-                Ok(true) => self.show_toast("Đã hủy tin nhắn hẹn giờ"),
-                Ok(false) => self.show_toast("Không tìm thấy tin nhắn có thể hủy"),
-                Err(error) => self.show_toast(error.to_string()),
-            }
-            self.refresh_scheduled_items();
+            self.queue_dialog_write(crate::store_writes::StoreWriteKind::ScheduleCancel { id });
         }
         if let Some(item) = action_edit {
             self.acct.composer.input_message = item.text;
@@ -8265,10 +8225,11 @@ impl ZaloGuiApp {
             self.schedule_custom_input = crate::scheduler::format_schedule_time(item.deliver_at);
         }
         let action_send_now = if action_send_now.is_some() && self.send_gate_closed() { None } else { action_send_now };
-        if let Some(item) = action_send_now {
-            match crate::scheduler::cancel_scheduled_message(&sched_db, item.id) {
-                Ok(true) => {}
-                Ok(false) => {
+        let action_send_now = if action_send_now.is_some() && self.dialog_write_busy() { None } else { action_send_now };
+        if let Some(shown) = action_send_now {
+            let item = match crate::scheduler::take_scheduled_for_send(&sched_db, shown.id) {
+                Ok(Some(item)) => item,
+                Ok(None) => {
                     self.show_toast("Không tìm thấy tin nhắn có thể gửi");
                     return;
                 }
@@ -8276,7 +8237,7 @@ impl ZaloGuiApp {
                     self.show_toast(error.to_string());
                     return;
                 }
-            }
+            };
             self.refresh_scheduled_items();
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::SendMessage {
@@ -8438,7 +8399,7 @@ impl ZaloGuiApp {
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(
-                                        egui::RichText::new(format!("📁 {}", f.name))
+                                        egui::RichText::new(format!("{} {}", lucide::FOLDER, f.name))
                                             .role(TextRole::Body)
                                             .strong()
                                             .color(pal.text_primary),
@@ -8446,7 +8407,7 @@ impl ZaloGuiApp {
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            if ui.small_button("🗑 Xóa").widen_hit(ui).clicked() {
+                                            if ui.small_button(format!("{} Xóa", lucide::TRASH_2)).widen_hit(ui).clicked() {
                                                 delete_idx = Some(i);
                                             }
                                         },
@@ -8562,7 +8523,7 @@ impl ZaloGuiApp {
                                 let title = if item.thread_name.is_empty() { item.thread_id.clone() } else { item.thread_name.clone() };
                                 let shown = crate::saved_view::view(&item);
                                 ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new(format!("★ {}", title)).role(TextRole::Label).strong().color(pal.text_primary));
+                                    ui.label(egui::RichText::new(format!("{} {}", lucide::STAR, title)).role(TextRole::Label).strong().color(pal.text_primary));
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         if ui.small_button("Bỏ lưu").widen_hit(ui).clicked() {
                                             unsave = Some(item.msg_id.clone());
@@ -8585,12 +8546,12 @@ impl ZaloGuiApp {
                                     ui.label(egui::RichText::new(format!("— {}", crate::text_norm::nfc(&item.sender_name))).role(TextRole::Caption).color(pal.text_muted));
                                 }
                                 if !item.note.is_empty() {
-                                    ui.label(egui::RichText::new(format!("📝 {}", item.note)).role(TextRole::Label).color(pal.text_secondary));
+                                    ui.label(egui::RichText::new(format!("{} {}", lucide::STICKY_NOTE, item.note)).role(TextRole::Label).color(pal.text_secondary));
                                 }
                                 if item.due_at > 0 {
                                     let now = chrono::Local::now().timestamp();
                                     let late = item.due_at <= now;
-                                    ui.label(egui::RichText::new(format!("⏰ {} {}", if late { "TỚI HẠN" } else { "Hạn" }, crate::scheduler::format_schedule_time(item.due_at))).role(TextRole::Label).color(if late { egui::Color32::RED } else { pal.primary_hover }));
+                                    ui.label(egui::RichText::new(format!("{} {} {}", lucide::CLOCK, if late { "TỚI HẠN" } else { "Hạn" }, crate::scheduler::format_schedule_time(item.due_at))).role(TextRole::Label).color(if late { egui::Color32::RED } else { pal.primary_hover }));
                                 }
                                 ui.horizontal(|ui| {
                                     let mut draft = self.acct.saved.saved_note_drafts.get(&item.msg_id).cloned().unwrap_or_else(|| item.note.clone());
@@ -10855,7 +10816,7 @@ impl ZaloGuiApp {
 
         let mut open = true;
         let mut close = false;
-        let title = format!("📄 {}", truncate_chars(&file_name, 52));
+        let title = format!("{} {}", lucide::FILE_TEXT, truncate_chars(&file_name, 52));
         egui::Window::new(title)
             .open(&mut open)
             .collapsible(false)
@@ -10931,17 +10892,20 @@ impl ZaloGuiApp {
                         if !query.is_empty()
                             && ui
                                 .add(egui::Button::new(
-                                    RichText::new("✕").icon_size(11.5).color(pal.text_muted),
+                                    RichText::new(lucide::X).icon_size(11.5).color(pal.text_muted),
                                 ))
                                 .on_hover_text_named("Xoá tìm kiếm")
                                 .clicked()
                         {
                             query.clear();
                         }
-                        ui.add(
-                            egui::TextEdit::singleline(&mut query)
-                                .hint_text("🔍 Tìm trong tài liệu…")
-                                .desired_width(185.0),
+                        controls::search_field(
+                            ui,
+                            pal,
+                            &mut query,
+                            "Tìm trong tài liệu…",
+                            "Tìm trong tài liệu",
+                            185.0,
                         );
                     });
                 });
@@ -11138,7 +11102,7 @@ impl ZaloGuiApp {
                                         ) {
                                             let is_dir = kind == "DIR";
                                             ui.label(
-                                                RichText::new(if is_dir { "📁" } else { "📄" })
+                                                RichText::new(if is_dir { lucide::FOLDER } else { lucide::FILE_TEXT })
                                                     .icon_size(12.0)
                                                     .color(if is_dir {
                                                         pal.warning
@@ -14180,7 +14144,7 @@ impl ZaloGuiApp {
 
                                 // Close button [Esc]
                                 let close_dock_btn = egui::Button::new(
-                                    RichText::new("✕ Đóng")
+                                    RichText::new(format!("{} Đóng", lucide::X))
                                         .role(TextRole::Label)
                                         .color(pal.text_secondary),
                                 )
@@ -14338,7 +14302,7 @@ impl ZaloGuiApp {
                                 }
 
                                 let save_btn = egui::Button::new(
-                                    RichText::new("📥 Lưu về máy")
+                                    RichText::new(format!("{} Lưu về máy", lucide::DOWNLOAD))
                                         .role(TextRole::Label)
                                         .color(pal.text_primary),
                                 )

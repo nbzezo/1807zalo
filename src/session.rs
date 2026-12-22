@@ -2175,6 +2175,32 @@ impl Session {
         Ok(open_sent_payload(resp, self.session_key_bytes()))
     }
 
+    /// `GET {base}{path}?{common}` with no encoded `params`, opened like [`Self::call_get_payload`]
+    /// (a body that does not decrypt is an error; `error_code` is left to the caller).
+    pub async fn call_get_no_params(&self, base: &str, path: &str) -> Result<Value> {
+        use crate::api_call::{open_payload, unencoded_get_url};
+        let resp = self.get(&unencoded_get_url(base, path, &self.common_params())).await?;
+        Ok(open_payload(resp, self.session_key_bytes())?)
+    }
+
+    /// [`Self::call_get_no_params`] for an `endpoint` whose host is chosen by failover
+    /// ([`Self::get_endpoint`]).
+    pub async fn call_get_no_params_at(&self, endpoint: &str, path: &str) -> Result<Value> {
+        use crate::api_call::{open_payload, unencoded_get_path};
+        let resp = self.get_endpoint(endpoint, &unencoded_get_path(path, &self.common_params())).await?;
+        Ok(open_payload(resp, self.session_key_bytes())?)
+    }
+
+    /// Encoded `GET` like [`Self::call_get_payload`] for a request that creates something (for
+    /// example a pinned board topic): a body that does not decrypt comes back as the raw envelope,
+    /// as in [`Self::call_post_sent`], so the caller is not invited to create it a second time.
+    pub async fn call_get_sent(&self, base: &str, path: &str, body: &Value, tail: &str) -> Result<Value> {
+        use crate::api_call::{encoded_get_url, open_sent_payload};
+        let enc = self.encoded_params(body)?;
+        let resp = self.get(&encoded_get_url(base, path, &self.common_params(), &enc, tail)).await?;
+        Ok(open_sent_payload(resp, self.session_key_bytes()))
+    }
+
     /// Same as [`Self::get_encoded`] and fails on any non-zero `error_code`.
     pub async fn get_encoded_checked(&self, base_url: &str, body: &Value) -> Result<Value> {
         Self::check_api_error(self.get_encoded(base_url, body).await?)

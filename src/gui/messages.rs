@@ -3009,7 +3009,7 @@ pub(super) fn render_message_body(
             .show(ui, |ui| {
                 ui.set_max_width(max_text_width);
                 ui.label(
-                    RichText::new("📍 Vị trí đã chia sẻ")
+                    RichText::new(format!("{} Vị trí đã chia sẻ", lucide::MAP_PIN))
                         .role(TextRole::Body)
                         .color(text_col)
                         .strong(),
@@ -3054,7 +3054,7 @@ pub(super) fn render_message_body(
         let title_tag = if card_text.starts_with("[Album]") {
             format!("{} Album ảnh", lucide::IMAGE)
         } else {
-            "📊 Bình chọn nhóm".to_string()
+            format!("{} Bình chọn nhóm", lucide::VOTE)
         };
         let rest = card_text
             .split_once(']')
@@ -5446,6 +5446,24 @@ pub(super) fn attachment_download_target(msg: &ChatMessage) -> Option<&str> {
         .find(|url| !url.is_empty())
 }
 
+/// Picture behind "Sao chép tin nhắn" for an image message: `(url, fallback_url)`. Copying such
+/// a message's text would only put the "[Hình ảnh]" placeholder on the clipboard.
+pub(super) fn message_copy_image_target(msg: &ChatMessage) -> Option<(String, Option<String>)> {
+    if is_zalo_photo_message(msg) {
+        if let Some(thumb_url) = photo_primary_url(msg) {
+            return Some((photo_open_target(msg, thumb_url), Some(thumb_url.to_string())));
+        }
+    }
+    if is_zalo_file_or_video_message(msg)
+        && matches!(classify_attachment(msg), Some(AttachmentKind::Image))
+    {
+        if let Some(url) = attachment_download_target(msg) {
+            return Some((url.to_string(), msg.link_thumb.clone()));
+        }
+    }
+    None
+}
+
 /// Full-size URL the image viewer opens for a photo message (falls back to the thumb).
 pub(super) fn photo_open_target(msg: &ChatMessage, thumb_url: &str) -> String {
     if let Some(url) = &msg.backup_media_ref {
@@ -6859,6 +6877,8 @@ pub(super) enum BubbleAction {
     ToggleStar,
     ScheduleReminder,
     AddToNote,
+    /// Quote the message as a Zalo block at the end of the note open in the editor.
+    QuoteToNote,
     CreateTask(crate::personal_tasks::TaskKind),
     /// Mở editor sửa tin (chỉ text của mình, trong 15 phút).
     EditMessage,
@@ -7330,7 +7350,7 @@ pub(super) fn bubble_context_menu(
                         if has_reactions {
                             let clear_resp = ui.add(
                                 egui::Button::new(
-                                    RichText::new("✕").icon_size(13.0).color(pal.text_muted),
+                                    RichText::new(lucide::X).icon_size(13.0).color(pal.text_muted),
                                 )
                                 .fill(Color32::TRANSPARENT)
                                 .min_size(Vec2::splat(20.0))
@@ -7350,7 +7370,7 @@ pub(super) fn bubble_context_menu(
                     ui.separator();
                     if has_reactions
                         && !vanished
-                        && menu_item(ui, "✕", "Bỏ thả cảm xúc", pal.danger_text).clicked()
+                        && menu_item(ui, lucide::X, "Bỏ thả cảm xúc", pal.danger_text).clicked()
                     {
                         action = Some(BubbleAction::React(crate::chat::CLEAR_REACTION_CODE));
                         close_menu = true;
@@ -7373,7 +7393,11 @@ pub(super) fn bubble_context_menu(
                         && menu_item(ui, lucide::COPY, "Sao chép tin nhắn", pal.text_primary)
                             .clicked()
                     {
-                        ui.ctx().copy_text(msg.text.clone());
+                        if let Some((url, fallback_url)) = message_copy_image_target(msg) {
+                            action = Some(BubbleAction::CopyImage { url, fallback_url });
+                        } else {
+                            ui.ctx().copy_text(msg.text.clone());
+                        }
                         close_menu = true;
                     }
                     if !vanished {
@@ -7500,6 +7524,14 @@ pub(super) fn bubble_context_menu(
                         && menu_item(ui, lucide::FILE_TEXT, "Thêm vào ghi chú", pal.text_primary).clicked()
                     {
                         action = Some(BubbleAction::AddToNote);
+                        close_menu = true;
+                    }
+
+                    let note_open = ui.ctx().data(|data| data.get_temp::<bool>(Id::new(super::personal_notes::NOTE_OPEN_FLAG))).unwrap_or(false);
+                    if note_open && !vanished && !crate::note_message::unavailable(msg)
+                        && menu_item(ui, lucide::MESSAGE_SQUARE, "Trích vào ghi chú đang mở", pal.text_primary).clicked()
+                    {
+                        action = Some(BubbleAction::QuoteToNote);
                         close_menu = true;
                     }
 
@@ -7683,7 +7715,7 @@ pub(super) fn bubble_context_menu(
                             && msg.edited
                             && menu_item(
                                 ui,
-                                "🕘",
+                                lucide::HISTORY,
                                 "Xem lịch sử sửa",
                                 pal.text_primary,
                             )
@@ -8428,7 +8460,7 @@ pub(super) fn render_translation(ui: &mut egui::Ui, msg: &ChatMessage, pal: &The
     ui.add_space(4.0);
     ui.separator();
     ui.label(
-        RichText::new(format!("🌐 {tr}"))
+        RichText::new(format!("{} {tr}", lucide::GLOBE))
             .role(TextRole::Label)
             .color(pal.text_muted)
             .italics(),

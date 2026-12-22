@@ -1,0 +1,8 @@
+      1 error: could not compile `zalo1807` (test "ui_draft_reminder_reads_regressions") due to 3 previous errors
+      1 error[E0432]: unresolved imports `zalo_rust::thread_draft::apply_loaded_drafts`, `zalo_rust::thread_draft::DraftClearLog`, `zalo_rust::thread_draft::LoadedDrafts`
+      1 error[E0599]: no variant named `DraftsReminders` found for enum `StoreRead`
+      1 error[E0599]: no variant, associated function, or constant named `DraftsReminders` found for enum `StoreReadKind` in the current scope
+      1 error: could not compile `zalo1807` (test "ui_group_watch_regressions") due to 3 previous errors
+      1 error[E0432]: unresolved imports `zalo_rust::store_reads::watch_keyword_to_add`, `zalo_rust::store_reads::watch_list_lacks`
+      1 error[E0599]: no variant named `GroupWatch` found for enum `StoreReadKind`
+      1 error[E0599]: no variant named `GroupWatch` found for enum `StoreRead`

@@ -932,12 +932,10 @@ async fn execute_tool_call(
                 db_path,
                 HistoryAccess::ReadMessages,
                 move |store, _| {
-                    let mut items = store.list_unread_threads(if scope.is_some() { 500 } else { limit })?;
-                    if let Some(tid) = scope.as_deref() {
-                        items.retain(|item| item.thread_id == tid);
+                    match scope.as_deref() {
+                        Some(tid) => Ok(store.unread_thread(tid)?.into_iter().collect()),
+                        None => store.list_unread_threads(limit),
                     }
-                    items.truncate(limit);
-                    Ok(items)
                 },
             )
             .await

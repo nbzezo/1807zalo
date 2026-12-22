@@ -32,9 +32,11 @@ pub mod location;
 pub mod logger;
 pub mod labels;
 pub mod personal_notes;
+pub mod note_blocks;
 pub mod note_filter;
 pub mod personal_tasks;
 pub mod task_calendar;
+pub mod task_lists;
 pub mod task_reminders;
 pub mod release_notes;
 pub mod task_work;
@@ -44,6 +46,7 @@ pub mod note_files;
 pub mod note_draft;
 pub mod login;
 pub mod login_attempt;
+pub mod login_error;
 pub mod media;
 pub mod message_edit;
 pub mod message_model;
@@ -87,6 +90,8 @@ pub mod store_migration;
 /// Ordered background SQLite writes requested by the UI thread.
 pub mod store_jobs;
 pub mod store_reads;
+pub mod store_writes;
+pub mod note_jobs;
 /// Pure Sync V2 protobuf decoder, message/conversation normalizer, and bounded decompression.
 pub mod sync_proto;
 /// Typed, `sync_id`-keyed Sync V2 session state machine and Idle/Active timer engine.

@@ -121,14 +121,15 @@ FONT_SIZE_LITERAL_RE = re.compile(
 # its calling context, not its file: inside a closure handed to a background runner, or in a
 # function every caller of which is such a context, it is off the UI thread. The rest may only
 # shrink (P4 of batch 3 moved the display refreshes to `store_jobs`).
-MAX_UI_THREAD_DB_OPENS = 32
+MAX_UI_THREAD_DB_OPENS = 13
 DB_OPEN_RE = re.compile(
     r"MessageStore::(?:open|open_no_migrate|open_for_backup_account)\s*\("
     r"|rusqlite::Connection::open"
     # Library helpers that open the database from a path themselves.
     r"|scheduler::(?:schedule_message|list_pending_scheduled|update_scheduled_message"
     r"|cancel_scheduled_message|claim_due_scheduled_messages|release_claimed_in"
-    r"|mark_scheduled_sent|mark_scheduled_failed|begin_send|recover_stale_sending_messages)\s*\("
+    r"|mark_scheduled_sent|mark_scheduled_failed|begin_send|recover_stale_sending_messages"
+    r"|take_scheduled_for_send)\s*\("
 )
 BACKGROUND_RUNNER_RE = re.compile(
     r"thread::spawn|thread::Builder|spawn_blocking|tokio::spawn|\.spawn\("

@@ -272,6 +272,49 @@ macro_rules! merged_read_point_sql {
 
 use crate::store_migration::SCHEMA_VERSION;
 
+/// SQL of [`MessageStore::list_unread_threads`] with an extra `WHERE` filter and a `LIMIT`
+/// expression, so the one-thread lookup [`MessageStore::unread_thread`] counts exactly the same way.
+macro_rules! unread_threads_sql {
+    ($filter:literal, $limit:literal) => {
+        concat!(
+            "SELECT t.thread_id, COALESCE(t.name, ''), COALESCE(t.is_group, 0), t.last_read_msg_id,
+                    COUNT(m.msg_id), MAX(m.ts),
+                    (SELECT COALESCE(l.text, '') FROM messages l
+                      WHERE l.thread_id = t.thread_id AND l.is_outgoing = 0
+                      ORDER BY l.ts DESC LIMIT 1),
+                    (SELECT COALESCE(l.sender_name, '') FROM messages l
+                      WHERE l.thread_id = t.thread_id AND l.is_outgoing = 0
+                      ORDER BY l.ts DESC LIMIT 1)
+             FROM threads t
+             JOIN messages m ON m.thread_id = t.thread_id
+             WHERE t.last_read_msg_id != '' AND t.last_read_msg_id NOT GLOB '*[^0-9]*'
+               AND COALESCE(m.is_outgoing, 0) = 0
+               AND m.msg_id != '' AND m.msg_id NOT GLOB '*[^0-9]*'
+               AND (length(m.msg_id) > length(t.last_read_msg_id)
+                    OR (length(m.msg_id) = length(t.last_read_msg_id)
+                        AND m.msg_id > t.last_read_msg_id)) ",
+            $filter,
+            " GROUP BY t.thread_id
+             ORDER BY MAX(m.ts) DESC
+             LIMIT ",
+            $limit
+        )
+    };
+}
+
+fn unread_summary_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<UnreadThreadSummary> {
+    Ok(UnreadThreadSummary {
+        thread_id: r.get(0)?,
+        name: r.get(1)?,
+        is_group: r.get::<_, i64>(2)? != 0,
+        last_read_msg_id: r.get(3)?,
+        unread_count: r.get::<_, i64>(4)?.max(0) as usize,
+        latest_ts: r.get(5).unwrap_or(0),
+        latest_text: r.get(6).unwrap_or_default(),
+        latest_sender: r.get(7).unwrap_or_default(),
+    })
+}
+
 /// One thread with unread incoming messages (see [`MessageStore::list_unread_threads`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnreadThreadSummary {
@@ -1417,7 +1460,7 @@ impl MessageStore {
             9 => {
                 Self::migrate_v9_canonical_group_thread_ids(conn)?;
             }
-            10 => {}
+            10..=13 => {}
             other => anyhow::bail!("unknown schema step {other} (from v{from})"),
         }
         Ok(())
@@ -4203,40 +4246,25 @@ impl MessageStore {
     /// # Errors
     /// Returns an error if the query fails.
     pub fn list_unread_threads(&self, limit: usize) -> Result<Vec<UnreadThreadSummary>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT t.thread_id, COALESCE(t.name, ''), COALESCE(t.is_group, 0), t.last_read_msg_id,
-                    COUNT(m.msg_id), MAX(m.ts),
-                    (SELECT COALESCE(l.text, '') FROM messages l
-                      WHERE l.thread_id = t.thread_id AND l.is_outgoing = 0
-                      ORDER BY l.ts DESC LIMIT 1),
-                    (SELECT COALESCE(l.sender_name, '') FROM messages l
-                      WHERE l.thread_id = t.thread_id AND l.is_outgoing = 0
-                      ORDER BY l.ts DESC LIMIT 1)
-             FROM threads t
-             JOIN messages m ON m.thread_id = t.thread_id
-             WHERE t.last_read_msg_id != '' AND t.last_read_msg_id NOT GLOB '*[^0-9]*'
-               AND COALESCE(m.is_outgoing, 0) = 0
-               AND m.msg_id != '' AND m.msg_id NOT GLOB '*[^0-9]*'
-               AND (length(m.msg_id) > length(t.last_read_msg_id)
-                    OR (length(m.msg_id) = length(t.last_read_msg_id)
-                        AND m.msg_id > t.last_read_msg_id))
-             GROUP BY t.thread_id
-             ORDER BY MAX(m.ts) DESC
-             LIMIT ?1",
-        )?;
-        let rows = stmt.query_map(params![limit as i64], |r| {
-            Ok(UnreadThreadSummary {
-                thread_id: r.get(0)?,
-                name: r.get(1)?,
-                is_group: r.get::<_, i64>(2)? != 0,
-                last_read_msg_id: r.get(3)?,
-                unread_count: r.get::<_, i64>(4)?.max(0) as usize,
-                latest_ts: r.get(5).unwrap_or(0),
-                latest_text: r.get(6).unwrap_or_default(),
-                latest_sender: r.get(7).unwrap_or_default(),
-            })
-        })?;
+        let mut stmt = self.conn.prepare(unread_threads_sql!("", "?1"))?;
+        let rows = stmt.query_map(params![limit as i64], unread_summary_from_row)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    /// The [`Self::list_unread_threads`] entry of `thread_id` alone, whatever its rank among the
+    /// other unread threads; `None` when it has no unread incoming message (or no read point).
+    ///
+    /// # Errors
+    /// Returns an error if the query fails.
+    pub fn unread_thread(&self, thread_id: &str) -> Result<Option<UnreadThreadSummary>> {
+        self.conn
+            .query_row(
+                unread_threads_sql!("AND t.thread_id = ?1 AND m.thread_id = ?1", "1"),
+                params![thread_id],
+                unread_summary_from_row,
+            )
+            .optional()
+            .map_err(Into::into)
     }
 
     /// Newest stored message with a numeric server id in `thread_id`, as `(msg_id, is_group)`.

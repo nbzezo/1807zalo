@@ -1,232 +1,133 @@
 #!/usr/bin/env python3
-"""Render the 1807zalo app icon (PNG, small glyph PNG and multi-size ICO) from geometry.
+"""Render the 1807zalo app icon (PNG, small glyph PNG and multi-size ICO) from the Zalo logo.
 
-Design ("Voice Wave", Ocean Pearl palette): a rounded tile with a diagonal sky-to-deep-blue
-gradient and a soft top-left glow carries a white, pearl-tinted chat bubble. Inside the bubble,
-"1807" is drawn as a voice-message waveform: vertical rounded bars sampled from a heavy font,
-with jittered tips, quiet bars between the digits and fading tails on both ends. All bars share
-one continuous cyan-to-navy gradient. Sizes of 48 px and below drop the digits and show a short
-six-bar voice glyph inside the bubble so the icon stays legible in the taskbar, tray and title bar.
+Design ("Copper Zalo"): the official blue Zalo app logo (rounded tile, white speech bubble,
+"Zalo" wordmark) recoloured to a copper-orange brand palette. Every coloured pixel keeps its
+saturation and shading; its hue moves from Zalo blue to orange and its value follows a diagonal
+ramp, so the tile runs from a warm orange (#DA4C00) at the top-left to deep copper at the
+bottom-right. White pixels (bubble) are untouched.
 
-Everything is drawn at 2x the 1024 master and downsampled with Lanczos for anti-aliasing.
+Sizes of 48 px and below use a glyph variant: the wordmark is replaced by a single enlarged "Z"
+taken from the same wordmark, so the icon stays legible in the taskbar, tray and title bar.
 
 Requires Pillow and numpy.
-Usage: python3 scripts/generate_logo.py --font /path/to/InterDisplay-Black.otf [--out src/assets] [--preview p.png]
+Usage: python3 scripts/generate_logo.py --source /path/to/zalo_logo_blue.png [--out src/assets] [--preview p.png]
 """
 
 from __future__ import annotations
 
 import argparse
 import pathlib
-import random
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image
 
-MASTER = 1024
-SS = 2  # supersampling factor
-TILE_RADIUS = 230
+SOURCE_HUE = 215.5  # Zalo blue #0068FF
+TARGET_HUE = 22.0
+HUE_DRIFT = -6.0  # extra hue shift towards red at the bottom-right corner
+VALUE_TOP_LEFT, VALUE_BOTTOM_RIGHT = 0.92, 0.62
 
-TILE_STOPS = ((0.0, "#22A6FF"), (0.5, "#0068FF"), (1.0, "#0A3BA8"))
-GLOW = "#B5E6FF"
-BUBBLE_STOPS = ((0.0, "#FFFFFF"), (1.0, "#E8F4FF"))
-BAR_STOPS = ((0.0, "#19B4F5"), (0.5, "#0068FF"), (1.0, "#0A2A7A"))
-SHADOW = "#002C6E"
-
-# Waveform layout (master coordinates).
-WAVE_X0, WAVE_X1, WAVE_CY, WAVE_H = 240, 790, 480, 265
-BAR_PITCH, BAR_W, TIP_JITTER, SEED = 19, 11, 22, 5
-LEAD, TRAIL = (46, 26), (50, 28)
-GLYPH_HEIGHTS = (0.35, 0.7, 1.0, 0.55, 0.85, 0.4)
+# Wordmark search band, as fractions of the source size (inside the white bubble).
+WORD_X0, WORD_X1, WORD_Y0, WORD_Y1 = 0.21, 0.95, 0.30, 0.60
+GLYPH_HEIGHT = 0.46  # enlarged "Z" height as a fraction of the icon size
+GLYPH_CENTER = (0.55, 0.42)  # visual centre of the bubble
+ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
 
 
-def hex_rgb(c: str) -> tuple[int, int, int]:
-    return tuple(int(c[i : i + 2], 16) for i in (1, 3, 5))
+def to_hsv(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    mx, mn = rgb.max(-1), rgb.min(-1)
+    delta = mx - mn
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    h = np.zeros_like(mx)
+    has = delta > 1e-6
+    is_r = has & (mx == r)
+    is_g = has & (mx == g) & ~is_r
+    is_b = has & ~is_r & ~is_g
+    h[is_r] = ((g - b)[is_r] / delta[is_r]) % 6
+    h[is_g] = (b - r)[is_g] / delta[is_g] + 2
+    h[is_b] = (r - g)[is_b] / delta[is_b] + 4
+    s = np.where(mx > 0, delta / np.maximum(mx, 1e-6), 0)
+    return h / 6, s, mx
 
 
-def ramp(t: np.ndarray, stops) -> np.ndarray:
-    """Map a 0..1 field to RGB through multi-stop linear interpolation."""
-    pos = [p for p, _ in stops]
-    cols = np.array([hex_rgb(c) for _, c in stops], dtype=np.float64)
-    out = np.stack([np.interp(t, pos, cols[:, ch]) for ch in range(3)], axis=-1)
-    return out.astype(np.uint8)
-
-
-def linear_field(n: int, p1: tuple[float, float], p2: tuple[float, float]) -> np.ndarray:
-    """Projection of each pixel onto the p1->p2 axis, clamped to 0..1 (SVG linearGradient)."""
-    ys, xs = np.mgrid[0:n, 0:n].astype(np.float64) / SS
-    dx, dy = p2[0] - p1[0], p2[1] - p1[1]
-    t = ((xs - p1[0]) * dx + (ys - p1[1]) * dy) / (dx * dx + dy * dy)
-    return np.clip(t, 0.0, 1.0)
-
-
-def fill(n: int, rgb: np.ndarray, mask: Image.Image, opacity: float = 1.0) -> Image.Image:
-    layer = Image.fromarray(rgb, "RGB").convert("RGBA")
-    alpha = mask if opacity >= 1.0 else mask.point(lambda v: int(v * opacity))
-    layer.putalpha(alpha)
-    return layer
-
-
-def solid(n: int, color: str, mask: Image.Image, opacity: float) -> Image.Image:
-    rgb = np.empty((n, n, 3), dtype=np.uint8)
-    rgb[:] = hex_rgb(color)
-    return fill(n, rgb, mask, opacity)
-
-
-def drop_shadow(n: int, mask: Image.Image, dy: float, sigma: float, opacity: float) -> Image.Image:
-    shifted = Image.new("L", (n, n), 0)
-    shifted.paste(mask, (0, int(dy * SS)))
-    return solid(n, SHADOW, shifted.filter(ImageFilter.GaussianBlur(sigma * SS)), opacity)
-
-
-def s(v: float) -> float:
-    return v * SS
-
-
-def bubble_mask(n: int, x0: float, y0: float, x1: float, y1: float, r: float) -> Image.Image:
-    """Rounded-rectangle chat bubble with a short tail at the bottom left."""
-    m = Image.new("L", (n, n), 0)
-    d = ImageDraw.Draw(m)
-    d.rounded_rectangle((s(x0), s(y0), s(x1), s(y1)), radius=s(r), fill=255)
-    tx = x0 + r * 0.9
-    d.polygon([(s(tx + 90), s(y1 - 2)), (s(tx - 10), s(y1 + 95)), (s(tx + 10), s(y1 - 2))], fill=255)
-    return m
-
-
-def pill(d: ImageDraw.ImageDraw, x: float, a: float, b: float, w: float) -> None:
-    if b - a < w:
-        mid = (a + b) / 2
-        a, b = mid - w / 2, mid + w / 2
-    d.rounded_rectangle((s(x - w / 2), s(a), s(x + w / 2), s(b)), radius=s(w / 2), fill=255)
-
-
-def glyph_columns(font_path: str, pitch: float) -> list[tuple[float, list[list[int]]]]:
-    """Sample the ink of "1807" per bar column, fitted into the waveform box."""
-    probe = ImageFont.truetype(font_path, 400)
-    box = ImageDraw.Draw(Image.new("L", (1, 1))).textbbox((0, 0), "1807", font=probe)
-    scale = min((WAVE_X1 - WAVE_X0) / (box[2] - box[0]), WAVE_H / (box[3] - box[1]))
-    font = ImageFont.truetype(font_path, int(400 * scale))
-    img = Image.new("L", (MASTER, MASTER), 0)
-    draw = ImageDraw.Draw(img)
-    box = draw.textbbox((0, 0), "1807", font=font)
-    tw, th = box[2] - box[0], box[3] - box[1]
-    draw.text(((WAVE_X0 + WAVE_X1) / 2 - tw / 2 - box[0], WAVE_CY - th / 2 - box[1]), "1807", font=font, fill=255)
-    px = img.load()
-    cols = []
-    x = float(WAVE_X0)
-    while x <= WAVE_X1:
-        c = min(MASTER - 1, int(x))
-        runs, on_prev, start = [], False, 0
-        for y in range(MASTER):
-            on = px[c, y] > 128
-            if on and not on_prev:
-                start = y
-            if not on and on_prev:
-                runs.append([start, y])
-            on_prev = on
-        merged: list[list[int]] = []
-        for r in runs:
-            if merged and r[0] - merged[-1][1] < 12:
-                merged[-1][1] = r[1]
-            else:
-                merged.append(r)
-        cols.append((x, [r for r in merged if r[1] - r[0] >= 8]))
-        x += pitch
-    return cols
-
-
-def wave_mask(n: int, font_path: str) -> Image.Image:
-    m = Image.new("L", (n, n), 0)
-    d = ImageDraw.Draw(m)
-    rnd = random.Random(SEED)
-    for x, runs in glyph_columns(font_path, BAR_PITCH):
-        if runs:
-            top = min(r[0] for r in runs)
-            bot = max(r[1] for r in runs)
-            for a, b in runs:
-                a = a - rnd.uniform(0, TIP_JITTER) if a == top else a
-                b = b + rnd.uniform(0, TIP_JITTER) if b == bot else b
-                pill(d, x, a, b, BAR_W)
-        else:
-            h = rnd.uniform(14, 46)  # quiet bar between digits
-            pill(d, x, WAVE_CY - h / 2, WAVE_CY + h / 2, BAR_W)
-    for k, h in enumerate(LEAD, 1):
-        pill(d, WAVE_X0 - k * BAR_PITCH, WAVE_CY - h / 2, WAVE_CY + h / 2, BAR_W)
-    for k, h in enumerate(TRAIL, 1):
-        pill(d, WAVE_X1 + k * BAR_PITCH, WAVE_CY - h / 2, WAVE_CY + h / 2, BAR_W)
-    return m
-
-
-def glyph_mask(n: int) -> Image.Image:
-    """Six-bar voice glyph for small sizes."""
-    m = Image.new("L", (n, n), 0)
-    d = ImageDraw.Draw(m)
-    w, gap, max_h, cx, cy = 64, 40, 400, 512, 470
-    x = cx - (len(GLYPH_HEIGHTS) * w + (len(GLYPH_HEIGHTS) - 1) * gap) / 2
-    for h in GLYPH_HEIGHTS:
-        length = max_h * h
-        d.rounded_rectangle((s(x), s(cy - length / 2), s(x + w), s(cy + length / 2)), radius=s(w / 2), fill=255)
-        x += w + gap
-    return m
-
-
-def render_master(font_path: str, with_wordmark: bool) -> Image.Image:
-    n = MASTER * SS
-    img = Image.new("RGBA", (n, n), (0, 0, 0, 0))
-
-    tile = Image.new("L", (n, n), 0)
-    ImageDraw.Draw(tile).rounded_rectangle((0, 0, n - 1, n - 1), radius=s(TILE_RADIUS), fill=255)
-    img.alpha_composite(fill(n, ramp(linear_field(n, (0, 0), (MASTER, MASTER)), TILE_STOPS), tile))
-
-    # Soft top-left glow: radial, opacity .55 at the centre fading to 0 at 60 % of 0.9 * size.
-    ys, xs = np.mgrid[0:n, 0:n].astype(np.float64) / SS
-    dist = np.hypot(xs - 0.25 * MASTER, ys - 0.10 * MASTER) / (0.9 * MASTER)
-    glow = np.clip(1.0 - dist / 0.6, 0.0, 1.0) * 0.55
-    glow_mask = Image.fromarray((glow * 255).astype(np.uint8), "L")
-    glow_mask = Image.fromarray(np.minimum(np.asarray(glow_mask), np.asarray(tile)), "L")
-    img.alpha_composite(solid(n, GLOW, glow_mask, 1.0))
-
-    border = Image.new("L", (n, n), 0)
-    ImageDraw.Draw(border).rounded_rectangle(
-        (s(5), s(5), n - 1 - s(5), n - 1 - s(5)), radius=s(TILE_RADIUS - 5), outline=255, width=int(s(5))
+def to_rgb(h: np.ndarray, s: np.ndarray, v: np.ndarray) -> np.ndarray:
+    i = np.floor(h * 6).astype(int) % 6
+    f = h * 6 - np.floor(h * 6)
+    p, q, t = v * (1 - s), v * (1 - f * s), v * (1 - (1 - f) * s)
+    return np.stack(
+        [
+            np.choose(i, [v, q, p, p, t, v]),
+            np.choose(i, [t, v, v, q, p, p]),
+            np.choose(i, [p, p, t, v, v, q]),
+        ],
+        -1,
     )
-    img.alpha_composite(solid(n, "#FFFFFF", border, 0.18))
 
-    if with_wordmark:
-        bub = bubble_mask(n, 118, 190, 906, 770, 150)
-        bub_y = (190, 865)
-        content = wave_mask(n, font_path)
-    else:
-        bub = bubble_mask(n, 130, 170, 894, 770, 170)
-        bub_y = (170, 865)
-        content = glyph_mask(n)
 
-    img.alpha_composite(drop_shadow(n, bub, dy=22, sigma=26, opacity=0.40))
-    img.alpha_composite(fill(n, ramp(linear_field(n, (0, bub_y[0]), (0, bub_y[1])), BUBBLE_STOPS), bub))
-    img.alpha_composite(drop_shadow(n, content, dy=3, sigma=3, opacity=0.18))
-    img.alpha_composite(fill(n, ramp(linear_field(n, (180, 330), (840, 640)), BAR_STOPS), content))
-    return img
+def recolor(src: Image.Image) -> Image.Image:
+    arr = np.asarray(src.convert("RGBA")).astype(np.float32) / 255
+    rgb, alpha = arr[..., :3], arr[..., 3:]
+    h, s, v = to_hsv(rgb)
+    rows, cols = v.shape
+    yy, xx = np.mgrid[0:rows, 0:cols]
+    diag = (xx / cols + yy / rows) / 2  # 0 at top-left, 1 at bottom-right
+    hue = (h + (TARGET_HUE - SOURCE_HUE + HUE_DRIFT * diag) / 360) % 1
+    scale = VALUE_TOP_LEFT + (VALUE_BOTTOM_RIGHT - VALUE_TOP_LEFT) * diag
+    value = np.clip(v * (1 - s * (1 - scale)), 0, 1)
+    out = np.concatenate([to_rgb(hue, s, value), alpha], -1)
+    return Image.fromarray((out * 255).round().astype(np.uint8), "RGBA")
+
+
+def glyph_variant(full: Image.Image) -> Image.Image:
+    """Replace the wordmark with one enlarged "Z" cut from it."""
+    n = full.width
+    arr = np.asarray(full).copy()
+    x0, x1 = int(WORD_X0 * n), int(WORD_X1 * n)
+    y0, y1 = int(WORD_Y0 * n), int(WORD_Y1 * n)
+    band = arr[y0:y1, x0:x1].astype(np.int32)
+    ink = (band[..., :3].max(-1) - band[..., :3].min(-1)) > 40
+    cols = np.flatnonzero(ink.any(0))
+    rows = np.flatnonzero(ink.any(1))
+    if cols.size == 0 or rows.size == 0:
+        raise SystemExit("wordmark not found in the source logo")
+    gaps = np.flatnonzero(np.diff(cols) > 1)
+    z_right = cols[gaps[0]] if gaps.size else cols[-1]
+    z_box = (x0 + cols[0], y0 + rows[0], x0 + z_right + 1, y0 + rows[-1] + 1)
+    z_letter = full.crop(z_box)
+
+    # Erase the wordmark: the bubble behind it is pure white.
+    erase = band.copy()
+    erase[..., :3][ink | ((band[..., :3].min(-1) < 250) & (band[..., 3] > 0))] = 255
+    arr[y0:y1, x0:x1] = erase.astype(np.uint8)
+    out = Image.fromarray(arr, "RGBA")
+
+    height = int(GLYPH_HEIGHT * n)
+    width = round(z_letter.width * height / z_letter.height)
+    z_big = z_letter.resize((width, height), Image.LANCZOS)
+    cx, cy = int(GLYPH_CENTER[0] * n), int(GLYPH_CENTER[1] * n)
+    out.alpha_composite(z_big, (cx - width // 2, cy - height // 2))
+    return out
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--font", required=True, help="Heavy sans-serif font sampled for the 1807 waveform")
+    parser.add_argument("--source", required=True, help="Official blue Zalo app logo (square PNG with alpha)")
     parser.add_argument("--out", default="src/assets", help="Output folder")
     parser.add_argument("--preview", help="Optional path for a size-comparison preview PNG")
     args = parser.parse_args()
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
-    full = render_master(args.font, True)
-    glyph = render_master(args.font, False)
+    full = recolor(Image.open(args.source))
+    glyph = glyph_variant(full)
 
     def at(size: int) -> Image.Image:
         return (full if size > 48 else glyph).resize((size, size), Image.LANCZOS)
 
-    at(256).save(out / "app_icon.png")
-    glyph.resize((128, 128), Image.LANCZOS).save(out / "app_icon_small.png")
+    at(256).save(out / "app_icon.png", optimize=True)
+    glyph.resize((128, 128), Image.LANCZOS).save(out / "app_icon_small.png", optimize=True)
 
-    frames = {sz: at(sz) for sz in (16, 24, 32, 48, 64, 128, 256)}
+    frames = {sz: at(sz) for sz in ICO_SIZES}
     frames[256].save(
         out / "app_icon.ico",
         format="ICO",
@@ -235,10 +136,11 @@ def main() -> None:
     )
     if not args.preview:
         return
-    preview = Image.new("RGBA", (256 + 128 + 64 + 48 + 32 + 16 + 7 * 16, 276), (245, 247, 250, 255))
-    x = 10
-    for sz in (256, 128, 64, 48, 32, 16):
-        preview.paste(frames[sz], (x, 10 + (256 - sz)), frames[sz])
+    sizes = (256, 128, 64, 48, 32, 16)
+    preview = Image.new("RGBA", (sum(sizes) + 16 * (len(sizes) + 1), 276), (245, 247, 250, 255))
+    x = 16
+    for sz in sizes:
+        preview.alpha_composite(at(sz), (x, (276 - sz) // 2))
         x += sz + 16
     preview.save(args.preview)
 

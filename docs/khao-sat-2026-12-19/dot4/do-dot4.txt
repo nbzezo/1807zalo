@@ -1,0 +1,103 @@
+# cargo test --release --locked --test dot4_design_bench -- --ignored --nocapture --test-threads=1
+# máy cloud Linux 4 lõi, SQLite 3.46.0 (bundled), :memory: (không WAL, không fsync, cache không giới hạn như DB thật).
+# Truy vấn: trung vị 7 lần sau 1 lần làm nóng. Chèn 10k tin: trung vị 3 lượt (trigram) hoặc 5 lượt xen kẽ (chỉ mục chưa đọc / F-A), trong giao dịch ROLLBACK.
+# Dựng/optimize: một lần. Kích thước từ dbstat; trigram đo sau 'optimize'. Nền mã ee6107f. Một lượt chạy duy nhất.
+test dot4_search_measurements ... sqlite_version=3.46.0,build_us=4216324
+db_bytes_base=76259328
+size[messages]=35377152
+size[messages_fts_content]=18182144
+size[messages_fts_data]=10493952
+size[idx_thread_ts]=4427776
+size[sqlite_autoindex_messages_1]=4308992
+size[messages_fts_docsize]=2207744
+size[threads]=110592
+size[sqlite_autoindex_threads_1]=36864
+now[ung]_us=149190,hits=25
+now[00777]_us=37323,hits=1
+now[khongcotunay]_us=33088,hits=0
+now[nguyen hue]_us=11412,hits=25
+now[from:gửi]_us=143616,hits=25
+now[from:42]_us=25844,hits=25
+now[from:42 nguyen]_us=25259,hits=25
+like_rows[ung]=200000
+like_rows[00777]=1
+like_rows[uye]=0
+like_rows[uyễ]=46875
+like_rows[ghiệ]=200000
+trigram[tri_full_content]_build_us=1203242,optimize_us=314257,object_bytes_after_optimize=58593280
+trigram[tri_full_content][ung]_us=52010,matched=200000
+trigram[tri_full_content][00777]_us=33,matched=1
+trigram[tri_full_content][uye]_us=25805,matched=46875
+trigram[tri_full_content][uyễ]_us=25809,matched=46875
+trigram[tri_full_content][ghiệ]_us=61474,matched=200000
+trigram[tri_full_content][from:gửi]_us=52625
+trigram[tri_full_content][from:42]_us=7
+trigram[tri_full_content]_plan=SEARCH messages USING INTEGER PRIMARY KEY (rowid=?) | LIST SUBQUERY 1 | SCAN tri_full_content VIRTUAL TABLE INDEX 0:M2 | USE TEMP B-TREE FOR ORDER BY
+trigram[tri_full_content]_insert_10k_us_median=860078,min=858749,max=864309
+trigram[tri_full_contentless]_build_us=1158007,optimize_us=296605,object_bytes_after_optimize=40804352
+trigram[tri_full_contentless][ung]_us=51838,matched=200000
+trigram[tri_full_contentless][00777]_us=32,matched=1
+trigram[tri_full_contentless][uye]_us=25043,matched=46875
+trigram[tri_full_contentless][uyễ]_us=25435,matched=46875
+trigram[tri_full_contentless][ghiệ]_us=61581,matched=200000
+trigram[tri_full_contentless][from:gửi]_us=54963
+trigram[tri_full_contentless][from:42]_us=6
+trigram[tri_full_contentless]_plan=SEARCH messages USING INTEGER PRIMARY KEY (rowid=?) | LIST SUBQUERY 1 | SCAN tri_full_contentless VIRTUAL TABLE INDEX 0:M2 | USE TEMP B-TREE FOR ORDER BY
+trigram[tri_full_contentless]_insert_10k_us_median=853100,min=853035,max=855318
+trigram[tri_none_body_only]_build_us=534650,optimize_us=161721,object_bytes_after_optimize=11923456
+trigram[tri_none_body_only][ung]_us=52220,matched=200000
+trigram[tri_none_body_only][00777]=unsupported_phrase_query
+trigram[tri_none_body_only][uye]_us=25357,matched=46875
+trigram[tri_none_body_only][uyễ]_us=25117,matched=46875
+trigram[tri_none_body_only][ghiệ]=unsupported_phrase_query
+trigram[tri_none_body_only]_plan=SEARCH messages USING INTEGER PRIMARY KEY (rowid=?) | LIST SUBQUERY 1 | SCAN tri_none_body_only VIRTUAL TABLE INDEX 0:M1 | USE TEMP B-TREE FOR ORDER BY
+trigram[tri_none_body_only]_insert_10k_us_median=640785,min=636525,max=643750
+insert_10k_without_trigram_us_median=208383,min=206913,max=209761
+from_fts_sender[gửi]_us=56187
+from_fts_sender[42]_us=1716
+fa_build_us=95550
+size[idx_messages_sender_name_ts]=6615040
+size[sender_names]=4096
+fa_plan=SEARCH messages USING INDEX idx_messages_sender_name_ts (sender_name=?) | LIST SUBQUERY 1 | SCAN sender_names | USE TEMP B-TREE FOR ORDER BY
+fa[from:gửi]_us=98
+fa[from:42]_us=30
+fa[from:khongco]_us=15
+fa[from:42 nguyen]_us=21758,plan=SEARCH messages USING INTEGER PRIMARY KEY (rowid=?) | LIST SUBQUERY 2 | SCAN messages_fts VIRTUAL TABLE INDEX 0:M2 | LIST SUBQUERY 1 | SCAN sender_names | USE TEMP B-TREE FOR ORDER BY
+sender_indexes_build_us=132201
+from_resolve_plan=SCAN messages USING INDEX idx_messages_sender_ts
+from_sender_index[gửi]_resolve_us=148256,query_us=95,senders=97,plan=SEARCH messages USING INDEX idx_messages_sender_ts (sender_id=?) | USE TEMP B-TREE FOR ORDER BY
+from_sender_index[42]_resolve_us=136545,query_us=11,senders=1,plan=SEARCH messages USING INDEX idx_messages_sender_ts (sender_id=?)
+senders_table_build_us=37472
+senders_table_resolve_us=11
+ts_index_build_us=46304,bytes=2990080,all_objects_before=79298560
+size[idx_messages_sender_ts]=3772416
+ts_index[ung]_us=79,hits=25
+ts_index[00777]_us=60014,hits=1
+ts_index[khongcotunay]_us=57119,hits=0
+ts_index[from:gửi]_us=29,hits=25
+ts_index[from:42]_us=569,hits=25
+ts_index_like_plan=SCAN messages USING INDEX idx_messages_ts
+test dot4_unread_measurements ... unread[worst_all_unread]_threads=2000,list_unread_threads_us=166067,core_us=169052
+unread[realistic_10pct_threads]_threads=200,list_unread_threads_us=108799,core_us=109195
+unread_now_plan=SCAN m | SEARCH t USING INDEX sqlite_autoindex_threads_1 (thread_id=?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR ORDER BY
+unread_index_build_us=71775
+unread_indexed_plan=SCAN m USING INDEX idx_messages_unread | SEARCH t USING INDEX sqlite_autoindex_threads_1 (thread_id=?) | USE TEMP B-TREE FOR GROUP BY | USE TEMP B-TREE FOR ORDER BY
+unread_cross_plan=SCAN t USING INDEX sqlite_autoindex_threads_1 | SEARCH m USING INDEX idx_messages_unread (thread_id=?) | USE TEMP B-TREE FOR ORDER BY
+unread_num_index_build_us=73609
+size[idx_messages_unread]=4419584
+size[idx_messages_unread_num]=3608576
+unread_num_plan=SCAN t USING INDEX sqlite_autoindex_threads_1 | SEARCH m USING INDEX idx_messages_unread_num (thread_id=? AND <expr>>?) | USE TEMP B-TREE FOR ORDER BY
+unread[realistic_10pct_threads]_indexed_core_us=56915
+unread[realistic_10pct_threads]_cross_core_us=11768
+unread[realistic_10pct_threads]_num_core_us=1387
+unread[worst_all_unread]_indexed_core_us=87551
+unread[worst_all_unread]_cross_core_us=35781
+unread[worst_all_unread]_num_core_us=11233
+insert_10k[baseline]_us_median=211078,min=204993,max=223799
+insert_10k[a3_unread_index]_us_median=240870,min=233232,max=247049
+insert_10k[fa_sender_names]_us_median=239586,min=235559,max=251420
+insert_10k[a3_plus_fa]_us_median=270514,min=265260,max=276405
+counter_backfill_us=108833
+insert_10k[counter_trigger]_us_median=255345,min=241449,max=271646
+counter_read_us=18,plan=SCAN thread_unread USING INDEX idx_thread_unread_ts
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 47.96s

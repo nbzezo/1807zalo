@@ -1,5 +1,6 @@
 use super::*;
 use crate::note_draft::NoteDraft;
+use crate::note_jobs::{CardSaveToast, NoteJob, NoteJobDone};
 use crate::note_filter::{KeyStep, NoteFilter, NoteFlag};
 use crate::personal_notes::{
     ChecklistItem, NoteAttachment, NoteColor, NoteView, PersonalNote, PersonalNotes,
@@ -29,6 +30,9 @@ pub(super) struct NotesUi {
     picking: Option<(String, u64)>,
     previews: HashMap<String, TextureHandle>,
     cleanup_pending: Vec<NoteDraft>,
+    /// Notes with a card change, undo or delete queued and not back yet. Another write or the
+    /// editor on the same note waits, so none starts from the revision about to change.
+    notes_in_flight: std::collections::HashSet<i64>,
     file_error: String,
     preview_error: String,
     previews_requested: bool,
@@ -57,6 +61,18 @@ pub(super) struct NotesUi {
     /// Relative path of the image open in the viewer, for ←/→ stepping.
     image_current: Option<String>,
     focus_check: Option<usize>,
+    /// Block to put the cursor in once the note just opened is drawn ("Tìm trong mọi trang").
+    focus_block: Option<usize>,
+    /// Ctrl+P "Tìm trong mọi trang": the query and the highlighted result.
+    page_search: Option<(String, usize)>,
+    /// Editor nonce whose pasted or dropped images go into the text as image blocks.
+    image_blocks_for: Option<u64>,
+    /// Focus and "/" menu of the block editor.
+    blocks_ui: super::note_block_editor::BlockEditorUi,
+    /// The open note fills the page next to the page tree ("Toàn trang").
+    full_page: bool,
+    /// Pages folded in that tree.
+    tree_folded: std::collections::HashSet<i64>,
     /// Toggles of the "Lọc" popover.
     filter: NoteFilter,
     /// Card being dragged to a new place on the board.
@@ -92,6 +108,191 @@ enum CardAction {
     Color(NoteColor),
     /// Alt+arrow reorder within the card's group.
     Move(KeyStep),
+    /// Make the note a subpage of another one (`None`: a top page), from the page tree.
+    Reparent(Option<i64>),
+    /// Tick or untick the to-do block at this index.
+    Check(usize),
+}
+
+/// Context-data key: a note is open in the editor, so message menus offer "Trích vào ghi chú
+/// đang mở".
+pub(super) const NOTE_OPEN_FLAG: &str = "personal_note_open";
+/// Notes listed under "Gần đây" and "Có nhắc lịch" in the page tree.
+const TREE_SHORTCUT_ROWS: usize = 5;
+/// Emoji per row of the page icon picker.
+const PAGE_ICON_COLUMNS: usize = 8;
+/// Most results "Tìm trong mọi trang" lists.
+const PAGE_SEARCH_LIMIT: usize = 30;
+/// Blocks shown on a board card before the rest is left to the editor.
+const CARD_PREVIEW_BLOCKS: usize = 8;
+/// Narrowest screen that shows the "Trên trang này" outline next to a full page.
+const TOC_MIN_SCREEN: f32 = 1320.0;
+/// Width of that outline.
+const TOC_WIDTH: f32 = 200.0;
+/// Width of the page tree left of a full page.
+const NOTE_TREE_WIDTH: f32 = 260.0;
+/// Indent of each level of the page tree.
+const TREE_INDENT: f32 = 14.0;
+
+/// What the page tree asked for.
+enum TreeAction {
+    Open(Box<PersonalNote>),
+    NewPage,
+    /// "Ghi nhanh": a new note with the cursor in its body.
+    Quick,
+    NewChild(i64),
+    Back,
+    /// A page was dropped on another page (or on "Trang của tôi" for the top level).
+    Reparent(i64, Option<i64>),
+}
+
+/// What a page dragged in the tree carries.
+struct PageDrag(i64);
+
+/// True when `id` is `target` or one of its ancestors: dropping it there would make a cycle.
+fn is_ancestor(notes: &[PersonalNote], id: i64, target: i64) -> bool {
+    let mut next = Some(target);
+    for _ in 0..32 {
+        let Some(at) = next else { return false; };
+        if at == id {
+            return true;
+        }
+        next = notes.iter().find(|note| note.id == Some(at)).and_then(|note| note.parent_id);
+    }
+    true
+}
+
+/// What every row of the page tree reads and writes.
+struct TreeEnv<'a> {
+    notes: &'a [PersonalNote],
+    current: Option<i64>,
+    folded: &'a mut std::collections::HashSet<i64>,
+    action: Option<TreeAction>,
+}
+
+/// One page of the tree and, unless folded, its subpages below it.
+fn tree_rows(ui: &mut egui::Ui, pal: &ThemePalette, env: &mut TreeEnv, note: &PersonalNote, depth: usize) {
+    let (notes, current) = (env.notes, env.current);
+    let folded = &mut *env.folded;
+    let Some(id) = note.id else { return; };
+    let children: Vec<&PersonalNote> = notes.iter().filter(|child| child.parent_id == Some(id)).collect();
+    let open = !folded.contains(&id);
+    let row = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.add_space(depth as f32 * TREE_INDENT);
+        if children.is_empty() {
+            ui.add_space(20.0);
+        } else {
+            let (icon, tip) = if open { (lucide::CHEVRON_DOWN, "Thu gọn") } else { (lucide::CHEVRON_RIGHT, "Mở rộng") };
+            if card_tool(ui, icon, tip, pal.text_muted).clicked() {
+                if open { folded.insert(id); } else { folded.remove(&id); }
+            }
+        }
+        let item = controls::NavItem { mark: page_mark(note, lucide::FILE_TEXT), text: &page_name(note), count: (!children.is_empty()).then_some(children.len()), alert: false };
+        controls::nav_item(ui, pal, &item, Some(id) == current)
+    });
+    let response = row.inner;
+    let grab = ui.interact(response.rect, response.id.with("page_drag"), Sense::drag());
+    grab.dnd_set_drag_payload(PageDrag(id));
+    if grab.dragged() {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+    }
+    if let Some(drag) = egui::DragAndDrop::payload::<PageDrag>(ui.ctx()) {
+        let allowed = drag.0 != id && !is_ancestor(notes, drag.0, id) && note.id != notes.iter().find(|page| page.id == Some(drag.0)).and_then(|page| page.parent_id);
+        if allowed && ui.rect_contains_pointer(response.rect) {
+            ui.painter().rect_stroke(response.rect, Rounding::same(6.0), Stroke::new(1.5_f32, pal.primary));
+            if ui.input(|input| input.pointer.any_released()) {
+                env.action = Some(TreeAction::Reparent(drag.0, Some(id)));
+                egui::DragAndDrop::clear_payload(ui.ctx());
+            }
+        }
+    }
+    if response.clicked() {
+        env.action = Some(TreeAction::Open(Box::new(note.clone())));
+    }
+    response.context_menu(|ui| {
+        if controls::menu_item(ui, pal, Some(lucide::PLUS), "Thêm trang con", None, true, false).clicked() {
+            env.action = Some(TreeAction::NewChild(id));
+            ui.close_menu();
+        }
+    });
+    if open && depth < 8 {
+        for child in children {
+            tree_rows(ui, pal, env, child, depth + 1);
+        }
+    }
+}
+
+/// The page's emoji icon as a nav mark, else `fallback`.
+fn page_mark<'a>(note: &'a PersonalNote, fallback: &'a str) -> controls::NavMark<'a> {
+    crate::personal_notes::page_icon(&note.title).map_or(controls::NavMark::Icon(fallback), controls::NavMark::Emoji)
+}
+
+/// The page's name in the tree: its title without the icon, or "Ghi chú không tiêu đề".
+fn page_name(note: &PersonalNote) -> String {
+    let title = crate::personal_notes::title_without_icon(&note.title).trim();
+    if title.is_empty() { "Ghi chú không tiêu đề".to_owned() } else { title.to_owned() }
+}
+
+/// "Biểu tượng trang" above the title: the icon (or "Thêm biểu tượng") opens a grid of emoji.
+fn page_icon_picker(ui: &mut egui::Ui, pal: &ThemePalette, title: &mut String) {
+    let current = crate::personal_notes::page_icon(title).map(str::to_owned);
+    let popup = ui.make_persistent_id("note_page_icon");
+    let response = match &current {
+        Some(icon) => ui.add(egui::Button::new(RichText::new(icon).font(role_font_weighted(TextRole::Heading, Weight::Regular))).frame(false)).on_hover_text("Đổi biểu tượng trang"),
+        None => controls::text_button(ui, pal, Some(lucide::SMILE), "Thêm biểu tượng", true),
+    };
+    if response.clicked() {
+        ui.memory_mut(|memory| memory.toggle_popup(popup));
+    }
+    egui::popup::popup_below_widget(ui, popup, &response, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+        ui.set_width(PAGE_ICON_COLUMNS as f32 * 30.0);
+        egui::Grid::new("note_page_icons").spacing(Vec2::splat(2.0)).show(ui, |ui| {
+            for (at, icon) in crate::personal_notes::PAGE_ICONS.iter().enumerate() {
+                if ui.add(egui::Button::new(RichText::new(*icon).font(role_font_weighted(TextRole::Title, Weight::Regular))).frame(false).min_size(Vec2::splat(28.0))).clicked() {
+                    *title = crate::personal_notes::with_page_icon(title, Some(icon));
+                    ui.memory_mut(|memory| memory.close_popup());
+                }
+                if (at + 1) % PAGE_ICON_COLUMNS == 0 {
+                    ui.end_row();
+                }
+            }
+        });
+        if current.is_some() && controls::text_button(ui, pal, Some(lucide::X), "Gỡ biểu tượng", true).clicked() {
+            *title = crate::personal_notes::with_page_icon(title, None);
+            ui.memory_mut(|memory| memory.close_popup());
+        }
+    });
+}
+
+/// "Ghi chú không tiêu đề" for a note without a title.
+fn note_title_or_untitled(note: &PersonalNote) -> String {
+    let title = note.title.trim();
+    if title.is_empty() { "Ghi chú không tiêu đề".to_owned() } else { title.to_owned() }
+}
+
+/// The open note's place among the loaded notes: its parent chain (nearest first) and its
+/// subpages.
+struct NoteFamily {
+    ancestors: Vec<PersonalNote>,
+    children: Vec<PersonalNote>,
+}
+
+impl NoteFamily {
+    fn of(notes: &[PersonalNote], id: Option<i64>, parent: Option<i64>) -> Self {
+        let mut ancestors: Vec<PersonalNote> = Vec::new();
+        let mut next = parent;
+        while let Some(at) = next {
+            if ancestors.len() >= 16 || Some(at) == id {
+                break;
+            }
+            let Some(found) = notes.iter().find(|note| note.id == Some(at)) else { break; };
+            next = found.parent_id;
+            ancestors.push(found.clone());
+        }
+        let children = id.map(|id| notes.iter().filter(|note| note.parent_id == Some(id)).cloned().collect()).unwrap_or_default();
+        Self { ancestors, children }
+    }
 }
 
 struct NoteReminderPopup {
@@ -601,8 +802,16 @@ impl ZaloGuiApp {
                 .drafts
                 .get(&account)
                 .is_some_and(|draft| draft.note.deleted_at_ms.is_none());
+        let as_blocks = std::mem::take(&mut self.notes_ui.image_blocks_for) == Some(nonce);
         if active {
             if let Some(draft) = self.notes_ui.drafts.get_mut(&account) {
+                let images: Vec<String> = items
+                    .iter()
+                    .filter_map(|(attachment, _)| match attachment {
+                        NoteAttachment::LocalCopy { relative_path, is_image: true, .. } if as_blocks => Some(relative_path.clone()),
+                        _ => None,
+                    })
+                    .collect();
                 for (attachment, preview) in items {
                     if let (NoteAttachment::LocalCopy { relative_path, .. }, Some(image)) =
                         (&attachment, preview)
@@ -620,6 +829,17 @@ impl ZaloGuiApp {
                     }
                     draft.add_attachment(attachment, ui_now_ms(ctx));
                 }
+                if !images.is_empty() {
+                    let mut blocks = draft.note.content_blocks();
+                    if let Some(last) = crate::note_blocks::insert_images(&mut blocks, self.notes_ui.blocks_ui.current, images) {
+                        if blocks.get(last + 1).is_none() {
+                            blocks.push(crate::note_blocks::NoteBlock::default());
+                        }
+                        draft.note.set_blocks(blocks);
+                        self.notes_ui.blocks_ui.focus = Some((last + 1, Some(0)));
+                        self.notes_ui.blocks_ui.scroll_to = Some(last);
+                    }
+                }
                 self.notes_ui.file_error = errors.join("\n");
             }
         } else if let Ok(note) = PersonalNote::new(&account) {
@@ -630,20 +850,7 @@ impl ZaloGuiApp {
             abandoned.note.attachments.clear();
             abandoned.dirty = false;
             // Stale results belong only to this completed request, never a live draft.
-            let result =
-                crate::store::MessageStore::open(&crate::store::db_path_for_account(&account))
-                    .and_then(|store| {
-                        abandoned.discard_files(
-                            &PersonalNotes::new(&store.conn, &account)?,
-                            &crate::account_manager::accounts_dir(),
-                        );
-                        Ok(())
-                    });
-            if result.is_err() || abandoned.cleanup_warning.is_some() {
-                abandoned.cleanup_warning =
-                    Some("Chưa dọn được bản sao từ lượt chọn tệp đã đóng. Hãy thử dọn lại.".into());
-                self.notes_ui.cleanup_pending.push(abandoned);
-            }
+            self.queue_note_job(account, NoteJob::Cleanup { draft: Box::new(abandoned), closed_chooser: true });
         }
     }
 
@@ -963,6 +1170,36 @@ impl ZaloGuiApp {
         true
     }
 
+    /// "Trích vào ghi chú đang mở": the message becomes a Zalo block at the end of the open note.
+    pub(super) fn quote_message_into_note(&mut self, thread: &str, message: &ChatMessage) {
+        let is_file = messages::is_zalo_file_or_video_message(message)
+            || matches!(message.kind, crate::message_model::MessageKind::Photo | crate::message_model::MessageKind::Voice);
+        let import = match crate::note_message::MessageImport::new(&self.user_uin, thread, message, is_file) {
+            Ok(import) => import,
+            Err(error) => { self.show_toast(error.to_string()); return; }
+        };
+        let Some(draft) = self.notes_ui.drafts.get_mut(&self.user_uin).filter(|_| self.notes_ui.editor_open) else {
+            self.show_toast("Chưa có ghi chú nào đang mở.");
+            return;
+        };
+        let mut blocks = draft.note.content_blocks();
+        if blocks.last().is_some_and(|block| block.kind == crate::note_blocks::BlockKind::Text && block.text.is_empty()) {
+            blocks.pop();
+        }
+        if blocks.len() >= crate::note_blocks::MAX_BLOCKS {
+            self.show_toast("Ghi chú đã quá dài, không thêm được khối mới.");
+            return;
+        }
+        let mut block = crate::note_blocks::NoteBlock::new(crate::note_blocks::BlockKind::Message, import.text.trim());
+        block.source = Some(import.source);
+        blocks.push(block);
+        let at = blocks.len() - 1;
+        draft.note.set_blocks(blocks);
+        let title = note_title_or_untitled(&draft.note);
+        self.notes_ui.blocks_ui.scroll_to = Some(at);
+        self.show_toast(format!("Đã trích tin nhắn vào “{}”.", note_board::preview(&title, 40)));
+    }
+
     pub(super) fn open_message_note(&mut self, ctx: &egui::Context, thread: &str, message: &ChatMessage) {
         if !self.is_logged_in || self.account_switch_in_flight || !self.flush_personal_note() {
             return;
@@ -1131,8 +1368,13 @@ impl ZaloGuiApp {
     /// Ctrl+Shift+N on any screen: a new note in a floating window over the current screen,
     /// without leaving it. Closing the window returns to exactly where the user was.
     pub(super) fn render_floating_note(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        let note_open = self.notes_ui.editor_open && self.notes_ui.drafts.contains_key(&self.user_uin);
+        ctx.data_mut(|data| data.insert_temp(Id::new(NOTE_OPEN_FLAG), note_open && self.is_logged_in));
         if !self.is_logged_in || self.account_switch_in_flight || self.app_locked {
             return;
+        }
+        if let Some(source) = self.notes_ui.blocks_ui.open_source.take() {
+            self.jump_to_message_source(&source, Page::Notes);
         }
         let shortcut = self.notes_ui.message_import.is_none()
             && self.notes_ui.file_chooser.is_none()
@@ -1159,6 +1401,91 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Ctrl+P "Tìm trong mọi trang": titles and block text of every page; Enter opens the note
+    /// with the cursor in the block that matched.
+    fn render_page_search(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        let Some((query, pick)) = self.notes_ui.page_search.as_mut() else { return; };
+        let hits = crate::personal_notes::search_pages(&self.notes_ui.notes, query, PAGE_SEARCH_LIMIT);
+        let (up, down, enter, escape) = ctx.input_mut(|input| {
+            (
+                input.consume_key(egui::Modifiers::NONE, Key::ArrowUp),
+                input.consume_key(egui::Modifiers::NONE, Key::ArrowDown),
+                input.consume_key(egui::Modifiers::NONE, Key::Enter),
+                input.consume_key(egui::Modifiers::NONE, Key::Escape),
+            )
+        });
+        if up {
+            *pick = pick.saturating_sub(1);
+        }
+        if down {
+            *pick = (*pick + 1).min(hits.len().saturating_sub(1));
+        }
+        let mut chosen = enter.then_some(*pick).filter(|at| *at < hits.len());
+        let mut close = escape;
+        let screen = ctx.screen_rect();
+        let width = 560.0_f32.min(screen.width() - 32.0);
+        egui::Area::new(Id::new("note_page_search"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(Pos2::new(screen.center().x - width / 2.0, screen.top() + 80.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).fill(pal.bg_elevated).rounding(Rounding::same(12.0)).inner_margin(Margin::same(12.0)).show(ui, |ui| {
+                    ui.set_width(width - 24.0);
+                    let field = ui.add(egui::TextEdit::singleline(query).hint_text("Tìm trong mọi trang…").desired_width(f32::INFINITY).font(role_font_weighted(TextRole::Body, Weight::Regular)));
+                    if !field.has_focus() && !close {
+                        field.request_focus();
+                    }
+                    if field.changed() {
+                        *pick = 0;
+                    }
+                    ui.add_space(6.0);
+                    if query.trim().is_empty() {
+                        ui.label(RichText::new("Gõ để tìm theo tiêu đề và nội dung. ↑/↓ để chọn, Enter để mở, Esc để đóng.").role(TextRole::Caption).color(pal.text_muted));
+                    } else if hits.is_empty() {
+                        ui.label(RichText::new("Không tìm thấy trang nào.").role(TextRole::Caption).color(pal.text_muted));
+                    }
+                    egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                        for (at, hit) in hits.iter().enumerate() {
+                            let note = &self.notes_ui.notes[hit.note];
+                            let title = if note.title.trim().is_empty() { "Không có tiêu đề".to_owned() } else { note_board::preview(&note.title, 70) };
+                            let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(lucide::FILE_TEXT).font(icon_font(14.0)).color(pal.text_muted));
+                                    ui.label(RichText::new(title).role(TextRole::Body).color(pal.text_primary));
+                                });
+                                if !hit.excerpt.is_empty() {
+                                    ui.label(RichText::new(&hit.excerpt).role(TextRole::Caption).color(pal.text_secondary));
+                                }
+                            });
+                            let response = row.response.on_hover_cursor(CursorIcon::PointingHand);
+                            if at == *pick || response.hovered() {
+                                ui.painter().rect_filled(response.rect, Rounding::same(6.0), pal.bg_hover.gamma_multiply(0.6));
+                            }
+                            if at == *pick && (up || down) {
+                                response.scroll_to_me(None);
+                            }
+                            if response.clicked() {
+                                chosen = Some(at);
+                            }
+                        }
+                    });
+                });
+            });
+        if let Some(hit) = chosen.and_then(|at| hits.get(at)) {
+            let note = self.notes_ui.notes[hit.note].clone();
+            if self.edit_personal_note(ctx, note) {
+                self.notes_ui.focus_editor = false;
+                self.notes_ui.focus_block = hit.block;
+                close = true;
+            } else {
+                self.show_toast("Hãy lưu hoặc hoàn tất ghi chú đang mở trước khi mở trang khác.");
+            }
+        }
+        if close {
+            self.notes_ui.page_search = None;
+        }
+    }
+
     pub(super) fn render_personal_notes(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         self.load_personal_notes();
         let mut create: Option<NewNote> = None;
@@ -1170,11 +1497,21 @@ impl ZaloGuiApp {
         if ctx.input(|input| input.pointer.any_released() || !input.pointer.any_down()) && self.notes_ui.dragging.is_some() {
             self.notes_ui.dragging = self.notes_ui.dragging.filter(|_| ctx.input(|input| input.pointer.any_released()));
         }
+        if self.notes_ui.full_page && (!self.notes_ui.editor_open || !controls::pane_maximized(ctx, "note")) {
+            self.notes_ui.full_page = false;
+        }
+        if self.notes_ui.full_page {
+            self.render_note_tree(ctx, pal);
+        }
         self.render_note_editor(ctx, pal);
         let board_enabled = !self.notes_ui.editor_open || !controls::pane_modal(ctx);
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::N)) && board_enabled {
             create = Some(NewNote::Capture { checklist: false });
         }
+        if self.notes_ui.message_import.is_none() && ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::P)) {
+            self.notes_ui.page_search = Some((String::new(), 0));
+        }
+        self.render_page_search(ctx, pal);
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(pal.bg_app).inner_margin(Margin::symmetric(20.0, 16.0)))
             .show(ctx, |ui| {
@@ -1274,17 +1611,10 @@ impl ZaloGuiApp {
                             if !self.notes_ui.cleanup_pending.is_empty()
                                 && controls::notice(ui, pal, controls::Tone::Warning, "Còn bản sao tệp chưa dọn được. Nội dung đã lưu vẫn được giữ.", Some("Thử dọn tệp lại"))
                             {
-                                self.notes_ui.cleanup_pending.retain_mut(|draft| {
+                                for draft in std::mem::take(&mut self.notes_ui.cleanup_pending) {
                                     let owner = draft.note.account_id.clone();
-                                    let Ok(store) = crate::store::MessageStore::open(&crate::store::db_path_for_account(&owner)) else {
-                                        return true;
-                                    };
-                                    let Ok(notes) = PersonalNotes::new(&store.conn, &owner) else {
-                                        return true;
-                                    };
-                                    draft.cleanup_files(&notes, &crate::account_manager::accounts_dir());
-                                    draft.cleanup_warning.is_some()
-                                });
+                                    self.queue_note_job(owner, NoteJob::Cleanup { draft: Box::new(draft), closed_chooser: false });
+                                }
                             }
                             if self.notes_ui.drafts.get(&self.user_uin).is_some_and(|draft| draft.dirty)
                                 && controls::notice(ui, pal, controls::Tone::Info, "Bạn có một bản nháp chưa lưu.", Some("Tiếp tục bản nháp chưa lưu"))
@@ -1309,12 +1639,14 @@ impl ZaloGuiApp {
                                 self.notes_ui.page = 0;
                             }
                             let query = self.notes_ui.query.trim().to_lowercase();
+                            let loaded_ids: std::collections::HashSet<i64> = self.notes_ui.notes.iter().filter_map(|note| note.id).collect();
                             let visible: Vec<_> = self
                                 .notes_ui
                                 .notes
                                 .iter()
                                 .filter(|n| {
-                                    crate::labels::matches_any(&n.label_ids, &self.notes_ui.labels)
+                                    (!query.is_empty() || n.parent_id.is_none_or(|parent| !loaded_ids.contains(&parent)))
+                                        && crate::labels::matches_any(&n.label_ids, &self.notes_ui.labels)
                                         && self.notes_ui.filter.matches(n)
                                         && (query.is_empty()
                                             || n.title.to_lowercase().contains(&query)
@@ -1386,6 +1718,7 @@ impl ZaloGuiApp {
                                                             sortable,
                                                             dragging: is_dragged,
                                                             drop_target,
+                                                            subpages: note.id.map_or(0, |id| self.notes_ui.notes.iter().filter(|other| other.parent_id == Some(id)).count()),
                                                         };
                                                         let outcome = card.show(ui, pal);
                                                         if let Some(id) = note.id {
@@ -1469,13 +1802,247 @@ impl ZaloGuiApp {
                 }
             }
             None => {
-                if let Some(note) = selected {
+                if let Some(note) = selected.filter(|note| note.id.is_none_or(|id| self.note_free(id))) {
                     self.edit_personal_note(ctx, note);
                 }
             }
         }
         self.render_note_import(ctx, pal);
         self.render_note_file_chooser(ctx);
+    }
+
+    /// Page tree left of a full page: back to the board, new page, pinned pages and every page
+    /// with its subpages.
+    fn render_note_tree(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        let current = self.notes_ui.drafts.get(&self.user_uin).and_then(|draft| draft.note.id);
+        let notes = &self.notes_ui.notes;
+        let mut env = TreeEnv { notes, current, folded: &mut self.notes_ui.tree_folded, action: None };
+        egui::SidePanel::left(Id::new(("note_tree", &self.user_uin)))
+            .exact_width(NOTE_TREE_WIDTH)
+            .resizable(false)
+            .frame(egui::Frame::none().fill(pal.bg_sidebar).inner_margin(Margin::symmetric(10.0, 12.0)))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Ghi chú").font(role_font_weighted(TextRole::Title, Weight::SemiBold)).color(pal.text_primary));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if controls::icon_button(ui, pal, lucide::PLUS, "Trang mới", true).clicked() {
+                            env.action = Some(TreeAction::NewPage);
+                        }
+                    });
+                });
+                let back = controls::NavItem { mark: controls::NavMark::Icon(lucide::LAYOUT_GRID), text: "Về bảng thẻ", count: None, alert: false };
+                if controls::nav_item(ui, pal, &back, false).clicked() {
+                    env.action = Some(TreeAction::Back);
+                }
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    let ids: std::collections::HashSet<i64> = notes.iter().filter_map(|note| note.id).collect();
+                    let quick = controls::NavItem { mark: controls::NavMark::Icon(lucide::PENCIL), text: "Ghi nhanh", count: None, alert: false };
+                    if controls::nav_item(ui, pal, &quick, false).on_hover_text("Ghi chú mới (Ctrl+N)").clicked() {
+                        env.action = Some(TreeAction::Quick);
+                    }
+                    let live = |note: &&PersonalNote| note.deleted_at_ms.is_none() && !note.archived;
+                    let mut recent: Vec<&PersonalNote> = notes.iter().filter(live).collect();
+                    recent.sort_by_key(|note| std::cmp::Reverse(note.updated_at_ms));
+                    recent.truncate(TREE_SHORTCUT_ROWS);
+                    let mut reminded: Vec<&PersonalNote> = notes.iter().filter(live).filter(|note| note.reminder.is_some()).collect();
+                    reminded.sort_by_key(|note| note.reminder.as_ref().map_or(i64::MAX, |reminder| reminder.due_at_ms));
+                    reminded.truncate(TREE_SHORTCUT_ROWS);
+                    for (title, icon, rows) in [("Gần đây", lucide::HISTORY, recent), ("Có nhắc lịch", lucide::BELL, reminded)] {
+                        if rows.is_empty() {
+                            continue;
+                        }
+                        ui.add_space(6.0);
+                        controls::section_header(ui, pal, title, None, None);
+                        for note in rows {
+                            let item = controls::NavItem { mark: page_mark(note, icon), text: &page_name(note), count: None, alert: false };
+                            let response = controls::nav_item(ui, pal, &item, note.id == current);
+                            let response = match note.reminder.as_ref().filter(|_| icon == lucide::BELL) {
+                                Some(reminder) => response.on_hover_text(format!("Nhắc lúc {}", crate::task_editor::format_time(Some(reminder.due_at_ms)))),
+                                None => response,
+                            };
+                            if response.clicked() {
+                                env.action = Some(TreeAction::Open(Box::new(note.clone())));
+                            }
+                        }
+                    }
+                    ui.add_space(6.0);
+                    let pinned: Vec<&PersonalNote> = notes.iter().filter(|note| note.pinned).collect();
+                    if !pinned.is_empty() {
+                        controls::section_header(ui, pal, "Đã ghim", None, None);
+                        for note in pinned {
+                            let item = controls::NavItem { mark: controls::NavMark::Icon(lucide::PIN), text: &note_title_or_untitled(note), count: None, alert: false };
+                            if controls::nav_item(ui, pal, &item, note.id == current).clicked() {
+                                env.action = Some(TreeAction::Open(Box::new(note.clone())));
+                            }
+                        }
+                        ui.add_space(6.0);
+                    }
+                    let top = ui.scope(|ui| controls::section_header(ui, pal, "Trang của tôi", None, None)).response.rect;
+                    if let Some(drag) = egui::DragAndDrop::payload::<PageDrag>(ui.ctx()) {
+                        let nested = notes.iter().any(|note| note.id == Some(drag.0) && note.parent_id.is_some());
+                        if nested && ui.rect_contains_pointer(top) {
+                            ui.painter().rect_stroke(top, Rounding::same(6.0), Stroke::new(1.5_f32, pal.primary));
+                            if ui.input(|input| input.pointer.any_released()) {
+                                env.action = Some(TreeAction::Reparent(drag.0, None));
+                                egui::DragAndDrop::clear_payload(ui.ctx());
+                            }
+                        }
+                    }
+                    let roots: Vec<&PersonalNote> = notes.iter().filter(|note| note.parent_id.is_none_or(|parent| !ids.contains(&parent))).collect();
+                    if roots.is_empty() {
+                        ui.label(RichText::new("Chưa có trang nào.").role(TextRole::Caption).color(pal.text_muted));
+                    }
+                    for root in roots {
+                        tree_rows(ui, pal, &mut env, root, 0);
+                    }
+                });
+            });
+        match env.action {
+            Some(TreeAction::Open(note)) => {
+                if note.id.is_none_or(|id| self.note_free(id)) {
+                    self.edit_personal_note(ctx, *note);
+                }
+            }
+            Some(TreeAction::NewPage) => {
+                if let Ok(note) = PersonalNote::new(&self.user_uin) {
+                    self.edit_personal_note(ctx, note);
+                }
+            }
+            Some(TreeAction::Quick) => {
+                if let Ok(note) = PersonalNote::new(&self.user_uin) {
+                    if self.edit_personal_note(ctx, note) {
+                        self.notes_ui.focus_editor = false;
+                        self.notes_ui.focus_body = true;
+                    }
+                }
+            }
+            Some(TreeAction::NewChild(parent)) => {
+                if let Ok(mut note) = PersonalNote::new(&self.user_uin) {
+                    note.parent_id = Some(parent);
+                    self.edit_personal_note(ctx, note);
+                }
+            }
+            Some(TreeAction::Back) => {
+                self.notes_ui.full_page = false;
+                controls::pane_float(ctx, "note");
+            }
+            Some(TreeAction::Reparent(id, parent)) => {
+                if let Some(draft) = self.notes_ui.drafts.get_mut(&self.user_uin).filter(|draft| draft.note.id == Some(id)) {
+                    draft.note.parent_id = parent;
+                } else if let Some(note) = self.notes_ui.notes.iter().find(|note| note.id == Some(id)).cloned() {
+                    self.note_card_action(CardAction::Reparent(parent), note);
+                }
+                if let Some(parent) = parent {
+                    self.notes_ui.tree_folded.remove(&parent);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Queue a personal-note write for `account` on the store writer. The outcome comes back
+    /// as [`GuiEvent::NoteJobDone`]; a job that never runs comes back as a failure.
+    fn queue_note_job(&self, account: String, job: NoteJob) {
+        let origin = self.stamp();
+        let db = crate::store::db_path_for_account(&account);
+        let lost = crate::note_jobs::LostJob::of(&job);
+        let tx = self.event_tx.clone();
+        let ctx = self.repaint_ctx.clone();
+        crate::store_jobs::shared().submit_with_reply(
+            db,
+            "gui::note_job",
+            move |st| Ok(crate::note_jobs::run(job, st, &account, &crate::account_manager::accounts_dir())),
+            move |result| {
+                let done = result.unwrap_or_else(|error| lost.into_done(error.to_string()));
+                if tx.send(GuiEvent::NoteJobDone { origin, done }).is_err() {
+                    crate::logger::log_error("gui::note_job", "GUI event channel closed");
+                }
+                ctx.request_repaint();
+            },
+        );
+    }
+
+    /// [`Self::queue_note_job`] for a write to note `note_id`, one at a time per note.
+    /// Returns `false` (and says so) while the previous one is not back.
+    fn queue_board_job(&mut self, account: String, note_id: i64, job: NoteJob) -> bool {
+        if !self.note_free(note_id) {
+            return false;
+        }
+        self.notes_ui.notes_in_flight.insert(note_id);
+        self.queue_note_job(account, job);
+        true
+    }
+
+    /// Whether no write to note `note_id` is on its way; shows a toast if one is.
+    fn note_free(&mut self, note_id: i64) -> bool {
+        let free = !self.notes_ui.notes_in_flight.contains(&note_id);
+        if !free {
+            self.show_toast_kind("Đang lưu thay đổi trước của ghi chú này. Hãy thử lại sau giây lát.", super::toast::ToastKind::Warning);
+        }
+        free
+    }
+
+    /// Apply a [`GuiEvent::NoteJobDone`]: the toasts, reloads and cleanup retries the old
+    /// synchronous writes did. File copies left to clean are kept whichever account is open.
+    pub(super) fn apply_note_job(&mut self, origin: &crate::account_manager::AccountStamp, done: NoteJobDone) {
+        let settled = match &done {
+            NoteJobDone::CardSaved { before, .. } => before.id,
+            NoteJobDone::Undone { note_id, .. } => Some(*note_id),
+            NoteJobDone::DeletedForever { draft, .. } => draft.note.id,
+            NoteJobDone::Ordered(_) | NoteJobDone::Cleaned { .. } => None,
+        };
+        if let Some(id) = settled {
+            self.notes_ui.notes_in_flight.remove(&id);
+        }
+        let current = crate::store_reads::applies(origin, &self.user_uin, self.active_account_epoch);
+        match done {
+            NoteJobDone::Cleaned { draft } => {
+                if draft.cleanup_warning.is_some() {
+                    self.notes_ui.cleanup_pending.push(*draft);
+                }
+            }
+            NoteJobDone::DeletedForever { draft, result } => {
+                if result.is_ok() && draft.cleanup_warning.is_some() {
+                    self.notes_ui.cleanup_pending.push(*draft);
+                }
+                if !current {
+                    return;
+                }
+                match result {
+                    Ok(()) => self.notes_ui.loaded = false,
+                    Err(error) => self.show_error_toast(format!("Không thể xóa: {error}"), None),
+                }
+            }
+            _ if !current => {}
+            NoteJobDone::CardSaved { before, toast, saved } => match saved {
+                Ok(saved) => {
+                    self.notes_ui.loaded = false;
+                    let undo = super::UndoAction::RevertNote { before, after_revision: saved.revision };
+                    match toast {
+                        CardSaveToast::Restored => self.show_toast("Đã khôi phục ghi chú."),
+                        CardSaveToast::Unarchived => self.show_toast("Đã bỏ lưu trữ ghi chú."),
+                        CardSaveToast::Archived => self.show_toast_with_undo("Đã lưu trữ ghi chú.", undo),
+                        CardSaveToast::Trashed => self.show_toast_with_undo("Đã chuyển ghi chú vào thùng rác.", undo),
+                        CardSaveToast::None => {}
+                    }
+                }
+                Err(error) => self.show_error_toast(format!("Chưa cập nhật được ghi chú: {error}"), None),
+            },
+            NoteJobDone::Undone { result, .. } => {
+                self.notes_ui.loaded = false;
+                match result {
+                    Ok(()) => self.show_toast("Đã hoàn tác."),
+                    Err(error) => self.show_error_toast(format!("Chưa hoàn tác được: {error}"), None),
+                }
+            }
+            NoteJobDone::Ordered(result) => {
+                self.notes_ui.loaded = false;
+                if let Err(error) = result {
+                    self.show_error_toast(format!("Chưa lưu được thứ tự: {error}"), None);
+                }
+            }
+        }
     }
 
     /// Khôi phục / Bỏ lưu trữ straight from a card; Xóa vĩnh viễn asks first.
@@ -1499,26 +2066,27 @@ impl ZaloGuiApp {
             CardAction::Archive => changed.archived = true,
             CardAction::Trash => changed.deleted_at_ms = Some(now_ms),
             CardAction::Color(color) => changed.color = color,
+            CardAction::Reparent(parent) => changed.parent_id = parent,
+            CardAction::Check(index) => {
+                let mut blocks = note.content_blocks();
+                let Some(block) = blocks.get_mut(index) else { return; };
+                block.checked = !block.checked;
+                changed.set_blocks(blocks);
+            }
+        }
+        let toast = match action {
+            CardAction::Restore => CardSaveToast::Restored,
+            CardAction::Unarchive => CardSaveToast::Unarchived,
+            CardAction::Archive => CardSaveToast::Archived,
+            CardAction::Trash => CardSaveToast::Trashed,
+            _ => CardSaveToast::None,
+        };
+        let Some(note_id) = note.id else { return; };
+        if !self.note_free(note_id) {
+            return;
         }
         self.invalidate_note_reminder_reads();
-        let result = (|| -> anyhow::Result<PersonalNote> {
-            let store = crate::store::MessageStore::open(&crate::store::db_path_for_account(&account))?;
-            PersonalNotes::new(&store.conn, &account)?.save(&changed, now_ms)
-        })();
-        match result {
-            Ok(saved) => {
-                self.notes_ui.loaded = false;
-                let undo = super::UndoAction::RevertNote { before: Box::new(note), after_revision: saved.revision };
-                match action {
-                    CardAction::Restore => self.show_toast("Đã khôi phục ghi chú."),
-                    CardAction::Unarchive => self.show_toast("Đã bỏ lưu trữ ghi chú."),
-                    CardAction::Archive => self.show_toast_with_undo("Đã lưu trữ ghi chú.", undo),
-                    CardAction::Trash => self.show_toast_with_undo("Đã chuyển ghi chú vào thùng rác.", undo),
-                    _ => {}
-                }
-            }
-            Err(error) => self.show_error_toast(format!("Chưa cập nhật được ghi chú: {error}"), None),
-        }
+        self.queue_board_job(account, note_id, NoteJob::CardSave { before: Box::new(note), changed: Box::new(changed), toast, now_ms });
     }
 
     /// "Hoàn tác" of a card action: put the note back exactly as it was, reminder included,
@@ -1534,24 +2102,12 @@ impl ZaloGuiApp {
             self.show_toast("Ghi chú này đang mở trong ngăn soạn. Hãy thao tác ở đó.");
             return;
         }
-        self.invalidate_note_reminder_reads();
-        let result = (|| -> anyhow::Result<()> {
-            let store = crate::store::MessageStore::open(&crate::store::db_path_for_account(&account))?;
-            let notes = PersonalNotes::new(&store.conn, &account)?;
-            let current = notes.load(id)?.ok_or_else(|| anyhow::anyhow!("Ghi chú không còn tồn tại"))?;
-            if current.revision != after_revision {
-                anyhow::bail!("Ghi chú đã thay đổi sau thao tác này");
-            }
-            let mut restored = before;
-            restored.revision = current.revision;
-            notes.save(&restored, chrono::Utc::now().timestamp_millis())?;
-            Ok(())
-        })();
-        self.notes_ui.loaded = false;
-        match result {
-            Ok(()) => self.show_toast("Đã hoàn tác."),
-            Err(error) => self.show_error_toast(format!("Chưa hoàn tác được: {error}"), None),
+        if !self.note_free(id) {
+            return;
         }
+        self.invalidate_note_reminder_reads();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        self.queue_board_job(account, id, NoteJob::Undo { before: Box::new(before), after_revision, now_ms });
     }
 
     /// "+ Thêm nhãn" in the editor: reuse a label of that name (any case) or create it in the
@@ -1581,25 +2137,14 @@ impl ZaloGuiApp {
     }
 
     /// Store a new order for one group and show it right away.
+    /// The board shows the new order at once; a failed save reloads the stored one.
     fn store_note_order(&mut self, pinned: bool, order: Vec<i64>) -> bool {
         let account = self.user_uin.clone();
-        let result = (|| -> anyhow::Result<()> {
-            let store = crate::store::MessageStore::open(&crate::store::db_path_for_account(&account))?;
-            PersonalNotes::new(&store.conn, &account)?.set_order(&order)
-        })();
-        match result {
-            Ok(()) => {
-                let (mut group, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.notes_ui.notes).into_iter().partition(|note| note.pinned == pinned);
-                group.sort_by_key(|note| order.iter().position(|id| Some(*id) == note.id).unwrap_or(usize::MAX));
-                self.notes_ui.notes = if pinned { group.into_iter().chain(rest).collect() } else { rest.into_iter().chain(group).collect() };
-                true
-            }
-            Err(error) => {
-                self.notes_ui.loaded = false;
-                self.show_error_toast(format!("Chưa lưu được thứ tự: {error}"), None);
-                false
-            }
-        }
+        self.queue_note_job(account, NoteJob::Order { ids_top_first: order.clone() });
+        let (mut group, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.notes_ui.notes).into_iter().partition(|note| note.pinned == pinned);
+        group.sort_by_key(|note| order.iter().position(|id| Some(*id) == note.id).unwrap_or(usize::MAX));
+        self.notes_ui.notes = if pinned { group.into_iter().chain(rest).collect() } else { rest.into_iter().chain(group).collect() };
+        true
     }
 
     /// Drop `dragged` on `target`: it takes the target's place in their shared group.
@@ -1641,23 +2186,11 @@ impl ZaloGuiApp {
                 self.notes_ui.board_delete = None;
                 self.invalidate_note_reminder_reads();
                 let account = self.user_uin.clone();
-                let mut draft = NoteDraft::new(note.clone());
-                let result = (|| -> anyhow::Result<()> {
-                    let id = note.id.ok_or_else(|| anyhow::anyhow!("Ghi chú chưa được lưu"))?;
-                    let store = crate::store::MessageStore::open(&crate::store::db_path_for_account(&account))?;
-                    let notes = PersonalNotes::new(&store.conn, &account)?;
-                    notes.delete_permanently(id, note.revision)?;
-                    draft.discard_files(&notes, &crate::account_manager::accounts_dir());
-                    Ok(())
-                })();
-                match result {
-                    Ok(()) => {
-                        if draft.cleanup_warning.is_some() {
-                            self.notes_ui.cleanup_pending.push(draft);
-                        }
-                        self.notes_ui.loaded = false;
+                match note.id {
+                    Some(id) => {
+                        self.queue_board_job(account, id, NoteJob::DeleteForever { note: Box::new(note) });
                     }
-                    Err(error) => self.show_error_toast(format!("Không thể xóa: {error}"), None),
+                    None => self.show_error_toast("Không thể xóa: Ghi chú chưa được lưu".to_string(), None),
                 }
             }
             Some(false) => self.notes_ui.board_delete = None,
@@ -1717,7 +2250,7 @@ impl ZaloGuiApp {
         if paste {
             paths = attachments::read_clipboard_file_list();
         }
-        let clipboard_image = paste && paths.is_empty() && clipboard_has_image();
+        let clipboard_image = (paste && paths.is_empty() && clipboard_has_image()) || (paste && paths.is_empty() && unprobed_clipboard_image(ctx));
         if paths.is_empty() && !clipboard_image {
             return;
         }
@@ -1733,6 +2266,7 @@ impl ZaloGuiApp {
             .is_ok()
         }) {
             self.notes_ui.picking = Some((self.user_uin.clone(), nonce));
+            self.notes_ui.image_blocks_for = Some(nonce);
             self.notes_ui.file_error.clear();
             if paste {
                 ctx.input_mut(|i| {
@@ -2091,7 +2625,31 @@ impl ZaloGuiApp {
         let nonce = self.notes_ui.editor_nonce;
         let tint = note_paper(pal, draft.note.color).map(|(paper, _)| with_alpha(paper, 235));
         let window_title = if draft.note.title.trim().is_empty() { "Ghi chú không tiêu đề".to_owned() } else { draft.note.title.trim().to_owned() };
-        let spec = controls::PaneSpec { kind: "note", icon: lucide::STICKY_NOTE, title: &window_title, width: 600.0, max_content: 760.0, tint };
+        let full_page = self.notes_ui.full_page;
+        let page_action = if full_page {
+            Some((lucide::MINIMIZE_2, "Mở thành cửa sổ nổi"))
+        } else if self.page == Page::Notes {
+            Some((lucide::FILE_TEXT, "Toàn trang · cây trang và mục lục"))
+        } else {
+            None
+        };
+        let spec = controls::PaneSpec { kind: "note", icon: lucide::STICKY_NOTE, title: &window_title, width: 600.0, max_content: 760.0, tint, default_pinned: false, action: page_action };
+        let family = NoteFamily::of(&self.notes_ui.notes, draft.note.id, draft.note.parent_id);
+        let mut open_note: Option<PersonalNote> = None;
+        let mut new_child = false;
+        let toc: Vec<(usize, u8, String)> = if full_page && ctx.screen_rect().width() >= TOC_MIN_SCREEN {
+            draft.note.content_blocks().iter().enumerate().filter_map(|(index, block)| {
+                let level = match block.kind {
+                    crate::note_blocks::BlockKind::Heading1 => 1,
+                    crate::note_blocks::BlockKind::Heading2 => 2,
+                    crate::note_blocks::BlockKind::Heading3 => 3,
+                    _ => return None,
+                };
+                (!block.text.trim().is_empty()).then(|| (index, level, crate::note_blocks::plain(block.text.trim())))
+            }).collect()
+        } else {
+            Vec::new()
+        };
         let pane = controls::detail_pane(ctx, pal, Id::new(("note_editor", &account, nonce)), &spec, |ui| {
             let trashed = draft.note.deleted_at_ms.is_some();
             let live = !trashed;
@@ -2153,7 +2711,20 @@ impl ZaloGuiApp {
                 .max_height(body_height)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    if !family.ancestors.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            for ancestor in family.ancestors.iter().rev() {
+                                let name = note_title_or_untitled(ancestor);
+                                if controls::text_button(ui, pal, None, &super::note_board::preview(&name, 32), true).on_hover_text("Mở trang cha").clicked() {
+                                    open_note = Some(ancestor.clone());
+                                }
+                                ui.label(RichText::new("›").role(TextRole::Label).color(pal.text_muted));
+                            }
+                        });
+                    }
                     ui.add_enabled_ui(live, |ui| {
+                        page_icon_picker(ui, pal, &mut draft.note.title);
                         // Right-to-left rows: a guessed width reserve would widen the window each frame.
                         let row = Vec2::new(ui.available_width(), 30.0);
                         ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2177,69 +2748,54 @@ impl ZaloGuiApp {
                                 self.notes_ui.focus_editor = false;
                             }
                         });
-                        let body = ui.add(
-                            egui::TextEdit::multiline(&mut draft.note.body)
-                                .frame(false)
-                                .hint_text("Ghi chú…")
-                                .desired_rows(6)
-                                .desired_width(ui.available_width()),
-                        )
-                        .named("Nội dung ghi chú");
-                        if self.notes_ui.focus_body {
-                            body.request_focus();
-                            self.notes_ui.focus_body = false;
-                        }
+                        let original = draft.note.content_blocks();
+                        let mut blocks = original.clone();
                         if !draft.note.checklist.is_empty() {
                             let done = draft.note.checklist.iter().filter(|item| item.checked).count();
                             let total = draft.note.checklist.len();
                             ui.horizontal(|ui| {
-                                controls::section_header(ui, pal, "Checklist", None, None);
-                                ui.label(RichText::new(format!("{done}/{total}")).role(TextRole::Caption).color(pal.text_muted));
-                            });
-                            controls::progress_bar(ui, pal, done, total);
-                        }
-                        let mut remove = None;
-                        let mut insert_after = None;
-                        let focus = self.notes_ui.focus_check.take();
-                        for (index, item) in draft.note.checklist.iter_mut().enumerate() {
-                            ui.push_id(index, |ui| {
-                                ui.horizontal(|ui| {
-                                    outlined_checkbox(ui, &mut item.checked, "").named("Hoàn thành mục");
-                                    let row = Vec2::new(ui.available_width(), 30.0);
-                                    ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if controls::icon_button(ui, pal, lucide::X, "Gỡ mục checklist", true).clicked() {
-                                            remove = Some(index);
-                                        }
-                                        let text = ui.add(
-                                            egui::TextEdit::singleline(&mut item.text)
-                                                .id(Id::new(("note_check_item", nonce, index)))
-                                                .frame(false)
-                                                .hint_text("Mục cần làm")
-                                                .desired_width(ui.available_width()),
-                                        )
-                                        .named("Nội dung mục");
-                                        if focus == Some(index) {
-                                            text.request_focus();
-                                        }
-                                        if text.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
-                                            insert_after = Some(index);
-                                        }
-                                        if item.checked && !text.has_focus() {
-                                            ui.painter().hline(text.rect.x_range(), text.rect.center().y, Stroke::new(1.0_f32, pal.text_muted));
-                                        }
-                                    });
-                                });
+                                ui.label(RichText::new(format!("Việc cần làm {done}/{total}")).role(TextRole::Caption).color(pal.text_muted));
+                                controls::progress_bar(ui, pal, done, total);
                             });
                         }
-                        if let Some(index) = remove {
-                            draft.note.checklist.remove(index);
-                        } else if let Some(index) = insert_after {
-                            draft.note.checklist.insert(index + 1, ChecklistItem::default());
-                            self.notes_ui.focus_check = Some(index + 1);
+                        if self.notes_ui.focus_body {
+                            self.notes_ui.blocks_ui.focus_end(0);
+                            self.notes_ui.focus_body = false;
                         }
-                        if !draft.note.checklist.is_empty() && controls::text_button(ui, pal, Some(lucide::PLUS), "Mục mới · Enter thêm dòng tiếp", true).clicked() {
-                            draft.note.checklist.push(ChecklistItem::default());
-                            self.notes_ui.focus_check = Some(draft.note.checklist.len() - 1);
+                        if let Some(at) = self.notes_ui.focus_block.take().filter(|at| *at < blocks.len()) {
+                            self.notes_ui.blocks_ui.focus_end(at);
+                            self.notes_ui.blocks_ui.scroll_to = Some(at);
+                        }
+                        if let Some(item) = self.notes_ui.focus_check.take() {
+                            let todo = blocks.iter().enumerate().filter(|(_, block)| block.kind == crate::note_blocks::BlockKind::Todo).nth(item).map(|(at, _)| at);
+                            if let Some(at) = todo {
+                                self.notes_ui.blocks_ui.focus_end(at);
+                            }
+                        }
+                        self.notes_ui.blocks_ui.images.clone_from(&self.notes_ui.previews);
+                        self.notes_ui.blocks_ui.files = draft.note.attachments.iter().filter_map(|attachment| match attachment {
+                            NoteAttachment::LocalCopy { relative_path, is_image: true, .. } => Some(relative_path.clone()),
+                            _ => None,
+                        }).collect();
+                        ui.scope(|ui| {
+                            ui.set_max_width(ui.available_width());
+                            super::note_block_editor::block_editor(ui, pal, &mut blocks, &mut self.notes_ui.blocks_ui, Id::new(("note_blocks", nonce)));
+                        });
+                        let untouched = original.is_empty() && blocks.len() == 1 && blocks[0] == crate::note_blocks::NoteBlock::default();
+                        if blocks != original && !untouched {
+                            draft.note.set_blocks(blocks);
+                        }
+                        if !family.children.is_empty() || draft.note.id.is_some() {
+                            controls::section_header(ui, pal, "Trang con", (!family.children.is_empty()).then_some(family.children.len()), None);
+                            for child in &family.children {
+                                let item = controls::NavItem { mark: controls::NavMark::Icon(lucide::FILE_TEXT), text: &note_title_or_untitled(child), count: None, alert: false };
+                                if controls::nav_item(ui, pal, &item, false).on_hover_text("Mở trang con").clicked() {
+                                    open_note = Some(child.clone());
+                                }
+                            }
+                            if controls::text_button(ui, pal, Some(lucide::PLUS), "Thêm trang con", draft.note.id.is_some()).clicked() {
+                                new_child = true;
+                            }
                         }
                         let attached: Vec<_> = self.acct.profile.shared_labels.catalog.iter().filter(|label| draft.note.label_ids.contains(&label.id)).collect();
                         if !attached.is_empty() || draft.note.reminder.is_some() {
@@ -2278,7 +2834,10 @@ impl ZaloGuiApp {
                         }
                         let mut remove_attachment = None;
                         let mut open_file = None;
-                        let mut view_image = None;
+                        let mut view_image = self.notes_ui.blocks_ui.open_image.take().map(|relative| {
+                            let opener = Id::new(("note_image_block", nonce, &relative));
+                            (relative, opener)
+                        });
                         let mut add_file = false;
                         let count = draft.note.attachments.len();
                         if count > 0 {
@@ -2377,7 +2936,8 @@ impl ZaloGuiApp {
             } else {
                 "Ghi chú mới · Ctrl+S để lưu ngay · Esc để đóng".to_owned()
             };
-            let edited_text = if draft.note.id.is_some() { format!("Sửa lần cuối {}", stamp(draft.note.updated_at_ms)) } else { "Ghi chú mới".to_owned() };
+            let words = draft.note.title.split_whitespace().count() + crate::note_blocks::plain(&draft.note.body).split_whitespace().count() + draft.note.checklist.iter().map(|item| item.text.split_whitespace().count()).sum::<usize>();
+            let edited_text = if draft.note.id.is_some() { format!("Sửa lần cuối {} · {words} từ", stamp(draft.note.updated_at_ms)) } else { format!("Ghi chú mới · {words} từ") };
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 let reminder = controls::icon_popover(ui, pal, lucide::BELL, "Nhắc lịch", draft.note.reminder.is_some(), live, |ui| {
@@ -2474,9 +3034,14 @@ impl ZaloGuiApp {
                     }
                 });
                 menu_open |= labels.open;
-                if controls::icon_button(ui, pal, lucide::SQUARE_CHECK, "Thêm checklist", live).clicked() {
-                    draft.note.checklist.push(ChecklistItem::default());
-                    self.notes_ui.focus_check = Some(draft.note.checklist.len() - 1);
+                if controls::icon_button(ui, pal, lucide::SQUARE_CHECK, "Thêm việc cần làm", live).clicked() {
+                    let mut blocks = draft.note.content_blocks();
+                    if blocks.last().is_some_and(|block| block.kind == crate::note_blocks::BlockKind::Text && block.text.is_empty()) {
+                        blocks.pop();
+                    }
+                    blocks.push(crate::note_blocks::NoteBlock::new(crate::note_blocks::BlockKind::Todo, ""));
+                    self.notes_ui.blocks_ui.focus_end(blocks.len() - 1);
+                    draft.note.set_blocks(blocks);
                 }
                 let colors = controls::icon_popover(ui, pal, lucide::PALETTE, "Màu nền", draft.note.color != NoteColor::Default, live, |ui| {
                     note_color_swatches(ui, pal, &mut draft.note.color);
@@ -2549,6 +3114,41 @@ impl ZaloGuiApp {
             });
         });
         let open = !pane.closed;
+        if pane.action {
+            if full_page {
+                self.notes_ui.full_page = false;
+                controls::pane_float(ctx, "note");
+            } else {
+                self.notes_ui.full_page = true;
+                controls::pane_expand(ctx, "note");
+            }
+        }
+        if !toc.is_empty() && pane.shown {
+            let screen = ctx.screen_rect();
+            egui::Area::new(Id::new(("note_toc", nonce)))
+                .order(egui::Order::Foreground)
+                .fixed_pos(Pos2::new(screen.right() - TOC_WIDTH - 32.0, screen.top() + 96.0))
+                .show(ctx, |ui| {
+                    ui.set_width(TOC_WIDTH);
+                    ui.label(RichText::new("Trên trang này").font(role_font_weighted(TextRole::Caption, Weight::SemiBold)).color(pal.text_muted));
+                    for (index, level, text) in &toc {
+                        ui.horizontal(|ui| {
+                            ui.add_space(f32::from(level.saturating_sub(1)) * 12.0);
+                            let label = egui::Label::new(RichText::new(super::note_board::preview(text, 40)).role(TextRole::Label).color(pal.text_secondary)).sense(Sense::click()).truncate();
+                            if ui.add(label).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                self.notes_ui.blocks_ui.scroll_to = Some(*index);
+                            }
+                        });
+                    }
+                });
+        }
+        if new_child {
+            if let (Some(parent), Ok(mut child)) = (draft.note.id, PersonalNote::new(&account)) {
+                child.parent_id = Some(parent);
+                child.color = draft.note.color;
+                open_note = Some(child);
+            }
+        }
         if self.notes_ui.confirm_delete || self.notes_ui.confirm_discard {
             let saved_at = chrono::DateTime::from_timestamp_millis(draft.note.updated_at_ms)
                 .map(|time| time.with_timezone(&chrono::Local).format("%H:%M").to_string())
@@ -2608,6 +3208,13 @@ impl ZaloGuiApp {
             ctx.request_repaint_after(Duration::from_millis(crate::note_draft::AUTOSAVE_DELAY_MS));
         }
         self.notes_ui.drafts.insert(account.clone(), draft);
+        if let Some(note) = open_note {
+            let fresh = note.id.is_none();
+            if note.id.is_none_or(|id| self.note_free(id)) && self.edit_personal_note(ctx, note) && fresh {
+                self.notes_ui.focus_editor = true;
+            }
+            return;
+        }
         if let Some(opener) = choose_conversation_file {
             let nonce = self.notes_ui.editor_nonce;
             let mut chooser = NoteFileChooserUi {
@@ -2934,6 +3541,8 @@ struct NoteCard<'a> {
     dragging: bool,
     /// The dragged card would land here.
     drop_target: bool,
+    /// How many subpages the note has.
+    subpages: usize,
 }
 
 /// What a card reported this frame besides its action.
@@ -2957,6 +3566,7 @@ impl NoteCard<'_> {
         let reveal_id = card_id.with("reveal");
         let reveal = ui.data(|data| data.get_temp::<bool>(reveal_id)).unwrap_or(false);
         let mut toolbar_focus = false;
+        let mut todo_boxes: Vec<(Rect, usize)> = Vec::new();
         let background = ui.painter().add(egui::Shape::Noop);
         if self.dragging {
             ui.multiply_opacity(0.45);
@@ -2976,33 +3586,13 @@ impl NoteCard<'_> {
                     ui.add(egui::Label::new(text).wrap());
                 });
             }
-            let body = super::note_board::preview(note.body.trim(), 280);
-            if !body.is_empty() {
-                ui.add(egui::Label::new(RichText::new(body).role(TextRole::Body).color(ink)).wrap());
-            }
             if title.is_empty() && note.body.trim().is_empty() && note.checklist.is_empty() {
                 ui.label(RichText::new("Ghi chú trống").role(TextRole::Body).color(ink_faint));
             }
-            for item in note.checklist.iter().take(5) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-                    if item.checked {
-                        ui.painter().rect_filled(rect, Rounding::same(4.0), ink_faint);
-                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, lucide::CHECK, icon_font(10.0), fill);
-                    } else {
-                        ui.painter().rect_stroke(rect, Rounding::same(4.0), Stroke::new(1.2_f32, ink_soft));
-                    }
-                    let text = RichText::new(super::note_board::preview(&item.text, 80)).role(TextRole::Label);
-                    let text = if item.checked { text.strikethrough().color(ink_faint) } else { text.color(ink) };
-                    ui.add(egui::Label::new(text).truncate());
-                });
-            }
-            if note.checklist.len() > 5 {
-                ui.label(RichText::new(format!("+{} mục", note.checklist.len() - 5)).role(TextRole::Caption).color(ink_faint));
-            }
+            let colors = super::note_block_editor::PreviewInk { ink, soft: ink_soft, faint: ink_faint, paper: fill, code_bg: with_alpha(ink, 22) };
+            todo_boxes = super::note_block_editor::block_preview(ui, &note.content_blocks(), colors, CARD_PREVIEW_BLOCKS);
             let attached: Vec<_> = self.labels.iter().filter(|label| note.label_ids.contains(&label.id)).collect();
-            if self.reminder.is_some() || !note.attachments.is_empty() || !attached.is_empty() {
+            if self.reminder.is_some() || !note.attachments.is_empty() || !attached.is_empty() || self.subpages > 0 {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     if let Some(reminder) = &self.reminder {
@@ -3010,6 +3600,9 @@ impl NoteCard<'_> {
                     }
                     if !note.attachments.is_empty() {
                         controls::meta(ui, lucide::PAPERCLIP, &note.attachments.len().to_string(), ink_soft);
+                    }
+                    if self.subpages > 0 {
+                        controls::meta(ui, lucide::FILE_TEXT, &format!("{} trang con", self.subpages), ink_soft);
                     }
                     for label in attached.iter().take(3) {
                         ui.horizontal(|ui| {
@@ -3152,8 +3745,16 @@ impl NoteCard<'_> {
             ui.data_mut(|data| data.insert_temp(reveal_id, show_toolbar));
             ui.ctx().request_repaint();
         }
+        let pointer = ui.input(|input| input.pointer.interact_pos());
+        let on_box = pointer.and_then(|at| todo_boxes.iter().find(|(rect, _)| rect.contains(at)).map(|(_, index)| *index));
+        if on_box.is_some() && self.view == NoteView::All {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
         if action.is_none() && response.clicked() {
-            action = Some(CardAction::Open);
+            action = Some(match on_box {
+                Some(index) if self.view == NoteView::All => CardAction::Check(index),
+                _ => CardAction::Open,
+            });
         }
         CardOutcome { action, rect, drag_started: response.drag_started() }
     }
@@ -3224,4 +3825,10 @@ fn note_filter_button(ui: &mut egui::Ui, pal: &ThemePalette, filter: &mut NoteFi
             }
         }
     });
+}
+
+/// Off Windows the clipboard formats cannot be probed cheaply on the UI thread: a paste that
+/// brought no text may be an image, which the worker then tries to read.
+fn unprobed_clipboard_image(ctx: &egui::Context) -> bool {
+    !cfg!(target_os = "windows") && !ctx.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::Paste(_))))
 }
