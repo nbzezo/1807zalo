@@ -5,8 +5,17 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thêm mới
+
+- **Chọn cảm xúc ngay trên tin nhắn**: Trỏ vào icon tim cạnh tin nhắn để chọn một trong 6 cảm xúc; bấm "+" để chọn thêm 18 cảm xúc khác.
+
+### Thay đổi
+
+- **Bong bóng tin nhắn gọn hơn**: Giờ gửi nằm cuối dòng chữ khi còn chỗ, cảm xúc gắn ở mép dưới bong bóng, phần trích dẫn và lề được thu gọn. Thẻ tập tin, ảnh và nhãn dán giữ cách trình bày cũ.
+
 ### Sửa lỗi
 
+- **Hiện đúng cảm xúc nhận được**: Các cảm xúc ngoài 6 loại chọn nhanh (như 😂, 👌, 💔) không còn hiện thành dấu tròn hoặc thành trái tim.
 - **Danh thiếp hiển thị đúng**: Tin chia sẻ số điện thoại hiện thành thẻ danh thiếp có ảnh đại diện, tên, số điện thoại và nút sao chép số, thay vì một tấm ảnh kèm đoạn mã JSON. Các danh thiếp đã lưu từ trước cũng hiện đúng.
 
 ## [0.17.0] - 2026-12-22

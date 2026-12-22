@@ -274,6 +274,7 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuô
 - **Tin nhận:** căn trái, nền xám nhạt `bubble-in-bg`, avatar 30px ở đầu cụm. Viền 1px chỉ vẽ khi `bubble_in_border` khác nền: bản sáng mặc định có viền, bản tối không.
 - **Sticker / ảnh không khung:** nền trong suốt, đệm 2px.
 - **Tương tác:** nhấp đúp để trả lời; chuột phải mở menu; rê chuột hiện thanh cảm xúc.
+- **Gọn:** giờ gửi nằm cuối dòng chữ khi còn chỗ, không thì xuống dòng riêng sát mép phải. Cảm xúc của tin chữ gắn trên mép dưới bong bóng (`ReactionStrip`); thẻ và nhãn dán giữ cảm xúc bên trong.
 
 ### Pill cảm xúc
 - **Một pill duy nhất** dưới tin nhắn, giống Zalo: tối đa 3 icon (loại nhiều nhất trước, ảnh 16px) rồi tổng số (11.5px, đậm). Nền `bg-elevated`, viền 1px `border`, bo 11px, đệm 6×2.5px.
@@ -283,7 +284,8 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuô
 
 ### Thanh cảm xúc nổi
 - Rộng 236px, cao 32px, bo 16px, đệm 8×4px, có bóng (xem Elevation).
-- Sáu cảm xúc của Zalo (👍 ❤️ 😆 😮 😢 😠), icon 20px, theo sau là Trả lời và Chia sẻ. Đặt phía trên bong bóng nếu đủ chỗ, ngược lại ở phía dưới; luôn kẹp trong vùng nhìn thấy.
+- Icon tim, Trả lời, Chia sẻ và menu `...`, đặt cạnh bong bóng nếu đủ chỗ, ngược lại ở phía trên; luôn kẹp trong vùng nhìn thấy.
+- Trỏ vào tim mở bảng chọn (`ReactionPicker`): sáu cảm xúc của Zalo (👍 ❤️ 😆 😮 😢 😠) và nút `+` mở thêm 18 cảm xúc. Hàng sáu cảm xúc luôn sát thanh, phần thêm mở ra phía xa để nút `+` không chạy khỏi con trỏ.
 
 ### Sidebar nguồn / thanh điều hướng trái
 - **Rộng (>= 880px):** 212px, nền `bg-app`. Đầu là avatar 32px + tên + "Đang hoạt động" (mở menu tài khoản). Hàng cao 30px, bo 6px: icon 16px màu nhấn, nhãn 13px, số đếm 11.5px `text-muted` bên phải. Chọn = lớp phủ trung tính (`text-primary` 8% / 12% ở bản tối), không dùng nền màu nhấn. Đồng bộ và Cài đặt nằm dưới đường kẻ ở đáy.

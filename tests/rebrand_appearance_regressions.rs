@@ -134,7 +134,7 @@ fn density_levels_are_ordered_and_standard_keeps_the_original_layout() {
     assert_eq!(standard.message_gap(true, false), 6.0);
     assert_eq!(standard.message_gap(true, true), 10.0);
     assert_eq!(standard.message_gap(false, false), 16.0);
-    assert_eq!(standard.bubble_padding(), (12.0, 10.0));
+    assert_eq!(standard.bubble_padding(), (12.0, 7.0));
 
     for rail in [false, true] {
         assert!(compact.sidebar_row_height(rail) < standard.sidebar_row_height(rail));

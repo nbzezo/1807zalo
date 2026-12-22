@@ -92,7 +92,7 @@ impl ConversationDensity {
     }
 
     /// Gap below a message: `same_cluster` = next message is from the same sender,
-    /// `card` = this message carries a reaction badge or a rich card.
+    /// `card` = this message carries a rich card.
     pub fn message_gap(self, same_cluster: bool, card: bool) -> f32 {
         let (tight, card_gap, sender_change) = match self {
             ConversationDensity::Compact => (2.0, 6.0, 10.0),
@@ -109,8 +109,8 @@ impl ConversationDensity {
     /// Inner padding `(horizontal, vertical)` of a text bubble.
     pub fn bubble_padding(self) -> (f32, f32) {
         match self {
-            ConversationDensity::Compact => (10.0, 6.0),
-            ConversationDensity::Standard => (12.0, 10.0),
+            ConversationDensity::Compact => (10.0, 5.0),
+            ConversationDensity::Standard => (12.0, 7.0),
             ConversationDensity::Comfortable => (14.0, 12.0),
         }
     }

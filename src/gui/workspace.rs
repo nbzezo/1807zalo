@@ -8554,14 +8554,13 @@ impl ZaloGuiApp {
                                                     ) {
                                                         pending_action = Some((idx, action));
                                                     }
-                                                    let has_badge = !msg.reactions.is_empty() || !msg.reaction_summaries.is_empty();
                                                     let is_card = msg.link_src.is_some()
                                                         || msg.link_title.is_some()
                                                         || msg.link_thumb.is_some()
                                                         || msg.oa_card.is_some()
                                                         || crate::gui::messages::is_zalo_photo_message(msg)
                                                         || crate::gui::messages::is_zalo_file_or_video_message(msg);
-                                                    let space = density.message_gap(next_same_sender, has_badge || is_card);
+                                                    let space = density.message_gap(next_same_sender, is_card);
                                                     ui.add_space(space);
                                                         });
                                                 });
