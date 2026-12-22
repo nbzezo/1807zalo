@@ -12,6 +12,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 ### Sửa lỗi
 
 - **Trang Ghi chú không còn trống khi đang gõ**: Thông báo "Bạn có một bản nháp chưa lưu" không còn chiếm hết trang và che danh sách ghi chú, và chỉ hiện khi cửa sổ ghi chú đã đóng.
+- **Popup không còn bị nền tối che**: Sau khi đóng popup thành viên nhóm bằng cách bấm ra ngoài, lần mở sau popup vẫn sáng và bấm được. Hộp thoại chuyển tiếp tin nhắn, mã PIN ẩn trò chuyện và thông báo phiên bản mới cũng được sửa cùng lỗi.
 
 ## [0.16.0] - 2026-12-22
 

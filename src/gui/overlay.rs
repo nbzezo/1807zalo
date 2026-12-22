@@ -1,6 +1,6 @@
 //! Which main-window overlay owns the Esc key (P9c, U8). Overlays are kept in the order they were
 //! opened, so Esc always closes the one opened last, whatever order the frame draws them in.
-//! Pure logic, no egui dependency, so `tests/p9c_page_overlay_regressions.rs` can check it.
+//! The stack is pure logic, so `tests/p9c_page_overlay_regressions.rs` can check it.
 
 /// A main-window dialog, popover or panel that Esc closes. Windows with their own viewport
 /// (call window, note reminder, print preview) read their own keys and are not listed.
@@ -61,4 +61,18 @@ impl OverlayStack {
     pub fn order(&self) -> &[Overlay] {
         &self.order
     }
+}
+
+/// Keep a dialog card directly above its own scrim. Call every frame, after showing both.
+///
+/// egui raises an area when it is pressed and remembers that order after the area closes, so
+/// dismissing a dialog by clicking its scrim left the scrim covering the card the next time it
+/// opened. Both layers must have the same `Order`.
+pub fn keep_card_above_scrim(
+    ctx: &eframe::egui::Context,
+    scrim: &eframe::egui::Response,
+    card: &eframe::egui::Response,
+) {
+    debug_assert_eq!(scrim.layer_id.order, card.layer_id.order);
+    ctx.set_sublayer(scrim.layer_id, card.layer_id);
 }

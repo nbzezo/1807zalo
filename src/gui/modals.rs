@@ -7465,7 +7465,7 @@ impl ZaloGuiApp {
 
         let mut close = false;
         let screen = ctx.screen_rect();
-        egui::Area::new(Id::new("hidden_pin_modal_scrim"))
+        let scrim = egui::Area::new(Id::new("hidden_pin_modal_scrim"))
             .order(egui::Order::Foreground)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -7497,7 +7497,7 @@ impl ZaloGuiApp {
         };
 
         let mw = (screen.width() - 32.0).clamp(260.0, 360.0);
-        egui::Window::new("hidden_pin_modal_win")
+        let card = egui::Window::new("hidden_pin_modal_win")
             .id(Id::new("hidden_pin_modal_win"))
             .order(egui::Order::Foreground)
             .title_bar(false)
@@ -7845,6 +7845,9 @@ impl ZaloGuiApp {
                     }
                 }
             });
+        if let Some(card) = &card {
+            super::overlay::keep_card_above_scrim(ctx, &scrim.response, &card.response);
+        }
 
         if !close {
             self.acct.dialogs.hidden_pin_modal = Some(st);
@@ -11833,7 +11836,7 @@ impl ZaloGuiApp {
         let mut close_modal = false;
         let mut submit_share = false;
 
-        egui::Area::new(Id::new("forward_share_modal_scrim"))
+        let scrim = egui::Area::new(Id::new("forward_share_modal_scrim"))
             .order(egui::Order::Foreground)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -11850,7 +11853,7 @@ impl ZaloGuiApp {
 
         let win_w = (screen.width() - 24.0).clamp(320.0, 470.0);
         let win_h = (screen.height() - 32.0).clamp(400.0, 590.0);
-        egui::Window::new("forward_share_modal_win")
+        let card = egui::Window::new("forward_share_modal_win")
             .order(egui::Order::Foreground)
             .title_bar(false)
             .collapsible(false)
@@ -12224,6 +12227,9 @@ impl ZaloGuiApp {
                     });
                 });
             });
+        if let Some(card) = &card {
+            super::overlay::keep_card_above_scrim(ctx, &scrim.response, &card.response);
+        }
 
         if submit_share && !self.send_gate_closed() {
             let selected_targets: Vec<(String, bool, String)> = self
@@ -12290,7 +12296,7 @@ impl ZaloGuiApp {
 
 
         let screen = ctx.screen_rect();
-        egui::Area::new(Id::new("mention_profile_sheet_backdrop"))
+        let scrim = egui::Area::new(Id::new("mention_profile_sheet_backdrop"))
             .order(egui::Order::Foreground)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -12323,7 +12329,7 @@ impl ZaloGuiApp {
             color: Color32::from_black_alpha(if pal.is_dark { 150 } else { 42 }),
         };
 
-        egui::Area::new(Id::new("mention_profile_sheet_card"))
+        let card = egui::Area::new(Id::new("mention_profile_sheet_card"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
@@ -12438,6 +12444,7 @@ impl ZaloGuiApp {
                         }
                     });
             });
+        super::overlay::keep_card_above_scrim(ctx, &scrim.response, &card.response);
 
         if action_view_profile && self.enter_page(Page::Feed) {
             let uid = sheet.uid.clone();
