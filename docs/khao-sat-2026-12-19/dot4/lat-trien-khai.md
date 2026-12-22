@@ -46,3 +46,14 @@ L3   Mã lỗi đăng nhập mới (sai mật khẩu / captcha / khoá)  ← ch�
 - **L1b và L2 cùng sửa `store.rs`,** ở các hàm khác nhau. Nên gộp L1b trước, rồi mới mở L2.
 - **L2 chạm đường ghi `messages`** (thêm chỉ mục và trigger). P1 đã tối ưu đường này. Bài test `total_changes()` của P1 phải vẫn xanh. Nếu số thật trên Windows cho thấy chi phí chèn lớn hơn nhiều so với +28 %, chủ dự án có thể chỉ làm A3 (+14 %) và giữ `from:` như hiện nay.
 - **Thứ tự chủ dự án duyệt:** L1d → L1b → L1c. L1d đi đầu để chủ dự án đo (`huong-dan-do.md`) trong lúc cloud làm các lát còn lại.
+
+## Cập nhật 2026-12-22
+
+- **F-A đã làm**, theo yêu cầu trực tiếp của chủ dự án, **ở bậc thang 14** (không phải 11): các bậc 11–13 đã dùng cho danh sách việc, khối ghi chú và bộ lọc đã lưu (PR #35).
+  - Bước 14 `sender_names_index`, `rewrites_data: false`: bảng `sender_names`, hai trigger, chỉ mục `idx_messages_sender_name_ts`. `from:` dùng truy vấn con; thiếu bảng (DB mở không qua thang) thì dùng `LIKE` cũ.
+  - Test: `tests/search_from_operator.rs` (so khớp với `LIKE` cũ trên 19 truy vấn, kế hoạch truy vấn dùng chỉ mục, trigger, nâng v13 → v14); `schema_ladder_regressions.rs` khẳng định `SCHEMA_VERSION == 14`.
+  - `CHANGELOG.md` ghi rằng app cũ không mở được DB đã nâng.
+- **F-B không làm**: F-A thay nó, đúng như quyết định ngày 21/12.
+- **A3 cũng đã làm, gộp vào bước 14** (chủ dự án yêu cầu): chỉ mục `idx_messages_unread_num`, `unread_threads_sql!` dùng `CROSS JOIN` và so `CAST(... AS INTEGER)`, thêm khoá phụ `t.thread_id`. Test `tests/unread_threads_query.rs` (so với truy vấn cũ trên 4 hạt ngẫu nhiên × 4 giới hạn, kế hoạch truy vấn, ba khác biệt đã duyệt ở Q2, thiếu chỉ mục). Số đo trên bản sao DB thật (L1d) vẫn chưa có; +28 % chi phí chèn là số đo trên `:memory:`.
+- `from:x từ_khoá` (kết hợp với từ FTS) vẫn chậm như trước (mục 2.2 của thiết kế), chưa ép thứ tự.
+

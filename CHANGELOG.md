@@ -5,6 +5,16 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Cải thiện
+
+- **Tìm theo người gửi nhanh hơn**: Toán tử `from:` trong ô tìm kiếm không còn dò toàn bộ tin nhắn. Ứng dụng giữ một danh sách tên người gửi và chỉ mục theo tên, nên `from:tên` trả kết quả gần như tức thì kể cả khi lịch sử có hàng trăm nghìn tin. Kết quả giống hệt trước: vẫn khớp một phần tên, vẫn tính cả tên cũ của người đã đổi tên.
+- **Đếm tin chưa đọc qua MCP/API nhanh hơn**: `zalo_list_unread` và `GET /api/v1/unread` không còn đọc mọi tin đến của mọi hội thoại; mỗi hội thoại nhảy thẳng tới tin sau mốc đã đọc (đo trên máy thử: 109 ms còn khoảng 1,4 ms với 200 nghìn tin, 2 nghìn hội thoại). Mã tin được so như số: bỏ qua số 0 đứng đầu, mã dài hơn 18 chữ số không được đếm; hai hội thoại cùng thời điểm tin mới nhất được xếp theo mã hội thoại.
+- **Cái giá của hai chỉ mục trên**: lưu tin mới chậm hơn khoảng 28 % và lịch sử lớn thêm khoảng 10 MB cho mỗi 200 nghìn tin (đo trên máy thử, trong bộ nhớ).
+
+### Lưu ý khi nâng cấp
+
+- **Dữ liệu lên phiên bản 14**: Lần mở đầu tiên, dữ liệu lịch sử được nâng lên phiên bản 14 (thêm bảng việc, khối ghi chú, bộ lọc đã lưu, chỉ mục tên người gửi và chỉ mục tin chưa đọc; không sửa tin nào nên không tạo bản sao lưu). Sau đó các bản ứng dụng cũ hơn sẽ báo "Phiên bản dữ liệu mới hơn ứng dụng" và không mở hay nhập được tệp lịch sử này.
+
 ### Sửa lỗi
 
 - **Quét chọn chữ trong tin nhắn**: Kéo chuột để chọn chữ trong tin nhắn rồi Ctrl+C lại hoạt động, kể cả khi chọn qua nhiều tin. Trước đó vùng chọn bị mất ngay khi bắt đầu kéo.
