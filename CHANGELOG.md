@@ -5,6 +5,17 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-22
+
+### Thêm mới
+
+- **Ghi chú soạn theo khối**: Ghi chú gồm các khối như đoạn chữ, tiêu đề, danh sách, việc cần làm, trích dẫn, mã và ảnh. Gõ "/" để chọn loại khối, gõ nhanh kiểu Markdown, dán nhiều dòng thành nhiều khối, dán hoặc kéo thả ảnh vào chỗ đang soạn; khối có thể đặt màu nền.
+- **Trang con và xem toàn trang**: Ghi chú có thể chứa trang con. "Toàn trang" hiện cây trang bên trái (kéo thả để sắp xếp, lối tắt Ghi nhanh / Gần đây / Có nhắc lịch) và mục lục trên màn hình rộng. Ctrl+P ở màn Ghi chú tìm trong mọi trang. Trang có thể gắn biểu tượng.
+- **Trích tin nhắn vào ghi chú**: Menu của tin nhắn có mục "Trích vào ghi chú đang mở", thêm nội dung tin kèm liên kết về tin gốc.
+- **Danh sách công việc, mục và việc con**: Gom việc theo danh sách và mục, kéo việc giữa các mục, thêm việc con có tiến độ. Khung chi tiết ở bên phải tự lưu khi ngừng sửa, có bình luận và lịch sử hoạt động lưu trên máy.
+- **Dòng thời gian công việc**: Xem việc theo ngày, tuần hoặc tháng; kéo thanh để dời lịch, đặt việc này chờ việc khác.
+- **Bộ lọc đã lưu và gửi công việc vào hội thoại**: Lưu lại cách lọc, nhóm và sắp xếp. Gửi tóm tắt công việc chỉ điền vào ô soạn tin, bạn tự bấm gửi. Bảng việc có thêm cột Địa điểm, Bắt đầu, Nhắc và kéo được bề rộng cột.
+
 ### Cải thiện
 
 - **Tìm theo người gửi nhanh hơn**: Toán tử `from:` trong ô tìm kiếm không còn dò toàn bộ tin nhắn. Ứng dụng giữ một danh sách tên người gửi và chỉ mục theo tên, nên `from:tên` trả kết quả gần như tức thì kể cả khi lịch sử có hàng trăm nghìn tin. Kết quả giống hệt trước: vẫn khớp một phần tên, vẫn tính cả tên cũ của người đã đổi tên.
@@ -18,6 +29,9 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 ### Sửa lỗi
 
 - **Quét chọn chữ trong tin nhắn**: Kéo chuột để chọn chữ trong tin nhắn rồi Ctrl+C lại hoạt động, kể cả khi chọn qua nhiều tin. Trước đó vùng chọn bị mất ngay khi bắt đầu kéo.
+- **Trạng thái micro khi gọi 1-1**: Người bên kia thấy đúng micro của bạn đang bật hay tắt; trước đó trạng thái bị ngược.
+- **Tin nhắn thoại gửi tới**: Tin thoại hiện đúng là "Tin nhắn thoại" kèm thời lượng và nghe được trên Windows, thay vì hiện đường link, tiêu đề "Video" hoặc sai thời lượng.
+- **Trình xem ảnh**: Ảnh thu nhỏ trong dải ảnh không còn bị tải lại liên tục, nên ảnh không nhảy qua lại giữa nét và mờ.
 
 ## [0.15.0] - 2026-12-21
 
