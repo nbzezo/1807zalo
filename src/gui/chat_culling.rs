@@ -126,6 +126,11 @@ pub fn draw_rows(
     report
 }
 
+/// Draws one row at its place and records its height.
+///
+/// egui mixes the parent's auto-id counter into every id inside `push_id`, and `push_id` bumps
+/// it by one. The bump is taken back (the counter wraps), so ids depend on the row key alone and
+/// a text selection survives when the set of drawn rows changes.
 fn place_row(
     ui: &mut Ui,
     layout: &mut RowLayout,
@@ -143,6 +148,7 @@ fn place_row(
     let pos = layout.pos(row);
     let key = layout.key(row).unwrap_or_default();
     ui.push_id(("chat_row", key), |ui| draw_row(ui, row, pos));
+    ui.skip_ahead_auto_ids(usize::MAX);
     let height = ui.cursor().top() - top;
     measured.push((row, top - content_top, height));
     *next = row + 1;
@@ -413,9 +419,12 @@ pub const HOVER_BAR_KEY: &str = "active_hover_reaction_bubble";
 
 /// Whether this frame may draw only the rows near the viewport.
 ///
-/// Off when the setting is off, when culling was turned off for the conversation, while
-/// text is selected in a label, or while the primary button drags (a selection may be
-/// starting, or the scrollbar is dragged): those frames draw every row, as before 4b.
+/// Off when the setting is off, when culling was turned off for the conversation, or while the
+/// primary button drags something other than a text selection (the scrollbar): those frames
+/// draw every row, as before 4b.
+/// Selecting text keeps culling: egui ignores labels outside the clip rect, so drawing every row
+/// adds nothing, while remeasuring the rows above moves the selected label off screen for one
+/// pass and egui drops the selection.
 /// A press that is still a possible click keeps culling: drawing every row would remeasure the
 /// rows above, move the button under the pointer before the release, and egui would drop the
 /// click.
@@ -425,7 +434,7 @@ pub fn should_cull(ctx: &Context, setting_on: bool, disabled_for_thread: bool) -
     }
     let selecting = egui::text_selection::LabelSelectionState::load(ctx).has_selection();
     let dragging = ctx.input(|i| i.pointer.primary_down() && i.pointer.is_decidedly_dragging());
-    !selecting && !dragging
+    selecting || !dragging
 }
 
 /// Message index of the bubble whose context menu is open.

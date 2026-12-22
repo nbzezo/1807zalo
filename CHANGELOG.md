@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- **Quét chọn chữ trong tin nhắn**: Kéo chuột để chọn chữ trong tin nhắn rồi Ctrl+C lại hoạt động, kể cả khi chọn qua nhiều tin. Trước đó vùng chọn bị mất ngay khi bắt đầu kéo.
+
 ## [0.14.0] - 2026-12-21
 
 ### Thêm mới
