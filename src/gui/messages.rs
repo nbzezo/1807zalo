@@ -1837,6 +1837,7 @@ fn render_markdown_inline_rich_opts(
     base_color: Color32,
     pal: &ThemePalette,
     zalo_bold: bool,
+    time_note: Option<&TimeNote>,
 ) -> Option<String> {
     let runs = parse_inline_md_runs(text, zalo_bold);
     let links: Vec<&str> = runs
@@ -1854,7 +1855,7 @@ fn render_markdown_inline_rich_opts(
         .iter()
         .any(|r| matches!(r, InlineMdRun::Mention(s) if !is_all_mention(s)));
 
-    if links.len() <= 1 && !has_clickable_mention {
+    if links.len() <= 1 && !has_clickable_mention && time_note.is_none() {
         let mut job = egui::text::LayoutJob::default();
         for run in &runs {
             append_md_run_to_job(&mut job, run, base_size, base_color, pal);
@@ -1941,6 +1942,9 @@ fn render_markdown_inline_rich_opts(
         if !chunk.is_empty() {
             ui.add(egui::Label::new(chunk).wrap());
         }
+        if let Some(note) = time_note {
+            note.show_trailing(ui);
+        }
     });
     clicked_mention
 }
@@ -1951,7 +1955,7 @@ pub(super) fn render_chat_markdown_block(
     text_col: Color32,
     pal: &ThemePalette,
 ) -> Option<String> {
-    render_chat_markdown_block_opts(ui, raw, text_col, pal, true, true)
+    render_chat_markdown_block_opts(ui, raw, text_col, pal, MdOptions { enabled: true, zalo_bold: true }, None)
 }
 
 /// Bản có toggle: `enabled=false` → plaintext nguyên văn (không parse gì);
@@ -1961,17 +1965,25 @@ pub(super) fn render_chat_markdown_block_opts(
     raw: &str,
     text_col: Color32,
     pal: &ThemePalette,
-    enabled: bool,
-    zalo_bold: bool,
+    MdOptions { enabled, zalo_bold }: MdOptions,
+    time_note: Option<&TimeNote>,
 ) -> Option<String> {
     if !enabled {
         let raw = crate::text_norm::nfc(raw);
-        ui.add(egui::Label::new(RichText::new(raw.as_ref()).role(TextRole::Body).color(text_col)).wrap());
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add(egui::Label::new(RichText::new(raw.as_ref()).role(TextRole::Body).color(text_col)).wrap());
+            if let Some(note) = time_note {
+                note.show_trailing(ui);
+            }
+        });
         return None;
     }
     let mut clicked_mention: Option<String> = None;
     let raw = crate::text_norm::nfc(raw);
-    for block in split_md_blocks(&raw) {
+    let blocks = split_md_blocks(&raw);
+    let last_block = blocks.len().saturating_sub(1);
+    for (block_idx, block) in blocks.into_iter().enumerate() {
         match block {
             MdBlock::Code { lang, body } => render_code_block(ui, &lang, &body, pal),
             MdBlock::Table { headers, rows } => {
@@ -1980,7 +1992,9 @@ pub(super) fn render_chat_markdown_block_opts(
                 }
             }
             MdBlock::Lines(lines) => {
-                for line in &lines {
+                for (line_idx, line) in lines.iter().enumerate() {
+                    let is_last = block_idx == last_block && line_idx + 1 == lines.len();
+                    let note = time_note.filter(|_| is_last);
                     let trimmed = line.trim_end();
                     if trimmed.is_empty() {
                         ui.label(RichText::new(" ").role(TextRole::Body));
@@ -1988,30 +2002,30 @@ pub(super) fn render_chat_markdown_block_opts(
                     }
                     let t_start = trimmed.trim_start();
                     let line_hit = if let Some(h3) = t_start.strip_prefix("### ") {
-                        render_markdown_inline_rich_opts(ui, h3, 15.0, text_col, pal, zalo_bold)
+                        render_markdown_inline_rich_opts(ui, h3, 15.0, text_col, pal, zalo_bold, note)
                     } else if let Some(h2) = t_start.strip_prefix("## ") {
-                        render_markdown_inline_rich_opts(ui, h2, 16.0, text_col, pal, zalo_bold)
+                        render_markdown_inline_rich_opts(ui, h2, 16.0, text_col, pal, zalo_bold, note)
                     } else if let Some(h1) = t_start.strip_prefix("# ") {
-                        render_markdown_inline_rich_opts(ui, h1, 17.0, text_col, pal, zalo_bold)
+                        render_markdown_inline_rich_opts(ui, h1, 17.0, text_col, pal, zalo_bold, note)
                     } else if let Some(quote) = t_start.strip_prefix("> ") {
                         ui.horizontal(|ui| {
                             let (bar_r, _) = ui.allocate_exact_size(Vec2::new(3.0, 16.0), Sense::hover());
                             ui.painter().rect_filled(bar_r, Rounding::same(1.5), pal.primary_hover);
-                            render_markdown_inline_rich_opts(ui, quote, 13.8, text_col.linear_multiply(0.88), pal, zalo_bold)
+                            render_markdown_inline_rich_opts(ui, quote, 13.8, text_col.linear_multiply(0.88), pal, zalo_bold, None)
                         })
                         .inner
                     } else if let Some((num, indent, body)) = parse_ordered_item(trimmed) {
                         ui.horizontal(|ui| {
                             ui.add_space(indent as f32 * 4.0);
                             ui.label(RichText::new(format!("{num}.")).role(TextRole::Body).color(text_col));
-                            render_markdown_inline_rich_opts(ui, &body, 14.0, text_col, pal, zalo_bold)
+                            render_markdown_inline_rich_opts(ui, &body, 14.0, text_col, pal, zalo_bold, None)
                         })
                         .inner
                     } else if let Some(bullet) = t_start.strip_prefix("- ").or_else(|| t_start.strip_prefix("* ")) {
                         let bullet_line = format!("• {bullet}");
-                        render_markdown_inline_rich_opts(ui, &bullet_line, 14.0, text_col, pal, zalo_bold)
+                        render_markdown_inline_rich_opts(ui, &bullet_line, 14.0, text_col, pal, zalo_bold, note)
                     } else {
-                        render_markdown_inline_rich_opts(ui, trimmed, 14.0, text_col, pal, zalo_bold)
+                        render_markdown_inline_rich_opts(ui, trimmed, 14.0, text_col, pal, zalo_bold, note)
                     };
                     if line_hit.is_some() && clicked_mention.is_none() {
                         clicked_mention = line_hit;
@@ -2100,7 +2114,7 @@ fn render_md_table(ui: &mut egui::Ui, headers: &[String], rows: &[Vec<String>], 
                             for row in rows {
                                 for cell in row {
                                     let hit = render_markdown_inline_rich_opts(
-                                        ui, cell, 13.5, text_col, pal, zalo_bold,
+                                        ui, cell, 13.5, text_col, pal, zalo_bold, None,
                                     );
                                     if hit.is_some() && clicked_mention.is_none() {
                                         clicked_mention = hit;
@@ -2547,6 +2561,63 @@ impl TimeNote {
             label.on_hover_text_named(self.hover);
         }
     }
+
+    fn inline_width(ui: &egui::Ui, text: &str) -> f32 {
+        let font = role_font(TextRole::Caption);
+        let galley = ui.fonts(|f| f.layout_no_wrap(text.to_string(), font, Color32::WHITE));
+        galley.size().x.ceil() + TIME_NOTE_GAP
+    }
+
+    /// Place the note after the last text row, against the right edge. Call it last inside a
+    /// wrapping row: without room beside the text it moves to a row of its own.
+    fn show_trailing(&self, ui: &mut egui::Ui) {
+        let right = ui.max_rect().right();
+        let font = role_font(TextRole::Caption);
+        let size = ui
+            .fonts(|f| f.layout_no_wrap(self.text.clone(), font, Color32::WHITE))
+            .size();
+        let slot = Vec2::new(Self::inline_width(ui, &self.text), size.y);
+        let (slot, _) = ui.allocate_exact_size(slot, Sense::hover());
+        let rect = Rect::from_min_size(Pos2::new(right - size.x, slot.top()), size);
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        self.show(&mut child, TextRole::Caption);
+        self.placed.set(true);
+    }
+}
+
+/// Space kept between the message text and a time on the same row.
+const TIME_NOTE_GAP: f32 = 10.0;
+
+/// Time and delivery status under an outgoing message, with its colour.
+fn outgoing_status(
+    msg: &ChatMessage,
+    is_latest_outgoing: bool,
+    cancelled_call: bool,
+    pal: &ThemePalette,
+) -> (String, Color32) {
+    use crate::message_model::DeliveryState;
+    let (text, color) = match msg.delivery {
+        _ if cancelled_call => (msg.time.clone(), pal.text_muted),
+        DeliveryState::Pending => (format!("{} · Đang gửi…", msg.time), pal.text_muted),
+        DeliveryState::Failed => (format!("{} · Lỗi gửi", msg.time), pal.danger_text),
+        DeliveryState::DeliveryUnknown => {
+            (format!("{} · Chưa rõ đã gửi", msg.time), pal.danger_text)
+        }
+        DeliveryState::Read if is_latest_outgoing => {
+            (format!("{} · Đã xem", msg.time), pal.primary_text)
+        }
+        _ if is_latest_outgoing => (format!("{} · Đã nhận", msg.time), pal.bubble_out_meta),
+        _ => (msg.time.clone(), pal.bubble_out_meta),
+    };
+    (with_edited_mark(msg, text), color)
+}
+
+fn with_edited_mark(msg: &ChatMessage, text: String) -> String {
+    if msg.edited {
+        format!("{text} · (đã sửa)")
+    } else {
+        text
+    }
 }
 
 pub(super) struct MessageBodyMedia<'a, 'b> {
@@ -2944,7 +3015,7 @@ pub(super) fn render_message_body(
                 ui.add_space(5.0);
                 let cap = crate::chat::text_emoticons_to_emoji(cap);
                 if let Some(name) =
-                    render_chat_markdown_block_opts(ui, &cap, text_col, pal, md.enabled, md.zalo_bold)
+                    render_chat_markdown_block_opts(ui, &cap, text_col, pal, md, None)
                 {
                     if body_action.is_none() {
                         body_action = Some(BubbleAction::OpenMentionProfile { name });
@@ -3006,7 +3077,7 @@ pub(super) fn render_message_body(
         if has_extra_text {
             let shown = crate::chat::text_emoticons_to_emoji(display_text);
             let clicked = with_mention_names(msg, display_text, || {
-                render_chat_markdown_block_opts(ui, &shown, text_col, pal, md.enabled, md.zalo_bold)
+                render_chat_markdown_block_opts(ui, &shown, text_col, pal, md, None)
             });
             mention_action = clicked.map(|name| BubbleAction::OpenMentionProfile { name });
             ui.add_space(6.0);
@@ -3136,7 +3207,7 @@ pub(super) fn render_message_body(
                 .into_owned()
         };
         let clicked = with_mention_names(msg, display_text, || {
-            render_chat_markdown_block_opts(ui, &shown, text_col, pal, md.enabled, md.zalo_bold)
+            render_chat_markdown_block_opts(ui, &shown, text_col, pal, md, time_note)
         });
         return clicked.map(|name| BubbleAction::OpenMentionProfile { name });
     };
@@ -3166,7 +3237,7 @@ pub(super) fn render_message_body(
     if !caption.is_empty() && caption != url {
         let caption = crate::chat::text_emoticons_to_emoji(&caption);
         if let Some(name) =
-            render_chat_markdown_block_opts(ui, &caption, text_col, pal, md.enabled, md.zalo_bold)
+            render_chat_markdown_block_opts(ui, &caption, text_col, pal, md, None)
         {
             if body_action.is_none() {
                 body_action = Some(BubbleAction::OpenMentionProfile { name });
@@ -6195,6 +6266,17 @@ pub(super) fn render_chat_bubble(
             || !msg.reactions.is_empty()
             || msg.is_starred);
 
+    let is_pending_or_failed = matches!(
+        msg.delivery,
+        crate::message_model::DeliveryState::Pending
+            | crate::message_model::DeliveryState::Failed
+            | crate::message_model::DeliveryState::DeliveryUnknown
+    );
+    // Text bubbles carry reactions on their bottom edge; cards and stickers keep them inside.
+    let edge_reactions = (!has_interactive_card && !has_sticker)
+        .then(|| ReactionStrip::measure(ui, msg, emoji_textures))
+        .flatten();
+
     let quote_view = resolve_quote_view(msg, quoted_target);
     let quote_w = if let Some(ref qv) = quote_view {
         let has_thumb_tex = quote_active_thumb_key(qv, failed_stickers).is_some_and(|(tkey, _)| {
@@ -6447,16 +6529,22 @@ pub(super) fn render_chat_bubble(
             strip_markdown_syntax_for_width(&msg.text)
         };
         let measure_sz = if recalled_plain { 13.8 } else { 14.2 };
-        let text_w = ui.fonts(|f| {
-            f.layout(
-                display_str,
-                FontId::proportional(measure_sz),
-                Color32::WHITE,
-                max_text_width,
-            )
-            .size()
-            .x
+        let galley = ui.fonts(|f| {
+            f.layout(display_str, FontId::proportional(measure_sz), Color32::WHITE, max_text_width)
         });
+        let mut text_w = galley.size().x;
+        if show_timestamp || (msg.is_outgoing && is_pending_or_failed) {
+            let note = if msg.is_outgoing {
+                outgoing_status(msg, is_latest_outgoing, false, pal).0
+            } else {
+                with_edited_mark(msg, msg.time.clone())
+            };
+            let last_row = galley.rows.last().map_or(0.0, |r| r.rect.width());
+            let inline = last_row + TimeNote::inline_width(ui, &note);
+            if inline <= max_text_width {
+                text_w = text_w.max(inline);
+            }
+        }
         let sender_w = if show_group_sender {
             ui.fonts(|f| {
                 f.layout_no_wrap(
@@ -6470,11 +6558,7 @@ pub(super) fn render_chat_bubble(
         } else {
             0.0_f32
         };
-        let marks_w = if !msg.reactions.is_empty() || msg.is_starred {
-            78.0_f32
-        } else {
-            0.0_f32
-        };
+        let marks_w = edge_reactions.as_ref().map_or(0.0, |strip| strip.size.x);
         let ts_min_w = if show_timestamp && is_latest_outgoing && msg.is_outgoing {
             96.0_f32
         } else {
@@ -6558,6 +6642,7 @@ pub(super) fn render_chat_bubble(
                         ui.set_min_width(content_width);
                         ui.set_max_width(content_width);
                         ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                            let body_gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, HEADER_GAP);
                             quote_action = render_quote_block_with_media(
                                 ui,
                                 msg,
@@ -6567,51 +6652,17 @@ pub(super) fn render_chat_bubble(
                                 quoted_target,
                                 (Some(sticker_textures), Some(loading_stickers), Some(failed_stickers)),
                             );
-                            let is_pending_or_failed = matches!(
-                                msg.delivery,
-                                crate::message_model::DeliveryState::Pending
-                                    | crate::message_model::DeliveryState::Failed
-                                    | crate::message_model::DeliveryState::DeliveryUnknown
-                            );
+                            ui.spacing_mut().item_spacing.y = body_gap;
                             let time_note = ((show_timestamp || is_pending_or_failed)
                                 && !has_sticker
                                 && !is_frameless_photo)
                                 .then(|| {
-                                let is_cancelled_call = call_card_opt
-                                    .as_ref()
-                                    .is_some_and(|c| c.is_missed_or_failed);
-                                let (status_str, status_col) = if is_cancelled_call {
-                                    (msg.time.clone(), pal.text_muted)
-                                } else {
-                                    match msg.delivery {
-                                        crate::message_model::DeliveryState::Pending => (
-                                            format!("{} · Đang gửi…", msg.time),
-                                            pal.text_muted,
-                                        ),
-                                        crate::message_model::DeliveryState::Failed => (
-                                            format!("{} · Lỗi gửi", msg.time),
-                                            pal.danger_text,
-                                        ),
-                                        crate::message_model::DeliveryState::DeliveryUnknown => (
-                                            format!("{} · Chưa rõ đã gửi", msg.time),
-                                            pal.danger_text,
-                                        ),
-                                        crate::message_model::DeliveryState::Read if is_latest_outgoing => {
-                                            (format!("{} · Đã xem", msg.time), pal.primary_text)
-                                        }
-                                        _ if is_latest_outgoing => {
-                                            (format!("{} · Đã nhận", msg.time), pal.bubble_out_meta)
-                                        }
-                                        _ => (msg.time.clone(), pal.bubble_out_meta),
-                                    }
-                                };
+                                let cancelled =
+                                    call_card_opt.as_ref().is_some_and(|c| c.is_missed_or_failed);
+                                let (status_str, status_col) =
+                                    outgoing_status(msg, is_latest_outgoing, cancelled, pal);
                                 // Nhãn "(đã sửa)": tooltip liệt kê bản cũ; click handled
                                 // qua menu "Xem lịch sử sửa" (BubbleAction::ShowEditHistory).
-                                let status_str = if msg.edited {
-                                    format!("{status_str} · (đã sửa)")
-                                } else {
-                                    status_str
-                                };
                                 let hover = if msg.edited {
                                     "Tin này đã được sửa (thu hồi + gửi lại). Mở menu chuột phải → Xem lịch sử sửa."
                                 } else {
@@ -6657,8 +6708,8 @@ pub(super) fn render_chat_bubble(
                                 );
                             }
                             render_translation(ui, msg, pal);
-                            if let Some(act) = render_reactions(ui, msg, pal, emoji_textures) {
-                                reaction_action = Some(act);
+                            if edge_reactions.is_none() {
+                                reaction_action = render_reactions(ui, msg, pal, emoji_textures);
                             }
                             if time_note.as_ref().is_some_and(|n| !n.placed.get()) {
                                 ui.add_space(if has_interactive_card { 8.0 } else { 3.5 });
@@ -6681,8 +6732,15 @@ pub(super) fn render_chat_bubble(
                                     );
                                 }
                             }
+                            if edge_reactions.is_some() {
+                                ui.add_space(EDGE_REACTION_CLEARANCE);
+                            }
                         });
                     });
+                if let Some(strip) = &edge_reactions {
+                    let act = strip.show_on_edge(ui, fr.response.rect, msg, pal, emoji_textures);
+                    reaction_action = act.or(reaction_action);
+                }
                 fr.response
                     .clone()
                     .named(&bubble_a11y_label(msg, is_group, thread_name, is_latest_outgoing));
@@ -6797,6 +6855,7 @@ pub(super) fn render_chat_bubble(
                         ui.set_min_width(content_width);
                         ui.set_max_width(content_width);
                         ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                            let body_gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, HEADER_GAP);
                             if show_group_sender {
                                 let sender_resp = ui
                                     .add(
@@ -6816,7 +6875,9 @@ pub(super) fn render_chat_bubble(
                                         name: display_sender.to_string(),
                                     });
                                 }
-                                ui.add_space(if is_frameless_photo { 4.0 } else { 2.0 });
+                                if is_frameless_photo {
+                                    ui.add_space(4.0);
+                                }
                             }
                             quote_action = render_quote_block_with_media(
                                 ui,
@@ -6827,12 +6888,9 @@ pub(super) fn render_chat_bubble(
                                 quoted_target,
                                 (Some(sticker_textures), Some(loading_stickers), Some(failed_stickers)),
                             );
+                            ui.spacing_mut().item_spacing.y = body_gap;
                             let time_note = (show_timestamp && !has_sticker && !is_frameless_photo).then(|| {
-                                let text = if msg.edited {
-                                    format!("{} · (đã sửa)", msg.time)
-                                } else {
-                                    msg.time.clone()
-                                };
+                                let text = with_edited_mark(msg, msg.time.clone());
                                 TimeNote::new(text, pal.bubble_in_meta, "")
                             });
                             if let Some(card) = &call_card_opt {
@@ -6873,8 +6931,8 @@ pub(super) fn render_chat_bubble(
                                 );
                             }
                             render_translation(ui, msg, pal);
-                            if let Some(act) = render_reactions(ui, msg, pal, emoji_textures) {
-                                reaction_action = Some(act);
+                            if edge_reactions.is_none() {
+                                reaction_action = render_reactions(ui, msg, pal, emoji_textures);
                             }
                             if let Some(note) = time_note.as_ref().filter(|n| !n.placed.get()) {
                                 ui.add_space(if has_interactive_card { 8.0 } else { 3.5 });
@@ -6890,8 +6948,15 @@ pub(super) fn render_chat_bubble(
                                     );
                                 }
                             }
+                            if edge_reactions.is_some() {
+                                ui.add_space(EDGE_REACTION_CLEARANCE);
+                            }
                         });
                     });
+                if let Some(strip) = &edge_reactions {
+                    let act = strip.show_on_edge(ui, fr.response.rect, msg, pal, emoji_textures);
+                    reaction_action = act.or(reaction_action);
+                }
                 fr.response
                     .clone()
                     .named(&bubble_a11y_label(msg, is_group, thread_name, is_latest_outgoing));
@@ -8182,7 +8247,7 @@ pub(super) fn render_quote_block_with_media(
     let frame = egui::Frame::none()
         .fill(bg_col)
         .rounding(Rounding::same(8.0))
-        .inner_margin(Margin::symmetric(8.0, 5.0))
+        .inner_margin(Margin::symmetric(8.0, 3.0))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(3.0, 28.0), Sense::hover());
@@ -8264,7 +8329,7 @@ pub(super) fn render_quote_block_with_media(
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text_named("Đi tới tin nhắn gốc đã tải")
         .clicked();
-    ui.add_space(5.0);
+    ui.add_space(2.0);
     clicked.then(|| BubbleAction::JumpToQuoted(reference.unwrap_or_default()))
 }
 
@@ -8279,6 +8344,7 @@ pub(super) fn render_hover_reaction_bar(
 ) -> Option<BubbleAction> {
     let hover_id = Id::new("active_hover_reaction_bubble");
     let hover_state_id = hover_id.with("state");
+    let picker_id = hover_id.with("picker");
     let modal_open = ui
         .ctx()
         .data(|d| d.get_temp::<bool>(Id::new("chat_overlay_modal_open")))
@@ -8292,6 +8358,7 @@ pub(super) fn render_hover_reaction_bar(
         ui.ctx().data_mut(|d| {
             d.remove::<String>(hover_id);
             d.remove::<(String, Rect, u64)>(hover_state_id);
+            d.remove::<(String, bool)>(picker_id);
         });
         return None;
     }
@@ -8341,6 +8408,12 @@ pub(super) fn render_hover_reaction_bar(
     let hover_zone = bubble_rect.union(bar_rect).expand2(Vec2::new(10.0, 10.0));
 
     let msg_key = format!("{}_{}", msg.id, msg.ts);
+    let picker_open: Option<bool> = ui
+        .ctx()
+        .data(|d| d.get_temp::<(String, bool)>(picker_id))
+        .and_then(|(key, expanded)| (key == msg_key).then_some(expanded));
+    let picker = picker_open.map(|expanded| ReactionPicker::place(bar_rect, bounds, expanded));
+    let picker_layer_id = egui::LayerId::new(egui::Order::Foreground, Id::new(REACTION_PICKER_AREA));
     let bar_area_id = Id::new(("hover_reaction_bar", idx, msg.ts, &msg.id));
     let bar_layer_id = egui::LayerId::new(egui::Order::Foreground, bar_area_id);
 
@@ -8351,8 +8424,12 @@ pub(super) fn render_hover_reaction_bar(
     let pointer_hits_chat = top_layer.is_none_or(|l| l == ui.layer_id());
     let pointer_hits_chat_or_bar =
         top_layer.is_none_or(|l| l == ui.layer_id() || l == bar_layer_id);
-    let in_hover_zone =
-        pointer_hits_chat_or_bar && pointer_pos.is_some_and(|p| hover_zone.contains(p));
+    let in_picker = picker.as_ref().is_some_and(|picker| {
+        pointer_pos.is_some_and(|p| picker.rect.expand(REACTION_PICKER_SLACK).contains(p))
+            && (pointer_hits_chat_or_bar || top_layer == Some(picker_layer_id))
+    });
+    let in_hover_zone = in_picker
+        || (pointer_hits_chat_or_bar && pointer_pos.is_some_and(|p| hover_zone.contains(p)));
     let in_bubble = pointer_hits_chat
         && pointer_pos.is_some_and(|p| bubble_rect.expand2(Vec2::new(4.0, 4.0)).contains(p));
 
@@ -8379,6 +8456,7 @@ pub(super) fn render_hover_reaction_bar(
             ui.ctx().data_mut(|d| {
                 d.remove::<String>(hover_id);
                 d.remove::<(String, Rect, u64)>(hover_state_id);
+                d.remove::<(String, bool)>(picker_id);
             });
             false
         }
@@ -8393,10 +8471,12 @@ pub(super) fn render_hover_reaction_bar(
     if !should_show {
         return None;
     }
+    let active_rect = picker.as_ref().map_or(bar_rect, |picker| bar_rect.union(picker.rect));
     ui.ctx()
-        .data_mut(|d| d.insert_temp(hover_state_id, (msg_key.clone(), bar_rect, frame_now)));
+        .data_mut(|d| d.insert_temp(hover_state_id, (msg_key.clone(), active_rect, frame_now)));
 
     let mut action = None;
+    let mut on_heart = false;
 
     egui::Area::new(bar_area_id)
         .order(egui::Order::Foreground)
@@ -8422,7 +8502,8 @@ pub(super) fn render_hover_reaction_bar(
 
                         let (h_rect, h_resp) =
                             ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
-                        if h_resp.hovered() {
+                        on_heart = h_resp.hovered();
+                        if on_heart || picker_open.is_some() {
                             ui.painter().rect_filled(h_rect, Rounding::same(6.0), pal.bg_hover);
                         }
                         if let Some(tex) = emoji_textures.get("heart") {
@@ -8447,7 +8528,7 @@ pub(super) fn render_hover_reaction_bar(
                         }
                         if h_resp
                             .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text_named("Thả tim · chuột phải vào tin để chọn cảm xúc khác")
+                            .named("Thả tim")
                             .clicked()
                         {
                             action = Some(BubbleAction::React("❤️"));
@@ -8528,12 +8609,178 @@ pub(super) fn render_hover_reaction_bar(
                 });
         });
 
+    let mut next_picker = (on_heart || in_picker).then(|| picker_open.unwrap_or(false));
+    if let Some(picker) = &picker {
+        match picker.show(ui.ctx(), pal, emoji_textures) {
+            Some(PickerClick::React(emoji)) => action = Some(BubbleAction::React(emoji)),
+            Some(PickerClick::ToggleMore) => next_picker = picker_open.map(|expanded| !expanded),
+            None => {}
+        }
+    }
     if action.is_some() {
+        next_picker = None;
         ui.ctx().data_mut(|d| d.remove::<String>(hover_id));
+        ui.ctx().request_repaint();
+    }
+    if next_picker != picker_open {
+        ui.ctx().data_mut(|d| match next_picker {
+            Some(expanded) => d.insert_temp(picker_id, (msg_key, expanded)),
+            None => d.remove::<(String, bool)>(picker_id),
+        });
         ui.ctx().request_repaint();
     }
 
     action
+}
+
+const REACTION_PICKER_AREA: &str = "hover_reaction_picker";
+/// The pointer may stray this far outside the picker before it closes.
+const REACTION_PICKER_SLACK: f32 = 8.0;
+const PICKER_CELL: f32 = 36.0;
+const PICKER_CELL_GAP: f32 = 2.0;
+const PICKER_PAD: Vec2 = Vec2::new(6.0, 4.0);
+const PICKER_MORE_COLUMNS: usize = 9;
+const PICKER_MORE_CELL_H: f32 = 30.0;
+/// Space with the divider between the quick row and the further reactions.
+const PICKER_DIVIDER: f32 = 9.0;
+
+enum PickerClick {
+    React(&'static str),
+    ToggleMore,
+}
+
+/// Reactions offered while the pointer rests on the heart: the quick row, plus more after "+".
+struct ReactionPicker {
+    rect: Rect,
+    quick_top: f32,
+    more_top: f32,
+    expanded: bool,
+}
+
+impl ReactionPicker {
+    /// The quick row always touches the bar and the rest opens away from it, so "+" stays under
+    /// the pointer. The side is picked for the expanded height so it never flips.
+    fn place(bar: Rect, bounds: Rect, expanded: bool) -> Self {
+        let columns = REACTION_LIST.len() as f32 + 1.0;
+        let width = columns * PICKER_CELL + (columns - 1.0) * PICKER_CELL_GAP + PICKER_PAD.x * 2.0;
+        let quick_h = PICKER_CELL + PICKER_PAD.y * 2.0;
+        let rows = MORE_REACTIONS.len().div_ceil(PICKER_MORE_COLUMNS) as f32;
+        let more_h = PICKER_DIVIDER + rows * PICKER_MORE_CELL_H;
+        let height = quick_h + if expanded { more_h } else { 0.0 };
+        let gap = 4.0;
+        let room_above = bar.top() - bounds.top();
+        let room_below = bounds.bottom() - bar.bottom();
+        let above = room_above >= quick_h + more_h + gap || room_above >= room_below;
+        let left = (bar.left() - 8.0).min(bounds.right() - 8.0 - width).max(bounds.left() + 8.0);
+        let top = if above { bar.top() - gap - height } else { bar.bottom() + gap };
+        let rect = Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, height));
+        let (quick_top, more_top) = if above {
+            (rect.bottom() - PICKER_PAD.y - PICKER_CELL, rect.top() + PICKER_PAD.y)
+        } else {
+            let quick = rect.top() + PICKER_PAD.y;
+            (quick, quick + PICKER_CELL + PICKER_DIVIDER)
+        };
+        Self { rect, quick_top, more_top, expanded }
+    }
+
+    fn quick_cell(&self, column: usize) -> Rect {
+        let x = self.rect.left() + PICKER_PAD.x + column as f32 * (PICKER_CELL + PICKER_CELL_GAP);
+        Rect::from_min_size(Pos2::new(x, self.quick_top), Vec2::splat(PICKER_CELL))
+    }
+
+    fn more_cell(&self, i: usize) -> Rect {
+        let size = Vec2::new(
+            (self.rect.width() - PICKER_PAD.x * 2.0) / PICKER_MORE_COLUMNS as f32,
+            PICKER_MORE_CELL_H,
+        );
+        let (row, column) = (i / PICKER_MORE_COLUMNS, i % PICKER_MORE_COLUMNS);
+        let min = Pos2::new(self.rect.left() + PICKER_PAD.x, self.more_top)
+            + Vec2::new(column as f32 * size.x, row as f32 * size.y);
+        Rect::from_min_size(min, size)
+    }
+
+    fn show(
+        &self,
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+        emoji_textures: &HashMap<String, TextureHandle>,
+    ) -> Option<PickerClick> {
+        let mut click = None;
+        egui::Area::new(Id::new(REACTION_PICKER_AREA))
+            .order(egui::Order::Foreground)
+            .movable(false)
+            .constrain(false)
+            .fixed_pos(self.rect.min)
+            .default_size(self.rect.size())
+            .show(ctx, |ui| {
+                ui.allocate_rect(self.rect, Sense::click());
+                let round = Rounding::same(if self.expanded { 16.0 } else { 22.0 });
+                let shadow = egui::epaint::Shadow {
+                    offset: Vec2::new(0.0, 3.0),
+                    blur: 12.0,
+                    spread: 0.0,
+                    color: Color32::from_black_alpha(if pal.is_dark { 110 } else { 36 }),
+                };
+                ui.painter().add(shadow.as_shape(self.rect, round));
+                ui.painter().rect(self.rect, round, pal.bg_popover, Stroke::new(1.0_f32, pal.border));
+
+                let cell = |ui: &mut egui::Ui, rect: Rect, name: &str| {
+                    let resp = ui
+                        .interact(rect, ui.id().with(name), Sense::click())
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text_named(name);
+                    if resp.hovered() {
+                        let round = Rounding::same(rect.height() * 0.5);
+                        ui.painter().rect_filled(rect, round, pal.bg_hover);
+                    }
+                    resp
+                };
+                for (i, (emoji, key, name)) in REACTION_LIST.into_iter().enumerate() {
+                    let rect = self.quick_cell(i);
+                    let resp = cell(ui, rect, name);
+                    let side = if resp.hovered() { 31.0 } else { 26.0 };
+                    if let Some(tex) = emoji_textures.get(key) {
+                        let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                        let icon = Rect::from_center_size(rect.center(), Vec2::splat(side));
+                        ui.painter().image(tex.id(), icon, uv, Color32::WHITE);
+                    } else {
+                        paint_picker_emoji(ui, rect, emoji, pal);
+                    }
+                    if resp.clicked() {
+                        click = Some(PickerClick::React(emoji));
+                    }
+                }
+                let plus = self.quick_cell(REACTION_LIST.len());
+                let more_name = if self.expanded { "Thu gọn" } else { "Thêm cảm xúc" };
+                let resp = cell(ui, plus, more_name);
+                ui.painter().circle_filled(plus.center(), 12.0, pal.bg_hover);
+                let icon = if self.expanded { lucide::MINUS } else { lucide::PLUS };
+                draw_lucide_icon(ui.painter(), plus.center(), icon, 14.0, pal.text_secondary);
+                if resp.clicked() {
+                    click = Some(PickerClick::ToggleMore);
+                }
+                if !self.expanded {
+                    return;
+                }
+                let line_y = self.quick_top.max(self.more_top) - PICKER_DIVIDER * 0.5;
+                let line_x = self.rect.shrink(PICKER_PAD.x).x_range();
+                ui.painter().hline(line_x, line_y, Stroke::new(1.0_f32, pal.border));
+                for (i, (emoji, name)) in MORE_REACTIONS.into_iter().enumerate() {
+                    let rect = self.more_cell(i);
+                    let resp = cell(ui, rect, name);
+                    paint_picker_emoji(ui, rect, emoji, pal);
+                    if resp.clicked() {
+                        click = Some(PickerClick::React(emoji));
+                    }
+                }
+            });
+        click
+    }
+}
+
+fn paint_picker_emoji(ui: &egui::Ui, rect: Rect, emoji: &str, pal: &ThemePalette) {
+    let font = role_font(TextRole::Heading);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, emoji, font, pal.text_primary);
 }
 
 /// Vẽ bản dịch dưới tin gốc: đường kẻ + text nghiêng màu muted.
@@ -8557,138 +8804,187 @@ pub(super) fn render_reactions(
     pal: &ThemePalette,
     emoji_textures: &HashMap<String, TextureHandle>,
 ) -> Option<BubbleAction> {
-    // Pin badge display parked until server-side pinning is fully integrated (avoid showing mock data).
-    let has_pin = false;
-    let has_star = msg.is_starred;
-    let has_react = !msg.reactions.is_empty() || !msg.reaction_summaries.is_empty();
+    let strip = ReactionStrip::measure(ui, msg, emoji_textures)?;
+    ui.add_space(3.0);
+    let (rect, _) = ui.allocate_exact_size(strip.size, Sense::hover());
+    strip.paint(ui, rect.min, msg, pal, emoji_textures)
+}
 
-    if !has_pin && !has_star && !has_react {
-        return None;
+/// Gap between the sender name, the quote and the message body.
+const HEADER_GAP: f32 = 2.0;
+/// How far a reaction strip hangs below its bubble.
+const EDGE_REACTION_OVERHANG: f32 = 11.0;
+/// Extra bottom room inside the bubble so the strip never covers the time.
+const EDGE_REACTION_CLEARANCE: f32 = 4.0;
+const REACTION_PILL_H: f32 = 20.0;
+const REACTION_ICON: f32 = 15.0;
+const REACTION_PAD_X: f32 = 7.0;
+const REACTION_GAP: f32 = 2.0;
+const STAR_PILL_W: f32 = 22.0;
+
+/// The star badge and one pill with up to 3 icons and the total, measured before drawing.
+struct ReactionStrip {
+    /// Most used first.
+    items: Vec<(String, u64)>,
+    total: u64,
+    icon_widths: Vec<f32>,
+    size: Vec2,
+}
+
+impl ReactionStrip {
+    fn measure(
+        ui: &egui::Ui,
+        msg: &ChatMessage,
+        emoji_textures: &HashMap<String, TextureHandle>,
+    ) -> Option<Self> {
+        let mut items: Vec<(String, u64)> = Vec::new();
+        let mut add = |emoji: &str, count: u64| match items.iter_mut().find(|(e, _)| e == emoji) {
+            Some((_, n)) => *n = n.saturating_add(count),
+            None if count > 0 => items.push((emoji.to_string(), count)),
+            None => {}
+        };
+        if msg.reaction_summaries.is_empty() {
+            msg.reactions.iter().for_each(|r| add(r, 1));
+        } else {
+            msg.reaction_summaries.iter().for_each(|s| add(s.display_emoji(), s.count));
+        }
+        items.sort_by_key(|a| std::cmp::Reverse(a.1));
+        let total: u64 = items.iter().map(|(_, c)| *c).sum();
+        if total == 0 && !msg.is_starred {
+            return None;
+        }
+        let text_w = |text: &str| {
+            let font = role_font(TextRole::Label);
+            ui.fonts(|f| f.layout_no_wrap(text.to_string(), font, Color32::WHITE)).size().x.ceil()
+        };
+        let icon_widths: Vec<f32> = items
+            .iter()
+            .take(3)
+            .map(|(emoji, _)| {
+                if emoji_textures.contains_key(emoji_to_tex_key(emoji)) {
+                    REACTION_ICON
+                } else {
+                    text_w(emoji)
+                }
+            })
+            .collect();
+        let mut width = 0.0;
+        if msg.is_starred {
+            width += STAR_PILL_W;
+        }
+        if total > 0 {
+            if msg.is_starred {
+                width += REACTION_GAP * 2.0;
+            }
+            width += REACTION_PAD_X * 2.0
+                + icon_widths.iter().map(|w| w + REACTION_GAP).sum::<f32>()
+                + REACTION_GAP
+                + text_w(&total.to_string());
+        }
+        Some(Self { items, total, icon_widths, size: Vec2::new(width, REACTION_PILL_H) })
     }
 
-    // Clicking the summary pill opens the "who reacted" dialog.
-    let mut action: Option<BubbleAction> = None;
-    ui.add_space(3.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::new(4.0, 2.0);
+    /// Draw the strip across the bubble's bottom edge, near its right corner, and grow the row
+    /// so the next message stays clear of it.
+    fn show_on_edge(
+        &self,
+        ui: &mut egui::Ui,
+        bubble: Rect,
+        msg: &ChatMessage,
+        pal: &ThemePalette,
+        emoji_textures: &HashMap<String, TextureHandle>,
+    ) -> Option<BubbleAction> {
+        let min = Pos2::new(
+            (bubble.right() - 10.0 - self.size.x).max(bubble.left()),
+            bubble.bottom() + EDGE_REACTION_OVERHANG - self.size.y,
+        );
+        ui.expand_to_include_rect(Rect::from_min_size(min, self.size));
+        self.paint(ui, min, msg, pal, emoji_textures)
+    }
 
-        if has_star {
-            egui::Frame::none()
-                .fill(pal.soft_tint(pal.reaction_star))
-                .stroke(Stroke::new(1.0_f32, pal.reaction_star))
-                .rounding(Rounding::same(8.0))
-                .inner_margin(Margin::symmetric(5.0, 2.0))
-                .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(lucide::STAR)
-                                .icon_size(11.0)
-                                .color(pal.reaction_star)
-                                .strong(),
-                        )
-                        .selectable(false)
-                        .wrap_mode(egui::TextWrapMode::Extend),
-                    )
-                    .on_hover_text_named("Tin nhắn đã đánh dấu");
-                });
+    fn paint(
+        &self,
+        ui: &mut egui::Ui,
+        min: Pos2,
+        msg: &ChatMessage,
+        pal: &ThemePalette,
+        emoji_textures: &HashMap<String, TextureHandle>,
+    ) -> Option<BubbleAction> {
+        let round = Rounding::same(REACTION_PILL_H * 0.5);
+        let mut x = min.x;
+        if msg.is_starred {
+            let rect = Rect::from_min_size(min, Vec2::new(STAR_PILL_W, REACTION_PILL_H));
+            ui.painter().rect(rect, round, pal.bg_elevated, Stroke::new(1.0_f32, pal.reaction_star));
+            draw_lucide_icon(ui.painter(), rect.center(), lucide::STAR, 11.0, pal.reaction_star);
+            ui.interact(rect, Id::new(("react_star", &msg.id, msg.ts)), Sense::hover())
+                .on_hover_text_named("Tin nhắn đã đánh dấu");
+            x = rect.right() + REACTION_GAP * 2.0;
         }
-
-        if has_react {
-            let mut items: Vec<(String, u64)> = Vec::new();
-            if !msg.reaction_summaries.is_empty() {
-                for s in &msg.reaction_summaries {
-                    if s.count > 0 {
-                        if let Some(pos) = items.iter().position(|(e, _)| e == &s.emoji) {
-                            items[pos].1 = items[pos].1.saturating_add(s.count);
-                        } else {
-                            items.push((s.emoji.clone(), s.count));
+        if self.total == 0 {
+            return None;
+        }
+        let pill = Rect::from_min_max(Pos2::new(x, min.y), min + self.size);
+        ui.painter().rect(pill, round, pal.bg_elevated, Stroke::new(1.0_f32, pal.border));
+        let mid = pill.center().y;
+        let mut x = pill.left() + REACTION_PAD_X;
+        for ((emoji, _), width) in self.items.iter().zip(&self.icon_widths) {
+            if let Some(tex) = emoji_textures.get(emoji_to_tex_key(emoji)) {
+                let icon = Rect::from_center_size(
+                    Pos2::new(x + width * 0.5, mid),
+                    Vec2::splat(REACTION_ICON),
+                );
+                let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                ui.painter().image(tex.id(), icon, uv, Color32::WHITE);
+            } else {
+                ui.painter().text(
+                    Pos2::new(x, mid),
+                    egui::Align2::LEFT_CENTER,
+                    emoji,
+                    role_font(TextRole::Label),
+                    pal.text_primary,
+                );
+            }
+            x += width + REACTION_GAP;
+        }
+        ui.painter().text(
+            Pos2::new(x + REACTION_GAP, mid),
+            egui::Align2::LEFT_CENTER,
+            self.total.to_string(),
+            role_font(TextRole::Label),
+            pal.text_primary,
+        );
+        let resp = ui
+            .interact(pill, Id::new(("react_pill", &msg.id, msg.ts)), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .named(&format!("{} lượt thả cảm xúc", self.total));
+        let action = if resp.clicked() {
+            Some(BubbleAction::ShowReactions)
+        } else if resp.secondary_clicked() {
+            Some(BubbleAction::React(crate::chat::CLEAR_REACTION_CODE))
+        } else {
+            None
+        };
+        resp.on_hover_ui(|ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(3.0, 0.0);
+                for (i, (emoji, count)) in self.items.iter().enumerate() {
+                    if i > 0 {
+                        ui.add_space(7.0);
+                    }
+                    match emoji_textures.get(emoji_to_tex_key(emoji)) {
+                        Some(tex) => {
+                            ui.add(egui::Image::new(tex).fit_to_exact_size(Vec2::splat(18.0)));
+                        }
+                        None => {
+                            ui.label(RichText::new(emoji).role(TextRole::Body));
                         }
                     }
+                    ui.label(RichText::new(count.to_string()).role(TextRole::Label).strong());
                 }
-            } else {
-                for r in &msg.reactions {
-                    if let Some(pos) = items.iter().position(|(e, _)| e == r) {
-                        items[pos].1 = items[pos].1.saturating_add(1);
-                    } else {
-                        items.push((r.clone(), 1));
-                    }
-                }
-            }
-            // Most used first, so the pill shows the dominant icons.
-            items.sort_by_key(|a| std::cmp::Reverse(a.1));
-            let total: u64 = items.iter().map(|(_, c)| *c).sum();
-
-            if total > 0 {
-                // One compact pill like Zalo: up to 3 icons + the total. Separate pills per icon
-                // grew wider than a sticker bubble and were clipped at the window edge.
-            let fr_resp = egui::Frame::none()
-                .fill(pal.bg_elevated)
-                .stroke(Stroke::new(1.0_f32, pal.border))
-                .rounding(Rounding::same(17.5))
-                .inner_margin(Margin::symmetric(8.0, 3.0))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing = Vec2::new(2.0, 0.0);
-                            for (emoji, _) in items.iter().take(3) {
-                                let key = emoji_to_tex_key(emoji);
-                                if let Some(tex) = emoji_textures.get(key) {
-                                    ui.add(
-                                        egui::Image::new(tex).fit_to_exact_size(Vec2::splat(15.0)),
-                                    );
-                                } else {
-                                    ui.label(RichText::new(emoji).role(TextRole::Label));
-                                }
-                            }
-                            ui.add_space(2.0);
-                            ui.label(
-                                RichText::new(total.to_string())
-                                    .role(TextRole::Label)
-                                    .color(pal.text_primary)
-                                    .strong(),
-                            );
-                        });
-                    })
-                    .response;
-                let pill_resp = ui.interact(
-                    fr_resp.rect,
-                    Id::new(("react_pill", &msg.id, msg.ts)),
-                    Sense::click(),
-                );
-                if pill_resp.clicked() {
-                    action = Some(BubbleAction::ShowReactions);
-                } else if pill_resp.secondary_clicked() {
-                    action = Some(BubbleAction::React(crate::chat::CLEAR_REACTION_CODE));
-                }
-                pill_resp
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_ui(|ui| {
-                        // Per-reaction breakdown with the real icons instead of plain text.
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
-                            for (emoji, count) in &items {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing = Vec2::new(3.0, 0.0);
-                                    match emoji_textures.get(emoji_to_tex_key(emoji)) {
-                                        Some(tex) => {
-                                            ui.add(
-                                                egui::Image::new(tex)
-                                                    .fit_to_exact_size(Vec2::splat(18.0)),
-                                            );
-                                        }
-                                        None => {
-                                            ui.label(RichText::new(emoji).role(TextRole::Body));
-                                        }
-                                    }
-                                    ui.label(RichText::new(count.to_string()).role(TextRole::Label).strong());
-                                });
-                            }
-                        });
-                    });
-            }
-        }
-    });
-
-    action
+            });
+        });
+        action
+    }
 }
 
 #[cfg(test)]
@@ -8873,6 +9169,157 @@ mod preview_tests {
             texts.iter().filter(|(t, _)| t.ends_with(suffix)).map(|(_, p)| *p).collect();
         assert_eq!(found.len(), 1, "{suffix:?} drawn once, got {texts:?}");
         found[0]
+    }
+
+    fn text_message(text: &str, is_outgoing: bool, reactions: &[&str]) -> ChatMessage {
+        ChatMessage {
+            id: "text-1".to_string(),
+            text: text.to_string(),
+            time: "16:30".to_string(),
+            is_outgoing,
+            reactions: reactions.iter().map(|r| r.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn text_rect(output: &egui::FullOutput, wanted: &str) -> Rect {
+        let found: Vec<Rect> = output
+            .shapes
+            .iter()
+            .filter_map(|clip| match &clip.shape {
+                egui::Shape::Text(t) if t.galley.text() == wanted => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(found.len(), 1, "{wanted:?} drawn once");
+        found[0]
+    }
+
+    #[test]
+    fn time_shares_the_last_text_row_when_it_fits() {
+        let ctx = egui::Context::default();
+        crate::gui::theme::build_fonts(&ctx, "", false);
+        for outgoing in [false, true] {
+            let time = if outgoing { "16:30 · Đã nhận" } else { "16:30" };
+            for text in ["ok", "chạy reactive nhé", "Dòng một\nDòng hai"] {
+                let msg = text_message(text, outgoing, &[]);
+                let _ = draw_bubble(&ctx, &msg, 700.0, None, vec![]);
+                let (output, _, _) = draw_bubble(&ctx, &msg, 700.0, None, vec![]);
+                let last = text_rect(&output, text.lines().last().unwrap());
+                let note = text_rect(&output, time);
+                assert!((last.center().y - note.center().y).abs() < 4.0, "{text:?}: {last:?} {note:?}");
+                assert!(note.left() >= last.right(), "{text:?}: {last:?} {note:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn time_moves_below_a_full_last_row() {
+        let ctx = egui::Context::default();
+        crate::gui::theme::build_fonts(&ctx, "", false);
+        let mut below = 0;
+        for words in 8..40 {
+            let text = vec!["chạy"; words].join(" ");
+            let msg = text_message(&text, false, &[]);
+            let _ = draw_bubble(&ctx, &msg, 420.0, None, vec![]);
+            let (output, _, _) = draw_bubble(&ctx, &msg, 420.0, None, vec![]);
+            let note = text_rect(&output, "16:30");
+            let body = output.shapes.iter().find_map(|clip| match &clip.shape {
+                egui::Shape::Text(t) if t.galley.text() == text => Some(t),
+                _ => None,
+            });
+            let body = body.expect("body drawn");
+            let row = body.galley.rows.last().unwrap().rect.translate(body.pos.to_vec2());
+            assert!(!row.shrink(1.0).intersects(note), "{words} words: {row:?} {note:?}");
+            below += usize::from(note.top() >= row.bottom() - 1.0);
+        }
+        assert!(below > 0, "some last rows leave no room for the time");
+    }
+
+    #[test]
+    fn reactions_sit_on_the_bubble_edge_clear_of_the_time() {
+        let ctx = egui::Context::default();
+        crate::gui::theme::build_fonts(&ctx, "", false);
+        for outgoing in [false, true] {
+            let time = if outgoing { "16:30 · Đã nhận" } else { "16:30" };
+            let msg = text_message("chạy reactive nhé", outgoing, &["❤️", "👌"]);
+            let _ = draw_bubble(&ctx, &msg, 700.0, None, vec![]);
+            let (output, _, _) = draw_bubble(&ctx, &msg, 700.0, None, vec![]);
+            let (note, total) = (text_rect(&output, time), text_rect(&output, "2"));
+            assert!(total.top() >= note.bottom(), "{note:?} {total:?}");
+            assert!(total.center().y - note.center().y < 28.0, "{note:?} {total:?}");
+            let click = |pressed| egui::Event::PointerButton {
+                pos: total.center(),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let events = vec![egui::Event::PointerMoved(total.center()), click(true), click(false)];
+            let (_, _, action) = draw_bubble(&ctx, &msg, 700.0, None, events);
+            assert!(matches!(action, Some(BubbleAction::ShowReactions)));
+        }
+    }
+
+    #[test]
+    fn hovering_the_heart_opens_a_picker_that_sends_the_chosen_reaction() {
+        let ctx = egui::Context::default();
+        crate::gui::theme::build_fonts(&ctx, "", false);
+        let msg = text_message("chạy reactive nhé", false, &[]);
+        let frame = |events| draw_bubble(&ctx, &msg, 700.0, None, events);
+        let move_to = |pos| {
+            for _ in 0..3 {
+                frame(vec![egui::Event::PointerMoved(pos)]);
+            }
+            frame(vec![])
+        };
+        let click = |pos| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![egui::Event::PointerMoved(pos), button(true), button(false)]).2
+        };
+        frame(vec![]);
+        let (output, _, _) = frame(vec![]);
+        let (output, texts, _) = move_to(text_rect(&output, "chạy reactive nhé").center());
+        assert!(!texts.iter().any(|(t, _)| t == "👍"), "closed until the heart is hovered");
+
+        let (output, texts, _) = move_to(text_rect(&output, "❤").center());
+        assert!(texts.iter().any(|(t, _)| t == "👍"), "{texts:?}");
+        assert!(!texts.iter().any(|(t, _)| t == "👌"), "{texts:?}");
+        let plus = text_rect(&output, lucide::PLUS).center();
+        let (_, texts, _) = move_to(plus);
+        assert!(texts.iter().any(|(t, _)| t == "👍"), "stays open under the pointer");
+        assert!(click(plus).is_none());
+        let (output, texts, _) = move_to(plus);
+        for (emoji, _) in MORE_REACTIONS {
+            assert!(texts.iter().any(|(t, _)| t == emoji), "{emoji} missing");
+        }
+        let ok = text_rect(&output, "👌").center();
+        move_to(ok);
+        assert!(matches!(click(ok), Some(BubbleAction::React("👌"))));
+
+        let (_, texts, _) = move_to(Pos2::new(690.0, 195.0));
+        assert!(!texts.iter().any(|(t, _)| t == "👍"), "closed after choosing");
+    }
+
+    #[test]
+    fn picker_stays_on_screen_and_keeps_its_plus_button_in_place() {
+        let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(420.0, 400.0));
+        for y in [10.0, 100.0, 190.0, 300.0, 360.0] {
+            for x in [8.0, 150.0, 290.0] {
+                let bar = Rect::from_min_size(Pos2::new(x, y), Vec2::new(119.0, 28.0));
+                let [closed, open] = [false, true].map(|e| ReactionPicker::place(bar, bounds, e));
+                assert!(bounds.contains_rect(open.rect), "{bar:?} {:?}", open.rect);
+                assert!(!open.rect.intersects(bar));
+                assert_eq!(closed.quick_cell(6), open.quick_cell(6));
+                assert!(open.rect.contains_rect(open.more_cell(MORE_REACTIONS.len() - 1)));
+            }
+        }
     }
 
     #[test]

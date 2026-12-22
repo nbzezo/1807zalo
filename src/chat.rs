@@ -6936,16 +6936,12 @@ pub async fn forward_message_with_client_id(
     }
 }
 
-/// Convert Zalo reaction icon code to visual emoji.
-pub fn icon_to_emoji(icon: &str) -> &'static str {
-    match icon {
-        "/-strong" => "👍",
-        "/-heart" => "❤️",
-        ":>" => "😆",
-        ":o" => "😮",
-        ":-((" | ":-(( " => "😢",
-        ":-h" => "😠",
-        _ => "❤️",
+/// Convert a Zalo reaction code to its emoji. An emoji is returned as is.
+pub fn icon_to_emoji(icon: &str) -> &str {
+    match crate::reactions::type_for_icon(icon) {
+        Some(kind) => crate::reactions::emoji_for_type(kind),
+        None if !icon.is_empty() && !icon.is_ascii() => icon,
+        None => crate::reactions::UNKNOWN_REACTION,
     }
 }
 
@@ -7023,13 +7019,9 @@ pub const CLEAR_REACTION_CODE: &str = "/-remove";
 pub fn reaction_code_and_type(emoji_or_code: &str) -> (&'static str, i32) {
     match emoji_or_code.trim() {
         "" | "/-remove" | "clear" | "none" => ("", -1),
-        "👍" | "/-strong" => ("/-strong", 3),
-        "❤️" | "❤" | "/-heart" => ("/-heart", 5),
-        "😆" | ":>" => (":>", 0),
-        "😮" | ":o" => (":o", 32),
-        "😢" | ":-(( " | ":-((" => (":-((", 2),
-        "😠" | ":-h" => (":-h", 20),
-        _ => ("/-heart", 5),
+        other => crate::reactions::type_for_icon(other)
+            .and_then(|kind| crate::reactions::REACTION_KINDS.iter().find(|k| k.0 == kind))
+            .map_or(("/-heart", 5), |&(kind, code, _)| (code, kind)),
     }
 }
 

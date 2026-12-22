@@ -82,7 +82,7 @@ Trên macOS và Linux, mở app từ menu ứng dụng hay từ terminal ở b�
   - Tab **Tìm kiếm** tự động tìm nhãn dán ngay khi gõ từ khóa mà không cần bấm Enter.
   - Tab **Kho nhãn** cho phép duyệt và ghim các bộ nhãn dán từ máy chủ Zalo.
 - **Tương tác trên tin nhắn:**
-  - Rê chuột lên bong bóng tin nhắn để dùng nhanh nút **Thả tim (`❤️`)**, **Trả lời**, **Chuyển tiếp** hoặc mở menu mở rộng (`...`).
+  - Rê chuột lên bong bóng tin nhắn để dùng nhanh nút **Thả tim (`❤️`)**, **Trả lời**, **Chuyển tiếp** hoặc mở menu mở rộng (`...`). Trỏ vào icon tim để chọn cảm xúc khác, bấm `+` để xem thêm.
   - Nhấp chuột phải vào bong bóng tin nhắn để chọn đầy đủ cảm xúc (reaction), trả lời trích dẫn, chuyển tiếp, sao chép nội dung, ghim, đánh dấu sao, thu hồi tin nhắn với mọi người hoặc xóa ở phía cá nhân.
   - Hỗ trợ dán ảnh trực tiếp từ clipboard (`Ctrl+V` trên Windows/Linux, `Cmd+V` & `NSImage` trên macOS `#273`), xem trước 40+ định dạng tài liệu (PDF/SVG/Office/tệp nén/mã nguồn), lưu tệp đúng thư mục `download_dir` (`#275`), thẻ OA `ZInstant`, bình chọn nhóm (Group Polls) và mở trình duyệt ảnh toàn hội thoại (`ImageViewerModal`).
 

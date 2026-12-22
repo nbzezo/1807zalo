@@ -97,10 +97,10 @@ impl ZaloGuiApp {
                     });
                     rows.len() - 1
                 });
-                rows[idx].icons.push((s.emoji.clone(), n));
+                rows[idx].icons.push((s.display_emoji().to_string(), n));
             }
             if s.count > known {
-                unknown_icons.push((s.emoji.clone(), s.count - known));
+                unknown_icons.push((s.display_emoji().to_string(), s.count - known));
             }
         }
         if !unknown_icons.is_empty() {
@@ -141,7 +141,7 @@ impl ZaloGuiApp {
                     for s in &summaries {
                         let Some(kind) = s.r_type else { continue };
                         let label = RichText::new(s.count.to_string()).role(TextRole::Label).strong();
-                        let tex_key = emoji_to_tex_key(&s.emoji);
+                        let tex_key = emoji_to_tex_key(s.display_emoji());
                         let button = match (!tex_key.is_empty())
                             .then(|| self.emoji_textures.get(tex_key))
                             .flatten()
@@ -151,7 +151,7 @@ impl ZaloGuiApp {
                                 label,
                             ),
                             None => egui::Button::new(
-                                RichText::new(format!("{} {}", s.emoji, s.count)).role(TextRole::Label),
+                                RichText::new(format!("{} {}", s.display_emoji(), s.count)).role(TextRole::Label),
                             ),
                         };
                         if ui.add(button.selected(tab == Some(kind))).clicked() {

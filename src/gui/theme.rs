@@ -1700,6 +1700,29 @@ pub const REACTION_LIST: [(&str, &str, &str); 6] = [
     ("😠", "rage", "Phẫn nộ"),
 ];
 
+/// Further reactions behind the picker's "+" button. Each one looks like Zalo's own drawing of
+/// the same reaction type (re-notes/47), so both sides see the same feeling.
+pub const MORE_REACTIONS: [(&str, &str); 18] = [
+    ("😂", "Cười ra nước mắt"),
+    ("😍", "Mê tít"),
+    ("😘", "Hôn gió"),
+    ("🤔", "Suy nghĩ"),
+    ("😋", "Ngon quá"),
+    ("😭", "Khóc"),
+    ("😎", "Ngầu"),
+    ("🥺", "Năn nỉ"),
+    ("🙏", "Cảm ơn"),
+    ("👏", "Vỗ tay"),
+    ("👌", "Đồng ý"),
+    ("✌️", "Chiến thắng"),
+    ("🤝", "Bắt tay"),
+    ("😁", "Cười tươi"),
+    ("👎", "Không thích"),
+    ("💔", "Tan vỡ"),
+    ("🌹", "Hoa hồng"),
+    ("🎁", "Quà tặng"),
+];
+
 pub fn emoji_to_tex_key(emoji: &str) -> &'static str {
     match emoji.trim() {
         "👍" | "/-strong" => "like",

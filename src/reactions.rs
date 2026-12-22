@@ -381,27 +381,125 @@ impl ReactionVersion {
     }
 }
 
+/// Shown for a reaction type this build does not know.
+pub const UNKNOWN_REACTION: &str = "◦";
+
+/// Every reaction Zalo PC 26.12.10 defines, as `(rType, rIcon, emoji)` (re-notes/47).
+/// Emoji are unique because summaries are merged by emoji.
+pub const REACTION_KINDS: [(i32, &str, &str); 82] = [
+    (0, ":>", "😆"),
+    (1, "--b", "😰"),
+    (2, ":-((", "😢"),
+    (3, "/-strong", "👍"),
+    (4, "/-weak", "👎"),
+    (5, "/-heart", "❤️"),
+    (6, ":d", "😁"),
+    (7, ":')", "😂"),
+    (8, ":-*", "😘"),
+    (9, ":3", "😊"),
+    (10, ":b", "😍"),
+    (11, ";d", "🤔"),
+    (12, ":~", "😖"),
+    (13, ";p", "🤭"),
+    (14, ":*", "😙"),
+    (15, ";o", "🙄"),
+    (16, ":((", "😭"),
+    (17, ":)", "🙂"),
+    (18, ":p", "😜"),
+    (19, ":$", "☺️"),
+    (20, ":-h", "😠"),
+    (21, "x-)", "😈"),
+    (22, "8-)", "😎"),
+    (23, ";-d", "😌"),
+    (24, ":q", "😫"),
+    (25, ":(", "🙁"),
+    (26, "b-)", "😄"),
+    (27, ";?", "😕"),
+    (28, ":|", "😑"),
+    (29, ";xx", "🔨"),
+    (30, ":--|", "😔"),
+    (31, ";g", "😋"),
+    (32, ":o", "😮"),
+    (33, ":z", "😴"),
+    (34, ":l", "😒"),
+    (35, "p-(", "😞"),
+    (36, ":-bye", "👋"),
+    (37, ":x", "🤐"),
+    (38, "|-)", "😪"),
+    (39, ":wipe", "😓"),
+    (40, ":!", "😱"),
+    (41, "8*", "🥺"),
+    (42, ":-dig", "😶"),
+    (43, ":t", "🤮"),
+    (44, "&-(", "😅"),
+    (45, ";-)", "😏"),
+    (46, ":handclap", "👏"),
+    (47, ">-|", "😣"),
+    (48, ":-f", "😵"),
+    (49, ":-l", "😤"),
+    (50, ":-r", "😾"),
+    (51, ";-/", "🤕"),
+    (52, ";-x", "🤫"),
+    (53, ":-o", "🥱"),
+    (54, ";-s", "🤬"),
+    (56, ";!", "🌚"),
+    (57, ";f", "💪"),
+    (58, ":;", "🚬"),
+    (59, ":v", "😛"),
+    (60, ";-a", "😨"),
+    (61, ":-<", "😐"),
+    (62, ":))", "😃"),
+    (63, "$-)", "🤑"),
+    (65, "/-break", "💔"),
+    (66, "/-shit", "💩"),
+    (67, "/-li", "⚡"),
+    (68, "/-ok", "👌"),
+    (69, "/-v", "✌️"),
+    (70, "/-thanks", "🙇"),
+    (71, "/-punch", "✊"),
+    (72, "/-share", "🤝"),
+    (73, "_()_", "🙏"),
+    (84, "🎄", "🎄"),
+    (86, "⛄", "⛄"),
+    (95, "🎁", "🎁"),
+    (120, "/-rose", "🌹"),
+    (121, "/-fade", "🥀"),
+    (126, "/-bd", "🔪"),
+    (127, "/-bome", "💣"),
+    (131, "/-no", "☝️"),
+    (132, "/-bad", "🤙"),
+    (133, "/-loveu", "🤟"),
+];
+
 pub fn emoji_for_type(r_type: i32) -> &'static str {
-    match r_type {
-        3 => "👍",
-        5 => "❤️",
-        0 => "😆",
-        32 => "😮",
-        2 => "😢",
-        20 => "😠",
-        _ => "◦",
-    }
+    REACTION_KINDS
+        .iter()
+        .find(|(kind, _, _)| *kind == r_type)
+        .map_or(UNKNOWN_REACTION, |(_, _, emoji)| emoji)
 }
 
-fn type_for_icon(icon: &str) -> Option<i32> {
-    match icon.trim() {
-        "/-strong" | "👍" => Some(3),
-        "/-heart" | "❤" | "❤️" => Some(5),
-        ":>" | "😆" => Some(0),
-        ":o" | "😮" => Some(32),
-        ":-((" | "😢" => Some(2),
-        ":-h" | "😠" => Some(20),
-        _ => None,
+/// `rType` of a Zalo reaction code or of the emoji shown for it.
+pub fn type_for_icon(icon: &str) -> Option<i32> {
+    let icon = icon.trim();
+    let bare = icon.trim_end_matches('\u{fe0f}');
+    if bare.is_empty() {
+        return None;
+    }
+    REACTION_KINDS
+        .iter()
+        .find(|(_, code, emoji)| {
+            code.eq_ignore_ascii_case(icon) || emoji.trim_end_matches('\u{fe0f}') == bare
+        })
+        .map(|(kind, _, _)| *kind)
+}
+
+impl ReactionSummary {
+    /// Emoji to draw; summaries cached before a type was known stored [`UNKNOWN_REACTION`].
+    pub fn display_emoji(&self) -> &str {
+        match self.r_type.map(emoji_for_type) {
+            Some(emoji) if emoji != UNKNOWN_REACTION => emoji,
+            _ => &self.emoji,
+        }
     }
 }
 
@@ -594,7 +692,7 @@ pub fn legacy_emojis(summaries: &[ReactionSummary]) -> Vec<String> {
     summaries
         .iter()
         .filter(|s| s.count > 0)
-        .map(|s| s.emoji.clone())
+        .map(|s| s.display_emoji().to_string())
         .collect()
 }
 

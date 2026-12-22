@@ -96,7 +96,7 @@ pub use modals::{
     call_bottom_panel_height, clamp_progress_fraction, compute_call_incoming_columns,
     compute_call_top_bar_layout, image_viewer_fetch_exhausted, toast_has_leading_icon,
 };
-pub use theme::{clickable_row_with_bg, emoji_to_tex_key, load_app_icon, lucide, REACTION_LIST};
+pub use theme::{clickable_row_with_bg, emoji_to_tex_key, load_app_icon, lucide, MORE_REACTIONS, REACTION_LIST};
 pub use worker::WorkerCmd;
 #[cfg(windows)]
 pub use worker::{
