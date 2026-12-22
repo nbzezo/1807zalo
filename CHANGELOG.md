@@ -8,6 +8,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 ### Thêm mới
 
 - **Thêm thành viên vào nhóm**: Khung thông tin nhóm có nút "Thêm thành viên" để chọn một hoặc nhiều bạn bè chưa ở trong nhóm. Kết quả báo rõ ai đã vào nhóm, ai có thể đang chờ duyệt và ai không thêm được.
+- **Chọn nơi lưu tập tin nhận được**: "Lưu về máy" mở hộp thoại chọn thư mục và tên tập tin, nhớ thư mục dùng lần trước, tải xong thì mở thư mục chứa tập tin. Thẻ tập tin có thêm nút "Mở thư mục", hiện nơi đã lưu và giờ gửi ngay trên thẻ. Ảnh và video vẫn lưu vào thư mục tải về như cũ.
 
 ### Sửa lỗi
 

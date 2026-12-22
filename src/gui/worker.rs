@@ -1155,6 +1155,8 @@ pub enum WorkerCmd {
         url: String,
         file_name: String,
         download_dir: String,
+        /// Exact destination from the "save as" dialog; overrides `download_dir`.
+        target: Option<crate::downloaded_files::SaveTarget>,
         backup_scope: std::sync::Arc<BackupMediaScope>,
     },
     /// Stop the attachment download `id` (from `GuiEvent::DownloadStarted`) and remove its
@@ -9134,8 +9136,11 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
             url,
             file_name,
             download_dir,
+            target,
             backup_scope,
         } => {
+            let download_dir =
+                target.as_ref().map_or(download_dir, |t| t.dir().display().to_string());
             if let Some(id) = url.strip_prefix("backup-media:").map(str::to_owned) {
                 let tx = gui_tx.clone();
                 let ctx = egui_ctx.clone();
@@ -9146,8 +9151,9 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         )
                         .and_then(|dir| {
                             save_backup_media(&backup_scope, &id, &file_name, &dir)
-                        });
-                    let _ = tx.send(GuiEvent::FileDownloaded(result));
+                        })
+                        .map(|saved| settle_download(saved, target.as_ref()));
+                    let _ = tx.send(GuiEvent::FileDownloaded { url, result });
                     ctx.request_repaint();
                 });
                 return;
@@ -9174,6 +9180,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                             ticket.reporter(),
                         )
                         .await
+                        .map(|saved| settle_download(saved, target.as_ref()))
                     }
                     Err(e) => Err(e),
                 };
@@ -11492,6 +11499,17 @@ async fn download_client_for(
         crate::logger::log_error("worker::download", "download client could not be built");
         "Không tạo được kết nối tải tập tin.".to_string()
     })
+}
+
+/// Move a finished download, given as `(file_name, full_path)`, onto the picked `target`.
+fn settle_download(
+    saved: (String, String),
+    target: Option<&crate::downloaded_files::SaveTarget>,
+) -> (String, String) {
+    let Some(target) = target else { return saved };
+    let path = crate::downloaded_files::settle_saved_file(saved.1.into(), target);
+    let name = path.file_name().map_or(saved.0, |n| n.to_string_lossy().into_owned());
+    (name, path.display().to_string())
 }
 
 /// Download a Zalo file attachment (`share.file` / `chat.file` / `/renewMedia`) and save it

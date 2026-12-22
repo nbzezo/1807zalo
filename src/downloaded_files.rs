@@ -68,3 +68,54 @@ pub fn locate_saved_file(
     let guess = download_dir.join(name);
     exists(&guess).then_some(guess)
 }
+
+/// Destination picked in the "save as" dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveTarget {
+    pub path: PathBuf,
+    /// The path existed when the dialog closed, so the user agreed to replace it.
+    pub replace: bool,
+}
+
+impl SaveTarget {
+    /// Folder the file goes into; empty when the path has no parent.
+    pub fn dir(&self) -> &Path {
+        self.path.parent().unwrap_or_else(|| Path::new(""))
+    }
+
+    pub fn file_name(&self) -> String {
+        self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+}
+
+/// Folder the "save as" dialog starts in: the one used last when it still exists, else the
+/// configured download folder.
+pub fn save_dialog_start_dir(
+    last_dir: &str,
+    download_dir: &Path,
+    is_dir: impl Fn(&Path) -> bool,
+) -> PathBuf {
+    let last = Path::new(last_dir.trim());
+    if !last.as_os_str().is_empty() && is_dir(last) {
+        last.to_path_buf()
+    } else {
+        download_dir.to_path_buf()
+    }
+}
+
+/// Move a finished download onto the exact path the user picked. Downloads first land under a
+/// fresh name, so a failed transfer never damages the file being replaced. When the move is not
+/// possible (the old file is open elsewhere, or another file took the name meanwhile) the
+/// download keeps its own name and that path is returned.
+pub fn settle_saved_file(saved: PathBuf, target: &SaveTarget) -> PathBuf {
+    if saved == target.path || (!target.replace && target.path.exists()) {
+        return saved;
+    }
+    match std::fs::rename(&saved, &target.path) {
+        Ok(()) => target.path.clone(),
+        Err(e) => {
+            crate::logger::log_error("downloaded_files::settle", &format!("rename failed: {}", e.kind()));
+            saved
+        }
+    }
+}

@@ -1390,6 +1390,7 @@ pub mod lucide {
     pub const GLOBE: &str = "\u{e0e8}";
     pub const LINK: &str = "\u{e102}";
     pub const EXTERNAL_LINK: &str = "\u{e0b9}";
+    pub const EYE: &str = "\u{e0ba}";
     pub const X: &str = "\u{e1b2}";
     pub const PLUS: &str = "\u{e13d}";
     pub const MINUS: &str = "\u{e11c}";

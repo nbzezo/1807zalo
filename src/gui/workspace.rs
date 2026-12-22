@@ -5765,6 +5765,7 @@ impl ZaloGuiApp {
                                                                 .settings
                                                                 .download_dir
                                                                 .clone(),
+                                                            target: None,
                                                             backup_scope: backup_media_scope(),
                                                         });
                                                     }
@@ -8537,6 +8538,8 @@ impl ZaloGuiApp {
                                                             pending_translate: self.translate_pending.contains(
                                                                 &crate::chat::translate_request_key(&thread_id, &msg.id),
                                                             ),
+                                                            saved_path: messages::attachment_download_target(msg)
+                                                                .and_then(|url| self.downloaded_files.path_for(url)),
                                                             preview: self.doc_previews.get_text(&msg.id).as_deref(),
                                                             preview_page: self.doc_preview_thumbs
                                                                 .get(&msg.id)
@@ -8983,7 +8986,10 @@ impl ZaloGuiApp {
                                     self.copy_image_to_clipboard(url, fallback_url);
                                 }
                                 BubbleAction::RevealFile { url, file_name, is_media } => {
-                                    self.reveal_attachment(url, file_name, is_media);
+                                    self.reveal_attachment(ctx, url, file_name, is_media);
+                                }
+                                BubbleAction::SaveFileAs { url, file_name } => {
+                                    self.save_file_as(ctx, url, file_name);
                                 }
                                 BubbleAction::RecallForEveryone => {
                                     self.show_toast("Đang thu hồi tin nhắn…");
@@ -9117,6 +9123,7 @@ impl ZaloGuiApp {
                                             url,
                                             file_name,
                                             download_dir: self.settings.download_dir.clone(),
+                                            target: None,
                                             backup_scope: backup_media_scope(),
                                         });
                                     }
