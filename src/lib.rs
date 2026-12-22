@@ -106,6 +106,7 @@ pub mod tombstone;
 pub mod turn;
 pub mod thread_draft;
 pub mod thread_version;
+pub mod group_invite;
 pub mod group_llm;
 pub mod group_stats;
 pub mod group_watch;

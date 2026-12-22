@@ -1100,6 +1100,13 @@ pub enum WorkerCmd {
         group_id: String,
         silent: bool,
     },
+    /// Add friends to a group (`/api/group/invite/v2`, cmd 12444).
+    InviteToGroup {
+        uin: String,
+        activation_gen: u64,
+        group_id: String,
+        user_ids: Vec<String>,
+    },
     FetchSocialProfile {
         permit: feed_lifecycle::FeedPermit,
         target_uid: String,
@@ -5477,6 +5484,20 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         egui_ctx_clone.request_repaint();
                     }
                 }
+            });
+        }
+        WorkerCmd::InviteToGroup { uin, activation_gen, group_id, user_ids } => {
+            let session = session.clone();
+            let gui_tx = gui_tx.clone();
+            let egui_ctx = egui_ctx.clone();
+            tokio::spawn(async move {
+                let s = session.lock().await.clone();
+                if !session_matches_activation(&s, &uin, activation_gen) {
+                    return;
+                }
+                let result = crate::chat::invite_to_group(&s, &group_id, &user_ids).await.map_err(|e| e.to_string());
+                let _ = gui_tx.send(GuiEvent::GroupInviteDone { uin, activation_gen, group_id, result });
+                egui_ctx.request_repaint();
             });
         }
         WorkerCmd::RequestQr => {

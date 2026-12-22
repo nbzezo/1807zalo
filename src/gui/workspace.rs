@@ -392,6 +392,7 @@ impl ZaloGuiApp {
         self.render_workspace_overlays(ctx, pal);
         self.render_pending_delete_thread_confirm(ctx, pal);
         self.render_pending_leave_group_confirm(ctx, pal);
+        self.render_group_invite(ctx, pal);
     }
 
     /// Docked or overlay placement of the info drawer for this frame, its slide and its width.
@@ -4537,6 +4538,11 @@ impl ZaloGuiApp {
                                                 .role(TextRole::Label)
                                                 .color(pal.text_primary),
                                             );
+                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                if controls::text_button(ui, pal, Some(lucide::USER_PLUS), "Thêm thành viên", true).clicked() {
+                                                    self.open_group_invite(d_id, d_name);
+                                                }
+                                            });
                                         });
                                     ui.add_space(8.0);
 
@@ -8356,6 +8362,7 @@ impl ZaloGuiApp {
                                                 || self.reminder_modal_open
                                                 || self.folder_modal_open
                                                 || self.acct.dialogs.forward_msg.is_some()
+                                                || self.acct.dialogs.group_invite.is_some()
                                                 || self.acct.dialogs.mention_profile_sheet.is_some()
                                                 || self.acct.dialogs.image_viewer.is_some()
                                                 || self.map_viewer.is_some()
@@ -13998,6 +14005,7 @@ impl ZaloGuiApp {
             (d.video_player.is_some(), Overlay::VideoPlayer),
             (d.pending_delete_thread.is_some(), Overlay::DeleteThreadConfirm),
             (d.pending_leave_group.is_some(), Overlay::LeaveGroupConfirm),
+            (d.group_invite.is_some(), Overlay::GroupInvite),
             (self.settings_modal_open, Overlay::Settings),
             (d.hidden_pin_modal.is_some(), Overlay::HiddenPin),
             (d.logout_confirm_open, Overlay::LogoutConfirm),
@@ -14071,6 +14079,7 @@ impl ZaloGuiApp {
             Overlay::VideoPlayer => self.acct.dialogs.video_player = None,
             Overlay::DeleteThreadConfirm => self.acct.dialogs.pending_delete_thread = None,
             Overlay::LeaveGroupConfirm => self.acct.dialogs.pending_leave_group = None,
+            Overlay::GroupInvite => self.acct.dialogs.group_invite = None,
             Overlay::Settings => {
                 if self.settings_search_query.is_empty() {
                     self.close_settings_on_escape();

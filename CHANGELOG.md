@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thêm mới
+
+- **Thêm thành viên vào nhóm**: Khung thông tin nhóm có nút "Thêm thành viên" để chọn một hoặc nhiều bạn bè chưa ở trong nhóm. Kết quả báo rõ ai đã vào nhóm, ai có thể đang chờ duyệt và ai không thêm được.
+
 ### Sửa lỗi
 
 - **Trang Ghi chú không còn trống khi đang gõ**: Thông báo "Bạn có một bản nháp chưa lưu" không còn chiếm hết trang và che danh sách ghi chú, và chỉ hiện khi cửa sổ ghi chú đã đóng.

@@ -14542,6 +14542,30 @@ pub async fn leave_group(s: &Session, grid: &str, silent: bool) -> Result<Value>
     Ok(resp)
 }
 
+/// Add friends to a group: `POST {domains.group}/api/group/invite/v2?{common}` (commandId 12444),
+/// then read the member list back to tell who is really in it.
+pub async fn invite_to_group(s: &Session, grid: &str, user_ids: &[String]) -> Result<crate::group_invite::InviteOutcome> {
+    use crate::group_invite::{classify, invite_body, member_ids, rejected_members};
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = invite_body(grid, user_ids, &s.imei).ok_or_else(|| anyhow::anyhow!("chưa chọn nhóm hoặc người cần thêm"))?;
+    let resp = s.call_post_payload(&s.domains.group, "/api/group/invite/v2", &body).await?;
+    if let Some(code) = resp.get("error_code").and_then(Value::as_i64).filter(|code| *code != 0) {
+        let msg = resp.get("error_message").and_then(Value::as_str).unwrap_or("Không thể thêm thành viên");
+        anyhow::bail!("{msg} (mã {code})");
+    }
+    let group = grid.to_string();
+    let members = match fetch_group_profiles(s, std::slice::from_ref(&group)).await {
+        Ok((infos, _)) => infos.get(&group).map(member_ids),
+        Err(e) => {
+            crate::logger::log_error("chat::invite_to_group::members", &e.to_string());
+            None
+        }
+    };
+    Ok(classify(user_ids, &rejected_members(&resp), members.as_ref()))
+}
+
 /// Entry in Zalo's archived chat list (`/api/archivedchat/list` and `/api/archivedchat/update`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ArchivedChatItem {

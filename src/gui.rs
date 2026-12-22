@@ -42,6 +42,7 @@ mod account_state;
 mod modals;
 mod poll_card;
 mod reactions_dialog;
+mod group_invite;
 mod stickers;
 mod theme;
 #[cfg(target_os = "linux")]
@@ -1617,6 +1618,13 @@ pub enum GuiEvent {
         group_id: String,
         success: bool,
         error: Option<String>,
+    },
+    /// Result of adding people to a group.
+    GroupInviteDone {
+        uin: String,
+        activation_gen: u64,
+        group_id: String,
+        result: Result<crate::group_invite::InviteOutcome, String>,
     },
     /// Log script của thread đang mở thay đổi → drawer Scripts refresh.
     ScriptLogsUpdated { thread_id: String },
@@ -5969,6 +5977,7 @@ impl ZaloGuiApp {
         self.acct.dialogs.reactions_dialog = None;
         self.acct.dialogs.pending_delete_thread = None;
         self.acct.dialogs.pending_leave_group = None;
+        self.acct.dialogs.group_invite = None;
         self.acct.composer.editing_message = None;
         self.acct.dialogs.edit_history_open = None;
         self.acct.dialogs.remind_pick_msg = None;
@@ -8412,6 +8421,11 @@ impl ZaloGuiApp {
                     self.show_toast("Đã rời nhóm thành công");
                 } else if let Some(err) = error {
                     self.show_error_toast(format!("Rời nhóm thất bại: {err}"), None);
+                }
+            }
+            GuiEvent::GroupInviteDone { uin, activation_gen, group_id, result } => {
+                if crate::chat::matches_account_activation(&uin, activation_gen, &self.user_uin, crate::account_manager::account_epoch()) {
+                    self.accept_group_invite(&group_id, result);
                 }
             }
             GuiEvent::ScriptLogsUpdated { .. } => {

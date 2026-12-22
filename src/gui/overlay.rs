@@ -25,6 +25,7 @@ pub enum Overlay {
     VideoPlayer,
     DeleteThreadConfirm,
     LeaveGroupConfirm,
+    GroupInvite,
     InfoDrawer,
     StickerPicker,
 }

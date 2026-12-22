@@ -24,12 +24,13 @@ fn the_conversation_group_uses_the_shared_call() {
     let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/chat.rs"))
         .unwrap_or_default()
         .replace("\r\n", "\n");
-    let groups: [(&str, &[&str]); 10] = [
+    let groups: [(&str, &[&str]); 11] = [
         ("pub async fn update_pinned_conversation", &[".call_post_payload("]),
         ("pub async fn set_unread_mark", &[".call_post_payload("]),
         ("pub async fn set_hidden_conversation", &[".call_post_payload("]),
         ("pub async fn delete_conversation", &[".call_post_payload("]),
         ("pub async fn leave_group", &[".call_post_payload("]),
+        ("pub async fn invite_to_group", &[".call_post_payload("]),
         ("pub async fn set_mute_conversation", &[".call_post_payload_at(\"profile\""]),
         ("pub async fn get_mute_conversations", &[".call_get_payload_at(\"profile\""]),
         ("pub async fn get_archived_chat_list", &[".call_get_payload_at(\"label\""]),

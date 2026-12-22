@@ -94,6 +94,8 @@ pub(crate) struct OpenDialogsState {
     pub(super) pending_clears: HashMap<u64, PendingClear>,
     /// Pending confirmation before leaving a group (`(idx, group_id, group_name)`).
     pub(crate) pending_leave_group: Option<(usize, String, String)>,
+    /// "Thêm thành viên" picker of a group.
+    pub(crate) group_invite: Option<super::group_invite::GroupInviteUi>,
     /// Modal lịch sử sửa đang mở (msg_id, text hiện tại) (WaveA3).
     pub(crate) edit_history_open: Option<(String, String)>,
     /// Tin đang chọn nhắc (picker nhanh: thread_id, msg_id, preview) (WaveA1).
