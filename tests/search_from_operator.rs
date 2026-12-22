@@ -131,6 +131,7 @@ fn step_14_backfills_names_of_an_older_database() {
         .execute_batch(
             "DROP TRIGGER sender_names_ai; DROP TRIGGER sender_names_au;
              DROP INDEX idx_messages_sender_name_ts; DROP TABLE sender_names;
+             DROP INDEX idx_messages_unread_num;
              PRAGMA user_version = 13;",
         )
         .unwrap();
@@ -138,6 +139,11 @@ fn step_14_backfills_names_of_an_older_database() {
     assert_eq!((report.from, report.to), (13, 14));
     assert!(report.backup.is_none());
     assert_eq!(names(&store).len(), 6, "every distinct non-empty name");
+    let unread_index: i64 = store
+        .conn
+        .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'idx_messages_unread_num'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(unread_index, 1, "step 14 also adds the unread index");
     let hits = store.search_messages_advanced(&parse_search_query("from:42"), 25).unwrap();
     assert_eq!(ids(&hits), ["8", "3", "2"]);
 }

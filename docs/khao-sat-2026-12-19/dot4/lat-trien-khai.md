@@ -54,6 +54,6 @@ L3   Mã lỗi đăng nhập mới (sai mật khẩu / captcha / khoá)  ← ch�
   - Test: `tests/search_from_operator.rs` (so khớp với `LIKE` cũ trên 19 truy vấn, kế hoạch truy vấn dùng chỉ mục, trigger, nâng v13 → v14); `schema_ladder_regressions.rs` khẳng định `SCHEMA_VERSION == 14`.
   - `CHANGELOG.md` ghi rằng app cũ không mở được DB đã nâng.
 - **F-B không làm**: F-A thay nó, đúng như quyết định ngày 21/12.
-- **Chưa làm trong L2**: A3 (đếm chưa đọc, chỉ mục `idx_messages_unread_num`). Số đo trên bản sao DB thật (L1d) vẫn chưa có; số +14 % chi phí chèn là số đo trên `:memory:`.
+- **A3 cũng đã làm, gộp vào bước 14** (chủ dự án yêu cầu): chỉ mục `idx_messages_unread_num`, `unread_threads_sql!` dùng `CROSS JOIN` và so `CAST(... AS INTEGER)`, thêm khoá phụ `t.thread_id`. Test `tests/unread_threads_query.rs` (so với truy vấn cũ trên 4 hạt ngẫu nhiên × 4 giới hạn, kế hoạch truy vấn, ba khác biệt đã duyệt ở Q2, thiếu chỉ mục). Số đo trên bản sao DB thật (L1d) vẫn chưa có; +28 % chi phí chèn là số đo trên `:memory:`.
 - `from:x từ_khoá` (kết hợp với từ FTS) vẫn chậm như trước (mục 2.2 của thiết kế), chưa ép thứ tự.
 

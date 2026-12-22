@@ -285,17 +285,15 @@ macro_rules! unread_threads_sql {
                     (SELECT COALESCE(l.sender_name, '') FROM messages l
                       WHERE l.thread_id = t.thread_id AND l.is_outgoing = 0
                       ORDER BY l.ts DESC LIMIT 1)
-             FROM threads t
-             JOIN messages m ON m.thread_id = t.thread_id
-             WHERE t.last_read_msg_id != '' AND t.last_read_msg_id NOT GLOB '*[^0-9]*'
+             FROM threads t CROSS JOIN messages m
+             WHERE m.thread_id = t.thread_id
+               AND length(t.last_read_msg_id) BETWEEN 1 AND 18 AND t.last_read_msg_id NOT GLOB '*[^0-9]*'
                AND COALESCE(m.is_outgoing, 0) = 0
-               AND m.msg_id != '' AND m.msg_id NOT GLOB '*[^0-9]*'
-               AND (length(m.msg_id) > length(t.last_read_msg_id)
-                    OR (length(m.msg_id) = length(t.last_read_msg_id)
-                        AND m.msg_id > t.last_read_msg_id)) ",
+               AND length(m.msg_id) BETWEEN 1 AND 18 AND m.msg_id NOT GLOB '*[^0-9]*'
+               AND CAST(m.msg_id AS INTEGER) > CAST(t.last_read_msg_id AS INTEGER) ",
             $filter,
             " GROUP BY t.thread_id
-             ORDER BY MAX(m.ts) DESC
+             ORDER BY MAX(m.ts) DESC, t.thread_id
              LIMIT ",
             $limit
         )
@@ -339,11 +337,17 @@ const FTS_TABLE: &str = "messages_fts";
 /// Schema step 14: every distinct non-empty `sender_name` (kept current by two triggers) and
 /// the `(sender_name, ts)` index, so `from:` matches the substring on the few names, then reads
 /// only those senders' rows. A name whose messages are all gone leaves a harmless extra row.
+/// It also adds `idx_messages_unread_num` on incoming numeric ids, which lets
+/// `unread_threads_sql!` seek each thread straight past its read point.
 const SENDER_NAMES_SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS sender_names (name TEXT PRIMARY KEY) WITHOUT ROWID;
     INSERT OR IGNORE INTO sender_names(name)
         SELECT DISTINCT sender_name FROM messages WHERE COALESCE(sender_name, '') != '';
     CREATE INDEX IF NOT EXISTS idx_messages_sender_name_ts ON messages(sender_name, ts);
+    CREATE INDEX IF NOT EXISTS idx_messages_unread_num
+        ON messages(thread_id, CAST(msg_id AS INTEGER), ts)
+        WHERE COALESCE(is_outgoing, 0) = 0
+          AND length(msg_id) BETWEEN 1 AND 18 AND msg_id NOT GLOB '*[^0-9]*';
     CREATE TRIGGER IF NOT EXISTS sender_names_ai AFTER INSERT ON messages
         WHEN COALESCE(NEW.sender_name, '') != ''
         BEGIN INSERT OR IGNORE INTO sender_names(name) VALUES (NEW.sender_name); END;
@@ -4272,7 +4276,9 @@ impl MessageStore {
     ///
     /// Only threads whose `last_read_msg_id` is a known numeric server id are counted: without an
     /// authoritative read point the unread count is unknown (see `unread::UnreadState`).
-    /// Message ids are compared numerically (length first, then lexicographically).
+    /// Message ids of 1 to 18 digits are compared as integers (leading zeros ignored, longer
+    /// ids not counted); `threads` drives the join so each thread seeks `idx_messages_unread_num`
+    /// past its read point. Ties on the latest time are ordered by `thread_id`.
     ///
     /// # Errors
     /// Returns an error if the query fails.
