@@ -29,6 +29,7 @@ pub mod connection_banner;
 pub mod focus;
 pub mod navigation;
 pub mod overlay;
+pub mod popup_state;
 pub mod responsive;
 pub mod settings_search;
 pub mod toast;
@@ -64,6 +65,7 @@ mod note_board;
 mod history_jump;
 mod in_chat_db_search;
 mod controls;
+mod corner_popup;
 pub mod date_pick;
 pub mod task_quick_add;
 pub mod task_board;
@@ -90,6 +92,7 @@ use tokens::fixed;
 use type_scale::TextRole;
 use navigation::Page;
 use overlay::Overlay;
+use popup_state::IncomingPopupState;
 use toast::{prepare_toast_payload, ToastKind};
 pub use crate::media::run_bounded_pipe_command;
 pub use modals::{
@@ -428,7 +431,7 @@ mod win32_frameless {
         let Some(rect) = get_window_rect(hwnd) else {
             return 1;
         };
-        // Skip winit/IME helper windows and the 380x156 corner popup so only the main window matches.
+        // Skip winit/IME helper windows and the corner popup so only the main window matches.
         if rect.width() < 400 || rect.height() < 300 {
             return 1;
         }
@@ -2843,40 +2846,6 @@ impl GuiTx {
     }
 }
 
-#[derive(Clone)]
-pub(crate) struct IncomingPopupState {
-    pub(crate) thread_id: String,
-    pub(crate) sender_name: String,
-    pub(crate) preview_text: String,
-    pub(crate) avatar_url: Option<String>,
-    pub(crate) is_group: bool,
-    pub(crate) unread_total: usize,
-    pub(crate) created_at: std::time::Instant,
-    pub(crate) reply_draft: String,
-}
-
-impl IncomingPopupState {
-    pub(crate) fn new(
-        thread_id: String,
-        sender_name: String,
-        preview_text: String,
-        avatar_url: Option<String>,
-        is_group: bool,
-        unread_total: usize,
-    ) -> Self {
-        Self {
-            thread_id,
-            sender_name,
-            preview_text,
-            avatar_url,
-            is_group,
-            unread_total: unread_total.max(1),
-            created_at: std::time::Instant::now(),
-            reply_draft: String::new(),
-        }
-    }
-}
-
 /// Message search hits: (thread id, thread name, message text, time, is group).
 /// One message listed under "TIN NHẮN TÌM THẤY".
 #[derive(Clone, Debug)]
@@ -4533,14 +4502,26 @@ fn push_thread_chat_notification(
                     url.clone(),
                 );
             }
-            *incoming_popup = Some(IncomingPopupState::new(
+            let (popup_title, popup_text) = if should_mask {
+                (title.clone(), body.clone())
+            } else if text_raw.trim().is_empty() {
+                (thread.name.clone(), preview_short)
+            } else {
+                (thread.name.clone(), text_raw.to_string())
+            };
+            let mut popup = IncomingPopupState::new(
                 thread.id.clone(),
-                title.clone(),
-                body.clone(),
+                popup_title,
+                popup_text,
                 avt_url,
                 thread.is_group,
                 unread_count,
-            ));
+            );
+            popup.private = should_mask;
+            if thread.is_group && !should_mask {
+                popup.sender = sender_raw.trim().to_string();
+            }
+            popup_state::deliver(incoming_popup, popup);
             chat_banners.push((title, body));
         }
     }
@@ -9948,9 +9929,11 @@ impl ZaloGuiApp {
                     if let Some((tid, title, avt, is_grp, body)) =
                         masked_reactions.last().cloned()
                     {
-                        self.acct.thread_data.incoming_popup = Some(IncomingPopupState::new(
-                            tid, title, body, avt, is_grp, 1,
-                        ));
+                        let mut popup =
+                            IncomingPopupState::new(tid, title, body, avt, is_grp, 1);
+                        popup.is_message = false;
+                        popup.private = self.should_mask_notifications();
+                        popup_state::deliver(&mut self.acct.thread_data.incoming_popup, popup);
                         ctx.request_repaint();
                     }
                     #[cfg(not(target_os = "windows"))]
@@ -13092,14 +13075,16 @@ impl ZaloGuiApp {
                     }
                     #[cfg(target_os = "windows")]
                     if let Some((title, body)) = banners.last().cloned() {
-                        self.acct.thread_data.incoming_popup = Some(IncomingPopupState::new(
+                        let mut popup = IncomingPopupState::new(
                             String::new(),
                             title,
                             body,
                             None,
                             false,
                             activity.incoming,
-                        ));
+                        );
+                        popup.private = self.should_mask_notifications();
+                        popup_state::deliver(&mut self.acct.thread_data.incoming_popup, popup);
                     }
                     #[cfg(not(target_os = "windows"))]
                     crate::os_notify::notify_chat_batch(&banners);
@@ -13348,18 +13333,27 @@ impl ZaloGuiApp {
     /// Expose the newest incoming message to screen readers as a polite live region for a few
     /// seconds; the text is masked exactly like the notification popup.
     fn announce_incoming_message(&mut self, ctx: &egui::Context) {
-        if let Some(popup) = self.acct.thread_data.incoming_popup.as_ref() {
+        if let Some(shown) = self.acct.thread_data.incoming_popup.as_ref() {
+            let popup = match shown.waiting.as_deref() {
+                Some(waiting) if waiting.arrived_at > shown.arrived_at => waiting,
+                _ => shown,
+            };
             let is_new = self
                 .acct.dialogs.a11y_live_message
                 .as_ref()
-                .is_none_or(|(_, at)| *at < popup.created_at);
+                .is_none_or(|(_, at)| *at < popup.arrived_at);
             if is_new {
+                let from = if popup.sender.is_empty() {
+                    popup.title.clone()
+                } else {
+                    format!("{} · {}", popup.sender, popup.title)
+                };
                 let text = a11y::new_message_announcement(
-                    &popup.sender_name,
-                    &popup.preview_text,
+                    &from,
+                    &popup_state::collapsed_preview(&popup.text).0,
                     self.should_mask_notifications(),
                 );
-                self.acct.dialogs.a11y_live_message = Some((text, popup.created_at));
+                self.acct.dialogs.a11y_live_message = Some((text, popup.arrived_at));
             }
         }
         if let Some((text, at)) = self.acct.dialogs.a11y_live_message.as_ref() {
@@ -14064,8 +14058,8 @@ mod tray_bubble_tests {
             &mut banners,
         );
         let p = popup.expect("simple mode should populate popup");
-        assert_eq!(p.sender_name, "1807zalo");
-        assert_eq!(p.preview_text, "Có 3 tin nhắn mới");
+        assert_eq!(p.title, "1807zalo");
+        assert_eq!(p.text, "Có 3 tin nhắn mới");
         assert_eq!(
             banners,
             vec![("1807zalo".to_string(), "Có 3 tin nhắn mới".to_string())]
@@ -14088,8 +14082,8 @@ mod tray_bubble_tests {
             &mut banners,
         );
         let p = popup.expect("full mode should populate popup");
-        assert_eq!(p.sender_name, "Alice");
-        assert!(p.preview_text.contains("Xin chào"));
+        assert_eq!(p.title, "Alice");
+        assert!(p.text.contains("Xin chào"));
         assert_eq!(banners.len(), 1);
     }
 }

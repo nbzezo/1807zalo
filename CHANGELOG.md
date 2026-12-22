@@ -8,14 +8,19 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 ### Thêm mới
 
 - **Chọn cảm xúc ngay trên tin nhắn**: Trỏ vào icon tim cạnh tin nhắn để chọn một trong 6 cảm xúc; bấm "+" để chọn thêm 18 cảm xúc khác.
+- **Đọc nhanh tin dài ngay trong popup thông báo**: Tin dài có nút "Xem thêm" để mở nguyên văn, cuộn được và không tự tắt khi đang đọc.
 
 ### Thay đổi
 
 - **Bong bóng tin nhắn gọn hơn**: Giờ gửi nằm cuối dòng chữ khi còn chỗ, cảm xúc gắn ở mép dưới bong bóng, phần trích dẫn và lề được thu gọn. Thẻ tập tin, ảnh và nhãn dán giữ cách trình bày cũ.
+- **Popup thông báo gọn hơn**: Tên cuộc trò chuyện làm tiêu đề, bên dưới là người gửi và nội dung, có thêm giờ nhận. Số tin chưa đọc nằm ở góc avatar. Chỉ còn một nút "Mở chat", đổi thành "Gửi" khi bắt đầu gõ.
 
 ### Sửa lỗi
 
 - **Hiện đúng cảm xúc nhận được**: Các cảm xúc ngoài 6 loại chọn nhanh (như 😂, 👌, 💔) không còn hiện thành dấu tròn hoặc thành trái tim.
+- **Không còn mất chữ đang gõ trong popup**: Khi có tin từ cuộc trò chuyện khác, popup giữ nguyên người nhận và chữ đang gõ, tin mới chờ ở một dòng báo bên trên.
+- **Bỏ chấm xanh "đang online" trong popup**: Chấm này luôn hiện kể cả khi người gửi không online.
+- **Popup của tài khoản chạy nền không còn ô trả lời**: Ô này trước đây không gửi được tới đúng cuộc trò chuyện.
 - **Danh thiếp hiển thị đúng**: Tin chia sẻ số điện thoại hiện thành thẻ danh thiếp có ảnh đại diện, tên, số điện thoại và nút sao chép số, thay vì một tấm ảnh kèm đoạn mã JSON. Các danh thiếp đã lưu từ trước cũng hiện đúng.
 
 ## [0.17.0] - 2026-12-22
