@@ -5,8 +5,19 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thêm mới
+
+- **Đọc nhanh tin dài ngay trong popup thông báo**: Tin dài có nút "Xem thêm" để mở nguyên văn, cuộn được và không tự tắt khi đang đọc.
+
+### Thay đổi
+
+- **Popup thông báo gọn hơn**: Tên cuộc trò chuyện làm tiêu đề, bên dưới là người gửi và nội dung, có thêm giờ nhận. Số tin chưa đọc nằm ở góc avatar. Chỉ còn một nút "Mở chat", đổi thành "Gửi" khi bắt đầu gõ.
+
 ### Sửa lỗi
 
+- **Không còn mất chữ đang gõ trong popup**: Khi có tin từ cuộc trò chuyện khác, popup giữ nguyên người nhận và chữ đang gõ, tin mới chờ ở một dòng báo bên trên.
+- **Bỏ chấm xanh "đang online" trong popup**: Chấm này luôn hiện kể cả khi người gửi không online.
+- **Popup của tài khoản chạy nền không còn ô trả lời**: Ô này trước đây không gửi được tới đúng cuộc trò chuyện.
 - **Danh thiếp hiển thị đúng**: Tin chia sẻ số điện thoại hiện thành thẻ danh thiếp có ảnh đại diện, tên, số điện thoại và nút sao chép số, thay vì một tấm ảnh kèm đoạn mã JSON. Các danh thiếp đã lưu từ trước cũng hiện đúng.
 
 ## [0.17.0] - 2026-12-22

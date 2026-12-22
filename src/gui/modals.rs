@@ -1,3 +1,4 @@
+use super::corner_popup::{self, CardAction};
 use super::*;
 
 fn settings_btn_fill_secondary(pal: &ThemePalette) -> Color32 {
@@ -435,15 +436,6 @@ fn settings_slider_row(
         });
     });
     changed
-}
-
-/// Compute corner popup height: full interactive card (`164.0`) vs locked compact card (`118.0`).
-pub(super) fn popup_layout_height(allow_interact: bool) -> f32 {
-    if allow_interact {
-        164.0_f32
-    } else {
-        118.0_f32
-    }
 }
 
 /// Compute optimal Zoom-style gallery tile rectangles so each tile (`aspect` width/height)
@@ -1717,6 +1709,7 @@ impl ZaloGuiApp {
         let mut jump_to_tid: Option<String> = None;
         let mut quick_reply_send: Option<(String, bool, String)> = None;
         let mut close_popup = false;
+        let mut dismissed = false;
         let send_open = crate::account_bind::send_allowed(self.account_switch_in_flight);
         let mut quick_reply_blocked = false;
 
@@ -1729,12 +1722,14 @@ impl ZaloGuiApp {
             };
             let elapsed_ms = popup.created_at.elapsed().as_millis() as u64;
             // Linux/macOS already get an OS banner (os_notify); the extra window lags on Wayland.
-            if elapsed_ms >= popup_duration_ms
-                || !self.settings.enable_notifications
+            let timed_out = elapsed_ms >= popup_duration_ms
+                && (bubble_mode == super::TrayBubbleMode::Simple || !popup.is_held());
+            let popup_off = !self.settings.enable_notifications
                 || bubble_mode == super::TrayBubbleMode::Off
-                || cfg!(not(target_os = "windows"))
-            {
+                || cfg!(not(target_os = "windows"));
+            if timed_out || popup_off {
                 close_popup = true;
+                dismissed = popup_off;
             } else if bubble_mode == super::TrayBubbleMode::Simple {
                 const POPUP_TITLE: &str = "1807zalo — Tin nhắn mới";
                 ctx.request_repaint_after(Duration::from_millis(40));
@@ -1845,14 +1840,11 @@ impl ZaloGuiApp {
                     popup.created_at = std::time::Instant::now();
                 }
             } else {
-                const POPUP_DURATION_MS: u64 = 6500;
                 const POPUP_TITLE: &str = "1807zalo — Tin nhắn mới";
                 ctx.request_repaint_after(Duration::from_millis(40));
-                let popup_w = 376.0_f32;
-                // Fits header + one-line name + two-line preview + quick reply; the preview is
-                // capped at two lines below so long messages cannot push the reply bar out.
-                let popup_h = popup_layout_height(allow_interact);
-                let corner_pos = get_desktop_bottom_right_pos(ctx, popup_w, popup_h);
+                let layout = corner_popup::layout_card(ctx, pal, popup, allow_interact);
+                let popup_size = Vec2::new(corner_popup::CARD_W, layout.height);
+                let corner_pos = get_desktop_bottom_right_pos(ctx, popup_size.x, popup_size.y);
                 let vp_id = egui::ViewportId::from_hash_of("zalo_corner_notification_popup");
                 let builder = egui::ViewportBuilder::default()
                     .with_title(POPUP_TITLE)
@@ -1862,21 +1854,16 @@ impl ZaloGuiApp {
                     .with_resizable(false)
                     .with_active(false)
                     .with_position(corner_pos)
-                    .with_inner_size([popup_w, popup_h]);
+                    .with_inner_size(popup_size);
 
-                let tid_cl = popup.thread_id.clone();
-                let s_name = popup.sender_name.clone();
-                let p_text = popup.preview_text.clone();
-                let is_grp = popup.is_group;
-                let unread_cnt = popup.unread_total;
-                let avt_tex = popup
+                let avatar = popup
                     .avatar_url
                     .as_ref()
                     .map(|u| crate::gui::thumb_cache_key(u))
                     .and_then(|k| self.sticker_textures.get(&k).cloned());
-                let logo_tex = self.app_logo_texture.clone();
-                let mut draft_local = popup.reply_draft.clone();
-                let mut paused = !draft_local.trim().is_empty();
+                let logo = self.app_logo_texture.clone();
+                let mut hovered = false;
+                let mut action = None;
                 let anim_enabled = self.settings.animations_enabled;
                 let anim_speed = self.settings.normalized_animation_speed();
 
@@ -1887,293 +1874,74 @@ impl ZaloGuiApp {
                     }
                     pal.apply_to_ctx_with_anim(vp_ctx, anim_enabled, anim_speed);
                     vp_ctx.request_repaint_after(Duration::from_millis(40));
-                    if vp_ctx.input(|i| i.pointer.has_pointer()) {
-                        paused = true;
-                    }
-                    if vp_ctx.input(|i| i.key_pressed(Key::Escape)) {
-                        close_popup = true;
-                    }
-
-                    let card_bg = pal.bg_elevated;
+                    hovered = vp_ctx.input(|i| i.pointer.has_pointer());
+                    let escape = vp_ctx.input(|i| i.key_pressed(Key::Escape));
+                    let remaining = if popup.is_held() {
+                        None
+                    } else if hovered {
+                        Some(1.0)
+                    } else {
+                        Some((1.0 - elapsed_ms as f32 / popup_duration_ms as f32).clamp(0.0, 1.0))
+                    };
+                    let view = corner_popup::CardView {
+                        pal,
+                        avatar: avatar.clone(),
+                        logo: logo.clone(),
+                        mask_avatar,
+                        interactive: allow_interact,
+                        remaining,
+                    };
                     egui::CentralPanel::default()
                         .frame(
                             egui::Frame::none()
-                                .fill(card_bg)
+                                .fill(pal.bg_elevated)
                                 .stroke(Stroke::new(1.0_f32, pal.border))
-                                .rounding(Rounding::same(12.0))
-                                .inner_margin(Margin::symmetric(14.0, 10.0)),
+                                .rounding(Rounding::same(12.0)),
                         )
                         .show(vp_ctx, |ui| {
-                            let full_rect = ui.max_rect();
-
-                            ui.horizontal(|ui| {
-                                if let Some(ref ltex) = logo_tex {
-                                    ui.add(
-                                        egui::Image::from_texture((ltex.id(), Vec2::splat(15.0)))
-                                            .rounding(Rounding::same(6.0)),
-                                    );
-                                } else {
-                                    let (dr, _) =
-                                        ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-                                    ui.painter().circle_filled(dr.center(), 4.0, pal.primary);
-                                }
-                                ui.label(
-                                    RichText::new("1807zalo · Tin nhắn mới")
-                                        .role(TextRole::Label)
-                                        .color(pal.text_secondary)
-                                        .strong(),
-                                );
-                                if unread_cnt > 1 {
-                                    egui::Frame::none()
-                                        .fill(pal.primary)
-                                        .rounding(Rounding::same(11.0))
-                                        .inner_margin(Margin::symmetric(6.0, 1.5))
-                                        .show(ui, |ui| {
-                                            ui.label(
-                                                RichText::new(format!("{unread_cnt} chưa đọc"))
-                                                    .role(TextRole::Caption)
-                                                    .color(Color32::WHITE)
-                                                    .strong(),
-                                            );
-                                        });
-                                }
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        let close_btn = egui::Button::new(
-                                            RichText::new(lucide::X)
-                                                .icon_size(12.5)
-                                                .color(pal.text_muted),
-                                        )
-                                        .frame(false);
-                                        if ui
-                                            .add(close_btn)
-                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text_named("Đóng thông báo (Esc)")
-                                            .clicked()
-                                        {
-                                            close_popup = true;
-                                        }
-                                        if allow_interact {
-                                            ui.add_space(4.0);
-                                            let open_fg = pal.primary_text;
-                                            let open_bg = pal.bg_selected;
-                                            let open_btn = egui::Button::new(
-                                                RichText::new("Mở chat")
-                                                    .role(TextRole::Label)
-                                                    .color(open_fg)
-                                                    .strong(),
-                                            )
-                                            .fill(open_bg)
-                                            .stroke(Stroke::NONE)
-                                            .rounding(Rounding::same(6.0))
-                                            .min_size(Vec2::new(62.0, 24.0));
-                                            if ui
-                                                .add(open_btn)
-                                                .on_hover_cursor(CursorIcon::PointingHand)
-                                                .clicked()
-                                            {
-                                                jump_to_tid = Some(tid_cl.clone());
-                                                close_popup = true;
-                                            }
-                                        }
-                                    },
-                                );
-                            });
-
-                            ui.add_space(6.0);
-
-                            // Body row: Avatar + Sender + Message Preview (clickable to jump to chat)
-                            let body_resp = ui
-                                .horizontal(|ui| {
-                                    let (av_rect, _) =
-                                        ui.allocate_exact_size(Vec2::splat(42.0), Sense::hover());
-                                    if mask_avatar {
-                                        ui.painter().circle_filled(
-                                            av_rect.center(),
-                                            21.0,
-                                            pal.bg_hover,
-                                        );
-                                        ui.painter().text(
-                                            av_rect.center(),
-                                            egui::Align2::CENTER_CENTER,
-                                            lucide::LOCK,
-                                            icon_font(16.0),
-                                            pal.text_secondary,
-                                        );
-                                    } else {
-                                        if let Some(ref tex) = avt_tex {
-                                            let mut mesh = egui::Mesh::with_texture(tex.id());
-                                            let center = av_rect.center();
-                                            let r = 21.0_f32;
-                                            let segs = 28usize;
-                                            mesh.vertices.push(egui::epaint::Vertex {
-                                                pos: center,
-                                                uv: Pos2::new(0.5, 0.5),
-                                                color: Color32::WHITE,
-                                            });
-                                            for i in 0..=segs {
-                                                let a = (i as f32 / segs as f32)
-                                                    * std::f32::consts::TAU;
-                                                let (s, c) = a.sin_cos();
-                                                mesh.vertices.push(egui::epaint::Vertex {
-                                                    pos: Pos2::new(
-                                                        center.x + c * r,
-                                                        center.y + s * r,
-                                                    ),
-                                                    uv: Pos2::new(0.5 + c * 0.5, 0.5 + s * 0.5),
-                                                    color: Color32::WHITE,
-                                                });
-                                            }
-                                            for i in 1..=segs {
-                                                mesh.indices.extend_from_slice(&[
-                                                    0,
-                                                    i as u32,
-                                                    (i + 1) as u32,
-                                                ]);
-                                            }
-                                            ui.painter().add(egui::Shape::mesh(mesh));
-                                        } else {
-                                            ui.painter().circle_filled(
-                                                av_rect.center(),
-                                                21.0,
-                                                avatar_color_for(&s_name, is_grp),
-                                            );
-                                            let ch = s_name
-                                                .chars()
-                                                .find(|c| c.is_alphanumeric())
-                                                .unwrap_or('Z')
-                                                .to_uppercase()
-                                                .to_string();
-                                            ui.painter().text(
-                                                av_rect.center(),
-                                                egui::Align2::CENTER_CENTER,
-                                                ch,
-                                                icon_font(16.0),
-                                                Color32::WHITE,
-                                            );
-                                        }
-                                        let dot_pos =
-                                            Pos2::new(av_rect.right() - 4.0, av_rect.bottom() - 4.0);
-                                        ui.painter().circle_filled(dot_pos, 5.5, card_bg);
-                                        ui.painter().circle_filled(dot_pos, 4.0, pal.accent_online);
-                                    }
-
-                                    ui.add_space(8.0);
-                                    ui.vertical(|ui| {
-                                        ui.set_max_width(popup_w - 86.0);
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(crate::text_norm::nfc(&s_name))
-                                                    .role(TextRole::Body)
-                                                    .color(pal.text_primary)
-                                                    .strong(),
-                                            )
-                                            .truncate(),
-                                        );
-                                        ui.add_space(2.0);
-                                        // At most two lines, ending in "…" when longer.
-                                        let mut job = egui::text::LayoutJob::simple(
-                                            p_text.clone(),
-                                            role_font(TextRole::Label),
-                                            pal.text_secondary,
-                                            ui.available_width(),
-                                        );
-                                        job.wrap.max_rows = 2;
-                                        ui.add(egui::Label::new(job).selectable(false));
-                                    });
-                                })
-                                .response;
-
-                            if allow_interact {
-                                let body_click = ui.interact(
-                                    body_resp.rect,
-                                    Id::new("popup_body_jump_click"),
-                                    Sense::click(),
-                                );
-                                if body_click.hovered() {
-                                    vp_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                                }
-                                if body_click.clicked() {
-                                    jump_to_tid = Some(tid_cl.clone());
-                                    close_popup = true;
-                                }
-
-                                ui.add_space(6.0);
-
-                                // Quick Reply bar right inside the corner popup
-                                ui.horizontal(|ui| {
-                                    let input_w = (ui.available_width() - 58.0).max(160.0);
-                                    let te_resp = ui.add_sized(
-                                        [input_w, 29.0],
-                                        egui::TextEdit::singleline(&mut draft_local)
-                                            .hint_text(
-                                                RichText::new("Trả lời nhanh… (Enter để gửi)")
-                                                    .color(pal.text_muted),
-                                            )
-                                            .margin(Margin::symmetric(8.0, 5.0))
-                                            .font(role_font(TextRole::Label)),
-                                    );
-                                    if te_resp.has_focus() {
-                                        paused = true;
-                                    }
-                                    let enter_send = te_resp.lost_focus()
-                                        && vp_ctx.input(|i| i.key_pressed(Key::Enter));
-                                    let btn_send = ui
-                                        .add_sized(
-                                            [50.0, 29.0],
-                                            egui::Button::new(
-                                                RichText::new("Gửi")
-                                                    .role(TextRole::Label)
-                                                    .color(pal.primary_fg)
-                                                    .strong(),
-                                            )
-                                            .fill(pal.primary)
-                                            .stroke(Stroke::NONE)
-                                            .rounding(Rounding::same(6.0)),
-                                        )
-                                        .on_hover_cursor(CursorIcon::PointingHand)
-                                        .clicked();
-                                    if (enter_send || btn_send) && !draft_local.trim().is_empty() && !send_open {
-                                        quick_reply_blocked = true;
-                                    } else if (enter_send || btn_send) && !draft_local.trim().is_empty() {
-                                        quick_reply_send = Some((
-                                            tid_cl.clone(),
-                                            is_grp,
-                                            draft_local.trim().to_string(),
-                                        ));
-                                        draft_local.clear();
-                                        close_popup = true;
-                                    }
-                                });
-                            }
-
-                            let frac = if paused {
-                                1.0_f32
-                            } else {
-                                (1.0 - (elapsed_ms as f32 / POPUP_DURATION_MS as f32))
-                                    .clamp(0.0, 1.0)
-                            };
-                            let bar_y = full_rect.bottom() + 5.0;
-                            ui.painter().rect_filled(
-                                Rect::from_min_size(
-                                    Pos2::new(full_rect.left(), bar_y),
-                                    Vec2::new(full_rect.width() * frac, 2.5),
-                                ),
-                                Rounding::same(1.25),
-                                pal.primary,
-                            );
+                            action = corner_popup::show_card(ui, popup, &layout, &view);
                         });
+                    if escape {
+                        action = Some(CardAction::Dismiss);
+                    }
                 });
 
-                popup.reply_draft = draft_local;
-                if paused {
+                if hovered || popup.is_held() {
                     popup.created_at = std::time::Instant::now();
+                }
+                match action {
+                    Some(CardAction::Dismiss) => {
+                        close_popup = true;
+                        dismissed = true;
+                    }
+                    Some(CardAction::Open) => {
+                        jump_to_tid = Some(popup.thread_id.clone());
+                        popup.waiting.take_if(|next| next.thread_id == popup.thread_id);
+                        close_popup = true;
+                    }
+                    Some(CardAction::Send) if !send_open => quick_reply_blocked = true,
+                    Some(CardAction::Send) => {
+                        quick_reply_send = Some((
+                            popup.thread_id.clone(),
+                            popup.is_group,
+                            popup.reply_draft.trim().to_string(),
+                        ));
+                        close_popup = true;
+                    }
+                    Some(CardAction::ToggleExpanded) => popup.expanded = !popup.expanded,
+                    Some(CardAction::ShowWaiting) => popup.show_waiting(),
+                    None => {}
                 }
             }
         }
         if close_popup {
-            self.acct.thread_data.incoming_popup = None;
+            let data = &mut self.acct.thread_data;
+            let unread = &data.unread_counts;
+            data.incoming_popup = data.incoming_popup.take().and_then(|closed| {
+                super::popup_state::next_after_close(closed, dismissed, |tid| {
+                    unread.get(tid).is_some_and(|n| *n > 0)
+                })
+            });
             ctx.request_repaint();
         }
         if allow_interact {
