@@ -328,4 +328,4 @@ toàn bộ `cargo test`; vẫn **chưa chạy thử giao diện bằng mắt**.
 | Màu khối | Menu ⋮⋮ có “Màu nền” dùng 13 màu giấy của ghi chú |
 | Biểu tượng trang | “Thêm biểu tượng” trên tiêu đề, chọn trong 40 emoji. Biểu tượng là emoji đứng đầu tiêu đề (không thêm cột DB, không nâng phiên bản DB); cây trang hiện emoji thay cho biểu tượng trang mặc định |
 | Lối tắt cây trang | Ghi nhanh (ghi chú mới, con trỏ vào nội dung), Gần đây (5 trang sửa gần nhất), Có nhắc lịch (5 trang nhắc sớm nhất) |
-| Cột thêm, kéo bề rộng | Cột Địa điểm, Bắt đầu, Nhắc (bật trong “Cột”, lưu cùng Bộ lọc đã lưu). Kéo mép trái tiêu đề cột để đổi bề rộng (56–360px), nhấp đúp để về mặc định; bề rộng được lưu trong `app_settings.json` và giữ qua các lần mở app |
+| Cột thêm, kéo bề rộng | Cột Địa điểm, Bắt đầu, Nhắc (bật trong “Cột”, lưu cùng Bộ lọc đã lưu). Kéo mép trái tiêu đề cột để đổi bề rộng (56–360px), nhấp đúp để về mặc định; bề rộng được lưu riêng cho từng tài khoản trong `app_settings.json` và giữ qua các lần mở app |

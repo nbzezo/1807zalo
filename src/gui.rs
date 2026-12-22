@@ -2330,8 +2330,9 @@ pub(crate) struct AppSettings {
     skipped_update_version: String,
     #[serde(default)]
     release_notes_cache: Vec<crate::release_notes::CachedRelease>,
-    /// Column widths of the task table, by `TaskColumn::index`; empty keeps the defaults.
-    pub(crate) task_column_widths: Vec<u16>,
+    /// Column widths of the task table per account, by `TaskColumn::index`; an account with
+    /// none keeps the defaults.
+    pub(crate) task_column_widths_by_uin: HashMap<String, Vec<u16>>,
     #[serde(default)]
     viewed_release_versions: HashSet<String>,
     proxy_url: String,
@@ -2437,7 +2438,7 @@ impl Default for AppSettings {
             receive_beta_updates: false,
             skipped_update_version: String::new(),
             release_notes_cache: Vec::new(),
-            task_column_widths: Vec::new(),
+            task_column_widths_by_uin: HashMap::new(),
             viewed_release_versions: HashSet::new(),
             proxy_url: String::new(),
             multi_profile_name: "acc2".into(),

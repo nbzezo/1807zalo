@@ -134,8 +134,8 @@ pub(super) struct TasksUi {
     then_complete: Vec<(i64, i64)>,
     /// The save in flight was started by the detail panel on its own: keep the panel open.
     autosaving: bool,
-    /// Column widths from `app_settings.json` were applied to `columns`.
-    widths_restored: bool,
+    /// Account whose column widths from `app_settings.json` are applied to `columns`.
+    widths_for: Option<String>,
     /// Last form of the open task, when it last changed and whether that form was tried.
     autosave_seen: Option<(AutosaveForm, f64, bool)>,
 }
@@ -341,7 +341,7 @@ impl Default for TasksUi {
             follow_ask: None,
             then_complete: Vec::new(),
             autosaving: false,
-            widths_restored: false,
+            widths_for: None,
             autosave_seen: None,
         }
     }
@@ -773,9 +773,12 @@ impl ZaloGuiApp {
     pub(super) fn render_personal_tasks(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         let mut actions = TaskActions::default();
         let now = chrono::Utc::now().timestamp_millis();
-        if !self.tasks_ui.widths_restored {
-            self.tasks_ui.widths_restored = true;
-            self.tasks_ui.columns.restore_widths(&self.settings.task_column_widths);
+        if self.tasks_ui.widths_for.as_deref() != Some(self.user_uin.as_str()) {
+            self.tasks_ui.widths_for = Some(self.user_uin.clone());
+            self.tasks_ui.columns.widths = TaskColumns::default().widths;
+            if let Some(saved) = self.settings.task_column_widths_by_uin.get(&self.user_uin) {
+                self.tasks_ui.columns.restore_widths(saved);
+            }
         }
         self.render_task_editor(ctx, pal);
         let list_enabled = self.tasks_ui.editor.is_none() || !controls::pane_modal(ctx);
@@ -1594,8 +1597,8 @@ impl ZaloGuiApp {
         if let Some(columns) = table_columns(self.tasks_ui.columns, ui.available_width()) {
             if let Some((column, width, done)) = table_header(ui, pal, columns, self.tasks_ui.picked.is_empty()) {
                 self.tasks_ui.columns.set_width(column, width);
-                if done {
-                    self.settings.task_column_widths = self.tasks_ui.columns.widths.to_vec();
+                if done && crate::account_manager::is_safe_uin(&self.user_uin) {
+                    self.settings.task_column_widths_by_uin.insert(self.user_uin.clone(), self.tasks_ui.columns.widths.to_vec());
                     self.settings.save();
                 }
             }
