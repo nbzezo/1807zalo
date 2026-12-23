@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-23
+
 ### Thêm mới
 
 - **Tự động ghi âm cuộc gọi**: Bật trong **Cài đặt → Cài đặt chung → Âm thanh & Video cuộc gọi** để lưu mọi cuộc gọi thoại, video và nhóm thành tệp MP3 trên máy (kênh trái là bạn, kênh phải là người bên kia). Mặc định tắt; bật trước khi gọi, tệp chỉ bắt đầu từ lúc có người nghe máy. Khi đang ghi, cửa sổ cuộc gọi hiện dòng "Đang ghi âm cuộc gọi". Bên kia không được thông báo, hãy xin phép trước khi ghi âm.
