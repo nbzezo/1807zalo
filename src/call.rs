@@ -1411,6 +1411,8 @@ struct PureRustCallState {
     audio: Option<crate::audio::AudioHandle>,
     /// Phase 2 media session (Opus/RTP over UDP). None until connected.
     media: Option<crate::media::MediaHandle>,
+    /// Automatic recording of this call; dropping the state finalizes the file.
+    recording: Option<crate::call_recording::ActiveCallRecording>,
     /// Additional concurrent member legs for multi-member group calls.
     extra_legs: Vec<GroupMemberLeg>,
     /// Invite gốc (media/data) để probe UDP + answer SAU khi user bấm Nghe.
@@ -1422,6 +1424,13 @@ struct PureRustCallState {
 }
 
 impl PureRustCallState {
+    /// Start the automatic recording once media runs; a media restart keeps the same file.
+    fn ensure_recording(&mut self) {
+        if self.recording.is_none() && self.media.is_some() {
+            self.recording = begin_call_recording(&self.origin, &self.partner_name, &self.partner_id);
+        }
+    }
+
     fn swap_with_extra_leg(&mut self, idx: usize) {
         if idx >= self.extra_legs.len() {
             return;
@@ -1443,6 +1452,15 @@ impl PureRustCallState {
         std::mem::swap(&mut self.keepalive_abort, &mut leg.keepalive_abort);
         std::mem::swap(&mut self.media, &mut leg.media);
     }
+}
+
+fn begin_call_recording(
+    origin: &crate::account_manager::AccountStamp,
+    partner_name: &str,
+    partner_id: &str,
+) -> Option<crate::call_recording::ActiveCallRecording> {
+    let label = if partner_name.trim().is_empty() { partner_id } else { partner_name };
+    crate::call_recording::ActiveCallRecording::begin_for_account(&origin.uin, label)
 }
 
 impl Drop for PureRustCallState {
@@ -2978,6 +2996,9 @@ impl CallBridge {
                                                 Some(ctx_clone.clone()),
                                             )
                                             .ok();
+                                        let media_handle_recording = media_handle.as_ref().and_then(|_| {
+                                            begin_call_recording(&call_origin, &grp_name, &partner_id)
+                                        });
                                         if !install_dialed_call(&active_clone, &dial_gen_c, dial_gen_at, PureRustCallState {
                                             origin: call_origin.clone(),
                                             call_id: real_call_id,
@@ -3008,6 +3029,7 @@ impl CallBridge {
                                             keepalive_abort,
                                             audio: None,
                                             media: media_handle,
+                                            recording: media_handle_recording,
                                             extra_legs: Vec::new(),
                                             invite_payload: Value::Null,
                                             ringing_sent: true,
@@ -3302,6 +3324,7 @@ impl CallBridge {
                                 keepalive_abort: primary.keepalive_abort.take(),
                                 audio: None,
                                 media: None,
+                                recording: None,
                                 extra_legs: dialed_legs,
                                 invite_payload: Value::Null,
                                 ringing_sent: true,
@@ -3612,6 +3635,7 @@ impl CallBridge {
                                                 m.set_cam_enabled(false);
                                             }
                                             st.media = Some(m);
+                                            st.ensure_recording();
                                         }
                                         Err(e) => {
                                             eprintln!("media start failed: {e}");
@@ -3791,6 +3815,7 @@ impl CallBridge {
                                     Some(egui_ctx.clone()),
                                 )
                                 .ok();
+                                st.ensure_recording();
                             }
                             if let Some(media) = &st.media {
                                 media.set_mic_muted(!is_on_mic);
@@ -4565,6 +4590,7 @@ impl CallBridge {
                                                         m.set_cam_enabled(false);
                                                     }
                                                     st.media = Some(m);
+                                            st.ensure_recording();
                                                 }
                                                 Err(e) => {
                                                     eprintln!("media start failed: {e}");
@@ -5057,6 +5083,7 @@ impl CallBridge {
                                             keepalive_abort: None,
                                             audio: None,
                                             media: None,
+                                            recording: None,
                                             extra_legs: Vec::new(),
                                             invite_payload: relay_source.clone(),
                                             ringing_sent: false,

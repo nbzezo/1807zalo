@@ -2325,6 +2325,12 @@ pub(crate) struct AppSettings {
     selected_mic_device: String,
     selected_camera_device: String,
     mic_gain_percent: u32,
+    /// Remove the speaker's echo from the microphone during calls.
+    #[serde(default = "settings_default_true")]
+    echo_cancellation: bool,
+    /// Record every call to an MP3 file under the account's media folder.
+    #[serde(default)]
+    auto_record_calls: bool,
     // 8. Quản lý hội thoại (Context menu: Ghim, Phân loại, Tắt thông báo, Ẩn)
     pinned_threads: Vec<String>,
     muted_threads: HashMap<String, i64>,
@@ -2448,6 +2454,8 @@ impl Default for AppSettings {
             selected_mic_device: String::new(),
             selected_camera_device: String::new(),
             mic_gain_percent: 100,
+            echo_cancellation: true,
+            auto_record_calls: false,
             pinned_threads: Vec::new(),
             muted_threads: HashMap::new(),
             hidden_threads: HashSet::new(),
@@ -3582,6 +3590,8 @@ impl ZaloGuiApp {
         crate::media::set_selected_mic_device(&loaded_settings.selected_mic_device);
         crate::media::set_selected_camera_device(&loaded_settings.selected_camera_device);
         crate::media::set_mic_gain_percent(loaded_settings.mic_gain_percent);
+        crate::echo_cancel::set_enabled(loaded_settings.echo_cancellation);
+        crate::call_recording::set_auto_record(loaded_settings.auto_record_calls);
         crate::session::set_privacy_blocker(
             loaded_settings.block_typing,
             loaded_settings.block_delivered,

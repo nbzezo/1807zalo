@@ -933,6 +933,7 @@ struct SettingsActions {
     pick_storage_root: bool,
     clear_cache_now: bool,
     open_storage_dir: Option<std::path::PathBuf>,
+    open_call_recordings: bool,
     pick_migrate_file: bool,
     pick_migrate_dir: bool,
     export_theme_tpl: bool,
@@ -3735,6 +3736,42 @@ impl ZaloGuiApp {
                 crate::media::set_mic_gain_percent(val);
                 self.save_settings_soon(ui.ctx());
             }
+            settings_row_divider(ui, card_w, pal);
+            if settings_toggle_row(
+                ui,
+                card_w,
+                "Khử tiếng vọng",
+                Some("Lọc tiếng loa lọt vào micro khi gọi bằng loa ngoài, để người bên kia không nghe lại tiếng của chính họ."),
+                &mut self.settings.echo_cancellation,
+                pal,
+            )
+            .changed()
+            {
+                crate::echo_cancel::set_enabled(self.settings.echo_cancellation);
+                self.save_settings_soon(ui.ctx());
+            }
+            settings_row_divider(ui, card_w, pal);
+            if settings_toggle_row(
+                ui,
+                card_w,
+                "Tự động ghi âm cuộc gọi",
+                Some("Lưu mọi cuộc gọi thành tệp MP3 trên máy này (kênh trái: bạn, kênh phải: người bên kia). Bên kia không được thông báo — hãy xin phép trước khi ghi âm."),
+                &mut self.settings.auto_record_calls,
+                pal,
+            )
+            .changed()
+            {
+                crate::call_recording::set_auto_record(self.settings.auto_record_calls);
+                self.save_settings_soon(ui.ctx());
+            }
+            ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
+                ui.set_width(card_w);
+                ui.horizontal(|ui| {
+                    if settings_btn_secondary(ui, "Mở thư mục ghi âm", pal).clicked() {
+                        acts.open_call_recordings = true;
+                    }
+                });
+            });
             settings_row_divider(ui, card_w, pal);
             ui.allocate_ui(Vec2::new(card_w, 22.0), |ui| {
                 ui.set_width(card_w);
@@ -7179,6 +7216,18 @@ impl ZaloGuiApp {
         if let Some(dir) = acts.open_storage_dir {
             crate::storage_manager::open_in_file_manager(&dir);
         }
+        if acts.open_call_recordings {
+            let opened = crate::call_recording::recordings_dir_for(&self.user_uin)
+                .ok_or_else(|| "Cần đăng nhập để mở thư mục ghi âm".to_string())
+                .and_then(|dir| {
+                    std::fs::create_dir_all(&dir)
+                        .map_err(|e| format!("Không tạo được thư mục ghi âm: {e}"))?;
+                    crate::storage_manager::try_open_in_file_manager(&dir)
+                });
+            if let Err(e) = opened {
+                self.show_toast(e);
+            }
+        }
 
         if acts.pick_migrate_file && !self.settings_pick_in_flight && !self.history_import_in_flight {
             self.settings_pick_in_flight = true;
@@ -9067,6 +9116,14 @@ impl ZaloGuiApp {
                                 galley,
                                 Color32::WHITE,
                             );
+                            if crate::call_recording::is_recording() {
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(format!("{} Đang ghi âm cuộc gọi", lucide::CIRCLE_DOT))
+                                        .role(TextRole::Caption)
+                                        .color(pal.danger_text),
+                                );
+                            }
                         }
 
                         ui.add_space(10.0);
