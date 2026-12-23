@@ -76,7 +76,7 @@ fn live_pass_fixed_cost_and_login_screen_work() {
         eprintln!("live_pass_fixed[threads={threads},busy_msgs={busy}] touched_busy_us={busy_us} touched_quiet_us={quiet_us}");
     }
 
-    let qr = egui::ColorImage::new([57, 57], egui::Color32::WHITE);
+    let qr = egui::ColorImage::filled([57, 57], egui::Color32::WHITE);
     eprintln!(
         "qr_blur_57px_us={}",
         median_us(|| {

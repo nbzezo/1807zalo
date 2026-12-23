@@ -172,7 +172,7 @@ impl ZaloGuiApp {
             .files
             .image_opener
             .take()
-            .unwrap_or_else(|| Id::new(("task_title", &account, nonce)));
+            .unwrap_or_else(|| Id::unique(("task_title", &account, nonce)));
         self.tasks_ui.files.image_view = Some((key.clone(), focus));
         self.acct.dialogs.image_viewer = Some(ImageViewerModal {
             tex_key: key.clone(),
@@ -323,7 +323,7 @@ impl ZaloGuiApp {
             i.raw
                 .dropped_files
                 .iter()
-                .filter_map(|file| file.path.clone())
+                .map(|file| file.path().to_path_buf())
                 .collect()
         });
         let paste = paths.is_empty() && is_clipboard_paste_triggered(ctx);

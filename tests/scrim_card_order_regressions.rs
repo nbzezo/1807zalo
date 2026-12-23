@@ -10,17 +10,17 @@ const SCREEN: Rect = Rect { min: Pos2::ZERO, max: pos2(800.0, 600.0) };
 fn frame(ctx: &egui::Context, open: bool, fixed: bool, events: Vec<Event>) -> (bool, bool) {
     let mut clicked = (false, false);
     let input = egui::RawInput { screen_rect: Some(SCREEN), events, ..Default::default() };
-    let _ = ctx.run(input, |ctx| {
+    ctx.run_pass(input, |ctx| {
         if !open {
             return;
         }
-        let scrim = egui::Area::new(Id::new("scrim"))
+        let scrim = egui::Area::new(Id::unique("scrim"))
             .order(Order::Foreground)
             .fixed_pos(SCREEN.min)
             .show(ctx, |ui| {
                 clicked.0 = ui.allocate_exact_size(SCREEN.size(), Sense::click()).1.clicked();
             });
-        let card = egui::Area::new(Id::new("card"))
+        let card = egui::Area::new(Id::unique("card"))
             .order(Order::Foreground)
             .fixed_pos(pos2(300.0, 200.0))
             .show(ctx, |ui| {
@@ -29,7 +29,8 @@ fn frame(ctx: &egui::Context, open: bool, fixed: bool, events: Vec<Event>) -> (b
         if fixed {
             keep_card_above_scrim(ctx, &scrim.response, &card.response);
         }
-    });
+    })
+            .drop_without_applying_deltas();
     clicked
 }
 
@@ -65,7 +66,7 @@ fn click_card_after_reopen(fixed: bool) -> ((bool, bool), Option<LayerId>) {
 #[test]
 fn card_takes_clicks_after_reopening_a_dialog_dismissed_through_its_scrim() {
     let (clicked, top) = click_card_after_reopen(true);
-    assert_eq!(top, Some(LayerId::new(Order::Foreground, Id::new("card"))));
+    assert_eq!(top, Some(LayerId::new(Order::Foreground, Id::unique("card"))));
     assert_eq!(clicked, (false, true));
 }
 

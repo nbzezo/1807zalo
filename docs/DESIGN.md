@@ -204,6 +204,8 @@ Bảng màu xám xanh lạnh, một nhấn xanh dương, màu trạng thái dị
 **Emoji:** ảnh màu Twemoji v17.0.3 (`src/assets/emoji/twemoji72.pack`, đồ hoạ © Twitter, Inc. và các cộng tác viên, giấy phép CC-BY 4.0, xem `TWEMOJI-LICENSE-GRAPHICS.txt`) vẽ đè lên glyph emoji; Noto Emoji (`NotoEmoji-Regular.ttf`, OFL) là glyph đơn sắc giữ chỗ và dự phòng.
 **Dự phòng:** font hệ thống cho CJK (YaHei, SimSun, Malgun, YuGothic, PingFang, Noto CJK), chỉ nạp khi cần.
 
+**Hiển thị chữ:** egui 0.38 bật hinting mặc định (`HintingTarget::Smooth` kiểu light, `subpixel_binning` bật); chữ giữ nguyên mặc định này. Đã so ở zoom 1.0, 1.1 và 1.25 với Segoe UI và Be Vietnam Pro: `Mono` làm nét chỗ đậm chỗ nhạt, tắt `subpixel_binning` làm khoảng cách ký tự không đều. Riêng font Lucide tắt hinting (`FontTweak::hinting = Some(false)`) vì hinting bóp méo icon vuông.
+
 **Character:** Sans hình học, gọn, đọc tốt ở cỡ nhỏ và với dấu tiếng Việt chồng. Không dùng font thứ hai cho chữ; icon luôn là Lucide hoặc ảnh emoji đóng gói.
 
 ### Hierarchy
@@ -262,6 +264,8 @@ Hệ thống **phẳng, phân tầng bằng tông nền**. Thứ tự từ sâu 
 ## Shapes
 
 Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuông: `outlined_checkbox`, ô chọn nhiều của Công việc, checklist trên thẻ ghi chú), **6px** (nút nhỏ, nút ảnh, hàng sidebar nguồn, góc nối trong cụm bong bóng), **8px** (nút, mặc định của widget), **10px** (hàng hội thoại), **11px** (pill cảm xúc và chip), **12px** (khung panel/modal), **16px** (thanh hover), **18px** (bong bóng), **22px** (ô soạn tin dạng viên thuốc). Avatar luôn tròn. Viền 1px, đổi sang `primary` khi hover/chọn.
+
+**Viền nút và mép cuộn.** egui tính viền vào kích thước nút, nên mọi trạng thái của widget dùng cùng bề dày viền 1px; nút không viền dùng `theme::NO_BUTTON_OUTLINE` (1px trong suốt), không dùng `Stroke::NONE`, để nút không đổi cỡ khi hover. Vùng cuộn không nảy quá mép và không có dải mờ ở mép (`kinetic.rubber_band = false`, `fade.strength = 0`).
 
 ### Named Rules
 **The Radius-Ladder Rule.** Chỉ dùng các bậc bo góc ở trên. Không phát minh bậc mới (7, 9, 14…) cho một chỗ.

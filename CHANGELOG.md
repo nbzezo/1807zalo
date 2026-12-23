@@ -5,6 +5,11 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Chữ dễ đọc hơn trên màn hình 100%**: Chữ được căn nét ngang theo điểm ảnh, khoảng cách giữa các ký tự đều hơn, kể cả khi có dấu tiếng Việt chồng. Áp dụng cho cả font hệ thống lẫn Be Vietnam Pro.
+- **Gợi ý trong ô nhập có màu xám**: Dòng gợi ý như "Tìm kiếm" không còn cùng màu với chữ đã gõ; dòng quá dài được rút gọn bằng dấu "…".
+
 ## [0.18.0] - 2026-12-22
 
 ### Thêm mới

@@ -16,7 +16,7 @@ const GUTTER: f32 = 40.0;
 /// Width of the bullet, number or checkbox column.
 const MARKER_WIDTH: f32 = 22.0;
 /// Inner margin of each block's text field.
-const FIELD_MARGIN: Margin = Margin { left: 2.0, right: 2.0, top: 3.0, bottom: 3.0 };
+const FIELD_MARGIN: Margin = Margin { left: 2, right: 2, top: 3, bottom: 3 };
 /// Width of the "/" menu.
 const SLASH_WIDTH: f32 = 260.0;
 /// Widest an image block is drawn.
@@ -160,13 +160,20 @@ pub(super) fn mark_job(text: &str, style: MarkStyle) -> LayoutJob {
     job
 }
 
+/// Whether the pointer is over a window, popup or menu rather than the page itself.
+fn pointer_over_floating_layer(ctx: &egui::Context) -> bool {
+    ctx.input(|input| input.pointer.interact_pos())
+        .and_then(|pos| ctx.layer_id_at(pos))
+        .is_some_and(|layer| layer.order != egui::Order::Background)
+}
+
 /// Sorted char selection of text field `id`, or the end of `text` when it has none.
 fn selection(ctx: &egui::Context, id: Id, text: &str) -> (usize, usize) {
     let end = text.chars().count();
     egui::TextEdit::load_state(ctx, id)
         .and_then(|state| state.cursor.char_range())
         .map_or((end, end), |range| {
-            let (a, b) = (range.primary.index.min(end), range.secondary.index.min(end));
+            let (a, b) = (range.primary.index.0.min(end), range.secondary.index.0.min(end));
             (a.min(b), a.max(b))
         })
 }
@@ -182,7 +189,7 @@ fn set_selection(ctx: &egui::Context, id: Id, from: usize, to: usize) {
 fn gutter_button(ui: &mut egui::Ui, pal: &ThemePalette, rect: Rect, id: Id, icon: &str, tooltip: &str) -> egui::Response {
     let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tooltip);
     if response.hovered() {
-        ui.painter().rect_filled(rect, Rounding::same(4.0), pal.bg_hover);
+        ui.painter().rect_filled(rect, CornerRadius::same(4), pal.bg_hover);
     }
     ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon, icon_font(14.0), pal.text_muted);
     response
@@ -240,7 +247,7 @@ pub(super) fn block_editor(ui: &mut egui::Ui, pal: &ThemePalette, blocks: &mut V
         let (field, toggled, open) = row.inner;
         if let Some((paper, _)) = super::personal_notes::note_paper(pal, block.color) {
             let area = Rect::from_min_max(Pos2::new(row.response.rect.left() + GUTTER - 4.0, row.response.rect.top()), row.response.rect.right_bottom());
-            ui.painter().set(backdrop, egui::Shape::rect_filled(area, Rounding::same(6.0), paper));
+            ui.painter().set(backdrop, egui::Shape::rect_filled(area, CornerRadius::same(6), paper));
         }
         if open {
             state.open_source = block.source.clone();
@@ -277,7 +284,7 @@ pub(super) fn block_editor(ui: &mut egui::Ui, pal: &ThemePalette, blocks: &mut V
             ui.ctx().request_repaint();
         }
         let menu_id = salt.with(("block_menu", index));
-        let menu_open = ui.memory(|memory| memory.is_popup_open(menu_id));
+        let menu_open = egui::Popup::is_id_open(ui.ctx(), menu_id);
         if ui.rect_contains_pointer(row_rect.expand2(Vec2::new(0.0, 1.0))) || focused || menu_open {
             let top = row_rect.top() + 2.0;
             let plus = Rect::from_min_size(Pos2::new(row_rect.left(), top), Vec2::new(18.0, 22.0));
@@ -287,9 +294,9 @@ pub(super) fn block_editor(ui: &mut egui::Ui, pal: &ThemePalette, blocks: &mut V
             }
             let handle = gutter_button(ui, pal, grip, salt.with(("block_grip", index)), lucide::GRIP_VERTICAL, "Tùy chọn khối");
             if handle.clicked() {
-                ui.memory_mut(|memory| memory.toggle_popup(menu_id));
+                egui::Popup::toggle_id(ui.ctx(), menu_id);
             }
-            egui::popup::popup_below_widget(ui, menu_id, &handle, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+            controls::popup_below_widget(ui, menu_id, &handle, egui::PopupCloseBehavior::CloseOnClick, |ui| {
                 ui.set_min_width(220.0);
                 if let Some(chosen) = block_menu(ui, pal, index, count, (blocks_kind(block), block.color)) {
                     op = Some(chosen);
@@ -301,7 +308,7 @@ pub(super) fn block_editor(ui: &mut egui::Ui, pal: &ThemePalette, blocks: &mut V
     if response.on_hover_cursor(CursorIcon::Text).clicked() && rest.is_positive() {
         op = Some(Op::Append);
     }
-    if !focused_any && state.slash.is_some() && ui.input(|input| input.pointer.any_click()) && !ctx.is_pointer_over_area() {
+    if !focused_any && state.slash.is_some() && ui.input(|input| input.pointer.any_click()) && !pointer_over_floating_layer(&ctx) {
         state.slash = None;
     }
     if let Some(op) = op {
@@ -316,12 +323,12 @@ fn image_view(ui: &mut egui::Ui, pal: &ThemePalette, block: &NoteBlock, state: &
     let path = block.image.as_deref().unwrap_or_default();
     if let Some(texture) = state.images.get(path) {
         let width = ui.available_width().min(IMAGE_MAX_WIDTH);
-        let response = ui.add(egui::Image::new(texture).max_width(width).rounding(Rounding::same(8.0)).sense(Sense::click()));
+        let response = ui.add(egui::Image::new(texture).max_width(width).corner_radius(CornerRadius::same(8)).sense(Sense::click()));
         return response.on_hover_cursor(CursorIcon::ZoomIn).on_hover_text("Xem lớn").clicked();
     }
     let gone = !state.files.contains(path);
     let text = if gone { "Ảnh đã bị gỡ khỏi ghi chú" } else { "Đang tải ảnh xem trước…" };
-    egui::Frame::none().stroke(Stroke::new(1.0_f32, pal.border)).rounding(Rounding::same(8.0)).inner_margin(Margin::same(12.0)).show(ui, |ui| {
+    egui::Frame::new().stroke(Stroke::new(1.0_f32, pal.border)).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(12)).stroke_inside().show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(lucide::IMAGE).font(icon_font(16.0)).color(pal.text_muted));
             ui.label(egui::RichText::new(text).role(TextRole::Caption).color(pal.text_muted));
@@ -455,22 +462,22 @@ fn block_body(ui: &mut egui::Ui, pal: &ThemePalette, block: &mut NoteBlock, id: 
             return (None, false, false);
         }
         BlockKind::Bullet => {
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(MARKER_WIDTH, line + FIELD_MARGIN.top * 2.0), Sense::hover());
-            ui.painter().circle_filled(Pos2::new(rect.center().x, rect.top() + FIELD_MARGIN.top + line * 0.5), 2.5, pal.text_secondary);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(MARKER_WIDTH, line + FIELD_MARGIN.topf() * 2.0), Sense::hover());
+            ui.painter().circle_filled(Pos2::new(rect.center().x, rect.top() + FIELD_MARGIN.topf() + line * 0.5), 2.5, pal.text_secondary);
         }
         BlockKind::Numbered => {
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(MARKER_WIDTH, line + FIELD_MARGIN.top * 2.0), Sense::hover());
-            let at = Pos2::new(rect.right() - 2.0, rect.top() + FIELD_MARGIN.top + line * 0.5);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(MARKER_WIDTH, line + FIELD_MARGIN.topf() * 2.0), Sense::hover());
+            let at = Pos2::new(rect.right() - 2.0, rect.top() + FIELD_MARGIN.topf() + line * 0.5);
             ui.painter().text(at, egui::Align2::RIGHT_CENTER, format!("{}.", number.unwrap_or(1)), role_font_weighted(role, weight), pal.text_secondary);
         }
         BlockKind::Todo => {
-            ui.allocate_ui(Vec2::new(MARKER_WIDTH, line + FIELD_MARGIN.top * 2.0), |ui| {
+            ui.allocate_ui(Vec2::new(MARKER_WIDTH, line + FIELD_MARGIN.topf() * 2.0), |ui| {
                 toggled = outlined_checkbox(ui, &mut block.checked, "").named("Hoàn thành").changed();
             });
         }
         BlockKind::Quote => {
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(10.0, line + FIELD_MARGIN.top * 2.0), Sense::hover());
-            ui.painter().rect_filled(Rect::from_min_size(rect.left_top() + Vec2::new(2.0, 2.0), Vec2::new(3.0, rect.height() - 4.0)), Rounding::same(1.5), pal.text_muted);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(10.0, line + FIELD_MARGIN.topf() * 2.0), Sense::hover());
+            ui.painter().rect_filled(Rect::from_min_size(rect.left_top() + Vec2::new(2.0, 2.0), Vec2::new(3.0, rect.height() - 4.0)), CornerRadius::same(2), pal.text_muted);
         }
         _ => {}
     }
@@ -483,17 +490,16 @@ fn block_body(ui: &mut egui::Ui, pal: &ThemePalette, block: &mut NoteBlock, id: 
     };
     let done = block.kind == BlockKind::Todo && block.checked;
     let (ink, faint, code_bg) = (pal.text_primary, pal.text_muted, pal.code_bg);
-    let mut layouter = |ui: &egui::Ui, text: &str, wrap: f32| -> Arc<Galley> {
-        let mut job = mark_job(text, MarkStyle { role, weight, color: ink, faint, code_bg, show_markers: true, done });
+    let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| -> Arc<Galley> {
+        let mut job = mark_job(text.as_str(), MarkStyle { role, weight, color: ink, faint, code_bg, show_markers: true, done });
         job.wrap.max_width = wrap;
-        ui.fonts(|fonts| fonts.layout_job(job))
+        ui.fonts_mut(|fonts| fonts.layout_job(job))
     };
-    let field = |ui: &mut egui::Ui, text: &mut String, layouter: &mut dyn FnMut(&egui::Ui, &str, f32) -> Arc<Galley>| {
+    let field = |ui: &mut egui::Ui, text: &mut String, layouter: &mut dyn FnMut(&egui::Ui, &dyn egui::TextBuffer, f32) -> Arc<Galley>| {
         ui.add(
             egui::TextEdit::multiline(text)
                 .id(id)
-                .frame(false)
-                .margin(FIELD_MARGIN)
+                .frame(plain_text_frame(FIELD_MARGIN))
                 .desired_rows(1)
                 .hint_text(hint)
                 .desired_width(ui.available_width())
@@ -503,10 +509,11 @@ fn block_body(ui: &mut egui::Ui, pal: &ThemePalette, block: &mut NoteBlock, id: 
     };
     let mut open = false;
     let response = match block.kind {
-        BlockKind::Message => egui::Frame::none()
+        BlockKind::Message => egui::Frame::new()
             .stroke(Stroke::new(1.0_f32, pal.border))
-            .rounding(Rounding::same(8.0))
-            .inner_margin(Margin::symmetric(8.0, 6.0))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(8, 6))
+            .stroke_inside()
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -522,10 +529,10 @@ fn block_body(ui: &mut egui::Ui, pal: &ThemePalette, block: &mut NoteBlock, id: 
             .inner,
         BlockKind::Callout | BlockKind::Code => {
             let fill = if block.kind == BlockKind::Code { pal.code_bg } else { pal.bg_hover };
-            egui::Frame::none()
+            egui::Frame::new()
                 .fill(fill)
-                .rounding(Rounding::same(8.0))
-                .inner_margin(Margin::symmetric(8.0, 6.0))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::symmetric(8, 6))
                 .show(ui, |ui| {
                     ui.horizontal_top(|ui| {
                         if block.kind == BlockKind::Callout {
@@ -562,7 +569,7 @@ fn slash_menu(ui: &mut egui::Ui, pal: &ThemePalette, salt: Id, field: &egui::Res
                     let hint = kind.hint();
                     let item = controls::menu_item(ui, pal, kind_icon(*kind), kind.name(), (!hint.is_empty()).then_some(hint), true, false);
                     if position == state.slash_pick {
-                        ui.painter().set(background, egui::Shape::rect_filled(item.rect, Rounding::same(6.0), pal.bg_selected));
+                        ui.painter().set(background, egui::Shape::rect_filled(item.rect, CornerRadius::same(6), pal.bg_selected));
                     }
                     if item.hovered() {
                         state.slash_pick = position;
@@ -822,10 +829,10 @@ pub(super) fn block_preview(ui: &mut egui::Ui, blocks: &[NoteBlock], colors: Pre
                     let (cell, _) = ui.allocate_exact_size(Vec2::new(14.0, size), Sense::hover());
                     let rect = Rect::from_center_size(cell.center(), Vec2::splat(12.0));
                     if block.checked {
-                        ui.painter().rect_filled(rect, Rounding::same(4.0), colors.faint);
+                        ui.painter().rect_filled(rect, CornerRadius::same(4), colors.faint);
                         ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, lucide::CHECK, icon_font(10.0), colors.paper);
                     } else {
-                        ui.painter().rect_stroke(rect, Rounding::same(4.0), Stroke::new(1.2_f32, colors.soft));
+                        ui.painter().rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.2_f32, colors.soft), egui::StrokeKind::Middle);
                     }
                     boxes.push((cell.expand(3.0), index));
                 }
@@ -837,7 +844,7 @@ pub(super) fn block_preview(ui: &mut egui::Ui, blocks: &[NoteBlock], colors: Pre
                 }
                 BlockKind::Quote => {
                     let (rect, _) = ui.allocate_exact_size(Vec2::new(3.0, type_scale::line_height(role)), Sense::hover());
-                    ui.painter().rect_filled(rect, Rounding::same(1.5), colors.faint);
+                    ui.painter().rect_filled(rect, CornerRadius::same(2), colors.faint);
                 }
                 _ => {}
             }

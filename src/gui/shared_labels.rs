@@ -188,7 +188,7 @@ impl ZaloGuiApp {
                 }
                 if ui.button("Quản lý phân loại").clicked() {
                     self.acct.profile.shared_labels.manager_open = true;
-                    ui.close_menu();
+                    ui.close();
                 }
             });
         if *selected != before {
@@ -205,23 +205,23 @@ impl ZaloGuiApp {
             self.acct.profile.shared_labels.return_focus = ctx.memory(|memory| memory.focused());
         }
         let mut open = true;
-        let width = (ctx.screen_rect().width() - 32.0).clamp(120.0, 480.0);
-        let screen = ctx.screen_rect();
-        egui::Area::new(egui::Id::new("shared_label_manager_scrim"))
+        let width = (ctx.content_rect().width() - 32.0).clamp(120.0, 480.0);
+        let screen = ctx.content_rect();
+        egui::Area::new(egui::Id::unique("shared_label_manager_scrim"))
             .order(egui::Order::Middle)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
                 let (rect, response) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
-                ui.painter().rect_filled(rect, egui::Rounding::ZERO, pal.scrim);
+                ui.painter().rect_filled(rect, egui::CornerRadius::ZERO, pal.scrim);
                 if response.clicked() && self.acct.profile.shared_labels.confirm_delete.is_none() { open = false; }
             });
-        egui::Window::new("Quản lý phân loại").id(egui::Id::new(("shared_label_manager", &self.user_uin)))
+        egui::Window::new("Quản lý phân loại").id(egui::Id::unique(("shared_label_manager", &self.user_uin)))
             .title_bar(false).collapsible(false).resizable(false)
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .min_width(width).max_width(width)
-            .frame(egui::Frame::none().fill(pal.bg_elevated).stroke(egui::Stroke::new(1.0_f32, pal.border)).rounding(egui::Rounding::same(12.0))
-                .inner_margin(egui::Margin::same(16.0)).shadow(ctx.style().visuals.popup_shadow))
+            .frame(egui::Frame::new().fill(pal.bg_elevated).stroke(egui::Stroke::new(1.0_f32, pal.border)).corner_radius(egui::CornerRadius::same(12))
+                .inner_margin(egui::Margin::same(16)).shadow(ctx.global_style().visuals.popup_shadow).stroke_inside())
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
                 ui.horizontal(|ui| {
@@ -241,7 +241,7 @@ impl ZaloGuiApp {
                 ui.label(RichText::new("Dùng chung cho hội thoại, Ghi chú và Công việc. Kéo tay nắm ở đầu dòng để sắp xếp.")
                     .role(TextRole::Label).color(pal.text_secondary));
                 let catalog = self.acct.profile.shared_labels.catalog.clone();
-                egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 260.0).max(80.0))
+                egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 260.0).max(80.0))
                     .show(ui, |ui| {
                         if catalog.is_empty() && !self.acct.profile.shared_labels.adding {
                             ui.label(RichText::new("Chưa có phân loại nào.").role(TextRole::Label).color(pal.text_muted));
@@ -330,7 +330,7 @@ impl ZaloGuiApp {
                 "Nhãn này chưa gắn vào mục nào. Nội dung và nhãn khác không bị ảnh hưởng.".to_owned()
             };
             let spec = controls::Confirm { title: &title, body: &body, confirm: "Xóa phân loại", cancel: "Hủy", danger: true, enabled: true, alternate: None };
-            match controls::confirm_dialog(ctx, pal, egui::Id::new(("shared_label_delete", id)), &spec) {
+            match controls::confirm_dialog(ctx, pal, egui::Id::unique(("shared_label_delete", id)), &spec) {
                 Some(true) => {
                     if self.change_labels(|labels| labels.delete(id)) {
                         self.acct.profile.shared_labels.confirm_delete = None;
@@ -354,7 +354,7 @@ impl ZaloGuiApp {
 
     /// Inline edit row of the label manager: name, "Màu" swatches, Hủy and Lưu (or Thêm).
     fn label_edit_row(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
-        egui::Frame::none().fill(pal.bg_input_track).rounding(egui::Rounding::same(10.0)).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+        egui::Frame::new().fill(pal.bg_input_track).corner_radius(egui::CornerRadius::same(10)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let name = ui.add(egui::TextEdit::singleline(&mut self.acct.profile.shared_labels.name).hint_text("Tên phân loại").desired_width(ui.available_width())).named("Tên phân loại");
             if ui.memory(|memory| memory.focused().is_none()) { name.request_focus(); }
@@ -365,7 +365,7 @@ impl ZaloGuiApp {
                 for (name, color) in crate::labels::DEFAULT_LABELS {
                     let selected = self.acct.profile.shared_labels.color == color;
                     let (rect, response) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
-                    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, format!("Màu như {name}")));
+                    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, format!("Màu như {name}")));
                     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                     ui.painter().circle_filled(rect.center(), 8.0, rgb(color));
                     if selected {

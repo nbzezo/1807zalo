@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use eframe::egui::{
     self, Align, Color32, CursorIcon, FontId, Id, Key, Layout, Margin, Pos2, Rect, RichText,
-    Rounding, Sense, Stroke, TextureHandle, TextureOptions, Vec2,
+    CornerRadius, Sense, Stroke, TextureHandle, TextureOptions, Vec2,
 };
 
 use crate::chat::{ChatMessage, Thread};
@@ -3156,7 +3156,7 @@ fn paint_traffic_lights(ui: &mut egui::Ui, close_hides: bool) -> (Rect, [bool; 3
     for (i, (fill, tip)) in specs.iter().enumerate() {
         let c = Pos2::new(rect.left() + 8.0 + i as f32 * 20.0, rect.center().y);
         let hit = Rect::from_center_size(c, Vec2::splat(18.0));
-        let resp = ui.interact(hit, Id::new(("title_traffic_light", i)), Sense::click());
+        let resp = ui.interact(hit, Id::unique(("title_traffic_light", i)), Sense::click());
         ui.painter().circle_filled(c, 6.0, *fill);
         ui.painter()
             .circle_stroke(c, 6.0, Stroke::new(0.6_f32, Color32::from_black_alpha(40)));
@@ -3289,6 +3289,9 @@ pub struct ZaloGuiApp {
     /// egui input clock (`InputState::time`) at the start of the current frame; dates toasts
     /// raised from code that has no `egui::Context` at hand.
     ui_clock_secs: f64,
+    /// The window was closed while hidden, when only `logic` ran.
+    close_requested_while_hidden: bool,
+    hidden_pass_asked: bool,
     phone_modal_input: String,
     in_chat_search_focus_pending: bool,
     /// Picker chọn thời gian tin nhắn tự xoá ở thread header (local-only).
@@ -3585,7 +3588,6 @@ impl ZaloGuiApp {
             loaded_settings.block_seen,
         );
         let dark_mode = resolve_dark_mode(&loaded_settings.theme_mode, &cc.egui_ctx);
-        egui_glow::painter::set_light_mode_text(!dark_mode);
         let mut initial_palette = ThemePalette::load_with_custom_override(dark_mode);
         initial_palette.apply_custom_colors(
             loaded_settings.custom_primary_color.as_deref(),
@@ -3748,6 +3750,8 @@ impl ZaloGuiApp {
             sync_btn_rect: None,
             toasts: Default::default(),
             ui_clock_secs: 0.0,
+            close_requested_while_hidden: false,
+            hidden_pass_asked: false,
             phone_modal_input: String::new(),
             in_chat_search_focus_pending: false,
             vanish_picker_open: false,
@@ -6891,8 +6895,8 @@ impl ZaloGuiApp {
                 ..TextureOptions::LINEAR
             }
         };
-        let bytes = (image.size[0] as u64)
-            .saturating_mul(image.size[1] as u64)
+        let bytes = (image.resolution()[0] as u64)
+            .saturating_mul(image.resolution()[1] as u64)
             .saturating_mul(4);
         let tex = ctx.load_texture(&key, image, options);
         install_uploaded_texture(
@@ -9534,8 +9538,8 @@ impl ZaloGuiApp {
                         .insert(msg_id.clone(), pages_png, total_png_bytes);
                 }
                 if let Some(img) = thumb {
-                    let thumb_bytes = img.size[0]
-                        .saturating_mul(img.size[1])
+                    let thumb_bytes = img.resolution()[0]
+                        .saturating_mul(img.resolution()[1])
                         .saturating_mul(4);
                     let handle = ctx.load_texture(
                         format!("docthumb_{msg_id}"),
@@ -10546,6 +10550,9 @@ fn file_uri(path: &str) -> String {
 
 // Main eframe::App Implementation
 
+/// Longest wait of a hidden window for its next UI pass.
+const HIDDEN_HEARTBEAT: Duration = Duration::from_millis(400);
+
 impl eframe::App for ZaloGuiApp {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         let scroll_scale = self.settings.normalized_scroll_speed();
@@ -10558,14 +10565,43 @@ impl eframe::App for ZaloGuiApp {
         }
     }
 
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Messages and reminders are handled in the UI pass, which eframe skips for a hidden window.
+        // The input clock only moves with a UI pass, so an unmoved clock means none follows now.
+        let (hidden, time, close_requested) = ctx.input(|i| {
+            let viewport = i.viewport();
+            (viewport.visible() == Some(false), i.time, viewport.close_requested())
+        });
+        if !hidden || time > self.ui_clock_secs {
+            return;
+        }
+        // Asking wakes the window again; answering that echo at once would never end.
+        if std::mem::take(&mut self.hidden_pass_asked) && !close_requested {
+            ctx.request_repaint_after(HIDDEN_HEARTBEAT);
+            return;
+        }
+        #[cfg(windows)]
+        let quitting = self.windows_quit_ready;
+        #[cfg(not(windows))]
+        let quitting = self.allow_quit;
+        if close_requested && !quitting {
+            // The close event does not outlive this call; the next UI pass decides on it.
+            self.close_requested_while_hidden = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        self.hidden_pass_asked = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+    }
+
+    fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = &root.ctx().clone();
         let started = crate::ui_perf::start();
         if !self.frame_log.startup_logged() {
             self.log_frame_startup(ctx, frame);
         }
         note_input_modality(ctx);
         self.ui_clock_secs = ctx.input(|i| i.time);
-        self.update_frame(ctx, frame);
+        self.update_frame(root, frame);
         paint_keyboard_focus_ring(ctx, &self.cached_palette);
         if !ctx.will_discard() && !self.is_parked_in_windows_tray() {
             self.color_emoji.paint(ctx);
@@ -10575,7 +10611,7 @@ impl eframe::App for ZaloGuiApp {
             unstable_dt: ctx.input(|i| i.unstable_dt),
             active: ctx.input(|i| {
                 i.smooth_scroll_delta != Vec2::ZERO
-                    || i.raw_scroll_delta != Vec2::ZERO
+                    || i.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { .. }))
                     || i.pointer.is_decidedly_dragging()
             }) || ctx.requested_repaint_last_pass(),
         };
@@ -10655,18 +10691,19 @@ impl ZaloGuiApp {
             .gl()
             .map(|gl| crate::ui_perf::gl_strings(gl))
             .unwrap_or_default();
-        let window = ctx.screen_rect().size();
+        let window = ctx.content_rect().size();
         self.frame_log.log_startup(&crate::ui_perf::StartupInfo {
             renderer: &renderer,
             gl_version: &gl_version,
-            vsync: eframe::NativeOptions::default().vsync,
+            vsync: eframe::NativeOptions::default().glow_options.vsync,
             pixels_per_point: ctx.pixels_per_point(),
             window: [window.x, window.y],
             commit: crate::ui_perf::BUILD_COMMIT,
         });
     }
 
-    fn update_frame(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update_frame(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = &root.ctx().clone();
         self.tick_personal_notes(ctx);
         self.tick_personal_tasks();
         #[cfg(windows)]
@@ -10692,7 +10729,8 @@ impl ZaloGuiApp {
             if quit_now {
                 self.allow_quit = true;
             }
-            let close_requested = ctx.input(|i| i.viewport().close_requested());
+            let close_requested = ctx.input(|i| i.viewport().close_requested())
+                || std::mem::take(&mut self.close_requested_while_hidden);
             if close_requested && !self.allow_quit && self.hides_to_tray() {
                 self.try_trigger_lock(ctx);
                 self.flush_pending_settings();
@@ -10752,14 +10790,11 @@ impl ZaloGuiApp {
             egui::Theme::Light
         };
         if ctx.theme() != expected_egui_theme
-            || ctx.style().visuals.dark_mode != self.dark_mode
+            || ctx.global_style().visuals.dark_mode != self.dark_mode
         {
             self.theme_dirty = true;
         }
         if self.theme_dirty {
-            if egui_glow::painter::set_light_mode_text(!self.dark_mode) {
-                ctx.request_repaint();
-            }
             self.refresh_cached_palette();
             self.cached_palette.apply_to_ctx_with_anim(
                 ctx,
@@ -10821,7 +10856,7 @@ impl ZaloGuiApp {
             return;
         }
 
-        let scr_check = ctx.screen_rect();
+        let scr_check = ctx.content_rect();
         if scr_check.width() < 64.0 || scr_check.height() < 64.0 {
             let pal = self.cached_palette;
             self.render_note_reminder_popup(ctx, &pal);
@@ -10886,11 +10921,7 @@ impl ZaloGuiApp {
 
             for event in &mut i.events {
                 match event {
-                    egui::Event::Ime(egui::ImeEvent::Enabled) => {
-                        self.ime_active = true;
-                        was_composing = true;
-                    }
-                    egui::Event::Ime(egui::ImeEvent::Preedit(text)) => {
+                    egui::Event::Ime(egui::ImeEvent::Preedit { text, .. }) => {
                         self.ime_active = !text.is_empty();
                         self.ime_is_cjk = text.chars().any(crate::gui::theme::is_cjk);
                         if !text.is_empty() {
@@ -10917,10 +10948,6 @@ impl ZaloGuiApp {
                         self.ime_active = false;
                         self.ime_just_committed = true;
                         ime_commit_in_frame = true;
-                    }
-                    egui::Event::Ime(egui::ImeEvent::Disabled) => {
-                        self.ime_active = false;
-                        self.ime_is_cjk = false;
                     }
                     _ => {}
                 }
@@ -10961,12 +10988,12 @@ impl ZaloGuiApp {
         let pal = self.palette();
 
         self.handle_frameless_resize(ctx);
-        self.render_custom_title_bar(ctx, &pal);
+        self.render_custom_title_bar(root, &pal);
         if !self.app_locked && self.dev_mode && self.dev_panel_open {
-            egui::TopBottomPanel::bottom("dev_inspector")
+            egui::Panel::bottom("dev_inspector")
                 .resizable(true)
-                .default_height(250.0)
-                .show(ctx, |ui| {
+                .default_size(250.0)
+                .show(root, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.strong("Trình kiểm tra Dev & Giao thức");
                         ui.separator();
@@ -11006,14 +11033,14 @@ impl ZaloGuiApp {
         }
 
         if self.app_locked {
-            self.render_lock_screen(ctx, &pal);
+            self.render_lock_screen(root, &pal);
             if self.acct.thread_data.incoming_popup.is_some() && self.settings.enable_notifications {
                 self.render_toast_overlay(ctx, &pal);
             }
         } else if !self.is_logged_in {
             egui::CentralPanel::default()
-                .frame(egui::Frame::none().fill(pal.bg_chat_canvas))
-                .show(ctx, |ui| {
+                .frame(egui::Frame::new().fill(pal.bg_chat_canvas))
+                .show(root, |ui| {
                     self.render_login_screen(ui, &pal);
                 });
             #[cfg(windows)]
@@ -11026,7 +11053,7 @@ impl ZaloGuiApp {
             self.handle_task_capture_shortcut(ctx);
             self.announce_incoming_message(ctx);
             let started = crate::ui_perf::start();
-            self.render_chat_workspace(ctx, &pal);
+            self.render_chat_workspace(root, &pal);
             self.frame_log.stage("workspace", started.elapsed());
             self.render_label_manager(ctx, &pal);
             self.render_quick_switch(ctx, &pal);
@@ -11042,15 +11069,16 @@ impl ZaloGuiApp {
         }
 
         if !self.is_window_maximized(ctx) {
-            let screen = ctx.screen_rect();
+            let screen = ctx.content_rect();
             ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
-                Id::new("window_border_overlay"),
+                Id::unique("window_border_overlay"),
             ))
             .rect_stroke(
                 screen.shrink(0.5),
-                Rounding::ZERO,
+                CornerRadius::ZERO,
                 Stroke::new(1.0_f32, pal.border),
+                egui::StrokeKind::Inside,
             );
         }
         let touched = drain_frame_touched_textures();
@@ -11276,7 +11304,7 @@ impl ZaloGuiApp {
             self.win_resize_drag = None;
         }
 
-        let screen = ctx.screen_rect();
+        let screen = ctx.content_rect();
         let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
             return;
         };
@@ -11373,7 +11401,8 @@ impl ZaloGuiApp {
         }
     }
 
-    fn render_custom_title_bar(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+    fn render_custom_title_bar(&mut self, root: &mut egui::Ui, pal: &ThemePalette) {
+        let ctx = &root.ctx().clone();
         let is_maximized = self.is_window_maximized(ctx);
         let mut toggle_max_requested = false;
         let mut drag_started = false;
@@ -11389,20 +11418,21 @@ impl ZaloGuiApp {
             }
         }
 
-        egui::TopBottomPanel::top("custom_title_bar")
-            .exact_height(32.0)
+        egui::Panel::top("custom_title_bar")
+            .exact_size(32.0)
             .frame(
-                egui::Frame::none()
+                egui::Frame::new()
                     .fill(pal.bg_app)
                     .inner_margin(Margin {
-                        left: 12.0,
-                        right: 0.0,
-                        top: 0.0,
-                        bottom: 0.0,
+                        left: 12,
+                        right: 0,
+                        top: 0,
+                        bottom: 0,
                     })
-                    .stroke(Stroke::new(1.0_f32, pal.border)),
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .stroke_inside(),
             )
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 let bar_rect = ui.max_rect();
                 let mut buttons_left_x = bar_rect.right();
                 let mac_controls = window_controls_on_left();
@@ -11435,7 +11465,7 @@ impl ZaloGuiApp {
                         );
                     } else {
                         ui.painter()
-                            .rect_filled(logo_rect, Rounding::same(5.0), pal.primary);
+                            .rect_filled(logo_rect, CornerRadius::same(5), pal.primary);
                     }
 
                     ui.add_space(6.0);
@@ -11479,7 +11509,7 @@ impl ZaloGuiApp {
                             if close_resp.hovered() {
                                 ui.painter().rect_filled(
                                     close_rect,
-                                    Rounding::ZERO,
+                                    CornerRadius::ZERO,
                                     rgb(fixed::WINDOW_CLOSE_HOVER_WIN),
                                 );
                             }
@@ -11512,7 +11542,7 @@ impl ZaloGuiApp {
                                 ui.allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
                             if max_resp.hovered() {
                                 ui.painter()
-                                    .rect_filled(max_rect, Rounding::ZERO, pal.bg_hover);
+                                    .rect_filled(max_rect, CornerRadius::ZERO, pal.bg_hover);
                             }
                             let max_fg = if max_resp.hovered() {
                                 pal.text_primary
@@ -11530,10 +11560,10 @@ impl ZaloGuiApp {
                                     Vec2::splat(7.8),
                                 );
                                 ui.painter()
-                                    .rect_stroke(back, Rounding::same(1.0), Stroke::new(1.25_f32, max_fg));
+                                    .rect_stroke(back, CornerRadius::same(1), Stroke::new(1.25_f32, max_fg), egui::StrokeKind::Middle);
                                 ui.painter().rect_filled(
                                     front,
-                                    Rounding::same(1.0),
+                                    CornerRadius::same(1),
                                     if max_resp.hovered() {
                                         pal.bg_hover
                                     } else {
@@ -11541,11 +11571,11 @@ impl ZaloGuiApp {
                                     },
                                 );
                                 ui.painter()
-                                    .rect_stroke(front, Rounding::same(1.0), Stroke::new(1.25_f32, max_fg));
+                                    .rect_stroke(front, CornerRadius::same(1), Stroke::new(1.25_f32, max_fg), egui::StrokeKind::Middle);
                             } else {
                                 let sq = Rect::from_center_size(mc, Vec2::splat(9.5));
                                 ui.painter()
-                                    .rect_stroke(sq, Rounding::same(1.2), Stroke::new(1.3_f32, max_fg));
+                                    .rect_stroke(sq, CornerRadius::same(1), Stroke::new(1.3_f32, max_fg), egui::StrokeKind::Middle);
                             }
                             if max_resp
                                 .on_hover_text_named(if is_maximized {
@@ -11562,7 +11592,7 @@ impl ZaloGuiApp {
                                 ui.allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
                             if min_resp.hovered() {
                                 ui.painter()
-                                    .rect_filled(min_rect, Rounding::ZERO, pal.bg_hover);
+                                    .rect_filled(min_rect, CornerRadius::ZERO, pal.bg_hover);
                             }
                             let min_fg = if min_resp.hovered() {
                                 pal.text_primary
@@ -11593,7 +11623,7 @@ impl ZaloGuiApp {
                             ui.allocate_exact_size(Vec2::new(36.0, 32.0), Sense::click());
                         if th_resp.hovered() {
                             ui.painter()
-                                .rect_filled(th_rect, Rounding::ZERO, pal.bg_hover);
+                                .rect_filled(th_rect, CornerRadius::ZERO, pal.bg_hover);
                         }
                         let th_icon = if self.dark_mode {
                             lucide::SUN
@@ -11637,7 +11667,7 @@ impl ZaloGuiApp {
                                 ui.allocate_exact_size(Vec2::new(36.0, 32.0), Sense::click());
                             if lock_resp.hovered() {
                                 ui.painter()
-                                    .rect_filled(lock_rect, Rounding::ZERO, pal.bg_hover);
+                                    .rect_filled(lock_rect, CornerRadius::ZERO, pal.bg_hover);
                             }
                             let (lock_color, lock_tip) = if self.app_lock_config.enabled {
                                 (
@@ -11714,7 +11744,7 @@ impl ZaloGuiApp {
                                             .strong(),
                                     )
                                     .fill(pal.primary)
-                                    .rounding(Rounding::same(5.0));
+                                    .corner_radius(CornerRadius::same(5));
                                     let r = ui
                                         .add(upd_pill)
                                         .on_hover_cursor(CursorIcon::PointingHand)
@@ -11746,7 +11776,7 @@ impl ZaloGuiApp {
                             )
                             .fill(pal.soft_tint(pal.primary))
                             .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)))
-                            .rounding(Rounding::same(5.0));
+                            .corner_radius(CornerRadius::same(5));
                             let r = ui
                                 .add(hist_btn)
                                 .on_hover_cursor(CursorIcon::PointingHand);
@@ -11765,7 +11795,7 @@ impl ZaloGuiApp {
                 );
                 let drag_resp = ui.interact(
                     drag_rect,
-                    Id::new("custom_title_bar_drag"),
+                    Id::unique("custom_title_bar_drag"),
                     Sense::click_and_drag(),
                 );
                 if !resizing_now && drag_resp.double_clicked() {
@@ -11801,14 +11831,14 @@ pub enum QrVisualState {
 
 /// Produces an optically blurred, camera-unscannable copy of a QR image using a 3-pass separable box blur.
 pub fn blur_qr_color_image(src: &egui::ColorImage) -> egui::ColorImage {
-    let w = src.size[0];
-    let h = src.size[1];
-    if w == 0 || h == 0 || src.pixels.len() != w.saturating_mul(h) {
+    let w = src.resolution()[0];
+    let h = src.resolution()[1];
+    if w == 0 || h == 0 || src.pixels().len() != w.saturating_mul(h) {
         return egui::ColorImage::default();
     }
     let radius = ((w.min(h) as f32 * 0.085).round() as usize).max(3).clamp(3, 18);
     let mut buf: Vec<[f32; 3]> = src
-        .pixels
+        .pixels()
         .iter()
         .map(|c| [c.r() as f32, c.g() as f32, c.b() as f32])
         .collect();
@@ -11874,7 +11904,7 @@ pub fn blur_qr_color_image(src: &egui::ColorImage) -> egui::ColorImage {
             rgb([r, g, b])
         })
         .collect();
-    egui::ColorImage { size: [w, h], pixels }
+    egui::ColorImage::new([w, h], pixels)
 }
 
 /// Classifies a raw QR error into a calm overlay headline, subtitle, and clean detail line.
@@ -12021,11 +12051,8 @@ impl ZaloGuiApp {
                                         Vec2::new(metrics.left_w, 0.0),
                                         Layout::top_down(Align::Min),
                                         |ui| {
-                                            egui::Frame::none()
-                                                .inner_margin(Margin::symmetric(
-                                                    metrics.pane_pad_x,
-                                                    metrics.pane_pad_y,
-                                                ))
+                                            egui::Frame::new()
+                                                .inner_margin(Margin::from(Vec2::new(metrics.pane_pad_x, metrics.pane_pad_y)))
                                                 .show(ui, |ui| {
                                                     ui.spacing_mut().item_spacing.x = base_spacing_x;
                                                     let left_inner_w =
@@ -12047,11 +12074,8 @@ impl ZaloGuiApp {
                                         Vec2::new(metrics.right_w, 0.0),
                                         Layout::top_down(Align::Min),
                                         |ui| {
-                                            egui::Frame::none()
-                                                .inner_margin(Margin::symmetric(
-                                                    metrics.pane_pad_x,
-                                                    metrics.pane_pad_y,
-                                                ))
+                                            egui::Frame::new()
+                                                .inner_margin(Margin::from(Vec2::new(metrics.pane_pad_x, metrics.pane_pad_y)))
                                                 .show(ui, |ui| {
                                                     ui.spacing_mut().item_spacing.x = base_spacing_x;
                                                     let right_inner_w = (metrics.right_w
@@ -12085,11 +12109,11 @@ impl ZaloGuiApp {
                             left_bg_idx,
                             egui::Shape::rect_filled(
                                 left_rect,
-                                Rounding {
-                                    nw: 12.0,
-                                    sw: 12.0,
-                                    ne: 0.0,
-                                    se: 0.0,
+                                CornerRadius {
+                                    nw: 12,
+                                    sw: 12,
+                                    ne: 0,
+                                    se: 0,
                                 },
                                 pal.bg_sidebar,
                             ),
@@ -12098,11 +12122,11 @@ impl ZaloGuiApp {
                             right_bg_idx,
                             egui::Shape::rect_filled(
                                 right_rect,
-                                Rounding {
-                                    nw: 0.0,
-                                    sw: 0.0,
-                                    ne: 12.0,
-                                    se: 12.0,
+                                CornerRadius {
+                                    nw: 0,
+                                    sw: 0,
+                                    ne: 12,
+                                    se: 12,
                                 },
                                 pal.bg_elevated,
                             ),
@@ -12116,8 +12140,9 @@ impl ZaloGuiApp {
                         );
                         ui.painter().rect_stroke(
                             outer_rect,
-                            Rounding::same(12.0),
+                            CornerRadius::same(12),
                             Stroke::new(1.0_f32, pal.border),
+                            egui::StrokeKind::Inside,
                         );
                     });
                 } else {
@@ -12125,14 +12150,12 @@ impl ZaloGuiApp {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         ui.add_space(side_pad);
 
-                        egui::Frame::none()
+                        egui::Frame::new()
                             .fill(pal.bg_elevated)
-                            .rounding(Rounding::same(12.0))
+                            .corner_radius(CornerRadius::same(12))
                             .stroke(Stroke::new(1.0_f32, pal.border))
-                            .inner_margin(Margin::symmetric(
-                                metrics.pane_pad_x,
-                                metrics.pane_pad_y,
-                            ))
+                            .inner_margin(Margin::from(Vec2::new(metrics.pane_pad_x, metrics.pane_pad_y)))
+                            .stroke_inside()
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.x = base_spacing_x;
                                 let inner_w =
@@ -12356,13 +12379,14 @@ impl ZaloGuiApp {
                     ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
                 ui.painter().rect_filled(
                     badge_rect,
-                    Rounding::same(6.0),
+                    CornerRadius::same(6),
                     pal.bg_elevated,
                 );
                 ui.painter().rect_stroke(
                     badge_rect,
-                    Rounding::same(6.0),
+                    CornerRadius::same(6),
                     Stroke::new(1.0_f32, pal.border),
+                    egui::StrokeKind::Inside,
                 );
                 ui.painter().text(
                     badge_rect.center(),
@@ -12410,7 +12434,7 @@ impl ZaloGuiApp {
         )
         .fill(pal.bg_elevated)
         .stroke(Stroke::new(1.0_f32, pal.border))
-        .rounding(Rounding::same(8.0))
+        .corner_radius(CornerRadius::same(8))
         .min_size(Vec2::new(width.max(140.0), 34.0));
         if ui
             .add(back)
@@ -12429,14 +12453,14 @@ impl ZaloGuiApp {
         metrics: LoginLayoutMetrics,
         inner_w: f32,
     ) {
-        egui::Frame::none()
+        egui::Frame::new()
             .fill(pal.bg_input_track)
-            .rounding(Rounding::same(11.0))
-            .inner_margin(Margin::same(4.0))
+            .corner_radius(CornerRadius::same(11))
+            .inner_margin(Margin::same(4))
             .show(ui, |ui| {
                 let slide_t = self.anim_bool(
                     ui.ctx(),
-                    Id::new("login_tab_slide"),
+                    Id::unique("login_tab_slide"),
                     self.login_tab == LoginTab::Password,
                     0.16,
                 );
@@ -12454,7 +12478,7 @@ impl ZaloGuiApp {
                 let pill_rect =
                     Rect::from_min_size(Pos2::new(pill_x, track_rect.top()), Vec2::new(tab_w, 34.0));
                 ui.painter()
-                    .rect_filled(pill_rect, Rounding::same(8.0), pal.primary);
+                    .rect_filled(pill_rect, CornerRadius::same(8), pal.primary);
 
                 for (rect, tab, title) in [
                     (left_rect, LoginTab::QrCode, "Quét mã QR"),
@@ -12462,7 +12486,7 @@ impl ZaloGuiApp {
                 ] {
                     let resp = ui.interact(
                         rect,
-                        Id::new(("login_tab_btn", title)),
+                        Id::unique(("login_tab_btn", title)),
                         Sense::click(),
                     );
                     let active = self.login_tab == tab;
@@ -12513,11 +12537,12 @@ impl ZaloGuiApp {
                     match self.qr_state {
                         QrVisualState::Ready if self.qr_texture.is_some() => {
                             if let Some(tex) = &self.qr_texture {
-                                egui::Frame::none()
+                                egui::Frame::new()
                                     .fill(Color32::WHITE)
-                                    .rounding(Rounding::same(12.0))
+                                    .corner_radius(CornerRadius::same(12))
                                     .stroke(Stroke::new(1.0_f32, pal.border))
-                                    .inner_margin(Margin::same(12.0))
+                                    .inner_margin(Margin::same(12))
+                                    .stroke_inside()
                                     .show(ui, |ui| {
                                         ui.image((tex.id(), Vec2::splat(metrics.qr_img_side)));
                                     });
@@ -12557,7 +12582,7 @@ impl ZaloGuiApp {
                             )
                             .fill(pal.bg_input)
                             .stroke(Stroke::new(1.0_f32, pal.border))
-                            .rounding(Rounding::same(8.0))
+                            .corner_radius(CornerRadius::same(8))
                             .min_size(Vec2::new(inner_w.min(220.0), 36.0));
                             if ui
                                 .add_enabled(!self.login_in_progress, refresh_btn)
@@ -12575,7 +12600,7 @@ impl ZaloGuiApp {
                             if let Some(blur_tex) = &self.qr_blurred_texture {
                                 ui.painter().rect_filled(
                                     qr_box_rect,
-                                    Rounding::same(12.0),
+                                    CornerRadius::same(12),
                                     Color32::WHITE,
                                 );
                                 ui.painter().image(
@@ -12587,25 +12612,26 @@ impl ZaloGuiApp {
                                 
                                 ui.painter().rect_filled(
                                     qr_box_rect,
-                                    Rounding::same(12.0),
+                                    CornerRadius::same(12),
                                     with_alpha(pal.bg_elevated, if pal.is_dark { 172 } else { 190 }),
                                 );
                             } else {
                                 ui.painter().rect_filled(
                                     qr_box_rect,
-                                    Rounding::same(12.0),
+                                    CornerRadius::same(12),
                                     pal.bg_input_track,
                                 );
                             }
                             ui.painter().rect_stroke(
                                 qr_box_rect,
-                                Rounding::same(12.0),
+                                CornerRadius::same(12),
                                 Stroke::new(1.0_f32, pal.border),
+                                egui::StrokeKind::Inside,
                             );
 
                             let (overlay_title, overlay_sub, clean_detail) =
                                 format_qr_error_summary(&self.qr_status);
-                            ui.allocate_new_ui(
+                            ui.scope_builder(
                                 egui::UiBuilder::new().max_rect(qr_box_rect),
                                 |ui| {
                                     ui.add_space(((metrics.qr_box_side - 124.0) * 0.5).max(12.0));
@@ -12618,11 +12644,12 @@ impl ZaloGuiApp {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 0.0;
                                         ui.add_space(card_side_pad);
-                                        egui::Frame::none()
+                                        egui::Frame::new()
                                             .fill(pal.bg_elevated)
-                                            .rounding(Rounding::same(12.0))
+                                            .corner_radius(CornerRadius::same(12))
                                             .stroke(Stroke::new(1.0_f32, pal.border))
-                                            .inner_margin(Margin::symmetric(14.0, 12.0))
+                                            .inner_margin(Margin::symmetric(14, 12))
+                                            .stroke_inside()
                                             .show(ui, |ui| {
                                                 ui.spacing_mut().item_spacing.x = base_spacing_x;
                                                 ui.set_width(card_inner_w);
@@ -12652,7 +12679,7 @@ impl ZaloGuiApp {
                                                         .strong(),
                                                     )
                                                     .fill(pal.primary)
-                                                    .rounding(Rounding::same(8.0))
+                                                    .corner_radius(CornerRadius::same(8))
                                                     .min_size(Vec2::new(card_inner_w, 34.0));
                                                     if ui
                                                         .add_enabled(
@@ -12688,7 +12715,7 @@ impl ZaloGuiApp {
                             if let Some(blur_tex) = &self.qr_blurred_texture {
                                 ui.painter().rect_filled(
                                     qr_box_rect,
-                                    Rounding::same(12.0),
+                                    CornerRadius::same(12),
                                     Color32::WHITE,
                                 );
                                 ui.painter().image(
@@ -12700,23 +12727,24 @@ impl ZaloGuiApp {
                                 
                                 ui.painter().rect_filled(
                                     qr_box_rect,
-                                    Rounding::same(12.0),
+                                    CornerRadius::same(12),
                                     with_alpha(pal.bg_elevated, if pal.is_dark { 172 } else { 190 }),
                                 );
                             } else {
                                 ui.painter().rect_filled(
                                     qr_box_rect,
-                                    Rounding::same(12.0),
+                                    CornerRadius::same(12),
                                     pal.bg_input_track,
                                 );
                             }
                             ui.painter().rect_stroke(
                                 qr_box_rect,
-                                Rounding::same(12.0),
+                                CornerRadius::same(12),
                                 Stroke::new(1.0_f32, pal.border),
+                                egui::StrokeKind::Inside,
                             );
 
-                            ui.allocate_new_ui(
+                            ui.scope_builder(
                                 egui::UiBuilder::new().max_rect(qr_box_rect),
                                 |ui| {
                                     ui.add_space(((metrics.qr_box_side - 118.0) * 0.5).max(12.0));
@@ -12729,11 +12757,12 @@ impl ZaloGuiApp {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 0.0;
                                         ui.add_space(card_side_pad);
-                                        egui::Frame::none()
+                                        egui::Frame::new()
                                             .fill(pal.bg_elevated)
-                                            .rounding(Rounding::same(12.0))
+                                            .corner_radius(CornerRadius::same(12))
                                             .stroke(Stroke::new(1.0_f32, pal.border))
-                                            .inner_margin(Margin::symmetric(14.0, 12.0))
+                                            .inner_margin(Margin::symmetric(14, 12))
+                                            .stroke_inside()
                                             .show(ui, |ui| {
                                                 ui.spacing_mut().item_spacing.x = base_spacing_x;
                                                 ui.set_width(card_inner_w);
@@ -12786,7 +12815,7 @@ impl ZaloGuiApp {
                             )
                             .fill(pal.bg_input)
                             .stroke(Stroke::new(1.0_f32, pal.border))
-                            .rounding(Rounding::same(8.0))
+                            .corner_radius(CornerRadius::same(8))
                             .min_size(Vec2::new(inner_w.min(220.0), 34.0));
                             if ui
                                 .add_enabled(!self.login_in_progress, other_btn)
@@ -12803,13 +12832,14 @@ impl ZaloGuiApp {
                             );
                             ui.painter().rect_filled(
                                 rect,
-                                Rounding::same(12.0),
+                                CornerRadius::same(12),
                                 pal.bg_input_track,
                             );
                             ui.painter().rect_stroke(
                                 rect,
-                                Rounding::same(12.0),
+                                CornerRadius::same(12),
                                 Stroke::new(1.0_f32, pal.border),
+                                egui::StrokeKind::Inside,
                             );
                             draw_icon_refresh(
                                 ui.painter(),
@@ -12848,8 +12878,8 @@ impl ZaloGuiApp {
                 });
             }
             LoginTab::Password => {
-                let phone_id = Id::new("login_phone_input");
-                let pass_id = Id::new("login_password_input");
+                let phone_id = Id::unique("login_phone_input");
+                let pass_id = Id::unique("login_password_input");
                 let phone_focused = ui.memory(|m| m.has_focus(phone_id));
                 let pass_focused = ui.memory(|m| m.has_focus(pass_id));
                 let mut submit_requested = false;
@@ -12866,7 +12896,7 @@ impl ZaloGuiApp {
                             [ui.available_width(), 22.0],
                             egui::TextEdit::singleline(&mut self.phone_input)
                                 .id(phone_id)
-                                .frame(false)
+                                .frame(PLAIN_TEXT_FRAME)
                                 .hint_text("Ví dụ: 0912345678"),
                         );
                     });
@@ -12885,7 +12915,7 @@ impl ZaloGuiApp {
                                     [ui.available_width(), 22.0],
                                     egui::TextEdit::singleline(&mut self.password_input)
                                         .id(pass_id)
-                                        .frame(false)
+                                        .frame(PLAIN_TEXT_FRAME)
                                         .password(true)
                                         .hint_text("Nhập mật khẩu Zalo"),
                                 )
@@ -12919,11 +12949,12 @@ impl ZaloGuiApp {
                                     && f.message() == self.login_status_msg
                             })
                             .map(|f| f.detail.clone());
-                        egui::Frame::none()
+                        egui::Frame::new()
                             .fill(fill)
                             .stroke(Stroke::new(1.0_f32, stroke))
-                            .rounding(Rounding::same(8.0))
-                            .inner_margin(Margin::symmetric(10.0, 8.0))
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(Margin::symmetric(10, 8))
+                            .stroke_inside()
                             .show(ui, |ui| {
                                 ui.set_width((inner_w - 20.0).max(100.0));
                                 ui.add(
@@ -12959,7 +12990,7 @@ impl ZaloGuiApp {
                         .strong(),
                     )
                     .fill(pal.primary)
-                    .rounding(Rounding::same(8.0))
+                    .corner_radius(CornerRadius::same(8))
                     .min_size(Vec2::new(inner_w, 38.0));
 
                     if ui
@@ -13358,7 +13389,7 @@ impl ZaloGuiApp {
         }
         if let Some((text, at)) = self.acct.dialogs.a11y_live_message.as_ref() {
             if at.elapsed() < std::time::Duration::from_secs(8) {
-                announce_live(ctx, Id::new("a11y_new_message_live"), text, false);
+                announce_live(ctx, Id::unique("a11y_new_message_live"), text, false);
             }
         }
     }
@@ -13841,6 +13872,8 @@ impl ZaloGuiApp {
                 i.time,
             )
         });
+        let close_requested =
+            close_requested || std::mem::take(&mut self.close_requested_while_hidden);
         let quit = self.allow_quit || action == Some(Action::Quit) || ctrl_q;
         if close_requested && !self.windows_quit_ready {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

@@ -64,14 +64,14 @@ impl ZaloGuiApp {
             return;
         };
         self.refresh_group_invite_rows(&mut dialog);
-        let screen = ctx.screen_rect();
+        let screen = ctx.content_rect();
         let width = (screen.width() - 48.0).clamp(240.0, 400.0);
         let list_height = (screen.height() - 300.0).clamp(120.0, 340.0);
         let mut open = true;
         let mut cancel = false;
         let mut send = false;
         egui::Window::new("Thêm thành viên")
-            .id(Id::new("group_invite_dialog"))
+            .id(Id::unique("group_invite_dialog"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -156,7 +156,7 @@ impl ZaloGuiApp {
             *checked = !*checked;
         }
         if response.hovered() {
-            ui.painter().rect_filled(rect, Rounding::same(6.0), pal.bg_hover);
+            ui.painter().rect_filled(rect, CornerRadius::same(6), pal.bg_hover);
         }
         let mut row_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(8.0, 0.0))).layout(Layout::left_to_right(Align::Center)));
         changed |= controls::round_check(&mut row_ui, pal, checked, true, &row.name).changed();

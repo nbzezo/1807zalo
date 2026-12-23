@@ -90,10 +90,11 @@ impl ZaloGuiApp {
         let pal = self.palette();
         let mut open: Option<String> = None;
         let mut more = false;
-        egui::Frame::none()
+        egui::Frame::new()
             .fill(pal.bg_sidebar)
             .stroke(Stroke::new(1.0_f32, pal.border))
-            .inner_margin(Margin::symmetric(18.0, 6.0))
+            .inner_margin(Margin::symmetric(18, 6))
+            .stroke_inside()
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
@@ -118,7 +119,7 @@ impl ZaloGuiApp {
                                 )
                                 .fill(pal.bg_elevated)
                                 .stroke(Stroke::new(1.0_f32, pal.border))
-                                .rounding(Rounding::same(6.0)),
+                                .corner_radius(CornerRadius::same(6)),
                             )
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked();

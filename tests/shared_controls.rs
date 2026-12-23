@@ -109,15 +109,17 @@ fn controls_follow_the_design_system() {
     assert!(!source.contains("FontId::proportional"));
     // Radius ladder: 6 (icon/segment), 8 (button/track), 11 (chip), 12 (dialog), plus pills
     // (day cell, progress track).
-    for radius in ["Rounding::same(6.0)", "Rounding::same(8.0)", "Rounding::same(11.0)"] {
+    for radius in ["CornerRadius::same(6)", "CornerRadius::same(8)", "CornerRadius::same(11)"] {
         assert!(source.contains(radius), "{radius}");
     }
-    for rounding in source.match_indices("Rounding::same(").map(|(at, _)| &source[at..]) {
-        let value = rounding["Rounding::same(".len()..].split(')').next().unwrap_or_default();
-        assert!(
-            ["6.0", "8.0", "11.0", "12.0", "COMPACT_HEIGHT * 0.5", "PROGRESS_HEIGHT * 0.5", "rounding", "PANE_ROUNDING"].contains(&value),
-            "radius off the ladder: {value}"
-        );
+    for call in ["CornerRadius::same(", "CornerRadius::from("] {
+        for rounding in source.match_indices(call).map(|(at, _)| &source[at..]) {
+            let value = rounding[call.len()..].split(')').next().unwrap_or_default();
+            assert!(
+                ["6", "8", "11", "12", "COMPACT_HEIGHT * 0.5", "PROGRESS_HEIGHT * 0.5", "rounding", "PANE_ROUNDING"].contains(&value),
+                "radius off the ladder: {value}"
+            );
+        }
     }
     // Icon-only buttons are named for screen readers; custom widgets report their role.
     assert!(source.contains(".on_hover_text_named(tooltip)"));
@@ -177,18 +179,18 @@ fn tasks_page_uses_the_redesigned_layout() {
     assert!(!tasks.contains("ui.group("));
     assert!(!tasks.contains("ui.columns("));
     let editor = include_str!("../src/gui/personal_task_editor.rs");
-    assert!(editor.contains("controls::detail_pane(ctx, pal, pane_id, &spec,"));
+    assert!(editor.contains("controls::detail_pane(root, pal, pane_id, &spec,"));
     assert!(editor.contains("kind: \"task\""));
     assert!(!editor.contains("egui::Window::new("));
     // The detail window floats; its title bar pins, minimizes, maximizes and closes it.
     let controls = include_str!("../src/gui/controls.rs");
-    for marker in ["egui::Window::new(spec.title)", "egui::SidePanel::right(", "\"Ghim thành cột bên phải\"", "\"Thu nhỏ\"", "\"Phóng to\"", "\"Mở lại cửa sổ\""] {
+    for marker in ["egui::Window::new(spec.title)", "egui::Panel::right(", "\"Ghim thành cột bên phải\"", "\"Thu nhỏ\"", "\"Phóng to\"", "\"Mở lại cửa sổ\""] {
         assert!(controls.contains(marker), "{marker}");
     }
     // The pane is drawn before the list's CentralPanel so a pinned column takes its width first,
     // and the list stays usable beside a floating window.
     let page = tasks.split("pub(super) fn render_personal_tasks(").nth(1).unwrap_or_default();
-    let pane = page.find("self.render_task_editor(ctx, pal);");
+    let pane = page.find("self.render_task_editor(root, pal);");
     let central = page.find("egui::CentralPanel::default()");
     assert!(pane.is_some_and(|pane| central.is_some_and(|central| pane < central)));
     assert!(page.contains("self.tasks_ui.editor.is_none() || !controls::pane_modal(ctx)"));
@@ -216,7 +218,7 @@ fn notes_board_uses_cards_quick_capture_and_a_detail_pane() {
         assert!(board.contains(call), "{call}");
     }
     assert!(!board.contains("\"Màu: {}\""), "color shows as the card tint, not as text");
-    let pane = board.find("self.render_note_editor(ctx, pal);");
+    let pane = board.find("self.render_note_editor(root, pal);");
     let central = board.find("egui::CentralPanel::default()");
     assert!(pane.is_some_and(|pane| central.is_some_and(|central| pane < central)));
     assert!(board.contains("!self.notes_ui.editor_open || !controls::pane_modal(ctx)"));
@@ -224,7 +226,7 @@ fn notes_board_uses_cards_quick_capture_and_a_detail_pane() {
     assert!(!notes.contains("fn note_capture("));
     assert!(board.contains("if self.edit_personal_note(ctx, note) {"));
     let editor = notes.split("fn render_note_editor(").nth(1).unwrap_or_default();
-    assert!(editor.contains("controls::detail_pane(ctx, pal, Id::new((\"note_editor\", &account, nonce)), &spec,"));
+    assert!(editor.contains("controls::detail_pane(root, pal, Id::unique((\"note_editor\", &account, nonce)), &spec,"));
     assert!(editor.contains("controls::confirm_dialog("));
     assert!(editor.contains("note_color_swatches(ui, pal, &mut draft.note.color)"));
     assert!(!editor.contains("egui::ComboBox"));
@@ -249,4 +251,29 @@ fn notices_stay_one_row_high_and_the_draft_notice_waits_for_the_editor_to_close(
     let before = notes.split("\"Bạn có một bản nháp chưa lưu.\"").next().unwrap_or_default();
     let condition = before.rsplit("if ").next().unwrap_or_default();
     assert!(condition.starts_with("!self.notes_ui.editor_open"));
+}
+
+/// Content wider than a right-hand panel is cut inside it. It must not move the panel's left
+/// edge, or the central area paints over the start of every row.
+#[test]
+fn wide_content_does_not_shrink_a_right_panel() {
+    use eframe::egui;
+    let ctx = egui::Context::default();
+    let input = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 600.0))),
+        ..Default::default()
+    };
+    let mut central = egui::Rect::NOTHING;
+    for _ in 0..3 {
+        let mut output = ctx.run_ui(input(), |root| {
+            egui::Panel::right("panel").exact_size(340.0).show_separator_line(false).show(root, |ui| {
+                zalo_rust::gui::responsive::fixed_panel_body(ui, |ui| {
+                    ui.allocate_exact_size(egui::vec2(380.0, 6.0), egui::Sense::hover());
+                })
+            });
+            egui::CentralPanel::no_frame().show(root, |ui| central = ui.max_rect());
+        });
+        output.textures_delta.clear();
+    }
+    assert_eq!(central.right(), 660.0);
 }

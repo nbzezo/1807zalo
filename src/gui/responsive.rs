@@ -7,7 +7,7 @@
 
 use super::theme::ResponseA11yExt;
 use eframe::egui::{
-    self, Color32, CursorIcon, FontId, Pos2, Rect, Rounding, Sense, Stroke, Ui, Vec2,
+    self, Color32, CursorIcon, FontId, Pos2, Rect, CornerRadius, Sense, Stroke, Ui, Vec2,
 };
 
 /// Minimum width the detail pane keeps while the list stays docked beside it.
@@ -536,7 +536,7 @@ pub fn responsive_tab_bar(
     let full_widths: Vec<f32> = tabs
         .iter()
         .map(|(icon, label)| {
-            let w = ui.fonts(|f| {
+            let w = ui.fonts_mut(|f| {
                 f.layout_no_wrap(format!("{icon}  {label}"), font.clone(), Color32::WHITE)
                     .size()
                     .x
@@ -569,11 +569,11 @@ pub fn responsive_tab_bar(
             } else {
                 colors.idle_fill
             };
-            let rounding = Rounding::same(8.0);
+            let rounding = CornerRadius::same(8);
             ui.painter().rect_filled(rect, rounding, fill);
             if !is_active {
                 ui.painter()
-                    .rect_stroke(rect, rounding, Stroke::new(1.0_f32, colors.border));
+                    .rect_stroke(rect, rounding, Stroke::new(1.0_f32, colors.border), egui::StrokeKind::Inside);
             }
             let text_col = if is_active {
                 colors.active_text
@@ -643,4 +643,14 @@ pub fn min_hit_rect(rect: egui::Rect) -> egui::Rect {
     } else {
         egui::Rect::from_center_size(rect.center(), size)
     }
+}
+
+/// Body of a fixed-width panel on the right edge. Content wider than the panel is clipped
+/// instead of reported: egui would otherwise move the panel's left edge by the overflow and let
+/// the central area cover it.
+pub fn fixed_panel_body<R>(ui: &mut eframe::egui::Ui, body: impl FnOnce(&mut eframe::egui::Ui) -> R) -> R {
+    let rect = ui.max_rect();
+    let mut content = ui.new_child(eframe::egui::UiBuilder::new().max_rect(rect));
+    content.shrink_clip_rect(rect);
+    body(&mut content)
 }

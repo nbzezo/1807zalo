@@ -146,8 +146,13 @@ fn galley_placements(index: &EmojiIndex, galley: &Galley) -> Vec<Placement> {
         return Vec::new();
     }
     let mut out = Vec::new();
+    // Every glyph of a cluster ("❤" + U+FE0F) reports the first char, so read the text instead.
+    let mut rest = text.chars();
     for (row_idx, row) in galley.rows.iter().enumerate() {
-        let chars: Vec<char> = row.glyphs.iter().map(|g| g.chr).collect();
+        let chars: Vec<char> = row.glyphs.iter().map(|g| rest.next().unwrap_or(g.chr)).collect();
+        if row.ends_with_newline {
+            rest.next();
+        }
         for span in find_emoji(index, &chars) {
             out.push(Placement {
                 row: row_idx,
@@ -161,25 +166,22 @@ fn galley_placements(index: &EmojiIndex, galley: &Galley) -> Vec<Placement> {
 
 /// Collapse the quads of `glyphs` so the monochrome glyphs draw nothing.
 fn hide_glyphs(galley: &mut Galley, row: usize, glyphs: std::ops::Range<usize>) {
-    let Some(row) = galley.rows.get_mut(row) else {
+    let Some(placed) = galley.rows.get_mut(row) else {
         return;
     };
-    // Each visible glyph adds one quad (4 vertices) to the row mesh, in glyph order
-    // (`epaint::text::text_layout::tessellate_glyphs`); invisible glyphs add none.
-    let mut vertex = row.visuals.glyph_vertex_range.start;
-    for (i, glyph) in row.glyphs.iter().enumerate() {
-        if glyph.uv_rect.is_nothing() {
-            continue;
-        }
-        if glyphs.contains(&i) {
-            if let Some(quad) = row.visuals.mesh.vertices.get_mut(vertex..vertex + 4) {
-                let anchor = quad[0].pos;
-                for v in quad {
-                    v.pos = anchor;
-                }
+    let row = Arc::make_mut(&mut placed.row);
+    let Some(glyphs) = row.glyphs.get(glyphs) else {
+        return;
+    };
+    // Each visible glyph adds one quad (4 vertices) to the row mesh; invisible ones add none.
+    for glyph in glyphs.iter().filter(|g| !g.uv_rect.is_nothing()) {
+        let vertex = glyph.first_vertex as usize;
+        if let Some(quad) = row.visuals.mesh.vertices.get_mut(vertex..vertex + 4) {
+            let anchor = quad[0].pos;
+            for v in quad {
+                v.pos = anchor;
             }
         }
-        vertex += 4;
     }
 }
 
@@ -192,7 +194,7 @@ fn image_rect(galley: &Galley, origin: Pos2, placement: &Placement) -> Option<Re
         .map(|g| g.logical_rect())
         .reduce(|a, b| a.union(b))?;
     let side = first.font_height * IMAGE_SCALE;
-    Some(Rect::from_center_size(span.center(), egui::vec2(side, side)).translate(origin.to_vec2()))
+    Some(Rect::from_center_size(span.center(), egui::vec2(side, side)).translate(origin.to_vec2() + row.pos.to_vec2()))
 }
 
 #[derive(Default)]

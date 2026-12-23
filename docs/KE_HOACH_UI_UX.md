@@ -406,7 +406,7 @@ nội dung vẫn bị che.
 
 ### PR-11. Bật AccessKit (trình đọc màn hình)
 
-- Bật feature `accesskit` cho `eframe` trong `Cargo.toml` (bản `egui-winit` vendor đã có sẵn feature này).
+- Bật feature `accesskit` cho `eframe` trong `Cargo.toml`.
   Cập nhật `Cargo.lock` (cần mạng tới crates.io).
 - Gắn tên tiếng Việt cho nút chỉ có icon và widget vẽ tay bằng `response.widget_info(...)`. Hiện có 223
   `on_hover_text` có thể dùng lại làm tên.

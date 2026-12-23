@@ -34,7 +34,7 @@ pub(super) fn show_with(
     };
     let width = ui.available_width().max(0.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, BANNER_HEIGHT), Sense::hover());
-    ui.painter().rect(rect, Rounding::same(8.0), fill, Stroke::new(1.0_f32, stroke));
+    ui.painter().rect(rect, CornerRadius::same(8), fill, Stroke::new(1.0_f32, stroke), egui::StrokeKind::Inside);
     let inner = rect.shrink2(Vec2::new(PAD_X, 0.0));
     let mut row = ui.new_child(
         egui::UiBuilder::new()
@@ -49,7 +49,7 @@ pub(super) fn show_with(
         ui.add(egui::Label::new(RichText::new(banner.text).role(TextRole::Label).color(fg)).truncate());
     });
     if banner.tone == Tone::Danger {
-        announce_live(ui.ctx(), ui.id().with(("connection_banner", banner.text)), banner.text, true);
+        announce_live(ui.ctx(), ui.scope_id().with(("connection_banner", banner.text)), banner.text, true);
     }
     clicked.then(|| retry.cloned()).flatten()
 }
@@ -59,11 +59,11 @@ fn retry_button(ui: &mut egui::Ui, pal: &ThemePalette, fg: Color32) -> egui::Res
     let galley = ui.painter().layout_no_wrap(TEXT_RETRY.to_owned(), role_font(TextRole::Label), fg);
     let size = Vec2::new(galley.size().x + 2.0 * BUTTON_PAD_X, BANNER_HEIGHT - 2.0 * BUTTON_INSET_Y);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), TEXT_RETRY));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), TEXT_RETRY));
     if ui.is_rect_visible(rect) {
-        let rounding = Rounding::same(6.0);
+        let rounding = CornerRadius::same(6);
         let fill = if response.hovered() { pal.bg_hover } else { pal.bg_elevated };
-        ui.painter().rect(rect, rounding, fill, Stroke::new(1.0_f32, pal.border));
+        ui.painter().rect(rect, rounding, fill, Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
         let pos = rect.center() - galley.size() / 2.0;
         ui.painter().galley(pos, galley, fg);
     }

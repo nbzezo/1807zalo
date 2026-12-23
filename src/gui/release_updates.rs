@@ -117,7 +117,7 @@ impl ZaloGuiApp {
             || self.account_switch_in_flight
             || (!self.current_release_open
                 && auto
-                && (self.ime_active || ctx.wants_keyboard_input() || self.update_downloading))
+                && (self.ime_active || ctx.egui_wants_keyboard_input() || self.update_downloading))
         {
             return false;
         }
@@ -125,13 +125,13 @@ impl ZaloGuiApp {
         let mut open = true;
         let mut close = false;
         egui::Window::new(format!("Có gì mới trong phiên bản {version}"))
-            .id(Id::new("installed_release_notes")).open(&mut open).collapsible(false)
+            .id(Id::unique("installed_release_notes")).open(&mut open).collapsible(false)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .default_width(560.0_f32.min((ctx.screen_rect().width() - 32.0).max(120.0)))
+            .default_width(560.0_f32.min((ctx.content_rect().width() - 32.0).max(120.0)))
             .show(ctx, |ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 if ui.button("Đóng").clicked() { close = true; }
-                egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 180.0).max(48.0)).show(ui, |ui| {
+                egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 180.0).max(48.0)).show(ui, |ui| {
                     if let Some(release) = &release {
                         render_notes(ui, &release.body, pal);
                         if ui.button("Xem trên GitHub").clicked() && messages::open_external_url(&release.url).is_err() { self.show_toast("Chưa mở được trang phát hành. Hãy thử lại."); }
@@ -157,7 +157,7 @@ impl ZaloGuiApp {
         if !self.update_modal_open || self.app_locked || self.account_switch_in_flight {
             return;
         }
-        if self.update_modal_deferred && (self.ime_active || ctx.wants_keyboard_input()) {
+        if self.update_modal_deferred && (self.ime_active || ctx.egui_wants_keyboard_input()) {
             return;
         }
         self.update_modal_deferred = false;
@@ -169,16 +169,16 @@ impl ZaloGuiApp {
         let mut later = false;
         let mut skip = false;
         let mut download = false;
-        let screen = ctx.screen_rect();
-        let scrim = egui::Area::new(Id::new("update_modal_backdrop"))
+        let screen = ctx.content_rect();
+        let scrim = egui::Area::new(Id::unique("update_modal_backdrop"))
             .order(egui::Order::Foreground)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
                 let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::hover());
-                ui.painter().rect_filled(rect, Rounding::ZERO, pal.scrim);
+                ui.painter().rect_filled(rect, CornerRadius::ZERO, pal.scrim);
             });
         let card = egui::Window::new("Đã có phiên bản mới")
-            .id(Id::new("update_modal_card"))
+            .id(Id::unique("update_modal_card"))
             .order(egui::Order::Foreground)
             .open(&mut open)
             .collapsible(false)

@@ -18,7 +18,7 @@ fn composer_text_lines(ui: &egui::Ui, text: &str, input_w: f32) -> usize {
     }
     let wrap_w = ((input_w - 18.0).max(24.0) - 8.0).max(16.0);
     let font = egui::TextStyle::Body.resolve(ui.style());
-    let rows = ui.fonts(|f| f.layout(text.to_owned(), font, Color32::WHITE, wrap_w).rows.len());
+    let rows = ui.fonts_mut(|f| f.layout(text.to_owned(), font, Color32::WHITE, wrap_w).rows.len());
     super::responsive::composer_visible_lines(rows)
 }
 
@@ -187,7 +187,7 @@ pub(super) fn fit_text_to_width(ui: &egui::Ui, text: &str, font: &FontId, max_w:
     if max_w < 8.0 || text.is_empty() {
         return String::new();
     }
-    let full_w = ui.fonts(|f| f.layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE).size().x);
+    let full_w = ui.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE).size().x);
     if full_w <= max_w {
         return text.to_string();
     }
@@ -198,7 +198,7 @@ pub(super) fn fit_text_to_width(ui: &egui::Ui, text: &str, font: &FontId, max_w:
         let mid = (lo + hi).div_ceil(2);
         let mut candidate: String = chars[..mid].iter().collect();
         candidate.push('…');
-        let w = ui.fonts(|f| f.layout_no_wrap(candidate, font.clone(), Color32::WHITE).size().x);
+        let w = ui.fonts_mut(|f| f.layout_no_wrap(candidate, font.clone(), Color32::WHITE).size().x);
         if w <= max_w {
             lo = mid;
         } else {
@@ -295,7 +295,7 @@ impl ZaloGuiApp {
     fn confirm_composer_mention(&mut self, ctx: &egui::Context, id: Id, cursor: Option<usize>, name: &str) {
         let cursor = egui::TextEdit::load_state(ctx, id)
             .and_then(|state| state.cursor.char_range())
-            .map(|range| range.primary.index).or(cursor);
+            .map(|range| range.primary.index.0).or(cursor);
         let byte = self.acct.composer.input_message.char_indices()
             .nth(cursor.unwrap_or(self.acct.composer.input_message.chars().count()))
             .map(|(i, _)| i).unwrap_or(self.acct.composer.input_message.len());
@@ -329,13 +329,14 @@ impl ZaloGuiApp {
         Some(hk)
     }
 
-    pub(super) fn render_chat_workspace(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+    pub(super) fn render_chat_workspace(&mut self, root: &mut egui::Ui, pal: &ThemePalette) {
+        let ctx = &root.ctx().clone();
         self.load_shared_labels();
         self.load_selected_local_history();
         let density = self.settings.conversation_density;
         density.store(ctx);
         // Responsive breakpoints based on live viewport width
-        let screen_rect = ctx.screen_rect();
+        let screen_rect = ctx.content_rect();
         let screen_w = screen_rect.width();
         let super::responsive::WorkspaceBreakpoints {
             is_narrow_w,
@@ -354,11 +355,11 @@ impl ZaloGuiApp {
         }
         // Wide windows get a macOS-style labeled source list; compact ones keep the icon rail.
         // The user can also collapse the source list into the rail on wide windows.
-        let nav_t = ctx.animate_bool_with_time(Id::new("left_nav_expand_anim"), wide_target, 0.16);
+        let nav_t = ctx.animate_bool_with_time(Id::unique("left_nav_expand_anim"), wide_target, 0.16);
         let left_rail_w = animated_left_nav_width(nav_t, is_narrow_w);
         // Switch content halfway through the slide so labels never render in a 62 px column.
         let wide_nav = nav_t >= 0.5;
-        ctx.data_mut(|d| d.insert_temp(Id::new(LEFT_NAV_WIDTH_KEY), left_rail_w));
+        ctx.data_mut(|d| d.insert_temp(Id::unique(LEFT_NAV_WIDTH_KEY), left_rail_w));
 
         let frame = WorkspaceFrame {
             density,
@@ -368,26 +369,26 @@ impl ZaloGuiApp {
             left_rail_w,
             wide_nav,
         };
-        self.render_left_nav(ctx, pal, frame);
+        self.render_left_nav(root, pal, frame);
 
-        self.render_floating_note(ctx, pal);
-        if self.render_workspace_page(ctx, pal) {
+        self.render_floating_note(root, pal);
+        if self.render_workspace_page(root, pal) {
             return;
         }
         // 2. CONVERSATION LIST SIDEBAR (Responsive width, auto-adapts on resize)
         let widths = super::responsive::conversation_sidebar_widths(screen_w, sidebar_is_rail, left_rail_w);
-        self.render_conversation_sidebar(ctx, pal, frame, widths);
+        self.render_conversation_sidebar(root, pal, frame, widths);
 
         let sel = self.chat_selection();
 
-        let drawer = self.info_drawer_frame(ctx, screen_w);
+        let drawer = self.info_drawer_frame(root, screen_w);
 
         self.preload_group_workspace(&sel.thread_meta, drawer.show);
-        let (open_chat_member, view_profile_member) = self.render_info_drawer(ctx, pal, &sel, drawer);
+        let (open_chat_member, view_profile_member) = self.render_info_drawer(root, pal, &sel, drawer);
         self.apply_drawer_member_picks(open_chat_member, view_profile_member);
 
         // 4. CENTRAL CHAT AREA (Clean Header, Messages Stream, Icon Toolbar)
-        self.render_chat_central(ctx, pal, frame, sel, drawer.overlay_mode);
+        self.render_chat_central(root, pal, frame, sel, drawer.overlay_mode);
 
         self.render_workspace_overlays(ctx, pal);
         self.render_pending_delete_thread_confirm(ctx, pal);
@@ -396,10 +397,11 @@ impl ZaloGuiApp {
     }
 
     /// Docked or overlay placement of the info drawer for this frame, its slide and its width.
-    fn info_drawer_frame(&mut self, ctx: &egui::Context, screen_w: f32) -> InfoDrawerFrame {
+    fn info_drawer_frame(&mut self, root: &egui::Ui, screen_w: f32) -> InfoDrawerFrame {
+        let ctx = root.ctx();
         // 3. COLLAPSIBLE RIGHT CONVERSATION INFO DRAWER (docked if chat keeps MIN_CHAT_WIDTH, else overlay)
         let drawer_overlay_mode =
-            !super::responsive::drawer_docks(screen_w, ctx.available_rect().width());
+            !super::responsive::drawer_docks(screen_w, root.available_rect_before_wrap().width());
         if self.drawer_overlay_last != Some(drawer_overlay_mode) {
             self.info_drawer_open = super::responsive::drawer_open_after_mode_change(
                 self.drawer_overlay_last,
@@ -411,7 +413,7 @@ impl ZaloGuiApp {
         }
         let drawer_slide_t = self.anim_bool(
             ctx,
-            Id::new("info_drawer_slide"),
+            Id::unique("info_drawer_slide"),
             self.info_drawer_open && drawer_overlay_mode,
             0.16,
         );
@@ -430,31 +432,30 @@ impl ZaloGuiApp {
     }
 
     /// Navigation rail (or labeled source list on wide windows) at the far left.
-    fn render_left_nav(&mut self, ctx: &egui::Context, pal: &ThemePalette, frame: WorkspaceFrame) {
+    fn render_left_nav(&mut self, root: &mut egui::Ui, pal: &ThemePalette, frame: WorkspaceFrame) {
+        let ctx = &root.ctx().clone();
         let WorkspaceFrame { is_narrow_w, nav_can_expand, left_rail_w, wide_nav, .. } = frame;
-        egui::SidePanel::left("left_nav")
+        egui::Panel::left("left_nav")
             .resizable(false)
-            .exact_width(left_rail_w)
+            .exact_size(left_rail_w)
             .frame(
-                egui::Frame::none()
+                egui::Frame::new()
                     .fill(pal.bg_app)
                     .inner_margin(if wide_nav {
-                        Margin::symmetric(10.0, 12.0)
+                        Margin::symmetric(10, 12)
                     } else {
-                        Margin::symmetric(if is_narrow_w { 4.0 } else { 8.0 }, 14.0)
+                        Margin::from(Vec2::new(if is_narrow_w { 4.0 } else { 8.0 }, 14.0))
                     })
-                    .stroke(Stroke::new(1.0_f32, pal.border)),
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .stroke_inside(),
             )
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 if (self.page == Page::Notes && self.notes_ui.editor_open) || self.tasks_ui.editor.is_some() { ui.disable(); }
                 let nav_scrolls = ui.available_height() < if wide_nav { 400.0 } else { 500.0 };
                 let nav_scroll = egui::ScrollArea::vertical()
                     .id_salt("left_nav_scroll")
                     .auto_shrink([false, true])
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
-                if nav_scrolls {
-                    ui.visuals_mut().clip_rect_margin = 8.0;
-                }
                 if wide_nav {
                     if nav_scrolls {
                         nav_scroll.show(ui, |ui| self.render_source_list_nav(ui, ctx, pal));
@@ -519,7 +520,7 @@ impl ZaloGuiApp {
                     if is_msg_nav {
                         ui.painter().rect_filled(
                             nav1_rect,
-                            Rounding::same(11.0),
+                            CornerRadius::same(11),
                             pal.primary.linear_multiply(0.18),
                         );
                         let pill = Rect::from_min_size(
@@ -527,10 +528,10 @@ impl ZaloGuiApp {
                             Vec2::new(3.5, 20.0),
                         );
                         ui.painter()
-                            .rect_filled(pill, Rounding::same(2.0), pal.primary);
+                            .rect_filled(pill, CornerRadius::same(2), pal.primary);
                     } else if nav1_resp.hovered() {
                         ui.painter()
-                            .rect_filled(nav1_rect, Rounding::same(11.0), pal.bg_hover);
+                            .rect_filled(nav1_rect, CornerRadius::same(11), pal.bg_hover);
                     }
                     draw_icon_chat_nav(
                         ui.painter(),
@@ -562,13 +563,14 @@ impl ZaloGuiApp {
                         );
                         ui.painter().rect_filled(
                             badge_rect,
-                            Rounding::same(7.5),
+                            CornerRadius::same(8),
                             pal.danger,
                         );
                         ui.painter().rect_stroke(
                             badge_rect,
-                            Rounding::same(7.5),
+                            CornerRadius::same(8),
                             Stroke::new(1.2_f32, pal.bg_app),
+                            egui::StrokeKind::Middle,
                         );
                         ui.painter().text(
                             badge_rect.center(),
@@ -601,7 +603,7 @@ impl ZaloGuiApp {
                     if is_contacts_nav {
                         ui.painter().rect_filled(
                             nav2_rect,
-                            Rounding::same(11.0),
+                            CornerRadius::same(11),
                             pal.primary.linear_multiply(0.18),
                         );
                         let pill = Rect::from_min_size(
@@ -609,10 +611,10 @@ impl ZaloGuiApp {
                             Vec2::new(3.5, 20.0),
                         );
                         ui.painter()
-                            .rect_filled(pill, Rounding::same(2.0), pal.primary);
+                            .rect_filled(pill, CornerRadius::same(2), pal.primary);
                     } else if nav2_resp.hovered() {
                         ui.painter()
-                            .rect_filled(nav2_rect, Rounding::same(11.0), pal.bg_hover);
+                            .rect_filled(nav2_rect, CornerRadius::same(11), pal.bg_hover);
                     }
                     draw_icon_contacts(
                         ui.painter(),
@@ -640,12 +642,12 @@ impl ZaloGuiApp {
                     if is_cloud_selected {
                         ui.painter().rect_filled(
                             nav3_rect,
-                            Rounding::same(11.0),
+                            CornerRadius::same(11),
                             pal.primary.linear_multiply(0.18),
                         );
                     } else if nav3_resp.hovered() {
                         ui.painter()
-                            .rect_filled(nav3_rect, Rounding::same(11.0), pal.bg_hover);
+                            .rect_filled(nav3_rect, CornerRadius::same(11), pal.bg_hover);
                     }
                     if is_cloud_selected {
                         let pill = Rect::from_min_size(
@@ -653,7 +655,7 @@ impl ZaloGuiApp {
                             Vec2::new(3.5, 20.0),
                         );
                         ui.painter()
-                            .rect_filled(pill, Rounding::same(2.0), pal.primary);
+                            .rect_filled(pill, CornerRadius::same(2), pal.primary);
                     }
                     draw_icon_cloud(
                         ui.painter(),
@@ -682,7 +684,7 @@ impl ZaloGuiApp {
                         if self.page == Page::Feed {
                             ui.painter().rect_filled(
                                 nav4_rect,
-                                Rounding::same(11.0),
+                                CornerRadius::same(11),
                                 pal.primary.linear_multiply(0.18),
                             );
                             let pill = Rect::from_min_size(
@@ -690,10 +692,10 @@ impl ZaloGuiApp {
                                 Vec2::new(3.5, 20.0),
                             );
                             ui.painter()
-                                .rect_filled(pill, Rounding::same(2.0), pal.primary);
+                                .rect_filled(pill, CornerRadius::same(2), pal.primary);
                         } else if nav4_resp.hovered() {
                             ui.painter()
-                                .rect_filled(nav4_rect, Rounding::same(11.0), pal.bg_hover);
+                                .rect_filled(nav4_rect, CornerRadius::same(11), pal.bg_hover);
                         }
                         draw_icon_feed(
                             ui.painter(),
@@ -737,7 +739,7 @@ impl ZaloGuiApp {
                             ui.allocate_exact_size(Vec2::new(40.0, 40.0), Sense::click());
                         if exp_resp.hovered() {
                             ui.painter()
-                                .rect_filled(exp_rect, Rounding::same(10.0), pal.bg_hover);
+                                .rect_filled(exp_rect, CornerRadius::same(10), pal.bg_hover);
                         }
                         draw_icon_sidebar_toggle(
                             ui.painter(),
@@ -770,7 +772,7 @@ impl ZaloGuiApp {
                     if self.sync_popover_open {
                         ui.painter().rect_filled(
                             sync_rect,
-                            Rounding::same(11.0),
+                            CornerRadius::same(11),
                             pal.primary.linear_multiply(0.18),
                         );
                         let pill = Rect::from_min_size(
@@ -778,10 +780,10 @@ impl ZaloGuiApp {
                             Vec2::new(3.5, 20.0),
                         );
                         ui.painter()
-                            .rect_filled(pill, Rounding::same(2.0), pal.primary);
+                            .rect_filled(pill, CornerRadius::same(2), pal.primary);
                     } else if sync_resp.hovered() {
                         ui.painter()
-                            .rect_filled(sync_rect, Rounding::same(11.0), pal.bg_hover);
+                            .rect_filled(sync_rect, CornerRadius::same(11), pal.bg_hover);
                     }
                     if phone_busy {
                         let ring_center = sync_rect.center();
@@ -877,12 +879,12 @@ impl ZaloGuiApp {
                     if self.settings_modal_open {
                         ui.painter().rect_filled(
                             set_rect,
-                            Rounding::same(10.0),
+                            CornerRadius::same(10),
                             pal.primary.linear_multiply(0.18),
                         );
                     } else if set_resp.hovered() {
                         ui.painter()
-                            .rect_filled(set_rect, Rounding::same(10.0), pal.bg_hover);
+                            .rect_filled(set_rect, CornerRadius::same(10), pal.bg_hover);
                     }
                     draw_icon_settings(
                         ui.painter(),
@@ -933,9 +935,10 @@ impl ZaloGuiApp {
 
     /// Draw a page that replaces the chat workspace (tasks, notes, contacts, feed) with the overlays it
     /// keeps. Returns `true` when such a page was drawn and the workspace must stop here.
-    fn render_workspace_page(&mut self, ctx: &egui::Context, pal: &ThemePalette) -> bool {
+    fn render_workspace_page(&mut self, root: &mut egui::Ui, pal: &ThemePalette) -> bool {
+        let ctx = &root.ctx().clone();
         if self.page == Page::Tasks {
-            self.render_personal_tasks(ctx, pal);
+            self.render_personal_tasks(root, pal);
             self.render_image_viewer_modal(ctx, pal);
             if self.tasks_ui.editor.is_some() {
                 self.render_toast_overlay(ctx, pal);
@@ -951,7 +954,7 @@ impl ZaloGuiApp {
             return true;
         }
         if self.page == Page::Notes {
-            self.render_personal_notes(ctx, pal);
+            self.render_personal_notes(root, pal);
             self.render_image_viewer_modal(ctx, pal);
             self.render_profile_popover(ctx, pal);
             self.render_sync_popover(ctx, pal);
@@ -962,7 +965,7 @@ impl ZaloGuiApp {
             return true;
         }
         if self.page == Page::Contacts {
-            self.render_contacts_page(ctx, pal);
+            self.render_contacts_page(root, pal);
             self.render_profile_popover(ctx, pal);
             self.render_sync_popover(ctx, pal);
             self.render_wipe_confirm(ctx, pal);
@@ -982,7 +985,7 @@ impl ZaloGuiApp {
             return true;
         }
         if self.page == Page::Feed {
-            self.render_feed_page(ctx, pal);
+            self.render_feed_page(root, pal);
             self.render_profile_popover(ctx, pal);
             self.render_sync_popover(ctx, pal);
             self.render_wipe_confirm(ctx, pal);
@@ -1007,11 +1010,12 @@ impl ZaloGuiApp {
     /// Conversation list (or its avatar rail) beside the navigation.
     fn render_conversation_sidebar(
         &mut self,
-        ctx: &egui::Context,
+        root: &mut egui::Ui,
         pal: &ThemePalette,
         frame: WorkspaceFrame,
         widths: super::responsive::ConversationSidebarWidths,
     ) {
+        let ctx = &root.ctx().clone();
         let WorkspaceFrame { density, is_narrow_w, sidebar_is_rail, .. } = frame;
         let super::responsive::ConversationSidebarWidths {
             id: sidebar_id,
@@ -1019,23 +1023,24 @@ impl ZaloGuiApp {
             max_w: sidebar_safe_max_w,
             default_w: sidebar_default_w,
         } = widths;
-        egui::SidePanel::left(sidebar_id)
+        egui::Panel::left(sidebar_id)
             .resizable(!sidebar_is_rail)
-            .default_width(sidebar_default_w)
-            .width_range(sidebar_min_w..=sidebar_safe_max_w)
+            .default_size(sidebar_default_w)
+            .size_range(sidebar_min_w..=sidebar_safe_max_w)
             .frame(
-                egui::Frame::none()
+                egui::Frame::new()
                     .fill(pal.bg_sidebar)
-                    .stroke(Stroke::new(1.0_f32, pal.border)),
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .stroke_inside(),
             )
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 ui.set_min_width(ui.available_width());
-                egui::Frame::none()
+                egui::Frame::new()
                     .inner_margin(Margin {
-                        left: if sidebar_is_rail { 4.0 } else { 12.0 },
-                        right: if sidebar_is_rail { 4.0 } else { 12.0 },
-                        top: 12.0,
-                        bottom: 8.0,
+                        left: if sidebar_is_rail { 4 } else { 12 },
+                        right: if sidebar_is_rail { 4 } else { 12 },
+                        top: 12,
+                        bottom: 8,
                     })
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
@@ -1046,7 +1051,7 @@ impl ZaloGuiApp {
                                     ui.allocate_exact_size(Vec2::new(42.0, 30.0), Sense::click());
                                 ui.painter().rect_filled(
                                     exp_r,
-                                    Rounding::same(8.0),
+                                    CornerRadius::same(8),
                                     if exp_resp.hovered() {
                                         pal.bg_hover
                                     } else {
@@ -1055,8 +1060,9 @@ impl ZaloGuiApp {
                                 );
                                 ui.painter().rect_stroke(
                                     exp_r,
-                                    Rounding::same(8.0),
+                                    CornerRadius::same(8),
                                     Stroke::new(1.0_f32, pal.border),
+                                    egui::StrokeKind::Inside,
                                 );
                                 ui.painter().text(
                                     exp_r.center(),
@@ -1088,11 +1094,12 @@ impl ZaloGuiApp {
                                 let (srch_r, srch_resp) =
                                     ui.allocate_exact_size(Vec2::new(42.0, 32.0), Sense::click());
                                 ui.painter()
-                                    .rect_filled(srch_r, Rounding::same(8.0), pal.bg_input);
+                                    .rect_filled(srch_r, CornerRadius::same(8), pal.bg_input);
                                 ui.painter().rect_stroke(
                                     srch_r,
-                                    Rounding::same(8.0),
+                                    CornerRadius::same(8),
                                     Stroke::new(1.0_f32, pal.border),
+                                    egui::StrokeKind::Inside,
                                 );
                                 draw_icon_search(
                                     ui.painter(),
@@ -1124,7 +1131,7 @@ impl ZaloGuiApp {
                                 );
                                 ui.painter().rect_filled(
                                     sbox_rect,
-                                    Rounding::same(16.0),
+                                    CornerRadius::same(16),
                                     pal.bg_input,
                                 );
                                 let edit_min_x = sbox_rect.left() + 30.0;
@@ -1148,8 +1155,8 @@ impl ZaloGuiApp {
                                 let s_resp = edit_ui
                                     .add(
                                         egui::TextEdit::singleline(&mut self.acct.dialogs.search_query)
-                                            .id(Id::new("sidebar_search_input"))
-                                            .frame(false)
+                                            .id(Id::unique("sidebar_search_input"))
+                                            .frame(PLAIN_TEXT_FRAME)
                                             .clip_text(true)
                                             .hint_text("Tìm kiếm")
                                             .desired_width(edit_rect.width()),
@@ -1160,7 +1167,7 @@ impl ZaloGuiApp {
                                 let search_active = s_resp.has_focus() || has_q;
                                 ui.painter().rect_stroke(
                                     sbox_rect,
-                                    Rounding::same(16.0),
+                                    CornerRadius::same(16),
                                     Stroke::new(
                                         if s_resp.has_focus() { 1.3_f32 } else { 1.0_f32 },
                                         if search_active {
@@ -1173,6 +1180,7 @@ impl ZaloGuiApp {
                                             pal.border
                                         },
                                     ),
+                                    egui::StrokeKind::Inside,
                                 );
                                 draw_icon_search(
                                     ui.painter(),
@@ -1231,7 +1239,7 @@ impl ZaloGuiApp {
                                     );
                                     let clr_resp = ui.interact(
                                         clr_rect,
-                                        Id::new("sidebar_search_clear_btn"),
+                                        Id::unique("sidebar_search_clear_btn"),
                                         Sense::click(),
                                     );
                                     if clr_resp.hovered() {
@@ -1266,7 +1274,7 @@ impl ZaloGuiApp {
                                     ui.allocate_exact_size(Vec2::new(32.0, 32.0), Sense::click());
                                 ui.painter().rect_filled(
                                     add_rect,
-                                    Rounding::same(8.0),
+                                    CornerRadius::same(8),
                                     if self.acct.dialogs.phone_modal_open {
                                         pal.primary.linear_multiply(0.22)
                                     } else if add_resp.hovered() {
@@ -1277,7 +1285,7 @@ impl ZaloGuiApp {
                                 );
                                 ui.painter().rect_stroke(
                                     add_rect,
-                                    Rounding::same(8.0),
+                                    CornerRadius::same(8),
                                     Stroke::new(
                                         1.0_f32,
                                         if self.acct.dialogs.phone_modal_open || add_resp.hovered() {
@@ -1286,6 +1294,7 @@ impl ZaloGuiApp {
                                             pal.border
                                         },
                                     ),
+                                    egui::StrokeKind::Inside,
                                 );
                                 draw_icon_user_plus(
                                     ui.painter(),
@@ -1319,7 +1328,7 @@ impl ZaloGuiApp {
                                     ui.allocate_exact_size(Vec2::new(28.0, 32.0), Sense::click());
                                 ui.painter().rect_filled(
                                     col_rect,
-                                    Rounding::same(8.0),
+                                    CornerRadius::same(8),
                                     if col_resp.hovered() {
                                         pal.bg_hover
                                     } else {
@@ -1328,8 +1337,9 @@ impl ZaloGuiApp {
                                 );
                                 ui.painter().rect_stroke(
                                     col_rect,
-                                    Rounding::same(8.0),
+                                    CornerRadius::same(8),
                                     Stroke::new(1.0_f32, pal.border),
+                                    egui::StrokeKind::Inside,
                                 );
                                 ui.painter().text(
                                     col_rect.center(),
@@ -1356,14 +1366,15 @@ impl ZaloGuiApp {
                                 ui.horizontal_wrapped(|ui| {
                                     ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
                                     for chip in &active_search_chips {
-                                        egui::Frame::none()
+                                        egui::Frame::new()
                                             .fill(pal.soft_tint(pal.primary))
                                             .stroke(Stroke::new(
                                                 0.8_f32,
                                                 pal.soft_stroke(pal.primary),
                                             ))
-                                            .rounding(Rounding::same(6.0))
-                                            .inner_margin(Margin::symmetric(6.0, 2.0))
+                                            .corner_radius(CornerRadius::same(6))
+                                            .inner_margin(Margin::symmetric(6, 2))
+                                            .stroke_inside()
                                             .show(ui, |ui| {
                                                 ui.label(
                                                     RichText::new(chip)
@@ -1500,7 +1511,7 @@ impl ZaloGuiApp {
                                         ui.horizontal(|ui| {
                                             for (filter, label, badge_unread) in tab_defs {
                                                 let active = self.thread_filter == filter;
-                                                let text_w = ui.fonts(|f| {
+                                                let text_w = ui.fonts_mut(|f| {
                                                     f.layout_no_wrap(
                                                         label.clone(),
                                                         FontId::proportional(tab_font_size),
@@ -1515,7 +1526,7 @@ impl ZaloGuiApp {
                                                             badge_unread,
                                                             99,
                                                         );
-                                                    let label_w = ui.fonts(|f| {
+                                                    let label_w = ui.fonts_mut(|f| {
                                                         f.layout_no_wrap(
                                                             badge_txt.clone(),
                                                             role_font(TextRole::Caption),
@@ -1569,7 +1580,7 @@ impl ZaloGuiApp {
                                                     );
                                                     ui.painter().rect_filled(
                                                         badge_rect,
-                                                        Rounding::same(super::responsive::BADGE_PILL_HEIGHT * 0.5),
+                                                        CornerRadius::from(super::responsive::BADGE_PILL_HEIGHT * 0.5),
                                                         pal.danger,
                                                     );
                                                     ui.painter().text(
@@ -1659,7 +1670,7 @@ impl ZaloGuiApp {
                                 if pinned_cnt > 0 {
                                     let full_lbl = format!("Đã ghim ({pinned_cnt})");
                                     let short_lbl = format!("Ghim ({pinned_cnt})");
-                                    let (full_w, short_w) = ui.fonts(|f| {
+                                    let (full_w, short_w) = ui.fonts_mut(|f| {
                                         (
                                             f.layout_no_wrap(full_lbl.clone(), role_font(TextRole::Caption), pal.text_muted).size().x,
                                             f.layout_no_wrap(short_lbl.clone(), role_font(TextRole::Caption), pal.text_muted).size().x,
@@ -1766,7 +1777,7 @@ impl ZaloGuiApp {
                         ui.add_space(10.0);
                         let chip_text = format!("Người lạ ({})", sidebar_stranger_box.count);
                         let font = role_font(TextRole::Label);
-                        let text_w = ui.fonts(|f| {
+                        let text_w = ui.fonts_mut(|f| {
                             f.layout_no_wrap(chip_text.clone(), font.clone(), pal.primary)
                                 .size()
                                 .x
@@ -1779,7 +1790,7 @@ impl ZaloGuiApp {
                         } else {
                             pal.primary.linear_multiply(0.14)
                         };
-                        ui.painter().rect_filled(chip_rect, Rounding::same(12.0), chip_bg);
+                        ui.painter().rect_filled(chip_rect, CornerRadius::same(12), chip_bg);
                         ui.painter().text(
                             Pos2::new(chip_rect.left() + 10.0, chip_rect.center().y),
                             egui::Align2::LEFT_CENTER,
@@ -1819,12 +1830,13 @@ impl ZaloGuiApp {
 
                 if is_phone_like_query {
                     let raw_q = self.acct.dialogs.search_query.trim().to_string();
-                    egui::Frame::none()
+                    egui::Frame::new()
                         .fill(pal.primary.linear_multiply(0.14))
                         .stroke(Stroke::new(1.0_f32, pal.primary))
-                        .rounding(Rounding::same(9.0))
-                        .inner_margin(Margin::symmetric(10.0, 7.0))
-                        .outer_margin(Margin::symmetric(8.0, 4.0))
+                        .corner_radius(CornerRadius::same(9))
+                        .inner_margin(Margin::symmetric(10, 7))
+                        .outer_margin(Margin::symmetric(8, 4))
+                        .stroke_inside()
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 let (ir, _) =
@@ -1856,7 +1868,7 @@ impl ZaloGuiApp {
                                             .strong(),
                                     )
                                     .fill(pal.primary)
-                                    .rounding(Rounding::same(6.0));
+                                    .corner_radius(CornerRadius::same(6));
                                     if ui
                                         .add(btn)
                                         .on_hover_cursor(CursorIcon::PointingHand)
@@ -2239,8 +2251,8 @@ impl ZaloGuiApp {
                                 Color32::TRANSPARENT
                             };
 
-                            ui.painter().rect_filled(row_rect, Rounding::same(10.0), bg);
-                            paint_focus_ring(ui, &row_resp, row_rect, Rounding::same(10.0), pal);
+                            ui.painter().rect_filled(row_rect, CornerRadius::same(10), bg);
+                            paint_focus_ring(ui, &row_resp, row_rect, CornerRadius::same(10), pal);
                             if is_selected && self.scroll_to_selected_thread {
                                 self.scroll_to_selected_thread = false;
                                 row_resp.scroll_to_me(None);
@@ -2349,7 +2361,7 @@ impl ZaloGuiApp {
                                 let tw = if row_time.is_empty() {
                                     0.0
                                 } else {
-                                    ui.fonts(|f| {
+                                    ui.fonts_mut(|f| {
                                         f.layout_no_wrap(
                                             row_time.clone(),
                                             role_font(TextRole::Caption),
@@ -2504,7 +2516,7 @@ impl ZaloGuiApp {
                                     self.acct.thread_data.reaction_unread_counts.get(&t.id).copied().unwrap_or(0);
                                 let has_draft = self.acct.drafts.draft_threads.contains(&t.id);
                                 let pill_label_w = |label: &str| {
-                                    ui.fonts(|f| {
+                                    ui.fonts_mut(|f| {
                                         f.layout_no_wrap(
                                             label.to_string(),
                                             role_font(TextRole::Caption),
@@ -2591,7 +2603,7 @@ impl ZaloGuiApp {
                                     );
                                     ui.painter().rect_filled(
                                         b_rect,
-                                        Rounding::same(pill_h * 0.5),
+                                        CornerRadius::from(pill_h * 0.5),
                                         rp.primary,
                                     );
                                     ui.painter().text(
@@ -2616,7 +2628,7 @@ impl ZaloGuiApp {
                                     );
                                     ui.painter().rect_filled(
                                         r_rect,
-                                        Rounding::same(pill_h * 0.5),
+                                        CornerRadius::from(pill_h * 0.5),
                                         rgb(fixed::REACTION_PINK),
                                     );
                                     let inner_left = r_rect.left() + super::responsive::BADGE_PILL_PAD_X;
@@ -2688,7 +2700,7 @@ impl ZaloGuiApp {
                                         tgroup_cl,
                                         !is_user_pinned,
                                     ));
-                                    ui.close_menu();
+                                    ui.close();
                                 }
 
                                 if self.settings.split_priority_inbox && !is_hidden {
@@ -2711,7 +2723,7 @@ impl ZaloGuiApp {
                                             tgroup_cl,
                                             !is_archived_now,
                                         ));
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                 }
 
@@ -2736,7 +2748,7 @@ impl ZaloGuiApp {
                                                         tid_cl.clone(),
                                                         next_lbl,
                                                     ));
-                                                ui.close_menu();
+                                                ui.close();
                                             }
                                         }
                                         if !cur_labels.is_empty() {
@@ -2753,14 +2765,14 @@ impl ZaloGuiApp {
                                                 pending_ctx_action = Some(
                                                     ThreadCtxAction::SetLabel(tid_cl.clone(), None),
                                                 );
-                                                ui.close_menu();
+                                                ui.close();
                                             }
                                         }
                                         context_menu_divider(ui, pal);
                                         for title in ["+ Thêm phân loại", "Quản lý phân loại"] {
                                             if ui.button(title).clicked() {
                                                 pending_ctx_action = Some(ThreadCtxAction::ManageLabels(title == "+ Thêm phân loại"));
-                                                ui.close_menu();
+                                                ui.close();
                                             }
                                         }
                                     },
@@ -2808,7 +2820,7 @@ impl ZaloGuiApp {
                                                             !has,
                                                         ),
                                                     );
-                                                    ui.close_menu();
+                                                    ui.close();
                                                 }
                                             }
                                         },
@@ -2833,7 +2845,7 @@ impl ZaloGuiApp {
                                         tgroup_cl,
                                         !unread_now,
                                     ));
-                                    ui.close_menu();
+                                    ui.close();
                                 }
 
                                 context_menu_divider(ui, pal);
@@ -2854,7 +2866,7 @@ impl ZaloGuiApp {
                                             None,
                                             "Đã mở lại thông báo hội thoại".into(),
                                         ));
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                 } else {
                                     ui.menu_button(
@@ -2891,7 +2903,7 @@ impl ZaloGuiApp {
                                                                 "🔕 Đã tắt thông báo ({opt_label})"
                                                             ),
                                                         ));
-                                                    ui.close_menu();
+                                                    ui.close();
                                                 }
                                             }
                                         },
@@ -2911,7 +2923,7 @@ impl ZaloGuiApp {
                                         tgroup_cl,
                                         !is_hidden,
                                     ));
-                                    ui.close_menu();
+                                    ui.close();
                                 }
 
                                 if context_menu_item(
@@ -2924,7 +2936,7 @@ impl ZaloGuiApp {
                                 .clicked()
                                 {
                                     pending_ctx_action = Some(ThreadCtxAction::OpenSchedule(i));
-                                    ui.close_menu();
+                                    ui.close();
                                 }
 
                                 context_menu_divider(ui, pal);
@@ -2944,7 +2956,7 @@ impl ZaloGuiApp {
                                         tgroup_cl,
                                         last_msg_id_cl.clone(),
                                     ));
-                                    ui.close_menu();
+                                    ui.close();
                                 }
 
                                 if tgroup_cl
@@ -2962,7 +2974,7 @@ impl ZaloGuiApp {
                                         tid_cl.clone(),
                                         tname_cl.clone(),
                                     ));
-                                    ui.close_menu();
+                                    ui.close();
                                 }
 
                                 context_menu_divider(ui, pal);
@@ -2972,7 +2984,7 @@ impl ZaloGuiApp {
                                 {
                                     pending_ctx_action =
                                         Some(ThreadCtxAction::ReportConv(tname_cl.clone()));
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                             });
 
@@ -3024,7 +3036,7 @@ impl ZaloGuiApp {
                                 if r_resp.hovered() {
                                     ui.painter().rect_filled(
                                         r_rect,
-                                        Rounding::same(10.0),
+                                        CornerRadius::same(10),
                                         pal.bg_hover,
                                     );
                                 }
@@ -3591,11 +3603,12 @@ impl ZaloGuiApp {
     /// whose profile to show, both picked inside the drawer this frame.
     fn render_info_drawer(
         &mut self,
-        ctx: &egui::Context,
+        root: &mut egui::Ui,
         pal: &ThemePalette,
         sel: &ChatSelection,
         drawer: InfoDrawerFrame,
     ) -> (Option<crate::chat::SidebarMember>, Option<String>) {
+        let ctx = &root.ctx().clone();
         let thread_meta = &sel.thread_meta;
         let selected_is_oa = sel.selected_is_oa;
         let InfoDrawerFrame { overlay_mode: drawer_overlay_mode, slide_t: drawer_slide_t, show: show_info_drawer, width: drawer_w } = drawer;
@@ -3795,9 +3808,9 @@ impl ZaloGuiApp {
                         ui.set_clip_rect(drawer_rect);
                         ui.set_max_width(drawer_w);
                         // 0. Top Header ("Thông tin nhóm" / "Thông tin hội thoại") matching native Zalo
-                        egui::Frame::none()
+                        egui::Frame::new()
                             .fill(pal.bg_sidebar)
-                            .inner_margin(Margin::symmetric(14.0, 12.0))
+                            .inner_margin(Margin::symmetric(14, 12))
                             .show(ui, |ui| {
                                 ui.set_width((drawer_w - 28.0).max(160.0));
                                 ui.horizontal(|ui| {
@@ -3828,7 +3841,7 @@ impl ZaloGuiApp {
                                     if x_resp.hovered() {
                                         ui.painter().rect_filled(
                                             x_r,
-                                            Rounding::same(6.0),
+                                            CornerRadius::same(6),
                                             pal.bg_hover,
                                         );
                                     }
@@ -3879,14 +3892,14 @@ impl ZaloGuiApp {
                                     ui.add_space(10.0);
 
                                     // Name + Edit Alias Pencil button centered optically by measured text width
-                                    let rename_open_id = Id::new(("drw_rename_open", d_id.as_str()));
-                                    let rename_buf_id = Id::new(("drw_rename_buf", d_id.as_str()));
+                                    let rename_open_id = Id::unique(("drw_rename_open", d_id.as_str()));
+                                    let rename_buf_id = Id::unique(("drw_rename_buf", d_id.as_str()));
                                     let mut is_renaming: bool =
                                         ui.ctx().data(|d| d.get_temp(rename_open_id)).unwrap_or(false);
 
                                     let display_name = truncate_chars(d_name, 26);
                                     let measured_name_w = ui
-                                        .fonts(|f| {
+                                        .fonts_mut(|f| {
                                             f.layout_no_wrap(
                                                 display_name.to_string(),
                                                 role_font(TextRole::Title),
@@ -3962,7 +3975,7 @@ impl ZaloGuiApp {
                                             let te = ui.add(
                                                 egui::TextEdit::singleline(&mut buf)
                                                     .desired_width(drawer_w - 96.0)
-                                                    .margin(Margin::symmetric(6.0, 4.0)),
+                                                    .margin(Margin::symmetric(6, 4)),
                                             );
                                             let save_clicked = ui
                                                 .add(
@@ -3972,7 +3985,7 @@ impl ZaloGuiApp {
                                                             .color(Color32::WHITE),
                                                     )
                                                     .fill(pal.primary)
-                                                    .rounding(Rounding::same(6.0)),
+                                                    .corner_radius(CornerRadius::same(6)),
                                                 )
                                                 .clicked();
                                             let enter = te.lost_focus()
@@ -4255,7 +4268,7 @@ impl ZaloGuiApp {
                                             {
                                                 ui.ctx().data_mut(|d| {
                                                     d.insert_temp(
-                                                        Id::new(("drw_sec_members", d_id.as_str())),
+                                                        Id::unique(("drw_sec_members", d_id.as_str())),
                                                         true,
                                                     );
                                                 });
@@ -4289,7 +4302,7 @@ impl ZaloGuiApp {
                                             }
                                         }
 
-                                        let ext_id = Id::new(("drw_sec_ext", d_id.as_str()));
+                                        let ext_id = Id::unique(("drw_sec_ext", d_id.as_str()));
                                         let ext_open: bool = d_is_group
                                             && ui.ctx().data(|d| d.get_temp(ext_id)).unwrap_or(false);
                                         if draw_circle_action(
@@ -4305,7 +4318,7 @@ impl ZaloGuiApp {
                                                 resolve_group_manage_click(d_is_group, ext_open);
                                             if d_is_group {
                                                 let scroll_id =
-                                                    Id::new(("drw_sec_ext_scroll", d_id.as_str()));
+                                                    Id::unique(("drw_sec_ext_scroll", d_id.as_str()));
                                                 ui.ctx().data_mut(|d| {
                                                     d.insert_temp(ext_id, next_open);
                                                     if should_scroll {
@@ -4354,7 +4367,7 @@ impl ZaloGuiApp {
                                                 )
                                                 .fill(pal.bg_elevated)
                                                 .stroke(Stroke::new(1.0_f32, pal.border))
-                                                .rounding(Rounding::same(8.0)),
+                                                .corner_radius(CornerRadius::same(8)),
                                             )
                                             .on_hover_cursor(CursorIcon::PointingHand)
                                             .on_hover_text_named("Đồng bộ lại lịch sử hội thoại")
@@ -4405,7 +4418,7 @@ impl ZaloGuiApp {
                                                         pal.border
                                                     },
                                                 ))
-                                                .rounding(Rounding::same(8.0)),
+                                                .corner_radius(CornerRadius::same(8)),
                                             )
                                             .on_hover_cursor(CursorIcon::PointingHand)
                                             .on_hover_text_named("Lọc tin nhắn đã đánh dấu trong hội thoại")
@@ -4424,7 +4437,7 @@ impl ZaloGuiApp {
                                                 )
                                                 .fill(pal.bg_elevated)
                                                 .stroke(Stroke::new(1.0_f32, pal.border))
-                                                .rounding(Rounding::same(8.0)),
+                                                .corner_radius(CornerRadius::same(8)),
                                             )
                                             .on_hover_cursor(CursorIcon::PointingHand)
                                             .on_hover_text_named("Xem danh sách tin đã lưu")
@@ -4439,7 +4452,7 @@ impl ZaloGuiApp {
 
                         let (sep0_r, _) =
                             ui.allocate_exact_size(Vec2::new(drawer_w, 6.0), Sense::hover());
-                        ui.painter().rect_filled(sep0_r, Rounding::ZERO, pal.bg_app);
+                        ui.painter().rect_filled(sep0_r, CornerRadius::ZERO, pal.bg_app);
 
                         if d_is_group {
                             let group_members = self
@@ -4453,12 +4466,12 @@ impl ZaloGuiApp {
                                 })
                                 .unwrap_or_default();
                             let is_fetching = self.acct.thread_data.fetching_group_members.contains(d_id);
-                            let sec_mem_id = Id::new(("drw_sec_members", d_id.as_str()));
+                            let sec_mem_id = Id::unique(("drw_sec_members", d_id.as_str()));
                             let mut sec_mem_open: bool =
                                 ui.ctx().data(|d| d.get_temp(sec_mem_id)).unwrap_or(true);
 
-                            egui::Frame::none()
-                                .inner_margin(Margin::symmetric(16.0, 12.0))
+                            egui::Frame::new()
+                                .inner_margin(Margin::symmetric(16, 12))
                                 .show(ui, |ui| {
                                     let hdr_resp = ui
                                         .horizontal(|ui| {
@@ -4562,7 +4575,7 @@ impl ZaloGuiApp {
                                         )
                                         .fill(pal.soft_tint(pal.primary))
                                         .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)))
-                                        .rounding(Rounding::same(6.0));
+                                        .corner_radius(CornerRadius::same(6));
                                         if ui.add(load_btn).clicked() {
                                             if let Some(tx) = WORKER_TX.get() {
                                                 let _ = tx.send(WorkerCmd::FetchGroupMembers {
@@ -4714,20 +4727,20 @@ impl ZaloGuiApp {
 
                             let (sep_m, _) =
                                 ui.allocate_exact_size(Vec2::new(drawer_w, 6.0), Sense::hover());
-                            ui.painter().rect_filled(sep_m, Rounding::ZERO, pal.bg_app);
+                            ui.painter().rect_filled(sep_m, CornerRadius::ZERO, pal.bg_app);
                         }
 
                         // ── SECTION 2: Bảng tin nhóm / Bảng tin hội thoại (Zalo style) ──
                         {
-                            let sec_board_id = Id::new(("drw_sec_board", d_id.as_str()));
+                            let sec_board_id = Id::unique(("drw_sec_board", d_id.as_str()));
                             let mut sec_board_open: bool =
                                 ui.ctx().data(|d| d.get_temp(sec_board_id)).unwrap_or(true);
-                            let notes_expand_id = Id::new(("drw_board_notes", d_id.as_str()));
+                            let notes_expand_id = Id::unique(("drw_board_notes", d_id.as_str()));
                             let mut notes_expanded: bool =
                                 ui.ctx().data(|d| d.get_temp(notes_expand_id)).unwrap_or(false);
 
-                            egui::Frame::none()
-                                .inner_margin(Margin::symmetric(16.0, 12.0))
+                            egui::Frame::new()
+                                .inner_margin(Margin::symmetric(16, 12))
                                 .show(ui, |ui| {
                                     let hdr_resp = clickable_full_row(ui, pal, |ui| {
                                         ui.label(
@@ -4765,8 +4778,8 @@ impl ZaloGuiApp {
                                         // Row 1: Danh sách nhắc hẹn (crisp Lucide icon badge, non-selectable label)
                                         let rem_resp = clickable_full_row(ui, pal, |ui| {
                                             let (ir, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
-                                            ui.painter().rect_filled(ir, Rounding::same(8.0), pal.bg_elevated);
-                                            ui.painter().rect_stroke(ir, Rounding::same(8.0), Stroke::new(1.0_f32, pal.border));
+                                            ui.painter().rect_filled(ir, CornerRadius::same(8), pal.bg_elevated);
+                                            ui.painter().rect_stroke(ir, CornerRadius::same(8), Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
                                             draw_lucide_icon(ui.painter(), ir.center(), lucide::CLOCK, 13.5, pal.text_secondary);
                                             ui.add_space(6.0);
                                             ui.add(
@@ -4787,8 +4800,8 @@ impl ZaloGuiApp {
                                         // Row 2: Ghi chú, ghim, bình chọn
                                         let pin_note_resp = clickable_full_row(ui, pal, |ui| {
                                             let (ir, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
-                                            ui.painter().rect_filled(ir, Rounding::same(8.0), pal.bg_elevated);
-                                            ui.painter().rect_stroke(ir, Rounding::same(8.0), Stroke::new(1.0_f32, pal.border));
+                                            ui.painter().rect_filled(ir, CornerRadius::same(8), pal.bg_elevated);
+                                            ui.painter().rect_stroke(ir, CornerRadius::same(8), Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
                                             draw_lucide_icon(ui.painter(), ir.center(), lucide::FILE_TEXT, 13.5, pal.text_secondary);
                                             ui.add_space(6.0);
                                             ui.add(
@@ -4828,7 +4841,7 @@ impl ZaloGuiApp {
                                                 )
                                                 .fill(pal.bg_elevated)
                                                 .stroke(Stroke::new(1.0_f32, pal.border))
-                                                .rounding(Rounding::same(6.0))
+                                                .corner_radius(CornerRadius::same(6))
                                                 .min_size(Vec2::new(ui.available_width(), 0.0))
                                                 .wrap();
                                                 if ui
@@ -4847,17 +4860,17 @@ impl ZaloGuiApp {
 
                             let (sep_b, _) =
                                 ui.allocate_exact_size(Vec2::new(drawer_w, 6.0), Sense::hover());
-                            ui.painter().rect_filled(sep_b, Rounding::ZERO, pal.bg_app);
+                            ui.painter().rect_filled(sep_b, CornerRadius::ZERO, pal.bg_app);
                         }
 
                         // Group Workspace: ghi chú + thống kê + theo dõi (mặc định thu gọn dưới mục Bảng tin / Quản lý nhóm)
                         let ext_sec_open: bool = ui
                             .ctx()
-                            .data(|d| d.get_temp(Id::new(("drw_sec_ext", d_id.as_str()))))
+                            .data(|d| d.get_temp(Id::unique(("drw_sec_ext", d_id.as_str()))))
                             .unwrap_or(false)
                             || ui
                                 .ctx()
-                                .data(|d| d.get_temp(Id::new(("drw_board_notes", d_id.as_str()))))
+                                .data(|d| d.get_temp(Id::unique(("drw_board_notes", d_id.as_str()))))
                                 .unwrap_or(false);
                         if d_is_group && ext_sec_open {
                             let ws_id = d_id.clone();
@@ -4873,8 +4886,8 @@ impl ZaloGuiApp {
                                 .get(&ws_id)
                                 .cloned()
                                 .unwrap_or_default();
-                            let ws_resp = egui::Frame::none()
-                                .inner_margin(Margin::symmetric(16.0, 14.0))
+                            let ws_resp = egui::Frame::new()
+                                .inner_margin(Margin::symmetric(16, 14))
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         ui.label(
@@ -4949,7 +4962,7 @@ impl ZaloGuiApp {
                                         )
                                         .fill(pal.soft_tint(pal.primary))
                                         .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)))
-                                        .rounding(Rounding::same(6.0)),
+                                        .corner_radius(CornerRadius::same(6)),
                                     )
                                     .on_hover_cursor(CursorIcon::PointingHand)
                                     .clicked()
@@ -4965,7 +4978,7 @@ impl ZaloGuiApp {
                                         .hint_text("Ghi chú riêng cho nhóm này…")
                                         .desired_rows(3)
                                         .desired_width(f32::INFINITY)
-                                        .margin(Margin::symmetric(6.0, 4.0)),
+                                        .margin(Margin::symmetric(6, 4)),
                                 ))
                             };
                             if let Some(resp) = note_resp {
@@ -5077,7 +5090,7 @@ impl ZaloGuiApp {
                                                 );
                                                 ui.painter().rect_filled(
                                                     r,
-                                                    Rounding::same(3.0),
+                                                    CornerRadius::same(3),
                                                     if i == 6 {
                                                         pal.primary
                                                     } else {
@@ -5155,7 +5168,7 @@ impl ZaloGuiApp {
                                         let ie = egui::TextEdit::singleline(&mut watch_input)
                                             .hint_text("Thêm từ khóa, Enter để theo dõi…")
                                             .desired_width(ui.available_width() - 52.0)
-                                            .margin(Margin::symmetric(6.0, 3.0));
+                                            .margin(Margin::symmetric(6, 3));
                                         let iresp = ui.add(ie);
                                         let add_clicked = ui
                                             .add(
@@ -5323,7 +5336,7 @@ impl ZaloGuiApp {
                                                 )
                                                 .fill(pal.bg_elevated)
                                                 .stroke(Stroke::new(1.0_f32, pal.border))
-                                                .rounding(Rounding::same(6.0))
+                                                .corner_radius(CornerRadius::same(6))
                                                 .min_size(Vec2::new(ui.available_width(), 0.0))
                                                 .wrap();
                                                 if ui
@@ -5346,7 +5359,7 @@ impl ZaloGuiApp {
                                     )
                                     .fill(pal.soft_tint(pal.primary))
                                     .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)))
-                                    .rounding(Rounding::same(6.0))
+                                    .corner_radius(CornerRadius::same(6))
                                     .min_size(Vec2::new(ui.available_width(), 28.0));
                                     if ui
                                         .add(sum_btn)
@@ -5387,7 +5400,7 @@ impl ZaloGuiApp {
                                         });
                                     }
                                 });
-                            let scroll_id = Id::new(("drw_sec_ext_scroll", d_id.as_str()));
+                            let scroll_id = Id::unique(("drw_sec_ext_scroll", d_id.as_str()));
                             if ui.ctx().data(|d| d.get_temp::<bool>(scroll_id)).unwrap_or(false) {
                                 ui.ctx().data_mut(|d| d.remove::<bool>(scroll_id));
                                 let focus_rect = Rect::from_min_size(
@@ -5433,15 +5446,15 @@ impl ZaloGuiApp {
 
                         // ── SECTION 3: Ảnh/Video (4-column grid + "Xem tất cả" like native Zalo) ──
                         {
-                            let sec_media_id = Id::new(("drw_sec_media", d_id.as_str()));
+                            let sec_media_id = Id::unique(("drw_sec_media", d_id.as_str()));
                             let mut sec_media_open: bool =
                                 ui.ctx().data(|d| d.get_temp(sec_media_id)).unwrap_or(true);
-                            let all_media_id = Id::new(("drw_all_media", d_id.as_str()));
+                            let all_media_id = Id::unique(("drw_all_media", d_id.as_str()));
                             let mut show_all_media: bool =
                                 ui.ctx().data(|d| d.get_temp(all_media_id)).unwrap_or(false);
 
-                            egui::Frame::none()
-                                .inner_margin(Margin::symmetric(16.0, 12.0))
+                            egui::Frame::new()
+                                .inner_margin(Margin::symmetric(16, 12))
                                 .show(ui, |ui| {
                                     let hdr_resp = clickable_full_row(ui, pal, |ui| {
                                         ui.label(
@@ -5507,7 +5520,7 @@ impl ZaloGuiApp {
                                                             );
                                                         ui.painter().rect_filled(
                                                             cell_r,
-                                                            Rounding::same(8.0),
+                                                            CornerRadius::same(8),
                                                             pal.bg_elevated,
                                                         );
                                                         if let Some(tex) =
@@ -5515,7 +5528,7 @@ impl ZaloGuiApp {
                                                         {
                                                             crate::gui::mark_texture_used(tkey);
                                                             // Aspect-preserving center crop so portrait/landscape photos never stretch
-                                                            let [tw, th] = tex.size();
+                                                            let [tw, th] = tex.resolution();
                                                             let (tw, th) = (tw.max(1) as f32, th.max(1) as f32);
                                                             let uv = if tw > th {
                                                                 let frac = th / tw;
@@ -5534,7 +5547,7 @@ impl ZaloGuiApp {
                                                             };
                                                             egui::Image::new(tex)
                                                                 .uv(uv)
-                                                                .rounding(Rounding::same(8.0))
+                                                                .corner_radius(CornerRadius::same(8))
                                                                 .paint_at(ui, cell_r);
                                                         } else {
                                                             draw_icon_image(
@@ -5546,7 +5559,7 @@ impl ZaloGuiApp {
                                                         }
                                                         ui.painter().rect_stroke(
                                                             cell_r,
-                                                            Rounding::same(8.0),
+                                                            CornerRadius::same(8),
                                                             Stroke::new(
                                                                 1.0_f32,
                                                                 if cell_resp.hovered() {
@@ -5555,6 +5568,7 @@ impl ZaloGuiApp {
                                                                     pal.border
                                                                 },
                                                             ),
+                                                            egui::StrokeKind::Inside,
                                                         );
                                                         if cell_resp
                                                             .on_hover_cursor(CursorIcon::PointingHand)
@@ -5594,7 +5608,7 @@ impl ZaloGuiApp {
                                             )
                                             .fill(pal.bg_hover)
                                             .stroke(Stroke::new(1.0_f32, pal.border))
-                                            .rounding(Rounding::same(8.0))
+                                            .corner_radius(CornerRadius::same(8))
                                             .min_size(Vec2::new(drawer_w - 32.0, 30.0));
                                             if ui
                                                 .allocate_ui_with_layout(
@@ -5617,20 +5631,20 @@ impl ZaloGuiApp {
 
                             let (sep_media, _) =
                                 ui.allocate_exact_size(Vec2::new(drawer_w, 6.0), Sense::hover());
-                            ui.painter().rect_filled(sep_media, Rounding::ZERO, pal.bg_app);
+                            ui.painter().rect_filled(sep_media, CornerRadius::ZERO, pal.bg_app);
                         }
 
                         // ── SECTION 4: File (Colored file badges + "Xem tất cả" like native Zalo) ──
                         {
-                            let sec_file_id = Id::new(("drw_sec_file", d_id.as_str()));
+                            let sec_file_id = Id::unique(("drw_sec_file", d_id.as_str()));
                             let mut sec_file_open: bool =
                                 ui.ctx().data(|d| d.get_temp(sec_file_id)).unwrap_or(true);
-                            let all_file_id = Id::new(("drw_all_file", d_id.as_str()));
+                            let all_file_id = Id::unique(("drw_all_file", d_id.as_str()));
                             let mut show_all_files: bool =
                                 ui.ctx().data(|d| d.get_temp(all_file_id)).unwrap_or(false);
 
-                            egui::Frame::none()
-                                .inner_margin(Margin::symmetric(16.0, 12.0))
+                            egui::Frame::new()
+                                .inner_margin(Margin::symmetric(16, 12))
                                 .show(ui, |ui| {
                                     let hdr_resp = clickable_full_row(ui, pal, |ui| {
                                         ui.label(
@@ -5679,7 +5693,7 @@ impl ZaloGuiApp {
                                                         );
                                                         ui.painter().rect_filled(
                                                             icon_r,
-                                                            Rounding::same(8.0),
+                                                            CornerRadius::same(8),
                                                             *bcol,
                                                         );
                                                         if *badge == "PLAY" {
@@ -5786,7 +5800,7 @@ impl ZaloGuiApp {
                                             )
                                             .fill(pal.bg_hover)
                                             .stroke(Stroke::new(1.0_f32, pal.border))
-                                            .rounding(Rounding::same(8.0))
+                                            .corner_radius(CornerRadius::same(8))
                                             .min_size(Vec2::new(drawer_w - 32.0, 30.0));
                                             if ui
                                                 .allocate_ui_with_layout(
@@ -5809,20 +5823,20 @@ impl ZaloGuiApp {
 
                             let (sep_f, _) =
                                 ui.allocate_exact_size(Vec2::new(drawer_w, 6.0), Sense::hover());
-                            ui.painter().rect_filled(sep_f, Rounding::ZERO, pal.bg_app);
+                            ui.painter().rect_filled(sep_f, CornerRadius::ZERO, pal.bg_app);
                         }
 
                         // ── SECTION 5: Link (Title + blue domain + "Xem tất cả" like native Zalo) ──
                         {
-                            let sec_link_id = Id::new(("drw_sec_link", d_id.as_str()));
+                            let sec_link_id = Id::unique(("drw_sec_link", d_id.as_str()));
                             let mut sec_link_open: bool =
                                 ui.ctx().data(|d| d.get_temp(sec_link_id)).unwrap_or(true);
-                            let all_link_id = Id::new(("drw_all_link", d_id.as_str()));
+                            let all_link_id = Id::unique(("drw_all_link", d_id.as_str()));
                             let mut show_all_links: bool =
                                 ui.ctx().data(|d| d.get_temp(all_link_id)).unwrap_or(false);
 
-                            egui::Frame::none()
-                                .inner_margin(Margin::symmetric(16.0, 12.0))
+                            egui::Frame::new()
+                                .inner_margin(Margin::symmetric(16, 12))
                                 .show(ui, |ui| {
                                     let hdr_resp = clickable_full_row(ui, pal, |ui| {
                                         ui.label(
@@ -5871,13 +5885,14 @@ impl ZaloGuiApp {
                                                         );
                                                         ui.painter().rect_filled(
                                                             icon_r,
-                                                            Rounding::same(8.0),
+                                                            CornerRadius::same(8),
                                                             pal.bg_elevated,
                                                         );
                                                         ui.painter().rect_stroke(
                                                             icon_r,
-                                                            Rounding::same(8.0),
+                                                            CornerRadius::same(8),
                                                             Stroke::new(1.0_f32, pal.border),
+                                                            egui::StrokeKind::Inside,
                                                         );
                                                         ui.painter().text(
                                                             icon_r.center(),
@@ -5952,7 +5967,7 @@ impl ZaloGuiApp {
                                             )
                                             .fill(pal.bg_hover)
                                             .stroke(Stroke::new(1.0_f32, pal.border))
-                                            .rounding(Rounding::same(8.0))
+                                            .corner_radius(CornerRadius::same(8))
                                             .min_size(Vec2::new(drawer_w - 32.0, 30.0));
                                             if ui
                                                 .allocate_ui_with_layout(
@@ -5975,18 +5990,18 @@ impl ZaloGuiApp {
 
                             let (sep_l, _) =
                                 ui.allocate_exact_size(Vec2::new(drawer_w, 6.0), Sense::hover());
-                            ui.painter().rect_filled(sep_l, Rounding::ZERO, pal.bg_app);
+                            ui.painter().rect_filled(sep_l, CornerRadius::ZERO, pal.bg_app);
                         }
 
                         // ── SECTION 6: Thiết lập bảo mật (Tin nhắn tự xóa + Ẩn trò chuyện) ──
                         {
-                            let sec_sec_id = Id::new(("drw_sec_security", d_id.as_str()));
+                            let sec_sec_id = Id::unique(("drw_sec_security", d_id.as_str()));
                             let mut sec_sec_open: bool =
                                 ui.ctx().data(|d| d.get_temp(sec_sec_id)).unwrap_or(true);
                             let is_hidden = self.settings.hidden_threads.contains(d_id);
 
-                            egui::Frame::none()
-                                .inner_margin(Margin::symmetric(16.0, 12.0))
+                            egui::Frame::new()
+                                .inner_margin(Margin::symmetric(16, 12))
                                 .show(ui, |ui| {
                                     let hdr_resp = clickable_full_row(ui, pal, |ui| {
                                         ui.label(
@@ -6077,7 +6092,7 @@ impl ZaloGuiApp {
                                                     let sw_resp = sw_resp.widen_hit(ui);
                                                     ui.painter().rect_filled(
                                                         sw_r,
-                                                        Rounding::same(10.0),
+                                                        CornerRadius::same(10),
                                                         if is_hidden {
                                                             pal.primary
                                                         } else {
@@ -6126,16 +6141,16 @@ impl ZaloGuiApp {
 
                             let (sep_s, _) =
                                 ui.allocate_exact_size(Vec2::new(drawer_w, 6.0), Sense::hover());
-                            ui.painter().rect_filled(sep_s, Rounding::ZERO, pal.bg_app);
+                            ui.painter().rect_filled(sep_s, CornerRadius::ZERO, pal.bg_app);
                         }
 
                         if let Some((d_id2, _, _, _, _, _)) = &thread_meta {
                             let ws_id2 = d_id2.clone();
-                            let sec_scr_id = Id::new(("drw_sec_script", ws_id2.as_str()));
+                            let sec_scr_id = Id::unique(("drw_sec_script", ws_id2.as_str()));
                             let mut sec_scr_open: bool =
                                 ui.ctx().data(|d| d.get_temp(sec_scr_id)).unwrap_or(false);
-                            egui::Frame::none()
-                                .inner_margin(Margin::symmetric(16.0, 12.0))
+                            egui::Frame::new()
+                                .inner_margin(Margin::symmetric(16, 12))
                                 .show(ui, |ui| {
                                     let hdr_resp = clickable_full_row(ui, pal, |ui| {
                                         ui.label(
@@ -6171,12 +6186,12 @@ impl ZaloGuiApp {
 
                             let (sep_sc, _) =
                                 ui.allocate_exact_size(Vec2::new(drawer_w, 6.0), Sense::hover());
-                            ui.painter().rect_filled(sep_sc, Rounding::ZERO, pal.bg_app);
+                            ui.painter().rect_filled(sep_sc, CornerRadius::ZERO, pal.bg_app);
                         }
 
                         // ── SECTION 8: Báo xấu / Xoá lịch sử trò chuyện / Rời nhóm (Zalo style) ──
-                        egui::Frame::none()
-                            .inner_margin(Margin::symmetric(16.0, 12.0))
+                        egui::Frame::new()
+                            .inner_margin(Margin::symmetric(16, 12))
                             .show(ui, |ui| {
                                 let danger_col = pal.danger_text;
 
@@ -6261,9 +6276,9 @@ impl ZaloGuiApp {
 
                         ui.add(egui::Separator::default().spacing(1.0));
 
-                        egui::Frame::none()
+                        egui::Frame::new()
                             .fill(pal.bg_app)
-                            .inner_margin(Margin::symmetric(16.0, 12.0))
+                            .inner_margin(Margin::symmetric(16, 12))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.set_width(drawer_w - 40.0);
@@ -6304,7 +6319,7 @@ impl ZaloGuiApp {
                                         let id_resp = id_resp.widen_hit(ui);
                                         ui.painter().rect_filled(
                                             id_rect,
-                                            Rounding::same(5.0),
+                                            CornerRadius::same(5),
                                             if id_resp.hovered() { pal.bg_hover } else { pal.bg_elevated },
                                         );
                                         ui.painter().text(
@@ -6334,8 +6349,8 @@ impl ZaloGuiApp {
                             });
                 };
                 if drawer_overlay_mode {
-                    let screen = ctx.screen_rect();
-                    let top_offset = ctx.available_rect().top();
+                    let screen = ctx.content_rect();
+                    let top_offset = root.available_rect_before_wrap().top();
                     let avail_h = (screen.bottom() - top_offset).max(160.0);
                     let x_pos = egui::lerp(
                         (screen.right() + 12.0)..=(screen.right() - drawer_w),
@@ -6343,7 +6358,7 @@ impl ZaloGuiApp {
                     );
                     let backdrop_alpha = (110.0 * drawer_slide_t).round() as u8;
                     if backdrop_alpha > 0 {
-                        egui::Area::new(egui::Id::new("info_drawer_backdrop"))
+                        egui::Area::new(egui::Id::unique("info_drawer_backdrop"))
                             .order(egui::Order::Middle)
                             .fixed_pos(Pos2::new(screen.left(), top_offset))
                             .show(ctx, |ui| {
@@ -6361,19 +6376,20 @@ impl ZaloGuiApp {
                                 }
                             });
                     }
-                    egui::Area::new(egui::Id::new("conversation_info_drawer_overlay"))
+                    egui::Area::new(egui::Id::unique("conversation_info_drawer_overlay"))
                         .order(egui::Order::Foreground)
                         .fixed_pos(Pos2::new(x_pos, top_offset))
                         .show(ctx, |ui| {
-                            egui::Frame::none()
+                            egui::Frame::new()
                                 .fill(pal.bg_sidebar)
                                 .stroke(Stroke::new(1.0_f32, pal.border))
                                 .shadow(egui::epaint::Shadow {
-                                    offset: Vec2::new(-4.0, 2.0),
-                                    blur: 14.0,
-                                    spread: 0.0,
+                                    offset: [-4, 2],
+                                    blur: 14,
+                                    spread: 0,
                                     color: Color32::from_black_alpha(64),
                                 })
+                                .stroke_inside()
                                 .show(ui, |ui| {
                                     ui.set_width(drawer_w);
                                     ui.set_min_height(avail_h);
@@ -6382,17 +6398,18 @@ impl ZaloGuiApp {
                                 });
                         });
                 } else {
-                    egui::SidePanel::right("conversation_info_drawer")
+                    egui::Panel::right("conversation_info_drawer")
                         .resizable(false)
-                        .exact_width(drawer_w)
+                        .exact_size(drawer_w)
                         .frame(
-                            egui::Frame::none()
+                            egui::Frame::new()
                                 .fill(pal.bg_sidebar)
-                                .stroke(Stroke::new(1.0_f32, pal.border)),
+                                .stroke(Stroke::new(1.0_f32, pal.border))
+                                .stroke_inside(),
                         )
-                        .show(ctx, |ui| {
+                        .show(root, |ui| super::responsive::fixed_panel_body(ui, |ui| {
                             render_drawer_inner(ui, &mut close_drawer_requested);
-                        });
+                        }));
                 }
                 if close_drawer_requested {
                     self.info_drawer_open = false;
@@ -6453,17 +6470,18 @@ impl ZaloGuiApp {
     /// Central chat area: header, message stream and composer.
     fn render_chat_central(
         &mut self,
-        ctx: &egui::Context,
+        root: &mut egui::Ui,
         pal: &ThemePalette,
         frame: WorkspaceFrame,
         sel: ChatSelection,
         drawer_overlay_mode: bool,
     ) {
+        let ctx = &root.ctx().clone();
         let WorkspaceFrame { density, is_narrow_w, .. } = frame;
         let ChatSelection { thread_meta, selected_is_oa, selected_is_hidden_locked } = sel;
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(pal.bg_chat_canvas))
-            .show(ctx, |ui| {
+            .frame(egui::Frame::new().fill(pal.bg_chat_canvas))
+            .show(root, |ui| {
                 let central_rect = ui.max_rect();
                 ui.set_clip_rect(central_rect);
                 ui.set_max_width(central_rect.width());
@@ -6475,8 +6493,8 @@ impl ZaloGuiApp {
                     worker::live_link_generation(),
                 );
                 if connection.banner.is_some() {
-                    let retry = egui::Frame::none()
-                        .inner_margin(Margin::symmetric(12.0, 6.0))
+                    let retry = egui::Frame::new()
+                        .inner_margin(Margin::symmetric(12, 6))
                         .show(ui, |ui| {
                             connection_banner::show_with(ui, pal, &connection, !self.account_switch_in_flight)
                         })
@@ -6507,8 +6525,8 @@ impl ZaloGuiApp {
                                     let clicked = ui
                                         .allocate_ui_with_layout(row, egui::Layout::top_down(egui::Align::Min), |ui| {
                                             ui.set_max_height(DOWNLOAD_NOTICE_ROW_HEIGHT);
-                                            egui::Frame::none()
-                                                .inner_margin(Margin::symmetric(12.0, 4.0))
+                                            egui::Frame::new()
+                                                .inner_margin(Margin::symmetric(12, 4))
                                                 .show(ui, |ui| {
                                                     controls::notice(ui, pal, controls::Tone::Info, text, Some("Hủy"))
                                                 })
@@ -6533,11 +6551,12 @@ impl ZaloGuiApp {
                     if selected_is_hidden_locked {
                         ui.vertical_centered(|ui| {
                             ui.add_space(110.0);
-                            egui::Frame::none()
+                            egui::Frame::new()
                                 .fill(pal.bg_elevated)
                                 .stroke(Stroke::new(1.0_f32, pal.border))
-                                .rounding(Rounding::same(12.0))
-                                .inner_margin(Margin::symmetric(24.0, 20.0))
+                                .corner_radius(CornerRadius::same(12))
+                                .inner_margin(Margin::symmetric(24, 20))
+                                .stroke_inside()
                                 .show(ui, |ui| {
                                     ui.set_max_width(320.0);
                                     ui.vertical_centered(|ui| {
@@ -6565,8 +6584,8 @@ impl ZaloGuiApp {
                                                 .strong(),
                                         )
                                         .fill(pal.primary)
-                                        .stroke(Stroke::NONE)
-                                        .rounding(Rounding::same(7.0))
+                                        .stroke(NO_BUTTON_OUTLINE)
+                                        .corner_radius(CornerRadius::same(7))
                                         .min_size(Vec2::new(170.0, 32.0));
                                         if ui.add(btn).on_hover_cursor(CursorIcon::PointingHand).clicked() {
                                             self.open_hidden_pin_modal(HiddenPinAction::UnlockThread {
@@ -6621,10 +6640,11 @@ impl ZaloGuiApp {
                             .unwrap_or(crate::chat::FriendshipStatus::Unknown)
                     };
                     // 1. Clean Conversation Header Bar (No raw 19-digit ID, no bulky sync button)
-                    egui::Frame::none()
+                    egui::Frame::new()
                         .fill(pal.bg_sidebar)
-                        .inner_margin(Margin::symmetric(if header_narrow { 10.0 } else { 18.0 }, 11.0))
+                        .inner_margin(Margin::from(Vec2::new(if header_narrow { 10.0 } else { 18.0 }, 11.0)))
                         .stroke(Stroke::new(1.0_f32, pal.border))
+                        .stroke_inside()
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 // Header Avatar (40x40) with Cutout Online Dot
@@ -6662,7 +6682,7 @@ impl ZaloGuiApp {
                                 }
                                 hdr_actions.push((super::responsive::HeaderAction::Vanish, hdr_btn));
                                 hdr_actions.push((super::responsive::HeaderAction::Search, hdr_btn));
-                                let title_w = ui.fonts(|f| {
+                                let title_w = ui.fonts_mut(|f| {
                                     f.layout_no_wrap(thread_name.clone(), role_font(TextRole::Title), Color32::WHITE)
                                         .size()
                                         .x
@@ -6773,11 +6793,12 @@ impl ZaloGuiApp {
                                                             ),
                                                         }
                                                     };
-                                                egui::Frame::none()
+                                                egui::Frame::new()
                                                     .fill(tag_bg)
                                                     .stroke(Stroke::new(1.0_f32, tag_stroke))
-                                                    .rounding(Rounding::same(6.0))
-                                                    .inner_margin(Margin::symmetric(6.0, 1.5))
+                                                    .corner_radius(CornerRadius::same(6))
+                                                    .inner_margin(Margin::symmetric(6, 2))
+                                                    .stroke_inside()
                                                     .show(ui, |ui| {
                                                         ui.label(
                                                             RichText::new(tag_lbl)
@@ -6904,7 +6925,7 @@ impl ZaloGuiApp {
                                     );
                                     ui.painter().rect_filled(
                                         drw_rect,
-                                        Rounding::same(8.0),
+                                        CornerRadius::same(8),
                                         if self.info_drawer_open {
                                             pal.primary.linear_multiply(0.18)
                                         } else if drw_resp.hovered() {
@@ -6963,13 +6984,14 @@ impl ZaloGuiApp {
                                         };
                                         ui.painter().rect_filled(
                                             vid_rect,
-                                            Rounding::same(8.0),
+                                            CornerRadius::same(8),
                                             bg,
                                         );
                                         ui.painter().rect_stroke(
                                             vid_rect,
-                                            Rounding::same(8.0),
+                                            CornerRadius::same(8),
                                             Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)),
+                                            egui::StrokeKind::Inside,
                                         );
                                         draw_icon_video(
                                             ui.painter(),
@@ -6988,7 +7010,7 @@ impl ZaloGuiApp {
                                         if vid_resp.hovered() || is_group {
                                             ui.painter().rect_filled(
                                                 vid_rect,
-                                                Rounding::same(8.0),
+                                                CornerRadius::same(8),
                                                 if is_group {
                                                     if vid_resp.hovered() {
                                                         pal.primary.gamma_multiply(0.22)
@@ -7043,7 +7065,7 @@ impl ZaloGuiApp {
                                     if aud_resp.hovered() {
                                         ui.painter().rect_filled(
                                             aud_rect,
-                                            Rounding::same(8.0),
+                                            CornerRadius::same(8),
                                             pal.bg_hover,
                                         );
                                     }
@@ -7090,7 +7112,7 @@ impl ZaloGuiApp {
                                     if vanish_on || self.vanish_picker_open || vanish_resp.hovered() {
                                         ui.painter().rect_filled(
                                             vanish_rect,
-                                            Rounding::same(8.0),
+                                            CornerRadius::same(8),
                                             if vanish_on || self.vanish_picker_open {
                                                 pal.primary.linear_multiply(0.18)
                                             } else {
@@ -7142,7 +7164,7 @@ impl ZaloGuiApp {
                                     );
                                     ui.painter().rect_filled(
                                         srch_rect,
-                                        Rounding::same(8.0),
+                                        CornerRadius::same(8),
                                         if self.acct.dialogs.in_chat_search_open {
                                             pal.primary.linear_multiply(0.18)
                                         } else if srch_resp.hovered() {
@@ -7183,9 +7205,9 @@ impl ZaloGuiApp {
                                         vanish_fallback_pos = more_resp.rect.left_bottom() + Vec2::new(-160.0, 6.0);
                                         let more_id = ui.make_persistent_id(("chat_header_more", &thread_id));
                                         if more_resp.clicked() {
-                                            ui.memory_mut(|m| m.toggle_popup(more_id));
+                                            egui::Popup::toggle_id(ui.ctx(), more_id);
                                         }
-                                        egui::popup::popup_below_widget(
+                                        controls::popup_below_widget(
                                             ui,
                                             more_id,
                                             &more_resp,
@@ -7233,15 +7255,16 @@ impl ZaloGuiApp {
                                         );
                                     }
                                     if self.vanish_picker_open {
-                                        egui::Area::new(Id::new(("vanish_picker", &thread_id)))
+                                        egui::Area::new(Id::unique(("vanish_picker", &thread_id)))
                                             .order(egui::Order::Foreground)
                                             .fixed_pos(vanish_pos.unwrap_or(vanish_fallback_pos))
                                             .show(ctx, |ui| {
-                                                egui::Frame::none()
+                                                egui::Frame::new()
                                                     .fill(pal.bg_elevated)
                                                     .stroke(Stroke::new(1.0_f32, pal.border))
-                                                    .rounding(Rounding::same(8.0))
-                                                    .inner_margin(Margin::symmetric(8.0, 6.0))
+                                                    .corner_radius(CornerRadius::same(8))
+                                                    .inner_margin(Margin::symmetric(8, 6))
+                                                    .stroke_inside()
                                                     .show(ui, |ui| {
                                                         ui.set_min_width(190.0);
                                                         ui.label(
@@ -7347,10 +7370,11 @@ impl ZaloGuiApp {
                                 | crate::chat::FriendshipStatus::OutgoingPending
                         )
                     {
-                        egui::Frame::none()
+                        egui::Frame::new()
                             .fill(pal.bg_elevated)
                             .stroke(Stroke::new(1.0_f32, pal.border))
-                            .inner_margin(Margin::symmetric(14.0, 7.0))
+                            .inner_margin(Margin::symmetric(14, 7))
+                            .stroke_inside()
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
@@ -7401,7 +7425,7 @@ impl ZaloGuiApp {
                                             .strong(),
                                         )
                                         .fill(pal.accent_online)
-                                        .rounding(Rounding::same(6.0))
+                                        .corner_radius(CornerRadius::same(6))
                                         .min_size(Vec2::new(124.0, 26.0));
                                         if ui
                                             .add(acc_btn)
@@ -7424,7 +7448,7 @@ impl ZaloGuiApp {
                                         )
                                         .fill(pal.bg_input)
                                         .stroke(Stroke::new(1.0_f32, pal.border))
-                                        .rounding(Rounding::same(6.0))
+                                        .corner_radius(CornerRadius::same(6))
                                         .min_size(Vec2::new(68.0, 26.0));
                                         if ui
                                             .add(rej_btn)
@@ -7448,7 +7472,7 @@ impl ZaloGuiApp {
                                         )
                                         .fill(pal.bg_input)
                                         .stroke(Stroke::new(1.0_f32, pal.border))
-                                        .rounding(Rounding::same(6.0))
+                                        .corner_radius(CornerRadius::same(6))
                                         .min_size(Vec2::new(86.0, 26.0));
                                         if ui
                                             .add(undo_btn)
@@ -7475,7 +7499,7 @@ impl ZaloGuiApp {
                                             .strong(),
                                         )
                                         .fill(pal.primary)
-                                        .rounding(Rounding::same(6.0))
+                                        .corner_radius(CornerRadius::same(6))
                                         .min_size(Vec2::new(92.0, 26.0));
                                         if ui
                                             .add(add_btn)
@@ -7523,10 +7547,11 @@ impl ZaloGuiApp {
 
                     let mut unpin_idx: Option<usize> = None;
                     if let Some((pidx, psender, ptext)) = pinned_msg_info {
-                        egui::Frame::none()
+                        egui::Frame::new()
                             .fill(pal.bg_elevated)
                             .stroke(Stroke::new(1.0_f32, pal.primary.linear_multiply(0.4)))
-                            .inner_margin(Margin::symmetric(14.0, 7.0))
+                            .inner_margin(Margin::symmetric(14, 7))
+                            .stroke_inside()
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(
@@ -7569,10 +7594,11 @@ impl ZaloGuiApp {
                             && !self.update_banner_dismissed
                             && self.settings.skipped_update_version != upd.latest_version
                         {
-                            egui::Frame::none()
+                            egui::Frame::new()
                                 .fill(pal.accent_online.linear_multiply(0.14))
                                 .stroke(Stroke::new(1.0_f32, pal.accent_online))
-                                .inner_margin(Margin::symmetric(14.0, 6.0))
+                                .inner_margin(Margin::symmetric(14, 6))
+                                .stroke_inside()
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         let msg_txt = if self.update_downloading {
@@ -7640,7 +7666,7 @@ impl ZaloGuiApp {
                                                                     .strong(),
                                                                 )
                                                                 .fill(pal.accent_online)
-                                                                .rounding(Rounding::same(5.0)),
+                                                                .corner_radius(CornerRadius::same(5)),
                                                             )
                                                             .on_hover_cursor(
                                                                 CursorIcon::PointingHand,
@@ -7679,10 +7705,11 @@ impl ZaloGuiApp {
                     }
 
                     if self.filter_starred_only {
-                        egui::Frame::none()
+                        egui::Frame::new()
                             .fill(pal.soft_tint(pal.warning))
                             .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.warning)))
-                            .inner_margin(Margin::symmetric(14.0, 6.0))
+                            .inner_margin(Margin::symmetric(14, 6))
+                            .stroke_inside()
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(
@@ -7741,10 +7768,11 @@ impl ZaloGuiApp {
                         ram_match_cnt = match_cnt;
                         let match_cnt = match_cnt + stored_only_hits;
                         self.frame_log.stage("filter", count_started.elapsed());
-                        egui::Frame::none()
+                        egui::Frame::new()
                             .fill(pal.bg_sidebar)
                             .stroke(Stroke::new(1.0_f32, pal.border))
-                            .inner_margin(Margin::symmetric(18.0, 8.0))
+                            .inner_margin(Margin::symmetric(18, 8))
+                            .stroke_inside()
                             .show(ui, |ui| {
                                 let bar_avail_w = ui.available_width();
                                 ui.set_width(bar_avail_w);
@@ -7756,14 +7784,15 @@ impl ZaloGuiApp {
                                         174.0
                                     };
                                     let pill_w = (bar_avail_w - right_reserve).max(140.0);
-                                    egui::Frame::none()
+                                    egui::Frame::new()
                                         .fill(pal.bg_input)
-                                        .rounding(Rounding::same(8.0))
+                                        .corner_radius(CornerRadius::same(8))
                                         .stroke(Stroke::new(
                                             1.0_f32,
                                             pal.primary.linear_multiply(0.65),
                                         ))
-                                        .inner_margin(Margin::symmetric(10.0, 5.0))
+                                        .inner_margin(Margin::symmetric(10, 5))
+                                        .stroke_inside()
                                         .show(ui, |ui| {
                                             let inner_w = (pill_w - 20.0).max(110.0);
                                             ui.set_width(inner_w);
@@ -7790,11 +7819,11 @@ impl ZaloGuiApp {
                                                     egui::TextEdit::singleline(
                                                         &mut self.acct.dialogs.in_chat_search_query,
                                                     )
-                                                    .id(Id::new((
+                                                    .id(Id::unique((
                                                         "in_chat_search_input",
                                                         &thread_id,
                                                     )))
-                                                    .frame(false)
+                                                    .frame(PLAIN_TEXT_FRAME)
                                                     .clip_text(true)
                                                     .hint_text(
                                                         "Tìm tin nhắn trong hội thoại này...",
@@ -7843,11 +7872,12 @@ impl ZaloGuiApp {
                                         } else {
                                             (pal.danger, pal.danger_text)
                                         };
-                                        egui::Frame::none()
+                                        egui::Frame::new()
                                             .fill(pal.soft_tint(badge_accent))
                                             .stroke(Stroke::new(1.0_f32, pal.soft_stroke(badge_accent)))
-                                            .rounding(Rounding::same(6.0))
-                                            .inner_margin(Margin::symmetric(8.0, 4.0))
+                                            .corner_radius(CornerRadius::same(6))
+                                            .inner_margin(Margin::symmetric(8, 4))
+                                            .stroke_inside()
                                             .show(ui, |ui| {
                                                 ui.label(
                                                     RichText::new(if match_cnt > 0 {
@@ -7871,7 +7901,7 @@ impl ZaloGuiApp {
                                         )
                                         .fill(pal.bg_elevated)
                                         .stroke(Stroke::new(1.0_f32, pal.border))
-                                        .rounding(Rounding::same(6.0))
+                                        .corner_radius(CornerRadius::same(6))
                                         .min_size(Vec2::new(66.0, 28.0));
                                         if ui
                                             .add(close_btn)
@@ -7892,11 +7922,11 @@ impl ZaloGuiApp {
                     let posting_restricted = self.acct.thread_data.threads.get(self.acct.thread_data.selected_thread_index)
                         .is_some_and(|thread| thread.is_group && thread.presentation.posting_restricted == Some(true));
 
-                    let composer_id = Id::new(("chat_composer_input", &thread_id));
+                    let composer_id = Id::unique(("chat_composer_input", &thread_id));
                     let composer_cursor_char =
                         egui::TextEdit::load_state(ui.ctx(), composer_id)
                             .and_then(|st| st.cursor.char_range())
-                            .map(|r| r.primary.index);
+                            .map(|r| r.primary.index.0);
                     let mention_head = match composer_cursor_char {
                         Some(ci) => {
                             let b = self
@@ -8119,7 +8149,7 @@ impl ZaloGuiApp {
                     );
                     let composer_extra_h = if posting_restricted { 0.0 } else { (composer_lines.saturating_sub(1) as f32) * 20.0 };
                     let base_composer_h = if posting_restricted { 64.0 } else { COMPOSER_BASE_HEIGHT };
-                    let composer_h_id = Id::new(("composer_bottom_h", &thread_id, posting_restricted));
+                    let composer_h_id = Id::unique(("composer_bottom_h", &thread_id, posting_restricted));
                     let measured_composer_h = ctx.data(|d| d.get_temp::<f32>(composer_h_id));
                     let msg_area_height = compute_chat_stream_height(
                         ui.available_height(),
@@ -8140,7 +8170,7 @@ impl ZaloGuiApp {
                             .layout(Layout::top_down(Align::Min)),
                     );
                     chat_host_ui.set_clip_rect(chat_host_rect.intersect(central_rect));
-                    let scroll_id = chat_host_ui.make_persistent_id(Id::new(("chat_scroll", &thread_id)));
+                    let scroll_id = super::chat_culling::scroll_area_id(&chat_host_ui, ("chat_scroll", &thread_id));
                     let cull_setting = self.settings.cull_chat_rows;
                     self.chat_cull.open(&self.user_uin, &thread_id);
                     self.refresh_chat_rows(ctx, &thread_id, data_version, render_limit, is_group, chat_host_w);
@@ -8161,14 +8191,13 @@ impl ZaloGuiApp {
                     }
                     let mut chat_report: Option<super::chat_culling::DrawReport> = None;
                     let member_lookup = &self.member_lookup;
-                    let rendered_offset_y = egui::scroll_area::State::load(ctx, scroll_id)
-                        .map_or(0.0, |s| s.offset.y);
+                    let rendered_offset_y = super::chat_culling::stored_offset(ctx, scroll_id).y;
                     if jump_index.is_some() {
                         self.force_scroll_to_bottom = false;
                     }
                     let force_snap = self.force_scroll_to_bottom && jump_index.is_none();
                     let mut list_perf = ChatListPerf::default();
-                    let chat_scroll_out = egui::ScrollArea::vertical()
+                    let chat_scroll_area = egui::ScrollArea::vertical()
                         .id_salt(("chat_scroll", &thread_id))
                         .max_width(chat_host_w)
                         .max_height(msg_area_height)
@@ -8177,12 +8206,14 @@ impl ZaloGuiApp {
                             egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
                         )
                         .animated(!force_snap)
-                        .stick_to_bottom(jump_index.is_none())
+                        .stick_to_bottom(jump_index.is_none());
+                    let chat_scroll_out =
+                        super::chat_culling::apply_stored_offset(ctx, scroll_id, chat_scroll_area)
                         .show_viewport(&mut chat_host_ui, |ui, viewport| {
                             let content_top = ui.max_rect().top();
                             let stream_inner_w = ui.available_width();
-                            egui::Frame::none()
-                                .inner_margin(Margin::symmetric(18.0, 12.0))
+                            egui::Frame::new()
+                                .inner_margin(Margin::symmetric(18, 12))
                                 .show(ui, |ui| {
                                     ui.set_max_width((stream_inner_w - 36.0).max(80.0));
                                     ui.spacing_mut().item_spacing.y = 0.0;
@@ -8229,7 +8260,7 @@ impl ZaloGuiApp {
                                                         )
                                                         .fill(pal.bg_elevated)
                                                         .stroke(Stroke::new(1.0_f32, pal.border))
-                                                        .rounding(Rounding::same(12.0));
+                                                        .corner_radius(CornerRadius::same(12));
                                                         if ui
                                                             .add(hist_btn)
                                                             .on_hover_cursor(CursorIcon::PointingHand)
@@ -8380,15 +8411,15 @@ impl ZaloGuiApp {
                                                 || selecting;
                                             ctx.data_mut(|d| {
                                                 d.insert_temp(
-                                                    Id::new(messages::MULTI_SELECT_ACTIVE_KEY),
+                                                    Id::unique(messages::MULTI_SELECT_ACTIVE_KEY),
                                                     selecting,
                                                 );
                                                 d.insert_temp(
-                                                    Id::new("pref_double_click_to_reply"),
+                                                    Id::unique("pref_double_click_to_reply"),
                                                     self.settings.double_click_to_reply,
                                                 );
                                                 d.insert_temp(
-                                                    Id::new("chat_overlay_modal_open"),
+                                                    Id::unique("chat_overlay_modal_open"),
                                                     any_chat_modal_open,
                                                 );
                                             });
@@ -8437,8 +8468,8 @@ impl ZaloGuiApp {
 
                                                 let select_gutter = if selecting { MULTI_SELECT_GUTTER } else { 0.0 };
                                                 let row = ui.scope(|ui| {
-                                                    egui::Frame::none()
-                                                        .inner_margin(Margin { left: select_gutter, ..Margin::ZERO })
+                                                    egui::Frame::new()
+                                                        .inner_margin(Margin { left: select_gutter as i8, ..Margin::ZERO })
                                                         .show(ui, |ui| {
                                                     if is_system_notice_message(msg) {
                                                         render_system_notice_pill(ui, msg, pal);
@@ -8605,7 +8636,7 @@ impl ZaloGuiApp {
                         force_snap,
                         jump_index.is_some(),
                         rendered_offset_y,
-                        chat_scroll_out.state.offset.y,
+                        chat_scroll_out.state.unclamped_offset().y,
                         chat_scroll_out.content_size.y,
                         chat_scroll_out.inner_rect.height(),
                     );
@@ -8615,14 +8646,14 @@ impl ZaloGuiApp {
                     if let Some(target_y) = resync_y {
                         super::chat_culling::snap_to_bottom(ctx, chat_scroll_out.id, target_y);
                     }
-                    let mut effective_offset_y = resync_y.unwrap_or(chat_scroll_out.state.offset.y);
+                    let mut effective_offset_y = resync_y.unwrap_or(chat_scroll_out.state.unclamped_offset().y);
                     if let (true, Some(report)) = (cull_setting, chat_report.as_ref()) {
                         let after = self.chat_cull.scroll.after_show(
                             ctx,
                             &mut self.chat_cull.layout,
                             super::chat_culling::ShownArea {
                                 id: chat_scroll_out.id,
-                                offset_y: chat_scroll_out.state.offset.y,
+                                offset_y: chat_scroll_out.state.unclamped_offset().y,
                                 content_h: chat_scroll_out.content_size.y,
                                 inner_h: chat_scroll_out.inner_rect.height(),
                             },
@@ -8647,20 +8678,21 @@ impl ZaloGuiApp {
                             chat_scroll_out.inner_rect.right() - btn_size - 22.0,
                             chat_scroll_out.inner_rect.bottom() - btn_size - 16.0,
                         );
-                        egui::Area::new(Id::new(("auto_scroll_btn", &thread_id)))
+                        egui::Area::new(Id::unique(("auto_scroll_btn", &thread_id)))
                             .order(egui::Order::Middle)
                             .fixed_pos(btn_pos)
                             .show(ctx, |ui| {
-                                egui::Frame::none()
+                                egui::Frame::new()
                                     .fill(pal.bg_elevated)
                                     .stroke(Stroke::new(1.0_f32, pal.border))
-                                    .rounding(Rounding::same(btn_size / 2.0))
+                                    .corner_radius(CornerRadius::from(btn_size / 2.0))
                                     .shadow(egui::epaint::Shadow {
-                                        offset: Vec2::new(0.0, 2.0),
-                                        blur: 8.0,
-                                        spread: 0.0,
+                                        offset: [0, 2],
+                                        blur: 8,
+                                        spread: 0,
                                         color: Color32::from_black_alpha(if pal.is_dark { 80 } else { 35 }),
                                     })
+                                    .stroke_inside()
                                     .show(ui, |ui| {
                                         let (rect, resp) = ui.allocate_exact_size(Vec2::splat(btn_size), Sense::click());
                                         if resp.hovered() {
@@ -8684,7 +8716,7 @@ impl ZaloGuiApp {
                                                 Pos2::new(rect.right() - 4.0, rect.top() + 4.0),
                                                 Vec2::new(bw, 16.0),
                                             );
-                                            ui.painter().rect_filled(badge_rect, Rounding::same(8.0), pal.danger);
+                                            ui.painter().rect_filled(badge_rect, CornerRadius::same(8), pal.danger);
                                             ui.painter().text(
                                                 badge_rect.center(),
                                                 egui::Align2::CENTER_CENTER,
@@ -8703,12 +8735,12 @@ impl ZaloGuiApp {
                                             .clicked()
                                         {
                                             self.force_scroll_to_bottom = true;
-                                            let mut next_state = egui::scroll_area::State::default();
-                                            next_state.offset = Vec2::new(
-                                                chat_scroll_out.state.offset.x,
+                                            super::chat_culling::write_offset(
+                                                ctx,
+                                                chat_scroll_out.id,
                                                 max_scroll_offset,
+                                                true,
                                             );
-                                            next_state.store(ctx, chat_scroll_out.id);
                                             ui.ctx().request_repaint();
                                         }
                                     });
@@ -9251,10 +9283,11 @@ impl ZaloGuiApp {
                     }
                     if posting_restricted {
                         let restricted_w = (central_rect.width() - 28.0).max(0.0);
-                        egui::Frame::none()
+                        egui::Frame::new()
                             .fill(pal.bg_sidebar)
-                            .inner_margin(Margin::symmetric(14.0, 18.0))
+                            .inner_margin(Margin::symmetric(14, 18))
                             .stroke(Stroke::new(1.0_f32, pal.border))
+                            .stroke_inside()
                             .show(ui, |ui| {
                                 ui.set_width(restricted_w);
                                 ui.set_max_width(restricted_w);
@@ -9316,16 +9349,17 @@ impl ZaloGuiApp {
                                     turl.clone(),
                                 );
                             }
-                            egui::Frame::none()
+                            egui::Frame::new()
                                 .fill(pal.bg_elevated)
-                                .inner_margin(Margin::symmetric(14.0, 6.0))
+                                .inner_margin(Margin::symmetric(14, 6))
                                 .stroke(Stroke::new(1.0_f32, pal.border))
+                                .stroke_inside()
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         if is_media {
                                             let thumb_tex = thumb_fetch.as_ref().and_then(|(k, _)| {
                                                 self.sticker_textures.get(k).filter(|tex| {
-                                                    let [tw, th] = tex.size();
+                                                    let [tw, th] = tex.resolution();
                                                     tw > 2 && th > 2
                                                 })
                                             });
@@ -9334,7 +9368,7 @@ impl ZaloGuiApp {
                                                     egui::Image::new(tex)
                                                         .fit_to_exact_size(Vec2::splat(34.0))
                                                         .maintain_aspect_ratio(false)
-                                                        .rounding(Rounding::same(5.0)),
+                                                        .corner_radius(CornerRadius::same(5)),
                                                 );
                                             } else {
                                                 let (br, _) = ui.allocate_exact_size(
@@ -9343,13 +9377,14 @@ impl ZaloGuiApp {
                                                 );
                                                 ui.painter().rect_filled(
                                                     br,
-                                                    Rounding::same(5.0),
+                                                    CornerRadius::same(5),
                                                     pal.bg_hover,
                                                 );
                                                 ui.painter().rect_stroke(
                                                     br,
-                                                    Rounding::same(5.0),
+                                                    CornerRadius::same(5),
                                                     Stroke::new(1.0_f32, pal.border),
+                                                    egui::StrokeKind::Inside,
                                                 );
                                                 draw_lucide_icon(
                                                     ui.painter(),
@@ -9405,10 +9440,11 @@ impl ZaloGuiApp {
                         if let Some(em) = &self.acct.composer.editing_message {
                             let old_preview: String =
                                 truncate_chars(&em.old_text, 100).into_owned();
-                            egui::Frame::none()
+                            egui::Frame::new()
                                 .fill(pal.bg_elevated)
-                                .inner_margin(Margin::symmetric(14.0, 6.0))
+                                .inner_margin(Margin::symmetric(14, 6))
                                 .stroke(Stroke::new(1.0_f32, pal.primary))
+                                .stroke_inside()
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         ui.vertical(|ui| {
@@ -9470,11 +9506,12 @@ impl ZaloGuiApp {
                             .map(|r| r.elapsed().as_secs())
                             .unwrap_or(0);
                         let level = crate::media::mic_level_permille();
-                        egui::Frame::none()
+                        egui::Frame::new()
                             .fill(pal.danger.linear_multiply(0.1))
-                            .inner_margin(Margin::symmetric(14.0, 6.0))
-                            .rounding(Rounding::same(8.0))
+                            .inner_margin(Margin::symmetric(14, 6))
+                            .corner_radius(CornerRadius::same(8))
                             .stroke(Stroke::new(1.0_f32, pal.danger.linear_multiply(0.4)))
+                            .stroke_inside()
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(
@@ -9541,11 +9578,12 @@ impl ZaloGuiApp {
                     if self.settings.show_typing_indicator {
                         if let Some((typing_who, until)) = self.acct.thread_data.typing_map.get(&thread_id) {
                             if *until > std::time::Instant::now() {
-                                egui::Frame::none()
+                                egui::Frame::new()
                                     .fill(pal.bg_elevated)
-                                    .inner_margin(Margin::symmetric(14.0, 5.0))
-                                    .rounding(Rounding::same(8.0))
+                                    .inner_margin(Margin::symmetric(14, 5))
+                                    .corner_radius(CornerRadius::same(8))
                                     .stroke(Stroke::new(1.0_f32, pal.primary.linear_multiply(0.4)))
+                                    .stroke_inside()
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
                                             ui.label(
@@ -9574,10 +9612,11 @@ impl ZaloGuiApp {
                     if !self.acct.composer.pending_attachments.is_empty() {
                         let mut remove_idx: Option<usize> = None;
                         let mut clear_all = false;
-                        egui::Frame::none()
+                        egui::Frame::new()
                             .fill(pal.bg_elevated)
-                            .inner_margin(Margin::symmetric(14.0, 6.0))
+                            .inner_margin(Margin::symmetric(14, 6))
                             .stroke(Stroke::new(1.0_f32, pal.primary.linear_multiply(0.55)))
+                            .stroke_inside()
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(
@@ -9622,7 +9661,7 @@ impl ZaloGuiApp {
                                                     Some(tex) => {
                                                         egui::Image::new(tex)
                                                             .fit_to_exact_size(tile.size())
-                                                            .rounding(Rounding::same(6.0))
+                                                            .corner_radius(CornerRadius::same(6))
                                                             .paint_at(ui, tile);
                                                     }
                                                     None => {
@@ -9642,7 +9681,7 @@ impl ZaloGuiApp {
                                                         } else {
                                                             pal.text_secondary
                                                         };
-                                                        ui.painter().rect_filled(tile, Rounding::same(6.0), tile_bg);
+                                                        ui.painter().rect_filled(tile, CornerRadius::same(6), tile_bg);
                                                         draw_lucide_icon(
                                                             ui.painter(),
                                                             tile.center() - Vec2::new(0.0, 7.0),
@@ -9706,10 +9745,11 @@ impl ZaloGuiApp {
                     if let Some(next_sched) = thread_sched.first() {
                         let mut open_sched_mgr = false;
                         let mut cancel_sched_id: Option<i64> = None;
-                        egui::Frame::none()
+                        egui::Frame::new()
                             .fill(pal.bg_elevated)
-                            .inner_margin(Margin::symmetric(14.0, 5.0))
+                            .inner_margin(Margin::symmetric(14, 5))
                             .stroke(Stroke::new(1.0_f32, pal.border))
+                            .stroke_inside()
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(
@@ -9747,15 +9787,16 @@ impl ZaloGuiApp {
                     let mut sticker_btn_rect = Rect::NOTHING;
                     let comp_layout = compute_composer_layout(central_rect.width(), is_narrow_w);
                     let comp_inner_w = comp_layout.comp_inner_w;
-                    let composer_frame = egui::Frame::none()
+                    let composer_frame = egui::Frame::new()
                         .fill(pal.bg_chat_canvas)
-                        .inner_margin(Margin::symmetric(comp_layout.frame_pad_x, 10.0))
+                        .inner_margin(Margin::from(Vec2::new(comp_layout.frame_pad_x, 10.0)))
                         .stroke(Stroke::new(1.0_f32, pal.border))
+                        .stroke_inside()
                         .show(ui, |ui| {
                             ui.set_width(comp_inner_w);
                             ui.set_max_width(comp_inner_w);
 
-                            let screen = ui.ctx().screen_rect();
+                            let screen = ui.ctx().content_rect();
                             let drop_split_y = (screen.bottom() - 135.0).max(screen.top() + 120.0);
                             let (has_hovered_files, hovered_has_video, drag_ptr, dropped) =
                                 ui.ctx().input(|i| {
@@ -9770,7 +9811,7 @@ impl ZaloGuiApp {
                                         .raw
                                         .dropped_files
                                         .iter()
-                                        .filter_map(|df| df.path.clone())
+                                        .map(|df| df.path().to_path_buf())
                                         .collect();
                                     (hov, has_vid, ptr, drops)
                                 });
@@ -9807,7 +9848,7 @@ impl ZaloGuiApp {
                                 let in_quick = live_drag_ptr.is_none_or(|p| p.y < drop_split_y);
                                 let overlay_bg = with_alpha(pal.bg_chat_canvas, 230);
                                 let active_bg = with_alpha(pal.bg_selected, 240);
-                                egui::Area::new(Id::new("chat_drag_drop_overlay"))
+                                egui::Area::new(Id::unique("chat_drag_drop_overlay"))
                                     .order(egui::Order::Foreground)
                                     .fixed_pos(Pos2::new(area_left, area_top))
                                     .show(ui.ctx(), |ui| {
@@ -9817,10 +9858,11 @@ impl ZaloGuiApp {
                                             1.5_f32,
                                             if in_quick { pal.primary } else { pal.border },
                                         );
-                                        egui::Frame::none()
+                                        egui::Frame::new()
                                             .fill(if in_quick { active_bg } else { overlay_bg })
                                             .stroke(quick_stroke)
-                                            .rounding(Rounding::same(10.0))
+                                            .corner_radius(CornerRadius::same(10))
+                                            .stroke_inside()
                                             .show(ui, |ui| {
                                                 ui.set_min_size(Vec2::new(area_w, quick_h));
                                                 ui.centered_and_justified(|ui| {
@@ -9857,10 +9899,11 @@ impl ZaloGuiApp {
                                             1.5_f32,
                                             if !in_quick { pal.primary } else { pal.border },
                                         );
-                                        egui::Frame::none()
+                                        egui::Frame::new()
                                             .fill(if !in_quick { active_bg } else { overlay_bg })
                                             .stroke(prev_stroke)
-                                            .rounding(Rounding::same(10.0))
+                                            .corner_radius(CornerRadius::same(10))
+                                            .stroke_inside()
                                             .show(ui, |ui| {
                                                 ui.set_min_size(Vec2::new(area_w, prev_h));
                                                 ui.centered_and_justified(|ui| {
@@ -9973,13 +10016,13 @@ impl ZaloGuiApp {
                                         if self.sticker_picker_open {
                                             ui.painter().rect_filled(
                                                 stk_rect,
-                                                Rounding::same(6.0),
+                                                CornerRadius::same(6),
                                                 pal.bg_selected,
                                             );
                                         } else if stk_resp.hovered() {
                                             ui.painter().rect_filled(
                                                 stk_rect,
-                                                Rounding::same(6.0),
+                                                CornerRadius::same(6),
                                                 pal.bg_hover,
                                             );
                                         }
@@ -10011,7 +10054,7 @@ impl ZaloGuiApp {
                                         if img_resp.hovered() {
                                             ui.painter().rect_filled(
                                                 img_rect,
-                                                Rounding::same(6.0),
+                                                CornerRadius::same(6),
                                                 pal.bg_hover,
                                             );
                                         }
@@ -10067,13 +10110,14 @@ impl ZaloGuiApp {
                                         };
                                         ui.painter().rect_filled(
                                             hd_rect,
-                                            Rounding::same(6.0),
+                                            CornerRadius::same(6),
                                             hd_bg,
                                         );
                                         ui.painter().rect_stroke(
                                             hd_rect,
-                                            Rounding::same(6.0),
+                                            CornerRadius::same(6),
                                             Stroke::new(1.0_f32, hd_stroke),
+                                            egui::StrokeKind::Inside,
                                         );
                                         ui.painter().text(
                                             hd_rect.center(),
@@ -10109,7 +10153,7 @@ impl ZaloGuiApp {
                                         if att_resp.hovered() {
                                             ui.painter().rect_filled(
                                                 att_rect,
-                                                Rounding::same(6.0),
+                                                CornerRadius::same(6),
                                                 pal.bg_hover,
                                             );
                                         }
@@ -10128,14 +10172,13 @@ impl ZaloGuiApp {
                                             .on_hover_cursor(CursorIcon::PointingHand)
                                             .on_hover_text_named("Đính kèm File / Thư mục");
                                         if att_resp.clicked() {
-                                            ui.memory_mut(|m| m.toggle_popup(attach_menu_id));
+                                            egui::Popup::toggle_id(ui.ctx(), attach_menu_id);
                                         }
                                         let mut pick_mode: Option<super::attachments::PickMode> = None;
-                                        egui::popup::popup_above_or_below_widget(
+                                        controls::popup_above_widget(
                                             ui,
                                             attach_menu_id,
                                             &att_resp,
-                                            egui::AboveOrBelow::Above,
                                             egui::PopupCloseBehavior::CloseOnClick,
                                             |ui| {
                                                 ui.set_min_width(170.0);
@@ -10167,7 +10210,7 @@ impl ZaloGuiApp {
                                         if cam_resp.hovered() {
                                             ui.painter().rect_filled(
                                                 cam_rect,
-                                                Rounding::same(6.0),
+                                                CornerRadius::same(6),
                                                 pal.bg_hover,
                                             );
                                         }
@@ -10214,7 +10257,7 @@ impl ZaloGuiApp {
                                         if mic_resp.hovered() || mic_active {
                                             ui.painter().rect_filled(
                                                 mic_rect,
-                                                Rounding::same(6.0),
+                                                CornerRadius::same(6),
                                                 if mic_active {
                                                     pal.danger.linear_multiply(0.2)
                                                 } else {
@@ -10258,7 +10301,7 @@ impl ZaloGuiApp {
                                         if self.acct.dialogs.schedule_modal_open || sched_resp.hovered() {
                                             ui.painter().rect_filled(
                                                 sched_rect,
-                                                Rounding::same(6.0),
+                                                CornerRadius::same(6),
                                                 pal.bg_hover,
                                             );
                                         }
@@ -10290,9 +10333,9 @@ impl ZaloGuiApp {
                             ui.add_space(8.0);
 
                             // Row 2: Full-width Input Box + Right-locked Send Button
-                            egui::Frame::none()
+                            egui::Frame::new()
                                 .fill(pal.bg_input)
-                                .rounding(Rounding::same(22.0))
+                                .corner_radius(CornerRadius::same(22))
                                 .stroke(Stroke::new(
                                     1.0_f32,
                                     if composer_has_focus {
@@ -10301,7 +10344,8 @@ impl ZaloGuiApp {
                                         pal.border
                                     },
                                 ))
-                                .inner_margin(Margin::symmetric(comp_layout.row_pad_x, 5.0))
+                                .inner_margin(Margin::from(Vec2::new(comp_layout.row_pad_x, 5.0)))
+                                .stroke_inside()
                                 .show(ui, |ui| {
                                     let row_inner_w = comp_layout.row_inner_w;
                                     ui.set_width(row_inner_w);
@@ -10358,9 +10402,12 @@ impl ZaloGuiApp {
                                                                 )
                                                                 .id(composer_id)
                                                                 .desired_rows(1)
-                                                                .frame(false)
-                                                                .hint_text(hint_str)
-                                                                .margin(Margin::symmetric(4.0, 9.0))
+                                                                .frame(plain_text_frame(Margin::symmetric(4, 9)))
+                                                                // A wrapped hint would show half a second line.
+                                                                .hint_text(egui::AtomExt::atom_max_width(
+                                                                    hint_str,
+                                                                    comp_layout.text_desired_w - 8.0,
+                                                                ))
                                                                 .desired_width(
                                                                     comp_layout.text_desired_w,
                                                                 ),
@@ -10394,12 +10441,8 @@ impl ZaloGuiApp {
                                                                         )
                                                                         .id(composer_id)
                                                                         .desired_rows(vis_lines)
-                                                                        .frame(false)
+                                                                        .frame(plain_text_frame(Margin::symmetric(4, 6)))
                                                                         .hint_text(hint_str)
-                                                                        .margin(Margin::symmetric(
-                                                                            4.0,
-                                                                            6.0,
-                                                                        ))
                                                                         .desired_width(
                                                                             (input_w - 18.0)
                                                                                 .max(24.0),
@@ -10502,7 +10545,7 @@ impl ZaloGuiApp {
                                             let char_idx = st
                                                 .cursor
                                                 .char_range()
-                                                .map(|r| r.primary.index)
+                                                .map(|r| r.primary.index.0)
                                                 .unwrap_or_else(|| {
                                                     self.acct.composer.input_message.chars().count()
                                                 });
@@ -10544,7 +10587,7 @@ impl ZaloGuiApp {
                                         )
                                         .clicked()
                                         {
-                                            ui.close_menu();
+                                            ui.close();
                                             if !self.paste_clipboard_attachments(ctx) {
                                                 self.show_toast(
                                                     "Không tìm thấy hình ảnh hoặc tệp nào trong Clipboard",
@@ -10833,18 +10876,19 @@ impl ZaloGuiApp {
         {
             let mut close_confirm = false;
             let mut confirmed_delete = false;
-            let max_mw = (ctx.screen_rect().width() - 32.0).clamp(260.0, 380.0);
+            let max_mw = (ctx.content_rect().width() - 32.0).clamp(260.0, 380.0);
             egui::Window::new("Xác nhận xoá hội thoại")
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                 .fixed_size(Vec2::new(max_mw, 0.0))
                 .frame(
-                    egui::Frame::none()
+                    egui::Frame::new()
                         .fill(pal.bg_elevated)
-                        .rounding(Rounding::same(12.0))
+                        .corner_radius(CornerRadius::same(12))
                         .stroke(Stroke::new(1.0_f32, pal.border))
-                        .inner_margin(Margin::same(18.0)),
+                        .inner_margin(Margin::same(18))
+                        .stroke_inside(),
                 )
                 .show(ctx, |ui| {
                     ui.label(
@@ -10869,7 +10913,7 @@ impl ZaloGuiApp {
                                 egui::Button::new(RichText::new("Huỷ").color(pal.text_primary))
                                     .fill(pal.bg_input)
                                     .stroke(Stroke::new(1.0_f32, pal.border))
-                                    .rounding(Rounding::same(8.0))
+                                    .corner_radius(CornerRadius::same(8))
                                     .min_size(Vec2::new(88.0, 32.0)),
                             )
                             .on_hover_cursor(CursorIcon::PointingHand)
@@ -10886,7 +10930,7 @@ impl ZaloGuiApp {
                                             .strong(),
                                     )
                                     .fill(pal.danger)
-                                    .rounding(Rounding::same(8.0))
+                                    .corner_radius(CornerRadius::same(8))
                                     .min_size(Vec2::new(118.0, 32.0)),
                                 )
                                 .on_hover_cursor(CursorIcon::PointingHand)
@@ -10944,21 +10988,22 @@ impl ZaloGuiApp {
         if let Some((del_idx, del_tid, del_name)) = self.acct.dialogs.pending_leave_group.clone() {
             let mut close_confirm = false;
             let mut confirmed_leave = false;
-            let silent_id = egui::Id::new("silent_leave_group_checkbox");
+            let silent_id = egui::Id::unique("silent_leave_group_checkbox");
             let mut silent = ctx.data(|d| d.get_temp::<bool>(silent_id).unwrap_or(false));
 
-            let max_mw = (ctx.screen_rect().width() - 32.0).clamp(260.0, 390.0);
+            let max_mw = (ctx.content_rect().width() - 32.0).clamp(260.0, 390.0);
             egui::Window::new("Xác nhận rời nhóm")
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                 .fixed_size(Vec2::new(max_mw, 0.0))
                 .frame(
-                    egui::Frame::none()
+                    egui::Frame::new()
                         .fill(pal.bg_elevated)
-                        .rounding(Rounding::same(12.0))
+                        .corner_radius(CornerRadius::same(12))
                         .stroke(Stroke::new(1.0_f32, pal.border))
-                        .inner_margin(Margin::same(18.0)),
+                        .inner_margin(Margin::same(18))
+                        .stroke_inside(),
                 )
                 .show(ctx, |ui| {
                     ui.label(
@@ -10989,7 +11034,7 @@ impl ZaloGuiApp {
                                 egui::Button::new(RichText::new("Huỷ").color(pal.text_primary))
                                     .fill(pal.bg_input)
                                     .stroke(Stroke::new(1.0_f32, pal.border))
-                                    .rounding(Rounding::same(8.0))
+                                    .corner_radius(CornerRadius::same(8))
                                     .min_size(Vec2::new(88.0, 32.0)),
                             )
                             .on_hover_cursor(CursorIcon::PointingHand)
@@ -11006,7 +11051,7 @@ impl ZaloGuiApp {
                                             .strong(),
                                     )
                                     .fill(pal.danger)
-                                    .rounding(Rounding::same(8.0))
+                                    .corner_radius(CornerRadius::same(8))
                                     .min_size(Vec2::new(104.0, 32.0)),
                                 )
                                 .on_hover_cursor(CursorIcon::PointingHand)
@@ -11142,7 +11187,7 @@ impl ZaloGuiApp {
                 )
                 .fill(pal.soft_tint(pal.primary))
                 .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)))
-                .rounding(Rounding::same(6.0));
+                .corner_radius(CornerRadius::same(6));
                 if ui
                     .add(b)
                     .on_hover_cursor(CursorIcon::PointingHand)
@@ -11470,7 +11515,7 @@ impl ZaloGuiApp {
                 egui::TextEdit::singleline(&mut self.acct.workspace.script_name_draft)
                     .hint_text("vd. tổng-hợp-ngày")
                     .desired_width(ui.available_width())
-                    .margin(Margin::symmetric(6.0, 3.0)),
+                    .margin(Margin::symmetric(6, 3)),
             );
         });
         ui.horizontal(|ui| {
@@ -11497,7 +11542,7 @@ impl ZaloGuiApp {
                             "từ khóa (vd. deadline)"
                         })
                         .desired_width(90.0)
-                        .margin(Margin::symmetric(6.0, 3.0)),
+                        .margin(Margin::symmetric(6, 3)),
                 );
             }
         });
@@ -11516,7 +11561,7 @@ impl ZaloGuiApp {
                 .desired_rows(12)
                 .desired_width(f32::INFINITY)
                 .code_editor()
-                .margin(Margin::symmetric(6.0, 4.0)),
+                .margin(Margin::symmetric(6, 4)),
         );
         let _ = code_resp;
         ui.add_space(4.0);
@@ -11530,7 +11575,7 @@ impl ZaloGuiApp {
                     )
                     .fill(pal.soft_tint(pal.primary))
                     .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)))
-                    .rounding(Rounding::same(6.0)),
+                    .corner_radius(CornerRadius::same(6)),
                 )
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .clicked()
@@ -11544,7 +11589,7 @@ impl ZaloGuiApp {
                     )
                     .fill(Color32::TRANSPARENT)
                     .stroke(Stroke::new(1.0_f32, pal.border))
-                    .rounding(Rounding::same(6.0)),
+                    .corner_radius(CornerRadius::same(6)),
                 )
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .clicked()
@@ -11839,7 +11884,7 @@ impl ZaloGuiApp {
         let epoch = crate::row_layout::LayoutEpoch {
             width: row_width.round() as i32,
             pixels_per_point: ctx.pixels_per_point(),
-            font_size: egui::TextStyle::Body.resolve(&ctx.style()).size,
+            font_size: egui::TextStyle::Body.resolve(&ctx.global_style()).size,
             display: crate::row_layout::signature_of(&(
                 std::mem::discriminant(&density),
                 self.settings.render_markdown,
@@ -12060,13 +12105,13 @@ fn paint_multi_select_row(
     pal: &ThemePalette,
 ) -> bool {
     let resp = ui
-        .interact(rect, ui.id().with(("multi_select_row", idx)), Sense::click())
+        .interact(rect, ui.scope_id().with(("multi_select_row", idx)), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
     let painter = ui.painter();
     if picked {
-        painter.rect_filled(rect, Rounding::same(6.0), pal.primary.gamma_multiply(0.12));
+        painter.rect_filled(rect, CornerRadius::same(6), pal.primary.gamma_multiply(0.12));
     } else if resp.hovered() {
-        painter.rect_filled(rect, Rounding::same(6.0), pal.primary.gamma_multiply(0.05));
+        painter.rect_filled(rect, CornerRadius::same(6), pal.primary.gamma_multiply(0.05));
     }
     let center = Pos2::new(
         rect.left() + MULTI_SELECT_GUTTER / 2.0,
@@ -12084,13 +12129,14 @@ fn paint_multi_select_row(
 /// Bar above the composer while multi-select is on: count, delete (with a confirm step), cancel.
 /// Escape cancels.
 fn render_multi_select_bar(ui: &mut egui::Ui, count: usize, pal: &ThemePalette) -> MultiSelectBarAction {
-    let confirm_id = Id::new("multi_select_confirm_delete");
+    let confirm_id = Id::unique("multi_select_confirm_delete");
     let mut confirming: bool = ui.data(|d| d.get_temp(confirm_id)).unwrap_or(false) && count > 0;
     let mut action = MultiSelectBarAction::None;
-    egui::Frame::none()
+    egui::Frame::new()
         .fill(pal.bg_elevated)
         .stroke(Stroke::new(1.0_f32, pal.border))
-        .inner_margin(Margin::symmetric(14.0, 8.0))
+        .inner_margin(Margin::symmetric(14, 8))
+        .stroke_inside()
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -12160,8 +12206,9 @@ fn render_multi_select_bar(ui: &mut egui::Ui, count: usize, pal: &ThemePalette) 
 fn render_quote_target(ui: &egui::Ui, rect: egui::Rect, scroll_pending: bool, color: Color32) {
     ui.painter().rect_stroke(
         rect.expand(2.0),
-        Rounding::same(8.0),
+        CornerRadius::same(8),
         Stroke::new(2.0_f32, color),
+        egui::StrokeKind::Middle,
     );
     if scroll_pending {
         ui.scroll_to_rect(rect, Some(Align::Center));
@@ -12269,7 +12316,7 @@ pub(crate) struct MentionCandidate {
 fn overflow_menu_button(ui: &mut egui::Ui, size: Vec2, rounding: f32, pal: &ThemePalette, tooltip: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(rect, Rounding::same(rounding), pal.bg_hover);
+        ui.painter().rect_filled(rect, CornerRadius::from(rounding), pal.bg_hover);
     }
     let col = if resp.hovered() { pal.text_primary } else { pal.text_secondary };
     for dx in [-5.0_f32, 0.0, 5.0] {
@@ -12293,13 +12340,12 @@ impl ZaloGuiApp {
         let resp = overflow_menu_button(ui, size, 6.0, pal, "Thêm công cụ");
         let menu_id = ui.make_persistent_id("composer_tool_overflow_menu");
         if resp.clicked() {
-            ui.memory_mut(|m| m.toggle_popup(menu_id));
+            egui::Popup::toggle_id(ui.ctx(), menu_id);
         }
-        egui::popup::popup_above_or_below_widget(
+        controls::popup_above_widget(
             ui,
             menu_id,
             &resp,
-            egui::AboveOrBelow::Above,
             egui::PopupCloseBehavior::CloseOnClick,
             |ui| {
                 ui.set_min_width(210.0);
@@ -12408,7 +12454,7 @@ impl ZaloGuiApp {
         } else {
             Color32::TRANSPARENT
         };
-        ui.painter().rect_filled(row_rect, Rounding::same(8.0), bg);
+        ui.painter().rect_filled(row_rect, CornerRadius::same(8), bg);
         let av_radius = density.sidebar_avatar_radius(sidebar_is_rail);
         let row_text_top = row_rect.top() + density.sidebar_text_offset();
         let avatar_center = if sidebar_is_rail {
@@ -12446,7 +12492,7 @@ impl ZaloGuiApp {
             let tw = if row_time.is_empty() {
                 0.0
             } else {
-                ui.fonts(|f| {
+                ui.fonts_mut(|f| {
                     f.layout_no_wrap(
                         row_time.clone(),
                         role_font(TextRole::Caption),
@@ -12522,7 +12568,7 @@ impl ZaloGuiApp {
                 } else {
                     (pal.bg_elevated, pal.text_secondary)
                 };
-                ui.painter().rect_filled(b_rect, Rounding::same(8.5), b_bg);
+                ui.painter().rect_filled(b_rect, CornerRadius::same(9), b_bg);
                 ui.painter().text(
                     b_rect.center(),
                     egui::Align2::CENTER_CENTER,
@@ -12636,21 +12682,22 @@ impl ZaloGuiApp {
 
         let mut chosen = None;
 
-        egui::Area::new(Id::new("zalo_composer_mention_popover"))
+        egui::Area::new(Id::unique("zalo_composer_mention_popover"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .show(ctx, |ui| {
-                egui::Frame::none()
+                egui::Frame::new()
                     .fill(pal.bg_popover)
                     .stroke(Stroke::new(1.0_f32, pal.border))
-                    .rounding(Rounding::same(10.0))
+                    .corner_radius(CornerRadius::same(10))
                     .shadow(egui::epaint::Shadow {
-                        offset: Vec2::new(0.0, -4.0),
-                        blur: 16.0,
-                        spread: 0.0,
+                        offset: [0, -4],
+                        blur: 16,
+                        spread: 0,
                         color: Color32::from_black_alpha(if pal.is_dark { 120 } else { 35 }),
                     })
-                    .inner_margin(Margin::symmetric(10.0, 8.0))
+                    .inner_margin(Margin::symmetric(10, 8))
+                    .stroke_inside()
                     .show(ui, |ui| {
                         ui.set_width(popover_w - 20.0);
 
@@ -12685,7 +12732,7 @@ impl ZaloGuiApp {
                                     if is_sel || row_resp.hovered() {
                                         ui.painter().rect_filled(
                                             row_rect,
-                                            Rounding::same(6.0),
+                                            CornerRadius::same(6),
                                             if is_sel {
                                                 pal.bg_selected
                                             } else {
@@ -13062,7 +13109,7 @@ impl ZaloGuiApp {
         };
         let (rect, resp) = ui.allocate_exact_size(
             Vec2::new(
-                ui.fonts(|f| {
+                ui.fonts_mut(|f| {
                     f.layout_no_wrap(
                         label.clone(),
                         role_font(TextRole::Label),
@@ -13082,12 +13129,13 @@ impl ZaloGuiApp {
         } else {
             pal.bg_input
         };
-        ui.painter().rect_filled(rect, Rounding::same(12.0), bg);
+        ui.painter().rect_filled(rect, CornerRadius::same(12), bg);
         if active {
             ui.painter().rect_stroke(
                 rect,
-                Rounding::same(12.0),
+                CornerRadius::same(12),
                 Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)),
+                egui::StrokeKind::Inside,
             );
         }
         ui.painter().text(
@@ -13150,17 +13198,18 @@ impl ZaloGuiApp {
             } else {
                 String::new()
             };
-            let screen = ctx.screen_rect();
+            let screen = ctx.content_rect();
             let painted = crate::message_reminder_ack::show_banner_area(
                 ctx,
-                egui::Id::new("reminder_due_banner"),
+                egui::Id::unique("reminder_due_banner"),
                 Pos2::new((screen.right() - 360.0).max(80.0), screen.bottom() - 92.0),
                 |ui| {
-                    egui::Frame::none()
+                    egui::Frame::new()
                         .fill(pal.bg_elevated)
                         .stroke(Stroke::new(1.0_f32, pal.primary))
-                        .rounding(Rounding::same(10.0))
-                        .inner_margin(Margin::symmetric(12.0, 8.0))
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(Margin::symmetric(12, 8))
+                        .stroke_inside()
                         .show(ui, |ui| {
                             ui.set_min_width(320.0);
                             ui.label(
@@ -13183,7 +13232,7 @@ impl ZaloGuiApp {
                                                 .color(Color32::WHITE),
                                         )
                                         .fill(pal.primary)
-                                        .rounding(Rounding::same(6.0)),
+                                        .corner_radius(CornerRadius::same(6)),
                                     )
                                     .clicked()
                                 {
@@ -13229,7 +13278,7 @@ impl ZaloGuiApp {
         let now_sec = crate::login::unix_now();
         if let Some((tid, mid, preview)) = self.acct.dialogs.remind_pick_msg.clone() {
             egui::Window::new("⏰ Nhắc tôi về tin này")
-                .id(egui::Id::new("remind_picker"))
+                .id(egui::Id::unique("remind_picker"))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
@@ -13315,7 +13364,7 @@ impl ZaloGuiApp {
             let mut del: Option<i64> = None;
             let now_lbl = crate::login::unix_now();
             egui::Window::new(format!("⏰ Tin cần nhắc ({})", self.acct.saved.reminder_items.len()))
-                .id(egui::Id::new("reminder_list_modal"))
+                .id(egui::Id::unique("reminder_list_modal"))
                 .collapsible(false)
                 .resizable(true)
                 .min_size(Vec2::new(380.0, 200.0))
@@ -13415,7 +13464,7 @@ pub fn animated_left_nav_width(t: f32, is_narrow_w: bool) -> f32 {
 /// "Sidebar" glyph: a rounded frame with a filled left pane.
 fn draw_icon_sidebar_toggle(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
     let frame = Rect::from_center_size(center, Vec2::new(size, size * 0.82));
-    painter.rect_stroke(frame, Rounding::same(size * 0.16), Stroke::new(1.5_f32, color));
+    painter.rect_stroke(frame, CornerRadius::from(size * 0.16), Stroke::new(1.5_f32, color), egui::StrokeKind::Middle);
     let split_x = frame.left() + frame.width() * 0.36;
     painter.line_segment(
         [Pos2::new(split_x, frame.top()), Pos2::new(split_x, frame.bottom())],
@@ -13426,7 +13475,7 @@ fn draw_icon_sidebar_toggle(painter: &egui::Painter, center: Pos2, size: f32, co
         Pos2::new(split_x - 2.0, frame.bottom() - 2.5),
     );
     if pane.width() > 0.5 && pane.height() > 0.5 {
-        painter.rect_filled(pane, Rounding::same(1.0), color.gamma_multiply(0.35));
+        painter.rect_filled(pane, CornerRadius::same(1), color.gamma_multiply(0.35));
     }
 }
 
@@ -13459,14 +13508,14 @@ fn nav_rail_button(
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(42.0, 42.0), Sense::click());
     if selected {
         ui.painter()
-            .rect_filled(rect, Rounding::same(11.0), pal.primary.linear_multiply(0.18));
+            .rect_filled(rect, CornerRadius::same(11), pal.primary.linear_multiply(0.18));
         let pill = Rect::from_min_size(
             Pos2::new(rect.left() - 6.0, rect.center().y - 10.0),
             Vec2::new(3.5, 20.0),
         );
-        ui.painter().rect_filled(pill, Rounding::same(2.0), pal.primary);
+        ui.painter().rect_filled(pill, CornerRadius::same(2), pal.primary);
     } else if resp.hovered() {
-        ui.painter().rect_filled(rect, Rounding::same(11.0), pal.bg_hover);
+        ui.painter().rect_filled(rect, CornerRadius::same(11), pal.bg_hover);
     }
     let color = if selected { pal.primary_hover } else { pal.text_secondary };
     draw_icon(ui.painter(), rect.center(), 19.0, color);
@@ -13499,7 +13548,7 @@ fn nav_source_row(
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect_filled(rect, Rounding::same(6.0), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
     draw_icon(
         ui.painter(),
         Pos2::new(rect.left() + 17.0, rect.center().y),
@@ -13662,7 +13711,7 @@ impl ZaloGuiApp {
         if hdr_resp.hovered() || self.profile_menu_open {
             ui.painter().rect_filled(
                 hdr_rect,
-                Rounding::same(8.0),
+                CornerRadius::same(8),
                 pal.text_primary.gamma_multiply(0.06),
             );
         }
@@ -13729,11 +13778,11 @@ impl ZaloGuiApp {
             Pos2::new(msg_hdr.right() - 13.0, msg_hdr.center().y + 2.0),
             Vec2::new(24.0, 22.0),
         );
-        let col_resp = ui.interact(col_rect, Id::new("left_nav_collapse_btn"), Sense::click());
+        let col_resp = ui.interact(col_rect, Id::unique("left_nav_collapse_btn"), Sense::click());
         if col_resp.hovered() {
             ui.painter().rect_filled(
                 col_rect,
-                Rounding::same(5.0),
+                CornerRadius::same(5),
                 pal.text_primary.gamma_multiply(0.07),
             );
         }
@@ -13920,7 +13969,7 @@ impl ZaloGuiApp {
         let alt_shift = egui::Modifiers { alt: true, shift: true, ..Default::default() };
         let page_keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6];
         let steps_allowed = super::navigation::thread_steps_allowed(page);
-        let digits_allowed = self.overlays.is_empty() && !ctx.memory(|m| m.any_popup_open());
+        let digits_allowed = self.overlays.is_empty() && !egui::Popup::is_any_open(ctx);
         let (quick, sheet, step, digit) = ctx.input_mut(|i| {
             let quick = i.consume_key(egui::Modifiers::COMMAND, Key::K);
             let sheet = i.consume_key(egui::Modifiers::COMMAND, Key::Slash);
@@ -14030,7 +14079,7 @@ impl ZaloGuiApp {
         let Some(top) = self.overlays.top() else {
             return;
         };
-        if self.ime_active || self.ime_just_committed || ctx.memory(|m| m.any_popup_open()) {
+        if self.ime_active || self.ime_just_committed || egui::Popup::is_any_open(ctx) {
             return;
         }
         if self.app_lock_setup_open(ctx) || self.current_release_open || self.update_modal_open {
@@ -14158,22 +14207,23 @@ impl ZaloGuiApp {
         }
         self.quick_switch_selected = self.quick_switch_selected.min(last);
         let mut pick: Option<usize> = if enter { hits.get(self.quick_switch_selected).copied() } else { None };
-        let screen = ctx.screen_rect();
+        let screen = ctx.content_rect();
         let width = (screen.width() - 32.0).clamp(200.0, 420.0);
         let mut open = !esc;
         egui::Window::new(QUICK_SWITCH_TITLE)
-            .id(Id::new("quick_switch_window"))
+            .id(Id::unique("quick_switch_window"))
             .collapsible(false)
             .resizable(false)
             .title_bar(false)
             .fixed_size(Vec2::new(width, 0.0))
             .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 72.0))
             .frame(
-                egui::Frame::window(&ctx.style())
+                egui::Frame::window(&ctx.global_style())
                     .fill(pal.bg_elevated)
                     .stroke(Stroke::new(1.0_f32, pal.border))
-                    .rounding(Rounding::same(12.0))
-                    .inner_margin(Margin::same(12.0)),
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::same(12))
+                    .stroke_inside(),
             )
             .show(ctx, |ui| {
                 ui.label(
@@ -14210,7 +14260,7 @@ impl ZaloGuiApp {
                         ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::click());
                     let row_pal = if selected { pal.on_hovered_row() } else { *pal };
                     if selected || resp.hovered() {
-                        ui.painter().rect_filled(rect, Rounding::same(6.0), pal.bg_hover);
+                        ui.painter().rect_filled(rect, CornerRadius::same(6), pal.bg_hover);
                     }
                     ui.painter().text(
                         Pos2::new(rect.left() + 10.0, rect.center().y),
@@ -14265,17 +14315,18 @@ impl ZaloGuiApp {
         let mac = cfg!(target_os = "macos");
         let mut open = true;
         egui::Window::new(CHEAT_SHEET_TITLE)
-            .id(Id::new("shortcut_sheet_window"))
+            .id(Id::unique("shortcut_sheet_window"))
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .frame(
-                egui::Frame::window(&ctx.style())
+                egui::Frame::window(&ctx.global_style())
                     .fill(pal.bg_elevated)
                     .stroke(Stroke::new(1.0_f32, pal.border))
-                    .rounding(Rounding::same(12.0))
-                    .inner_margin(Margin::same(14.0)),
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::same(14))
+                    .stroke_inside(),
             )
             .show(ctx, |ui| {
                 egui::Grid::new("shortcut_sheet_grid")
@@ -14304,13 +14355,13 @@ impl ZaloGuiApp {
 /// True while a window, popup or popover (anything above the base panels; toasts live on the
 /// tooltip layer and do not count) is on screen, so Esc belongs to it, not the search box.
 fn esc_owned_by_overlay(ctx: &egui::Context) -> bool {
-    ctx.memory(|m| {
-        m.any_popup_open()
-            || m.areas()
+    egui::Popup::is_any_open(ctx)
+        || ctx.memory(|m| {
+            m.areas()
                 .visible_layer_ids()
                 .iter()
                 .any(|layer| matches!(layer.order, egui::Order::Middle | egui::Order::Foreground))
-    })
+        })
 }
 
 /// Tallest the stack of download notices may grow (about three rows); more downloads scroll.

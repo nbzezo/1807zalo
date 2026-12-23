@@ -59,10 +59,10 @@ fn action_button(ui: &mut egui::Ui, pal: &ThemePalette, text: &str, enabled: boo
         let hint_width = hint.as_ref().map_or(0.0, |hint| hint.size().x + 8.0);
         let size = Vec2::new(galley.size().x + hint_width + 2.0 * BUTTON_PAD_X, CONTROL_HEIGHT);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
         let hovered = enabled && response.hovered();
         if ui.is_rect_visible(rect) {
-            let rounding = Rounding::same(8.0);
+            let rounding = CornerRadius::same(8);
             let painter = ui.painter();
             match kind {
                 ButtonKind::Primary => {
@@ -81,7 +81,7 @@ fn action_button(ui: &mut egui::Ui, pal: &ThemePalette, text: &str, enabled: boo
                 }
                 ButtonKind::Secondary => {
                     let fill = if hovered { pal.bg_hover } else { pal.bg_elevated };
-                    painter.rect(rect, rounding, fill, Stroke::new(1.0_f32, pal.border));
+                    painter.rect(rect, rounding, fill, Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
                 }
             }
             let text_pos = Pos2::new(rect.left() + BUTTON_PAD_X, rect.center().y - galley.size().y * 0.5);
@@ -122,7 +122,7 @@ pub(super) fn icon_button(
         let (rect, response) = ui.allocate_exact_size(Vec2::splat(CONTROL_HEIGHT), Sense::click());
         if ui.is_rect_visible(rect) {
             if enabled && response.hovered() {
-                ui.painter().rect_filled(rect, Rounding::same(6.0), pal.bg_hover);
+                ui.painter().rect_filled(rect, CornerRadius::same(6), pal.bg_hover);
             }
             let color = if enabled { pal.text_secondary } else { pal.text_muted };
             draw_lucide_icon(ui.painter(), rect.center(), icon, ICON_SIZE, color);
@@ -162,7 +162,7 @@ pub(super) fn segmented<T: PartialEq + Copy>(
         Vec2::new(total, COMPACT_HEIGHT + 2.0 * SEGMENT_TRACK_PAD),
         Sense::hover(),
     );
-    ui.painter().rect_filled(track, Rounding::same(8.0), pal.bg_input_track);
+    ui.painter().rect_filled(track, CornerRadius::same(8), pal.bg_input_track);
     let mut changed = false;
     let mut x = track.left() + SEGMENT_TRACK_PAD;
     for (index, ((option, label), width)) in options.iter().zip(&widths).enumerate() {
@@ -176,7 +176,7 @@ pub(super) fn segmented<T: PartialEq + Copy>(
             .interact(rect, track_response.id.with(index), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
         response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), selected, *label)
+            egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, *label)
         });
         if response.clicked() && !selected {
             *value = *option;
@@ -185,9 +185,9 @@ pub(super) fn segmented<T: PartialEq + Copy>(
         let painter = ui.painter();
         if selected {
             let fill = if pal.is_dark { pal.bg_hover } else { pal.bg_elevated };
-            painter.rect(rect, Rounding::same(6.0), fill, Stroke::new(1.0_f32, pal.border));
+            painter.rect(rect, CornerRadius::same(6), fill, Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
         } else if response.hovered() {
-            painter.rect_filled(rect, Rounding::same(6.0), pal.text_primary.gamma_multiply(0.06));
+            painter.rect_filled(rect, CornerRadius::same(6), pal.text_primary.gamma_multiply(0.06));
         }
         let color = if selected { pal.text_primary } else { pal.text_secondary };
         painter.text(rect.center(), egui::Align2::CENTER_CENTER, *label, font(selected), color);
@@ -220,7 +220,7 @@ fn day_cell(
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
     response.widget_info(|| {
         egui::WidgetInfo::selected(
-            egui::WidgetType::SelectableLabel,
+            egui::Role::Button,
             ui.is_enabled(),
             selected,
             day.format("%d/%m/%Y").to_string(),
@@ -231,14 +231,14 @@ fn day_cell(
         let painter = ui.painter();
         let in_month = day.month() == month.month() && day.year() == month.year();
         let color = if selected {
-            painter.rect_filled(circle, Rounding::same(COMPACT_HEIGHT * 0.5), pal.primary);
+            painter.rect_filled(circle, CornerRadius::from(COMPACT_HEIGHT * 0.5), pal.primary);
             pal.primary_fg
         } else {
             if response.hovered() {
-                painter.rect_filled(circle, Rounding::same(COMPACT_HEIGHT * 0.5), pal.bg_hover);
+                painter.rect_filled(circle, CornerRadius::from(COMPACT_HEIGHT * 0.5), pal.bg_hover);
             }
             if today {
-                painter.rect_stroke(circle, Rounding::same(COMPACT_HEIGHT * 0.5), Stroke::new(1.0_f32, pal.primary_text));
+                painter.rect_stroke(circle, CornerRadius::from(COMPACT_HEIGHT * 0.5), Stroke::new(1.0_f32, pal.primary_text), egui::StrokeKind::Inside);
             }
             match (today, in_month) {
                 (true, _) => pal.primary_text,
@@ -269,7 +269,7 @@ pub(super) fn search_field(
     let id = ui.make_persistent_id(("search_field", name));
     let focused = ui.memory(|memory| memory.has_focus(id));
     styled_input_frame(pal, focused)
-        .inner_margin(Margin::symmetric(8.0, 3.0))
+        .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
             ui.set_width((width - 18.0).max(80.0));
             ui.horizontal(|ui| {
@@ -278,7 +278,7 @@ pub(super) fn search_field(
                 ui.add(
                     egui::TextEdit::singleline(text)
                         .id(id)
-                        .frame(false)
+                        .frame(PLAIN_TEXT_FRAME)
                         .hint_text(hint)
                         .desired_width(ui.available_width()),
                 )
@@ -302,9 +302,9 @@ pub(super) fn chip_menu<R>(
     let text = if active > 0 { format!("{label} · {active}") } else { label.to_owned() };
     let response = chip(ui, pal, active > 0, &text, None, Some(lucide::CHEVRON_DOWN));
     if response.clicked() {
-        ui.memory_mut(|memory| memory.toggle_popup(popup_id));
+        egui::Popup::toggle_id(ui.ctx(), popup_id);
     }
-    egui::popup::popup_below_widget(
+    popup_below_widget(
         ui,
         popup_id,
         &response,
@@ -334,16 +334,16 @@ fn chip(
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), selected, label)
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
     });
     if ui.is_rect_visible(rect) {
-        let rounding = Rounding::same(11.0);
+        let rounding = CornerRadius::same(11);
         let painter = ui.painter();
         if selected {
             painter.rect_filled(rect, rounding, pal.bg_selected);
         } else {
             let fill = if response.hovered() { pal.bg_hover } else { Color32::TRANSPARENT };
-            painter.rect(rect, rounding, fill, Stroke::new(1.0_f32, pal.border));
+            painter.rect(rect, rounding, fill, Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
         }
         let mut x = rect.left() + CHIP_PAD_X;
         if let Some(dot) = dot {
@@ -376,7 +376,7 @@ pub(super) fn round_check(
         response.mark_changed();
     }
     let value = *checked;
-    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, value, name));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, value, name));
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         let radius = ROUND_CHECK * 0.5;
@@ -442,11 +442,12 @@ pub(super) fn notice(ui: &mut egui::Ui, pal: &ThemePalette, tone: Tone, text: &s
         Tone::Info => (pal.bg_elevated, pal.border, pal.text_primary, lucide::INFO),
     };
     let mut clicked = false;
-    egui::Frame::none()
+    egui::Frame::new()
         .fill(fill)
         .stroke(Stroke::new(1.0_f32, stroke))
-        .rounding(Rounding::same(8.0))
-        .inner_margin(Margin::symmetric(12.0, 6.0))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(12, 6))
+        .stroke_inside()
         .show(ui, |ui| {
             let row = Vec2::new(ui.available_width(), CONTROL_HEIGHT);
             ui.set_width(row.x);
@@ -461,7 +462,7 @@ pub(super) fn notice(ui: &mut egui::Ui, pal: &ThemePalette, tone: Tone, text: &s
             });
         });
     if tone == Tone::Danger {
-        announce_live(ui.ctx(), ui.id().with(("notice", text)), text, true);
+        announce_live(ui.ctx(), ui.scope_id().with(("notice", text)), text, true);
     }
     clicked
 }
@@ -497,9 +498,10 @@ pub(super) fn pager(ui: &mut egui::Ui, pal: &ThemePalette, start: usize, end: us
 pub(super) fn card_shape(rect: Rect, rounding: f32, fill: Color32, stroke: Color32) -> egui::Shape {
     egui::Shape::Rect(egui::epaint::RectShape::new(
         rect,
-        Rounding::same(rounding),
+        CornerRadius::from(rounding),
         fill,
         Stroke::new(1.0_f32, stroke),
+        egui::StrokeKind::Inside,
     ))
 }
 
@@ -519,12 +521,12 @@ pub(super) fn icon_toggle(
 ) -> egui::Response {
     ui.add_enabled_ui(enabled, |ui| {
         let (rect, response) = ui.allocate_exact_size(Vec2::splat(CONTROL_HEIGHT), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, active, tooltip));
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, active, tooltip));
         if ui.is_rect_visible(rect) {
             if active {
-                ui.painter().rect_filled(rect, Rounding::same(6.0), pal.bg_selected);
+                ui.painter().rect_filled(rect, CornerRadius::same(6), pal.bg_selected);
             } else if enabled && response.hovered() {
-                ui.painter().rect_filled(rect, Rounding::same(6.0), pal.bg_hover);
+                ui.painter().rect_filled(rect, CornerRadius::same(6), pal.bg_hover);
             }
             let color = match (enabled, active) {
                 (false, _) => pal.text_muted,
@@ -552,11 +554,11 @@ fn popover_below(
     min_width: f32,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) -> Popover {
-    let was_open = ui.memory(|memory| memory.is_popup_open(popup_id));
+    let was_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
     if anchor.clicked() {
-        ui.memory_mut(|memory| memory.toggle_popup(popup_id));
+        egui::Popup::toggle_id(ui.ctx(), popup_id);
     }
-    egui::popup::popup_below_widget(
+    popup_below_widget(
         ui,
         popup_id,
         anchor,
@@ -567,7 +569,7 @@ fn popover_below(
             add_contents(ui)
         },
     );
-    Popover { open: was_open || ui.memory(|memory| memory.is_popup_open(popup_id)) }
+    Popover { open: was_open || egui::Popup::is_id_open(ui.ctx(), popup_id) }
 }
 
 /// Icon button that opens a popover below it (Nhắc, Nhãn, Màu, ⋮ in the note toolbar).
@@ -581,7 +583,7 @@ pub(super) fn icon_popover(
     add_contents: impl FnOnce(&mut egui::Ui),
 ) -> Popover {
     let popup_id = ui.make_persistent_id(("icon_popover", tooltip));
-    let open = ui.memory(|memory| memory.is_popup_open(popup_id));
+    let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
     let anchor = icon_toggle(ui, pal, icon, tooltip, active || open, enabled);
     popover_below(ui, popup_id, &anchor, 220.0, add_contents)
 }
@@ -602,9 +604,9 @@ pub(super) fn badge(
     let size = Vec2::new(galley.size().x + lead + 6.0 + 2.0 * CHIP_PAD_X, COMPACT_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), text));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), text));
     if ui.is_rect_visible(rect) {
-        let rounding = Rounding::same(11.0);
+        let rounding = CornerRadius::same(11);
         let painter = ui.painter();
         let fill = match (set, response.hovered()) {
             (_, true) => pal.bg_hover,
@@ -612,7 +614,7 @@ pub(super) fn badge(
             (false, false) => Color32::TRANSPARENT,
         };
         let stroke = if set { Stroke::NONE } else { Stroke::new(1.0_f32, pal.border) };
-        painter.rect(rect, rounding, fill, stroke);
+        painter.rect(rect, rounding, fill, stroke, egui::StrokeKind::Inside);
         let x = rect.left() + CHIP_PAD_X;
         match dot {
             Some(dot) => {
@@ -655,7 +657,7 @@ pub(super) fn nav_item(ui: &mut egui::Ui, pal: &ThemePalette, item: &NavItem, se
         Some(count) => format!("{text}, {count}"),
         None => text.to_owned(),
     };
-    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), selected, &name));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &name));
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         let fill = match (selected, response.hovered()) {
@@ -664,7 +666,7 @@ pub(super) fn nav_item(ui: &mut egui::Ui, pal: &ThemePalette, item: &NavItem, se
             (false, false) => None,
         };
         if let Some(fill) = fill {
-            painter.rect_filled(rect, Rounding::same(6.0), fill);
+            painter.rect_filled(rect, CornerRadius::same(6), fill);
         }
         let mut x = rect.left() + 8.0;
         match mark {
@@ -707,7 +709,7 @@ const PROGRESS_HEIGHT: f32 = 4.0;
 pub(super) fn progress_bar(ui: &mut egui::Ui, pal: &ThemePalette, done: usize, total: usize) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, PROGRESS_HEIGHT), Sense::hover());
-    let rounding = Rounding::same(PROGRESS_HEIGHT * 0.5);
+    let rounding = CornerRadius::from(PROGRESS_HEIGHT * 0.5);
     ui.painter().rect_filled(rect, rounding, pal.bg_input_track);
     if total > 0 && done > 0 {
         let fraction = (done.min(total) as f32) / (total as f32);
@@ -765,18 +767,18 @@ struct PaneState {
 }
 
 fn pane_state_id(kind: &str) -> Id {
-    Id::new(("detail_pane_state", kind))
+    Id::unique(("detail_pane_state", kind))
 }
 
 /// Whether the detail pane covers its list (narrow sheet), so the list must not take input.
 pub(super) fn pane_modal(ctx: &egui::Context) -> bool {
-    ctx.screen_rect().width() < SHEET_BELOW
+    ctx.content_rect().width() < SHEET_BELOW
 }
 
 /// Whether the detail window of `kind` shows as the right-hand column (pinned on a window wide
 /// enough to dock).
 pub(super) fn pane_docked(ctx: &egui::Context, kind: &str, default_pinned: bool) -> bool {
-    ctx.screen_rect().width() >= DOCK_MIN_SCREEN
+    ctx.content_rect().width() >= DOCK_MIN_SCREEN
         && ctx.data(|data| data.get_temp::<PaneState>(pane_state_id(kind))).map_or(default_pinned, |state| state.pinned)
 }
 
@@ -821,7 +823,7 @@ pub(super) fn pane_restore(ctx: &egui::Context, kind: &str) {
 fn paint_pane_tint(ui: &egui::Ui, tint: Option<Color32>, rounding: f32) {
     if let Some(tint) = tint {
         let rect = ui.max_rect();
-        ui.painter().with_clip_rect(rect).rect_filled(rect, Rounding::same(rounding), tint);
+        ui.painter().with_clip_rect(rect).rect_filled(rect, CornerRadius::from(rounding), tint);
     }
 }
 
@@ -883,25 +885,73 @@ fn pane_title_bar(ui: &mut egui::Ui, pal: &ThemePalette, spec: &PaneSpec, state:
     (close, action)
 }
 
+/// Popup as wide as `anchor`, under it, while `popup_id` is the open popup.
+pub(super) fn popup_below_widget<R>(
+    ui: &egui::Ui,
+    popup_id: Id,
+    anchor: &egui::Response,
+    close: egui::PopupCloseBehavior,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    anchored_popup(ui, popup_id, anchor, egui::RectAlign::BOTTOM_START, close, add_contents)
+}
+
+/// Like [`popup_below_widget`], but above `anchor`.
+pub(super) fn popup_above_widget<R>(
+    ui: &egui::Ui,
+    popup_id: Id,
+    anchor: &egui::Response,
+    close: egui::PopupCloseBehavior,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    anchored_popup(ui, popup_id, anchor, egui::RectAlign::TOP_START, close, add_contents)
+}
+
+fn anchored_popup<R>(
+    ui: &egui::Ui,
+    popup_id: Id,
+    anchor: &egui::Response,
+    align: egui::RectAlign,
+    close: egui::PopupCloseBehavior,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    let frame = egui::Frame::popup(ui.style()).stroke_inside();
+    let inner_width = (anchor.rect.width() - frame.total_margin().sum().x).max(0.0);
+    egui::Popup::new(popup_id, ui.ctx().clone(), anchor, ui.layer_id())
+        .open_memory(None)
+        .align(align)
+        .align_alternatives(&[])
+        .close_behavior(close)
+        .width(inner_width)
+        .layout(egui::Layout::top_down_justified(egui::Align::LEFT))
+        .frame(frame)
+        .show(|ui| {
+            ui.set_min_width(inner_width);
+            add_contents(ui)
+        })
+        .map(|shown| shown.inner)
+}
+
 /// Detail window for the task and note editors. By default it floats over the page (movable,
 /// resizable, no scrim, the list stays usable); the title bar pins it as a right-hand column,
 /// minimizes it to a small bar or maximizes it. Narrow windows get a sheet over a scrim. Call it
 /// before the page's `CentralPanel` so a pinned column takes its width first.
 pub(super) fn detail_pane(
-    ctx: &egui::Context,
+    root: &mut egui::Ui,
     pal: &ThemePalette,
     id: Id,
     spec: &PaneSpec,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) -> Pane {
+    let ctx = &root.ctx().clone();
     let state_id = pane_state_id(spec.kind);
     let mut state: PaneState = ctx
         .data(|data| data.get_temp(state_id))
         .unwrap_or(PaneState { pinned: spec.default_pinned, ..PaneState::default() });
     let was_maximized = state.maximized;
-    let screen = ctx.screen_rect();
+    let screen = ctx.content_rect();
     // Side panels drawn before this call (the navigation rail) are already taken out.
-    let page = ctx.available_rect();
+    let page = root.available_rect_before_wrap();
     let sheet = screen.width() < SHEET_BELOW;
     let dock_ok = screen.width() >= DOCK_MIN_SCREEN;
     let mut closed = false;
@@ -911,13 +961,17 @@ pub(super) fn detail_pane(
     let max_content = spec.max_content;
     let mut body = |ui: &mut egui::Ui| {
         let side = responsive::readable_margin(ui.available_width(), PANE_PAD, max_content);
-        let margin = Margin { left: side, right: side, top: PANE_PAD, bottom: PANE_PAD };
-        egui::Frame::none().inner_margin(margin).show(ui, |ui| {
-            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-            ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-            if let Some(contents) = contents.take() {
-                contents(ui);
-            }
+        egui::Frame::new().inner_margin(Margin::symmetric(0, PANE_PAD as i8)).show(ui, |ui| {
+            // `Margin` stops at 127 points; the side margin of a wide window is larger.
+            let rect = ui.available_rect_before_wrap().shrink2(Vec2::new(side, 0.0));
+            let shown = ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                if let Some(contents) = contents.take() {
+                    contents(ui);
+                }
+            });
+            ui.expand_to_include_x(shown.response.rect.right() + side);
         });
     };
     let separator = |ui: &mut egui::Ui| {
@@ -930,7 +984,7 @@ pub(super) fn detail_pane(
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
                 let (rect, response) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
-                ui.painter().rect_filled(rect, Rounding::ZERO, pal.scrim);
+                ui.painter().rect_filled(rect, CornerRadius::ZERO, pal.scrim);
                 closed |= response.clicked();
             });
         let size = (screen.size() - Vec2::splat(2.0 * DRAWER_MARGIN)).max(Vec2::splat(200.0));
@@ -938,11 +992,12 @@ pub(super) fn detail_pane(
             .order(egui::Order::Foreground)
             .fixed_pos(screen.min + Vec2::splat(DRAWER_MARGIN))
             .show(ctx, |ui| {
-                egui::Frame::none()
+                egui::Frame::new()
                     .fill(pal.bg_elevated)
                     .stroke(Stroke::new(1.0_f32, pal.border))
-                    .rounding(Rounding::same(PANE_ROUNDING))
+                    .corner_radius(CornerRadius::from(PANE_ROUNDING))
                     .shadow(ui.visuals().popup_shadow)
+                    .stroke_inside()
                     .show(ui, |ui| {
                         ui.set_min_size(size);
                         ui.set_max_size(size);
@@ -956,12 +1011,12 @@ pub(super) fn detail_pane(
                     });
             });
     } else if state.pinned && dock_ok {
-        egui::SidePanel::right(Id::new(("detail_pane_dock", spec.kind)))
-            .exact_width(DRAWER_WIDTH)
+        egui::Panel::right(Id::unique(("detail_pane_dock", spec.kind)))
+            .exact_size(DRAWER_WIDTH)
             .resizable(false)
             .show_separator_line(false)
-            .frame(egui::Frame::none().fill(pal.bg_elevated).stroke(Stroke::new(1.0_f32, pal.border)))
-            .show(ctx, |ui| {
+            .frame(egui::Frame::new().fill(pal.bg_elevated).stroke(Stroke::new(1.0_f32, pal.border)).stroke_inside())
+            .show(root, |ui| super::responsive::fixed_panel_body(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 paint_pane_tint(ui, spec.tint, 0.0);
                 let (close, act) = pane_title_bar(ui, pal, spec, &mut state, true, dock_ok);
@@ -969,7 +1024,7 @@ pub(super) fn detail_pane(
                         action |= act;
                 separator(ui);
                 body(ui);
-            });
+            }));
     } else if state.minimized {
         shown = false;
         egui::Area::new(id.with("minimized"))
@@ -977,12 +1032,13 @@ pub(super) fn detail_pane(
             .pivot(egui::Align2::RIGHT_BOTTOM)
             .fixed_pos(screen.right_bottom() - Vec2::splat(PANE_PAD))
             .show(ctx, |ui| {
-                egui::Frame::none()
+                egui::Frame::new()
                     .fill(pal.bg_elevated)
                     .stroke(Stroke::new(1.0_f32, pal.border))
-                    .rounding(Rounding::same(PANE_ROUNDING))
+                    .corner_radius(CornerRadius::from(PANE_ROUNDING))
                     .shadow(ui.visuals().popup_shadow)
-                    .inner_margin(Margin::symmetric(10.0, 2.0))
+                    .inner_margin(Margin::symmetric(10, 2))
+                    .stroke_inside()
                     .show(ui, |ui| {
                         paint_pane_tint(ui, spec.tint, PANE_ROUNDING);
                         ui.horizontal(|ui| {
@@ -1000,12 +1056,13 @@ pub(super) fn detail_pane(
                     });
             });
     } else {
-        let frame = egui::Frame::none()
+        let frame = egui::Frame::new()
             .fill(pal.bg_elevated)
             .stroke(Stroke::new(1.0_f32, pal.border))
-            .rounding(Rounding::same(PANE_ROUNDING))
-            .shadow(ctx.style().visuals.popup_shadow);
-        let window_id = Id::new(("detail_pane_window", spec.kind));
+            .corner_radius(CornerRadius::from(PANE_ROUNDING))
+            .shadow(ctx.global_style().visuals.popup_shadow)
+            .stroke_inside();
+        let window_id = Id::unique(("detail_pane_window", spec.kind));
         let window = egui::Window::new(spec.title).title_bar(false).collapsible(false).constrain_to(page).frame(frame);
         let window = if state.maximized {
             window.id(window_id.with("maximized")).fixed_rect(page.shrink(PANE_PAD)).resizable(false).movable(false)
@@ -1072,7 +1129,7 @@ pub(super) fn confirm_dialog(ctx: &egui::Context, pal: &ThemePalette, id: Id, sp
 
 /// `confirm_dialog` with the optional third button; the alternate is the primary action.
 pub(super) fn dialog(ctx: &egui::Context, pal: &ThemePalette, id: Id, spec: &Confirm) -> Option<DialogChoice> {
-    let screen = ctx.screen_rect();
+    let screen = ctx.content_rect();
     let width = 400.0_f32.min(screen.width() - 32.0).max(200.0);
     let height = ctx.data(|data| data.get_temp::<f32>(id)).unwrap_or(160.0);
     let mut answer = None;
@@ -1081,15 +1138,16 @@ pub(super) fn dialog(ctx: &egui::Context, pal: &ThemePalette, id: Id, spec: &Con
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
-            ui.painter().rect_filled(rect, Rounding::ZERO, pal.scrim);
+            ui.painter().rect_filled(rect, CornerRadius::ZERO, pal.scrim);
             let card = Rect::from_center_size(screen.center(), Vec2::new(width, height));
             let mut card_ui = ui.new_child(egui::UiBuilder::new().max_rect(card).layout(egui::Layout::top_down(egui::Align::Min)));
-            let frame = egui::Frame::none()
+            let frame = egui::Frame::new()
                 .fill(pal.bg_elevated)
                 .stroke(Stroke::new(1.0_f32, pal.border))
-                .rounding(Rounding::same(12.0))
+                .corner_radius(CornerRadius::same(12))
                 .shadow(card_ui.visuals().popup_shadow)
-                .inner_margin(Margin::same(20.0))
+                .inner_margin(Margin::same(20))
+                .stroke_inside()
                 .show(&mut card_ui, |ui| {
                     ui.set_width(width - 40.0);
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
@@ -1178,7 +1236,7 @@ pub(super) fn tile_popover(
     parts: &[TilePart],
     add_contents: impl FnOnce(&mut egui::Ui),
 ) -> Popover {
-    let popup_id = Id::new(("property_popover", key));
+    let popup_id = Id::unique(("property_popover", key));
     let anchor = ui
         .vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 3.0;
@@ -1198,7 +1256,7 @@ pub(super) fn one_line(ui: &egui::Ui, text: &str, font: egui::FontId, color: Col
         break_anywhere: true,
         overflow_character: Some('…'),
     };
-    ui.fonts(|fonts| fonts.layout_job(job))
+    ui.fonts_mut(|fonts| fonts.layout_job(job))
 }
 
 fn tile(ui: &mut egui::Ui, pal: &ThemePalette, caption: &str, parts: &[TilePart]) -> egui::Response {
@@ -1225,11 +1283,11 @@ fn tile(ui: &mut egui::Ui, pal: &ThemePalette, caption: &str, parts: &[TilePart]
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width.min(ui.available_width().max(60.0)), TILE_HEIGHT), Sense::click());
     let value: Vec<&str> = parts.iter().map(|part| part.avatar.as_deref().unwrap_or(part.text.as_str())).collect();
     let name = format!("{caption}: {}", value.join(", "));
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &name));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &name));
     if ui.is_rect_visible(rect) {
         let painter = ui.painter().with_clip_rect(rect);
         let fill = if response.hovered() { pal.bg_hover } else { pal.bg_input_track };
-        painter.rect_filled(rect, Rounding::same(8.0), fill);
+        painter.rect_filled(rect, CornerRadius::same(8), fill);
         let mut x = rect.left() + TILE_PAD_X;
         let y = rect.center().y;
         for (index, (part, galley)) in parts.iter().zip(galleys).enumerate() {
@@ -1262,7 +1320,7 @@ pub(super) fn add_popover(
     text: &str,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) -> Popover {
-    let popup_id = Id::new(("property_popover", key));
+    let popup_id = Id::unique(("property_popover", key));
     let anchor = add_chip(ui, pal, text);
     popover_below(ui, popup_id, &anchor, 240.0, add_contents)
 }
@@ -1273,10 +1331,10 @@ pub(super) fn add_chip(ui: &mut egui::Ui, pal: &ThemePalette, text: &str) -> egu
     let galley = ui.painter().layout_no_wrap(label.clone(), role_font(TextRole::Label), pal.text_secondary);
     let size = Vec2::new(galley.size().x + 2.0 * CHIP_PAD_X, ADD_CHIP_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
     if ui.is_rect_visible(rect) {
         if response.hovered() {
-            ui.painter().rect_filled(rect, Rounding::same(11.0), pal.bg_hover);
+            ui.painter().rect_filled(rect, CornerRadius::same(11), pal.bg_hover);
         }
         dashed_outline(ui.painter(), rect, 11.0, Stroke::new(1.0_f32, with_alpha(pal.text_muted, 150)));
         ui.painter().galley(rect.center() - galley.size() * 0.5, galley, pal.text_secondary);
@@ -1439,15 +1497,15 @@ pub(super) fn split_button(
         let (whole, _) = ui.allocate_exact_size(Vec2::new(main_width + 26.0, CONTROL_HEIGHT), Sense::hover());
         let main_rect = Rect::from_min_size(whole.min, Vec2::new(main_width, CONTROL_HEIGHT));
         let arrow_rect = Rect::from_min_max(Pos2::new(main_rect.right(), whole.top()), whole.max);
-        let main = ui.interact(main_rect, ui.id().with(("split_main", text)), Sense::click());
-        main.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
-        let arrow = ui.interact(arrow_rect, ui.id().with(("split_arrow", text)), Sense::click());
+        let main = ui.interact(main_rect, ui.scope_id().with(("split_main", text)), Sense::click());
+        main.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
+        let arrow = ui.interact(arrow_rect, ui.scope_id().with(("split_arrow", text)), Sense::click());
         let menu_name = format!("Chọn loại để {}", text.to_lowercase());
-        arrow.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, &menu_name));
+        arrow.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &menu_name));
         if ui.is_rect_visible(main_rect.union(arrow_rect)) {
             let painter = ui.painter();
-            let left = Rounding { nw: 8.0, sw: 8.0, ne: 0.0, se: 0.0 };
-            let right = Rounding { nw: 0.0, sw: 0.0, ne: 8.0, se: 8.0 };
+            let left = CornerRadius { nw: 8, sw: 8, ne: 0, se: 0 };
+            let right = CornerRadius { nw: 0, sw: 0, ne: 8, se: 8 };
             painter.rect_filled(main_rect, left, fill);
             painter.rect_filled(arrow_rect, right, fill);
             if enabled && main.hovered() {
@@ -1481,11 +1539,11 @@ pub(super) fn menu_item(
 ) -> egui::Response {
     let width = ui.available_width().max(180.0);
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, CONTROL_HEIGHT), if enabled { Sense::click() } else { Sense::hover() });
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         if enabled && response.hovered() {
-            painter.rect_filled(rect, Rounding::same(6.0), pal.bg_hover);
+            painter.rect_filled(rect, CornerRadius::same(6), pal.bg_hover);
         }
         let color = match (enabled, danger) {
             (false, _) => pal.text_muted,
@@ -1531,20 +1589,20 @@ const FILE_TILE_HEIGHT: f32 = 52.0;
 pub(super) fn file_tile(ui: &mut egui::Ui, pal: &ThemePalette, width: f32, tile: &FileTile, removable: bool) -> FileTileResponse {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, FILE_TILE_HEIGHT), Sense::click());
     let name = format!("Mở tệp {}", tile.name);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &name));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &name));
     let remove_rect = Rect::from_center_size(Pos2::new(rect.right() - 18.0, rect.center().y), Vec2::splat(24.0));
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         let fill = if response.hovered() { pal.bg_hover } else { pal.bg_elevated };
-        painter.rect(rect, Rounding::same(8.0), fill, Stroke::new(1.0_f32, pal.border));
+        painter.rect(rect, CornerRadius::same(8), fill, Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
         let badge = Rect::from_min_size(rect.left_top() + Vec2::new(8.0, 8.0), Vec2::splat(36.0));
         match tile.texture {
             Some(texture) => {
-                let image = egui::Image::new(texture).rounding(Rounding::same(6.0)).fit_to_exact_size(badge.size());
+                let image = egui::Image::new(texture).corner_radius(CornerRadius::same(6)).fit_to_exact_size(badge.size());
                 image.paint_at(ui, badge);
             }
             None => {
-                painter.rect_filled(badge, Rounding::same(6.0), pal.bg_input_track);
+                painter.rect_filled(badge, CornerRadius::same(6), pal.bg_input_track);
                 painter.text(badge.center(), egui::Align2::CENTER_CENTER, tile.kind, role_font_weighted(TextRole::Caption, Weight::SemiBold), pal.text_secondary);
             }
         }
@@ -1568,10 +1626,10 @@ pub(super) fn file_tile(ui: &mut egui::Ui, pal: &ThemePalette, width: f32, tile:
 pub(super) fn add_file_tile(ui: &mut egui::Ui, pal: &ThemePalette, width: f32, text: &str, enabled: bool) -> egui::Response {
     ui.add_enabled_ui(enabled, |ui| {
         let (rect, response) = ui.allocate_exact_size(Vec2::new(width, FILE_TILE_HEIGHT), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
         if ui.is_rect_visible(rect) {
             if enabled && response.hovered() {
-                ui.painter().rect_filled(rect, Rounding::same(8.0), pal.bg_hover);
+                ui.painter().rect_filled(rect, CornerRadius::same(8), pal.bg_hover);
             }
             dashed_outline(ui.painter(), rect, 8.0, Stroke::new(1.0_f32, with_alpha(pal.text_muted, 150)));
             let color = if enabled { pal.text_secondary } else { pal.text_muted };

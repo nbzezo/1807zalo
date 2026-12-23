@@ -257,7 +257,7 @@ impl ChatScroll {
         if viewport_h > 0.0 {
             self.viewport_h = viewport_h;
         }
-        let stored = stored_offset(ctx, scroll_id);
+        let stored = stored_offset(ctx, scroll_id).y;
         if self.last_offset.is_some_and(|last| (last - stored).abs() > ANCHOR_EPSILON) {
             self.anchor = layout.capture_anchor(stored - self.rows_origin);
         }
@@ -273,8 +273,8 @@ impl ChatScroll {
             None => self.jump = None,
         }
         let user_scrolls = ctx.input(|i| {
-            i.raw_scroll_delta != Vec2::ZERO
-                || i.smooth_scroll_delta != Vec2::ZERO
+            i.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { .. }))
+                || i.smooth_scroll_delta() != Vec2::ZERO
                 || i.pointer.is_decidedly_dragging()
         });
         if user_scrolls && jump.is_some_and(|j| !j.fresh) {
@@ -284,7 +284,7 @@ impl ChatScroll {
             if let Some(j) = self.jump.as_mut() {
                 j.frames_left = j.frames_left.saturating_sub(1);
             }
-            if (target - stored_offset(ctx, scroll_id)).abs() > 1.0 {
+            if (target - stored_offset(ctx, scroll_id).y).abs() > 1.0 {
                 write_offset(ctx, scroll_id, target, true);
             }
             return;
@@ -301,7 +301,7 @@ impl ChatScroll {
             return;
         };
         if shift.abs() > ANCHOR_EPSILON {
-            let current = stored_offset(ctx, scroll_id);
+            let current = stored_offset(ctx, scroll_id).y;
             write_offset(ctx, scroll_id, (current + shift).max(0.0), false);
             anchor.shift(shift);
             self.corrections += 1;
@@ -387,21 +387,47 @@ impl ChatScroll {
     }
 }
 
-fn stored_offset(ctx: &Context, id: Id) -> f32 {
-    egui::scroll_area::State::load(ctx, id).map_or(0.0, |s| s.offset.y)
+/// Id of the scroll area that `ui` shows with `.id_salt(salt)`. egui salts with an `IdSalt`, whose
+/// hash is not the hash of `salt` itself, so `make_persistent_id(salt)` names something else.
+pub fn scroll_area_id(ui: &egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug) -> Id {
+    ui.make_persistent_id(egui::IdSalt::new(salt))
 }
 
-/// Writes a vertical offset into the scroll area's stored state. `reset` drops any running
-/// scroll animation and velocity (a jump); otherwise the rest of the state is kept.
-fn write_offset(ctx: &Context, id: Id, y: f32, reset: bool) {
-    let mut state = if reset {
-        egui::scroll_area::State::default()
-    } else {
-        egui::scroll_area::State::load(ctx, id).unwrap_or_default()
-    };
-    let x = egui::scroll_area::State::load(ctx, id).map_or(0.0, |s| s.offset.x);
-    state.offset = Vec2::new(x, y);
-    state.store(ctx, id);
+/// Data key of an offset written by [`write_offset`] that the scroll area has not shown yet.
+fn pending_offset_id(id: Id) -> Id {
+    id.with("pending_scroll_offset")
+}
+
+/// Offset the scroll area `id` will use the next time it is shown.
+pub fn stored_offset(ctx: &Context, id: Id) -> Vec2 {
+    ctx.data(|d| d.get_temp::<Vec2>(pending_offset_id(id)))
+        .or_else(|| egui::scroll_area::State::load(ctx, id).map(|s| s.unclamped_offset()))
+        .unwrap_or(Vec2::ZERO)
+}
+
+/// Sets the vertical offset the scroll area starts its next pass with. `reset` drops any
+/// running scroll animation and velocity (a jump); otherwise the rest of the state is kept.
+///
+/// egui keeps the stored offset private, so the value waits in the context until
+/// [`apply_stored_offset`] hands it to the scroll area.
+pub fn write_offset(ctx: &Context, id: Id, y: f32, reset: bool) {
+    let x = stored_offset(ctx, id).x;
+    if reset {
+        egui::scroll_area::State::default().store(ctx, id);
+    }
+    ctx.data_mut(|d| d.insert_temp(pending_offset_id(id), Vec2::new(x, y)));
+}
+
+/// Hands an offset written since the last pass to the scroll area about to be shown.
+pub fn apply_stored_offset(
+    ctx: &Context,
+    id: Id,
+    area: egui::ScrollArea,
+) -> egui::ScrollArea {
+    match ctx.data_mut(|d| d.remove_temp::<Vec2>(pending_offset_id(id))) {
+        Some(offset) => area.scroll_offset(offset),
+        None => area,
+    }
 }
 
 /// Asks egui to redo this frame, or to paint another frame when no pass is left.
@@ -432,20 +458,20 @@ pub fn should_cull(ctx: &Context, setting_on: bool, disabled_for_thread: bool) -
     if !setting_on || disabled_for_thread {
         return false;
     }
-    let selecting = egui::text_selection::LabelSelectionState::load(ctx).has_selection();
+    let selecting = ctx.plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection();
     let dragging = ctx.input(|i| i.pointer.primary_down() && i.pointer.is_decidedly_dragging());
     selecting || !dragging
 }
 
 /// Message index of the bubble whose context menu is open.
 pub fn context_menu_message(ctx: &Context) -> Option<usize> {
-    ctx.data(|d| d.get_temp::<(String, egui::Pos2, usize)>(Id::new(CONTEXT_MENU_KEY)))
+    ctx.data(|d| d.get_temp::<(String, egui::Pos2, usize)>(Id::unique(CONTEXT_MENU_KEY)))
         .map(|(_, _, idx)| idx)
 }
 
 /// `(id, ts)` of the bubble showing the hover reaction bar.
 pub fn hover_bar_message(ctx: &Context) -> Option<(String, i64)> {
-    let key: String = ctx.data(|d| d.get_temp(Id::new(HOVER_BAR_KEY)))?;
+    let key: String = ctx.data(|d| d.get_temp(Id::unique(HOVER_BAR_KEY)))?;
     let (id, ts) = key.rsplit_once('_')?;
     Some((id.to_owned(), ts.parse().ok()?))
 }

@@ -307,23 +307,23 @@ fn culled_list_frame(
     time: f64,
 ) -> usize {
     use eframe::egui;
-    use zalo_rust::gui::chat_culling::{draw_rows, DrawRows, ShownArea};
+    use zalo_rust::gui::chat_culling::{apply_stored_offset, draw_rows, scroll_area_id, DrawRows, ShownArea};
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(720.0, 900.0))),
         time: Some(time),
         ..Default::default()
     };
     let mut drawn = 0;
-    let _ = ctx.run(input, |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    ctx.run_pass(input, |ctx| {
+        ctx.root_ui(|root| egui::CentralPanel::default().show(root, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            let id = ui.make_persistent_id(egui::Id::new("bench"));
+            let id = scroll_area_id(ui, "bench");
             scroll.before_show(ctx, id, layout, 900.0, None);
-            let out = egui::ScrollArea::vertical()
+            let area = egui::ScrollArea::vertical()
                 .id_salt("bench")
                 .auto_shrink([false, false])
-                .stick_to_bottom(true)
-                .show_viewport(ui, |ui, viewport| {
+                .stick_to_bottom(true);
+            let out = apply_stored_offset(ctx, id, area).show_viewport(ui, |ui, viewport| {
                     let content_top = ui.max_rect().top();
                     let opts = DrawRows {
                         content_top,
@@ -334,8 +334,8 @@ fn culled_list_frame(
                     };
                     draw_rows(ui, layout, &opts, |ui, _row, pos| {
                         let m = &t.messages[pos];
-                        egui::Frame::none()
-                            .inner_margin(egui::Margin::same(8.0))
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin::same(8))
                             .show(ui, |ui| {
                                 if let Some(q) = &m.reply_to_text {
                                     ui.label(q);
@@ -351,15 +351,16 @@ fn culled_list_frame(
                 layout,
                 ShownArea {
                     id: out.id,
-                    offset_y: out.state.offset.y,
+                    offset_y: out.state.unclamped_offset().y,
                     content_h: out.content_size.y,
                     inner_h: out.inner_rect.height(),
                 },
                 &out.inner,
                 None,
             );
-        });
-    });
+        }));
+    })
+            .drop_without_applying_deltas();
     drawn
 }
 

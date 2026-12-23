@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use eframe::egui::{self, Context, Event, Id, Pos2, RawInput, Rect, Sense, Vec2};
 use zalo_rust::gui::chat_culling::{
-    bottom_resync, context_menu_message, draw_rows, should_cull, snap_to_bottom, ChatScroll,
+    apply_stored_offset, bottom_resync, context_menu_message, draw_rows, scroll_area_id, should_cull, snap_to_bottom, stored_offset, write_offset, ChatScroll,
     DrawRows, JumpRequest, ShownArea, CONTEXT_MENU_KEY,
 };
 use zalo_rust::row_layout::{LayoutEpoch, RowLayout, RowShape, RowSpec, OVERSCAN_PT};
@@ -93,6 +93,8 @@ impl Harness {
             jump_flag_consumed: 0,
             copied: String::new(),
         };
+        // The app theme turns rubber-banding off as well (`apply_to_ctx_with_anim`).
+        h.ctx.all_styles_mut(|style| style.spacing.scroll.kinetic.rubber_band = false);
         h.frames(3);
         h
     }
@@ -127,19 +129,29 @@ impl Harness {
         };
         let ctx = self.ctx.clone();
         self.passes = 0;
-        let out = ctx.run(input, |ctx| self.pass(ctx));
-        self.copied = out.platform_output.copied_text;
+        let mut out = ctx.run_ui(input, |root| self.pass(root));
+        out.textures_delta.clear();
+        self.copied = out
+            .platform_output
+            .commands
+            .into_iter()
+            .find_map(|command| match command {
+                egui::OutputCommand::CopyText(text) => Some(text),
+                _ => None,
+            })
+            .unwrap_or_default();
     }
 
-    fn pass(&mut self, ctx: &Context) {
+    fn pass(&mut self, root: &mut egui::Ui) {
+        let ctx = &root.ctx().clone();
         self.passes += 1;
         self.drawn.clear();
         self.rects.clear();
         egui::CentralPanel::default()
-            .frame(egui::Frame::none())
-            .show(ctx, |ui| {
+            .frame(egui::Frame::new())
+            .show(root, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
-                let scroll_id = ui.make_persistent_id(Id::new("list"));
+                let scroll_id = scroll_area_id(ui, "list");
                 self.scroll_id = Some(scroll_id);
                 let jump = self
                     .jump
@@ -160,17 +172,18 @@ impl Harness {
                     self.scroll
                         .before_show(ctx, scroll_id, &mut self.layout, VIEW_H, jump);
                 }
-                let rendered = egui::scroll_area::State::load(ctx, scroll_id).map_or(0.0, |s| s.offset.y);
+                let rendered = stored_offset(ctx, scroll_id).y;
                 let rows = &self.rows;
                 let labels = self.labels;
                 let layout = &mut self.layout;
                 let drawn = &mut self.drawn;
                 let rects = &mut self.rects;
-                let out = egui::ScrollArea::vertical()
+                let area = egui::ScrollArea::vertical()
                     .id_salt("list")
                     .auto_shrink([false, false])
                     .animated(false)
-                    .stick_to_bottom(jump.is_none())
+                    .stick_to_bottom(jump.is_none());
+                let out = apply_stored_offset(ctx, scroll_id, area)
                     .show_viewport(ui, |ui, viewport| {
                         ui.spacing_mut().item_spacing = Vec2::ZERO;
                         let content_top = ui.max_rect().top();
@@ -210,21 +223,21 @@ impl Harness {
                     false,
                     jump.is_some(),
                     rendered,
-                    out.state.offset.y,
+                    out.state.unclamped_offset().y,
                     out.content_size.y,
                     out.inner_rect.height(),
                 );
                 if let Some(y) = resync {
                     snap_to_bottom(ctx, out.id, y);
                 }
-                let mut offset = resync.unwrap_or(out.state.offset.y);
+                let mut offset = resync.unwrap_or(out.state.unclamped_offset().y);
                 if self.cull_setting {
                     let after = self.scroll.after_show(
                         ctx,
                         &mut self.layout,
                         ShownArea {
                             id: out.id,
-                            offset_y: out.state.offset.y,
+                            offset_y: out.state.unclamped_offset().y,
                             content_h: out.content_size.y,
                             inner_h: out.inner_rect.height(),
                         },
@@ -251,9 +264,7 @@ impl Harness {
         self.frame_with(wheel(2.0));
         self.frames(2);
         let id = self.scroll_id.expect("ran a frame");
-        let mut st = egui::scroll_area::State::load(&self.ctx, id).unwrap_or_default();
-        st.offset.y = y;
-        st.store(&self.ctx, id);
+        write_offset(&self.ctx, id, y, false);
     }
 
     /// Final-pass top visible row and its screen y.
@@ -300,6 +311,8 @@ fn wheel(dy: f32) -> Vec<Event> {
             unit: egui::MouseWheelUnit::Point,
             delta: Vec2::new(0.0, dy),
             modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
         },
     ]
 }
@@ -660,7 +673,8 @@ fn should_cull_waits_for_a_decided_drag() {
             ..Default::default()
         };
         let mut cull = None;
-        let _ = ctx.run(input, |ctx| cull = Some(should_cull(ctx, true, false)));
+        ctx.run_pass(input, |ctx| cull = Some(should_cull(ctx, true, false)))
+            .drop_without_applying_deltas();
         cull.expect("ran a pass")
     };
     let at = Pos2::new(100.0, 100.0);
@@ -684,7 +698,7 @@ fn case9_row_with_open_menu_is_drawn_when_scrolled_out() {
     let (key, _) = h.top_visible();
     let idx = h.index_of(&key);
     h.ctx.data_mut(|d| {
-        d.insert_temp(Id::new(CONTEXT_MENU_KEY), (format!("{key}_0"), Pos2::ZERO, idx));
+        d.insert_temp(Id::unique(CONTEXT_MENU_KEY), (format!("{key}_0"), Pos2::ZERO, idx));
     });
     h.set_offset(0.0);
     h.frames(3);

@@ -34,7 +34,7 @@ fn every_worker_event_wakes_the_gui() {
 #[test]
 fn events_are_handled_before_any_parked_or_hidden_early_return() {
     let gui = src("src/gui.rs");
-    let frame = between(&gui, "    fn update_frame(&mut self, ctx: &egui::Context", "\n    }\n");
+    let frame = between(&gui, "    fn update_frame(&mut self, root: &mut egui::Ui", "\n    }\n");
     let (before, after) = frame
         .split_once("self.check_events(ctx);")
         .expect("update_frame handles worker events");
@@ -47,6 +47,36 @@ fn events_are_handled_before_any_parked_or_hidden_early_return() {
         after.contains("if parked || self.allow_quit {"),
         "the parked-tray return comes after the events"
     );
+}
+
+/// eframe 0.38 runs only `App::logic` while the window is minimized or covered. `logic` has to
+/// ask for the UI pass, or worker events, reminders and the corner notification would all stop.
+#[test]
+fn a_hidden_window_still_gets_its_ui_pass() {
+    let gui = src("src/gui.rs");
+    let logic = between(&gui, "    fn logic(&mut self, ctx: &egui::Context", "\n    }\n");
+    assert!(logic.contains("viewport.visible() == Some(false)"), "{logic}");
+    let guard = logic.find("if !hidden || time > self.ui_clock_secs {").expect("full passes ask for nothing");
+    let ask = logic
+        .find("ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden)")
+        .expect("a hidden window asks for a pass");
+    assert!(guard < ask, "asking on every pass would repaint for ever: {logic}");
+    let echo = logic
+        .find("if std::mem::take(&mut self.hidden_pass_asked) && !close_requested {")
+        .expect("the wake-up caused by asking is not answered at once, but a close is");
+    assert!(guard < echo && echo < ask, "{logic}");
+}
+
+/// A close request reaches only `logic` while the window is hidden: it is held for the UI pass,
+/// which parks, minimizes or saves and quits, unless the app is already quitting.
+#[test]
+fn a_close_while_hidden_is_decided_by_the_ui_pass() {
+    let gui = src("src/gui.rs");
+    let logic = between(&gui, "    fn logic(&mut self, ctx: &egui::Context", "\n    }\n");
+    let held = between(logic, "if close_requested && !quitting {", "\n        }\n");
+    assert!(held.contains("self.close_requested_while_hidden = true;"), "{held}");
+    assert!(held.contains("ViewportCommand::CancelClose"), "{held}");
+    assert_eq!(gui.matches("std::mem::take(&mut self.close_requested_while_hidden)").count(), 2);
 }
 
 #[test]

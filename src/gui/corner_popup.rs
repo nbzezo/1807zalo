@@ -85,7 +85,7 @@ pub(super) fn layout_card(
     if !expanded {
         job.wrap.max_rows = 2;
     }
-    let text = ctx.fonts(|f| f.layout_job(job));
+    let text = ctx.fonts_mut(|f| f.layout_job(job));
     let text_h = text.size().y.min(MAX_TEXT_H).ceil();
     let expandable = interactive && !popup.private && (expanded || cut || text.elided);
     let waiting = popup.waiting_line().filter(|_| interactive);
@@ -118,7 +118,7 @@ pub(super) fn show_card(
 
     // Registered first so every control drawn later wins the click.
     if view.interactive && !popup.is_held() {
-        let open = ui.interact(card, ui.id().with("popup_card_open"), Sense::click());
+        let open = ui.interact(card, ui.scope_id().with("popup_card_open"), Sense::click());
         if open.on_hover_cursor(CursorIcon::PointingHand).clicked() {
             action = Some(CardAction::Open);
         }
@@ -220,7 +220,7 @@ pub(super) fn show_card(
             Pos2::new(card.left() + PAD_X, card.bottom() - 6.0),
             Vec2::new((CARD_W - 2.0 * PAD_X) * share, 2.0),
         );
-        ui.painter().rect_filled(bar, Rounding::same(1.0), pal.text_muted.gamma_multiply(0.55));
+        ui.painter().rect_filled(bar, CornerRadius::same(1), pal.text_muted.gamma_multiply(0.55));
     }
     action
 }
@@ -235,13 +235,13 @@ fn left_aligned(ui: &mut egui::Ui, rect: Rect, add: impl FnOnce(&mut egui::Ui)) 
 /// Line announcing the waiting notification; returns whether it was clicked.
 fn waiting_strip(ui: &mut egui::Ui, pal: &ThemePalette, rect: Rect, line: &str, button: &str) -> bool {
     let resp = ui
-        .interact(rect, ui.id().with("popup_waiting"), Sense::click())
+        .interact(rect, ui.scope_id().with("popup_waiting"), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand)
         .named(&format!("{line}. {button}"));
     let painter = ui.painter();
-    painter.rect_filled(rect, Rounding::same(8.0), pal.soft_tint(pal.primary));
+    painter.rect_filled(rect, CornerRadius::same(8), pal.soft_tint(pal.primary));
     if resp.has_focus() {
-        painter.rect_stroke(rect, Rounding::same(8.0), Stroke::new(1.0_f32, pal.primary_hover));
+        painter.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0_f32, pal.primary_hover), egui::StrokeKind::Inside);
     }
     let button = painter.layout_no_wrap(
         button.to_string(),
@@ -283,16 +283,15 @@ fn footer_row(
         };
         let active = popup.reply_focused || popup.has_draft();
         let border = if active { pal.primary } else { pal.border };
-        ui.painter().rect(input, Rounding::same(8.0), pal.bg_input, Stroke::new(1.0_f32, border));
+        ui.painter().rect(input, CornerRadius::same(8), pal.bg_input, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
         let edit = ui
             .put(
                 input.shrink2(Vec2::new(10.0, 4.0)),
                 egui::TextEdit::singleline(&mut popup.reply_draft)
                     .id_salt(("popup_reply", &popup.thread_id))
                     .hint_text(RichText::new(hint).color(pal.text_muted))
-                    .frame(false)
-                    .margin(Margin::ZERO)
-                    .vertical_align(Align::Center)
+                    .frame(plain_text_frame(Margin::ZERO))
+                    .align(egui::Align2::LEFT_CENTER)
                     .font(role_font(TextRole::Label)),
             )
             .named("Trả lời nhanh");
@@ -316,8 +315,8 @@ fn footer_row(
             .color(fg),
     )
     .fill(fill)
-    .stroke(Stroke::NONE)
-    .rounding(Rounding::same(8.0));
+    .stroke(NO_BUTTON_OUTLINE)
+    .corner_radius(CornerRadius::same(8));
     let mut resp = ui.put(button_rect, button).on_hover_cursor(CursorIcon::PointingHand);
     if sending {
         resp = resp.on_hover_text("Gửi (Enter)");
@@ -344,15 +343,8 @@ fn paint_avatar(ui: &egui::Ui, popup: &IncomingPopupState, view: &CardView<'_>, 
             pal.text_secondary,
         );
     } else if let Some(tex) = &view.avatar {
-        painter.add(egui::epaint::RectShape {
-            rect,
-            rounding: Rounding::same(r),
-            fill: Color32::WHITE,
-            stroke: Stroke::NONE,
-            blur_width: 0.0,
-            fill_texture_id: tex.id(),
-            uv: full_uv,
-        });
+        painter.add(egui::epaint::RectShape::filled(rect, CornerRadius::from(r), Color32::WHITE)
+            .with_texture(tex.id(), full_uv));
     } else {
         painter.circle_filled(center, r, avatar_color_for(&popup.title, popup.is_group));
         let initial = popup.title.chars().find(|c| c.is_alphanumeric()).unwrap_or('Z');
@@ -367,7 +359,7 @@ fn paint_avatar(ui: &egui::Ui, popup: &IncomingPopupState, view: &CardView<'_>, 
 
     if let Some(logo) = &view.logo {
         let badge = Rect::from_center_size(rect.max - Vec2::splat(5.0), Vec2::splat(18.0));
-        painter.rect_filled(badge, Rounding::same(6.0), pal.bg_elevated);
+        painter.rect_filled(badge, CornerRadius::same(6), pal.bg_elevated);
         painter.image(logo.id(), badge.shrink(2.0), full_uv, Color32::WHITE);
     }
     if view.mask_avatar || popup.private {
@@ -381,8 +373,8 @@ fn paint_avatar(ui: &egui::Ui, popup: &IncomingPopupState, view: &CardView<'_>, 
         );
         let w = (text.size().x + 8.0).max(16.0);
         let pill = Rect::from_min_size(Pos2::new(rect.right() + 5.0 - w, rect.top() - 4.0), Vec2::new(w, 15.0));
-        painter.rect_filled(pill.expand(2.0), Rounding::same(9.5), pal.bg_elevated);
-        painter.rect_filled(pill, Rounding::same(7.5), pal.primary);
+        painter.rect_filled(pill.expand(2.0), CornerRadius::same(10), pal.bg_elevated);
+        painter.rect_filled(pill, CornerRadius::same(8), pal.primary);
         painter.galley(pill.center() - text.size() * 0.5, text, pal.primary_fg);
     }
 }

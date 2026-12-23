@@ -291,11 +291,12 @@ fn show_sticky(
     }
     let (fill, ink) = personal_notes::note_paper(pal, sticky.note.color).unwrap_or((pal.bg_elevated, pal.text_primary));
     let ink_soft = with_alpha(ink, 200);
-    ctx.show_viewport_immediate(viewport_id(account, sticky.placement.note_id), builder, |vp_ctx, _class| {
+    ctx.show_viewport_immediate(viewport_id(account, sticky.placement.note_id), builder, |vp_ui, _class| {
+        let vp_ctx = &vp_ui.ctx().clone();
         pal.apply_to_ctx_with_anim(vp_ctx, animations.0, animations.1);
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(fill).inner_margin(Margin::same(10.0)))
-            .show(vp_ctx, |ui| {
+            .frame(egui::Frame::new().fill(fill).inner_margin(Margin::same(10)))
+            .show(vp_ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -324,7 +325,7 @@ fn show_sticky(
                     ui.add_enabled_ui(!read_only, |ui| {
                         let body = ui.add(
                             egui::TextEdit::multiline(&mut sticky.body)
-                                .frame(false)
+                                .frame(PLAIN_TEXT_FRAME)
                                 .desired_width(f32::INFINITY)
                                 .desired_rows(4)
                                 .text_color(ink)

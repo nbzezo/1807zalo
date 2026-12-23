@@ -200,7 +200,7 @@ fn tree_rows(ui: &mut egui::Ui, pal: &ThemePalette, env: &mut TreeEnv, note: &Pe
     if let Some(drag) = egui::DragAndDrop::payload::<PageDrag>(ui.ctx()) {
         let allowed = drag.0 != id && !is_ancestor(notes, drag.0, id) && note.id != notes.iter().find(|page| page.id == Some(drag.0)).and_then(|page| page.parent_id);
         if allowed && ui.rect_contains_pointer(response.rect) {
-            ui.painter().rect_stroke(response.rect, Rounding::same(6.0), Stroke::new(1.5_f32, pal.primary));
+            ui.painter().rect_stroke(response.rect, CornerRadius::same(6), Stroke::new(1.5_f32, pal.primary), egui::StrokeKind::Middle);
             if ui.input(|input| input.pointer.any_released()) {
                 env.action = Some(TreeAction::Reparent(drag.0, Some(id)));
                 egui::DragAndDrop::clear_payload(ui.ctx());
@@ -213,7 +213,7 @@ fn tree_rows(ui: &mut egui::Ui, pal: &ThemePalette, env: &mut TreeEnv, note: &Pe
     response.context_menu(|ui| {
         if controls::menu_item(ui, pal, Some(lucide::PLUS), "Thêm trang con", None, true, false).clicked() {
             env.action = Some(TreeAction::NewChild(id));
-            ui.close_menu();
+            ui.close();
         }
     });
     if open && depth < 8 {
@@ -243,15 +243,15 @@ fn page_icon_picker(ui: &mut egui::Ui, pal: &ThemePalette, title: &mut String) {
         None => controls::text_button(ui, pal, Some(lucide::SMILE), "Thêm biểu tượng", true),
     };
     if response.clicked() {
-        ui.memory_mut(|memory| memory.toggle_popup(popup));
+        egui::Popup::toggle_id(ui.ctx(), popup);
     }
-    egui::popup::popup_below_widget(ui, popup, &response, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+    controls::popup_below_widget(ui, popup, &response, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
         ui.set_width(PAGE_ICON_COLUMNS as f32 * 30.0);
         egui::Grid::new("note_page_icons").spacing(Vec2::splat(2.0)).show(ui, |ui| {
             for (at, icon) in crate::personal_notes::PAGE_ICONS.iter().enumerate() {
                 if ui.add(egui::Button::new(RichText::new(*icon).font(role_font_weighted(TextRole::Title, Weight::Regular))).frame(false).min_size(Vec2::splat(28.0))).clicked() {
                     *title = crate::personal_notes::with_page_icon(title, Some(icon));
-                    ui.memory_mut(|memory| memory.close_popup());
+                    egui::Popup::close_all(ui.ctx());
                 }
                 if (at + 1) % PAGE_ICON_COLUMNS == 0 {
                     ui.end_row();
@@ -260,7 +260,7 @@ fn page_icon_picker(ui: &mut egui::Ui, pal: &ThemePalette, title: &mut String) {
         });
         if current.is_some() && controls::text_button(ui, pal, Some(lucide::X), "Gỡ biểu tượng", true).clicked() {
             *title = crate::personal_notes::with_page_icon(title, None);
-            ui.memory_mut(|memory| memory.close_popup());
+            egui::Popup::close_all(ui.ctx());
         }
     });
 }
@@ -519,7 +519,7 @@ impl ZaloGuiApp {
         let scale = ctx.pixels_per_point().max(1.0);
         let position = work_area.map(|r| Pos2::new((r.right as f32 / scale - 390.0).max(r.left as f32 / scale),
             (r.bottom as f32 / scale - 190.0).max(r.top as f32 / scale)))
-            .unwrap_or_else(|| ctx.screen_rect().right_bottom() - Vec2::new(390.0, 190.0));
+            .unwrap_or_else(|| ctx.content_rect().right_bottom() - Vec2::new(390.0, 190.0));
         const TITLE: &str = "1807zalo — Nhắc lịch";
         let builder = egui::ViewportBuilder::default().with_title(TITLE).with_decorations(false)
             .with_always_on_top().with_taskbar(false).with_resizable(false).with_active(false)
@@ -529,12 +529,13 @@ impl ZaloGuiApp {
         let mut open = false;
         let mut snooze: Option<super::task_board::Snooze> = None;
         let now = ctx.input(|i| i.time);
-        ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("note_reminder_popup"), builder, |vp_ctx, class| {
+        ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("note_reminder_popup"), builder, |vp_ui, class| {
+            let vp_ctx = &vp_ui.ctx().clone();
             #[cfg(windows)]
             let _ = super::win32_frameless::sync_frameless_window_by_title(TITLE, true);
             pal.apply_to_ctx_with_anim(vp_ctx, self.settings.animations_enabled, self.settings.normalized_animation_speed());
-            egui::CentralPanel::default().frame(egui::Frame::none().fill(pal.bg_elevated)
-                .stroke(Stroke::new(1.0_f32, pal.border)).inner_margin(Margin::same(12.0))).show(vp_ctx, |ui| {
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(pal.bg_elevated)
+                .stroke(Stroke::new(1.0_f32, pal.border)).inner_margin(Margin::same(12)).stroke_inside()).show(vp_ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
                 ui.label(RichText::new(if is_task { "Bạn có công việc đến hạn" } else { "Bạn có ghi chú đến hạn" }).role(TextRole::Label).color(pal.text_secondary));
                 egui::ScrollArea::vertical().max_height(72.0).show(ui, |ui| {
@@ -687,7 +688,7 @@ impl ZaloGuiApp {
             .notes_ui
             .image_opener
             .take()
-            .unwrap_or_else(|| Id::new(("note_title", &account, nonce)));
+            .unwrap_or_else(|| Id::unique(("note_title", &account, nonce)));
         self.notes_ui.image_view = Some((key.clone(), focus));
         self.acct.dialogs.image_viewer = Some(ImageViewerModal {
             tex_key: key.clone(),
@@ -1264,15 +1265,15 @@ impl ZaloGuiApp {
         let mut cancel = false;
         let mut target = None;
         let mut discard = false;
-        let screen = ctx.screen_rect();
+        let screen = ctx.content_rect();
         egui::Window::new("Thêm vào ghi chú")
-            .id(Id::new(("note_message_import", &self.user_uin, self.notes_ui.import_nonce)))
+            .id(Id::unique(("note_message_import", &self.user_uin, self.notes_ui.import_nonce)))
             .title_bar(false).collapsible(false).resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .min_width(520.0_f32.min((screen.width() - 32.0).max(120.0))).max_width(520.0_f32.min((screen.width() - 32.0).max(120.0)))
             .max_height((screen.height() - 64.0).max(120.0))
-            .frame(egui::Frame::none().fill(pal.bg_elevated).stroke(Stroke::new(1.0_f32, pal.border)).rounding(Rounding::same(12.0))
-                .inner_margin(Margin::same(16.0)).shadow(ctx.style().visuals.popup_shadow))
+            .frame(egui::Frame::new().fill(pal.bg_elevated).stroke(Stroke::new(1.0_f32, pal.border)).corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::same(16)).shadow(ctx.global_style().visuals.popup_shadow).stroke_inside())
             .show(ctx, |ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
@@ -1367,9 +1368,10 @@ impl ZaloGuiApp {
 
     /// Ctrl+Shift+N on any screen: a new note in a floating window over the current screen,
     /// without leaving it. Closing the window returns to exactly where the user was.
-    pub(super) fn render_floating_note(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+    pub(super) fn render_floating_note(&mut self, root: &mut egui::Ui, pal: &ThemePalette) {
+        let ctx = &root.ctx().clone();
         let note_open = self.notes_ui.editor_open && self.notes_ui.drafts.contains_key(&self.user_uin);
-        ctx.data_mut(|data| data.insert_temp(Id::new(NOTE_OPEN_FLAG), note_open && self.is_logged_in));
+        ctx.data_mut(|data| data.insert_temp(Id::unique(NOTE_OPEN_FLAG), note_open && self.is_logged_in));
         if !self.is_logged_in || self.account_switch_in_flight || self.app_locked {
             return;
         }
@@ -1396,7 +1398,7 @@ impl ZaloGuiApp {
             return;
         }
         if self.notes_ui.floating {
-            self.render_note_editor(ctx, pal);
+            self.render_note_editor(root, pal);
             self.render_note_file_chooser(ctx);
         }
     }
@@ -1422,13 +1424,13 @@ impl ZaloGuiApp {
         }
         let mut chosen = enter.then_some(*pick).filter(|at| *at < hits.len());
         let mut close = escape;
-        let screen = ctx.screen_rect();
+        let screen = ctx.content_rect();
         let width = 560.0_f32.min(screen.width() - 32.0);
-        egui::Area::new(Id::new("note_page_search"))
+        egui::Area::new(Id::unique("note_page_search"))
             .order(egui::Order::Foreground)
             .fixed_pos(Pos2::new(screen.center().x - width / 2.0, screen.top() + 80.0))
             .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).fill(pal.bg_elevated).rounding(Rounding::same(12.0)).inner_margin(Margin::same(12.0)).show(ui, |ui| {
+                egui::Frame::popup(ui.style()).fill(pal.bg_elevated).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(12)).show(ui, |ui| {
                     ui.set_width(width - 24.0);
                     let field = ui.add(egui::TextEdit::singleline(query).hint_text("Tìm trong mọi trang…").desired_width(f32::INFINITY).font(role_font_weighted(TextRole::Body, Weight::Regular)));
                     if !field.has_focus() && !close {
@@ -1459,7 +1461,7 @@ impl ZaloGuiApp {
                             });
                             let response = row.response.on_hover_cursor(CursorIcon::PointingHand);
                             if at == *pick || response.hovered() {
-                                ui.painter().rect_filled(response.rect, Rounding::same(6.0), pal.bg_hover.gamma_multiply(0.6));
+                                ui.painter().rect_filled(response.rect, CornerRadius::same(6), pal.bg_hover.gamma_multiply(0.6));
                             }
                             if at == *pick && (up || down) {
                                 response.scroll_to_me(None);
@@ -1486,7 +1488,8 @@ impl ZaloGuiApp {
         }
     }
 
-    pub(super) fn render_personal_notes(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+    pub(super) fn render_personal_notes(&mut self, root: &mut egui::Ui, pal: &ThemePalette) {
+        let ctx = &root.ctx().clone();
         self.load_personal_notes();
         let mut create: Option<NewNote> = None;
         let mut manage_labels = false;
@@ -1501,9 +1504,9 @@ impl ZaloGuiApp {
             self.notes_ui.full_page = false;
         }
         if self.notes_ui.full_page {
-            self.render_note_tree(ctx, pal);
+            self.render_note_tree(root, pal);
         }
-        self.render_note_editor(ctx, pal);
+        self.render_note_editor(root, pal);
         let board_enabled = !self.notes_ui.editor_open || !controls::pane_modal(ctx);
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::N)) && board_enabled {
             create = Some(NewNote::Capture { checklist: false });
@@ -1513,8 +1516,8 @@ impl ZaloGuiApp {
         }
         self.render_page_search(ctx, pal);
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(pal.bg_app).inner_margin(Margin::symmetric(20.0, 16.0)))
-            .show(ctx, |ui| {
+            .frame(egui::Frame::new().fill(pal.bg_app).inner_margin(Margin::symmetric(20, 16)))
+            .show(root, |ui| {
                 ui.push_id(("notes_board", self.user_uin.clone()), |ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                     ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
@@ -1531,7 +1534,7 @@ impl ZaloGuiApp {
                             let wide = ui.available_width() >= 640.0;
                             let mut header_controls = |ui: &mut egui::Ui| {
                                 let (main, _) = controls::split_button(ui, pal, "Ghi chú mới", true, |ui| {
-                                    let close = |ui: &mut egui::Ui| ui.memory_mut(|memory| memory.close_popup());
+                                    let close = |ui: &mut egui::Ui| egui::Popup::close_all(ui.ctx());
                                     if controls::menu_item(ui, pal, Some(lucide::STICKY_NOTE), "Ghi chú", Some("Ctrl+N"), true, false).clicked() {
                                         create = Some(NewNote::Capture { checklist: false });
                                         close(ui);
@@ -1704,7 +1707,7 @@ impl ZaloGuiApp {
                                                     for note in group.iter().skip(column).step_by(columns) {
                                                         let reminder = note.id.and_then(|id| self.notes_ui.reminder_statuses.get(&id)).map(|status| note_reminder_status_text(*status));
                                                         let is_dragged = dragging.is_some() && dragging == note.id;
-                                                        let last_rect = note.id.and_then(|id| ui.data(|data| data.get_temp::<Rect>(Id::new(("note_card_rect", id)))));
+                                                        let last_rect = note.id.and_then(|id| ui.data(|data| data.get_temp::<Rect>(Id::unique(("note_card_rect", id)))));
                                                         let drop_target = dragging.is_some() && !is_dragged
                                                             && dragging_pinned(&self.notes_ui.notes, dragging) == Some(note.pinned)
                                                             && pointer.zip(last_rect).is_some_and(|(at, rect)| rect.contains(at));
@@ -1723,7 +1726,7 @@ impl ZaloGuiApp {
                                                         };
                                                         let outcome = card.show(ui, pal);
                                                         if let Some(id) = note.id {
-                                                            ui.data_mut(|data| data.insert_temp(Id::new(("note_card_rect", id)), outcome.rect));
+                                                            ui.data_mut(|data| data.insert_temp(Id::unique(("note_card_rect", id)), outcome.rect));
                                                             card_rects.push((id, outcome.rect));
                                                             if outcome.drag_started && sortable {
                                                                 self.notes_ui.dragging = Some(id);
@@ -1814,15 +1817,16 @@ impl ZaloGuiApp {
 
     /// Page tree left of a full page: back to the board, new page, pinned pages and every page
     /// with its subpages.
-    fn render_note_tree(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+    fn render_note_tree(&mut self, root: &mut egui::Ui, pal: &ThemePalette) {
+        let ctx = &root.ctx().clone();
         let current = self.notes_ui.drafts.get(&self.user_uin).and_then(|draft| draft.note.id);
         let notes = &self.notes_ui.notes;
         let mut env = TreeEnv { notes, current, folded: &mut self.notes_ui.tree_folded, action: None };
-        egui::SidePanel::left(Id::new(("note_tree", &self.user_uin)))
-            .exact_width(NOTE_TREE_WIDTH)
+        egui::Panel::left(Id::unique(("note_tree", &self.user_uin)))
+            .exact_size(NOTE_TREE_WIDTH)
             .resizable(false)
-            .frame(egui::Frame::none().fill(pal.bg_sidebar).inner_margin(Margin::symmetric(10.0, 12.0)))
-            .show(ctx, |ui| {
+            .frame(egui::Frame::new().fill(pal.bg_sidebar).inner_margin(Margin::symmetric(10, 12)))
+            .show(root, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Ghi chú").font(role_font_weighted(TextRole::Title, Weight::SemiBold)).color(pal.text_primary));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1883,7 +1887,7 @@ impl ZaloGuiApp {
                     if let Some(drag) = egui::DragAndDrop::payload::<PageDrag>(ui.ctx()) {
                         let nested = notes.iter().any(|note| note.id == Some(drag.0) && note.parent_id.is_some());
                         if nested && ui.rect_contains_pointer(top) {
-                            ui.painter().rect_stroke(top, Rounding::same(6.0), Stroke::new(1.5_f32, pal.primary));
+                            ui.painter().rect_stroke(top, CornerRadius::same(6), Stroke::new(1.5_f32, pal.primary), egui::StrokeKind::Middle);
                             if ui.input(|input| input.pointer.any_released()) {
                                 env.action = Some(TreeAction::Reparent(drag.0, None));
                                 egui::DragAndDrop::clear_payload(ui.ctx());
@@ -2182,7 +2186,7 @@ impl ZaloGuiApp {
             format!("{name} sẽ bị xóa khỏi máy. Không thể khôi phục.")
         };
         let spec = controls::Confirm { title: "Xóa vĩnh viễn ghi chú này?", body: &body, confirm: "Xóa vĩnh viễn", cancel: "Hủy", danger: true, enabled: true, alternate: None };
-        match controls::confirm_dialog(ctx, pal, Id::new(("note_board_delete", note.id)), &spec) {
+        match controls::confirm_dialog(ctx, pal, Id::unique(("note_board_delete", note.id)), &spec) {
             Some(true) => {
                 self.notes_ui.board_delete = None;
                 self.invalidate_note_reminder_reads();
@@ -2244,7 +2248,7 @@ impl ZaloGuiApp {
             i.raw
                 .dropped_files
                 .iter()
-                .filter_map(|file| file.path.clone())
+                .map(|file| file.path().to_path_buf())
                 .collect()
         });
         let paste = paths.is_empty() && is_clipboard_paste_triggered(ctx);
@@ -2383,25 +2387,25 @@ impl ZaloGuiApp {
         let mut close = false;
         let mut job = None;
         let mut cancel_request = false;
-        let screen = ctx.screen_rect();
-        egui::Area::new(Id::new(("note_conversation_files_scrim", chooser.task)))
+        let screen = ctx.content_rect();
+        egui::Area::new(Id::unique(("note_conversation_files_scrim", chooser.task)))
             .order(egui::Order::Middle)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
                 let (rect, response) = ui.allocate_exact_size(screen.size(), Sense::click());
-                ui.painter().rect_filled(rect, Rounding::ZERO, pal.scrim);
+                ui.painter().rect_filled(rect, CornerRadius::ZERO, pal.scrim);
                 if response.clicked() { close = true; }
             });
         let width = 720.0_f32.min((screen.width() - 32.0).max(320.0));
         let height = 480.0_f32.min((screen.height() - 64.0).max(240.0));
         egui::Window::new("Chọn tệp hội thoại")
-            .id(Id::new(("note_conversation_files", chooser.task, &chooser.account, chooser.nonce)))
+            .id(Id::unique(("note_conversation_files", chooser.task, &chooser.account, chooser.nonce)))
             .title_bar(false).collapsible(false).resizable(false)
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .fixed_size(Vec2::new(width, height))
-            .frame(egui::Frame::none().fill(pal.bg_elevated).stroke(Stroke::new(1.0_f32, pal.border)).rounding(Rounding::same(12.0))
-                .inner_margin(Margin::same(16.0)).shadow(ctx.style().visuals.popup_shadow))
+            .frame(egui::Frame::new().fill(pal.bg_elevated).stroke(Stroke::new(1.0_f32, pal.border)).corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::same(16)).shadow(ctx.global_style().visuals.popup_shadow).stroke_inside())
             .show(ctx, |ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
@@ -2547,7 +2551,8 @@ impl ZaloGuiApp {
         self.notes_ui.file_chooser = Some(chooser);
     }
 
-    fn render_note_editor(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+    fn render_note_editor(&mut self, root: &mut egui::Ui, pal: &ThemePalette) {
+        let ctx = &root.ctx().clone();
         if !self.notes_ui.editor_open || self.account_switch_in_flight || self.notes_ui.message_import.is_some() || self.notes_ui.file_chooser.is_some() {
             return;
         }
@@ -2622,7 +2627,7 @@ impl ZaloGuiApp {
         let mut choose_conversation_file = None;
         let mut make_task = false;
         let mut pin_desktop = false;
-        let title_id = Id::new(("note_title", &account, self.notes_ui.editor_nonce));
+        let title_id = Id::unique(("note_title", &account, self.notes_ui.editor_nonce));
         let nonce = self.notes_ui.editor_nonce;
         let tint = note_paper(pal, draft.note.color).map(|(paper, _)| with_alpha(paper, 235));
         let window_title = if draft.note.title.trim().is_empty() { "Ghi chú không tiêu đề".to_owned() } else { draft.note.title.trim().to_owned() };
@@ -2638,7 +2643,7 @@ impl ZaloGuiApp {
         let family = NoteFamily::of(&self.notes_ui.notes, draft.note.id, draft.note.parent_id);
         let mut open_note: Option<PersonalNote> = None;
         let mut new_child = false;
-        let toc: Vec<(usize, u8, String)> = if full_page && ctx.screen_rect().width() >= TOC_MIN_SCREEN {
+        let toc: Vec<(usize, u8, String)> = if full_page && ctx.content_rect().width() >= TOC_MIN_SCREEN {
             draft.note.content_blocks().iter().enumerate().filter_map(|(index, block)| {
                 let level = match block.kind {
                     crate::note_blocks::BlockKind::Heading1 => 1,
@@ -2651,7 +2656,7 @@ impl ZaloGuiApp {
         } else {
             Vec::new()
         };
-        let pane = controls::detail_pane(ctx, pal, Id::new(("note_editor", &account, nonce)), &spec, |ui| {
+        let pane = controls::detail_pane(root, pal, Id::unique(("note_editor", &account, nonce)), &spec, |ui| {
             let trashed = draft.note.deleted_at_ms.is_some();
             let live = !trashed;
             ui.horizontal(|ui| {
@@ -2738,7 +2743,7 @@ impl ZaloGuiApp {
                                 .add(
                                     egui::TextEdit::singleline(&mut draft.note.title)
                                         .id(title_id)
-                                        .frame(false)
+                                        .frame(PLAIN_TEXT_FRAME)
                                         .font(role_font_weighted(TextRole::Title, Weight::SemiBold))
                                         .hint_text("Tiêu đề")
                                         .desired_width(ui.available_width()),
@@ -2780,7 +2785,7 @@ impl ZaloGuiApp {
                         }).collect();
                         ui.scope(|ui| {
                             ui.set_max_width(ui.available_width());
-                            super::note_block_editor::block_editor(ui, pal, &mut blocks, &mut self.notes_ui.blocks_ui, Id::new(("note_blocks", nonce)));
+                            super::note_block_editor::block_editor(ui, pal, &mut blocks, &mut self.notes_ui.blocks_ui, Id::unique(("note_blocks", nonce)));
                         });
                         let untouched = original.is_empty() && blocks.len() == 1 && blocks[0] == crate::note_blocks::NoteBlock::default();
                         if blocks != original && !untouched {
@@ -2836,7 +2841,7 @@ impl ZaloGuiApp {
                         let mut remove_attachment = None;
                         let mut open_file = None;
                         let mut view_image = self.notes_ui.blocks_ui.open_image.take().map(|relative| {
-                            let opener = Id::new(("note_image_block", nonce, &relative));
+                            let opener = Id::unique(("note_image_block", nonce, &relative));
                             (relative, opener)
                         });
                         let mut add_file = false;
@@ -2990,7 +2995,7 @@ impl ZaloGuiApp {
                         if controls::text_button(ui, pal, None, "Hủy lịch", draft.note.reminder.is_some()).clicked() {
                             draft.note.reminder = None;
                             error.clear();
-                            ui.memory_mut(|memory| memory.close_popup());
+                            egui::Popup::close_all(ui.ctx());
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if controls::primary_button(ui, pal, "Áp dụng", true).clicked() {
@@ -2998,14 +3003,14 @@ impl ZaloGuiApp {
                                     Ok(reminder) => {
                                         draft.note.reminder = Some(reminder);
                                         error.clear();
-                                        ui.memory_mut(|memory| memory.close_popup());
+                                        egui::Popup::close_all(ui.ctx());
                                     }
                                     Err(problem) => *error = problem.to_string(),
                                 }
                             }
                             if controls::secondary_button(ui, pal, "Hủy", true).clicked() {
                                 error.clear();
-                                ui.memory_mut(|memory| memory.close_popup());
+                                egui::Popup::close_all(ui.ctx());
                             }
                         });
                     });
@@ -3066,7 +3071,7 @@ impl ZaloGuiApp {
                 let has_source = draft.note.source.is_some();
                 let can_discard = draft.dirty || draft.error.is_some();
                 let more = controls::icon_popover(ui, pal, lucide::ELLIPSIS_VERTICAL, "Thao tác ghi chú", false, true, |ui| {
-                    let close = |ui: &mut egui::Ui| ui.memory_mut(|memory| memory.close_popup());
+                    let close = |ui: &mut egui::Ui| egui::Popup::close_all(ui.ctx());
                     if trashed {
                         if controls::menu_item(ui, pal, Some(lucide::UNDO_2), "Khôi phục", None, true, false).clicked() {
                             draft.note.deleted_at_ms = None;
@@ -3125,8 +3130,8 @@ impl ZaloGuiApp {
             }
         }
         if !toc.is_empty() && pane.shown {
-            let screen = ctx.screen_rect();
-            egui::Area::new(Id::new(("note_toc", nonce)))
+            let screen = ctx.content_rect();
+            egui::Area::new(Id::unique(("note_toc", nonce)))
                 .order(egui::Order::Foreground)
                 .fixed_pos(Pos2::new(screen.right() - TOC_WIDTH - 32.0, screen.top() + 96.0))
                 .show(ctx, |ui| {
@@ -3188,7 +3193,7 @@ impl ZaloGuiApp {
                     alternate: None,
                 }
             };
-            match controls::confirm_dialog(ctx, pal, Id::new(("note_confirm", nonce)), &spec) {
+            match controls::confirm_dialog(ctx, pal, Id::unique(("note_confirm", nonce)), &spec) {
                 Some(true) if self.notes_ui.confirm_discard => discard = true,
                 Some(true) => delete = true,
                 Some(false) => {
@@ -3200,7 +3205,7 @@ impl ZaloGuiApp {
         }
         let pressed = pane.shown && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
         if pressed && menu_was_open {
-            ctx.memory_mut(|memory| memory.close_popup());
+            egui::Popup::close_all(ctx);
         }
         let escape = pressed && !menu_was_open;
         self.notes_ui.menu_open = menu_open;
@@ -3356,7 +3361,7 @@ fn chooser_row(ui: &mut egui::Ui, pal: &ThemePalette, avatar: Option<&str>, name
     let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), if enabled { Sense::click() } else { Sense::hover() });
     let response = response.on_hover_cursor(CursorIcon::PointingHand).named(name);
     let fill = if active { pal.bg_selected } else if response.hovered() { pal.bg_hover } else { Color32::TRANSPARENT };
-    ui.painter().rect_filled(rect, Rounding::same(8.0), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
     let mut x = rect.left() + 8.0;
     if let Some(who) = avatar {
         controls::paint_avatar(ui.painter(), pal, egui::pos2(x + 12.0, rect.center().y), 24.0, who, fill);
@@ -3364,7 +3369,7 @@ fn chooser_row(ui: &mut egui::Ui, pal: &ThemePalette, avatar: Option<&str>, name
     }
     if let Some((kind, _)) = file {
         let badge = Rect::from_center_size(egui::pos2(x + 16.0, rect.center().y), Vec2::new(32.0, 32.0));
-        ui.painter().rect_filled(badge, Rounding::same(6.0), pal.bg_input_track);
+        ui.painter().rect_filled(badge, CornerRadius::same(6), pal.bg_input_track);
         ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, kind, role_font_weighted(TextRole::Caption, Weight::SemiBold), pal.text_secondary);
         x += 42.0;
     }
@@ -3437,7 +3442,7 @@ pub(super) fn source_card(
     }
     let problem = source_problem(threads, source);
     let mut open = false;
-    egui::Frame::none().fill(pal.bg_input_track).rounding(Rounding::same(8.0)).inner_margin(Margin::symmetric(10.0, 8.0)).show(ui, |ui| {
+    egui::Frame::new().fill(pal.bg_input_track).corner_radius(CornerRadius::same(8)).inner_margin(Margin::symmetric(10, 8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_top(|ui| {
             controls::avatar(ui, pal, &sender, 28.0);
@@ -3496,11 +3501,12 @@ fn quick_capture(ui: &mut egui::Ui, pal: &ThemePalette) -> Option<NewNote> {
     let width = ui.available_width().min(560.0);
     ui.horizontal(|ui| {
         ui.add_space(((ui.available_width() - width) * 0.5).max(0.0));
-        egui::Frame::none()
+        egui::Frame::new()
             .fill(pal.bg_elevated)
             .stroke(Stroke::new(1.0_f32, pal.border))
-            .rounding(Rounding::same(12.0))
-            .inner_margin(Margin::symmetric(14.0, 4.0))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::symmetric(14, 4))
+            .stroke_inside()
             .show(ui, |ui| {
                 ui.set_width(width - 28.0);
                 ui.horizontal(|ui| {
@@ -3563,7 +3569,7 @@ impl NoteCard<'_> {
             Some((bg, text)) => (bg, text, with_alpha(text, 215), with_alpha(text, 185)),
             None => (pal.bg_elevated, pal.text_primary, pal.text_secondary, pal.text_muted),
         };
-        let card_id = Id::new(("note_card", self.account, note.id));
+        let card_id = Id::unique(("note_card", self.account, note.id));
         let reveal_id = card_id.with("reveal");
         let reveal = ui.data(|data| data.get_temp::<bool>(reveal_id)).unwrap_or(false);
         let mut toolbar_focus = false;
@@ -3572,7 +3578,7 @@ impl NoteCard<'_> {
         if self.dragging {
             ui.multiply_opacity(0.45);
         }
-        let frame = egui::Frame::none().inner_margin(Margin::symmetric(14.0, 12.0)).show(ui, |ui| {
+        let frame = egui::Frame::new().inner_margin(Margin::symmetric(14, 12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.style_mut().interaction.selectable_labels = false;
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
@@ -3652,16 +3658,16 @@ impl NoteCard<'_> {
                         let palette = card_tool(ui, lucide::PALETTE, "Đổi màu", ink_soft);
                         let popup_id = card_id.with("colors");
                         if palette.clicked() {
-                            ui.memory_mut(|memory| memory.toggle_popup(popup_id));
+                            egui::Popup::toggle_id(ui.ctx(), popup_id);
                         }
-                        let colors_open = ui.memory(|memory| memory.is_popup_open(popup_id));
-                        egui::popup::popup_below_widget(ui, popup_id, &palette, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+                        let colors_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+                        controls::popup_below_widget(ui, popup_id, &palette, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
                             ui.set_min_width(220.0);
                             let mut color = note.color;
                             note_color_swatches(ui, pal, &mut color);
                             if color != note.color {
                                 action = Some(CardAction::Color(color));
-                                ui.memory_mut(|memory| memory.close_popup());
+                                egui::Popup::close_all(ui.ctx());
                             }
                         });
                         toolbar_focus = colors_open
@@ -3711,7 +3717,7 @@ impl NoteCard<'_> {
         };
         ui.painter().set(background, controls::card_shape(rect, 12.0, fill, stroke));
         if self.drop_target {
-            ui.painter().rect_stroke(rect.expand(1.0), Rounding::same(13.0), Stroke::new(2.0_f32, pal.primary));
+            ui.painter().rect_stroke(rect.expand(1.0), CornerRadius::same(13), Stroke::new(2.0_f32, pal.primary), egui::StrokeKind::Middle);
         }
         if note.pinned {
             let corner = rect.right_top() + Vec2::new(-16.0, 16.0);
@@ -3767,10 +3773,10 @@ pub(super) fn card_tool(ui: &mut egui::Ui, icon: &str, tooltip: &str, ink: Color
     if ui.is_rect_visible(rect) {
         if response.hovered() || response.has_focus() {
             let hover = if ink.r() as u16 + ink.g() as u16 + ink.b() as u16 > 384 { Color32::from_white_alpha(28) } else { Color32::from_black_alpha(22) };
-            ui.painter().rect_filled(rect, Rounding::same(13.0), hover);
+            ui.painter().rect_filled(rect, CornerRadius::same(13), hover);
         }
         if response.has_focus() {
-            ui.painter().rect_stroke(rect, Rounding::same(13.0), Stroke::new(1.5_f32, ink));
+            ui.painter().rect_stroke(rect, CornerRadius::same(13), Stroke::new(1.5_f32, ink), egui::StrokeKind::Middle);
         }
         ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon, icon_font(14.0), ink);
     }
@@ -3785,7 +3791,7 @@ fn note_color_swatches(ui: &mut egui::Ui, pal: &ThemePalette, value: &mut NoteCo
         for color in NoteColor::PICKER {
             let selected = *value == color;
             let (rect, response) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
-            response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, color.name()));
+            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, color.name()));
             let response = response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(color.name());
             let fill = note_paper(pal, color).map_or(pal.bg_elevated, |(bg, _)| bg);
             ui.painter().circle(rect.center(), 9.0, fill, Stroke::new(1.0_f32, pal.border));

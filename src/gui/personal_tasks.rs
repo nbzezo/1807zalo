@@ -770,7 +770,8 @@ impl ZaloGuiApp {
         self.page = Page::Tasks;
     }
 
-    pub(super) fn render_personal_tasks(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+    pub(super) fn render_personal_tasks(&mut self, root: &mut egui::Ui, pal: &ThemePalette) {
+        let ctx = &root.ctx().clone();
         let mut actions = TaskActions::default();
         let now = chrono::Utc::now().timestamp_millis();
         if self.tasks_ui.widths_for.as_deref() != Some(self.user_uin.as_str()) {
@@ -780,23 +781,23 @@ impl ZaloGuiApp {
                 self.tasks_ui.columns.restore_widths(saved);
             }
         }
-        self.render_task_editor(ctx, pal);
+        self.render_task_editor(root, pal);
         let list_enabled = self.tasks_ui.editor.is_none() || !controls::pane_modal(ctx);
         self.tasks_ui.counts = board::quick_counts(&self.quick_rows(now));
-        self.tasks_ui.nav_shown = self.tasks_ui.nav_open && ctx.available_rect().width() >= TASK_NAV_MIN_PAGE;
+        self.tasks_ui.nav_shown = self.tasks_ui.nav_open && root.available_rect_before_wrap().width() >= TASK_NAV_MIN_PAGE;
         if self.tasks_ui.nav_shown {
-            egui::SidePanel::left(Id::new(("tasks_nav", &self.user_uin)))
-                .exact_width(TASK_NAV_WIDTH)
+            egui::Panel::left(Id::unique(("tasks_nav", &self.user_uin)))
+                .exact_size(TASK_NAV_WIDTH)
                 .resizable(false)
                 .show_separator_line(false)
-                .frame(egui::Frame::none().fill(pal.bg_sidebar).stroke(Stroke::new(1.0_f32, pal.border)).inner_margin(Margin::symmetric(10.0, 14.0)))
-                .show(ctx, |ui| {
+                .frame(egui::Frame::new().fill(pal.bg_sidebar).stroke(Stroke::new(1.0_f32, pal.border)).inner_margin(Margin::symmetric(10, 14)).stroke_inside())
+                .show(root, |ui| {
                     ui.add_enabled_ui(!self.account_switch_in_flight && list_enabled, |ui| self.tasks_nav(ui, pal, now, &mut actions));
                 });
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(pal.bg_app).inner_margin(Margin::symmetric(20.0, 16.0)))
-            .show(ctx, |ui| {
+            .frame(egui::Frame::new().fill(pal.bg_app).inner_margin(Margin::symmetric(20, 16)))
+            .show(root, |ui| {
                 let salt = ("tasks", self.user_uin.clone(), self.active_account_epoch);
                 ui.push_id(salt, |ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
@@ -1009,15 +1010,16 @@ impl ZaloGuiApp {
             return;
         }
         let enabled = !self.tasks_ui.loading;
-        let id = Id::new(("task_quick_add", &self.user_uin, slot.key()));
+        let id = Id::unique(("task_quick_add", &self.user_uin, slot.key()));
         let focused = ui.memory(|memory| memory.has_focus(id));
         let mut submit = None;
         let mut cancel = false;
-        egui::Frame::none()
+        egui::Frame::new()
             .fill(pal.bg_elevated)
             .stroke(Stroke::new(1.0_f32, if focused { pal.primary } else { pal.border }))
-            .rounding(Rounding::same(8.0))
-            .inner_margin(Margin::symmetric(10.0, 8.0))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(10, 8))
+            .stroke_inside()
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
@@ -1026,7 +1028,7 @@ impl ZaloGuiApp {
                         enabled,
                         egui::TextEdit::singleline(&mut self.tasks_ui.quick_text)
                             .id(id)
-                            .frame(false)
+                            .frame(PLAIN_TEXT_FRAME)
                             .hint_text("Nhập tiêu đề… vd: Gọi khách mai 9h #khách !cao")
                             .desired_width(ui.available_width()),
                     )
@@ -1170,7 +1172,7 @@ impl ZaloGuiApp {
             });
         });
         if let Some((None, text)) = self.tasks_ui.list_name.as_mut() {
-            if let Some(done) = name_box(ui, text, "Tên danh sách, vd: Dự án Minh An", Id::new("task_list_new")) {
+            if let Some(done) = name_box(ui, text, "Tên danh sách, vd: Dự án Minh An", Id::unique("task_list_new")) {
                 let color = crate::task_lists::LIST_COLORS[self.tasks_ui.lists.len() % crate::task_lists::LIST_COLORS.len()];
                 actions.list_op = done.map(|name| ListOp::CreateList { name, color });
                 if actions.list_op.is_none() {
@@ -1211,7 +1213,7 @@ impl ZaloGuiApp {
     /// One list of the left column, or its rename box.
     fn nav_list_row(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, list: &TaskList, count: usize, actions: &mut TaskActions) {
         if let Some((Some(_), text)) = self.tasks_ui.list_name.as_mut().filter(|(editing, _)| *editing == Some(list.id)) {
-            if let Some(done) = name_box(ui, text, "Tên danh sách", Id::new(("task_list_rename", list.id))) {
+            if let Some(done) = name_box(ui, text, "Tên danh sách", Id::unique(("task_list_rename", list.id))) {
                 actions.list_op = done.map(|name| ListOp::RenameList { id: list.id, name });
                 if actions.list_op.is_none() {
                     self.tasks_ui.list_name = None;
@@ -1230,26 +1232,26 @@ impl ZaloGuiApp {
             ui.set_min_width(200.0);
             if controls::menu_item(ui, pal, Some(lucide::PENCIL), "Đổi tên", None, enabled, false).clicked() {
                 self.tasks_ui.list_name = Some((Some(list.id), list.name.clone()));
-                ui.close_menu();
+                ui.close();
             }
             ui.menu_button("Màu", |ui| {
                 for (position, color) in crate::task_lists::LIST_COLORS.iter().enumerate() {
                     let item = controls::NavItem { mark: controls::NavMark::Dot(rgb(*color)), text: LIST_COLOR_NAMES[position], count: None, alert: false };
                     if controls::nav_item(ui, pal, &item, list.color == *color).clicked() {
                         actions.list_op = Some(ListOp::ColorList { id: list.id, color: *color });
-                        ui.close_menu();
+                        ui.close();
                     }
                 }
             });
             let (icon, name) = if list.archived { (lucide::ARCHIVE, "Bỏ lưu trữ") } else { (lucide::ARCHIVE, "Lưu trữ danh sách") };
             if controls::menu_item(ui, pal, Some(icon), name, None, enabled, false).clicked() {
                 actions.list_op = Some(ListOp::ArchiveList { id: list.id, archived: !list.archived });
-                ui.close_menu();
+                ui.close();
             }
             ui.separator();
             if controls::menu_item(ui, pal, Some(lucide::TRASH_2), "Xóa danh sách…", None, enabled, true).clicked() {
                 self.tasks_ui.delete_list = Some(list.id);
-                ui.close_menu();
+                ui.close();
             }
         });
     }
@@ -1271,7 +1273,7 @@ impl ZaloGuiApp {
             format!("{count} công việc sẽ chuyển về Việc của tôi. Không công việc nào bị xóa.")
         };
         let spec = controls::Confirm { title: &title, body: &body, confirm: "Xóa danh sách", cancel: "Hủy", danger: true, enabled: !self.tasks_ui.loading, alternate: None };
-        match controls::confirm_dialog(ctx, pal, Id::new(("task_list_delete", id)), &spec) {
+        match controls::confirm_dialog(ctx, pal, Id::unique(("task_list_delete", id)), &spec) {
             Some(true) => {
                 self.tasks_ui.delete_list = None;
                 self.send_task_job(TaskJob::ListOp(ListOp::DeleteList { id, move_to: None }));
@@ -1324,20 +1326,20 @@ impl ZaloGuiApp {
         let (create, menu) = controls::split_button(ui, pal, "Tạo", enabled, |ui| {
             if controls::menu_item(ui, pal, Some(lucide::SQUARE_CHECK), "Công việc", Some("Ctrl+N"), true, false).clicked() {
                 actions.create = Some(TaskKind::Work);
-                ui.memory_mut(|memory| memory.close_popup());
+                egui::Popup::close_all(ui.ctx());
             }
             if controls::menu_item(ui, pal, Some(lucide::CALENDAR_CLOCK), "Lịch hẹn", None, true, false).clicked() {
                 actions.create = Some(TaskKind::Appointment);
-                ui.memory_mut(|memory| memory.close_popup());
+                egui::Popup::close_all(ui.ctx());
             }
             if self.tasks_ui.scope.is_some() && controls::menu_item(ui, pal, Some(lucide::LIST), "Mục mới", None, true, false).clicked() {
                 self.tasks_ui.section_name = Some((None, String::new()));
-                ui.memory_mut(|memory| memory.close_popup());
+                egui::Popup::close_all(ui.ctx());
             }
             ui.separator();
             if controls::menu_item(ui, pal, Some(lucide::REFRESH), "Tải lại danh sách", None, true, false).clicked() {
                 actions.reload = true;
-                ui.memory_mut(|memory| memory.close_popup());
+                egui::Popup::close_all(ui.ctx());
             }
         });
         let _ = menu;
@@ -1345,7 +1347,7 @@ impl ZaloGuiApp {
             actions.create = Some(TaskKind::Work);
         }
         if actions.create.is_some() {
-            self.tasks_ui.opener = Some(Id::new("task_create_button"));
+            self.tasks_ui.opener = Some(Id::unique("task_create_button"));
         }
         let now = chrono::Utc::now().timestamp_millis();
         if controls::icon_button(ui, pal, lucide::SEND, "Gửi tóm tắt vào hội thoại · điền sẵn vào ô soạn tin, không tự gửi", self.tasks_ui.loaded).clicked() {
@@ -1472,7 +1474,7 @@ impl ZaloGuiApp {
                         if controls::menu_item(ui, pal, (*grouping == value).then_some(lucide::CHECK), name, None, true, false).clicked() {
                             *grouping = value;
                             changed = true;
-                            ui.memory_mut(|memory| memory.close_popup());
+                            egui::Popup::close_all(ui.ctx());
                         }
                     }
                 });
@@ -1483,7 +1485,7 @@ impl ZaloGuiApp {
                         if controls::menu_item(ui, pal, (*sort == value).then_some(lucide::CHECK), name, None, true, false).clicked() {
                             *sort = value;
                             changed = true;
-                            ui.memory_mut(|memory| memory.close_popup());
+                            egui::Popup::close_all(ui.ctx());
                         }
                     }
                 });
@@ -1731,7 +1733,7 @@ impl ZaloGuiApp {
     fn section_header(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, id: i64, name: &str, count: usize, actions: &mut TaskActions) {
         if let Some((Some(editing), text)) = self.tasks_ui.section_name.as_mut().filter(|(editing, _)| *editing == Some(id)) {
             let editing = *editing;
-            if let Some(done) = name_box(ui, text, "Tên mục", Id::new(("section_rename", editing))) {
+            if let Some(done) = name_box(ui, text, "Tên mục", Id::unique(("section_rename", editing))) {
                 actions.list_op = done.map(|name| ListOp::RenameSection { id: editing, name });
                 if actions.list_op.is_none() {
                     self.tasks_ui.section_name = None;
@@ -1746,14 +1748,14 @@ impl ZaloGuiApp {
                 ui.set_min_width(180.0);
                 if controls::menu_item(ui, pal, Some(lucide::PENCIL), "Đổi tên mục", None, true, false).clicked() {
                     self.tasks_ui.section_name = Some((Some(id), name.to_owned()));
-                    ui.memory_mut(|memory| memory.close_popup());
+                    egui::Popup::close_all(ui.ctx());
                 }
                 if controls::menu_item(ui, pal, Some(lucide::TRASH_2), "Xóa mục", None, true, true)
                     .on_hover_text("Công việc trong mục được giữ lại trong danh sách.")
                     .clicked()
                 {
                     actions.list_op = Some(ListOp::DeleteSection { id });
-                    ui.memory_mut(|memory| memory.close_popup());
+                    egui::Popup::close_all(ui.ctx());
                 }
             });
             let _ = menu;
@@ -1767,7 +1769,7 @@ impl ZaloGuiApp {
         };
         match self.tasks_ui.section_name.as_mut() {
             Some((None, text)) => {
-                if let Some(done) = name_box(ui, text, "Tên mục mới, vd: Thanh toán", Id::new(("section_new", list))) {
+                if let Some(done) = name_box(ui, text, "Tên mục mới, vd: Thanh toán", Id::unique(("section_new", list))) {
                     actions.list_op = done.map(|name| ListOp::CreateSection { list, name });
                     if actions.list_op.is_none() {
                         self.tasks_ui.section_name = None;
@@ -1892,7 +1894,7 @@ impl ZaloGuiApp {
     /// ↑/↓ move between rows (the open detail window follows when it has no unsaved change),
     /// Enter opens, Ctrl+Enter completes, "/" goes to search, Esc clears the bulk selection.
     fn task_list_keys(&mut self, ctx: &egui::Context, actions: &mut TaskActions) {
-        if ctx.wants_keyboard_input() || ctx.memory(|memory| memory.any_popup_open()) || self.tasks_ui.capture.is_some() {
+        if ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) || self.tasks_ui.capture.is_some() {
             return;
         }
         let picked = !self.tasks_ui.picked.is_empty();
@@ -1906,7 +1908,7 @@ impl ZaloGuiApp {
                 picked && input.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
             )
         });
-        let opener = Id::new("task_list_keyboard");
+        let opener = Id::unique("task_list_keyboard");
         if up || down {
             if let Some(next) = board::step(&self.tasks_ui.visible_keys, self.tasks_ui.cursor.as_ref(), if up { -1 } else { 1 }) {
                 self.tasks_ui.cursor = Some(next);
@@ -1954,15 +1956,16 @@ impl ZaloGuiApp {
         let mut clear = false;
         let mut pick_page = false;
         let catalog = &self.acct.profile.shared_labels.catalog;
-        egui::Area::new(Id::new("task_bulk_bar"))
+        egui::Area::new(Id::unique("task_bulk_bar"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -20.0))
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style())
                     .fill(pal.bg_elevated)
                     .stroke(Stroke::new(1.0_f32, pal.border))
-                    .rounding(Rounding::same(12.0))
-                    .inner_margin(Margin::symmetric(12.0, 8.0))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::symmetric(12, 8))
+                    .stroke_inside()
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
@@ -1977,7 +1980,7 @@ impl ZaloGuiApp {
                                 for priority in [TaskPriority::Urgent, TaskPriority::High, TaskPriority::Medium, TaskPriority::Low] {
                                     if controls::menu_item(ui, pal, None, priority_name(priority), None, enabled, false).clicked() {
                                         patch = Some(TaskPatch::Priority(priority));
-                                        ui.memory_mut(|memory| memory.close_popup());
+                                        egui::Popup::close_all(ui.ctx());
                                     }
                                 }
                             });
@@ -1985,7 +1988,7 @@ impl ZaloGuiApp {
                                 for (name, day) in due_presets(today) {
                                     if controls::menu_item(ui, pal, None, name, None, enabled, false).clicked() {
                                         patch = Some(TaskPatch::Due(day));
-                                        ui.memory_mut(|memory| memory.close_popup());
+                                        egui::Popup::close_all(ui.ctx());
                                     }
                                 }
                             });
@@ -1996,7 +1999,7 @@ impl ZaloGuiApp {
                                 for label in catalog {
                                     if controls::menu_item(ui, pal, Some(lucide::TAG), &label.name, None, enabled, false).clicked() {
                                         patch = Some(TaskPatch::AddLabel(label.id));
-                                        ui.memory_mut(|memory| memory.close_popup());
+                                        egui::Popup::close_all(ui.ctx());
                                     }
                                 }
                             });
@@ -2085,7 +2088,7 @@ impl ZaloGuiApp {
             ),
         };
         let spec = controls::Confirm { title: &title, body: &body, confirm: only, cancel: "Hủy", danger: false, enabled: !self.tasks_ui.loading, alternate: Some(all) };
-        let Some(choice) = controls::dialog(ctx, pal, Id::new("task_follow_ask"), &spec) else { return; };
+        let Some(choice) = controls::dialog(ctx, pal, Id::unique("task_follow_ask"), &spec) else { return; };
         let Some(ask) = self.tasks_ui.follow_ask.take() else { return; };
         let job = match (ask, choice) {
             (FollowAsk::Editor { .. }, controls::DialogChoice::Cancel) => {
@@ -2125,7 +2128,7 @@ impl ZaloGuiApp {
         let Some(ask) = self.tasks_ui.confirm_delete.clone() else { return; };
         let title = if ask.targets.len() > 1 { "Xóa các công việc đã chọn?" } else { "Xóa công việc này?" };
         let spec = controls::Confirm { title, body: &ask.body, confirm: "Xóa", cancel: "Hủy", danger: true, enabled: !self.tasks_ui.loading, alternate: None };
-        match controls::confirm_dialog(ctx, pal, Id::new(("task_delete", ask.targets.first().copied())), &spec) {
+        match controls::confirm_dialog(ctx, pal, Id::unique(("task_delete", ask.targets.first().copied())), &spec) {
             Some(true) => {
                 self.tasks_ui.confirm_delete = None;
                 self.send_task_job(TaskJob::Remove { targets: ask.targets });
@@ -2174,16 +2177,16 @@ impl ZaloGuiApp {
         let mut open = true;
         let mut submit: Option<bool> = None;
         egui::Window::new("Thêm công việc nhanh")
-            .id(Id::new("task_capture"))
+            .id(Id::unique("task_capture"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 80.0))
             .fixed_size(Vec2::new(520.0, 0.0))
-            .frame(egui::Frame::popup(&ctx.style()).fill(pal.bg_elevated).stroke(Stroke::new(1.0_f32, pal.border)).rounding(Rounding::same(12.0)).inner_margin(Margin::same(14.0)))
+            .frame(egui::Frame::popup(&ctx.global_style()).fill(pal.bg_elevated).stroke(Stroke::new(1.0_f32, pal.border)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(14)).stroke_inside())
             .open(&mut open)
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-                let id = Id::new("task_capture_input");
+                let id = Id::unique("task_capture_input");
                 let response = ui
                     .add_enabled(
                         !busy,
@@ -2483,7 +2486,7 @@ pub(super) fn subtask_progress(tasks: &[PersonalTask], id: i64) -> Option<(usize
 /// One-line name box (new or renamed list or section): Enter gives `Some(Some(name))`, Esc or
 /// an empty Enter `Some(None)`, otherwise `None`.
 fn name_box(ui: &mut egui::Ui, text: &mut String, hint: &str, id: Id) -> Option<Option<String>> {
-    let response = ui.add(egui::TextEdit::singleline(text).id(id).hint_text(hint).desired_width(ui.available_width()).margin(Margin::symmetric(8.0, 5.0))).named(hint);
+    let response = ui.add(egui::TextEdit::singleline(text).id(id).hint_text(hint).desired_width(ui.available_width()).margin(Margin::symmetric(8, 5))).named(hint);
     if !response.has_focus() && !response.lost_focus() && ui.memory(|memory| memory.focused().is_none()) {
         response.request_focus();
     }
@@ -2680,10 +2683,10 @@ fn calendar_pill(ui: &mut egui::Ui, env: &RowEnv, series: &PersonalTask, at: i64
     };
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, !env.loading, &text));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !env.loading, &text));
     let response = response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(&text);
     let fill = if response.hovered() { fill.gamma_multiply(1.4) } else { fill };
-    ui.painter().rect_filled(rect, Rounding::same(6.0), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
     let mut job = egui::text::LayoutJob::simple_singleline(text, role_font(TextRole::Caption), color);
     job.wrap = egui::text::TextWrapping {
         max_width: (width - 12.0).max(8.0),
@@ -2691,7 +2694,7 @@ fn calendar_pill(ui: &mut egui::Ui, env: &RowEnv, series: &PersonalTask, at: i64
         break_anywhere: true,
         overflow_character: Some('…'),
     };
-    let galley = ui.fonts(|fonts| fonts.layout_job(job));
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
     ui.painter().galley(Pos2::new(rect.left() + 6.0, rect.center().y - galley.size().y * 0.5), galley, color);
     if response.clicked() && !env.loading {
         if let Some(id) = series.id {
@@ -2872,13 +2875,13 @@ fn task_row(
     let on_cursor = key.is_some() && key == env.cursor;
     let picked = series.id.is_some_and(|id| env.picked.contains(&id));
     ui.push_id((task.id, at_ms), |ui| {
-        let hover_id = ui.id().with("row_hovered");
+        let hover_id = ui.scope_id().with("row_hovered");
         let was_hovered = ui.ctx().data(|data| data.get_temp::<bool>(hover_id)).unwrap_or(false);
         let background = ui.painter().add(egui::Shape::Noop);
         let sense = if env.shape.draggable && !env.loading { Sense::click_and_drag() } else { Sense::click() };
         let row = ui.scope_builder(egui::UiBuilder::new().sense(sense), |ui| {
             ui.style_mut().interaction.selectable_labels = false;
-            egui::Frame::none().inner_margin(Margin::symmetric(8.0, 6.0)).show(ui, |ui| {
+            egui::Frame::new().inner_margin(Margin::symmetric(8, 6)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
@@ -2904,11 +2907,11 @@ fn task_row(
                         if picked || !env.picked.is_empty() || was_hovered || response.hovered() {
                             let square = rect.shrink(2.0);
                             if picked {
-                                ui.painter().rect_filled(square, Rounding::same(4.0), pal.primary);
+                                ui.painter().rect_filled(square, CornerRadius::same(4), pal.primary);
                                 ui.painter().text(square.center(), egui::Align2::CENTER_CENTER, lucide::CHECK, icon_font(11.0), pal.primary_fg);
                             } else {
                                 let stroke = if response.hovered() { pal.primary_text } else { pal.text_muted };
-                                ui.painter().rect_stroke(square, Rounding::same(4.0), Stroke::new(1.5_f32, stroke));
+                                ui.painter().rect_stroke(square, CornerRadius::same(4), Stroke::new(1.5_f32, stroke), egui::StrokeKind::Middle);
                             }
                         }
                         if response.clicked() && !env.loading {
@@ -2962,9 +2965,9 @@ fn task_row(
         };
         let stroke = if on_cursor { Stroke::new(1.0_f32, pal.primary) } else { Stroke::NONE };
         if fill.is_some() || on_cursor {
-            ui.painter().set(background, egui::Shape::rect_filled(response.rect, Rounding::same(8.0), fill.unwrap_or(Color32::TRANSPARENT)));
+            ui.painter().set(background, egui::Shape::rect_filled(response.rect, CornerRadius::same(8), fill.unwrap_or(Color32::TRANSPARENT)));
             if on_cursor {
-                ui.painter().rect_stroke(response.rect, Rounding::same(8.0), stroke);
+                ui.painter().rect_stroke(response.rect, CornerRadius::same(8), stroke, egui::StrokeKind::Inside);
             }
         }
         if on_cursor && env.scroll_cursor {
@@ -2999,15 +3002,15 @@ fn row_menu(ui: &mut egui::Ui, env: &RowEnv, series: &PersonalTask, task: &Perso
     let recurring = series.content.repeat != TaskRepeat::Once;
     let done = task.content.state == TaskState::Completed;
     if controls::menu_item(ui, pal, Some(lucide::EXTERNAL_LINK), "Mở", Some("Enter"), enabled, false).clicked() {
-        actions.edit = Some((id, ui.id()));
+        actions.edit = Some((id, ui.scope_id()));
         actions.cursor_to = Some(RowKey { id, at: at_ms });
-        ui.close_menu();
+        ui.close();
     }
     if let Some(job) = completion_job(series, at_ms, !done) {
         let label = if done { "Bỏ hoàn thành" } else { "Hoàn thành" };
         if controls::menu_item(ui, pal, Some(lucide::CHECK), label, Some("Ctrl+Enter"), enabled, false).clicked() {
             actions.completion = Some(job);
-            ui.close_menu();
+            ui.close();
         }
     }
     ui.separator();
@@ -3021,7 +3024,7 @@ fn row_menu(ui: &mut egui::Ui, env: &RowEnv, series: &PersonalTask, task: &Perso
             let current = series.content.state == *state;
             if controls::menu_item(ui, pal, current.then_some(lucide::CHECK), state_name(*state), None, enabled && !current, false).clicked() {
                 actions.patch = Some((target.clone(), TaskPatch::State(*state)));
-                ui.close_menu();
+                ui.close();
             }
         }
     });
@@ -3030,7 +3033,7 @@ fn row_menu(ui: &mut egui::Ui, env: &RowEnv, series: &PersonalTask, task: &Perso
             let current = series.content.priority == priority;
             if controls::menu_item(ui, pal, current.then_some(lucide::CHECK), priority_name(priority), None, enabled && !current, false).clicked() {
                 actions.patch = Some((target.clone(), TaskPatch::Priority(priority)));
-                ui.close_menu();
+                ui.close();
             }
         }
     });
@@ -3043,7 +3046,7 @@ fn row_menu(ui: &mut egui::Ui, env: &RowEnv, series: &PersonalTask, task: &Perso
                 }
                 if controls::menu_item(ui, pal, None, name, None, enabled, false).clicked() {
                     actions.patch = Some((target.clone(), TaskPatch::Due(day)));
-                    ui.close_menu();
+                    ui.close();
                 }
             }
         });
@@ -3052,33 +3055,33 @@ fn row_menu(ui: &mut egui::Ui, env: &RowEnv, series: &PersonalTask, task: &Perso
         ui.separator();
         if controls::menu_item(ui, pal, Some(lucide::MESSAGE_SQUARE), "Mở tin gốc", None, true, false).clicked() {
             actions.source = Some(source.clone());
-            ui.close_menu();
+            ui.close();
         }
     }
     ui.separator();
     if controls::menu_item(ui, pal, Some(lucide::PLUS), "Nhân bản công việc", None, enabled, false).clicked() {
         actions.duplicate = Some(crate::task_work::duplicate_task(series));
-        ui.close_menu();
+        ui.close();
     }
     if controls::menu_item(ui, pal, Some(lucide::COPY), "Sao chép nội dung", None, true, false).clicked() {
         ui.ctx().copy_text(crate::task_work::task_as_text(series));
         actions.copied = true;
-        ui.close_menu();
+        ui.close();
     }
     ui.separator();
     if !recurring && !series.content.state.terminal()
         && controls::menu_item(ui, pal, Some(lucide::BAN), "Hủy công việc", None, enabled, true).clicked()
     {
         actions.patch = Some((target, TaskPatch::State(TaskState::Cancelled)));
-        ui.close_menu();
+        ui.close();
     }
     if controls::menu_item(ui, pal, Some(lucide::SEND), "Gửi vào hội thoại…", None, true, false).clicked() {
         actions.send = Some(board::task_message(task, &chrono::Local));
-        ui.close_menu();
+        ui.close();
     }
     if controls::menu_item(ui, pal, Some(lucide::TRASH_2), "Xóa công việc…", None, enabled, true).clicked() {
         actions.delete = DeleteAsk::new(&[series]);
-        ui.close_menu();
+        ui.close();
     }
 }
 
@@ -3094,7 +3097,7 @@ fn board_card(ui: &mut egui::Ui, env: &RowEnv, series: &PersonalTask, task: &Per
         let background = ui.painter().add(egui::Shape::Noop);
         let card = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click_and_drag()), |ui| {
             ui.style_mut().interaction.selectable_labels = false;
-            egui::Frame::none().inner_margin(Margin::symmetric(10.0, 8.0)).show(ui, |ui| {
+            egui::Frame::new().inner_margin(Margin::symmetric(10, 8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing = Vec2::new(0.0, 4.0);
                 let text = RichText::new(&title).role(TextRole::Body);
@@ -3129,7 +3132,7 @@ fn section_drop(ui: &egui::Ui, pal: &ThemePalette, rect: Rect, section: Option<i
     if drag.section == section || !ui.rect_contains_pointer(rect) {
         return;
     }
-    ui.painter().rect_stroke(rect.expand(2.0), Rounding::same(8.0), Stroke::new(1.5_f32, pal.primary));
+    ui.painter().rect_stroke(rect.expand(2.0), CornerRadius::same(8), Stroke::new(1.5_f32, pal.primary), egui::StrokeKind::Middle);
     if ui.input(|input| input.pointer.any_released()) {
         if let Some(drag) = egui::DragAndDrop::take_payload::<RowDrag>(ui.ctx()) {
             actions.patch = Some((vec![(drag.id, drag.revision)], TaskPatch::Section(section)));
@@ -3141,8 +3144,8 @@ fn section_drop(ui: &egui::Ui, pal: &ThemePalette, rect: Rect, section: Option<i
 fn drag_ghost(ui: &egui::Ui, pal: &ThemePalette, title: &str) {
     ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
     let Some(pointer) = ui.ctx().pointer_interact_pos() else { return; };
-    egui::Area::new(Id::new("task_card_ghost")).order(egui::Order::Tooltip).fixed_pos(pointer + Vec2::new(12.0, 8.0)).interactable(false).show(ui.ctx(), |ui| {
-        egui::Frame::popup(ui.style()).fill(pal.bg_elevated).rounding(Rounding::same(8.0)).show(ui, |ui| {
+    egui::Area::new(Id::unique("task_card_ghost")).order(egui::Order::Tooltip).fixed_pos(pointer + Vec2::new(12.0, 8.0)).interactable(false).show(ui.ctx(), |ui| {
+        egui::Frame::popup(ui.style()).fill(pal.bg_elevated).corner_radius(CornerRadius::same(8)).show(ui, |ui| {
             ui.label(RichText::new(note_board::preview(title, 40)).role(TextRole::Label).color(pal.text_primary));
         });
     });
@@ -3286,7 +3289,7 @@ fn table_header(ui: &mut egui::Ui, pal: &ThemePalette, columns: TaskColumns, _no
     let mut resized = None;
     for (column, name, cell) in columns.shown() {
         let handle = Rect::from_center_size(Pos2::new(x + TaskColumns::GAP * 0.5, rect.center().y), Vec2::new(TaskColumns::GAP, rect.height()));
-        let grip = ui.interact(handle, ui.id().with(("task_column_resize", column.index())), Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeHorizontal);
+        let grip = ui.interact(handle, ui.scope_id().with(("task_column_resize", column.index())), Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeHorizontal);
         if grip.hovered() || grip.dragged() {
             ui.painter().vline(handle.center().x, handle.y_range(), Stroke::new(1.5_f32, pal.primary));
         }
@@ -3394,7 +3397,7 @@ fn priority_name(priority: TaskPriority) -> &'static str {
 
 pub(super) fn draw_icon_task(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
     let rect = Rect::from_center_size(center, Vec2::splat(size * 0.7));
-    painter.rect_stroke(rect, 2.0, Stroke::new(1.5_f32, color));
+    painter.rect_stroke(rect, 2.0, Stroke::new(1.5_f32, color), egui::StrokeKind::Middle);
     painter.line_segment([rect.left_center(), center], Stroke::new(1.5_f32, color));
     painter.line_segment([center, rect.right_top()], Stroke::new(1.5_f32, color));
 }

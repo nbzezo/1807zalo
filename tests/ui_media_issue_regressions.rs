@@ -46,7 +46,7 @@ fn issue218_clickable_row_label_hover_and_click_never_steals_with_text_cursor() 
     let ctx = egui::Context::default();
     let mut label_rect = egui::Rect::NOTHING;
 
-    let _ = ctx.run(
+    ctx.run_pass(
         egui::RawInput {
             focused: true,
             screen_rect: Some(egui::Rect::from_min_size(
@@ -56,18 +56,19 @@ fn issue218_clickable_row_label_hover_and_click_never_steals_with_text_cursor() 
             ..Default::default()
         },
         |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+            ctx.root_ui(|root| egui::CentralPanel::default().show(root, |ui| {
                 let _ = clickable_row_with_bg(ui, egui::Color32::DARK_GRAY, 26.0, |ui| {
                     let lr = ui.label("Rời nhóm");
                     label_rect = lr.rect;
                 });
-            });
+            }));
         },
-    );
+    )
+            .drop_without_applying_deltas();
     assert_ne!(label_rect, egui::Rect::NOTHING);
     let label_center = label_rect.center();
 
-    let hover_out = ctx.run(
+    let mut hover_out = ctx.run_pass(
         egui::RawInput {
             focused: true,
             screen_rect: Some(egui::Rect::from_min_size(
@@ -78,13 +79,14 @@ fn issue218_clickable_row_label_hover_and_click_never_steals_with_text_cursor() 
             ..Default::default()
         },
         |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+            ctx.root_ui(|root| egui::CentralPanel::default().show(root, |ui| {
                 let _ = clickable_row_with_bg(ui, egui::Color32::DARK_GRAY, 26.0, |ui| {
                     ui.label("Rời nhóm");
                 });
-            });
+            }));
         },
     );
+    hover_out.textures_delta.clear();
     assert_eq!(
         hover_out.platform_output.cursor_icon,
         egui::CursorIcon::PointingHand,
@@ -93,7 +95,7 @@ fn issue218_clickable_row_label_hover_and_click_never_steals_with_text_cursor() 
 
     let mut clicked = false;
     for pressed in [true, false] {
-        let _ = ctx.run(
+        ctx.run_pass(
             egui::RawInput {
                 focused: true,
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -109,16 +111,17 @@ fn issue218_clickable_row_label_hover_and_click_never_steals_with_text_cursor() 
                 ..Default::default()
             },
             |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+                ctx.root_ui(|root| egui::CentralPanel::default().show(root, |ui| {
                     let resp = clickable_row_with_bg(ui, egui::Color32::DARK_GRAY, 26.0, |ui| {
                         ui.label("Rời nhóm");
                     });
                     if resp.clicked() {
                         clicked = true;
                     }
-                });
+                }));
             },
-        );
+        )
+            .drop_without_applying_deltas();
     }
     assert!(
         clicked,

@@ -307,7 +307,7 @@ fn escape_closes_an_open_menu_before_the_editor() {
     assert!(include_str!("../src/gui/controls.rs").contains("open: was_open ||"));
     assert!(task.contains("menu_open |= self.task_properties(ui, pal, &mut editor, files_enabled, &mut requests, !wide);"));
     assert!(task.contains("menu_open |= more.open;"));
-    assert!(task.contains("if escape && menu_was_open {\n            ctx.memory_mut(|memory| memory.close_popup());\n        } else if escape {\n            close = true;"));
+    assert!(task.contains("if escape && menu_was_open {\n            egui::Popup::close_all(ctx);\n        } else if escape {\n            close = true;"));
     for popover in ["reminder", "labels", "colors", "more"] {
         assert!(notes.contains(&format!("menu_open |= {popover}.open;")), "{popover}");
     }

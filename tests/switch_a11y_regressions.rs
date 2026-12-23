@@ -8,13 +8,14 @@ fn switch_node(on: bool, label: &str) -> (Role, Option<String>, Option<Toggled>)
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let mut id = None;
-    let out = ctx.run(egui::RawInput::default(), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    let mut out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        ctx.root_ui(|root| egui::CentralPanel::default().show(root, |ui| {
             let (_, resp) = ui.allocate_exact_size(egui::vec2(36.0, 20.0), egui::Sense::click());
             describe_switch(&resp, label, on);
             id = Some(egui::accesskit::NodeId(resp.id.value()));
-        });
+        }));
     });
+    out.textures_delta.clear();
     let tree = out
         .platform_output
         .accesskit_update
@@ -25,7 +26,7 @@ fn switch_node(on: bool, label: &str) -> (Role, Option<String>, Option<Toggled>)
         .find(|(nid, _)| Some(*nid) == id)
         .map(|(_, n)| n.clone())
         .expect("switch node present");
-    (node.role(), node.name().map(str::to_string), node.toggled())
+    (node.role(), node.label().map(str::to_string), node.toggled())
 }
 
 #[test]

@@ -52,7 +52,7 @@ pub(super) const LEFT_NAV_WIDTH_KEY: &str = "left_nav_width";
 
 /// X position for popovers that open beside the left navigation column.
 pub(super) fn nav_popover_x(ctx: &egui::Context) -> f32 {
-    ctx.data(|d| d.get_temp::<f32>(Id::new(LEFT_NAV_WIDTH_KEY)))
+    ctx.data(|d| d.get_temp::<f32>(Id::unique(LEFT_NAV_WIDTH_KEY)))
         .unwrap_or(62.0)
         + 6.0
 }
@@ -99,9 +99,9 @@ impl ThemePalette {
             (false, false) => Color32::from_black_alpha(20),
         };
         egui::epaint::Shadow {
-            offset: Vec2::new(0.0, 1.0),
-            blur: if self.is_dark { 4.0 } else { 6.0 },
-            spread: 0.0,
+            offset: [0, 1],
+            blur: if self.is_dark { 4 } else { 6 },
+            spread: 0,
             color,
         }
     }
@@ -288,42 +288,43 @@ impl ThemePalette {
         visuals.selection.bg_fill = self.bg_selected;
         visuals.selection.stroke = Stroke::new(1.5_f32, self.primary);
 
-        let r = Rounding::same(8.0);
+        let r = CornerRadius::same(8);
+        // The outline counts as button size, so a wider state would resize the button.
         visuals.widgets.noninteractive.bg_fill = self.bg_app;
         visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, self.border);
         visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, self.text_primary);
-        visuals.widgets.noninteractive.rounding = r;
+        visuals.widgets.noninteractive.corner_radius = r;
 
         visuals.widgets.inactive.bg_fill = self.bg_elevated;
         visuals.widgets.inactive.weak_bg_fill = self.bg_elevated;
         visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, self.border);
         visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, self.text_primary);
-        visuals.widgets.inactive.rounding = r;
+        visuals.widgets.inactive.corner_radius = r;
 
         visuals.widgets.hovered.bg_fill = self.bg_hover;
         visuals.widgets.hovered.weak_bg_fill = self.bg_hover;
-        visuals.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, self.primary);
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, self.primary);
         visuals.widgets.hovered.fg_stroke = Stroke::new(1.2_f32, self.text_primary);
-        visuals.widgets.hovered.rounding = r;
+        visuals.widgets.hovered.corner_radius = r;
 
         visuals.widgets.active.bg_fill = self.bg_selected;
         visuals.widgets.active.weak_bg_fill = self.bg_selected;
-        visuals.widgets.active.bg_stroke = Stroke::new(1.5_f32, self.primary);
+        visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, self.primary);
         visuals.widgets.active.fg_stroke = Stroke::new(1.5_f32, self.text_primary);
-        visuals.widgets.active.rounding = r;
+        visuals.widgets.active.corner_radius = r;
 
         visuals.widgets.open.bg_fill = self.bg_hover;
         visuals.widgets.open.weak_bg_fill = self.bg_hover;
-        visuals.widgets.open.bg_stroke = Stroke::new(1.2_f32, self.primary);
+        visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, self.primary);
         visuals.widgets.open.fg_stroke = Stroke::new(1.2_f32, self.text_primary);
-        visuals.widgets.open.rounding = r;
+        visuals.widgets.open.corner_radius = r;
 
-        visuals.menu_rounding = Rounding::same(10.0);
+        visuals.menu_corner_radius = CornerRadius::same(10);
         visuals.window_stroke = Stroke::new(1.0_f32, self.border);
         visuals.popup_shadow = egui::epaint::Shadow {
-            offset: Vec2::new(0.0, 6.0),
-            blur: 18.0,
-            spread: 0.0,
+            offset: [0, 6],
+            blur: 18,
+            spread: 0,
             color: Color32::from_black_alpha(if self.is_dark { 130 } else { 32 }),
         };
 
@@ -331,6 +332,9 @@ impl ThemePalette {
         style.spacing.button_padding = Vec2::new(10.0, 6.0);
         style.spacing.scroll = egui::style::ScrollStyle::solid();
         style.spacing.scroll.bar_width = 6.0;
+        // The chat list anchors rows to the stored offset; springing past the edge moves it.
+        style.spacing.scroll.kinetic.rubber_band = false;
+        style.spacing.scroll.fade.strength = 0.0;
         style.animation_time = if animations_enabled {
             (0.12 / animation_speed.clamp(0.5, 2.0)).clamp(0.03, 0.35)
         } else {
@@ -347,7 +351,7 @@ impl ThemePalette {
         // never reverts widgets (Buttons, TextEdits) back to default Light visuals.
         ctx.set_theme(target_theme);
         ctx.set_style_of(target_theme, style.clone());
-        ctx.set_style(style);
+        ctx.set_global_style(style);
     }
 
     /// Load either the built-in dark/light palette or apply custom overrides from `theme.json` (#7).
@@ -610,16 +614,45 @@ pub(super) fn animate_bool_scaled(
     )
 }
 
+/// Keeps a frame's outline from changing its layout.
+///
+/// egui counts the stroke width as part of a frame's padding. The app's margins were chosen
+/// with the outline drawn over the padding, so this takes the stroke back out of the inner
+/// margin. Call it last, after `stroke` and `inner_margin`.
+pub(super) trait FrameStrokeExt {
+    fn stroke_inside(self) -> Self;
+}
+
+impl FrameStrokeExt for egui::Frame {
+    fn stroke_inside(mut self) -> Self {
+        self.inner_margin -= self.stroke.width.round() as i8;
+        self
+    }
+}
+
+/// Frame of a text field that draws no box of its own.
+pub(super) const fn plain_text_frame(margin: Margin) -> egui::Frame {
+    egui::Frame { inner_margin: margin, ..egui::Frame::NONE }
+}
+
+/// Outline of a button that shows none. The transparent point keeps the button as large as an
+/// outlined one, because egui counts the outline as part of the button.
+pub(super) const NO_BUTTON_OUTLINE: Stroke = Stroke { width: 1.0, color: Color32::TRANSPARENT };
+
+/// [`plain_text_frame`] with egui's usual text field margin.
+pub(super) const PLAIN_TEXT_FRAME: egui::Frame = plain_text_frame(Margin::symmetric(4, 2));
+
 /// Shared styled `egui::Frame` wrapper for standard text inputs (`Radius-Ladder` 8px).
 pub(super) fn styled_input_frame(pal: &ThemePalette, focused: bool) -> egui::Frame {
-    egui::Frame::none()
+    egui::Frame::new()
         .fill(pal.bg_input)
         .stroke(Stroke::new(
             if focused { 1.4_f32 } else { 1.0_f32 },
             if focused { pal.primary } else { pal.border },
         ))
-        .rounding(Rounding::same(8.0))
-        .inner_margin(Margin::symmetric(10.0, 6.0))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(10, 6))
+        .stroke_inside()
 }
 
 /// Font family identifier for SemiBold headings/labels (backed by `BeVietnamPro-SemiBold.ttf`).
@@ -640,18 +673,18 @@ impl ResponseA11yExt for egui::Response {
     fn named(self, name: &str) -> Self {
         use egui::accesskit::Role;
         let missing = self.ctx.accesskit_node_builder(self.id, |builder| {
-            let unnamed = builder.name().is_none_or(str::is_empty);
+            let unnamed = builder.label().is_none_or(str::is_empty);
             let typed = !matches!(builder.role(), Role::Unknown | Role::Button);
             if unnamed && typed {
-                builder.set_name(name);
+                builder.set_label(name);
             }
             unnamed && !typed
         });
         if missing == Some(true) {
-            let typ = if self.sense.click {
-                egui::WidgetType::Button
+            let typ = if self.sense.senses_click() {
+                egui::Role::Button
             } else {
-                egui::WidgetType::Label
+                egui::Role::Label
             };
             let enabled = self.enabled();
             self.widget_info(|| egui::WidgetInfo::labeled(typ, enabled, name));
@@ -677,9 +710,9 @@ pub(super) fn outlined_checkbox(
         let widgets = &mut ui.visuals_mut().widgets;
         for state in [&mut widgets.inactive, &mut widgets.hovered] {
             state.bg_stroke = stroke;
-            state.rounding = Rounding::same(4.0);
+            state.corner_radius = CornerRadius::same(4);
         }
-        widgets.active.rounding = Rounding::same(4.0);
+        widgets.active.corner_radius = CornerRadius::same(4);
         ui.checkbox(checked, text)
     })
     .inner
@@ -698,16 +731,17 @@ pub(super) fn committed_checkbox(ui: &mut egui::Ui, checked: bool, text: impl In
     desired.y = desired.y.max(icon_width);
     let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), checked, galley.text())
+        egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), checked, galley.text())
     });
     if ui.is_rect_visible(rect) {
         let visuals = ui.style().interact(&response);
         let (small, big) = ui.spacing().icon_rectangles(rect);
         ui.painter().add(egui::epaint::RectShape::new(
             big.expand(visuals.expansion),
-            visuals.rounding,
+            visuals.corner_radius,
             visuals.bg_fill,
             visuals.bg_stroke,
+            egui::StrokeKind::Inside,
         ));
         if checked {
             ui.painter().add(egui::Shape::line(
@@ -734,7 +768,7 @@ pub(super) trait HitTargetExt: Sized {
 impl HitTargetExt for egui::Response {
     fn widen_hit(self, ui: &egui::Ui) -> Self {
         let hit = super::responsive::min_hit_rect(self.rect);
-        if hit == self.rect || !self.sense.click {
+        if hit == self.rect || !self.sense.senses_click() {
             return self;
         }
         let extra = ui.interact(hit, self.id.with("min_hit_target"), Sense::click());
@@ -752,7 +786,7 @@ pub(super) fn announce_live(ctx: &egui::Context, id: Id, text: &str, urgent: boo
     ctx.accesskit_node_builder(id, |builder| {
         builder.set_role(if urgent { Role::Alert } else { Role::Status });
         builder.set_live(if urgent { Live::Assertive } else { Live::Polite });
-        builder.set_name(text.to_string());
+        builder.set_label(text.to_string());
     });
 }
 
@@ -806,7 +840,7 @@ pub(super) fn note_input_modality(ctx: &egui::Context) {
         }
         (keyboard_nav, pointer_pressed)
     });
-    let id = Id::new(KEYBOARD_MODALITY_KEY);
+    let id = Id::unique(KEYBOARD_MODALITY_KEY);
     ctx.data_mut(|d| {
         let prev = d.get_temp::<bool>(id).unwrap_or(false);
         d.insert_temp(
@@ -818,7 +852,7 @@ pub(super) fn note_input_modality(ctx: &egui::Context) {
 
 /// Whether the most recent navigation input came from the keyboard.
 pub(super) fn last_input_was_keyboard(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(Id::new(KEYBOARD_MODALITY_KEY)))
+    ctx.data(|d| d.get_temp::<bool>(Id::unique(KEYBOARD_MODALITY_KEY)))
         .unwrap_or(false)
 }
 
@@ -828,29 +862,30 @@ pub(super) fn paint_focus_ring(
     ui: &egui::Ui,
     response: &egui::Response,
     rect: Rect,
-    rounding: Rounding,
+    rounding: CornerRadius,
     pal: &ThemePalette,
 ) {
     if !super::focus::should_show_focus_ring(response.has_focus(), last_input_was_keyboard(ui.ctx())) {
         return;
     }
-    paint_focus_ring_shape(&ui.painter().with_clip_rect(ui.ctx().screen_rect()), rect, rounding, pal);
+    paint_focus_ring_shape(&ui.painter().with_clip_rect(ui.ctx().content_rect()), rect, rounding, pal);
     ui.ctx()
-        .data_mut(|d| d.insert_temp(Id::new(FOCUS_RING_PAINTED_KEY), Some(response.id)));
+        .data_mut(|d| d.insert_temp(Id::unique(FOCUS_RING_PAINTED_KEY), Some(response.id)));
 }
 
-fn paint_focus_ring_shape(painter: &egui::Painter, rect: Rect, rounding: Rounding, pal: &ThemePalette) {
+fn paint_focus_ring_shape(painter: &egui::Painter, rect: Rect, rounding: CornerRadius, pal: &ThemePalette) {
     let offset = super::focus::FOCUS_RING_OFFSET;
-    let grow = |r: f32| r + offset;
+    let grow = |r: u8| r.saturating_add(offset.round() as u8);
     painter.rect_stroke(
         rect.expand(offset),
-        Rounding {
+        CornerRadius {
             nw: grow(rounding.nw),
             ne: grow(rounding.ne),
             sw: grow(rounding.sw),
             se: grow(rounding.se),
         },
         Stroke::new(super::focus::FOCUS_RING_WIDTH, pal.primary_hover),
+        egui::StrokeKind::Inside,
     );
 }
 
@@ -859,7 +894,7 @@ fn paint_focus_ring_shape(painter: &egui::Painter, rect: Rect, rounding: Roundin
 /// `styled_input_frame` already highlights them.
 pub(super) fn paint_keyboard_focus_ring(ctx: &egui::Context, pal: &ThemePalette) {
     let self_painted = ctx
-        .data_mut(|d| d.remove_temp::<Option<Id>>(Id::new(FOCUS_RING_PAINTED_KEY)))
+        .data_mut(|d| d.remove_temp::<Option<Id>>(Id::unique(FOCUS_RING_PAINTED_KEY)))
         .flatten();
     if !last_input_was_keyboard(ctx) {
         return;
@@ -880,7 +915,7 @@ pub(super) fn paint_keyboard_focus_ring(ctx: &egui::Context, pal: &ThemePalette)
         return;
     }
     let painter = ctx.layer_painter(response.layer_id);
-    paint_focus_ring_shape(&painter, response.rect, Rounding::same(6.0), pal);
+    paint_focus_ring_shape(&painter, response.rect, CornerRadius::same(6), pal);
 }
 
 /// Diameter of the inline loading spinner.
@@ -1040,7 +1075,7 @@ fn paint_circular_image(
     radius: f32,
     tex: &TextureHandle,
 ) {
-    let [tw, th] = tex.size();
+    let [tw, th] = tex.resolution();
     let (uv_min, uv_max) = if tw == th || tw == 0 || th == 0 {
         (Pos2::ZERO, Pos2::new(1.0, 1.0))
     } else if tw > th {
@@ -1476,9 +1511,9 @@ pub(super) fn paint_count_pill(
         Vec2::new(super::responsive::badge_pill_width(galley.size().x), h),
     );
     if let Some(ring) = cutout {
-        painter.rect_filled(rect.expand(1.5), Rounding::same(h * 0.5 + 1.5), ring);
+        painter.rect_filled(rect.expand(1.5), CornerRadius::from(h * 0.5 + 1.5), ring);
     }
-    painter.rect_filled(rect, Rounding::same(h * 0.5), fill);
+    painter.rect_filled(rect, CornerRadius::from(h * 0.5), fill);
     painter.galley(rect.center() - galley.size() * 0.5, galley, fg);
 }
 
@@ -1563,7 +1598,7 @@ pub(super) fn draw_icon_feed(painter: &egui::Painter, center: Pos2, size: f32, c
     let h = (size * 0.82).max(10.0);
     let sw = (size * 0.085).clamp(1.3, 1.8);
     let card = Rect::from_center_size(center, Vec2::new(w, h));
-    painter.rect_stroke(card, Rounding::same(3.0), Stroke::new(sw, color));
+    painter.rect_stroke(card, CornerRadius::same(3), Stroke::new(sw, color), egui::StrokeKind::Middle);
     let pad_x = w * 0.20;
     let left = card.left() + pad_x;
     let right = card.right() - pad_x;
@@ -1976,7 +2011,7 @@ pub(super) fn render_toggle_switch(
     } else {
         pal.border
     };
-    ui.painter().rect_filled(rect, Rounding::same(10.0), bg);
+    ui.painter().rect_filled(rect, CornerRadius::same(10), bg);
 
     let knob_radius = 7.0_f32;
     let knob_x = if *value {
@@ -2044,7 +2079,13 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
     const LUCIDE_BYTES: &[u8] = include_bytes!("../assets/fonts/lucide.ttf");
     fonts.font_data.insert(
         "lucide_font".to_owned(),
-        egui::FontData::from_static(LUCIDE_BYTES),
+        // Hinting snaps the thin outlines unevenly and squeezes square icons.
+        egui::FontData::from_static(LUCIDE_BYTES)
+            .tweak(egui::FontTweak {
+                hinting: Some(false),
+                ..Default::default()
+            })
+            .into(),
     );
 
     // 2. Bundled Vietnamese sans-serif (Regular + SemiBold) so diacritics & bold headings
@@ -2053,11 +2094,11 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
     const BUNDLED_SANS_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/BeVietnamPro-SemiBold.ttf");
     fonts.font_data.insert(
         "bundled_sans".to_owned(),
-        egui::FontData::from_static(BUNDLED_SANS),
+        egui::FontData::from_static(BUNDLED_SANS).into(),
     );
     fonts.font_data.insert(
         "bundled_sans_semibold".to_owned(),
-        egui::FontData::from_static(BUNDLED_SANS_SEMIBOLD),
+        egui::FontData::from_static(BUNDLED_SANS_SEMIBOLD).into(),
     );
     use_bundled_emoji_font(&mut fonts);
 
@@ -2069,13 +2110,13 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
             if let Some(files) = crate::system_font::system_ui_font() {
                 if let Ok(bytes) = std::fs::read(&files.regular) {
                     let data = icon_safe_font_data(bytes, files.regular_index);
-                    fonts.font_data.insert("selected_font".to_owned(), data);
+                    fonts.font_data.insert("selected_font".to_owned(), data.into());
                     selected_font_loaded = true;
                     if let Some(bold) = files.semibold.as_ref().and_then(|p| std::fs::read(p).ok()) {
                         let data = icon_safe_font_data(bold, files.semibold_index);
                         fonts
                             .font_data
-                            .insert("selected_font_semibold".to_owned(), data);
+                            .insert("selected_font_semibold".to_owned(), data.into());
                     }
                 }
             }
@@ -2089,7 +2130,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
                 if let Ok(font_data) = std::fs::read(path) {
                     fonts.font_data.insert(
                         "selected_font".to_owned(),
-                        icon_safe_font_data(font_data, 0),
+                        icon_safe_font_data(font_data, 0).into(),
                     );
                     selected_font_loaded = true;
                     break;
@@ -2108,7 +2149,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
                 if let Ok(font_data) = std::fs::read(path) {
                     fonts.font_data.insert(
                         "selected_font".to_owned(),
-                        icon_safe_font_data(font_data, 0),
+                        icon_safe_font_data(font_data, 0).into(),
                     );
                     selected_font_loaded = true;
                     break;
@@ -2124,7 +2165,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
                 if let Ok(font_data) = std::fs::read(path) {
                     fonts.font_data.insert(
                         "selected_font".to_owned(),
-                        icon_safe_font_data(font_data, 0),
+                        icon_safe_font_data(font_data, 0).into(),
                     );
                     selected_font_loaded = true;
                     break;
@@ -2138,11 +2179,11 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
                 include_bytes!("../assets/fonts/OpenSans-SemiBold.ttf");
             fonts.font_data.insert(
                 "selected_font".to_owned(),
-                egui::FontData::from_static(OPEN_SANS),
+                egui::FontData::from_static(OPEN_SANS).into(),
             );
             fonts.font_data.insert(
                 "selected_font_semibold".to_owned(),
-                egui::FontData::from_static(OPEN_SANS_SEMIBOLD),
+                egui::FontData::from_static(OPEN_SANS_SEMIBOLD).into(),
             );
             selected_font_loaded = true;
         }
@@ -2153,7 +2194,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
             if let Ok(font_data) = std::fs::read(font_choice.trim()) {
                 fonts.font_data.insert(
                     "selected_font".to_owned(),
-                    icon_safe_font_data(font_data, 0),
+                    icon_safe_font_data(font_data, 0).into(),
                 );
                 selected_font_loaded = true;
             }
@@ -2182,7 +2223,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
         if let Ok(font_data) = std::fs::read(path) {
             fonts.font_data.insert(
                 "vietnamese_font".to_owned(),
-                icon_safe_font_data(font_data, 0),
+                icon_safe_font_data(font_data, 0).into(),
             );
             break;
         }
@@ -2205,7 +2246,7 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
         if let Ok(font_data) = std::fs::read(path) {
             fonts
                 .font_data
-                .insert("cjk_font".to_owned(), icon_safe_font_data(font_data, 0));
+                .insert("cjk_font".to_owned(), icon_safe_font_data(font_data, 0).into());
             break;
         }
     }
@@ -2273,13 +2314,13 @@ const EMOJI_FONT: &str = "noto_emoji";
 /// before, every "❤️" sent from a phone ended in a `◻`.
 fn use_bundled_emoji_font(fonts: &mut egui::FontDefinitions) {
     // Static Regular instance of google/fonts `ofl/notoemoji/NotoEmoji[wght].ttf`,
-    /// with the layout tables dropped because egui does no shaping.
+    /// with the layout tables dropped: emoji sequences are drawn as images.
     const NOTO_EMOJI: &[u8] = include_bytes!("../assets/fonts/NotoEmoji-Regular.ttf");
     const BUILTIN_EMOJI: &str = "NotoEmoji-Regular";
     fonts.font_data.remove(BUILTIN_EMOJI);
     fonts.font_data.insert(
         EMOJI_FONT.to_owned(),
-        egui::FontData::from_static(NOTO_EMOJI),
+        egui::FontData::from_static(NOTO_EMOJI).into(),
     );
     for family in fonts.families.values_mut() {
         for name in family.iter_mut().filter(|name| *name == BUILTIN_EMOJI) {
@@ -2296,17 +2337,17 @@ pub(super) fn style_context_menu(ui: &mut egui::Ui, pal: &ThemePalette, width: f
     ui.spacing_mut().button_padding = Vec2::new(8.0, 4.0);
     ui.spacing_mut().interact_size.y = 28.0;
     let v = ui.visuals_mut();
-    let r = Rounding::same(6.0);
+    let r = CornerRadius::same(6);
     v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
     v.widgets.hovered.weak_bg_fill = pal.bg_hover;
     v.widgets.hovered.bg_stroke = Stroke::NONE;
-    v.widgets.hovered.rounding = r;
+    v.widgets.hovered.corner_radius = r;
     v.widgets.open.weak_bg_fill = pal.bg_selected;
     v.widgets.open.bg_stroke = Stroke::NONE;
-    v.widgets.open.rounding = r;
+    v.widgets.open.corner_radius = r;
     v.widgets.active.weak_bg_fill = pal.bg_selected;
     v.widgets.active.bg_stroke = Stroke::NONE;
-    v.widgets.active.rounding = r;
+    v.widgets.active.corner_radius = r;
 }
 
 pub(super) fn context_menu_item(
@@ -2324,7 +2365,7 @@ pub(super) fn context_menu_item(
         } else {
             pal.bg_hover
         };
-        ui.painter().rect_filled(rect, Rounding::same(6.0), fill);
+        ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
     }
     let text_col = if is_danger {
         pal.danger_text
@@ -2369,7 +2410,7 @@ pub(super) fn context_menu_color_dot_item(
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 26.0), Sense::click());
     if checked || resp.hovered() {
         let fill = if checked { pal.bg_selected } else { pal.bg_hover };
-        ui.painter().rect_filled(rect, Rounding::same(6.0), fill);
+        ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
     }
     ui.painter()
         .circle_filled(Pos2::new(rect.left() + 13.0, rect.center().y), 4.0, dot_col);
@@ -2428,7 +2469,7 @@ pub fn clickable_row_with_bg(
             bg_idx,
             egui::Shape::rect_filled(
                 resp.rect.expand2(Vec2::new(6.0, 2.0)),
-                Rounding::same(6.0),
+                CornerRadius::same(6),
                 hover_fill,
             ),
         );

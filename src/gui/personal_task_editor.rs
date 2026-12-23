@@ -113,7 +113,8 @@ impl ZaloGuiApp {
     }
 
 
-    pub(super) fn render_task_editor(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+    pub(super) fn render_task_editor(&mut self, root: &mut egui::Ui, pal: &ThemePalette) {
+        let ctx = &root.ctx().clone();
         if self.app_locked || !self.is_logged_in || self.account_switch_in_flight {
             return;
         }
@@ -143,7 +144,7 @@ impl ZaloGuiApp {
         let mut requests = PaneRequests::default();
         let mut sub = SubRequests::default();
         let nonce = self.tasks_ui.editor_nonce;
-        let title_id = Id::new(("task_title", &self.user_uin, nonce));
+        let title_id = Id::unique(("task_title", &self.user_uin, nonce));
         let appointment = editor.task.content.kind == TaskKind::Appointment;
         let kind_name = if appointment { "Lịch hẹn" } else { "Công việc" };
         let context_line = if editor.task.id.is_none() {
@@ -158,7 +159,7 @@ impl ZaloGuiApp {
             }
             line
         };
-        let pane_id = Id::new(("task_editor", &self.user_uin, nonce));
+        let pane_id = Id::unique(("task_editor", &self.user_uin, nonce));
         let window_title = if editor.task.content.title.trim().is_empty() {
             if editor.task.id.is_none() { format!("{kind_name} mới") } else { format!("{kind_name} chưa đặt tên") }
         } else {
@@ -170,7 +171,7 @@ impl ZaloGuiApp {
         if self.tasks_ui.focus_editor {
             controls::pane_restore(ctx, "task");
         }
-        let pane = controls::detail_pane(ctx, pal, pane_id, &spec, |ui| {
+        let pane = controls::detail_pane(root, pal, pane_id, &spec, |ui| {
             let editable = editor.operation.is_none() && !self.tasks_ui.loading;
             let files_enabled = editable && !self.task_files_busy();
             let source = editor.task.content.source.clone();
@@ -188,11 +189,11 @@ impl ZaloGuiApp {
                         if let Some(source) = &source {
                             if controls::menu_item(ui, pal, Some(lucide::EXTERNAL_LINK), "Mở tin gốc", None, true, false).clicked() {
                                 source_jump = Some(source.clone());
-                                ui.memory_mut(|memory| memory.close_popup());
+                                egui::Popup::close_all(ui.ctx());
                             }
                             if controls::menu_item(ui, pal, Some(lucide::UNLINK), "Gỡ liên kết tin gốc", None, editable, false).clicked() {
                                 requests.unlink_source = true;
-                                ui.memory_mut(|memory| memory.close_popup());
+                                egui::Popup::close_all(ui.ctx());
                             }
                             ui.separator();
                         }
@@ -201,28 +202,28 @@ impl ZaloGuiApp {
                             .clicked()
                         {
                             requests.duplicate = true;
-                            ui.memory_mut(|memory| memory.close_popup());
+                            egui::Popup::close_all(ui.ctx());
                         }
                         if controls::menu_item(ui, pal, Some(lucide::COPY), "Sao chép nội dung", None, true, false).clicked() {
                             requests.copy = true;
-                            ui.memory_mut(|memory| memory.close_popup());
+                            egui::Popup::close_all(ui.ctx());
                         }
                         ui.separator();
                         if *state == TaskState::Cancelled {
                             if controls::menu_item(ui, pal, Some(lucide::CIRCLE_DOT), "Bỏ đánh dấu đã hủy", None, editable, false).clicked() {
                                 *state = TaskState::Todo;
-                                ui.memory_mut(|memory| memory.close_popup());
+                                egui::Popup::close_all(ui.ctx());
                             }
                         } else if controls::menu_item(ui, pal, Some(lucide::BAN), "Đánh dấu đã hủy", None, editable && once, true)
                             .on_disabled_hover_text("Mục lặp: hủy từng kỳ trong danh sách hoặc lịch.")
                             .clicked()
                         {
                             *state = TaskState::Cancelled;
-                            ui.memory_mut(|memory| memory.close_popup());
+                            egui::Popup::close_all(ui.ctx());
                         }
                         if controls::menu_item(ui, pal, Some(lucide::TRASH_2), "Xóa công việc…", None, editable && saved, true).clicked() {
                             requests.delete = true;
-                            ui.memory_mut(|memory| memory.close_popup());
+                            egui::Popup::close_all(ui.ctx());
                         }
                     });
                     menu_open |= more.open;
@@ -268,7 +269,7 @@ impl ZaloGuiApp {
                                 editor.task.content.state = if done { TaskState::Completed } else { TaskState::Todo };
                             }
                             let title = ui.add(egui::TextEdit::singleline(&mut editor.task.content.title).id(title_id)
-                                .frame(false)
+                                .frame(PLAIN_TEXT_FRAME)
                                 .font(role_font_weighted(TextRole::Title, Weight::SemiBold))
                                 .hint_text("Tiêu đề (bắt buộc)")
                                 .desired_width(ui.available_width())).named(&format!("Tiêu đề {}", kind_name.to_lowercase()));
@@ -292,7 +293,7 @@ impl ZaloGuiApp {
                             if editor.task.content.description.is_empty() {
                                 ui.label(RichText::new(hint).role(TextRole::Caption).color(pal.text_muted));
                             }
-                            super::super::note_block_editor::block_editor(ui, pal, blocks, &mut self.tasks_ui.desc_ui, Id::new(("task_description", nonce)));
+                            super::super::note_block_editor::block_editor(ui, pal, blocks, &mut self.tasks_ui.desc_ui, Id::unique(("task_description", nonce)));
                             let text = crate::note_blocks::to_markdown(blocks);
                             if text != editor.task.content.description && !(editor.task.content.description.is_empty() && blocks.iter().all(|block| block.is_empty() && block.kind == crate::note_blocks::BlockKind::Text)) {
                                 editor.task.content.description = text;
@@ -416,7 +417,7 @@ impl ZaloGuiApp {
                 enabled: blocking,
                 alternate: Some("Lưu"),
             };
-            match controls::dialog(ctx, pal, Id::new(("task_discard", nonce)), &spec) {
+            match controls::dialog(ctx, pal, Id::unique(("task_discard", nonce)), &spec) {
                 Some(controls::DialogChoice::Confirm) => discard = true,
                 Some(controls::DialogChoice::Alternate) => {
                     self.tasks_ui.confirm_discard = false;
@@ -439,7 +440,7 @@ impl ZaloGuiApp {
                 enabled: blocking,
                 alternate: None,
             };
-            match controls::dialog(ctx, pal, Id::new(("task_pending_save", nonce)), &spec) {
+            match controls::dialog(ctx, pal, Id::unique(("task_pending_save", nonce)), &spec) {
                 Some(controls::DialogChoice::Confirm) => save = true,
                 Some(_) => self.tasks_ui.pending_dismissed = true,
                 None => {}
@@ -449,7 +450,7 @@ impl ZaloGuiApp {
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         self.tasks_ui.menu_open = menu_open;
         if escape && menu_was_open {
-            ctx.memory_mut(|memory| memory.close_popup());
+            egui::Popup::close_all(ctx);
         } else if escape {
             close = true;
         }
@@ -627,7 +628,7 @@ impl ZaloGuiApp {
                 if controls::nav_item(ui, pal, &mine, content.list_id.is_none()).clicked() {
                     content.list_id = None;
                     content.section_id = None;
-                    ui.memory_mut(|memory| memory.close_popup());
+                    egui::Popup::close_all(ui.ctx());
                 }
                 for (id, name, color) in &lists {
                     let item = controls::NavItem { mark: controls::NavMark::Dot(rgb(*color)), text: name, count: None, alert: false };
@@ -636,7 +637,7 @@ impl ZaloGuiApp {
                             content.section_id = None;
                         }
                         content.list_id = Some(*id);
-                        ui.memory_mut(|memory| memory.close_popup());
+                        egui::Popup::close_all(ui.ctx());
                     }
                 }
             });
@@ -648,12 +649,12 @@ impl ZaloGuiApp {
                     ui.set_width(200.0);
                     if controls::menu_item(ui, pal, content.section_id.is_none().then_some(lucide::CHECK), "Chưa xếp mục", None, true, false).clicked() {
                         content.section_id = None;
-                        ui.memory_mut(|memory| memory.close_popup());
+                        egui::Popup::close_all(ui.ctx());
                     }
                     for (id, name) in &sections {
                         if controls::menu_item(ui, pal, (content.section_id == Some(*id)).then_some(lucide::CHECK), name, None, true, false).clicked() {
                             content.section_id = Some(*id);
-                            ui.memory_mut(|memory| memory.close_popup());
+                            egui::Popup::close_all(ui.ctx());
                         }
                     }
                 });
@@ -704,7 +705,7 @@ impl ZaloGuiApp {
                                 after.push(id);
                             }
                             query.clear();
-                            ui.memory_mut(|memory| memory.close_popup());
+                            egui::Popup::close_all(ui.ctx());
                         }
                     }
                     if !any {
@@ -761,14 +762,14 @@ impl ZaloGuiApp {
                 });
             });
         }
-        let box_id = Id::new(("subtask_add", id));
+        let box_id = Id::unique(("subtask_add", id));
         let response = ui.add_enabled(
             enabled,
             egui::TextEdit::singleline(&mut self.tasks_ui.subtask_text)
                 .id(box_id)
                 .hint_text("+ Thêm việc con… vd: Gửi bản nháp mai 9h")
                 .desired_width(ui.available_width())
-                .margin(Margin::symmetric(8.0, 5.0)),
+                .margin(Margin::symmetric(8, 5)),
         ).named("Thêm việc con");
         if std::mem::take(&mut self.tasks_ui.subtask_refocus) {
             response.request_focus();
@@ -821,7 +822,7 @@ impl ZaloGuiApp {
             let response = ui.add_enabled(
                 enabled,
                 egui::TextEdit::multiline(&mut self.tasks_ui.comment_text)
-                    .id(Id::new(("task_comment", id)))
+                    .id(Id::unique(("task_comment", id)))
                     .hint_text("Viết bình luận — chỉ lưu trên máy")
                     .desired_rows(2)
                     .desired_width(ui.available_width()),
@@ -979,8 +980,8 @@ impl ZaloGuiApp {
             }
             ui.push_id(index, |ui| { ui.horizontal(|ui| {
                 controls::round_check(ui, pal, &mut item.checked, true, "Xong mục checklist");
-                let id = Id::new(("task_check_item", nonce, index));
-                let text = ui.add(egui::TextEdit::singleline(&mut item.text).id(id).frame(false).hint_text("Việc cần làm").desired_width((ui.available_width() - 40.0).max(48.0))).named("Nội dung checklist");
+                let id = Id::unique(("task_check_item", nonce, index));
+                let text = ui.add(egui::TextEdit::singleline(&mut item.text).id(id).frame(PLAIN_TEXT_FRAME).hint_text("Việc cần làm").desired_width((ui.available_width() - 40.0).max(48.0))).named("Nội dung checklist");
                 if focus == Some(index) { text.request_focus(); }
                 if text.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) { insert_after = Some(index); }
                 if item.checked && !text.has_focus() {
@@ -1231,7 +1232,7 @@ fn tile_parts(prop: Prop, editor: &TaskEditor, catalog: &[crate::labels::Label],
 /// Popover contents of one property.
 fn prop_body(ui: &mut egui::Ui, pal: &ThemePalette, prop: Prop, editor: &mut TaskEditor, env: &mut PropEnv) {
     use crate::personal_tasks::TaskRepeat;
-    let close = |ui: &mut egui::Ui| ui.memory_mut(|memory| memory.close_popup());
+    let close = |ui: &mut egui::Ui| egui::Popup::close_all(ui.ctx());
     match prop {
         Prop::Labels => labels_body(ui, pal, env, &mut editor.task.label_ids),
         Prop::Due => {
@@ -1306,7 +1307,7 @@ fn prop_body(ui: &mut egui::Ui, pal: &ThemePalette, prop: Prop, editor: &mut Tas
 /// Appointment time: pick the start or the end in one calendar, plus length shortcuts.
 fn time_body(ui: &mut egui::Ui, pal: &ThemePalette, editor: &mut TaskEditor) {
     use super::super::date_pick;
-    let side_id = Id::new("task_time_side");
+    let side_id = Id::unique("task_time_side");
     let mut end = ui.data(|data| data.get_temp::<bool>(side_id)).unwrap_or(false);
     controls::segmented(ui, pal, &mut end, &[(false, "Bắt đầu"), (true, "Kết thúc")]);
     ui.data_mut(|data| data.insert_temp(side_id, end));
@@ -1391,7 +1392,7 @@ fn labels_body(ui: &mut egui::Ui, pal: &ThemePalette, env: &mut PropEnv, label_i
     ui.separator();
     if controls::menu_item(ui, pal, Some(lucide::TAG), "Quản lý phân loại…", None, true, false).clicked() {
         env.requests.manage_labels = true;
-        ui.memory_mut(|memory| memory.close_popup());
+        egui::Popup::close_all(ui.ctx());
     }
 }
 
@@ -1444,10 +1445,10 @@ fn related_body(ui: &mut egui::Ui, pal: &ThemePalette, env: &mut PropEnv, relate
 fn party_row(ui: &mut egui::Ui, pal: &ThemePalette, name: &str, kind: &str, selected: bool) -> egui::Response {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, selected, format!("{kind} · {name}")));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, selected, format!("{kind} · {name}")));
     if ui.is_rect_visible(rect) {
         if response.hovered() {
-            ui.painter().rect_filled(rect, Rounding::same(6.0), pal.bg_hover);
+            ui.painter().rect_filled(rect, CornerRadius::same(6), pal.bg_hover);
         }
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(6.0, 5.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
         child.spacing_mut().item_spacing.x = 8.0;

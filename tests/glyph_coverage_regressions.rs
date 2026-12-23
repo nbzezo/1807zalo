@@ -1,29 +1,31 @@
-//! Regression: glyph coverage curves of the vendored egui_glow painter.
+//! Regression: glyph coverage curves the two themes hand to the font atlas.
 
-use egui_glow::painter::alpha_from_coverage_for;
+use eframe::egui;
+use egui::epaint::FontColorTransferFunction;
+use egui::{Color32, Visuals};
+
+fn alpha_from_coverage(visuals: &Visuals, coverage: u8) -> u8 {
+    visuals
+        .text_options
+        .color_transfer_function
+        .to_atlas_color(Color32::from_white_alpha(coverage))
+        .a()
+}
 
 #[test]
 fn light_mode_is_linear() {
-    assert_eq!(alpha_from_coverage_for(0.0, true), 0);
-    assert_eq!(alpha_from_coverage_for(0.1, true), 26);
-    assert_eq!(alpha_from_coverage_for(0.5, true), 128);
-    assert_eq!(alpha_from_coverage_for(1.0, true), 255);
+    let light = Visuals::light();
+    assert_eq!(light.text_options.color_transfer_function, FontColorTransferFunction::Off);
+    for coverage in [0, 26, 128, 255] {
+        assert_eq!(alpha_from_coverage(&light, coverage), coverage);
+    }
 }
 
 #[test]
 fn dark_mode_lifts_fringe() {
     // 2c - c^2
-    assert_eq!(alpha_from_coverage_for(0.0, false), 0);
-    assert_eq!(alpha_from_coverage_for(0.1, false), 48);
-    assert_eq!(alpha_from_coverage_for(0.5, false), 191);
-    assert_eq!(alpha_from_coverage_for(1.0, false), 255);
-}
-
-#[test]
-fn out_of_range_coverage_is_clamped() {
-    for light in [true, false] {
-        assert_eq!(alpha_from_coverage_for(f32::NAN, light), 0);
-        assert_eq!(alpha_from_coverage_for(-1.0, light), 0);
-        assert_eq!(alpha_from_coverage_for(2.0, light), 255);
+    let dark = Visuals::dark();
+    for (coverage, alpha) in [(0, 0), (26, 49), (128, 192), (255, 255)] {
+        assert_eq!(alpha_from_coverage(&dark, coverage), alpha);
     }
 }

@@ -357,9 +357,9 @@ pub(super) fn render_call_card_widget(
             pal.text_primary
         };
         ui.painter()
-            .rect_filled(btn_rect, Rounding::same(8.0), btn_fill);
+            .rect_filled(btn_rect, CornerRadius::same(8), btn_fill);
         ui.painter()
-            .rect_stroke(btn_rect, Rounding::same(8.0), Stroke::new(1.0_f32, btn_stroke));
+            .rect_stroke(btn_rect, CornerRadius::same(8), Stroke::new(1.0_f32, btn_stroke), egui::StrokeKind::Inside);
         ui.painter().text(
             btn_rect.center(),
             egui::Align2::CENTER_CENTER,
@@ -646,7 +646,7 @@ pub(crate) fn egui_paste_event_triggered(i: &egui::InputState) -> bool {
             modifiers,
             ..
         } => modifiers.shift,
-        egui::Event::Paste(_) => true,
+        egui::Event::Paste(_) | egui::Event::PasteImage(_) => true,
         _ => false,
     })
 }
@@ -1084,7 +1084,7 @@ pub(super) fn render_date_divider(ui: &mut egui::Ui, msg: &ChatMessage, pal: &Th
     let label = format_time_divider_label(msg);
     let avail_w = ui.available_width();
     ui.horizontal(|ui| {
-        let text_w = ui.fonts(|f| {
+        let text_w = ui.fonts_mut(|f| {
             f.layout_no_wrap(
                 label.clone(),
                 role_font(TextRole::Caption),
@@ -1099,10 +1099,10 @@ pub(super) fn render_date_divider(ui: &mut egui::Ui, msg: &ChatMessage, pal: &Th
             ui.add_space(left_space);
         }
         let pill_bg = with_alpha(pal.bg_elevated, 230);
-        egui::Frame::none()
+        egui::Frame::new()
             .fill(pill_bg)
-            .rounding(Rounding::same(10.0))
-            .inner_margin(Margin::symmetric(13.0, 3.5))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(Margin::symmetric(13, 4))
             .show(ui, |ui| {
                 ui.label(
                     RichText::new(label)
@@ -1136,7 +1136,7 @@ pub(super) fn render_system_notice_pill(ui: &mut egui::Ui, msg: &ChatMessage, pa
     let avail_w = ui.available_width();
     let text = msg.text.trim();
     ui.horizontal(|ui| {
-        let text_w = ui.fonts(|f| {
+        let text_w = ui.fonts_mut(|f| {
             f.layout_no_wrap(
                 text.to_string(),
                 role_font(TextRole::Label),
@@ -1150,11 +1150,12 @@ pub(super) fn render_system_notice_pill(ui: &mut egui::Ui, msg: &ChatMessage, pa
         if left_pad > 0.0 {
             ui.add_space(left_pad);
         }
-        egui::Frame::none()
+        egui::Frame::new()
             .fill(pal.bg_elevated)
             .stroke(Stroke::new(1.0_f32, pal.border))
-            .rounding(Rounding::same(12.0))
-            .inner_margin(Margin::symmetric(12.0, 4.0))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::symmetric(12, 4))
+            .stroke_inside()
             .show(ui, |ui| {
                 ui.set_max_width(pill_w);
                 ui.add(
@@ -1922,7 +1923,7 @@ fn render_markdown_inline_rich_opts(
                     if resp.hovered() {
                         ui.painter().rect_filled(
                             resp.rect.expand2(Vec2::new(2.0, 1.0)),
-                            Rounding::same(4.0),
+                            CornerRadius::same(4),
                             pal.primary.linear_multiply(0.10),
                         );
                     }
@@ -2010,7 +2011,7 @@ pub(super) fn render_chat_markdown_block_opts(
                     } else if let Some(quote) = t_start.strip_prefix("> ") {
                         ui.horizontal(|ui| {
                             let (bar_r, _) = ui.allocate_exact_size(Vec2::new(3.0, 16.0), Sense::hover());
-                            ui.painter().rect_filled(bar_r, Rounding::same(1.5), pal.primary_hover);
+                            ui.painter().rect_filled(bar_r, CornerRadius::same(2), pal.primary_hover);
                             render_markdown_inline_rich_opts(ui, quote, 13.8, text_col.linear_multiply(0.88), pal, zalo_bold, None)
                         })
                         .inner
@@ -2056,16 +2057,17 @@ pub fn code_copy_label(secs_since_copy: Option<f64>) -> &'static str {
 
 fn render_code_block(ui: &mut egui::Ui, lang: &str, body: &str, pal: &ThemePalette) {
     let title = if lang.is_empty() { "code".to_string() } else { lang.to_string() };
-    egui::Frame::none()
+    egui::Frame::new()
         .fill(pal.bg_input)
         .stroke(Stroke::new(1.0_f32, pal.border))
-        .rounding(Rounding::same(6.0))
-        .inner_margin(Margin::symmetric(10.0, 7.0))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(10, 7))
+        .stroke_inside()
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(title).role(TextRole::Caption).color(pal.text_muted).monospace());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let copied_key = ui.id().with(("code_copy_at", body.len(), lang));
+                    let copied_key = ui.scope_id().with(("code_copy_at", body.len(), lang));
                     let now = ui.input(|i| i.time);
                     let copied_at = ui.data(|d| d.get_temp::<f64>(copied_key));
                     let label = code_copy_label(copied_at.map(|t| now - t));
@@ -2094,11 +2096,12 @@ fn render_code_block(ui: &mut egui::Ui, lang: &str, body: &str, pal: &ThemePalet
 fn render_md_table(ui: &mut egui::Ui, headers: &[String], rows: &[Vec<String>], text_col: Color32, pal: &ThemePalette, zalo_bold: bool) -> Option<String> {
     let table_id = ui.next_auto_id().with(("md_table", headers.len(), rows.len()));
     let mut clicked_mention: Option<String> = None;
-    egui::Frame::none()
+    egui::Frame::new()
         .fill(pal.bg_input)
         .stroke(Stroke::new(1.0_f32, pal.border))
-        .rounding(Rounding::same(6.0))
-        .inner_margin(Margin::symmetric(8.0, 6.0))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(8, 6))
+        .stroke_inside()
         .show(ui, |ui| {
             egui::ScrollArea::horizontal()
                 .id_salt(table_id.with("scroll"))
@@ -2224,7 +2227,7 @@ pub(super) fn paint_map_fallback_grid(painter: &egui::Painter, rect: Rect, is_da
             rgba(fixed::MAP_LIGHT_PARK),
         )
     };
-    painter.rect_filled(rect, Rounding::same(8.0), bg);
+    painter.rect_filled(rect, CornerRadius::same(8), bg);
 
     let park_rect = Rect::from_min_size(
         Pos2::new(
@@ -2233,7 +2236,7 @@ pub(super) fn paint_map_fallback_grid(painter: &egui::Painter, rect: Rect, is_da
         ),
         Vec2::new(rect.width() * 0.24, rect.height() * 0.30),
     );
-    painter.rect_filled(park_rect, Rounding::same(4.0), park);
+    painter.rect_filled(park_rect, CornerRadius::same(4), park);
 
     let step = 28.0_f32;
     let mut x = rect.left() + step;
@@ -2324,7 +2327,7 @@ fn render_location_card(
 
     let (map_rect, map_resp) = ui.allocate_exact_size(Vec2::new(map_w, map_h), Sense::click());
     let painter = ui.painter().with_clip_rect(map_rect);
-    let rounding = Rounding::same(8.0);
+    let rounding = CornerRadius::same(8);
 
     let failed_err = map_cache.failed.get(&key).cloned();
     if let Some(tex) = map_cache.textures.get(&key) {
@@ -2343,7 +2346,7 @@ fn render_location_card(
         }
         paint_map_pin(&painter, map_rect.center());
 
-        let attr_galley = ui.fonts(|f| {
+        let attr_galley = ui.fonts_mut(|f| {
             f.layout_no_wrap(
                 "© OpenStreetMap".to_string(),
                 role_font(TextRole::Caption),
@@ -2360,7 +2363,7 @@ fn render_location_card(
         );
         painter.rect_filled(
             pill_rect,
-            Rounding::same(4.0),
+            CornerRadius::same(4),
             Color32::from_white_alpha(205),
         );
         painter.galley(
@@ -2376,7 +2379,7 @@ fn render_location_card(
         } else {
             "Đang tải bản đồ…"
         };
-        let badge_galley = ui.fonts(|f| {
+        let badge_galley = ui.fonts_mut(|f| {
             f.layout_no_wrap(
                 status_text.to_string(),
                 role_font(TextRole::Caption),
@@ -2390,7 +2393,7 @@ fn render_location_card(
         );
         painter.rect_filled(
             badge_rect,
-            Rounding::same(10.0),
+            CornerRadius::same(10),
             Color32::from_black_alpha(185),
         );
         painter.galley(
@@ -2400,7 +2403,7 @@ fn render_location_card(
         );
     }
 
-    painter.rect_stroke(map_rect, rounding, Stroke::new(1.0_f32, pal.border));
+    painter.rect_stroke(map_rect, rounding, Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
 
     if map_resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -2545,11 +2548,12 @@ fn render_contact_card(
         .or_else(|| detail.clone())
         .or_else(|| non_empty(strip_recall_prefix(msg.text.trim()).strip_prefix(crate::contact_card::CONTACT_TEXT_PREFIX)))
         .unwrap_or_else(|| "Người dùng Zalo".to_string());
-    egui::Frame::none()
+    egui::Frame::new()
         .fill(pal.bg_elevated)
         .stroke(Stroke::new(1.0_f32, pal.border))
-        .rounding(Rounding::same(8.0))
-        .inner_margin(Margin::symmetric(10.0, 8.0))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(10, 8))
+        .stroke_inside()
         .show(ui, |ui| {
             ui.set_width((max_text_width.min(CONTACT_CARD_WIDTH) - 22.0).max(0.0));
             ui.horizontal(|ui| {
@@ -2565,15 +2569,15 @@ fn render_contact_card(
                         key.clone(),
                         url.to_string(),
                     );
-                    texture = sticker_textures.get(&key).filter(|t| t.size()[0] > 2 && t.size()[1] > 2);
+                    texture = sticker_textures.get(&key).filter(|t| t.resolution()[0] > 2 && t.resolution()[1] > 2);
                 }
                 if let Some(tex) = texture {
-                    let [tw, th] = tex.size();
+                    let [tw, th] = tex.resolution();
                     egui::Image::new(tex)
                         .uv(cover_uv_for(tw as f32, th as f32, 1.0))
                         .fit_to_exact_size(size)
                         .maintain_aspect_ratio(false)
-                        .rounding(Rounding::same(size.x / 2.0))
+                        .corner_radius(CornerRadius::from(size.x / 2.0))
                         .paint_at(ui, rect);
                 } else {
                     ui.painter().circle_filled(rect.center(), size.x / 2.0, pal.border);
@@ -2659,7 +2663,7 @@ impl TimeNote {
 
     fn inline_width(ui: &egui::Ui, text: &str) -> f32 {
         let font = role_font(TextRole::Caption);
-        let galley = ui.fonts(|f| f.layout_no_wrap(text.to_string(), font, Color32::WHITE));
+        let galley = ui.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font, Color32::WHITE));
         galley.size().x.ceil() + TIME_NOTE_GAP
     }
 
@@ -2669,7 +2673,7 @@ impl TimeNote {
         let right = ui.max_rect().right();
         let font = role_font(TextRole::Caption);
         let size = ui
-            .fonts(|f| f.layout_no_wrap(self.text.clone(), font, Color32::WHITE))
+            .fonts_mut(|f| f.layout_no_wrap(self.text.clone(), font, Color32::WHITE))
             .size();
         let slot = Vec2::new(Self::inline_width(ui, &self.text), size.y);
         let (slot, _) = ui.allocate_exact_size(slot, Sense::hover());
@@ -2798,10 +2802,10 @@ pub(super) fn render_message_body(
     if is_anti_recalled {
         let badge_bg = pal.warning_bg;
         let badge_fg = pal.warning;
-        egui::Frame::none()
+        egui::Frame::new()
             .fill(badge_bg)
-            .rounding(Rounding::same(6.0))
-            .inner_margin(Margin::symmetric(8.0, 3.0))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(Margin::symmetric(8, 3))
             .show(ui, |ui| {
                 ui.label(
                     RichText::new(format!("{} Đã thu hồi (giữ lại)", lucide::SHIELD_CHECK))
@@ -2869,15 +2873,16 @@ pub(super) fn render_message_body(
 
             if let Some(tex) = sticker_textures.get(&key) {
                 crate::gui::mark_texture_used(&key);
-                let [tw, th] = tex.size();
+                let [tw, th] = tex.resolution();
                 if (tw <= 2 || th <= 2) && !thumb_url.starts_with("backup-media:") {
                     // Expired or empty tombstone image on Zalo CDN (e.g. 1x1 jpeg)
                     let ph_w = max_text_width.min(260.0).clamp(110.0, 260.0);
-                    let ph_frame = egui::Frame::none()
+                    let ph_frame = egui::Frame::new()
                         .fill(text_col.linear_multiply(0.05))
                         .stroke(Stroke::new(1.0_f32, pal.border))
-                        .rounding(Rounding::same(12.0))
-                        .inner_margin(Margin::symmetric(16.0, 14.0))
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(Margin::symmetric(16, 14))
+                        .stroke_inside()
                         .show(ui, |ui| {
                             ui.set_min_width(ph_w);
                             ui.vertical_centered(|ui| {
@@ -2900,7 +2905,7 @@ pub(super) fn render_message_body(
                     if ui
                         .interact(
                             ph_frame.response.rect,
-                            Id::new(("photo_exp_click", &msg.id, msg.ts)),
+                            Id::unique(("photo_exp_click", &msg.id, msg.ts)),
                             Sense::click(),
                         )
                         .on_hover_cursor(CursorIcon::PointingHand)
@@ -2915,7 +2920,7 @@ pub(super) fn render_message_body(
                     let img = egui::Image::new(tex)
                         .fit_to_exact_size(disp)
                         .maintain_aspect_ratio(false)
-                        .rounding(Rounding::same(12.0))
+                        .corner_radius(CornerRadius::same(12))
                         .sense(Sense::click());
                     let resp = ui
                         .add(img)
@@ -2923,7 +2928,7 @@ pub(super) fn render_message_body(
                         .on_hover_text_named("Bấm để xem ảnh phóng to trong ứng dụng");
                     ui.painter().rect_stroke(
                         resp.rect,
-                        Rounding::same(12.0),
+                        CornerRadius::same(12),
                         Stroke::new(
                             if resp.hovered() { 1.6_f32 } else { 1.0_f32 },
                             if resp.hovered() {
@@ -2932,13 +2937,14 @@ pub(super) fn render_message_body(
                                 pal.border
                             },
                         ),
+                        egui::StrokeKind::Inside,
                     );
                     // Pointer-in-rect rather than `hovered()`: the save button on top steals
                     // hover, and the dimmed overlay should not flicker off under it.
                     if ui.rect_contains_pointer(resp.rect) {
                         ui.painter().rect_filled(
                             resp.rect,
-                            Rounding::same(12.0),
+                            CornerRadius::same(12),
                             Color32::from_black_alpha(88),
                         );
                     }
@@ -2953,7 +2959,7 @@ pub(super) fn render_message_body(
                             msg.time.clone()
                         };
                         let ts_size = ui
-                            .fonts(|f| {
+                            .fonts_mut(|f| {
                                 f.layout_no_wrap(
                                     ts_text.clone(),
                                     role_font(TextRole::Caption),
@@ -2971,7 +2977,7 @@ pub(super) fn render_message_body(
                         );
                         ui.painter().rect_filled(
                             pill_rect,
-                            Rounding::same(8.0),
+                            CornerRadius::same(8),
                             Color32::from_black_alpha(180),
                         );
                         ui.painter().text(
@@ -2982,7 +2988,7 @@ pub(super) fn render_message_body(
                             Color32::WHITE,
                         );
                     }
-                    if media_save_overlay(ui, resp.rect, Id::new(("photo_save", &msg.id, msg.ts))) {
+                    if media_save_overlay(ui, resp.rect, Id::unique(("photo_save", &msg.id, msg.ts))) {
                         body_action = Some(BubbleAction::SaveMedia {
                             url: open_target.clone(),
                             file_name: title_label.clone(),
@@ -3011,11 +3017,12 @@ pub(super) fn render_message_body(
                     text_col.linear_multiply(0.05)
                 };
                 let stroke_col = if is_hover { pal.primary } else { pal.border };
-                ui.painter().rect_filled(rect, Rounding::same(12.0), bg_col);
+                ui.painter().rect_filled(rect, CornerRadius::same(12), bg_col);
                 ui.painter().rect_stroke(
                     rect,
-                    Rounding::same(12.0),
+                    CornerRadius::same(12),
                     Stroke::new(1.0_f32, stroke_col),
+                    egui::StrokeKind::Inside,
                 );
 
                 let icon_center = rect.center() - Vec2::new(0.0, if exhausted { 20.0 } else { 14.0 });
@@ -3198,11 +3205,12 @@ pub(super) fn render_message_body(
     if msg.kind == crate::message_model::MessageKind::Location
         || card_text.starts_with("[Vị trí]")
     {
-        egui::Frame::none()
+        egui::Frame::new()
             .fill(pal.bg_elevated)
             .stroke(Stroke::new(1.0_f32, pal.border))
-            .rounding(Rounding::same(8.0))
-            .inner_margin(Margin::symmetric(10.0, 7.0))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(10, 7))
+            .stroke_inside()
             .show(ui, |ui| {
                 ui.set_max_width(max_text_width);
                 ui.label(
@@ -3243,11 +3251,12 @@ pub(super) fn render_message_body(
             .split_once(']')
             .map(|(_, r)| r.trim())
             .unwrap_or(card_text);
-        egui::Frame::none()
+        egui::Frame::new()
             .fill(pal.bg_elevated)
             .stroke(Stroke::new(1.0_f32, pal.border))
-            .rounding(Rounding::same(8.0))
-            .inner_margin(Margin::symmetric(10.0, 7.0))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(10, 7))
+            .stroke_inside()
             .show(ui, |ui| {
                 ui.set_max_width(max_text_width);
                 ui.label(RichText::new(title_tag).role(TextRole::Body).color(text_col).strong());
@@ -3343,12 +3352,12 @@ pub(super) fn render_message_body(
         let box_size = link_thumb_box_size(max_text_width);
         if let Some(tex) = sticker_textures.get(&key) {
             crate::gui::mark_texture_used(&key);
-            let [tw, th] = tex.size();
+            let [tw, th] = tex.resolution();
             let img = egui::Image::new(tex)
                 .uv(cover_uv_for(tw as f32, th as f32, box_size.x / box_size.y))
                 .fit_to_exact_size(box_size)
                 .maintain_aspect_ratio(false)
-                .rounding(Rounding::same(6.0))
+                .corner_radius(CornerRadius::same(6))
                 .sense(Sense::click());
             if ui
                 .add(img)
@@ -3362,7 +3371,7 @@ pub(super) fn render_message_body(
         } else if is_remote && !failed_stickers.contains_key(&key) {
             let (rect, _) = ui.allocate_exact_size(box_size, Sense::hover());
             ui.painter()
-                .rect_filled(rect, Rounding::same(6.0), text_col.linear_multiply(0.06));
+                .rect_filled(rect, CornerRadius::same(6), text_col.linear_multiply(0.06));
             ui.add_space(5.0);
         }
     }
@@ -3462,7 +3471,7 @@ pub(super) fn render_message_body(
         style_context_menu(ui, pal, 164.0);
         if context_menu_item(ui, Some(lucide::COPY), "Sao chép liên kết", pal, false).clicked() {
             ui.ctx().copy_text(url.clone());
-            ui.close_menu();
+            ui.close();
         }
     });
 
@@ -3669,7 +3678,7 @@ fn attach_url_copy_menu(resp: &egui::Response, url: &str) {
         if context_menu_item(ui, Some(lucide::COPY), "Sao chép liên kết", &menu_pal, false).clicked()
         {
             ui.ctx().copy_text(owned.clone());
-            ui.close_menu();
+            ui.close();
         }
     });
 }
@@ -3701,7 +3710,7 @@ fn render_oa_divider(ui: &mut egui::Ui, width: f32, pal: &ThemePalette) {
     }
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), Sense::hover());
     ui.painter()
-        .rect_filled(rect, Rounding::ZERO, pal.border);
+        .rect_filled(rect, CornerRadius::ZERO, pal.border);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3762,11 +3771,12 @@ fn render_oa_rich_card(
     {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(card_width, 36.0), Sense::hover());
         ui.painter()
-            .rect_filled(rect, Rounding::same(8.0), pal.bg_input_track);
+            .rect_filled(rect, CornerRadius::same(8), pal.bg_input_track);
         ui.painter().rect_stroke(
             rect,
-            Rounding::same(8.0),
+            CornerRadius::same(8),
             Stroke::new(1.0_f32, pal.border),
+            egui::StrokeKind::Inside,
         );
         let clip = ui.painter().with_clip_rect(rect.shrink2(Vec2::new(8.0, 2.0)));
         clip.text(
@@ -3794,7 +3804,7 @@ fn render_oa_rich_card(
         );
         let tex_valid = sticker_textures
             .get(&key)
-            .filter(|tex| tex.size()[0] > 2 && tex.size()[1] > 2);
+            .filter(|tex| tex.resolution()[0] > 2 && tex.resolution()[1] > 2);
         let has_failure = failed_stickers.contains_key(&key);
         let exhausted =
             has_failure && crate::gui::is_sticker_fetch_exhausted(failed_stickers, &key);
@@ -3802,18 +3812,18 @@ fn render_oa_rich_card(
             OaBannerState::Loaded => {
                 if let Some(tex) = tex_valid {
                     crate::gui::mark_texture_used(&key);
-                    let [tw, th] = tex.size();
+                    let [tw, th] = tex.resolution();
                     let (bw, bh) = compute_oa_banner_size(tw, th, card_width);
                     let img = egui::Image::new(tex)
                         .fit_to_exact_size(Vec2::new(bw, bh))
                         .maintain_aspect_ratio(false)
                         .uv(cover_uv_for(tw as f32, th as f32, bw / bh.max(1.0)))
-                        .rounding(Rounding::same(8.0))
+                        .corner_radius(CornerRadius::same(8))
                         .sense(Sense::click());
                     let resp = ui.add(img);
                     ui.painter().rect_stroke(
                         resp.rect,
-                        Rounding::same(8.0),
+                        CornerRadius::same(8),
                         Stroke::new(
                             1.0_f32,
                             if resp.hovered() {
@@ -3822,6 +3832,7 @@ fn render_oa_rich_card(
                                 pal.border
                             },
                         ),
+                        egui::StrokeKind::Inside,
                     );
                     let popup_title = clean_title_raw
                         .as_deref()
@@ -3863,7 +3874,7 @@ fn render_oa_rich_card(
                         .clicked()
                         {
                             open_popup = true;
-                            ui.close_menu();
+                            ui.close();
                         }
                         if context_menu_item(
                             ui,
@@ -3875,7 +3886,7 @@ fn render_oa_rich_card(
                         .clicked()
                         {
                             print_banner = true;
-                            ui.close_menu();
+                            ui.close();
                         }
                         if let Some(u) = primary_url {
                             if context_menu_item(
@@ -3888,7 +3899,7 @@ fn render_oa_rich_card(
                             .clicked()
                             {
                                 ui.ctx().copy_text(u.to_string());
-                                ui.close_menu();
+                                ui.close();
                             }
                         }
                     });
@@ -3922,10 +3933,10 @@ fn render_oa_rich_card(
                     },
                 );
                 ui.painter()
-                    .rect_filled(rect, Rounding::same(8.0), pal.bg_input_track);
+                    .rect_filled(rect, CornerRadius::same(8), pal.bg_input_track);
                 ui.painter().rect_stroke(
                     rect,
-                    Rounding::same(8.0),
+                    CornerRadius::same(8),
                     Stroke::new(
                         1.0_f32,
                         if resp.hovered() && primary_url.is_some() {
@@ -3934,6 +3945,7 @@ fn render_oa_rich_card(
                             pal.border
                         },
                     ),
+                    egui::StrokeKind::Inside,
                 );
                 draw_icon_image(
                     ui.painter(),
@@ -3966,10 +3978,10 @@ fn render_oa_rich_card(
                 let (rect, resp) =
                     ui.allocate_exact_size(Vec2::new(card_width, ph_h), Sense::click());
                 ui.painter()
-                    .rect_filled(rect, Rounding::same(8.0), pal.bg_input_track);
+                    .rect_filled(rect, CornerRadius::same(8), pal.bg_input_track);
                 ui.painter().rect_stroke(
                     rect,
-                    Rounding::same(8.0),
+                    CornerRadius::same(8),
                     Stroke::new(
                         1.0_f32,
                         if resp.hovered() {
@@ -3978,6 +3990,7 @@ fn render_oa_rich_card(
                             pal.border
                         },
                     ),
+                    egui::StrokeKind::Inside,
                 );
                 draw_icon_refresh(
                     ui.painter(),
@@ -4011,7 +4024,7 @@ fn render_oa_rich_card(
                     ui.allocate_exact_size(Vec2::new(card_width, 42.0_f32), Sense::click());
                 ui.painter().rect_filled(
                     rect,
-                    Rounding::same(8.0),
+                    CornerRadius::same(8),
                     if resp.hovered() {
                         pal.bg_hover
                     } else {
@@ -4020,7 +4033,7 @@ fn render_oa_rich_card(
                 );
                 ui.painter().rect_stroke(
                     rect,
-                    Rounding::same(8.0),
+                    CornerRadius::same(8),
                     Stroke::new(
                         1.0_f32,
                         if resp.hovered() {
@@ -4029,6 +4042,7 @@ fn render_oa_rich_card(
                             pal.border
                         },
                     ),
+                    egui::StrokeKind::Inside,
                 );
                 let inner = rect.shrink2(Vec2::new(10.0, 4.0));
                 let clip = ui.painter().with_clip_rect(inner);
@@ -4040,7 +4054,7 @@ fn render_oa_rich_card(
                         pal.text_muted,
                     );
                     let retry_text = format!("{} Thử tải lại", lucide::REFRESH);
-                    let retry_w = ui.fonts(|f| {
+                    let retry_w = ui.fonts_mut(|f| {
                         f.layout_no_wrap(
                             retry_text.clone(),
                             role_font(TextRole::Caption),
@@ -4282,7 +4296,7 @@ fn render_oa_rich_card(
                     );
                     let tex_valid = sticker_textures
                         .get(&tkey)
-                        .filter(|tex| tex.size()[0] > 2 && tex.size()[1] > 2);
+                        .filter(|tex| tex.resolution()[0] > 2 && tex.resolution()[1] > 2);
                     let has_fail = failed_stickers.contains_key(&tkey);
                     let item_exhausted =
                         has_fail && crate::gui::is_sticker_fetch_exhausted(failed_stickers, &tkey);
@@ -4290,12 +4304,12 @@ fn render_oa_rich_card(
                         OaBannerState::Loaded => {
                             if let Some(tex) = tex_valid {
                                 crate::gui::mark_texture_used(&tkey);
-                                let [tw, th] = tex.size();
+                                let [tw, th] = tex.resolution();
                                 let img = egui::Image::new(tex)
                                     .fit_to_exact_size(Vec2::splat(thumb_dim))
                                     .maintain_aspect_ratio(false)
                                     .uv(cover_uv(tw as f32, th as f32))
-                                    .rounding(Rounding::same(6.0))
+                                    .corner_radius(CornerRadius::same(6))
                                     .sense(if item_url.is_some() {
                                         Sense::click()
                                     } else {
@@ -4324,13 +4338,14 @@ fn render_oa_rich_card(
                             );
                             ui.painter().rect_filled(
                                 r,
-                                Rounding::same(6.0),
+                                CornerRadius::same(6),
                                 pal.bg_input_track,
                             );
                             ui.painter().rect_stroke(
                                 r,
-                                Rounding::same(6.0),
+                                CornerRadius::same(6),
                                 Stroke::new(1.0_f32, pal.border),
+                                egui::StrokeKind::Inside,
                             );
                             draw_icon_image(ui.painter(), r.center(), 16.0, pal.text_muted);
                             if let Some(u) = item_url {
@@ -4347,12 +4362,12 @@ fn render_oa_rich_card(
                                 ui.allocate_exact_size(Vec2::splat(thumb_dim), Sense::click());
                             ui.painter().rect_filled(
                                 r,
-                                Rounding::same(6.0),
+                                CornerRadius::same(6),
                                 pal.bg_input_track,
                             );
                             ui.painter().rect_stroke(
                                 r,
-                                Rounding::same(6.0),
+                                CornerRadius::same(6),
                                 Stroke::new(
                                     1.0_f32,
                                     if resp.hovered() {
@@ -4361,6 +4376,7 @@ fn render_oa_rich_card(
                                         pal.border
                                     },
                                 ),
+                                egui::StrokeKind::Inside,
                             );
                             draw_icon_refresh(ui.painter(), r.center(), 15.0, pal.text_muted);
                             if resp
@@ -4381,13 +4397,13 @@ fn render_oa_rich_card(
         if item_url.is_some() {
             let row_click = ui.interact(
                 row_resp.response.rect,
-                Id::new(("oa_item", &msg.id, msg.ts, item_idx)),
+                Id::unique(("oa_item", &msg.id, msg.ts, item_idx)),
                 Sense::hover(),
             );
             if row_click.hovered() {
                 ui.painter().rect_filled(
                     row_resp.response.rect.expand(2.0),
-                    Rounding::same(6.0),
+                    CornerRadius::same(6),
                     pal.bg_hover,
                 );
             }
@@ -4448,7 +4464,7 @@ fn render_oa_rich_card(
             ui.allocate_exact_size(Vec2::new(card_width, 26.0_f32), Sense::click());
         if fresp.hovered() {
             ui.painter()
-                .rect_filled(frect, Rounding::same(6.0), pal.bg_hover);
+                .rect_filled(frect, CornerRadius::same(6), pal.bg_hover);
         }
         let inner = frect.shrink2(Vec2::new(4.0, 0.0));
         let fclip = ui.painter().with_clip_rect(inner);
@@ -4457,7 +4473,7 @@ fn render_oa_rich_card(
         } else {
             "Chi tiết"
         };
-        let cta_w = ui.fonts(|f| {
+        let cta_w = ui.fonts_mut(|f| {
             f.layout_no_wrap(cta_label.to_string(), role_font(TextRole::Label), pal.link_text)
                 .size()
                 .x
@@ -4531,7 +4547,7 @@ fn render_oa_action_button(
     let mut widget = egui::Button::new(RichText::new(label.as_ref()).role(TextRole::Label).color(txt_col).strong())
         .fill(fill)
         .stroke(stroke)
-        .rounding(Rounding::same(8.0));
+        .corner_radius(CornerRadius::same(8));
     if let Some(w) = full_width {
         widget = widget.min_size(Vec2::new(w.max(0.0), 30.0));
     } else {
@@ -4759,7 +4775,7 @@ fn render_image_file_card(
             url.to_string(),
         );
         let tex = sticker_textures.get(&key).filter(|t| {
-            let [tw, th] = t.size();
+            let [tw, th] = t.resolution();
             url.starts_with("backup-media:") || (tw > 2 && th > 2)
         });
         if tex.is_some() {
@@ -4787,13 +4803,13 @@ fn render_image_file_card(
                     let size = Vec2::new(thumb_w, thumb_h);
                     match tex {
                         Some(tex) => {
-                            let [tw, th] = tex.size();
+                            let [tw, th] = tex.resolution();
                             ui.add(
                                 egui::Image::new(tex)
                                     .uv(cover_uv_for(tw as f32, th as f32, thumb_w / thumb_h))
                                     .fit_to_exact_size(size)
                                     .maintain_aspect_ratio(false)
-                                    .rounding(Rounding::same(8.0))
+                                    .corner_radius(CornerRadius::same(8))
                                     .sense(Sense::click()),
                             )
                         }
@@ -4801,7 +4817,7 @@ fn render_image_file_card(
                             let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
                             ui.painter().rect_filled(
                                 rect,
-                                Rounding::same(8.0),
+                                CornerRadius::same(8),
                                 text_col.linear_multiply(0.06),
                             );
                             draw_icon_image(
@@ -4819,8 +4835,9 @@ fn render_image_file_card(
                 .on_hover_text_named("Phóng to ảnh");
                 ui.painter().rect_stroke(
                     img_resp.rect,
-                    Rounding::same(8.0),
+                    CornerRadius::same(8),
                     Stroke::new(1.0_f32, pal.border),
+                    egui::StrokeKind::Inside,
                 );
                 if img_resp.clicked() {
                     action = Some(BubbleAction::OpenImagePopup {
@@ -4862,7 +4879,7 @@ fn render_image_file_card(
                 let secondary_btn_fill = pal.bg_elevated;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(4.0, 0.0);
-                    let open_resp = ui.add(egui::Button::new(RichText::new("Mở").role(TextRole::Label).color(pal.primary_hover).strong()).fill(pal.soft_tint(pal.primary)).stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary))).rounding(Rounding::same(8.0)).min_size(Vec2::new(54.0, 28.0))).on_hover_cursor(CursorIcon::PointingHand).on_hover_text_named("Xem ảnh phóng to trong ứng dụng");
+                    let open_resp = ui.add(egui::Button::new(RichText::new("Mở").role(TextRole::Label).color(pal.primary_hover).strong()).fill(pal.soft_tint(pal.primary)).stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary))).corner_radius(CornerRadius::same(8)).min_size(Vec2::new(54.0, 28.0))).on_hover_cursor(CursorIcon::PointingHand).on_hover_text_named("Xem ảnh phóng to trong ứng dụng");
                     if open_resp.clicked() {
                         action = Some(BubbleAction::OpenImagePopup {
                             tex_key: key,
@@ -4881,7 +4898,7 @@ fn render_image_file_card(
                             )
                             .fill(secondary_btn_fill)
                             .stroke(Stroke::new(1.0_f32, pal.border))
-                            .rounding(Rounding::same(8.0))
+                            .corner_radius(CornerRadius::same(8))
                             .min_size(Vec2::new(88.0, 28.0)),
                         )
                         .on_hover_cursor(CursorIcon::PointingHand)
@@ -4975,7 +4992,7 @@ pub(super) fn render_video_thumb_block(
     text_col: Color32,
     max_text_width: f32,
 ) -> Option<BubbleAction> {
-    let tex_size = tex.map(|t| t.size());
+    let tex_size = tex.map(|t| t.resolution());
     if tex_size.is_some_and(|[tw, th]| tw <= 2 || th <= 2) {
         return None;
     }
@@ -4987,13 +5004,13 @@ pub(super) fn render_video_thumb_block(
             egui::Image::new(tex)
                 .fit_to_exact_size(size)
                 .maintain_aspect_ratio(false)
-                .rounding(Rounding::same(8.0))
+                .corner_radius(CornerRadius::same(8))
                 .sense(Sense::click()),
         ),
         None => {
             let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
             ui.painter()
-                .rect_filled(rect, Rounding::same(8.0), text_col.linear_multiply(0.06));
+                .rect_filled(rect, CornerRadius::same(8), text_col.linear_multiply(0.06));
             resp
         }
     }
@@ -5009,7 +5026,7 @@ pub(super) fn render_video_thumb_block(
         Color32::WHITE,
     );
     let save_clicked =
-        media_save_overlay(ui, img_resp.rect, Id::new(("video_save", &msg.id, msg.ts)));
+        media_save_overlay(ui, img_resp.rect, Id::unique(("video_save", &msg.id, msg.ts)));
     ui.add_space(4.0);
     ui.label(
         RichText::new(truncate_chars(title_str, 60))
@@ -5197,7 +5214,7 @@ fn render_voice_card(
             .add(
                 egui::Button::new("")
                     .min_size(Vec2::new(34.0, 34.0))
-                    .rounding(Rounding::same(17.0))
+                    .corner_radius(CornerRadius::same(17))
                     .fill(pal.primary),
             )
             .on_hover_cursor(CursorIcon::PointingHand)
@@ -5242,7 +5259,7 @@ fn render_voice_card(
                         Pos2::new(bx, wave_rect.center().y),
                         Vec2::new(2.5, bh),
                     );
-                    ui.painter().rect_filled(bar_r, Rounding::same(1.2), pal.primary);
+                    ui.painter().rect_filled(bar_r, CornerRadius::same(1), pal.primary);
                 }
             }
             ui.label(
@@ -5289,7 +5306,7 @@ fn doc_buttons_width(ui: &egui::Ui, file_name: &str) -> f32 {
         buttons.push(DOC_PREVIEW);
     }
     buttons.push(DOC_REVEAL);
-    let text_w: f32 = ui.fonts(|f| {
+    let text_w: f32 = ui.fonts_mut(|f| {
         buttons
             .iter()
             .map(|b| {
@@ -5319,7 +5336,7 @@ fn doc_button(
         egui::Button::new(RichText::new(doc_button_text(button)).role(TextRole::Label).color(color))
             .fill(fill)
             .stroke(Stroke::new(1.0_f32, stroke))
-            .rounding(Rounding::same(8.0))
+            .corner_radius(CornerRadius::same(8))
             .min_size(Vec2::new(0.0, 28.0)),
     )
     .on_hover_cursor(CursorIcon::PointingHand)
@@ -5353,11 +5370,12 @@ fn render_doc_card(
         };
         let (badge_rect, _) = ui.allocate_exact_size(Vec2::new(40.0, 40.0), Sense::hover());
         ui.painter()
-            .rect_filled(badge_rect, Rounding::same(8.0), pal.soft_tint(icon_col));
+            .rect_filled(badge_rect, CornerRadius::same(8), pal.soft_tint(icon_col));
         ui.painter().rect_stroke(
             badge_rect,
-            Rounding::same(8.0),
+            CornerRadius::same(8),
             Stroke::new(1.0_f32, pal.soft_stroke(icon_col)),
+            egui::StrokeKind::Inside,
         );
         draw_lucide_icon(ui.painter(), badge_rect.center(), icon, 20.0, icon_col);
 
@@ -5471,20 +5489,21 @@ fn render_doc_card(
 
     if let Some((page_tex, total_pages)) = preview_page {
         ui.add_space(6.0);
-        let [tw, th] = page_tex.size();
+        let [tw, th] = page_tex.resolution();
         let avail_w = ui.available_width().clamp(160.0, 320.0);
         let aspect = (th.max(1) as f32) / (tw.max(1) as f32);
         let disp_h = (avail_w * aspect).clamp(110.0, 260.0);
         let disp_w = (disp_h / aspect).min(avail_w).max(120.0);
-        let frame_resp = egui::Frame::none()
+        let frame_resp = egui::Frame::new()
             .fill(Color32::WHITE)
-            .rounding(Rounding::same(8.0))
+            .corner_radius(CornerRadius::same(8))
             .stroke(Stroke::new(1.0_f32, pal.border))
+            .stroke_inside()
             .show(ui, |ui| {
                 ui.add(
                     egui::Image::new(page_tex)
                         .fit_to_exact_size(Vec2::new(disp_w, disp_h))
-                        .rounding(Rounding::same(8.0))
+                        .corner_radius(CornerRadius::same(8))
                         .sense(Sense::click()),
                 )
             });
@@ -5502,7 +5521,7 @@ fn render_doc_card(
         );
         ui.painter().rect_filled(
             pill_rect,
-            Rounding::same(6.0),
+            CornerRadius::same(6),
             Color32::from_black_alpha(200),
         );
         ui.painter().text(
@@ -5532,7 +5551,7 @@ fn render_doc_card(
                     )
                     .fill(secondary_btn_fill)
                     .stroke(secondary_btn_stroke)
-                    .rounding(Rounding::same(8.0))
+                    .corner_radius(CornerRadius::same(8))
                     .min_size(Vec2::new(92.0, 26.0)),
                 )
                 .on_hover_cursor(CursorIcon::PointingHand)
@@ -5548,11 +5567,12 @@ fn render_doc_card(
         let snippet = crate::doc_preview::snippet_lines(text, 6);
         ui.add_space(4.0);
         if !snippet.trim().is_empty() {
-            egui::Frame::none()
+            egui::Frame::new()
                 .fill(pal.bg_input)
-                .rounding(Rounding::same(8.0))
-                .inner_margin(Margin::symmetric(10.0, 8.0))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::symmetric(10, 8))
                 .stroke(Stroke::new(1.0_f32, pal.border))
+                .stroke_inside()
                 .show(ui, |ui| {
                     ui.label(
                         RichText::new(
@@ -5585,7 +5605,7 @@ fn render_doc_card(
                     )
                     .fill(secondary_btn_fill)
                     .stroke(secondary_btn_stroke)
-                    .rounding(Rounding::same(8.0))
+                    .corner_radius(CornerRadius::same(8))
                     .min_size(Vec2::new(92.0, 26.0)),
                 )
                 .on_hover_cursor(CursorIcon::PointingHand)
@@ -5957,13 +5977,13 @@ fn render_photo_album_grid(
                 let resp = match sticker_textures.get(&key) {
                     Some(tex) => {
                         crate::gui::mark_texture_used(&key);
-                        let [tw, th] = tex.size();
+                        let [tw, th] = tex.resolution();
                         ui.add(
                             egui::Image::new(tex)
                                 .uv(cover_uv(tw as f32, th as f32))
                                 .fit_to_exact_size(size)
                                 .maintain_aspect_ratio(false)
-                                .rounding(Rounding::same(6.0))
+                                .corner_radius(CornerRadius::same(6))
                                 .sense(Sense::click()),
                         )
                     }
@@ -5971,7 +5991,7 @@ fn render_photo_album_grid(
                         let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
                         ui.painter().rect_filled(
                             rect,
-                            Rounding::same(6.0),
+                            CornerRadius::same(6),
                             text_col.linear_multiply(0.06),
                         );
                         draw_icon_image(
@@ -5995,12 +6015,13 @@ fn render_photo_album_grid(
                 if resp.hovered() {
                     ui.painter().rect_stroke(
                         resp.rect,
-                        Rounding::same(6.0),
+                        CornerRadius::same(6),
                         Stroke::new(1.6_f32, pal.primary),
+                        egui::StrokeKind::Middle,
                     );
                 }
                 let save_clicked =
-                    media_save_overlay(ui, resp.rect, Id::new(("album_save", &m.id, m.ts)));
+                    media_save_overlay(ui, resp.rect, Id::unique(("album_save", &m.id, m.ts)));
                 // Each tile has its own menu so reply / delete / recall hit this photo,
                 // not the album's first one.
                 if let Some(tile_action) = bubble_context_menu(
@@ -6187,9 +6208,9 @@ fn check_bubble_double_click_reply(
     }
     let (dbl_reply_enabled, modal_open) = ui.ctx().data(|d| {
         (
-            d.get_temp::<bool>(Id::new("pref_double_click_to_reply"))
+            d.get_temp::<bool>(Id::unique("pref_double_click_to_reply"))
                 .unwrap_or(true),
-            d.get_temp::<bool>(Id::new("chat_overlay_modal_open"))
+            d.get_temp::<bool>(Id::unique("chat_overlay_modal_open"))
                 .unwrap_or(false),
         )
     });
@@ -6367,14 +6388,14 @@ pub(super) fn render_chat_bubble(
         let has_thumb_tex = quote_active_thumb_key(qv, failed_stickers).is_some_and(|(tkey, _)| {
             sticker_textures
                 .get(&tkey)
-                .is_some_and(|tex| tex.size()[0] > 2 && tex.size()[1] > 2)
+                .is_some_and(|tex| tex.resolution()[0] > 2 && tex.resolution()[1] > 2)
         });
         let thumb_extra = if has_thumb_tex || qv.is_media_quote {
             42.0_f32
         } else {
             0.0_f32
         };
-        let q_body_w = ui.fonts(|f| {
+        let q_body_w = ui.fonts_mut(|f| {
             f.layout(
                 truncate_chars(&qv.text, 80).into_owned(),
                 role_font(TextRole::Label),
@@ -6389,7 +6410,7 @@ pub(super) fn render_chat_bubble(
             .as_deref()
             .filter(|sn| !sn.is_empty() && !sn.chars().all(|c| c.is_ascii_digit()))
             .unwrap_or("Tin nhắn trích dẫn");
-        let q_who_w = ui.fonts(|f| {
+        let q_who_w = ui.fonts_mut(|f| {
             f.layout_no_wrap(who.to_string(), role_font(TextRole::Caption), Color32::WHITE)
                 .size()
                 .x
@@ -6443,7 +6464,7 @@ pub(super) fn render_chat_bubble(
         let tkey = crate::gui::thumb_cache_key(thumb_u);
         let photo_w = if let Some(tex) = sticker_textures.get(&tkey) {
             crate::gui::mark_texture_used(&tkey);
-            let [tw, th] = tex.size();
+            let [tw, th] = tex.resolution();
             if tw <= 2 || th <= 2 {
                 max_text_width.min(260.0).max(110.0_f32.min(max_text_width))
             } else {
@@ -6456,7 +6477,7 @@ pub(super) fn render_chat_bubble(
             photo_placeholder_width(max_text_width)
         };
         if let Some(cap_str) = photo_caption {
-            let cap_w = ui.fonts(|f| {
+            let cap_w = ui.fonts_mut(|f| {
                 f.layout(
                     cap_str.to_string(),
                     role_font(TextRole::Body),
@@ -6504,7 +6525,7 @@ pub(super) fn render_chat_bubble(
             let tex_size = key
                 .as_ref()
                 .and_then(|k| sticker_textures.get(k))
-                .map(|t| t.size());
+                .map(|t| t.resolution());
             if let Some(ref k) = key {
                 if tex_size.is_some() {
                     crate::gui::mark_texture_used(k);
@@ -6569,7 +6590,7 @@ pub(super) fn render_chat_bubble(
                     if s.is_empty() {
                         0.0
                     } else {
-                        ui.fonts(|f| {
+                        ui.fonts_mut(|f| {
                             f.layout(
                                 truncate_chars(s, 110).into_owned(),
                                 FontId::proportional(sz),
@@ -6616,7 +6637,7 @@ pub(super) fn render_chat_bubble(
             strip_markdown_syntax_for_width(&msg.text)
         };
         let measure_sz = if recalled_plain { 13.8 } else { 14.2 };
-        let galley = ui.fonts(|f| {
+        let galley = ui.fonts_mut(|f| {
             f.layout(display_str, FontId::proportional(measure_sz), Color32::WHITE, max_text_width)
         });
         let mut text_w = galley.size().x;
@@ -6626,14 +6647,14 @@ pub(super) fn render_chat_bubble(
             } else {
                 with_edited_mark(msg, msg.time.clone())
             };
-            let last_row = galley.rows.last().map_or(0.0, |r| r.rect.width());
+            let last_row = galley.rows.last().map_or(0.0, |r| r.rect().width());
             let inline = last_row + TimeNote::inline_width(ui, &note);
             if inline <= max_text_width {
                 text_w = text_w.max(inline);
             }
         }
         let sender_w = if show_group_sender {
-            ui.fonts(|f| {
+            ui.fonts_mut(|f| {
                 f.layout_no_wrap(
                     truncate_chars(&msg.sender, 22).into_owned(),
                     role_font(TextRole::Label),
@@ -6713,19 +6734,20 @@ pub(super) fn render_chat_bubble(
                 let mut card_action = None;
                 let mut quote_action = None;
                 let mut reaction_action = None;
-                let fr = egui::Frame::none()
+                let fr = egui::Frame::new()
                     .fill(fill)
                     .stroke(stroke)
-                    .rounding(rounding)
+                    .corner_radius(rounding)
                     .shadow(if fill == Color32::TRANSPARENT {
                         egui::epaint::Shadow::NONE
                     } else {
                         pal.bubble_shadow(true)
                     })
-                    .inner_margin(Margin::symmetric(h_margin, v_margin))
+                    .inner_margin(Margin::from(Vec2::new(h_margin, v_margin)))
+                    .stroke_inside()
                     .show(ui, |ui| {
                         let pal = on_out_pal.as_ref().unwrap_or(pal);
-                        ui.spacing_mut().item_spacing = ui.ctx().style().spacing.item_spacing;
+                        ui.spacing_mut().item_spacing = ui.ctx().global_style().spacing.item_spacing;
                         ui.set_min_width(content_width);
                         ui.set_max_width(content_width);
                         ui.with_layout(Layout::top_down(Align::Min), |ui| {
@@ -6927,18 +6949,19 @@ pub(super) fn render_chat_bubble(
                 let mut quote_action = None;
                 let mut sender_action = None;
                 let mut reaction_action = None;
-                let fr = egui::Frame::none()
+                let fr = egui::Frame::new()
                     .fill(fill)
                     .stroke(stroke)
-                    .rounding(rounding)
+                    .corner_radius(rounding)
                     .shadow(if fill == Color32::TRANSPARENT {
                         egui::epaint::Shadow::NONE
                     } else {
                         pal.bubble_shadow(false)
                     })
-                    .inner_margin(Margin::symmetric(h_margin, v_margin))
+                    .inner_margin(Margin::from(Vec2::new(h_margin, v_margin)))
+                    .stroke_inside()
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing = ui.ctx().style().spacing.item_spacing;
+                        ui.spacing_mut().item_spacing = ui.ctx().global_style().spacing.item_spacing;
                         ui.set_min_width(content_width);
                         ui.set_max_width(content_width);
                         ui.with_layout(Layout::top_down(Align::Min), |ui| {
@@ -7217,7 +7240,7 @@ fn menu_item(ui: &mut egui::Ui, icon: &str, label: &str, text_color: Color32) ->
         if resp.hovered() {
             ui.painter().rect_filled(
                 rect,
-                Rounding::same(6.0),
+                CornerRadius::same(6),
                 ui.visuals().widgets.hovered.weak_bg_fill,
             );
         }
@@ -7253,7 +7276,7 @@ fn menu_text_item(ui: &mut egui::Ui, label: &str, text_color: Color32) -> egui::
         if resp.hovered() {
             ui.painter().rect_filled(
                 rect,
-                Rounding::same(6.0),
+                CornerRadius::same(6),
                 ui.visuals().widgets.hovered.weak_bg_fill,
             );
         }
@@ -7471,14 +7494,14 @@ fn open_bubble_context_menu(
     idx: usize,
     open_time: f64,
 ) {
-    let hover_id = Id::new("active_hover_reaction_bubble");
+    let hover_id = Id::unique("active_hover_reaction_bubble");
     ctx.data_mut(|d| {
-        d.insert_temp(Id::new(BUBBLE_CTX_MENU_KEY), (msg_key, anchor_pos, idx));
-        d.insert_temp(Id::new(BUBBLE_CTX_OPEN_TIME_KEY), open_time);
+        d.insert_temp(Id::unique(BUBBLE_CTX_MENU_KEY), (msg_key, anchor_pos, idx));
+        d.insert_temp(Id::unique(BUBBLE_CTX_OPEN_TIME_KEY), open_time);
         d.remove::<String>(hover_id);
         d.remove::<(String, Rect, u64)>(hover_id.with("state"));
-        d.remove::<bool>(Id::new(BUBBLE_TRANSLATE_SUB_KEY));
-        d.remove::<Rect>(Id::new(BUBBLE_FLYOUT_RECT_KEY));
+        d.remove::<bool>(Id::unique(BUBBLE_TRANSLATE_SUB_KEY));
+        d.remove::<Rect>(Id::unique(BUBBLE_FLYOUT_RECT_KEY));
     });
     ctx.request_repaint();
 }
@@ -7492,10 +7515,10 @@ pub(super) fn bubble_context_menu(
     emoji_textures: &HashMap<String, TextureHandle>,
     pending_translate: bool,
 ) -> Option<BubbleAction> {
-    let ctx_menu_key = Id::new(BUBBLE_CTX_MENU_KEY);
-    let open_time_key = Id::new(BUBBLE_CTX_OPEN_TIME_KEY);
-    let translate_sub_key = Id::new(BUBBLE_TRANSLATE_SUB_KEY);
-    let flyout_rect_key = Id::new(BUBBLE_FLYOUT_RECT_KEY);
+    let ctx_menu_key = Id::unique(BUBBLE_CTX_MENU_KEY);
+    let open_time_key = Id::unique(BUBBLE_CTX_OPEN_TIME_KEY);
+    let translate_sub_key = Id::unique(BUBBLE_TRANSLATE_SUB_KEY);
+    let flyout_rect_key = Id::unique(BUBBLE_FLYOUT_RECT_KEY);
     let this_key = format!("{}_{}", msg.id, msg.ts);
 
     let (pointer_pos, secondary_clicked, current_time) = ui.ctx().input(|i| {
@@ -7511,7 +7534,7 @@ pub(super) fn bubble_context_menu(
 
     let selecting = ui
         .ctx()
-        .data(|d| d.get_temp::<bool>(Id::new(MULTI_SELECT_ACTIVE_KEY)))
+        .data(|d| d.get_temp::<bool>(Id::unique(MULTI_SELECT_ACTIVE_KEY)))
         .unwrap_or(false);
     if in_bubble && secondary_clicked && !selecting {
         let click_pos = pointer_pos.unwrap_or(bubble.rect.left_top());
@@ -7526,27 +7549,28 @@ pub(super) fn bubble_context_menu(
     let has_reactions = !msg.reaction_summaries.is_empty() || !msg.reactions.is_empty();
     let now_ms = crate::login::unix_now() * 1000;
     let metrics = compute_context_menu_metrics(msg, now_ms);
-    let screen = ui.ctx().screen_rect();
+    let screen = ui.ctx().content_rect();
     let menu_w = metrics.inner_w;
     let pos = clamp_context_menu_pos(menu_pos, screen, metrics.outer_w, metrics.outer_h);
 
     let mut translate_row: Option<Rect> = None;
     let mut translate_hovered = false;
-    let area_resp = egui::Area::new(Id::new(("active_ctx_menu_area", idx, msg.ts, &msg.id)))
+    let area_resp = egui::Area::new(Id::unique(("active_ctx_menu_area", idx, msg.ts, &msg.id)))
         .order(egui::Order::Foreground)
         .fixed_pos(pos)
         .show(ui.ctx(), |ui| {
-            let frame_resp = egui::Frame::none()
+            let frame_resp = egui::Frame::new()
                 .fill(pal.bg_popover)
                 .stroke(Stroke::new(1.0_f32, pal.border))
-                .rounding(Rounding::same(8.0))
+                .corner_radius(CornerRadius::same(8))
                 .shadow(egui::epaint::Shadow {
-                    offset: Vec2::new(0.0, 4.0),
-                    blur: 16.0,
-                    spread: 0.0,
+                    offset: [0, 4],
+                    blur: 16,
+                    spread: 0,
                     color: Color32::from_black_alpha(if pal.is_dark { 130 } else { 45 }),
                 })
-                .inner_margin(Margin::symmetric(10.0, 10.0))
+                .inner_margin(Margin::symmetric(10, 10))
+                .stroke_inside()
                 .show(ui, |ui| {
                     ui.set_width(menu_w);
                     ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
@@ -7568,12 +7592,12 @@ pub(super) fn bubble_context_menu(
                             let btn_resp = if let Some(tex) = emoji_textures.get(key) {
                                 let img =
                                     egui::Image::new(tex).fit_to_exact_size(Vec2::splat(18.0));
-                                ui.add(egui::ImageButton::new(img).rounding(Rounding::same(4.0)))
+                                ui.add(egui::Button::image(img).corner_radius(CornerRadius::same(4)))
                             } else {
                                 ui.add(
                                     egui::Button::new(RichText::new(code).role(TextRole::Title))
                                         .fill(Color32::TRANSPARENT)
-                                        .rounding(Rounding::same(4.0)),
+                                        .corner_radius(CornerRadius::same(4)),
                                 )
                             };
                             let clicked = btn_resp.clicked();
@@ -7590,7 +7614,7 @@ pub(super) fn bubble_context_menu(
                                 )
                                 .fill(Color32::TRANSPARENT)
                                 .min_size(Vec2::splat(20.0))
-                                .rounding(Rounding::same(4.0)),
+                                .corner_radius(CornerRadius::same(4)),
                             )
                             .widen_hit(ui);
                             let clear_clicked = clear_resp.clicked();
@@ -7701,7 +7725,7 @@ pub(super) fn bubble_context_menu(
                                 // Keep the row highlighted while its flyout is open.
                                 ui.painter().rect_filled(
                                     resp.rect,
-                                    Rounding::same(6.0),
+                                    CornerRadius::same(6),
                                     ui.visuals().widgets.hovered.weak_bg_fill,
                                 );
                                 menu_item_paint(ui, resp.rect, lucide::GLOBE, "Dịch tin nhắn", pal.text_primary);
@@ -7763,7 +7787,7 @@ pub(super) fn bubble_context_menu(
                         close_menu = true;
                     }
 
-                    let note_open = ui.ctx().data(|data| data.get_temp::<bool>(Id::new(super::personal_notes::NOTE_OPEN_FLAG))).unwrap_or(false);
+                    let note_open = ui.ctx().data(|data| data.get_temp::<bool>(Id::unique(super::personal_notes::NOTE_OPEN_FLAG))).unwrap_or(false);
                     if note_open && !vanished && !crate::note_message::unavailable(msg)
                         && menu_item(ui, lucide::MESSAGE_SQUARE, "Trích vào ghi chú đang mở", pal.text_primary).clicked()
                     {
@@ -8044,21 +8068,22 @@ pub(super) fn bubble_context_menu(
             const FLY_W: f32 = 150.0;
             const FLY_H: f32 = 314.0;
             let fly_pos = translate_flyout_pos(outer_menu_rect, row, screen, FLY_W, FLY_H);
-            let shown = egui::Area::new(Id::new(("bubble_translate_flyout", idx, msg.ts, &msg.id)))
+            let shown = egui::Area::new(Id::unique(("bubble_translate_flyout", idx, msg.ts, &msg.id)))
                 .order(egui::Order::Foreground)
                 .fixed_pos(fly_pos)
                 .show(ui.ctx(), |ui| {
-                    egui::Frame::none()
+                    egui::Frame::new()
                         .fill(pal.bg_popover)
                         .stroke(Stroke::new(1.0_f32, pal.border))
-                        .rounding(Rounding::same(8.0))
+                        .corner_radius(CornerRadius::same(8))
                         .shadow(egui::epaint::Shadow {
-                            offset: Vec2::new(0.0, 4.0),
-                            blur: 16.0,
-                            spread: 0.0,
+                            offset: [0, 4],
+                            blur: 16,
+                            spread: 0,
                             color: Color32::from_black_alpha(if pal.is_dark { 130 } else { 45 }),
                         })
-                        .inner_margin(Margin::same(6.0))
+                        .inner_margin(Margin::same(6))
+                        .stroke_inside()
                         .show(ui, |ui| {
                             ui.set_width(FLY_W);
                             ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
@@ -8318,7 +8343,7 @@ pub(super) fn render_quote_block_with_media(
         }
         if let Some(tex) = textures.get(&tkey) {
             crate::gui::mark_texture_used(&tkey);
-            let [tw, th] = tex.size();
+            let [tw, th] = tex.resolution();
             if tw > 2 && th > 2 {
                 thumb_tex = Some(tex.clone());
             }
@@ -8331,20 +8356,20 @@ pub(super) fn render_quote_block_with_media(
         0.0_f32
     };
     let inner_col_w = (max_w - 28.0 - thumb_reserved).max(60.0);
-    let frame = egui::Frame::none()
+    let frame = egui::Frame::new()
         .fill(bg_col)
-        .rounding(Rounding::same(8.0))
-        .inner_margin(Margin::symmetric(8.0, 3.0))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(3.0, 28.0), Sense::hover());
                 ui.painter()
-                    .rect_filled(bar_rect, Rounding::same(1.5), bar_col);
+                    .rect_filled(bar_rect, CornerRadius::same(2), bar_col);
                 if let Some(ref tex) = thumb_tex {
                     let thumb_img = egui::Image::new(tex)
                         .fit_to_exact_size(Vec2::splat(36.0))
                         .maintain_aspect_ratio(false)
-                        .rounding(Rounding::same(5.0))
+                        .corner_radius(CornerRadius::same(5))
                         .sense(Sense::hover());
                     let img_resp = ui.add(thumb_img);
                     if qv.is_video {
@@ -8366,11 +8391,12 @@ pub(super) fn render_quote_block_with_media(
                     }
                 } else if qv.is_media_quote {
                     let (box_r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
-                    ui.painter().rect_filled(box_r, Rounding::same(5.0), pal.bg_hover);
+                    ui.painter().rect_filled(box_r, CornerRadius::same(5), pal.bg_hover);
                     ui.painter().rect_stroke(
                         box_r,
-                        Rounding::same(5.0),
+                        CornerRadius::same(5),
                         Stroke::new(1.0_f32, pal.border),
+                        egui::StrokeKind::Inside,
                     );
                     let ic = if qv.is_video {
                         lucide::FILM
@@ -8429,19 +8455,19 @@ pub(super) fn render_hover_reaction_bar(
     pal: &ThemePalette,
     emoji_textures: &HashMap<String, TextureHandle>,
 ) -> Option<BubbleAction> {
-    let hover_id = Id::new("active_hover_reaction_bubble");
+    let hover_id = Id::unique("active_hover_reaction_bubble");
     let hover_state_id = hover_id.with("state");
     let picker_id = hover_id.with("picker");
     let modal_open = ui
         .ctx()
-        .data(|d| d.get_temp::<bool>(Id::new("chat_overlay_modal_open")))
+        .data(|d| d.get_temp::<bool>(Id::unique("chat_overlay_modal_open")))
         .unwrap_or(false);
     // Suppress hover bar if any context menu is open
     let ctx_menu_open: bool = ui.ctx().data(|d| {
-        d.get_temp::<(String, Pos2, usize)>(Id::new("active_bubble_context_menu"))
+        d.get_temp::<(String, Pos2, usize)>(Id::unique("active_bubble_context_menu"))
             .is_some()
     });
-    if ctx_menu_open || modal_open || ui.memory(|m| m.any_popup_open()) {
+    if ctx_menu_open || modal_open || egui::Popup::is_any_open(ui.ctx()) {
         ui.ctx().data_mut(|d| {
             d.remove::<String>(hover_id);
             d.remove::<(String, Rect, u64)>(hover_state_id);
@@ -8453,7 +8479,7 @@ pub(super) fn render_hover_reaction_bar(
     let bar_w = 119.0_f32;
     let bar_h = 28.0_f32;
 
-    let bounds = ui.clip_rect().intersect(ui.ctx().screen_rect());
+    let bounds = ui.clip_rect().intersect(ui.ctx().content_rect());
     let clip_right = bounds.right();
     let clip_left = bounds.left();
     let lo = clip_left + 8.0;
@@ -8500,8 +8526,8 @@ pub(super) fn render_hover_reaction_bar(
         .data(|d| d.get_temp::<(String, bool)>(picker_id))
         .and_then(|(key, expanded)| (key == msg_key).then_some(expanded));
     let picker = picker_open.map(|expanded| ReactionPicker::place(bar_rect, bounds, expanded));
-    let picker_layer_id = egui::LayerId::new(egui::Order::Foreground, Id::new(REACTION_PICKER_AREA));
-    let bar_area_id = Id::new(("hover_reaction_bar", idx, msg.ts, &msg.id));
+    let picker_layer_id = egui::LayerId::new(egui::Order::Foreground, Id::unique(REACTION_PICKER_AREA));
+    let bar_area_id = Id::unique(("hover_reaction_bar", idx, msg.ts, &msg.id));
     let bar_layer_id = egui::LayerId::new(egui::Order::Foreground, bar_area_id);
 
     let pointer_pos = ui
@@ -8572,17 +8598,18 @@ pub(super) fn render_hover_reaction_bar(
         .default_size(Vec2::new(bar_w, bar_h))
         .fixed_pos(Pos2::new(x, y))
         .show(ui.ctx(), |ui| {
-            egui::Frame::none()
+            egui::Frame::new()
                 .fill(pal.bg_popover)
                 .stroke(Stroke::new(1.0_f32, pal.border))
-                .rounding(Rounding::same(8.0))
+                .corner_radius(CornerRadius::same(8))
                 .shadow(egui::epaint::Shadow {
-                    offset: Vec2::new(0.0, 2.0),
-                    blur: 8.0,
-                    spread: 0.0,
+                    offset: [0, 2],
+                    blur: 8,
+                    spread: 0,
                     color: Color32::from_black_alpha(if pal.is_dark { 100 } else { 28 }),
                 })
-                .inner_margin(Margin::symmetric(5.0, 2.0))
+                .inner_margin(Margin::symmetric(5, 2))
+                .stroke_inside()
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(3.0, 0.0);
@@ -8591,7 +8618,7 @@ pub(super) fn render_hover_reaction_bar(
                             ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
                         on_heart = h_resp.hovered();
                         if on_heart || picker_open.is_some() {
-                            ui.painter().rect_filled(h_rect, Rounding::same(6.0), pal.bg_hover);
+                            ui.painter().rect_filled(h_rect, CornerRadius::same(6), pal.bg_hover);
                         }
                         if let Some(tex) = emoji_textures.get("heart") {
                             let icon = Rect::from_center_size(
@@ -8624,7 +8651,7 @@ pub(super) fn render_hover_reaction_bar(
                         let (r_rect, r_resp) =
                             ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
                         if r_resp.hovered() {
-                            ui.painter().rect_filled(r_rect, Rounding::same(6.0), pal.bg_hover);
+                            ui.painter().rect_filled(r_rect, CornerRadius::same(6), pal.bg_hover);
                         }
                         ui.painter().text(
                             r_rect.center(),
@@ -8644,7 +8671,7 @@ pub(super) fn render_hover_reaction_bar(
                         let (f_rect, f_resp) =
                             ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
                         if f_resp.hovered() {
-                            ui.painter().rect_filled(f_rect, Rounding::same(6.0), pal.bg_hover);
+                            ui.painter().rect_filled(f_rect, CornerRadius::same(6), pal.bg_hover);
                         }
                         ui.painter().text(
                             f_rect.center(),
@@ -8665,7 +8692,7 @@ pub(super) fn render_hover_reaction_bar(
                         let (m_rect, m_resp) =
                             ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
                         if m_resp.hovered() {
-                            ui.painter().rect_filled(m_rect, Rounding::same(6.0), pal.bg_hover);
+                            ui.painter().rect_filled(m_rect, CornerRadius::same(6), pal.bg_hover);
                         }
                         let dot_col = if m_resp.hovered() {
                             pal.text_primary
@@ -8711,8 +8738,12 @@ pub(super) fn render_hover_reaction_bar(
     }
     if next_picker != picker_open {
         ui.ctx().data_mut(|d| match next_picker {
-            Some(expanded) => d.insert_temp(picker_id, (msg_key, expanded)),
-            None => d.remove::<(String, bool)>(picker_id),
+            Some(expanded) => {
+                d.insert_temp(picker_id, (msg_key, expanded));
+            }
+            None => {
+                d.remove::<(String, bool)>(picker_id);
+            }
         });
         ui.ctx().request_repaint();
     }
@@ -8793,7 +8824,7 @@ impl ReactionPicker {
         emoji_textures: &HashMap<String, TextureHandle>,
     ) -> Option<PickerClick> {
         let mut click = None;
-        egui::Area::new(Id::new(REACTION_PICKER_AREA))
+        egui::Area::new(Id::unique(REACTION_PICKER_AREA))
             .order(egui::Order::Foreground)
             .movable(false)
             .constrain(false)
@@ -8801,23 +8832,23 @@ impl ReactionPicker {
             .default_size(self.rect.size())
             .show(ctx, |ui| {
                 ui.allocate_rect(self.rect, Sense::click());
-                let round = Rounding::same(if self.expanded { 16.0 } else { 22.0 });
+                let round = CornerRadius::from(if self.expanded { 16.0 } else { 22.0 });
                 let shadow = egui::epaint::Shadow {
-                    offset: Vec2::new(0.0, 3.0),
-                    blur: 12.0,
-                    spread: 0.0,
+                    offset: [0, 3],
+                    blur: 12,
+                    spread: 0,
                     color: Color32::from_black_alpha(if pal.is_dark { 110 } else { 36 }),
                 };
                 ui.painter().add(shadow.as_shape(self.rect, round));
-                ui.painter().rect(self.rect, round, pal.bg_popover, Stroke::new(1.0_f32, pal.border));
+                ui.painter().rect(self.rect, round, pal.bg_popover, Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
 
                 let cell = |ui: &mut egui::Ui, rect: Rect, name: &str| {
                     let resp = ui
-                        .interact(rect, ui.id().with(name), Sense::click())
+                        .interact(rect, ui.scope_id().with(name), Sense::click())
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text_named(name);
                     if resp.hovered() {
-                        let round = Rounding::same(rect.height() * 0.5);
+                        let round = CornerRadius::from(rect.height() * 0.5);
                         ui.painter().rect_filled(rect, round, pal.bg_hover);
                     }
                     resp
@@ -8942,7 +8973,7 @@ impl ReactionStrip {
         }
         let text_w = |text: &str| {
             let font = role_font(TextRole::Label);
-            ui.fonts(|f| f.layout_no_wrap(text.to_string(), font, Color32::WHITE)).size().x.ceil()
+            ui.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font, Color32::WHITE)).size().x.ceil()
         };
         let icon_widths: Vec<f32> = items
             .iter()
@@ -8997,13 +9028,13 @@ impl ReactionStrip {
         pal: &ThemePalette,
         emoji_textures: &HashMap<String, TextureHandle>,
     ) -> Option<BubbleAction> {
-        let round = Rounding::same(REACTION_PILL_H * 0.5);
+        let round = CornerRadius::from(REACTION_PILL_H * 0.5);
         let mut x = min.x;
         if msg.is_starred {
             let rect = Rect::from_min_size(min, Vec2::new(STAR_PILL_W, REACTION_PILL_H));
-            ui.painter().rect(rect, round, pal.bg_elevated, Stroke::new(1.0_f32, pal.reaction_star));
+            ui.painter().rect(rect, round, pal.bg_elevated, Stroke::new(1.0_f32, pal.reaction_star), egui::StrokeKind::Inside);
             draw_lucide_icon(ui.painter(), rect.center(), lucide::STAR, 11.0, pal.reaction_star);
-            ui.interact(rect, Id::new(("react_star", &msg.id, msg.ts)), Sense::hover())
+            ui.interact(rect, Id::unique(("react_star", &msg.id, msg.ts)), Sense::hover())
                 .on_hover_text_named("Tin nhắn đã đánh dấu");
             x = rect.right() + REACTION_GAP * 2.0;
         }
@@ -9011,7 +9042,7 @@ impl ReactionStrip {
             return None;
         }
         let pill = Rect::from_min_max(Pos2::new(x, min.y), min + self.size);
-        ui.painter().rect(pill, round, pal.bg_elevated, Stroke::new(1.0_f32, pal.border));
+        ui.painter().rect(pill, round, pal.bg_elevated, Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
         let mid = pill.center().y;
         let mut x = pill.left() + REACTION_PAD_X;
         for ((emoji, _), width) in self.items.iter().zip(&self.icon_widths) {
@@ -9041,7 +9072,7 @@ impl ReactionStrip {
             pal.text_primary,
         );
         let resp = ui
-            .interact(pill, Id::new(("react_pill", &msg.id, msg.ts)), Sense::click())
+            .interact(pill, Id::unique(("react_pill", &msg.id, msg.ts)), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand)
             .named(&format!("{} lượt thả cảm xúc", self.total));
         let action = if resp.clicked() {
@@ -9109,13 +9140,13 @@ mod preview_tests {
 
         let render = |events, preview, error| {
             let mut action = None;
-            let output = ctx.run(
+            let mut output = ctx.run_pass(
                 egui::RawInput {
                     events,
                     ..Default::default()
                 },
                 |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                    ctx.root_ui(|root| egui::CentralPanel::default().show(root, |ui| {
                         action = render_doc_card(
                             ui,
                             &msg,
@@ -9132,9 +9163,10 @@ mod preview_tests {
                                 time_note: None,
                             },
                         );
-                    });
+                    }));
                 },
             );
+            output.textures_delta.clear();
             (output, action)
         };
         let find_text = |output: &egui::FullOutput, text: &str| {
@@ -9187,8 +9219,8 @@ mod preview_tests {
             events,
             ..Default::default()
         };
-        let output = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let mut output = ctx.run_pass(input, |ctx| {
+            ctx.root_ui(|root| egui::CentralPanel::default().show(root, |ui| {
                 action = render_chat_bubble(
                     ui,
                     ChatBubble {
@@ -9222,8 +9254,9 @@ mod preview_tests {
                         md: MdOptions { enabled: true, zalo_bold: true },
                     },
                 );
-            });
+            }));
         });
+        output.textures_delta.clear();
         let texts = output
             .shapes
             .iter()
@@ -9318,7 +9351,7 @@ mod preview_tests {
                 _ => None,
             });
             let body = body.expect("body drawn");
-            let row = body.galley.rows.last().unwrap().rect.translate(body.pos.to_vec2());
+            let row = body.galley.rows.last().unwrap().rect().translate(body.pos.to_vec2());
             assert!(!row.shrink(1.0).intersects(note), "{words} words: {row:?} {note:?}");
             below += usize::from(note.top() >= row.bottom() - 1.0);
         }
@@ -9412,6 +9445,7 @@ mod preview_tests {
     #[test]
     fn file_card_keeps_four_buttons_and_time_on_their_rows() {
         let ctx = egui::Context::default();
+        ThemePalette::light().apply_to_ctx_with_anim(&ctx, false, 1.0);
         crate::gui::theme::build_fonts(&ctx, "", false);
         for outgoing in [false, true] {
             let msg = word_message(outgoing);
@@ -9506,7 +9540,7 @@ mod preview_tests {
             },
         };
         let mut first = false;
-        let _ = ctx.run(
+        ctx.run_pass(
             egui::RawInput {
                 focused: true,
                 time: Some(50.0),
@@ -9516,11 +9550,12 @@ mod preview_tests {
             |ctx| {
                 first = ctx.input(egui_paste_event_triggered);
             },
-        );
+        )
+            .drop_without_applying_deltas();
         assert!(first, "initial Ctrl+V press must trigger");
 
         let mut repeated = true;
-        let _ = ctx.run(
+        ctx.run_pass(
             egui::RawInput {
                 focused: true,
                 time: Some(50.4),
@@ -9530,7 +9565,8 @@ mod preview_tests {
             |ctx| {
                 repeated = ctx.input(egui_paste_event_triggered);
             },
-        );
+        )
+            .drop_without_applying_deltas();
         assert!(!repeated, "OS key-repeat Ctrl+V must not re-trigger paste");
     }
 
@@ -9550,7 +9586,7 @@ mod preview_tests {
             },
         };
         let mut triggered = false;
-        let _ = ctx.run(
+        ctx.run_pass(
             egui::RawInput {
                 focused: true,
                 time: Some(60.0),
@@ -9560,7 +9596,8 @@ mod preview_tests {
             |ctx| {
                 triggered = ctx.input(egui_paste_event_triggered);
             },
-        );
+        )
+            .drop_without_applying_deltas();
         assert!(triggered, "macOS Cmd+V press must trigger clipboard paste");
     }
 
@@ -9603,8 +9640,8 @@ mod preview_tests {
 
         let ctx = egui::Context::default();
         let palette = ThemePalette::dark();
-        let output = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let mut output = ctx.run_pass(egui::RawInput::default(), |ctx| {
+            ctx.root_ui(|root| egui::CentralPanel::default().show(root, |ui| {
                 let _ = render_doc_card(
                     ui,
                     &ppt_msg,
@@ -9621,8 +9658,9 @@ mod preview_tests {
                         time_note: None,
                     },
                 );
-            });
+            }));
         });
+        output.textures_delta.clear();
         let texts: Vec<String> = output
             .shapes
             .iter()
@@ -9648,13 +9686,13 @@ mod preview_tests {
 
 /// macOS-style cluster corners: 18px everywhere, with a tight 6px corner on the sender's
 /// side at the bubble foot, and at the head too when the bubble continues a cluster.
-pub fn bubble_cluster_rounding(outgoing: bool, continues_cluster: bool) -> Rounding {
-    const R: f32 = 18.0;
-    const TIGHT: f32 = 6.0;
+pub fn bubble_cluster_rounding(outgoing: bool, continues_cluster: bool) -> CornerRadius {
+    const R: u8 = 18;
+    const TIGHT: u8 = 6;
     let head = if continues_cluster { TIGHT } else { R };
     if outgoing {
-        Rounding { nw: R, ne: head, sw: R, se: TIGHT }
+        CornerRadius { nw: R, ne: head, sw: R, se: TIGHT }
     } else {
-        Rounding { nw: head, ne: R, sw: TIGHT, se: R }
+        CornerRadius { nw: head, ne: R, sw: TIGHT, se: R }
     }
 }

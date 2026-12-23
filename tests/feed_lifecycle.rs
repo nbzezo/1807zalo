@@ -102,6 +102,6 @@ fn ui_gates_scan_and_render_before_feed_work() {
         .expect("render");
     assert!(
         render.find("!self.feed_enabled()").expect("render guard")
-            < render.find("ctx.available_rect()").expect("layout")
+            < render.find("root.available_rect_before_wrap()").expect("layout")
     );
 }

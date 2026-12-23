@@ -378,14 +378,15 @@ fn drawn_height(width: f32, height: f32, view: &BannerView) -> f32 {
     let ctx = egui::Context::default();
     let mut drawn = 0.0;
     for _ in 0..2 {
-        let _ = ctx.run(input(width, height), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        ctx.run_pass(input(width, height), |ctx| {
+            ctx.root_ui(|root| egui::CentralPanel::default().show(root, |ui| {
                 let top = ui.cursor().top();
                 let _ = connection_banner::show(ui, false, view, true);
                 drawn = ui.cursor().top() - top;
                 ui.label("header below the banner");
-            });
-        });
+            }));
+        })
+            .drop_without_applying_deltas();
     }
     drawn
 }
@@ -393,7 +394,7 @@ fn drawn_height(width: f32, height: f32, view: &BannerView) -> f32 {
 #[test]
 fn the_banner_is_one_line_of_fixed_height_in_any_window() {
     let view = offline_view(true, None);
-    let spacing = egui::Context::default().style().spacing.item_spacing.y;
+    let spacing = egui::Context::default().global_style().spacing.item_spacing.y;
     for (w, h) in [(1200.0, 2000.0), (1200.0, 180.0), (220.0, 2000.0), (220.0, 120.0)] {
         let used = drawn_height(w, h, &view);
         assert!(
@@ -412,11 +413,12 @@ fn root_repaint_delay(view: &BannerView) -> Duration {
     let ctx = egui::Context::default();
     let mut delay = Duration::MAX;
     for _ in 0..3 {
-        let out = ctx.run(input(800.0, 600.0), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let mut out = ctx.run_pass(input(800.0, 600.0), |ctx| {
+            ctx.root_ui(|root| egui::CentralPanel::default().show(root, |ui| {
                 let _ = connection_banner::show(ui, false, view, true);
-            });
+            }));
         });
+        out.textures_delta.clear();
         delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
     }
     delay
@@ -438,11 +440,12 @@ fn has_retry_button(view: &BannerView, retry_enabled: bool) -> bool {
     ctx.enable_accesskit();
     let mut found = false;
     for _ in 0..2 {
-        let out = ctx.run(input(800.0, 600.0), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let mut out = ctx.run_pass(input(800.0, 600.0), |ctx| {
+            ctx.root_ui(|root| egui::CentralPanel::default().show(root, |ui| {
                 let _ = connection_banner::show(ui, true, view, retry_enabled);
-            });
+            }));
         });
+        out.textures_delta.clear();
         let tree = out.platform_output.accesskit_update.expect("accesskit is enabled");
         found = format!("{tree:?}").contains(TEXT_RETRY);
     }

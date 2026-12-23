@@ -41,6 +41,6 @@ Ký hiệu: [x] đã thấy chạy đúng; [~] đạt một phần, phần thi�
 - Codec đồng bộ không ngắt giữa chừng. Preview giữ tối đa24 texture/editor; đây không phải giới hạn tổng RAM/GPU.
 - Nhắc lịch có pending/ACK bền vững và retry, không bảo đảm exactly-once nếu crash sau hiển thị trước ACK. Receipt native là handle/visibility flag, chưa chứng minh pixel đã hiện hoặc người dùng đã thấy.
 - Bảng/catalog vẫn có các bước O(N); sticky activation và pending lỗi kéo dài có thể trì hoãn mục sau.
-- Popup nhắc lịch là cửa sổ phụ nên trình đọc màn hình không đọc được nút trong đó (giới hạn của eframe 0.29: chỉ cửa sổ chính có AccessKit).
+- Popup nhắc lịch là cửa sổ phụ nên trình đọc màn hình không đọc được nút trong đó (giới hạn của eframe 0.38: chỉ cửa sổ chính có AccessKit).
 
 Mã của kế hoạch đã xong và mọi kiểm tra tự động đạt. Chưa đánh dấu toàn bộ kế hoạch là đã nghiệm thu, vì các phần ghi "chưa thử" ở trên cần máy chủ, bộ gõ, khay hoặc clipboard thật.

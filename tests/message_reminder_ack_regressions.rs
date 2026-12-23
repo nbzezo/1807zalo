@@ -112,16 +112,17 @@ fn the_banner_counts_as_drawn_only_after_its_sizing_pass() {
     let ctx = egui::Context::default();
     let frame = |ctx: &egui::Context| {
         let mut painted = false;
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        ctx.run_pass(egui::RawInput::default(), |ctx| {
             painted = zalo_rust::message_reminder_ack::show_banner_area(
                 ctx,
-                egui::Id::new("reminder_due_banner"),
+                egui::Id::unique("reminder_due_banner"),
                 egui::pos2(100.0, 100.0),
                 |ui| {
                     ui.label("⏰ Nhắc tin");
                 },
             );
-        });
+        })
+            .drop_without_applying_deltas();
         painted
     };
     assert!(!frame(&ctx), "the first frame of a new area is an invisible sizing pass");

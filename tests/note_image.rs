@@ -81,6 +81,6 @@ fn note_viewer_is_local_guarded_and_does_not_close_editor_on_escape() {
     );
     assert!(editor.contains("m.request_focus(focus)"));
     let workspace = include_str!("../src/gui/workspace.rs");
-    assert!(workspace.contains("self.render_personal_notes(ctx, pal);\n            self.render_image_viewer_modal(ctx, pal);")
-        || workspace.contains("self.render_personal_notes(ctx, pal);\r\n            self.render_image_viewer_modal(ctx, pal);"));
+    assert!(workspace.contains("self.render_personal_notes(root, pal);\n            self.render_image_viewer_modal(ctx, pal);")
+        || workspace.contains("self.render_personal_notes(root, pal);\r\n            self.render_image_viewer_modal(ctx, pal);"));
 }

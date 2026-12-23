@@ -6,5 +6,5 @@ use eframe::egui;
 /// Announce a painted on/off switch as a checkbox named `label` whose toggled state is `on`.
 pub fn describe_switch(resp: &egui::Response, label: &str, on: bool) {
     let enabled = resp.enabled();
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, on, label));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, on, label));
 }

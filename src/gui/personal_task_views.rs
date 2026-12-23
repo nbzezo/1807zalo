@@ -143,7 +143,7 @@ impl ZaloGuiApp {
             });
         });
         if let Some((None, text)) = self.tasks_ui.view_name.as_mut() {
-            match name_box(ui, text, "Tên bộ lọc, Enter để lưu", Id::new("task_view_new")) {
+            match name_box(ui, text, "Tên bộ lọc, Enter để lưu", Id::unique("task_view_new")) {
                 Some(Some(name)) => actions.list_op = Some(ListOp::SaveView { name, payload: self.view_payload() }),
                 Some(None) => self.tasks_ui.view_name = None,
                 None => {}
@@ -159,7 +159,7 @@ impl ZaloGuiApp {
         for view in self.tasks_ui.views.clone() {
             if let Some((Some(id), text)) = self.tasks_ui.view_name.as_mut() {
                 if *id == view.id {
-                    match name_box(ui, text, "Tên mới, Enter để lưu", Id::new(("task_view_rename", view.id))) {
+                    match name_box(ui, text, "Tên mới, Enter để lưu", Id::unique(("task_view_rename", view.id))) {
                         Some(Some(name)) => actions.list_op = Some(ListOp::RenameView { id: view.id, name }),
                         Some(None) => self.tasks_ui.view_name = None,
                         None => {}
@@ -175,15 +175,15 @@ impl ZaloGuiApp {
             response.context_menu(|ui| {
                 if controls::menu_item(ui, pal, Some(lucide::REFRESH), "Cập nhật theo bộ lọc hiện tại", None, true, false).clicked() {
                     actions.list_op = Some(ListOp::SaveView { name: view.name.clone(), payload: self.view_payload() });
-                    ui.close_menu();
+                    ui.close();
                 }
                 if controls::menu_item(ui, pal, Some(lucide::PENCIL), "Đổi tên", None, true, false).clicked() {
                     self.tasks_ui.view_name = Some((Some(view.id), view.name.clone()));
-                    ui.close_menu();
+                    ui.close();
                 }
                 if controls::menu_item(ui, pal, Some(lucide::TRASH_2), "Xóa bộ lọc", None, true, true).clicked() {
                     actions.list_op = Some(ListOp::DeleteView { id: view.id });
-                    ui.close_menu();
+                    ui.close();
                 }
             });
         }
@@ -341,14 +341,14 @@ impl ZaloGuiApp {
                 let grid = Rect::from_min_max(Pos2::new(grid_left, row.top()), row.max);
                 let painter = ui.painter().clone();
                 if response.hovered() {
-                    painter.rect_filled(row, Rounding::ZERO, pal.bg_hover);
+                    painter.rect_filled(row, CornerRadius::ZERO, pal.bg_hover);
                 }
                 for offset in 0..days {
                     let day = first + chrono::Duration::days(offset);
                     use chrono::Datelike;
                     if scale != TimelineScale::Month && day.weekday().num_days_from_monday() >= 5 {
                         let x = grid_left + offset as f32 * day_width;
-                        painter.rect_filled(Rect::from_min_size(Pos2::new(x, row.top()), Vec2::new(day_width, TIMELINE_ROW)), Rounding::ZERO, pal.bg_input_track);
+                        painter.rect_filled(Rect::from_min_size(Pos2::new(x, row.top()), Vec2::new(day_width, TIMELINE_ROW)), CornerRadius::ZERO, pal.bg_input_track);
                     }
                 }
                 let today_x = x_of(today) + day_width * 0.5;
@@ -356,7 +356,7 @@ impl ZaloGuiApp {
                     painter.vline(today_x, row.y_range(), Stroke::new(1.5_f32, pal.danger));
                 }
                 let name_rect = Rect::from_min_max(row.min, Pos2::new(grid_left - 6.0, row.max.y));
-                let name = ui.interact(name_rect, Id::new(("timeline_name", id)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Mở công việc");
+                let name = ui.interact(name_rect, Id::unique(("timeline_name", id)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Mở công việc");
                 let done = task.content.state.terminal();
                 let ink = if done { pal.text_muted } else { pal.text_primary };
                 let title = board_preview(&task.content.title, 40);
@@ -366,7 +366,7 @@ impl ZaloGuiApp {
                 }
                 let repeating = task.content.repeat != TaskRepeat::Once;
                 let Some(span) = span else {
-                    let cell = ui.interact(grid, Id::new(("timeline_place", id)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Bấm vào ngày để đặt hạn");
+                    let cell = ui.interact(grid, Id::unique(("timeline_place", id)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Bấm vào ngày để đặt hạn");
                     if cell.clicked() {
                         if let Some(at) = cell.interact_pointer_pos() {
                             let day = first + chrono::Duration::days(((at.x - grid_left) / day_width).floor() as i64);
@@ -397,7 +397,7 @@ impl ZaloGuiApp {
                         Stroke::NONE,
                     ));
                 } else {
-                    clip.rect_filled(bar, Rounding::same(4.0), color.gamma_multiply(if done { 0.5 } else { 0.85 }));
+                    clip.rect_filled(bar, CornerRadius::same(4), color.gamma_multiply(if done { 0.5 } else { 0.85 }));
                 }
                 bars.insert(id, bar);
                 if repeating || task.id.is_none() {
@@ -413,7 +413,7 @@ impl ZaloGuiApp {
                     if !enabled || (part == BarPart::End && span.milestone) {
                         continue;
                     }
-                    let handle = ui.interact(rect, Id::new(("timeline_bar", id, part as u8)), Sense::click_and_drag());
+                    let handle = ui.interact(rect, Id::unique(("timeline_bar", id, part as u8)), Sense::click_and_drag());
                     let cursor = if part == BarPart::Whole { CursorIcon::Grab } else { CursorIcon::ResizeHorizontal };
                     let handle = handle.on_hover_cursor(cursor);
                     if handle.drag_started() {

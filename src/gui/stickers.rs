@@ -935,7 +935,7 @@ impl ZaloGuiApp {
 
         let open_t = self.anim_bool(
             ui_ctx_or(ctx),
-            Id::new("sticker_picker_open_anim"),
+            Id::unique("sticker_picker_open_anim"),
             self.sticker_picker_open,
             0.14,
         );
@@ -945,7 +945,7 @@ impl ZaloGuiApp {
         }
 
         let layout = compute_sticker_popover_layout(
-            ctx.screen_rect(),
+            ctx.content_rect(),
             composer_rect,
             self.sticker_picker_expanded,
         );
@@ -955,20 +955,21 @@ impl ZaloGuiApp {
         let popover_h = layout.rect.height();
         let popover_w = layout.rect.width();
 
-        let area_resp = egui::Area::new(Id::new("zalo_sticker_picker_popover"))
+        let area_resp = egui::Area::new(Id::unique("zalo_sticker_picker_popover"))
             .order(egui::Order::Foreground)
             .fixed_pos(anchor_pos)
             .show(ctx, |ui| {
-                egui::Frame::none()
+                egui::Frame::new()
                     .fill(pal.bg_elevated)
                     .stroke(Stroke::new(1.0_f32, pal.border))
-                    .rounding(Rounding::same(12.0))
+                    .corner_radius(CornerRadius::same(12))
                     .shadow(egui::epaint::Shadow {
-                        offset: Vec2::new(0.0, 4.0),
-                        blur: 14.0,
-                        spread: 0.0,
+                        offset: [0, 4],
+                        blur: 14,
+                        spread: 0,
                         color: Color32::from_black_alpha(shadow_alpha),
                     })
+                    .stroke_inside()
                     .show(ui, |ui| {
                         ui.set_width(popover_w);
                         ui.set_height(popover_h);
@@ -991,8 +992,8 @@ impl ZaloGuiApp {
                             Vec2::new(popover_w, body_h),
                             Layout::top_down(Align::Min),
                             |ui| {
-                                egui::Frame::none()
-                                    .inner_margin(Margin::symmetric(12.0, 8.0))
+                                egui::Frame::new()
+                                    .inner_margin(Margin::symmetric(12, 8))
                                     .show(ui, |ui| {
                                         ui.set_width((popover_w - 24.0).max(120.0));
                                         ui.set_min_height((body_h - 16.0).max(100.0));
@@ -1032,8 +1033,8 @@ impl ZaloGuiApp {
     }
 
     fn render_sticker_popover_header(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
-        egui::Frame::none()
-            .inner_margin(Margin::symmetric(12.0, 7.0))
+        egui::Frame::new()
+            .inner_margin(Margin::symmetric(12, 7))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -1081,7 +1082,7 @@ impl ZaloGuiApp {
                         if close_resp.hovered() {
                             ui.painter().rect_filled(
                                 close_rect,
-                                Rounding::same(6.0),
+                                CornerRadius::same(6),
                                 pal.bg_hover,
                             );
                         }
@@ -1110,7 +1111,7 @@ impl ZaloGuiApp {
                         if exp_resp.hovered() {
                             ui.painter().rect_filled(
                                 exp_rect,
-                                Rounding::same(6.0),
+                                CornerRadius::same(6),
                                 pal.bg_hover,
                             );
                         }
@@ -1152,11 +1153,12 @@ impl ZaloGuiApp {
         let mut clear_search = false;
         let search_outer_w = ui.available_width();
 
-        egui::Frame::none()
+        egui::Frame::new()
             .fill(pal.bg_input)
             .stroke(Stroke::new(1.0_f32, pal.border))
-            .rounding(Rounding::same(8.0))
-            .inner_margin(Margin::symmetric(9.0, 5.0))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(9, 5))
+            .stroke_inside()
             .show(ui, |ui| {
                 ui.set_width((search_outer_w - 18.0).max(120.0));
                 ui.horizontal(|ui| {
@@ -1167,7 +1169,7 @@ impl ZaloGuiApp {
                     let has_q = !self.sticker_search_query.is_empty();
                     let edit_w = (ui.available_width() - if has_q { 22.0 } else { 4.0 }).max(80.0);
                     let te = egui::TextEdit::singleline(&mut self.sticker_search_query)
-                        .frame(false)
+                        .frame(PLAIN_TEXT_FRAME)
                         .hint_text("Tìm nhãn dán (xin chào, cảm ơn, buồn…)")
                         .text_color(pal.text_primary)
                         .font(role_font(TextRole::Label))
@@ -1282,8 +1284,8 @@ impl ZaloGuiApp {
                                         RichText::new(chip).role(TextRole::Label).color(pal.text_secondary),
                                     )
                                     .fill(pal.bg_input_track)
-                                    .stroke(Stroke::NONE)
-                                    .rounding(Rounding::same(11.0))
+                                    .stroke(NO_BUTTON_OUTLINE)
+                                    .corner_radius(CornerRadius::same(11))
                                     .min_size(Vec2::new(0.0, 24.0));
                                     if ui
                                         .add(btn)
@@ -1426,7 +1428,7 @@ impl ZaloGuiApp {
                                 )
                                 .fill(pal.bg_input)
                                 .stroke(Stroke::new(1.0_f32, pal.border))
-                                .rounding(Rounding::same(8.0)),
+                                .corner_radius(CornerRadius::same(8)),
                             )
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked()
@@ -1458,11 +1460,12 @@ impl ZaloGuiApp {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let bar_w = (search_outer_w - 34.0).max(120.0);
-            egui::Frame::none()
+            egui::Frame::new()
                 .fill(pal.bg_input)
                 .stroke(Stroke::new(1.0_f32, pal.border))
-                .rounding(Rounding::same(8.0))
-                .inner_margin(Margin::symmetric(9.0, 5.0))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::symmetric(9, 5))
+                .stroke_inside()
                 .show(ui, |ui| {
                     ui.set_width((bar_w - 18.0).max(90.0));
                     ui.horizontal(|ui| {
@@ -1479,7 +1482,7 @@ impl ZaloGuiApp {
                         let edit_w = (ui.available_width() - if has_q { 22.0 } else { 4.0 }).max(60.0);
                         ui.add(
                             egui::TextEdit::singleline(&mut self.sticker_store_filter)
-                                .frame(false)
+                                .frame(PLAIN_TEXT_FRAME)
                                 .hint_text("Tìm trong kho nhãn dán Zalo (VD: Zapy, Mèo, Tết…)")
                                 .text_color(pal.text_primary)
                                 .font(role_font(TextRole::Label))
@@ -1512,13 +1515,14 @@ impl ZaloGuiApp {
             let (ref_r, ref_resp) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
             ui.painter().rect_filled(
                 ref_r,
-                Rounding::same(8.0),
+                CornerRadius::same(8),
                 if ref_resp.hovered() { pal.bg_hover } else { pal.bg_input },
             );
             ui.painter().rect_stroke(
                 ref_r,
-                Rounding::same(8.0),
+                CornerRadius::same(8),
                 Stroke::new(1.0_f32, pal.border),
+                egui::StrokeKind::Inside,
             );
             draw_lucide_icon(
                 ui.painter(),
@@ -1572,7 +1576,7 @@ impl ZaloGuiApp {
                         )
                         .fill(pal.bg_input)
                         .stroke(Stroke::new(1.0_f32, pal.border))
-                        .rounding(Rounding::same(8.0)),
+                        .corner_radius(CornerRadius::same(8)),
                     )
                     .on_hover_cursor(CursorIcon::PointingHand)
                     .clicked()
@@ -1646,11 +1650,12 @@ impl ZaloGuiApp {
                             } else {
                                 pal.border
                             };
-                            ui.painter().rect_filled(card_rect, Rounding::same(8.0), card_bg);
+                            ui.painter().rect_filled(card_rect, CornerRadius::same(8), card_bg);
                             ui.painter().rect_stroke(
                                 card_rect,
-                                Rounding::same(8.0),
+                                CornerRadius::same(8),
                                 Stroke::new(1.0_f32, card_border),
+                                egui::StrokeKind::Inside,
                             );
 
                             let ic_rect = Rect::from_min_size(
@@ -1663,7 +1668,7 @@ impl ZaloGuiApp {
                             } else {
                                 ui.painter().rect_filled(
                                     ic_rect,
-                                    Rounding::same(6.0),
+                                    CornerRadius::same(6),
                                     pal.bg_input_track,
                                 );
                                 draw_icon_sticker(
@@ -1757,8 +1762,8 @@ impl ZaloGuiApp {
                                 .strong(),
                         )
                         .fill(if is_sel { pal.bg_selected } else { pal.bg_input_track })
-                        .stroke(Stroke::NONE)
-                        .rounding(Rounding::same(8.0))
+                        .stroke(NO_BUTTON_OUTLINE)
+                        .corner_radius(CornerRadius::same(8))
                         .min_size(Vec2::new(0.0, 26.0));
                         if ui
                             .add(btn)
@@ -1799,7 +1804,7 @@ impl ZaloGuiApp {
                             let (rect, resp) =
                                 ui.allocate_exact_size(Vec2::splat(cell_side), Sense::click());
                             if resp.hovered() {
-                                ui.painter().rect_filled(rect, Rounding::same(8.0), pal.bg_hover);
+                                ui.painter().rect_filled(rect, CornerRadius::same(8), pal.bg_hover);
                             }
                             ui.painter().text(
                                 rect.center(),
@@ -1834,15 +1839,15 @@ impl ZaloGuiApp {
             Stroke::new(1.0_f32, pal.border),
         );
 
-        egui::Frame::none()
+        egui::Frame::new()
             .fill(pal.bg_sidebar)
-            .rounding(Rounding {
-                nw: 0.0,
-                ne: 0.0,
-                sw: 12.0,
-                se: 12.0,
+            .corner_radius(CornerRadius {
+                nw: 0,
+                ne: 0,
+                sw: 12,
+                se: 12,
             })
-            .inner_margin(Margin::symmetric(10.0, 5.0))
+            .inner_margin(Margin::symmetric(10, 5))
             .show(ui, |ui| {
                 ui.set_width((popover_w - 20.0).max(160.0));
                 ui.set_height(34.0);
@@ -1853,14 +1858,15 @@ impl ZaloGuiApp {
                     let (pop_r, pop_resp) =
                         ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
                     if pop_active {
-                        ui.painter().rect_filled(pop_r, Rounding::same(8.0), pal.bg_selected);
+                        ui.painter().rect_filled(pop_r, CornerRadius::same(8), pal.bg_selected);
                         ui.painter().rect_stroke(
                             pop_r,
-                            Rounding::same(8.0),
+                            CornerRadius::same(8),
                             Stroke::new(1.5_f32, pal.primary),
+                            egui::StrokeKind::Middle,
                         );
                     } else if pop_resp.hovered() {
-                        ui.painter().rect_filled(pop_r, Rounding::same(8.0), pal.bg_hover);
+                        ui.painter().rect_filled(pop_r, CornerRadius::same(8), pal.bg_hover);
                     }
                     draw_lucide_icon(
                         ui.painter(),
@@ -1881,7 +1887,7 @@ impl ZaloGuiApp {
                         ui.allocate_exact_size(Vec2::new(20.0, 34.0), Sense::click());
                     let left_resp = left_resp.widen_hit(ui);
                     if left_resp.hovered() {
-                        ui.painter().rect_filled(left_r, Rounding::same(6.0), pal.bg_hover);
+                        ui.painter().rect_filled(left_r, CornerRadius::same(6), pal.bg_hover);
                     }
                     draw_lucide_icon(
                         ui.painter(),
@@ -1999,7 +2005,7 @@ impl ZaloGuiApp {
                         ui.allocate_exact_size(Vec2::new(20.0, 34.0), Sense::click());
                     let right_resp = right_resp.widen_hit(ui);
                     if right_resp.hovered() {
-                        ui.painter().rect_filled(right_r, Rounding::same(6.0), pal.bg_hover);
+                        ui.painter().rect_filled(right_r, CornerRadius::same(6), pal.bg_hover);
                     }
                     draw_lucide_icon(
                         ui.painter(),
@@ -2022,7 +2028,7 @@ impl ZaloGuiApp {
                     if store_active || add_resp.hovered() {
                         ui.painter().rect_filled(
                             add_r,
-                            Rounding::same(8.0),
+                            CornerRadius::same(8),
                             if store_active { pal.bg_selected } else { pal.bg_hover },
                         );
                     }
@@ -2094,7 +2100,7 @@ impl ZaloGuiApp {
                             if cell_resp.hovered() {
                                 ui.painter().rect_filled(
                                     cell_rect,
-                                    Rounding::same(8.0),
+                                    CornerRadius::same(8),
                                     pal.bg_hover,
                                 );
                             }
@@ -2108,7 +2114,7 @@ impl ZaloGuiApp {
                             } else {
                                 ui.painter().rect_filled(
                                     cell_rect.shrink(8.0),
-                                    Rounding::same(8.0),
+                                    CornerRadius::same(8),
                                     pal.bg_input_track,
                                 );
                             }
@@ -2297,21 +2303,22 @@ impl ZaloGuiApp {
         let is_loading_live = !self.composer_sticker_loading.is_empty();
         let selected_idx = self.acct.composer.composer_sticker_selected;
 
-        egui::Area::new(Id::new("zalo_contextual_sticker_popover"))
+        egui::Area::new(Id::unique("zalo_contextual_sticker_popover"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .show(ctx, |ui| {
-                egui::Frame::none()
+                egui::Frame::new()
                     .fill(pal.bg_elevated)
                     .stroke(Stroke::new(1.0_f32, pal.border))
-                    .rounding(Rounding::same(12.0))
+                    .corner_radius(CornerRadius::same(12))
                     .shadow(egui::epaint::Shadow {
-                        offset: Vec2::new(0.0, 4.0),
-                        blur: 14.0,
-                        spread: 0.0,
+                        offset: [0, 4],
+                        blur: 14,
+                        spread: 0,
                         color: Color32::from_black_alpha(if pal.is_dark { 100 } else { 32 }),
                     })
-                    .inner_margin(Margin::symmetric(14.0, 7.0))
+                    .inner_margin(Margin::symmetric(14, 7))
+                    .stroke_inside()
                     .show(ui, |ui| {
                         let inner_w = (strip_w - 28.0).max(160.0);
                         ui.set_width(inner_w);
@@ -2356,7 +2363,7 @@ impl ZaloGuiApp {
                                             if hovered || is_kb_sel {
                                                 ui.painter().rect_filled(
                                                     cell_rect,
-                                                    Rounding::same(10.0),
+                                                    CornerRadius::same(10),
                                                     if is_kb_sel {
                                                         pal.primary.linear_multiply(0.18)
                                                     } else {
@@ -2365,13 +2372,14 @@ impl ZaloGuiApp {
                                                 );
                                                 ui.painter().rect_stroke(
                                                     cell_rect,
-                                                    Rounding::same(10.0),
+                                                    CornerRadius::same(10),
                                                     Stroke::new(1.3_f32, pal.primary),
+                                                    egui::StrokeKind::Middle,
                                                 );
                                             }
 
                                             if let Some(tex) = self.sticker_textures.get(&key) {
-                                                let [tw, th] = tex.size();
+                                                let [tw, th] = tex.resolution();
                                                 let tw_f = (tw.max(1)) as f32;
                                                 let th_f = (th.max(1)) as f32;
                                                 let box_side = if hovered || is_kb_sel {
@@ -2399,7 +2407,7 @@ impl ZaloGuiApp {
                                             } else {
                                                 ui.painter().rect_filled(
                                                     cell_rect.shrink(6.0),
-                                                    Rounding::same(8.0),
+                                                    CornerRadius::same(8),
                                                     pal.bg_elevated,
                                                 );
                                                 ui.painter().text(
@@ -2621,8 +2629,8 @@ fn sticker_mode_tab_btn(
             .strong(),
     )
     .fill(if active { pal.bg_selected } else { Color32::TRANSPARENT })
-    .stroke(Stroke::NONE)
-    .rounding(Rounding::same(8.0))
+    .stroke(NO_BUTTON_OUTLINE)
+    .corner_radius(CornerRadius::same(8))
     .min_size(Vec2::new(0.0, 28.0));
     ui.add(btn).on_hover_cursor(CursorIcon::PointingHand)
 }
@@ -2644,10 +2652,10 @@ fn render_pack_subheader(
                 .strong(),
         );
         if count > 0 {
-            egui::Frame::none()
+            egui::Frame::new()
                 .fill(pal.bg_input_track)
-                .rounding(Rounding::same(6.0))
-                .inner_margin(Margin::symmetric(6.0, 1.5))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(Margin::symmetric(6, 2))
                 .show(ui, |ui| {
                     ui.label(
                         RichText::new(count.to_string())
@@ -2665,8 +2673,8 @@ fn render_pack_subheader(
                         .strong(),
                 )
                 .fill(pal.soft_tint(pal.danger))
-                .stroke(Stroke::NONE)
-                .rounding(Rounding::same(6.0))
+                .stroke(NO_BUTTON_OUTLINE)
+                .corner_radius(CornerRadius::same(6))
                 .min_size(Vec2::new(0.0, 22.0));
                 if ui
                     .add(del_btn)
@@ -2691,14 +2699,15 @@ fn paint_dock_pack_tile(
     pal: &ThemePalette,
 ) {
     if active {
-        painter.rect_filled(rect, Rounding::same(8.0), pal.bg_selected);
+        painter.rect_filled(rect, CornerRadius::same(8), pal.bg_selected);
         painter.rect_stroke(
             rect,
-            Rounding::same(8.0),
+            CornerRadius::same(8),
             Stroke::new(1.5_f32, pal.primary),
+            egui::StrokeKind::Middle,
         );
     } else if hovered {
-        painter.rect_filled(rect, Rounding::same(8.0), pal.bg_hover);
+        painter.rect_filled(rect, CornerRadius::same(8), pal.bg_hover);
     }
     if let Some(tex) = tex {
         paint_aspect_texture(painter, tex, rect, 26.0);
@@ -2718,7 +2727,7 @@ fn paint_aspect_texture(
     container: Rect,
     max_side: f32,
 ) {
-    let [tw, th] = tex.size();
+    let [tw, th] = tex.resolution();
     let tw_f = tw.max(1) as f32;
     let th_f = th.max(1) as f32;
     let scale = (max_side / tw_f).min(max_side / th_f);

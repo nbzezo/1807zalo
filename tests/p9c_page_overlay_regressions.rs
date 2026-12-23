@@ -123,7 +123,7 @@ fn one_handler_runs_before_the_shortcuts_and_closes_the_top_overlay() {
     assert!(handler.contains("self.overlays.sync(&open)"));
     assert!(handler.contains("self.overlays.top()"));
     assert!(handler.contains("consume_key(egui::Modifiers::NONE, Key::Escape)"));
-    assert!(handler.contains("any_popup_open()"), "egui popups keep their own Esc");
+    assert!(handler.contains("Popup::is_any_open(ctx)"), "egui popups keep their own Esc");
     assert!(handler.contains("self.ime_active"));
     let close = body(&ws, "close_overlay");
     for variant in ["Settings", "ImageViewer", "QuickSwitch", "LabelManager", "TaskCapture", "InfoDrawer"] {
