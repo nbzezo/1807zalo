@@ -203,7 +203,8 @@ fn the_steps_are_ordered_and_end_at_the_current_version() {
     let versions: Vec<i64> = STEPS.iter().map(|s| s.version).collect();
     assert!(versions.windows(2).all(|w| w[0] < w[1]), "{versions:?}");
     assert_eq!(versions.last().copied(), Some(SCHEMA_VERSION));
-    assert_eq!(SCHEMA_VERSION, 14, "the sender name and unread indexes add exactly one step");
+    assert_eq!(SCHEMA_VERSION, 15, "the Cloud folders add exactly one step");
+    assert!(!store_migration::needs_backup(14), "v14 -> v15 only adds tables and a trigger");
     assert!(!store_migration::needs_backup(13), "v13 -> v14 only adds a table, indexes and triggers");
     assert!(!store_migration::needs_backup(10), "v10 -> v11 only adds tables");
     assert!(!store_migration::needs_backup(11), "v11 -> v12 only adds columns");

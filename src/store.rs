@@ -1022,6 +1022,7 @@ impl MessageStore {
         Self::ensure_edit_history_schema(conn)?;
         Self::ensure_script_schema(conn)?;
         crate::labels::ensure_schema(conn)?;
+        crate::cloud_library::ensure_schema(conn)?;
         crate::outbox::apply_schema(conn)?;
         crate::personal_notes::apply_schema(conn)?;
         crate::personal_tasks::apply_schema(conn)?;
@@ -1490,6 +1491,7 @@ impl MessageStore {
             14 => {
                 conn.execute_batch(SENDER_NAMES_SCHEMA)?;
             }
+            15 => {}
             other => anyhow::bail!("unknown schema step {other} (from v{from})"),
         }
         Ok(())

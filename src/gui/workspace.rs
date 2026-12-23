@@ -6497,6 +6497,95 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Play a chat video: from the local copy, or once it is downloaded.
+    pub(super) fn open_video_player(
+        &mut self,
+        url: String,
+        title: String,
+        sender: String,
+        time: String,
+        thumb_key: Option<String>,
+    ) {
+        let hash = crate::crypto::md5_hex(&url);
+        let temp_path = crate::storage_manager::ensure_media_category_dir(
+            &self.user_uin,
+            crate::storage_manager::MediaCategory::Videos,
+        )
+        .join(format!("zlite_video_{hash}.mp4"));
+        let is_cached = temp_path.exists()
+            && std::fs::metadata(&temp_path).map(|m| m.len() > 0).unwrap_or(false);
+        let cached_path = if is_cached { Some(temp_path.clone()) } else { None };
+
+        self.acct.dialogs.video_player = Some(VideoPlayerModal {
+            url: url.clone(),
+            title,
+            sender,
+            time,
+            thumb_key,
+            is_downloaded: is_cached,
+            is_downloading: !is_cached,
+            play_on_download: !is_cached,
+            cached_path,
+        });
+
+        if is_cached {
+            let _ = open_external_url(temp_path.to_str().unwrap_or(&url));
+            self.show_toast("🎬 Đang phát video bằng Windows Media Player…");
+        } else if !url.is_empty()
+            && (url.starts_with("http://") || url.starts_with("https://"))
+        {
+            self.show_toast("⏳ Đang tải video để phát…");
+            let url_clone = url.clone();
+            let target_path = temp_path;
+            std::thread::spawn(move || {
+                let Some(proxy) = applied_proxy_blocking() else {
+                    crate::logger::log_sync("video download: applied proxy unknown, not connecting");
+                    return;
+                };
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build();
+                if let Ok(rt) = rt {
+                    rt.block_on(async {
+                        let client = crate::session::proxied_client_builder(proxy.as_deref())
+                            .and_then(|b| Ok(b.timeout(std::time::Duration::from_secs(60)).build()?));
+                        if client.is_err() {
+                            crate::logger::log_sync("video download: proxy_config");
+                        }
+                        if let Ok(client) = client {
+                            if let Ok(resp) = client.get(&url_clone).send().await {
+                                if resp.status().is_success() {
+                                    if let Ok(bytes) = resp.bytes().await {
+                                        if !bytes.is_empty() {
+                                            let _ = std::fs::write(&target_path, &bytes);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+        }
+    }
+
+    /// Download a chat attachment into the download folder.
+    pub(super) fn download_chat_file(&mut self, url: String, file_name: String) {
+        self.show_toast(format!(
+            "⏳ Đang tải tập tin \"{file_name}\"…"
+        ));
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::DownloadFile {
+                origin: self.stamp(),
+                url,
+                file_name,
+                download_dir: self.settings.download_dir.clone(),
+                target: None,
+                backup_scope: backup_media_scope(),
+            });
+        }
+    }
+
     /// Central chat area: header, message stream and composer.
     fn render_chat_central(
         &mut self,
@@ -6629,6 +6718,7 @@ impl ZaloGuiApp {
                         });
                     } else {
                     let is_cloud_thread = thread_name.contains("Cloud của tôi");
+                    let show_cloud_library = self.cloud_library_shown(&thread_id, is_group);
                     let is_system_thread = !is_group
                         && !is_cloud_thread
                         && (selected_is_oa
@@ -6712,6 +6802,16 @@ impl ZaloGuiApp {
                                 }
                                 hdr_actions.push((super::responsive::HeaderAction::Vanish, hdr_btn));
                                 hdr_actions.push((super::responsive::HeaderAction::Search, hdr_btn));
+                                let view_labels = self.is_own_cloud(&thread_id, is_group).then(|| {
+                                    if header_compact {
+                                        ["Tin nhắn".to_owned(), "Kho".to_owned()]
+                                    } else {
+                                        [format!("{} Tin nhắn", lucide::MESSAGE_SQUARE), format!("{} Kho", lucide::FOLDER)]
+                                    }
+                                });
+                                let view_switch_w = view_labels
+                                    .as_ref()
+                                    .map_or(0.0, |labels| controls::segmented_width(ui, labels) + hdr_gap + 6.0);
                                 let title_w = ui.fonts_mut(|f| {
                                     f.layout_no_wrap(thread_name.clone(), role_font(TextRole::Title), Color32::WHITE)
                                         .size()
@@ -6722,7 +6822,7 @@ impl ZaloGuiApp {
                                     title_w.min(super::responsive::HEADER_TITLE_MIN_W),
                                     &hdr_actions,
                                     hdr_gap,
-                                    10.0 + if header_narrow { 0.0 } else { 8.0 + hdr_gap },
+                                    10.0 + view_switch_w + if header_narrow { 0.0 } else { 8.0 + hdr_gap },
                                     hdr_btn,
                                 );
                                 let hdr_shows = |a: super::responsive::HeaderAction| hdr_fit.visible.contains(&a);
@@ -7287,6 +7387,10 @@ impl ZaloGuiApp {
                                             },
                                         );
                                     }
+                                    if let Some(labels) = &view_labels {
+                                        ui.add_space(6.0);
+                                        self.cloud_view_switch(ui, pal, labels);
+                                    }
                                     if self.vanish_picker_open {
                                         egui::Area::new(Id::unique(("vanish_picker", &thread_id)))
                                             .order(egui::Order::Foreground)
@@ -7380,7 +7484,9 @@ impl ZaloGuiApp {
                                                     });
                                             });
                                     }
-                                    if search_toggle {
+                                    if search_toggle && show_cloud_library {
+                                        self.focus_cloud_library_search();
+                                    } else if search_toggle {
                                         self.acct.dialogs.in_chat_search_open = !self.acct.dialogs.in_chat_search_open;
                                         if self.acct.dialogs.in_chat_search_open {
                                             self.in_chat_search_focus_pending = true;
@@ -7391,6 +7497,11 @@ impl ZaloGuiApp {
                                 });
                             });
                         });
+                    if show_cloud_library {
+                        self.observe_open_thread_version();
+                        self.render_cloud_library(ui, pal, &thread_id);
+                        return;
+                    }
                     // 1a. Stranger / Pending Friend Request Banner (matching Zalo PC's top relationship bar)
                     if !is_group
                         && !is_cloud_thread
@@ -9114,84 +9225,8 @@ impl ZaloGuiApp {
                                     sender,
                                     time,
                                     thumb_key,
-                                } => {
-                                    let hash = crate::crypto::md5_hex(&url);
-                                    let temp_path = crate::storage_manager::ensure_media_category_dir(
-                                        &self.user_uin,
-                                        crate::storage_manager::MediaCategory::Videos,
-                                    )
-                                    .join(format!("zlite_video_{hash}.mp4"));
-                                    let is_cached = temp_path.exists()
-                                        && std::fs::metadata(&temp_path).map(|m| m.len() > 0).unwrap_or(false);
-                                    let cached_path = if is_cached { Some(temp_path.clone()) } else { None };
-
-                                    self.acct.dialogs.video_player = Some(VideoPlayerModal {
-                                        url: url.clone(),
-                                        title,
-                                        sender,
-                                        time,
-                                        thumb_key,
-                                        is_downloaded: is_cached,
-                                        is_downloading: !is_cached,
-                                        play_on_download: !is_cached,
-                                        cached_path,
-                                    });
-
-                                    if is_cached {
-                                        let _ = open_external_url(temp_path.to_str().unwrap_or(&url));
-                                        self.show_toast("🎬 Đang phát video bằng Windows Media Player…");
-                                    } else if !url.is_empty()
-                                        && (url.starts_with("http://") || url.starts_with("https://"))
-                                    {
-                                        self.show_toast("⏳ Đang tải video để phát…");
-                                        let url_clone = url.clone();
-                                        let target_path = temp_path;
-                                        std::thread::spawn(move || {
-                                            let Some(proxy) = applied_proxy_blocking() else {
-                                                crate::logger::log_sync("video download: applied proxy unknown, not connecting");
-                                                return;
-                                            };
-                                            let rt = tokio::runtime::Builder::new_current_thread()
-                                                .enable_all()
-                                                .build();
-                                            if let Ok(rt) = rt {
-                                                rt.block_on(async {
-                                                    let client = crate::session::proxied_client_builder(proxy.as_deref())
-                                                        .and_then(|b| Ok(b.timeout(std::time::Duration::from_secs(60)).build()?));
-                                                    if client.is_err() {
-                                                        crate::logger::log_sync("video download: proxy_config");
-                                                    }
-                                                    if let Ok(client) = client {
-                                                        if let Ok(resp) = client.get(&url_clone).send().await {
-                                                            if resp.status().is_success() {
-                                                                if let Ok(bytes) = resp.bytes().await {
-                                                                    if !bytes.is_empty() {
-                                                                        let _ = std::fs::write(&target_path, &bytes);
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                });
-                                            }
-                                        });
-                                    }
-                                }
-                                BubbleAction::DownloadFile { url, file_name } => {
-                                    self.show_toast(format!(
-                                        "⏳ Đang tải tập tin \"{file_name}\"…"
-                                    ));
-                                    if let Some(tx) = WORKER_TX.get() {
-                                        let _ = tx.send(WorkerCmd::DownloadFile {
-                                            origin: self.stamp(),
-                                            url,
-                                            file_name,
-                                            download_dir: self.settings.download_dir.clone(),
-                                            target: None,
-                                            backup_scope: backup_media_scope(),
-                                        });
-                                    }
-                                }
+                                } => self.open_video_player(url, title, sender, time, thumb_key),
+                                BubbleAction::DownloadFile { url, file_name } => self.download_chat_file(url, file_name),
                                 BubbleAction::SaveMedia { url, file_name } => {
                                     self.save_media(url, file_name);
                                 }
@@ -14008,6 +14043,7 @@ impl ZaloGuiApp {
             (self.settings_modal_open, Overlay::Settings),
             (d.hidden_pin_modal.is_some(), Overlay::HiddenPin),
             (d.logout_confirm_open, Overlay::LogoutConfirm),
+            (on_chat && self.cloud_folder_dialog_open(), Overlay::CloudFolder),
             (self.acct.profile.shared_labels.manager_open, Overlay::LabelManager),
             (self.quick_switch_open, Overlay::QuickSwitch),
             (self.task_capture_open(), Overlay::TaskCapture),
@@ -14088,6 +14124,7 @@ impl ZaloGuiApp {
             }
             Overlay::HiddenPin => self.acct.dialogs.hidden_pin_modal = None,
             Overlay::LogoutConfirm => self.acct.dialogs.logout_confirm_open = false,
+            Overlay::CloudFolder => self.close_cloud_folder_dialog(),
             Overlay::LabelManager => self.close_label_manager(ctx),
             Overlay::QuickSwitch => {
                 self.quick_switch_open = false;

@@ -18,6 +18,7 @@ pub enum Overlay {
     Schedule,
     DocViewer,
     LogoutConfirm,
+    CloudFolder,
     Forward,
     MentionProfile,
     ImageViewer,

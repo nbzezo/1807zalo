@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thêm mới
+
+- **Kho Cloud**: Hội thoại **Cloud của tôi** có thêm nút **Tin nhắn | Kho** ở đầu khung. Kho hiện ảnh, video, file, link và ghi chú thành danh sách theo ngày, có tìm kiếm, sắp xếp và lọc theo loại. Bạn tạo thư mục rồi kéo mục vào, dùng menu "⋯", hoặc chọn nhiều mục để chuyển một lần. Mỗi mục nằm trong một thư mục; xóa thư mục không xóa tin. Thư mục chỉ lưu trên máy này theo từng tài khoản, không gửi lên Zalo. Kho chỉ hiện tin đã tải về máy; bấm **Tải thêm tin cũ** để lấy thêm.
+
 ### Thay đổi
 
 - **Khung soạn tin gọn hơn**: Ô nhập, công cụ và nút Gửi nằm chung một khung. Công cụ chia nhóm rõ ràng (ảnh, tệp, chụp màn hình | nhãn dán, ghi âm); hẹn giờ đứng cạnh nút Gửi. Nút Gửi đổi sang màu nhấn kèm chữ khi có nội dung, ví dụ "Gửi 2 ảnh".

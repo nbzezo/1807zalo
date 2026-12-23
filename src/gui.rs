@@ -25,6 +25,7 @@ pub mod a11y;
 pub mod a11y_widgets;
 pub mod appearance;
 pub mod chat_culling;
+pub mod cloud_library;
 pub mod connection_banner;
 pub mod focus;
 pub mod navigation;
@@ -1685,6 +1686,11 @@ pub enum GuiEvent {
         kind: crate::store_writes::StoreWriteKind,
         result: Result<crate::store_writes::StoreWritten, String>,
     },
+    /// A read or folder change of the Cloud library, back from the store writer.
+    CloudLibrary {
+        origin: crate::account_manager::AccountStamp,
+        event: cloud_library::CloudLibraryEvent,
+    },
     /// A personal-note write queued by `queue_note_job`, back from the store writer.
     NoteJobDone {
         origin: crate::account_manager::AccountStamp,
@@ -2378,6 +2384,8 @@ pub(crate) struct AppSettings {
     #[serde(default)]
     pub(crate) print_options: crate::image_print::PrintOptions,
     info_drawer_open: bool,
+    /// The Cloud conversation shows as folders ("Kho") instead of messages.
+    cloud_library_view: bool,
     /// User collapsed the labeled source list into the icon rail (wide windows only).
     nav_collapsed: bool,
 }
@@ -2481,6 +2489,7 @@ impl Default for AppSettings {
             llm_model: String::new(),
             print_options: crate::image_print::PrintOptions::default(),
             info_drawer_open: false,
+            cloud_library_view: false,
             nav_collapsed: false,
         }
     }
@@ -6809,6 +6818,7 @@ impl ZaloGuiApp {
         self.persist_ledger.reset();
         if clears(why, ResetGroup::ThreadData) {
             self.acct.thread_data = account_state::ThreadDataState::default();
+            self.acct.cloud_library = cloud_library::CloudLibraryState::default();
             self.history_jump.cancel();
             self.pin_tracker.clear();
             self.clear_chat_view_caches();
@@ -9613,6 +9623,7 @@ impl ZaloGuiApp {
             GuiEvent::StoreWriteDone { origin, kind, result } => {
                 self.apply_store_write(&origin, kind, result);
             }
+            GuiEvent::CloudLibrary { origin, event } => self.apply_cloud_library_event(&origin, event),
             GuiEvent::NoteJobDone { origin, done } => {
                 self.apply_note_job(&origin, done);
             }

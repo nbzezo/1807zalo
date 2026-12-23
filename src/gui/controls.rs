@@ -134,6 +134,16 @@ pub(super) fn icon_button(
     .inner
 }
 
+/// Widest a [`segmented`] track with `labels` gets, for callers that budget a header row.
+pub(super) fn segmented_width(ui: &egui::Ui, labels: &[String]) -> f32 {
+    let font = role_font_weighted(TextRole::Label, Weight::SemiBold);
+    let text: f32 = labels
+        .iter()
+        .map(|label| ui.painter().layout_no_wrap(label.clone(), font.clone(), Color32::WHITE).size().x)
+        .sum();
+    text + labels.len() as f32 * (2.0 * SEGMENT_PAD_X + SEGMENT_TRACK_PAD) + SEGMENT_TRACK_PAD
+}
+
 /// Mutually exclusive choices on one track (Danh sách | Lịch, Ngày | Tuần | Tháng). Returns
 /// true when the user picked a different option this frame.
 pub(super) fn segmented<T: PartialEq + Copy>(

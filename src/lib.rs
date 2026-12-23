@@ -9,6 +9,7 @@ pub mod background_accounts;
 pub mod backup;
 /// Temporary local recovery of an authorized Desktop backup key.
 pub mod backup_recovery;
+pub mod cloud_library;
 pub mod call;
 pub mod call_card;
 pub mod call_recording;

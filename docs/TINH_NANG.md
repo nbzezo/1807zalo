@@ -63,6 +63,7 @@ Cột **Issue** trỏ tới nơi đang theo dõi. Nếu issue đã đóng, tính
 | Tính năng | Trạng thái | Ghi chú | Issue |
 |---|---|---|---|
 | Danh sách hội thoại (bạn bè, nhóm, Cloud của tôi) | ✅ | Tự động thử qua danh sách host dự phòng khi một domain trả 404/lỗi mạng | [#22](https://github.com/ctdoteam1110/ctdozlite/issues/22), [#27](https://github.com/ctdoteam1110/ctdozlite/issues/27) |
+| Kho Cloud (Cloud của tôi theo thư mục) | ✅ | Nút Tin nhắn / Kho; tìm, lọc theo loại, thư mục, kéo thả, chọn nhiều. Thư mục lưu trên máy theo tài khoản (`cloud_folders`, `cloud_folder_items`), không đồng bộ lên Zalo; chỉ gồm tin đã tải về máy | |
 | Tên nhóm và ảnh đại diện nhóm | ✅ | Đồng bộ đầy đủ qua `getAllGroups` + `getGroupInfo` | [#8](https://github.com/ctdoteam1110/ctdozlite/issues/8) |
 | Quản lý hội thoại (Ghim / Tắt thông báo / Hộp thư Ưu tiên-Khác / Xoá lịch sử) | ✅ | Đồng bộ tắt thông báo 2 chiều theo Zalo PC (`#269`), đồng bộ hộp thư Ưu tiên / Khác (`#260`) & menu chuột phải | [#5](https://github.com/ctdoteam1110/ctdozlite/issues/5), [#260](https://github.com/ctdoteam1110/ctdozlite/pull/260), [#269](https://github.com/ctdoteam1110/ctdozlite/pull/269) |
 | Nhận tin nhắn mới theo thời gian thực | ✅ | Polling trong worker + WebSocket | [#28](https://github.com/ctdoteam1110/ctdozlite/issues/28) |

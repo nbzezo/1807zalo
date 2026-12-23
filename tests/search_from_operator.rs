@@ -136,7 +136,7 @@ fn step_14_backfills_names_of_an_older_database() {
         )
         .unwrap();
     let report = store.migrate().unwrap();
-    assert_eq!((report.from, report.to), (13, 14));
+    assert_eq!((report.from, report.to), (13, zalo_rust::store_migration::SCHEMA_VERSION));
     assert!(report.backup.is_none());
     assert_eq!(names(&store).len(), 6, "every distinct non-empty name");
     let unread_index: i64 = store

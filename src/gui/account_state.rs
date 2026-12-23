@@ -14,6 +14,8 @@ pub(crate) struct AccountState {
     pub(super) saved: SavedScheduledState,
     pub(super) composer: ComposerState,
     pub(super) drafts: DraftsState,
+    /// "Kho" view of the Cloud conversation; cleared with the thread data.
+    pub(super) cloud_library: cloud_library::CloudLibraryState,
 }
 
 /// Composer drafts per conversation.
