@@ -5,6 +5,15 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Tính năng mới
+
+- **Chọn chu kỳ sao lưu**: Hằng ngày, hằng tuần, hằng tháng hoặc chỉ khi bạn bấm. Nút **Sao lưu ngay** luôn dùng được, dù chọn chu kỳ nào.
+- **Trang Sao lưu riêng trong Cài đặt**: Trên cùng cho biết dữ liệu đã được sao lưu chưa, lần gần nhất và lần tới. Thiết lập chỉ còn hai bước. Danh sách các bản sao lưu có nút **Khôi phục…** ngay từng dòng, và khôi phục xong có nút **Mở lại ngay**.
+
+### Thay đổi
+
+- **Lỗi cấu hình Google Drive** nay ghi rõ là chưa bật Google Drive API hay sai mã kết nối.
+
 ## [0.23.0] - 2026-12-23
 
 ### Tính năng mới

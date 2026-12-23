@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use zalo_rust::local_backup::{
-    apply_pending_in, check_new_password, create, discard_pending, is_pending, remove_copies,
+    apply_pending_in, create, discard_pending, is_pending, missing_password_chars, remove_copies,
     restore, user_message, AccountPaths, BackupOptions, BackupSummary, RestoreSummary,
 };
 use zalo_rust::store::{MessageStore, StoredMessage};
@@ -214,9 +214,8 @@ fn an_interrupted_swap_finishes_on_the_next_start_and_can_be_discarded_before() 
 
 #[test]
 fn password_rules() {
-    assert!(check_new_password("ngắn", "ngắn").is_err());
-    assert!(check_new_password(PASSWORD, "khác hẳn nhau").is_err());
-    assert!(check_new_password(PASSWORD, PASSWORD).is_ok());
+    assert_eq!(missing_password_chars("ngắn"), 6);
+    assert_eq!(missing_password_chars(PASSWORD), 0);
 }
 
 #[test]

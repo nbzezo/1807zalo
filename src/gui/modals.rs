@@ -9,7 +9,7 @@ fn settings_btn_fill_secondary(pal: &ThemePalette) -> Color32 {
     }
 }
 
-fn settings_btn_primary(
+pub(super) fn settings_btn_primary(
     ui: &mut egui::Ui,
     label: impl Into<String>,
     pal: &ThemePalette,
@@ -28,7 +28,7 @@ fn settings_btn_primary(
     ui.add(btn).on_hover_cursor(CursorIcon::PointingHand)
 }
 
-fn settings_btn_secondary(
+pub(super) fn settings_btn_secondary(
     ui: &mut egui::Ui,
     label: impl Into<String>,
     pal: &ThemePalette,
@@ -70,7 +70,7 @@ fn settings_btn_accent(
     ui.add(btn).on_hover_cursor(CursorIcon::PointingHand)
 }
 
-fn settings_btn_danger(
+pub(super) fn settings_btn_danger(
     ui: &mut egui::Ui,
     label: impl Into<String>,
     pal: &ThemePalette,
@@ -89,7 +89,7 @@ fn settings_btn_danger(
     ui.add(btn).on_hover_cursor(CursorIcon::PointingHand)
 }
 
-fn settings_pill_btn(
+pub(super) fn settings_pill_btn(
     ui: &mut egui::Ui,
     label: &str,
     selected: bool,
@@ -140,7 +140,7 @@ struct ToastCard {
     click: Option<ToastClick>,
 }
 
-fn settings_card_frame(pal: &ThemePalette) -> egui::Frame {
+pub(super) fn settings_card_frame(pal: &ThemePalette) -> egui::Frame {
     egui::Frame::new()
         .fill(pal.bg_elevated)
         .stroke(Stroke::new(
@@ -172,6 +172,7 @@ fn settings_tab_from_search(tab: super::settings_search::SearchTab) -> SettingsT
         S::Account => SettingsTab::Account,
         S::Privacy => SettingsTab::Privacy,
         S::Sync => SettingsTab::Sync,
+        S::Backup => SettingsTab::Backup,
         S::DataStorage => SettingsTab::DataStorage,
         S::Appearance => SettingsTab::Appearance,
         S::Notifications => SettingsTab::Notifications,
@@ -227,7 +228,7 @@ fn settings_section_header(
     ui.add_space(6.0);
 }
 
-fn settings_row_divider(ui: &mut egui::Ui, width: f32, pal: &ThemePalette) {
+pub(super) fn settings_row_divider(ui: &mut egui::Ui, width: f32, pal: &ThemePalette) {
     ui.add_space(6.0);
     let (r, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), Sense::hover());
     ui.painter().line_segment(
@@ -240,7 +241,7 @@ fn settings_row_divider(ui: &mut egui::Ui, width: f32, pal: &ThemePalette) {
     ui.add_space(6.0);
 }
 
-fn settings_toggle_row(
+pub(super) fn settings_toggle_row(
     ui: &mut egui::Ui,
     card_w: f32,
     title: &str,
@@ -278,7 +279,7 @@ fn settings_toggle_row(
     toggle_resp.unwrap_or_else(|| ui.allocate_response(Vec2::ZERO, Sense::hover()))
 }
 
-fn settings_radio_row(
+pub(super) fn settings_radio_row(
     ui: &mut egui::Ui,
     card_w: f32,
     selected: bool,
@@ -3122,6 +3123,7 @@ impl ZaloGuiApp {
                                                     ],
                                                     &[
                                                         (SettingsTab::Sync, lucide::REFRESH, "Đồng bộ tin nhắn"),
+                                                        (SettingsTab::Backup, lucide::SHIELD_CHECK, "Sao lưu"),
                                                         (SettingsTab::DataStorage, lucide::FOLDER_OPEN, "Quản lý dữ liệu"),
                                                         (SettingsTab::Update, lucide::SPARKLES, "Cập nhật"),
                                                     ],
@@ -3294,6 +3296,7 @@ impl ZaloGuiApp {
                                     SettingsTab::Account => "Quản lý tài khoản",
                                     SettingsTab::Privacy => "Quyền riêng tư",
                                     SettingsTab::Sync => "Đồng bộ tin nhắn",
+                                    SettingsTab::Backup => "Sao lưu",
                                     SettingsTab::DataStorage => "Quản lý dữ liệu",
                                     SettingsTab::Appearance => "Giao diện",
                                     SettingsTab::Notifications => "Thông báo",
@@ -3385,6 +3388,9 @@ impl ZaloGuiApp {
                                                         }
                                                         SettingsTab::Sync => {
                                                             self.settings_tab_sync(ui, pal, inner_w, card_w, &mut acts);
+                                                        }
+                                                        SettingsTab::Backup => {
+                                                            self.settings_tab_backup(ctx, ui, pal, card_w);
                                                         }
                                                         SettingsTab::DataStorage => {
                                                             self.settings_tab_data_storage(ctx, ui, pal, inner_w, card_w, &mut acts);
@@ -4875,450 +4881,6 @@ impl ZaloGuiApp {
                 }
             }
         });
-
-        self.settings_local_backup(ui, pal, inner_w, card_w);
-    }
-
-    /// Encrypted backup file and its restore.
-    fn settings_local_backup(
-        &mut self,
-        ui: &mut egui::Ui,
-        pal: &ThemePalette,
-        inner_w: f32,
-        card_w: f32,
-    ) {
-        let idle = self.backup_operation.is_none();
-        let ready = idle && self.is_logged_in && !self.user_uin.is_empty();
-        let password_field = |ui: &mut egui::Ui, value: &mut String, hint: &str| {
-            ui.add_enabled(
-                ready,
-                egui::TextEdit::singleline(value)
-                    .desired_width((card_w - 40.0).min(360.0))
-                    .password(true)
-                    .hint_text(hint),
-            );
-        };
-
-        ui.add_space(16.0);
-        settings_section_header(ui, inner_w, "Sao lưu mã hóa", None, None, pal);
-        settings_card_frame(pal).show(ui, |ui| {
-            ui.set_min_width(card_w);
-            ui.set_max_width(card_w);
-            ui.label(
-                RichText::new("Lưu tin nhắn, ghi chú, công việc và nhãn của tài khoản này vào một tệp có mật khẩu. Bạn có thể đặt tệp trong thư mục Google Drive hoặc OneDrive.")
-                    .color(pal.text_primary)
-                    .role(TextRole::Body),
-            );
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("Quên mật khẩu thì không ai mở được tệp. Bản sao lưu không chứa phiên đăng nhập và cài đặt ứng dụng.")
-                    .color(pal.text_muted)
-                    .role(TextRole::Caption),
-            );
-            ui.add_space(8.0);
-            password_field(ui, &mut self.local_backup.password, "Mật khẩu sao lưu (ít nhất 10 ký tự)");
-            ui.add_space(6.0);
-            password_field(ui, &mut self.local_backup.confirmation, "Nhập lại mật khẩu");
-            ui.add_space(6.0);
-            ui.add_enabled(
-                ready,
-                egui::Checkbox::new(
-                    &mut self.local_backup.include_media,
-                    RichText::new("Kèm ảnh, video, tệp và ghi âm đã lưu trên máy").role(TextRole::Body),
-                ),
-            );
-            ui.add_space(8.0);
-            let check = crate::local_backup::check_new_password(
-                &self.local_backup.password,
-                &self.local_backup.confirmation,
-            );
-            ui.add_enabled_ui(ready && check.is_ok(), |ui| {
-                if settings_btn_primary(ui, "Tạo bản sao lưu…", pal).clicked() {
-                    let password = std::mem::take(&mut self.local_backup.password);
-                    self.local_backup.confirmation = Default::default();
-                    let include_media = self.local_backup.include_media;
-                    self.start_local_backup("Đang chọn nơi lưu…", |operation| {
-                        WorkerCmd::CreateLocalBackup { password, include_media, operation }
-                    });
-                }
-            });
-            if let Err(reason) = check {
-                if !self.local_backup.password.is_empty() {
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(reason).color(pal.text_muted).role(TextRole::Caption));
-                }
-            }
-        });
-
-        self.settings_auto_backup(ui, pal, inner_w, card_w, ready);
-
-        ui.add_space(16.0);
-        settings_section_header(ui, inner_w, "Khôi phục từ bản sao lưu", None, None, pal);
-        settings_card_frame(pal).show(ui, |ui| {
-            ui.set_min_width(card_w);
-            ui.set_max_width(card_w);
-            ui.label(
-                RichText::new("Đăng nhập đúng tài khoản đã sao lưu. Tin nhắn trong tệp được gộp với tin đang có; ghi chú, công việc và nhãn hiện tại được thay bằng bản trong tệp.")
-                    .color(pal.text_primary)
-                    .role(TextRole::Body),
-            );
-            ui.add_space(8.0);
-            let uin = self.user_uin.clone();
-            let known = self.local_backup.pending.as_ref().filter(|(owner, _)| *owner == uin);
-            let pending = known.map_or_else(
-                || {
-                    crate::local_backup::is_pending(
-                        &crate::local_backup::AccountPaths::current(&uin),
-                        &uin,
-                    )
-                },
-                |(_, pending)| *pending,
-            );
-            self.local_backup.pending = Some((uin.clone(), pending));
-            if pending {
-                ui.label(
-                    RichText::new("Hãy thoát hẳn ứng dụng (kể cả ở khay hệ thống) rồi mở lại để hoàn tất khôi phục.")
-                        .color(pal.text_primary)
-                        .role(TextRole::Body)
-                        .strong(),
-                );
-                ui.add_space(8.0);
-                ui.add_enabled_ui(idle, |ui| {
-                    if settings_btn_secondary(ui, "Hủy khôi phục", pal).clicked() {
-                        let paths = crate::local_backup::AccountPaths::current(&uin);
-                        match crate::local_backup::discard_pending(&paths, &uin) {
-                            Ok(()) => {
-                                self.local_backup.pending = Some((uin.clone(), false));
-                                self.local_backup.status = "Đã hủy khôi phục.".into();
-                            }
-                            Err(e) => {
-                                self.local_backup.status = format!("Chưa hủy được khôi phục: {e:#}");
-                            }
-                        }
-                    }
-                });
-            } else {
-                password_field(ui, &mut self.local_backup.restore_password, "Mật khẩu của bản sao lưu");
-                ui.add_space(8.0);
-                let can_restore = ready && !self.local_backup.restore_password.is_empty();
-                ui.add_enabled_ui(can_restore, |ui| {
-                    if settings_btn_secondary(ui, "Chọn tệp và khôi phục…", pal).clicked() {
-                        let password = std::mem::take(&mut self.local_backup.restore_password);
-                        self.start_local_backup("Đang chọn bản sao lưu…", |operation| {
-                            WorkerCmd::RestoreLocalBackup { password, operation }
-                        });
-                    }
-                });
-                self.settings_drive_restore(ui, pal, ready);
-            }
-        });
-
-        if self.local_backup.status.is_empty() {
-            return;
-        }
-        ui.add_space(10.0);
-        ui.horizontal_wrapped(|ui| {
-            if let Some(operation) = &self.backup_operation {
-                ui.spinner();
-                ui.add_enabled_ui(!operation.is_cancelled(), |ui| {
-                    if settings_btn_danger(ui, "Dừng tác vụ", pal).clicked() {
-                        operation.cancel();
-                        self.local_backup.status = "Đang dừng tác vụ…".into();
-                    }
-                });
-            }
-            ui.label(
-                RichText::new(&self.local_backup.status)
-                    .color(pal.text_secondary)
-                    .role(TextRole::Label),
-            );
-        });
-    }
-
-    /// Daily backup to a folder or to Google Drive, with the Drive connection.
-    fn settings_auto_backup(
-        &mut self,
-        ui: &mut egui::Ui,
-        pal: &ThemePalette,
-        inner_w: f32,
-        card_w: f32,
-        ready: bool,
-    ) {
-        use crate::auto_backup::{self, Destination};
-        let uin = self.user_uin.clone();
-        let root = crate::account_manager::accounts_dir();
-        if self.local_backup.auto.is_none() && !uin.is_empty() {
-            let loaded = auto_backup::load(&root, &uin).map(|c| c.view());
-            if let Ok(view) = &loaded {
-                if self.local_backup.auto_folder.is_none() {
-                    self.local_backup.auto_folder.clone_from(&view.folder);
-                }
-            }
-            self.local_backup.auto = Some(loaded.map_err(|e| format!("{e:#}")));
-        }
-        let Some(auto) = self.local_backup.auto.clone() else { return };
-
-        ui.add_space(16.0);
-        settings_section_header(ui, inner_w, "Tự động sao lưu", None, None, pal);
-        settings_card_frame(pal).show(ui, |ui| {
-            ui.set_min_width(card_w);
-            ui.set_max_width(card_w);
-            let view = match auto {
-                Ok(view) => view,
-                Err(reason) => {
-                    ui.label(RichText::new(reason).color(pal.text_primary).role(TextRole::Body));
-                    ui.add_space(8.0);
-                    ui.add_enabled_ui(ready, |ui| {
-                        if settings_btn_secondary(ui, "Thiết lập lại từ đầu", pal).clicked() {
-                            if let Err(e) = auto_backup::remove(&root, &uin) {
-                                self.local_backup.status = format!("Chưa thiết lập lại được: {e:#}");
-                            }
-                            self.local_backup.auto = None;
-                        }
-                    });
-                    return;
-                }
-            };
-            ui.label(
-                RichText::new(format!(
-                    "Mỗi ngày tạo một bản sao lưu mã hóa khi ứng dụng đang mở và giữ {} bản mới nhất của máy này.",
-                    auto_backup::KEEP
-                ))
-                .color(pal.text_primary)
-                .role(TextRole::Body),
-            );
-            ui.add_space(8.0);
-
-            let drive_ready = crate::drive_backup::Credentials::built_in().is_some();
-            match &view.drive_email {
-                Some(email) => {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(
-                            RichText::new(format!("Google Drive: {email}"))
-                                .color(pal.text_primary)
-                                .role(TextRole::Body),
-                        );
-                        ui.add_enabled_ui(ready, |ui| {
-                            if settings_btn_secondary(ui, "Ngắt kết nối", pal).clicked() {
-                                self.start_local_backup("Đang ngắt kết nối…", |operation| {
-                                    WorkerCmd::DisconnectDrive { operation }
-                                });
-                            }
-                        });
-                    });
-                    ui.add_space(8.0);
-                }
-                None if drive_ready => {
-                    ui.add_enabled_ui(ready, |ui| {
-                        if settings_btn_secondary(ui, "Kết nối Google Drive…", pal).clicked() {
-                            self.start_local_backup("Đang mở trình duyệt…", |operation| {
-                                WorkerCmd::ConnectDrive { operation }
-                            });
-                        }
-                    });
-                    ui.label(
-                        RichText::new("Ứng dụng chỉ thấy các tệp do chính nó tạo trên Drive của bạn.")
-                            .color(pal.text_muted)
-                            .role(TextRole::Caption),
-                    );
-                    ui.add_space(8.0);
-                }
-                None => {}
-            }
-
-            if view.enabled {
-                let place = match view.destination {
-                    Destination::Drive => "Google Drive".to_owned(),
-                    Destination::Folder => {
-                        view.folder.as_ref().map(|f| f.display().to_string()).unwrap_or_default()
-                    }
-                };
-                ui.label(
-                    RichText::new(format!("Đang bật. Nơi lưu: {place}"))
-                        .color(pal.text_primary)
-                        .role(TextRole::Body)
-                        .strong(),
-                );
-                let last = chrono::DateTime::from_timestamp(view.last_success, 0)
-                    .filter(|_| view.last_success > 0)
-                    .map_or_else(
-                        || "Chưa có bản nào hoàn tất.".to_owned(),
-                        |t| {
-                            let local = t.with_timezone(&chrono::Local);
-                            format!("Lần gần nhất: {}", local.format("%d/%m/%Y %H:%M"))
-                        },
-                    );
-                ui.label(RichText::new(last).color(pal.text_secondary).role(TextRole::Label));
-                if !view.last_error.is_empty() {
-                    ui.label(
-                        RichText::new(format!("Lần thử gần nhất bị lỗi: {}", view.last_error))
-                            .color(pal.danger)
-                            .role(TextRole::Label),
-                    );
-                }
-                ui.add_space(8.0);
-                ui.add_enabled_ui(ready, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        if settings_btn_primary(ui, "Sao lưu ngay", pal).clicked() {
-                            self.start_local_backup("Đang sao lưu…", |operation| {
-                                WorkerCmd::RunAutoBackup { quiet: false, operation }
-                            });
-                        }
-                        if settings_btn_secondary(ui, "Tắt tự động sao lưu", pal).clicked() {
-                            self.local_backup.status =
-                                match auto_backup::update(&root, &uin, |c| c.disable()) {
-                                    Ok(_) => "Đã tắt tự động sao lưu. Các bản đã tạo vẫn còn.".into(),
-                                    Err(e) => format!("Chưa tắt được: {e:#}"),
-                                };
-                            self.local_backup.auto = None;
-                        }
-                    });
-                });
-                return;
-            }
-
-            if view.drive_email.is_none() {
-                self.local_backup.auto_destination = Destination::Folder;
-            }
-            ui.add_enabled_ui(ready, |ui| {
-                if view.drive_email.is_some() {
-                    ui.radio_value(
-                        &mut self.local_backup.auto_destination,
-                        Destination::Drive,
-                        RichText::new("Lưu lên Google Drive").role(TextRole::Body),
-                    );
-                }
-                ui.radio_value(
-                    &mut self.local_backup.auto_destination,
-                    Destination::Folder,
-                    RichText::new("Lưu vào thư mục trên máy, ổ USB hoặc ổ mạng").role(TextRole::Body),
-                );
-                if self.local_backup.auto_destination == Destination::Folder {
-                    ui.horizontal_wrapped(|ui| {
-                        if settings_btn_secondary(ui, "Chọn thư mục…", pal).clicked() {
-                            self.start_local_backup("Đang chọn thư mục…", |operation| {
-                                WorkerCmd::PickAutoBackupFolder { operation }
-                            });
-                        }
-                        let folder = self.local_backup.auto_folder.as_ref();
-                        ui.label(
-                            RichText::new(folder.map_or_else(
-                                || "Chưa chọn thư mục".to_owned(),
-                                |f| f.display().to_string(),
-                            ))
-                            .color(pal.text_secondary)
-                            .role(TextRole::Label),
-                        );
-                    });
-                }
-                ui.add_space(6.0);
-                for (value, hint) in [
-                    (&mut self.local_backup.auto_password, "Mật khẩu sao lưu (ít nhất 10 ký tự)"),
-                    (&mut self.local_backup.auto_confirmation, "Nhập lại mật khẩu"),
-                ] {
-                    let value: &mut String = value;
-                    ui.add(
-                        egui::TextEdit::singleline(value)
-                            .desired_width((card_w - 40.0).min(360.0))
-                            .password(true)
-                            .hint_text(hint),
-                    );
-                    ui.add_space(6.0);
-                }
-                ui.checkbox(
-                    &mut self.local_backup.auto_include_media,
-                    RichText::new("Kèm ảnh, video, tệp và ghi âm đã lưu trên máy").role(TextRole::Body),
-                );
-            });
-            ui.label(
-                RichText::new("Mật khẩu được mã hóa và giữ trên máy này để tự chạy. Hãy ghi nhớ: máy khác cần mật khẩu này để khôi phục.")
-                    .color(pal.text_muted)
-                    .role(TextRole::Caption),
-            );
-            ui.add_space(8.0);
-            let check = crate::local_backup::check_new_password(
-                &self.local_backup.auto_password,
-                &self.local_backup.auto_confirmation,
-            );
-            let destination = self.local_backup.auto_destination;
-            let placed = destination == Destination::Drive || self.local_backup.auto_folder.is_some();
-            ui.add_enabled_ui(ready && placed && check.is_ok(), |ui| {
-                if settings_btn_primary(ui, "Bật sao lưu hằng ngày", pal).clicked() {
-                    let password = std::mem::take(&mut self.local_backup.auto_password);
-                    self.local_backup.auto_confirmation = Default::default();
-                    let include_media = self.local_backup.auto_include_media;
-                    let folder = self.local_backup.auto_folder.clone();
-                    self.start_local_backup("Đang bật tự động sao lưu…", |operation| {
-                        WorkerCmd::EnableAutoBackup { password, include_media, destination, folder, operation }
-                    });
-                }
-            });
-            if let Err(reason) = check {
-                if !self.local_backup.auto_password.is_empty() {
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(reason).color(pal.text_muted).role(TextRole::Caption));
-                }
-            }
-        });
-    }
-
-    /// The account's backups on the connected Drive, each with its restore button.
-    fn settings_drive_restore(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, ready: bool) {
-        let connected = matches!(&self.local_backup.auto, Some(Ok(view)) if view.drive_email.is_some());
-        if !connected {
-            if crate::drive_backup::Credentials::built_in().is_some() {
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new("Bản sao lưu nằm trên Google Drive? Hãy kết nối Google Drive ở mục Tự động sao lưu phía trên.")
-                        .color(pal.text_muted)
-                        .role(TextRole::Caption),
-                );
-            }
-            return;
-        }
-        ui.add_space(8.0);
-        ui.add_enabled_ui(ready, |ui| {
-            if settings_btn_secondary(ui, "Xem bản sao lưu trên Google Drive", pal).clicked() {
-                self.start_local_backup("Đang tải danh sách…", |operation| {
-                    WorkerCmd::ListDriveBackups { operation }
-                });
-            }
-        });
-        let remote = self.local_backup.remote.clone().unwrap_or_default();
-        if remote.is_empty() {
-            return;
-        }
-        ui.add_space(6.0);
-        ui.label(
-            RichText::new("Nhập mật khẩu của bản sao lưu ở ô trên rồi chọn bản cần khôi phục.")
-                .color(pal.text_muted)
-                .role(TextRole::Caption),
-        );
-        let can_restore = ready && !self.local_backup.restore_password.is_empty();
-        for backup in remote {
-            ui.push_id(&backup.id, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    let made = chrono::DateTime::from_timestamp(backup.created_at, 0)
-                        .map(|t| t.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
-                        .unwrap_or_default();
-                    let size = crate::storage_manager::format_bytes(backup.bytes);
-                    ui.label(
-                        RichText::new(format!("{made} · {size}"))
-                            .color(pal.text_primary)
-                            .role(TextRole::Body),
-                    );
-                    ui.add_enabled_ui(can_restore, |ui| {
-                        if settings_btn_secondary(ui, "Khôi phục", pal).clicked() {
-                            let password = std::mem::take(&mut self.local_backup.restore_password);
-                            let id = backup.id.clone();
-                            self.start_local_backup("Đang tải về từ Google Drive…", |operation| {
-                                WorkerCmd::RestoreDriveBackup { id, password, operation }
-                            });
-                        }
-                    });
-                });
-            });
-        }
     }
 
     fn settings_tab_appearance(

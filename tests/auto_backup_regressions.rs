@@ -1,4 +1,4 @@
-//! Daily backup (`auto_backup`) and the Google Drive client (`drive_backup`). Temporary folders
+//! Scheduled backup (`auto_backup`) and the Google Drive client (`drive_backup`). Temporary folders
 //! and a fake Google on localhost only.
 
 use std::collections::HashMap;
@@ -10,7 +10,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use zalo_rust::auto_backup::{load, remove, update, AutoBackup, Destination, Run, KEEP};
+use zalo_rust::auto_backup::{
+    list_folder, load, percent_progress, progress_fraction, remove, update, AutoBackup,
+    BackupSource, Destination, Period, Run, KEEP,
+};
 use zalo_rust::drive_backup::{connect, Credentials, Drive, Endpoints, Grant, RECONNECT};
 use zalo_rust::local_backup::{restore, AccountPaths, BackupSummary};
 use zalo_rust::store::MessageStore;
@@ -346,6 +349,69 @@ fn is_due_once_a_day_and_an_hour_after_a_failure() {
     assert!(config(true, now - 2 * day, now - 3600).is_due(now));
     // A clock that was ahead must not stop backups for good.
     assert!(config(true, now + 400 * day, now + 400 * day).is_due(now));
+}
+
+#[test]
+fn the_chosen_period_decides_when_a_run_is_due() {
+    let day = 24 * 3600;
+    let now = 1_800_000_000;
+    let due = |period, age: i64| {
+        AutoBackup {
+            enabled: true,
+            period,
+            last_success: now - age,
+            last_attempt: now - age,
+            ..Default::default()
+        }
+        .is_due(now)
+    };
+    for (period, days) in [(Period::Daily, 1), (Period::Weekly, 7), (Period::Monthly, 30)] {
+        assert!(!due(period, days * day - 1), "{period:?}");
+        assert!(due(period, days * day), "{period:?}");
+    }
+    assert!(!due(Period::Manual, 400 * day));
+}
+
+#[test]
+fn settings_saved_before_periods_stay_daily() {
+    let mut old = serde_json::to_value(AutoBackup { enabled: true, ..Default::default() }).unwrap();
+    assert!(old.as_object_mut().unwrap().remove("period").is_some());
+    let config: AutoBackup = serde_json::from_value(old).unwrap();
+    assert!(config.enabled);
+    assert_eq!(config.period, Period::Daily);
+}
+
+#[test]
+fn folder_list_shows_only_this_installation_newest_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, age: u64| {
+        let file = std::fs::File::create(dir.path().join(name)).unwrap();
+        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(age)).unwrap();
+    };
+    write("1807zalo-auto-dev1-a.1807backup", 500);
+    write("1807zalo-auto-dev1-b.1807backup", 100);
+    write("1807zalo-auto-dev2-c.1807backup", 50);
+    write("1807zalo-auto-dev1-d.tmp", 10);
+    let found = list_folder(dir.path(), "dev1").unwrap();
+    let names: Vec<_> = found
+        .iter()
+        .map(|copy| match &copy.source {
+            BackupSource::File(path) => path.file_name().unwrap().to_str().unwrap(),
+            BackupSource::Drive(id) => panic!("{id}"),
+        })
+        .collect();
+    assert_eq!(names, ["1807zalo-auto-dev1-b.1807backup", "1807zalo-auto-dev1-a.1807backup"]);
+    assert!(list_folder(&dir.path().join("không có"), "dev1").is_err());
+}
+
+#[test]
+fn progress_lines_give_their_fraction() {
+    let lines = Mutex::new(Vec::new());
+    let show = |line: &str| lines.lock().unwrap().push(line.to_owned());
+    percent_progress("Đang tải lên…", &show)(1, 2);
+    let line = lines.lock().unwrap().last().unwrap().clone();
+    assert_eq!(progress_fraction(&line), Some(0.5), "{line}");
+    assert_eq!(progress_fraction("Đang chuẩn bị…"), None);
 }
 
 #[test]

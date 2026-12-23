@@ -54,7 +54,7 @@ const PREVIOUS_DIR: &str = "before_restore";
 const TRANSFER_DIR: &str = "drive_transfer";
 
 const DAMAGED: &str = "Tệp sao lưu bị hỏng hoặc bị cắt ngắn";
-const WRONG_PASSWORD: &str = "Sai mật khẩu hoặc tệp sao lưu bị hỏng";
+pub(crate) const WRONG_PASSWORD: &str = "Sai mật khẩu hoặc tệp sao lưu bị hỏng";
 pub(crate) const CANCELLED: &str = "Đã dừng tác vụ";
 
 static STARTUP_NOTICE: Mutex<Option<String>> = Mutex::new(None);
@@ -135,18 +135,10 @@ pub fn default_file_name() -> String {
     )
 }
 
-/// Check a new backup password and its confirmation.
-///
-/// # Errors
-/// Returns the Vietnamese reason the pair is refused.
-pub fn check_new_password(password: &str, confirmation: &str) -> std::result::Result<(), String> {
-    if password.chars().count() < MIN_PASSWORD_CHARS {
-        return Err(format!("Mật khẩu phải có ít nhất {MIN_PASSWORD_CHARS} ký tự"));
-    }
-    if password != confirmation {
-        return Err("Hai lần nhập mật khẩu không khớp".into());
-    }
-    Ok(())
+/// Characters a new backup password still lacks, 0 when it is long enough.
+#[must_use]
+pub fn missing_password_chars(password: &str) -> usize {
+    MIN_PASSWORD_CHARS.saturating_sub(password.chars().count())
 }
 
 /// Text of a failed run for the user: the plain reason when the file or password is at fault,
@@ -154,10 +146,17 @@ pub fn check_new_password(password: &str, confirmation: &str) -> std::result::Re
 #[must_use]
 pub fn user_message(error: &anyhow::Error) -> String {
     let full = format!("{error:#}");
-    [CANCELLED, WRONG_PASSWORD, DAMAGED, crate::drive_backup::RECONNECT]
-        .into_iter()
-        .find(|reason| full.contains(reason))
-        .map_or(full.clone(), str::to_owned)
+    [
+        CANCELLED,
+        WRONG_PASSWORD,
+        DAMAGED,
+        crate::drive_backup::RECONNECT,
+        crate::drive_backup::API_DISABLED,
+        crate::drive_backup::WRONG_CLIENT,
+    ]
+    .into_iter()
+    .find(|reason| full.contains(reason))
+    .map_or(full.clone(), str::to_owned)
 }
 
 struct ChunkCipher {

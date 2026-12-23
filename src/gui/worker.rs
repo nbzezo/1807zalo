@@ -661,49 +661,49 @@ pub enum WorkerCmd {
         key: zeroize::Zeroizing<String>,
         operation: std::sync::Arc<BackupOperation>,
     },
-    /// Ask where to save, then write an encrypted backup of the active account.
-    CreateLocalBackup {
-        password: zeroize::Zeroizing<String>,
-        include_media: bool,
+    /// Ask where to save, then write an extra backup with the saved password.
+    SaveBackupCopy {
         operation: std::sync::Arc<BackupOperation>,
     },
     /// Sign in to Google in the browser and remember the Drive permission.
     ConnectDrive {
+        /// Make a backup right after, for a connection that had expired.
+        then_backup: bool,
         operation: std::sync::Arc<BackupOperation>,
     },
     /// Give the Drive permission back and forget it.
     DisconnectDrive {
         operation: std::sync::Arc<BackupOperation>,
     },
-    /// List the account's backups on Drive.
-    ListDriveBackups {
-        operation: std::sync::Arc<BackupOperation>,
-    },
-    /// Download a backup from Drive, then stage it for the next start.
-    RestoreDriveBackup {
-        id: String,
-        password: zeroize::Zeroizing<String>,
+    /// List the account's backups at `destination`.
+    ListBackups {
+        destination: crate::auto_backup::Destination,
         operation: std::sync::Arc<BackupOperation>,
     },
     /// Ask for the folder of the automatic backups.
-    PickAutoBackupFolder {
+    PickBackupFolder {
         operation: std::sync::Arc<BackupOperation>,
     },
-    /// Save the settings of the automatic backup, turn it on and make the first one.
+    /// Ask for a backup file to restore.
+    PickBackupFile {
+        operation: std::sync::Arc<BackupOperation>,
+    },
+    /// Save the backup settings, turn it on and make the first backup.
     EnableAutoBackup {
         password: zeroize::Zeroizing<String>,
-        include_media: bool,
+        period: crate::auto_backup::Period,
         destination: crate::auto_backup::Destination,
         folder: Option<std::path::PathBuf>,
         operation: std::sync::Arc<BackupOperation>,
     },
-    /// Make one automatic backup; `quiet` when the timer asked for it.
+    /// Make one backup with the saved settings; `quiet` when the timer asked for it.
     RunAutoBackup {
         quiet: bool,
         operation: std::sync::Arc<BackupOperation>,
     },
-    /// Ask for an encrypted backup, then stage it for the next start.
-    RestoreLocalBackup {
+    /// Fetch and check a backup, then stage it for the next start.
+    RestoreBackup {
+        source: crate::auto_backup::BackupSource,
         password: zeroize::Zeroizing<String>,
         operation: std::sync::Arc<BackupOperation>,
     },
@@ -1309,8 +1309,8 @@ fn spawn_local_backup(
         })
         .await
         .unwrap_or_else(|_| Err("Tác vụ sao lưu kết thúc ngoài dự kiến".into()));
-        let _ = tx.send(GuiEvent::LocalBackupFinished { operation, result });
         BACKUP_RUNNING.store(false, Ordering::SeqCst);
+        let _ = tx.send(GuiEvent::LocalBackupFinished { operation, result });
         ctx.request_repaint();
     });
 }
@@ -4887,39 +4887,41 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 ctx.request_repaint();
             });
         }
-        WorkerCmd::CreateLocalBackup { password, include_media, operation } => {
+        WorkerCmd::SaveBackupCopy { operation } => {
             *backup_operation = Some(operation.clone());
-            spawn_local_backup(gui_tx, egui_ctx, operation, move |task, progress| {
+            spawn_drive_task(gui_tx, egui_ctx, operation, move |task, _, progress| {
+                let paths = crate::local_backup::AccountPaths::current(&task.account_id);
+                let config = crate::auto_backup::load(&paths.accounts_root, &task.account_id)?;
+                anyhow::ensure!(!config.password.is_empty(), "Chưa thiết lập sao lưu");
                 let name = crate::local_backup::default_file_name();
                 let start = crate::account_manager::os_downloads_dir();
                 let target = match super::attachments::pick_save_path(&start, &name) {
                     super::messages::FolderPick::Picked(path) => path,
                     super::messages::FolderPick::Cancelled => return Ok(LocalBackupDone::Dismissed),
-                    super::messages::FolderPick::LaunchFailed(reason) => return Err(reason),
+                    super::messages::FolderPick::LaunchFailed(reason) => anyhow::bail!(reason),
                 };
                 progress("Đang lưu nốt dữ liệu đang chờ…");
                 if !crate::store_jobs::shared().flush(std::time::Duration::from_secs(5)) {
-                    return Err("Còn dữ liệu đang được ghi, hãy thử lại sau ít phút".into());
+                    anyhow::bail!("Còn dữ liệu đang được ghi, hãy thử lại sau ít phút");
                 }
                 crate::local_backup::create(
-                    &crate::local_backup::AccountPaths::current(&task.account_id),
+                    &paths,
                     &task.account_id,
                     &target,
-                    &password,
+                    &config.password,
                     crate::local_backup::BackupOptions {
-                        include_media,
+                        include_media: config.include_media,
                         iterations: crate::local_backup::KDF_ITERATIONS,
                     },
                     &task.cancelled,
                     progress,
                 )
                 .map(LocalBackupDone::Created)
-                .map_err(|e| crate::local_backup::user_message(&e))
             });
         }
-        WorkerCmd::ConnectDrive { operation } => {
+        WorkerCmd::ConnectDrive { then_backup, operation } => {
             *backup_operation = Some(operation.clone());
-            spawn_drive_task(gui_tx, egui_ctx, operation, |task, runtime, progress| {
+            spawn_drive_task(gui_tx, egui_ctx, operation, move |task, runtime, progress| {
                 let (client, credentials) = drive_access()?;
                 progress("Hãy đăng nhập Google và bấm cho phép trong trình duyệt…");
                 let grant = runtime.block_on(crate::drive_backup::until_cancelled(
@@ -4933,6 +4935,9 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 ))?;
                 let root = crate::account_manager::accounts_dir();
                 crate::auto_backup::update(&root, &task.account_id, |c| c.drive = Some(grant))?;
+                if then_backup {
+                    return run_auto_backup(task, runtime, progress).map(LocalBackupDone::Created);
+                }
                 Ok(LocalBackupDone::DriveConnected)
             });
         }
@@ -4947,44 +4952,30 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 Ok(LocalBackupDone::DriveDisconnected { revoked: revoked.is_ok() })
             });
         }
-        WorkerCmd::ListDriveBackups { operation } => {
+        WorkerCmd::ListBackups { destination, operation } => {
             *backup_operation = Some(operation.clone());
-            spawn_drive_task(gui_tx, egui_ctx, operation, |task, runtime, _| {
-                let drive = connected_drive(&task.account_id)?;
-                runtime
-                    .block_on(crate::drive_backup::until_cancelled(
-                        &task.cancelled,
-                        drive.list(&task.account_id, None),
-                    ))
-                    .map(LocalBackupDone::DriveListed)
-            });
-        }
-        WorkerCmd::RestoreDriveBackup { id, password, operation } => {
-            *backup_operation = Some(operation.clone());
-            spawn_drive_task(gui_tx, egui_ctx, operation, move |task, runtime, progress| {
-                let paths = crate::local_backup::AccountPaths::current(&task.account_id);
-                let drive = connected_drive(&task.account_id)?;
-                let work = crate::local_backup::WorkDir::transfer(&paths, &task.account_id)?;
-                let file = work.path().join("drive.1807backup");
-                let received =
-                    crate::auto_backup::percent_progress("Đang tải về từ Google Drive…", progress);
-                runtime.block_on(crate::drive_backup::until_cancelled(
+            spawn_drive_task(gui_tx, egui_ctx, operation, move |task, runtime, _| {
+                let uin = &task.account_id;
+                if destination == crate::auto_backup::Destination::Folder {
+                    let root = crate::account_manager::accounts_dir();
+                    let config = crate::auto_backup::load(&root, uin)?;
+                    let folder = config.folder.unwrap_or_default();
+                    return crate::auto_backup::list_folder(&folder, &config.device)
+                        .map(LocalBackupDone::Listed);
+                }
+                let found = runtime.block_on(crate::drive_backup::until_cancelled(
                     &task.cancelled,
-                    drive.download(&id, &file, &received),
+                    connected_drive(uin)?.list(uin, None),
                 ))?;
-                crate::store_jobs::shared().flush(std::time::Duration::from_secs(5));
-                crate::local_backup::restore(
-                    &paths,
-                    &task.account_id,
-                    &file,
-                    &password,
-                    &task.cancelled,
-                    progress,
-                )
-                .map(LocalBackupDone::Staged)
+                let copies = found.into_iter().map(|file| crate::auto_backup::BackupCopy {
+                    source: crate::auto_backup::BackupSource::Drive(file.id),
+                    created_at: file.created_at,
+                    bytes: file.bytes,
+                });
+                Ok(LocalBackupDone::Listed(copies.collect()))
             });
         }
-        WorkerCmd::PickAutoBackupFolder { operation } => {
+        WorkerCmd::PickBackupFolder { operation } => {
             *backup_operation = Some(operation.clone());
             spawn_local_backup(gui_tx, egui_ctx, operation, |_, _| {
                 match super::messages::pick_native_folder_dialog_result("Chọn thư mục sao lưu") {
@@ -4994,14 +4985,21 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 }
             });
         }
-        WorkerCmd::EnableAutoBackup { password, include_media, destination, folder, operation } => {
+        WorkerCmd::PickBackupFile { operation } => {
+            *backup_operation = Some(operation.clone());
+            spawn_local_backup(gui_tx, egui_ctx, operation, |_, _| {
+                Ok(super::attachments::pick_single_file()
+                    .map_or(LocalBackupDone::Dismissed, LocalBackupDone::FilePicked))
+            });
+        }
+        WorkerCmd::EnableAutoBackup { password, period, destination, folder, operation } => {
             *backup_operation = Some(operation.clone());
             spawn_drive_task(gui_tx, egui_ctx, operation, move |task, runtime, progress| {
                 let root = crate::account_manager::accounts_dir();
                 crate::auto_backup::update(&root, &task.account_id, |c| {
                     c.enabled = true;
                     c.password = password;
-                    c.include_media = include_media;
+                    c.period = period;
                     c.destination = destination;
                     c.folder = folder;
                     c.last_error.clear();
@@ -5025,23 +5023,37 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 }
             });
         }
-        WorkerCmd::RestoreLocalBackup { password, operation } => {
+        WorkerCmd::RestoreBackup { source, password, operation } => {
             *backup_operation = Some(operation.clone());
-            spawn_local_backup(gui_tx, egui_ctx, operation, move |task, progress| {
-                let Some(source) = super::attachments::pick_single_file() else {
-                    return Ok(LocalBackupDone::Dismissed);
+            spawn_drive_task(gui_tx, egui_ctx, operation, move |task, runtime, progress| {
+                use crate::auto_backup::BackupSource;
+                let paths = crate::local_backup::AccountPaths::current(&task.account_id);
+                let work = crate::local_backup::WorkDir::transfer(&paths, &task.account_id)?;
+                let file = match source {
+                    BackupSource::File(path) => path,
+                    BackupSource::Drive(id) => {
+                        let file = work.path().join("drive.1807backup");
+                        let received = crate::auto_backup::percent_progress(
+                            "Đang tải về từ Google Drive…",
+                            progress,
+                        );
+                        runtime.block_on(crate::drive_backup::until_cancelled(
+                            &task.cancelled,
+                            connected_drive(&task.account_id)?.download(&id, &file, &received),
+                        ))?;
+                        file
+                    }
                 };
                 crate::store_jobs::shared().flush(std::time::Duration::from_secs(5));
                 crate::local_backup::restore(
-                    &crate::local_backup::AccountPaths::current(&task.account_id),
+                    &paths,
                     &task.account_id,
-                    &source,
+                    &file,
                     &password,
                     &task.cancelled,
                     progress,
                 )
                 .map(LocalBackupDone::Staged)
-                .map_err(|e| crate::local_backup::user_message(&e))
             });
         }
         WorkerCmd::ReadNotificationAuthorization { request_id }

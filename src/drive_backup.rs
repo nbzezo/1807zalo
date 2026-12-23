@@ -22,6 +22,10 @@ use zeroize::Zeroizing;
 
 /// The connection must be made again by the user.
 pub const RECONNECT: &str = "Kết nối Google Drive đã hết hiệu lực, hãy kết nối lại";
+/// The Drive API is off in the Google project of the app.
+pub const API_DISABLED: &str = "Google Drive API chưa được bật cho ứng dụng này. Người phát hành cần bật API này trong dự án Google";
+/// Google does not accept the client id and secret built into the app.
+pub const WRONG_CLIENT: &str = "Google không nhận mã kết nối của ứng dụng này. Người phát hành cần kiểm tra lại Client ID và Client secret";
 
 const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 const FOLDER_NAME: &str = "1807zalo Backup";
@@ -164,9 +168,8 @@ async fn check(response: Response) -> Result<Response> {
     match reason {
         "invalid_grant" => bail!(RECONNECT),
         "storageQuotaExceeded" => bail!("Google Drive đã hết dung lượng"),
-        "accessNotConfigured" | "invalid_client" | "unauthorized_client" => {
-            bail!("Bản ứng dụng này chưa được cấu hình đúng để dùng Google Drive")
-        }
+        "accessNotConfigured" => bail!(API_DISABLED),
+        "invalid_client" | "unauthorized_client" => bail!(WRONG_CLIENT),
         _ if status == StatusCode::UNAUTHORIZED => bail!(RECONNECT),
         _ => bail!("Google Drive từ chối yêu cầu (mã {})", status.as_u16()),
     }

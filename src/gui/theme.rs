@@ -1463,6 +1463,7 @@ pub mod lucide {
     pub const LOG_OUT: &str = "\u{e10e}";
     pub const FILE_TEXT: &str = "\u{e0cc}";
     pub const FILM: &str = "\u{e0d0}";
+    pub const ALERT_TRIANGLE: &str = "\u{e193}";
     pub const SHIELD_CHECK: &str = "\u{e1ff}";
     pub const LOCK: &str = "\u{e10b}";
     pub const BELL: &str = "\u{e059}";

@@ -1,4 +1,4 @@
-//! Daily encrypted backup of one account to a folder or to Google Drive.
+//! Scheduled encrypted backup of one account to a folder or to Google Drive.
 //!
 //! The choices, the backup password and the Drive permission live in
 //! `accounts/<uin>/auto_backup.json`, sealed by [`crate::session_vault`] so that only this OS user
@@ -19,7 +19,7 @@ use crate::local_backup::{self, AccountPaths, BackupOptions, BackupSummary, Work
 
 /// Automatic backups kept per account and installation.
 pub const KEEP: usize = 5;
-const PERIOD_SECS: i64 = 24 * 60 * 60;
+const DAY_SECS: i64 = 24 * 60 * 60;
 const RETRY_SECS: i64 = 60 * 60;
 const CONFIG_FILE: &str = "auto_backup.json";
 
@@ -48,11 +48,66 @@ pub enum Destination {
     Drive,
 }
 
+/// How often a backup runs by itself.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Period {
+    #[default]
+    Daily,
+    Weekly,
+    Monthly,
+    /// Only when the user asks for one.
+    Manual,
+}
+
+impl Period {
+    pub const ALL: [Self; 4] = [Self::Daily, Self::Weekly, Self::Monthly, Self::Manual];
+
+    /// Name shown in the settings.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Daily => "Hằng ngày",
+            Self::Weekly => "Hằng tuần",
+            Self::Monthly => "Hằng tháng",
+            Self::Manual => "Chỉ khi tôi bấm",
+        }
+    }
+
+    /// Seconds between two runs, `None` when nothing runs by itself. A month is 30 days.
+    #[must_use]
+    pub fn secs(self) -> Option<i64> {
+        match self {
+            Self::Daily => Some(DAY_SECS),
+            Self::Weekly => Some(7 * DAY_SECS),
+            Self::Monthly => Some(30 * DAY_SECS),
+            Self::Manual => None,
+        }
+    }
+}
+
+/// One stored backup that can be restored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupCopy {
+    pub source: BackupSource,
+    /// Unix seconds.
+    pub created_at: i64,
+    pub bytes: u64,
+}
+
+/// Where a backup is read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BackupSource {
+    File(PathBuf),
+    /// File id on Google Drive.
+    Drive(String),
+}
+
 /// Stored settings of one account.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AutoBackup {
     pub enabled: bool,
+    pub period: Period,
     pub destination: Destination,
     pub folder: Option<PathBuf>,
     pub include_media: bool,
@@ -71,6 +126,7 @@ pub struct AutoBackup {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AutoBackupView {
     pub enabled: bool,
+    pub period: Period,
     pub destination: Destination,
     pub folder: Option<PathBuf>,
     pub include_media: bool,
@@ -85,6 +141,7 @@ impl AutoBackup {
     pub fn view(&self) -> AutoBackupView {
         AutoBackupView {
             enabled: self.enabled,
+            period: self.period,
             destination: self.destination,
             folder: self.folder.clone(),
             include_media: self.include_media,
@@ -94,24 +151,24 @@ impl AutoBackup {
         }
     }
 
-    /// Whether a run should start at `now`: a day after the last success, and an hour after a
-    /// failed try. A clock that went back counts as due.
+    /// Whether a run should start at `now`: one period after the last success, and an hour after
+    /// a failed try. A clock that went back counts as due.
     #[must_use]
     pub fn is_due(&self, now: i64) -> bool {
         let elapsed = |since: i64, period: i64| since > now || now - since >= period;
         self.enabled
-            && elapsed(self.last_success, PERIOD_SECS)
+            && self.period.secs().is_some_and(|period| elapsed(self.last_success, period))
             && elapsed(self.last_attempt, RETRY_SECS)
     }
 
-    /// Turn the daily backup off and forget its password; the Drive connection stays.
+    /// Turn the backup off and forget its password; the Drive connection stays.
     pub fn disable(&mut self) {
         self.enabled = false;
         self.password = Zeroizing::default();
         self.last_error.clear();
     }
 
-    /// Forget the Drive connection, and stop a daily backup that depends on it.
+    /// Forget the Drive connection, and stop a backup that depends on it.
     pub fn forget_drive(&mut self) {
         self.drive = None;
         if self.destination == Destination::Drive {
@@ -170,7 +227,7 @@ pub fn update(
     Ok(config)
 }
 
-/// Delete the settings of `uin`, for a local data wipe: a daily backup of the emptied account
+/// Delete the settings of `uin`, for a local data wipe: a scheduled backup of the emptied account
 /// would push the good backups out.
 ///
 /// # Errors
@@ -185,6 +242,34 @@ pub fn remove(accounts_root: &Path, uin: &str) -> Result<()> {
 
 fn file_prefix(device: &str) -> String {
     format!("1807zalo-auto-{device}-")
+}
+
+/// Finished backups that the installation `device` made in `folder`, newest first.
+///
+/// # Errors
+/// Returns an error when the folder cannot be read.
+pub fn list_folder(folder: &Path, device: &str) -> Result<Vec<BackupCopy>> {
+    let prefix = file_prefix(device);
+    let suffix = format!(".{}", local_backup::FILE_EXTENSION);
+    let entries = std::fs::read_dir(folder)
+        .with_context(|| format!("Không thấy thư mục sao lưu {}", folder.display()))?;
+    let mut copies = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let ours = name.to_str().is_some_and(|n| n.starts_with(&prefix) && n.ends_with(&suffix));
+        let meta = entry.metadata()?;
+        if ours && meta.is_file() {
+            let modified = meta.modified()?.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+            copies.push(BackupCopy {
+                source: BackupSource::File(entry.path()),
+                created_at: i64::try_from(modified.as_secs()).unwrap_or(i64::MAX),
+                bytes: meta.len(),
+            });
+        }
+    }
+    copies.sort_by_key(|copy| std::cmp::Reverse(copy.created_at));
+    Ok(copies)
 }
 
 /// Remove this installation's automatic backups beyond the newest [`KEEP`], and its unfinished
@@ -227,6 +312,13 @@ pub fn percent_progress<'a>(
     }
 }
 
+/// Fraction written by [`percent_progress`] at the end of a progress line.
+#[must_use]
+pub fn progress_fraction(line: &str) -> Option<f32> {
+    let percent: f32 = line.strip_suffix('%')?.rsplit(' ').next()?.parse().ok()?;
+    Some((percent / 100.0).min(1.0))
+}
+
 /// One automatic backup of `uin`.
 pub struct Run<'a> {
     pub paths: &'a AccountPaths,
@@ -251,7 +343,7 @@ impl Run<'_> {
         let root = &self.paths.accounts_root;
         let config = load(root, self.uin)?;
         if !config.enabled {
-            bail!("Chưa bật tự động sao lưu");
+            bail!("Chưa thiết lập sao lưu");
         }
         let now = crate::login::unix_now();
         update(root, self.uin, |c| c.last_attempt = now)?;

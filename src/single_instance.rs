@@ -30,6 +30,46 @@ pub const SOCKET_FILE: &str = "1807zalo.sock";
 #[cfg(unix)]
 const SHOW_REQUEST: &[u8] = b"show\n";
 
+/// Set for a process started by [`relaunch`]: it waits for the old one to end.
+const RELAUNCH_ENV: &str = "CTDOZLITE_RELAUNCH";
+const RELAUNCH_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Start this app again on the current data folder. Call right before the process ends.
+///
+/// # Errors
+/// Returns an error when the program cannot be found or started.
+pub fn relaunch() -> std::io::Result<()> {
+    let program = crate::updater::portable_install_path(
+        std::env::current_exe()?,
+        std::env::var_os("APPIMAGE"),
+        std::env::var_os("APPDIR"),
+    );
+    std::process::Command::new(program)
+        .arg("--gui")
+        .arg("--data-dir")
+        .arg(std::env::current_dir()?)
+        .env(RELAUNCH_ENV, "1")
+        .spawn()
+        .map(|_| ())
+}
+
+/// [`acquire`] for a GUI launch: a process started by [`relaunch`] gives the old one time to end.
+///
+/// # Errors
+/// Same as [`acquire`].
+pub fn acquire_for_gui(dir: &Path) -> std::io::Result<Acquired> {
+    let deadline = std::time::Instant::now() + RELAUNCH_WAIT;
+    let relaunched = std::env::var_os(RELAUNCH_ENV).is_some();
+    loop {
+        let result = acquire(dir);
+        let busy = matches!(result, Ok(Acquired::AlreadyRunning));
+        if !(relaunched && busy) || std::time::Instant::now() >= deadline {
+            return result;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 /// Result of [`acquire`].
 pub enum Acquired {
     /// This process is the only GUI for the folder; keep the guard alive until exit.

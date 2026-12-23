@@ -37,6 +37,7 @@ pub mod toast;
 pub mod tokens;
 pub mod type_scale;
 mod app_lock_ui;
+mod backup_page;
 pub(crate) mod attachments;
 mod color_emoji;
 pub(crate) mod messages;
@@ -769,27 +770,6 @@ impl BackupOperation {
     }
 }
 
-/// Form state of the encrypted backup section in Settings.
-#[derive(Default)]
-struct LocalBackupUi {
-    password: zeroize::Zeroizing<String>,
-    confirmation: zeroize::Zeroizing<String>,
-    restore_password: zeroize::Zeroizing<String>,
-    include_media: bool,
-    status: String,
-    /// Whether a restore waits for the next start, looked up once per account.
-    pending: Option<(String, bool)>,
-    /// Saved automatic backup settings, or why they cannot be read.
-    auto: Option<Result<crate::auto_backup::AutoBackupView, String>>,
-    auto_password: zeroize::Zeroizing<String>,
-    auto_confirmation: zeroize::Zeroizing<String>,
-    auto_include_media: bool,
-    auto_destination: crate::auto_backup::Destination,
-    auto_folder: Option<std::path::PathBuf>,
-    /// Backups on Drive, once listed.
-    remote: Option<Vec<crate::drive_backup::RemoteBackup>>,
-}
-
 /// What a finished encrypted backup task produced.
 pub enum LocalBackupDone {
     /// The user closed the file dialog.
@@ -798,9 +778,10 @@ pub enum LocalBackupDone {
     Staged(crate::local_backup::RestoreSummary),
     DriveConnected,
     DriveDisconnected { revoked: bool },
-    DriveListed(Vec<crate::drive_backup::RemoteBackup>),
+    Listed(Vec<crate::auto_backup::BackupCopy>),
     FolderPicked(std::path::PathBuf),
-    /// A daily run that nobody is waiting for failed; `first` when the one before it did not.
+    FilePicked(std::path::PathBuf),
+    /// A scheduled run that nobody is waiting for failed; `first` when the one before it did not.
     AutoFailed { error: String, first: bool },
 }
 
@@ -1004,7 +985,7 @@ pub enum GuiEvent {
         phase: String,
     },
     /// Phase update of an encrypted backup or restore.
-    /// The daily backup of this account should run now; ignored while another task runs, as the
+    /// The scheduled backup of this account should run now; ignored while another task runs, as the
     /// timer asks again a few minutes later.
     AutoBackupDue(String),
     LocalBackupProgress {
@@ -2215,6 +2196,7 @@ enum SettingsTab {
     Account,
     Privacy,
     Sync,
+    Backup,
     DataStorage,
     Appearance,
     Notifications,
@@ -3439,6 +3421,8 @@ pub struct ZaloGuiApp {
     /// A "save as" dialog is showing, so another click does not open a second one.
     save_dialog_open: bool,
     allow_quit: bool,
+    /// Start the app again once this process ends, to finish a staged restore.
+    relaunch_on_exit: bool,
     #[cfg(windows)]
     windows_tray: Option<windows_tray::Tray>,
     #[cfg(windows)]
@@ -3453,7 +3437,7 @@ pub struct ZaloGuiApp {
     backup_key: zeroize::Zeroizing<String>,
     backup_operation: Option<std::sync::Arc<BackupOperation>>,
     backup_status: String,
-    local_backup: LocalBackupUi,
+    local_backup: backup_page::BackupPage,
     settings_tab: SettingsTab,
     /// Text of the "Tìm trong Cài đặt…" box in the settings sidebar.
     settings_search_query: String,
@@ -3905,7 +3889,8 @@ impl ZaloGuiApp {
             backup_key: zeroize::Zeroizing::new(String::new()),
             backup_operation: None,
             backup_status: String::new(),
-            local_backup: LocalBackupUi::default(),
+            local_backup: backup_page::BackupPage::default(),
+            relaunch_on_exit: false,
             settings_tab: SettingsTab::General,
             settings_search_query: String::new(),
             settings_save_debounce: Default::default(),
@@ -6538,89 +6523,7 @@ impl ZaloGuiApp {
         self.backup_key = zeroize::Zeroizing::new(String::new());
         self.backup_file = None;
         self.backup_status.clear();
-        self.local_backup = LocalBackupUi::default();
-    }
-
-    /// Start an encrypted backup task; it shares the one-at-a-time slot of the Desktop import.
-    fn start_local_backup(
-        &mut self,
-        status: &str,
-        command: impl FnOnce(std::sync::Arc<BackupOperation>) -> WorkerCmd,
-    ) {
-        self.start_backup_operation("", command);
-        self.local_backup.status = if self.backup_operation.is_some() {
-            status.to_owned()
-        } else {
-            std::mem::take(&mut self.backup_status)
-        };
-    }
-
-    fn finish_local_backup(&mut self, result: Result<LocalBackupDone, String>) {
-        match result {
-            Ok(LocalBackupDone::Dismissed) => self.local_backup.status.clear(),
-            Ok(LocalBackupDone::DriveConnected) => {
-                self.local_backup.auto_destination = crate::auto_backup::Destination::Drive;
-                self.local_backup.status = "Đã kết nối Google Drive.".into();
-            }
-            Ok(LocalBackupDone::DriveDisconnected { revoked }) => {
-                self.local_backup.remote = None;
-                self.local_backup.status = if revoked {
-                    "Đã ngắt kết nối Google Drive. Các bản sao lưu trên Drive vẫn còn."
-                } else {
-                    "Đã xóa kết nối trên máy này nhưng chưa báo được cho Google. Hãy gỡ quyền của ứng dụng tại myaccount.google.com/connections."
-                }
-                .into();
-            }
-            Ok(LocalBackupDone::DriveListed(found)) => {
-                self.local_backup.status = if found.is_empty() {
-                    "Google Drive chưa có bản sao lưu nào của tài khoản này.".into()
-                } else {
-                    String::new()
-                };
-                self.local_backup.remote = Some(found);
-            }
-            Ok(LocalBackupDone::FolderPicked(folder)) => {
-                self.local_backup.auto_folder = Some(folder);
-                self.local_backup.status.clear();
-            }
-            Ok(LocalBackupDone::AutoFailed { error, first }) => {
-                self.local_backup.status.clear();
-                if first {
-                    self.show_error_toast(format!("Tự động sao lưu chưa chạy được: {error}"), None);
-                }
-            }
-            Ok(LocalBackupDone::Created(done)) => {
-                self.local_backup.status = format!(
-                    "Đã sao lưu {} tin nhắn ({}) vào {}",
-                    done.messages,
-                    crate::storage_manager::format_bytes(done.bytes),
-                    done.path.display()
-                );
-                self.show_toast("Đã tạo và kiểm tra xong bản sao lưu.");
-            }
-            Ok(LocalBackupDone::Staged(done)) => {
-                self.local_backup.pending = Some((self.user_uin.clone(), true));
-                let made = chrono::DateTime::from_timestamp(done.created_at, 0)
-                    .map(|t| t.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
-                    .unwrap_or_default();
-                let mut status = format!(
-                    "Bản sao lưu ngày {made} đã sẵn sàng: {} tin nhắn, thêm {} tệp.",
-                    done.messages, done.files_added
-                );
-                if done.parked_schedules > 0 {
-                    status.push_str(&format!(
-                        " {} tin hẹn giờ được tạm dừng để tránh gửi trùng.",
-                        done.parked_schedules
-                    ));
-                }
-                self.local_backup.status = status;
-                self.show_toast("Hãy thoát hẳn rồi mở lại ứng dụng để hoàn tất khôi phục.");
-            }
-            Err(error) => {
-                self.local_backup.status = error.clone();
-                self.show_error_toast(error, None);
-            }
-        }
+        self.local_backup = backup_page::BackupPage::default();
     }
 
     /// Reset UI session state shared across normal logout and forgot-passcode sign-out.
@@ -7431,9 +7334,7 @@ impl ZaloGuiApp {
             }
             GuiEvent::AutoBackupDue(uin) => {
                 if self.is_logged_in && self.user_uin == uin && self.backup_operation.is_none() {
-                    self.start_local_backup("Đang tự động sao lưu…", |operation| {
-                        WorkerCmd::RunAutoBackup { quiet: true, operation }
-                    });
+                    self.run_backup(true);
                 }
             }
             GuiEvent::LocalBackupProgress { operation, phase } => {
@@ -7446,8 +7347,7 @@ impl ZaloGuiApp {
                     return EventFlow::Next;
                 }
                 self.backup_operation = None;
-                self.local_backup.auto = None;
-                self.finish_local_backup(result);
+                                self.finish_local_backup(result);
             }
             GuiEvent::BackupKeyRecovered { operation, result } => {
                 if !self.matches_backup_operation(&operation) {
@@ -10867,6 +10767,11 @@ impl eframe::App for ZaloGuiApp {
         if let Some(line) = crate::store_jobs::exit_report(threads_settled, jobs_flushed) {
             crate::logger::log_error("gui::exit", line);
             warn_unsaved_on_exit(crate::store_jobs::EXIT_UNSAVED_TEXT);
+        }
+        if self.relaunch_on_exit {
+            if let Err(e) = crate::single_instance::relaunch() {
+                crate::logger::log_error("gui::relaunch", &e.to_string());
+            }
         }
         std::process::exit(0);
     }

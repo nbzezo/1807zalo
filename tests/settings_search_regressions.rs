@@ -75,6 +75,7 @@ fn every_tab_has_entries_and_labels_are_unique_per_tab() {
         SearchTab::Account,
         SearchTab::Privacy,
         SearchTab::Sync,
+        SearchTab::Backup,
         SearchTab::DataStorage,
         SearchTab::Appearance,
         SearchTab::Notifications,
@@ -108,7 +109,10 @@ fn every_indexed_label_exists_in_the_settings_source() {
     let lock = std::fs::read_to_string("src/gui/app_lock_ui.rs")
         .expect("read app_lock_ui.rs")
         .replace("\r\n", "\n");
-    let src = format!("{modals}{lock}");
+    let backup = std::fs::read_to_string("src/gui/backup_page.rs")
+        .expect("read backup_page.rs")
+        .replace("\r\n", "\n");
+    let src = format!("{modals}{lock}{backup}");
     for e in SETTINGS_INDEX {
         assert!(
             src.contains(&format!("\"{}\"", e.label)),
@@ -204,12 +208,16 @@ fn every_indexed_label_has_a_scroll_anchor() {
     let lock = std::fs::read_to_string("src/gui/app_lock_ui.rs")
         .expect("read app_lock_ui.rs")
         .replace("\r\n", "\n");
-    let src = format!("{modals}{lock}");
+    let backup = std::fs::read_to_string("src/gui/backup_page.rs")
+        .expect("read backup_page.rs")
+        .replace("\r\n", "\n");
+    let src = format!("{modals}{lock}{backup}");
     let helpers = [
         "settings_section_header(",
         "settings_toggle_row(",
         "settings_radio_row(",
         "settings_slider_row(",
+        "button_row(",
     ];
     for e in SETTINGS_INDEX {
         let quoted = format!("\"{}\"", e.label);
