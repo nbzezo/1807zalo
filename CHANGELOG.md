@@ -5,6 +5,11 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- **Bấm vào tên được gắn (@)**: Mở đúng hồ sơ của người được gắn khi trong tin có hai người trùng tên, và trong tin có liên kết.
+- **Gắn tên khi xóa bớt rồi gửi ngay**: Xóa một trong hai tên giống nhau rồi gửi liền vẫn giữ đúng người còn lại.
+
 ## [0.24.0] - 2026-12-23
 
 ### Tính năng mới

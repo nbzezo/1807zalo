@@ -10120,6 +10120,10 @@ impl ZaloGuiApp {
                                     if is_ime_busy && response.lost_focus() {
                                         response.request_focus();
                                     }
+                                    let edit_cursor = egui::TextEdit::load_state(ui.ctx(), composer_id)
+                                        .and_then(|st| st.cursor.char_range())
+                                        .map(|r| r.primary.index.0);
+                                    self.acct.composer.confirmed_mentions.sync_at(&self.user_uin, &thread_id, &self.acct.composer.input_message, edit_cursor);
                                     if insert_newline_via_enter
                                         && (response.has_focus() || response.lost_focus())
                                     {

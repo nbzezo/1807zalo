@@ -75,7 +75,7 @@ pub mod task_board;
 pub use workspace::{animated_left_nav_width, left_nav_width, sanitize_sidebar_preview_text};
 pub use appearance::{ConversationDensity, DEFAULT_FONT_CHOICE};
 pub use messages::{
-    bubble_cluster_rounding, code_copy_label, CODE_COPIED_FEEDBACK_SECS, CODE_COPIED_LABEL,
+    clicked_mention_uid, bubble_cluster_rounding, code_copy_label, CODE_COPIED_FEEDBACK_SECS, CODE_COPIED_LABEL,
     CODE_COPY_LABEL, CODE_COPY_TOOLTIP,
 };
 pub use theme::{export_theme_template, palette_text_contrasts};
