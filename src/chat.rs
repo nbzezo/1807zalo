@@ -2899,9 +2899,10 @@ pub(crate) async fn send_message_with_client_id(
     Ok(resp)
 }
 
-/// Send a group text message: `POST {domains.group}/api/group/sendmsg?{common}`
+/// Send a group text message: `POST {domains.group}/api/group/sendmsg?{common}`, or
+/// `/api/group/mention`, which takes no `imei`, when it tags someone (`docs/re-notes/49_group_mention.md`).
 pub async fn send_group_message(s: &Session, grid: &str, text: &str) -> Result<Value> {
-    send_group_message_with_client_id(s, grid, text, next_client_message_id()).await
+    send_group_message_with_client_id(s, grid, text, &[], next_client_message_id()).await
 }
 
 /// Preserve the request client ID for reconciliation with a later server echo.
@@ -2909,6 +2910,7 @@ pub(crate) async fn send_group_message_with_client_id(
     s: &Session,
     grid: &str,
     text: &str,
+    mentions: &[crate::outgoing_mentions::OutgoingMention],
     now: u64,
 ) -> Result<Value> {
     if s.login.is_none() {
@@ -2929,7 +2931,16 @@ pub(crate) async fn send_group_message_with_client_id(
     if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
         map.insert("textProperties".into(), json!(tp));
     }
-    let resp = s.call_post_sent(&s.domains.group, "/api/group/sendmsg", &body).await?;
+    let mut path = "/api/group/sendmsg";
+    if let (Some(info), Some(map)) =
+        (crate::outgoing_mentions::mention_info(&clean_text, mentions), body.as_object_mut())
+    {
+        path = "/api/group/mention";
+        map.insert("mentionInfo".into(), json!(info));
+        map.insert("language".into(), json!("vi"));
+        map.remove("imei");
+    }
+    let resp = s.call_post_sent(&s.domains.group, path, &body).await?;
     if let Some(code) = resp.get("error_code").and_then(Value::as_i64) {
         if code != 0 {
             let msg = resp
@@ -4937,7 +4948,7 @@ pub async fn send_link_message_with_client_id(
     is_group: bool,
     now: u64,
 ) -> Result<Value> {
-    send_link_message_guarded(s, to_id, text, meta, is_group, now, || async { true }).await
+    send_link_message_guarded(s, to_id, text, meta, is_group, &[], now, || async { true }).await
 }
 
 /// [`send_link_message_with_client_id`] that asks `may_fall_back` right before the plain text
@@ -4949,6 +4960,7 @@ pub async fn send_link_message_guarded<F, Fut>(
     text: &str,
     meta: &LinkMetadata,
     is_group: bool,
+    mentions: &[crate::outgoing_mentions::OutgoingMention],
     now: u64,
     may_fall_back: F,
 ) -> Result<Value>
@@ -4981,6 +4993,8 @@ where
 
     let res: Result<Value> = async {
         if is_group {
+            let mention_info = crate::outgoing_mentions::mention_info(msg_str, mentions)
+                .unwrap_or_else(|| "[]".into());
             let clean_grid = to_id
                 .trim_start_matches("group_")
                 .trim_start_matches('g')
@@ -4996,7 +5010,7 @@ where
                 ("type", json!(0)),
                 ("media", json!(media_json)),
                 ("clientId", json!(now)),
-                ("mentionInfo", json!("[]")),
+                ("mentionInfo", json!(mention_info)),
                 ("language", json!("vi")),
                 ("ttl", json!(0)),
                 ("imei", json!(s.imei)),
@@ -5070,7 +5084,7 @@ where
                 return Err(err);
             }
             if is_group {
-                send_group_message_with_client_id(s, to_id, &fallback_text, now).await
+                send_group_message_with_client_id(s, to_id, &fallback_text, mentions, now).await
             } else {
                 send_message_with_client_id(s, to_id, &fallback_text, now).await
             }
@@ -5831,7 +5845,7 @@ pub async fn send_quote_message(
     quoted: &ChatMessage,
     is_group: bool,
 ) -> Result<Value> {
-    send_quote_message_with_client_id(s, to_id, text, quoted, is_group, next_client_message_id())
+    send_quote_message_with_client_id(s, to_id, text, quoted, is_group, &[], next_client_message_id())
         .await
 }
 
@@ -6621,6 +6635,7 @@ pub(crate) async fn send_quote_message_with_client_id(
     text: &str,
     quoted: &ChatMessage,
     is_group: bool,
+    mentions: &[crate::outgoing_mentions::OutgoingMention],
     now: u64,
 ) -> Result<Value> {
     if s.login.is_none() {
@@ -6681,6 +6696,11 @@ pub(crate) async fn send_quote_message_with_client_id(
             ]);
             if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
                 map.insert("textProperties".into(), json!(tp));
+            }
+            if let (Some(info), Some(map)) =
+                (crate::outgoing_mentions::mention_info(&clean_text, mentions), body.as_object_mut())
+            {
+                map.insert("mentionInfo".into(), json!(info));
             }
             let resp = s.call_post_sent(&s.domains.group, "/api/group/quote", &body).await?;
             if let Some(code) = resp.get("error_code").and_then(Value::as_i64) {
@@ -6753,7 +6773,7 @@ pub(crate) async fn send_quote_message_with_client_id(
                 &format!("quote failed, sending without reply link: {err}"),
             );
             if is_group {
-                send_group_message_with_client_id(s, to_id, text, now).await
+                send_group_message_with_client_id(s, to_id, text, mentions, now).await
             } else {
                 send_message_with_client_id(s, to_id, text, now).await
             }
@@ -6937,7 +6957,7 @@ pub async fn forward_message_with_client_id(
 
     let forward_text = forward_content_for_message(msg);
     if target_is_group {
-        send_group_message_with_client_id(s, target_id, &forward_text, now).await
+        send_group_message_with_client_id(s, target_id, &forward_text, &[], now).await
     } else {
         send_message_with_client_id(s, target_id, &forward_text, now).await
     }

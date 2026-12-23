@@ -68,6 +68,7 @@ pub mod member_lookup;
 pub mod message_navigation;
 /// Local echo of outgoing messages and its delivery states.
 pub mod outgoing;
+pub mod outgoing_mentions;
 pub mod param_cipher;
 /// Batched thread persistence: only changed threads leave the UI thread.
 pub mod persist_queue;

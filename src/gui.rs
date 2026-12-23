@@ -5435,13 +5435,18 @@ impl ZaloGuiApp {
         is_group: bool,
         text: String,
         quoted: Option<ChatMessage>,
+        mentions: Vec<crate::outgoing_mentions::OutgoingMention>,
     ) {
         if self.send_gate_closed() {
             return;
         }
         let client_id = crate::chat::next_client_message_id();
         let key = client_id.to_string();
-        let echo = crate::outgoing::sent_message(&key, "", text.clone(), quoted.as_ref());
+        let mut echo = crate::outgoing::sent_message(&key, "", text.clone(), quoted.as_ref());
+        let tagged = crate::outgoing_mentions::wire_mentions(&text, &mentions);
+        if is_group && !tagged.is_empty() {
+            echo.wire_ref.fields.insert("mentions".into(), serde_json::Value::Array(tagged));
+        }
         if let Some(t) = self.acct.thread_data.threads.iter_mut().find(|t| t.id == thread_id) {
             crate::outgoing::insert_echo(t, echo);
         }
@@ -5454,8 +5459,8 @@ impl ZaloGuiApp {
         let to_id = thread_id.to_string();
         let origin = self.stamp();
         let cmd = match quoted {
-            Some(quoted) => WorkerCmd::SendQuote { origin, client_id, to_id, text, quoted, is_group },
-            None => WorkerCmd::SendMessage { origin, client_id: Some(client_id), to_id, text, is_group },
+            Some(quoted) => WorkerCmd::SendQuote { origin, client_id, to_id, text, quoted, is_group, mentions },
+            None => WorkerCmd::SendMessage { origin, client_id: Some(client_id), to_id, text, is_group, mentions },
         };
         let queued = WORKER_TX.get().is_some_and(|tx| tx.send(cmd).is_ok());
         if !queued {
@@ -5484,7 +5489,8 @@ impl ZaloGuiApp {
         if let Some(unsent) = crate::outgoing::take_unsent(t, msg_id) {
             let uin = self.user_uin.clone();
             self.ack_outbox(&uin, unsent.client_message_id.clone());
-            self.send_with_echo(thread_id, is_group, unsent.text, quoted);
+            let mentions = crate::outgoing_mentions::of_message(&unsent);
+            self.send_with_echo(thread_id, is_group, unsent.text, quoted, mentions);
         }
     }
 
@@ -6127,6 +6133,7 @@ impl ZaloGuiApp {
                                     to_id: o.thread_id.clone(),
                                     text: o.text.clone(),
                                     is_group,
+                                    mentions: Vec::new(),
                                 });
                             }
                         }
@@ -9782,6 +9789,7 @@ impl ZaloGuiApp {
                             to_id: o.thread_id.clone(),
                             text: o.text.clone(),
                             is_group,
+                            mentions: Vec::new(),
                         });
                     }
                 }

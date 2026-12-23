@@ -3,16 +3,26 @@
 pub(crate) struct MentionDraft {
     owner: (String, String),
     text: String,
-    ranges: Vec<std::ops::Range<usize>>,
+    ranges: Vec<Tag>,
+    /// Text and tags of the other conversations' drafts, so leaving one with an unsent tag and
+    /// coming back does not turn the tag into plain text.
+    parked: std::collections::HashMap<(String, String), (String, Vec<Tag>)>,
 }
+
+/// Character range of `@Name` and the user ID it stands for.
+type Tag = (std::ops::Range<usize>, String);
 
 impl MentionDraft {
     pub(crate) fn sync(&mut self, account: &str, thread: &str, text: &str) {
         if self.owner.0 != account || self.owner.1 != thread {
-            self.ranges.clear();
-            self.owner = (account.to_owned(), thread.to_owned());
-            self.text = text.to_owned();
-            return;
+            let owner = (account.to_owned(), thread.to_owned());
+            let (parked_text, parked_ranges) = self.parked.remove(&owner).unwrap_or_default();
+            let left = std::mem::replace(&mut self.owner, owner);
+            let left_text = std::mem::replace(&mut self.text, parked_text);
+            let left_ranges = std::mem::replace(&mut self.ranges, parked_ranges);
+            if !left_ranges.is_empty() {
+                self.parked.insert(left, (left_text, left_ranges));
+            }
         }
         if self.text == text {
             return;
@@ -28,7 +38,7 @@ impl MentionDraft {
             .count();
         let old_end = old.len() - suffix;
         let new_end = new.len() - suffix;
-        self.ranges.retain_mut(|range| {
+        self.ranges.retain_mut(|(range, _)| {
             if range.end <= prefix {
                 true
             } else if range.start >= old_end {
@@ -42,16 +52,21 @@ impl MentionDraft {
         self.text = text.to_owned();
     }
 
-    pub(crate) fn confirm(&mut self, text: &str, start: usize, end: usize) {
+    pub(crate) fn confirm(&mut self, text: &str, start: usize, end: usize, uid: &str) {
         let (account, thread) = self.owner.clone();
         self.sync(&account, &thread, text);
-        self.ranges.push(start..end);
+        self.ranges.push((start..end, uid.to_owned()));
+    }
+
+    /// Confirmed tags of the current draft: character range and user ID.
+    pub(crate) fn tags(&self) -> impl Iterator<Item = (std::ops::Range<usize>, &str)> {
+        self.ranges.iter().map(|(range, uid)| (range.clone(), uid.as_str()))
     }
 
     pub(crate) fn is_confirmed(&self, start: usize, cursor: usize) -> bool {
         self.ranges
             .iter()
-            .any(|r| r.start == start && cursor >= r.end)
+            .any(|(r, _)| r.start == start && cursor >= r.end)
     }
 }
 

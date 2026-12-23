@@ -282,7 +282,7 @@ pub(crate) type ThreadListCache =
     Option<(String, String, usize, u64, usize, Vec<usize>, crate::gui::MsgHits, std::time::Instant)>;
 
 impl ZaloGuiApp {
-    fn confirm_composer_mention(&mut self, ctx: &egui::Context, id: Id, cursor: Option<usize>, name: &str) {
+    fn confirm_composer_mention(&mut self, ctx: &egui::Context, id: Id, cursor: Option<usize>, name: &str, uid: &str) {
         let cursor = egui::TextEdit::load_state(ctx, id)
             .and_then(|state| state.cursor.char_range())
             .map(|range| range.primary.index.0).or(cursor);
@@ -292,7 +292,7 @@ impl ZaloGuiApp {
         let Some((start, _)) = extract_active_mention_query(&self.acct.composer.input_message[..byte]) else { return; };
         let start = self.acct.composer.input_message[..start].chars().count();
         if let Some((text, next)) = replace_active_mention_in_text(&self.acct.composer.input_message, cursor, name) {
-            self.acct.composer.confirmed_mentions.confirm(&text, start, start + 1 + name.chars().count());
+            self.acct.composer.confirmed_mentions.confirm(&text, start, start + 1 + name.chars().count(), uid);
             self.acct.composer.input_message = text;
             if let Some(mut state) = egui::TextEdit::load_state(ctx, id) {
                 state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(next))));
@@ -302,6 +302,17 @@ impl ZaloGuiApp {
             self.acct.composer.composer_mention_selected = 0;
             self.acct.composer.dismissed_mention_suggest_for = None;
         }
+    }
+
+    /// The members tagged in the composer text, for the message about to be sent.
+    fn composer_mentions(&mut self, thread_id: &str) -> Vec<crate::outgoing_mentions::OutgoingMention> {
+        let composer = &mut self.acct.composer;
+        composer.confirmed_mentions.sync(&self.user_uin, thread_id, &composer.input_message);
+        composer.confirmed_mentions.tags()
+            .filter_map(|(range, uid)| {
+                crate::outgoing_mentions::OutgoingMention::at_chars(&composer.input_message, range, uid)
+            })
+            .collect()
     }
 
     /// Start loading the full-resolution texture the image viewer shows. Message bubbles and
@@ -8088,6 +8099,7 @@ impl ZaloGuiApp {
                                     || "nhom".contains(&q_fold)
                                 {
                                     mention_candidates.push(MentionCandidate {
+                                        uid: crate::outgoing_mentions::MENTION_ALL_UID.to_string(),
                                         name: "All".to_string(),
                                         avatar: None,
                                         role: "Nhắc cả nhóm (@All)".to_string(),
@@ -8102,6 +8114,7 @@ impl ZaloGuiApp {
                                         }
                                         if q_trim.is_empty() {
                                             mention_candidates.push(MentionCandidate {
+                                                uid: m.id.clone(),
                                                 name: m.name.clone(),
                                                 avatar: m.avatar.clone(),
                                                 role: m.role.clone(),
@@ -8113,6 +8126,7 @@ impl ZaloGuiApp {
                                                 || m_fold.contains(&q_fold)
                                             {
                                                 mention_candidates.push(MentionCandidate {
+                                                    uid: m.id.clone(),
                                                     name: m.name.clone(),
                                                     avatar: m.avatar.clone(),
                                                     role: m.role.clone(),
@@ -8137,6 +8151,7 @@ impl ZaloGuiApp {
                                         || p_fold.contains(&q_fold)
                                     {
                                         mention_candidates.push(MentionCandidate {
+                                            uid: String::new(),
                                             name: p_name,
                                             avatar: thread_avatar.clone(),
                                             role: "Bạn bè".to_string(),
@@ -9871,6 +9886,7 @@ impl ZaloGuiApp {
                                             is_group: is_grp,
                                             paths: dropped,
                                             caption: String::new(),
+                                            mentions: Vec::new(),
                                             original_hd: self.send_hd_original,
                                         });
                                         self.show_toast("Đang tải lên và gửi nhanh…");
@@ -10171,7 +10187,7 @@ impl ZaloGuiApp {
                                             if let Some(cand) =
                                                 mention_candidates.get(self.acct.composer.composer_mention_selected)
                                             {
-                                                chosen_mention = Some(cand.name.clone());
+                                                chosen_mention = Some((cand.name.clone(), cand.uid.clone()));
                                             }
                                         }
                                     } else if !contextual_stickers.is_empty() && response.has_focus() {
@@ -10193,8 +10209,8 @@ impl ZaloGuiApp {
                                         self.acct.composer.composer_sticker_selected = None;
                                     }
 
-                                    if let Some(ref m_name) = chosen_mention {
-                                        self.confirm_composer_mention(ui.ctx(), composer_id, composer_cursor_char, m_name);
+                                    if let Some((ref m_name, ref m_uid)) = chosen_mention {
+                                        self.confirm_composer_mention(ui.ctx(), composer_id, composer_cursor_char, m_name, m_uid);
                                         response.request_focus();
                                     }
 
@@ -10247,6 +10263,7 @@ impl ZaloGuiApp {
                                             .drain(..)
                                             .map(|a| a.path)
                                             .collect();
+                                        let mentions = self.composer_mentions(&thread_id);
                                         let cap = self.acct.composer.input_message.trim().to_string();
                                         self.acct.composer.input_message.clear();
                                         self.dismissed_sticker_suggest_for.clear();
@@ -10259,10 +10276,12 @@ impl ZaloGuiApp {
                                                 is_group,
                                                 paths,
                                                 caption: cap,
+                                                mentions,
                                                 original_hd: self.send_hd_original,
                                             });
                                         }
                                     } else if (send_clicked || enter_pressed) && can_send {
+                                        let mut mentions = self.composer_mentions(&thread_id);
                                         let typed = std::mem::take(&mut self.acct.composer.input_message);
                                         let text = typed.trim().to_string();
                                         self.dismissed_sticker_suggest_for.clear();
@@ -10296,6 +10315,11 @@ impl ZaloGuiApp {
                                                         is_outgoing: true,
                                                         ..Default::default()
                                                     });
+                                                for old in crate::outgoing_mentions::of_message(&old_msg) {
+                                                    if !mentions.contains(&old) {
+                                                        mentions.push(old);
+                                                    }
+                                                }
                                                 let origin = self.stamp();
                                                 let queued = WORKER_TX.get().is_some_and(|tx| {
                                                     tx.send(WorkerCmd::EditMessageCommit {
@@ -10304,6 +10328,7 @@ impl ZaloGuiApp {
                                                         is_group: em.is_group,
                                                         old_msg,
                                                         new_text: text.clone(),
+                                                        mentions,
                                                     })
                                                     .is_ok()
                                                 });
@@ -10319,10 +10344,10 @@ impl ZaloGuiApp {
                                                     );
                                                 }
                                             } else if !text.is_empty() {
-                                                self.send_with_echo(&thread_id, is_group, text, None);
+                                                self.send_with_echo(&thread_id, is_group, text, None, mentions);
                                             }
                                         } else {
-                                            self.send_with_echo(&thread_id, is_group, text, quoted);
+                                            self.send_with_echo(&thread_id, is_group, text, quoted, mentions);
                                         }
                                     } else if enter_pressed {
                                         response.request_focus();
@@ -10381,8 +10406,8 @@ impl ZaloGuiApp {
                             );
                         }
                     }
-                    if let Some(mention_name) = click_chosen_mention {
-                        self.confirm_composer_mention(ui.ctx(), composer_id, composer_cursor_char, &mention_name);
+                    if let Some((mention_name, mention_uid)) = click_chosen_mention {
+                        self.confirm_composer_mention(ui.ctx(), composer_id, composer_cursor_char, &mention_name, &mention_uid);
                         self.composer_focus_pending = true;
                     }
                     }
@@ -11862,6 +11887,8 @@ fn play_voice_attachment(url: &str, file_name: &str, msg_id: &str, download_dir:
 
 #[derive(Debug, Clone)]
 pub(crate) struct MentionCandidate {
+    /// User ID, `-1` for the whole group; empty in a 1-1 chat, which has no tags.
+    pub uid: String,
     pub name: String,
     pub avatar: Option<String>,
     pub role: String,
@@ -12624,7 +12651,7 @@ impl ZaloGuiApp {
         selected_idx: usize,
         scroll_to_selected: bool,
         pal: &ThemePalette,
-    ) -> Option<String> {
+    ) -> Option<(String, String)> {
         if candidates.is_empty() {
             return None;
         }
@@ -12772,7 +12799,7 @@ impl ZaloGuiApp {
 
                                     if row_resp.on_hover_cursor(CursorIcon::PointingHand).clicked()
                                     {
-                                        chosen = Some(cand.name.clone());
+                                        chosen = Some((cand.name.clone(), cand.uid.clone()));
                                     }
                                 }
                             });

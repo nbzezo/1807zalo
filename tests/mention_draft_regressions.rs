@@ -9,7 +9,7 @@ fn confirmed_vietnamese_name_does_not_reopen_after_more_text() {
         draft.sync("a", "g", "@Ng");
         let text = format!("@{name} ");
         let end = text.chars().count() - 1;
-        draft.confirm(&text, 0, end);
+        draft.confirm(&text, 0, end, "1001");
         assert!(draft.is_confirmed(0, end + 1));
         for tail in ["An", "câu trả lời dài hơn ba từ"] {
             let next = format!("{text}{tail}");
@@ -24,10 +24,10 @@ fn confirmed_vietnamese_name_does_not_reopen_after_more_text() {
 fn edits_shift_or_invalidate_mentions_and_new_at_is_independent() {
     let mut draft = MentionDraft::default();
     draft.sync("a", "g", "@A ");
-    draft.confirm("@All ", 0, 4);
+    draft.confirm("@All ", 0, 4, "1001");
     draft.sync("a", "g", "@All @B");
     assert!(!draft.is_confirmed(5, 7));
-    draft.confirm("@All @Bình ", 5, 10);
+    draft.confirm("@All @Bình ", 5, 10, "1001");
     assert!(draft.is_confirmed(5, 11));
     draft.sync("a", "g", "x @All @Bình ");
     assert!(draft.is_confirmed(2, 7));
@@ -42,7 +42,7 @@ fn clearing_sending_and_switching_owner_forget_confirmations() {
     for (account, thread, next) in [("a", "g", ""), ("b", "g", "@All "), ("a", "h", "@All ")] {
         let mut draft = MentionDraft::default();
         draft.sync("a", "g", "@");
-        draft.confirm("@All ", 0, 4);
+        draft.confirm("@All ", 0, 4, "1001");
         draft.sync(account, thread, next);
         assert!(!draft.is_confirmed(0, 5));
     }
@@ -57,7 +57,7 @@ fn legacy_query_reproduces_reopening_but_confirmed_range_suppresses_it() {
             draft.sync("account", "group", "@N");
             let (text, cursor) = replace_active_mention_in_text("@N", Some(2), name).expect(method);
             let (start, _) = extract_active_mention_query(&text).expect("legacy query reopens");
-            draft.confirm(&text, start, 1 + name.chars().count());
+            draft.confirm(&text, start, 1 + name.chars().count(), "1001");
             assert!(draft.is_confirmed(start, cursor), "{method}: {name}");
             assert_eq!(cursor, text.chars().count());
         }
@@ -123,4 +123,23 @@ fn arrow_keys_step_mention_selection_with_wrap() {
     assert_eq!(step(9, 3, false, true), 1);
     assert_eq!(step(0, 0, true, false), 0);
     assert_eq!(step(0, 1, false, true), 0);
+}
+
+#[test]
+fn tags_keep_their_user_and_survive_a_visit_to_another_conversation() {
+    let tags = |d: &MentionDraft| d.tags().map(|(r, u)| (r, u.to_string())).collect::<Vec<_>>();
+    let mut draft = MentionDraft::default();
+    draft.sync("a", "g", "@A");
+    draft.confirm("@An ", 0, 3, "1001");
+    draft.sync("a", "g", "ơi @An ");
+    draft.sync("a", "g", "ơi @An nhé");
+    assert_eq!(tags(&draft), [(3..6, "1001".to_string())]);
+    draft.sync("a", "h", "");
+    assert!(tags(&draft).is_empty(), "another conversation has no tag");
+    draft.sync("a", "g", "ơi @An nhé");
+    assert_eq!(tags(&draft), [(3..6, "1001".to_string())]);
+    // The message was sent (or its draft replaced) while another conversation was open.
+    draft.sync("a", "h", "");
+    draft.sync("a", "g", "");
+    assert!(tags(&draft).is_empty());
 }
