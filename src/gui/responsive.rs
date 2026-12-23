@@ -462,6 +462,58 @@ pub fn header_actions_fit(
     }
 }
 
+/// How the first line of the chat header is shared between the title and its status tag.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HeaderTitleFit {
+    /// Widest the title may be drawn; it is cut with "…" past this.
+    pub title_max_w: f32,
+    /// Whether the tag ("Nhóm", "Bạn bè"…) is drawn after the title.
+    pub show_tag: bool,
+}
+
+/// Share `row_w` between a title `title_w` wide and a tag `tag_w` wide, `gap` apart. The tag
+/// takes only its measured width, and is left out when the title would keep less than
+/// [`HEADER_TITLE_MIN_W`] (or less than its own width, when shorter).
+pub fn header_title_fit(row_w: f32, title_w: f32, tag_w: f32, gap: f32) -> HeaderTitleFit {
+    let row_w = if row_w.is_finite() { row_w.max(0.0) } else { 0.0 };
+    let beside_tag = row_w - tag_w - gap;
+    if beside_tag >= title_w.min(HEADER_TITLE_MIN_W) {
+        HeaderTitleFit { title_max_w: beside_tag, show_tag: true }
+    } else {
+        HeaderTitleFit { title_max_w: row_w, show_tag: false }
+    }
+}
+
+/// Width of the "…" button that ends the conversation filter tabs.
+pub const FILTER_TABS_MORE_W: f32 = MIN_HIT_TARGET;
+
+/// Conversation filter tabs drawn on the row and the ones listed in the "…" menu, as indices
+/// into the widths given, both in display order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterTabsFit {
+    pub visible: Vec<usize>,
+    pub overflowed: Vec<usize>,
+}
+
+/// Choose which filter tabs fit whole in `avail_w`. Tabs leave from the end of the row, but the
+/// `active` one always stays, so the current filter is never hidden in the menu.
+pub fn filter_tabs_fit(avail_w: f32, widths: &[f32], gap: f32, active: usize) -> FilterTabsFit {
+    let avail_w = if avail_w.is_finite() { avail_w } else { 0.0 };
+    let mut visible: Vec<usize> = (0..widths.len()).collect();
+    let mut overflowed: Vec<usize> = Vec::new();
+    loop {
+        let tabs_w: f32 = visible.iter().filter_map(|i| widths.get(*i)).sum();
+        let more_w = if overflowed.is_empty() { 0.0 } else { FILTER_TABS_MORE_W + gap };
+        let used = tabs_w + visible.len().saturating_sub(1) as f32 * gap + more_w;
+        if used <= avail_w {
+            break;
+        }
+        let Some(last) = visible.iter().rposition(|i| *i != active) else { break };
+        overflowed.insert(0, visible.remove(last));
+    }
+    FilterTabsFit { visible, overflowed }
+}
+
 /// Width of a centred reading column inside `avail` pixels with `pad` on each side.
 pub fn reading_column_width(avail: f32, pad: f32, max_w: f32) -> f32 {
     if !avail.is_finite() || avail <= 0.0 {

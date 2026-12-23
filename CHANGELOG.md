@@ -10,6 +10,11 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Chữ dễ đọc hơn trên màn hình 100%**: Chữ được căn nét ngang theo điểm ảnh, khoảng cách giữa các ký tự đều hơn, kể cả khi có dấu tiếng Việt chồng. Áp dụng cho cả font hệ thống lẫn Be Vietnam Pro.
 - **Gợi ý trong ô nhập có màu xám**: Dòng gợi ý như "Tìm kiếm" không còn cùng màu với chữ đã gõ; dòng quá dài được rút gọn bằng dấu "…".
 
+### Sửa lỗi
+
+- **Tên hội thoại ở đầu khung chat bị cắt sớm**: Tên dùng hết phần trống cạnh nhãn "Nhóm", "Bạn bè"…; khi vẫn phải cắt, rê chuột để xem đủ.
+- **Hàng tab bộ lọc bị cắt giữa chữ**: Tab không đủ chỗ (ví dụ "Người lạ") chuyển vào nút "…", có chấm đỏ khi bên trong có tin chưa đọc. Tab đang chọn luôn hiện.
+
 ## [0.18.0] - 2026-12-22
 
 ### Thêm mới

@@ -298,6 +298,8 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuô
 ### Sidebar hội thoại
 - Rộng 300px. Hàng danh sách bo 10px; hover `bg-hover`; đang chọn = nền `primary` đặc, mọi chữ/icon trên hàng chuyển sang `primary-fg` (palette `on_selected_row()`), huy hiệu chưa đọc đảo màu. Tên đậm hơn khi có tin chưa đọc.
 
+- **Hàng tab bộ lọc** (Ưu tiên, Khác, Cá nhân, Nhóm, Người lạ): không bao giờ cắt giữa chữ. Tab không đủ chỗ chuyển từ cuối hàng vào nút **"…"** (chấm `danger` khi bên trong có tin chưa đọc); tab đang chọn luôn hiện (`responsive::filter_tabs_fit`).
+
 ### Ô soạn tin
 - Nền vùng soạn = `bg-chat-canvas`. Ô nhập dạng viên thuốc bo 22px, viền `primary` khi focus. Nút gửi tròn 32px bên trong ô, màu nhấn khi có nội dung.
 - Thanh công cụ phía trên ô nhập **luôn một hàng** (nút 30px, cách 6px). Thiếu chỗ thì nút cuối danh sách ưu tiên gom vào nút **"…"** mở menu; thứ tự giữ lại: Nhãn dán & Emoji → Gửi ảnh → Đính kèm → Ghi âm → Chụp màn hình → HD → Hẹn giờ. Chat từ 290px trở lên hiện đủ 7 nút.
@@ -305,6 +307,7 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuô
 
 ### Header chat
 - Tên hội thoại giữ tối thiểu 140px (hoặc cả tên nếu ngắn hơn) trước cụm nút. Thiếu chỗ thì gom vào menu **"…"** theo thứ tự Tìm trong hội thoại → Tin tự xoá → Gọi video; Gọi thoại và nút Info Drawer luôn còn. Dòng phụ cắt bằng "…", rê chuột xem đủ.
+- Nhãn trạng thái ("Nhóm", "Bạn bè"…) chỉ chiếm đúng bề rộng đo được; tên dùng hết phần còn lại và cắt bằng "…". Nếu nhãn làm tên còn dưới 140px thì ẩn nhãn (`responsive::header_title_fit`).
 
 ### Avatar
 - Tròn. Ảnh thật khi có; không có thì chữ cái đầu trên màu băm theo tên. Nhóm không có ảnh riêng dùng bố cục ghép `multi:`. Cỡ thường gặp: 40px (điều hướng), 34px (danh sách), 30px (trong chat).

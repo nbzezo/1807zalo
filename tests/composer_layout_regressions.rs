@@ -3,8 +3,8 @@
 //! its room before the action buttons.
 
 use zalo_rust::gui::responsive::{
-    chat_stream_height, composer_reserved_height, composer_visible_lines, header_actions_fit,
-    toolbar_layout, ComposerTool, HeaderAction, COMPOSER_TOOLS_DISPLAY_ORDER, HEADER_TITLE_MIN_W,
+    chat_stream_height, composer_reserved_height, composer_visible_lines, filter_tabs_fit, header_actions_fit, header_title_fit,
+    toolbar_layout, ComposerTool, HeaderAction, COMPOSER_TOOLS_DISPLAY_ORDER, FILTER_TABS_MORE_W, HEADER_TITLE_MIN_W,
 };
 
 /// Width of the toolbar row for a chat column `chat_w` wide (frame padding 14 px per side).
@@ -173,4 +173,73 @@ fn threads_without_calls_still_fit() {
     let fit = header_actions_fit(230.0, 140.0, &actions, 2.0, 10.0, 30.0);
     assert!(230.0 - fit.actions_w >= 140.0);
     assert!(fit.visible.contains(&HeaderAction::Drawer));
+}
+
+#[test]
+fn header_title_gets_all_the_room_a_short_tag_leaves() {
+    // "Nhóm" is about 40 px wide; the title used to lose a flat 88 px whatever the tag.
+    let fit = header_title_fit(220.0, 400.0, 40.0, 8.0);
+    assert!(fit.show_tag);
+    assert_eq!(fit.title_max_w, 172.0);
+}
+
+#[test]
+fn header_title_and_tag_never_exceed_the_row() {
+    for row in [0.0_f32, 24.0, 100.0, 170.0, 188.0, 220.0, 600.0, f32::NAN] {
+        for tag in [40.0_f32, 130.0, f32::INFINITY] {
+            let fit = header_title_fit(row, 400.0, tag, 8.0);
+            let used = fit.title_max_w + if fit.show_tag { tag + 8.0 } else { 0.0 };
+            let room = if row.is_finite() { row } else { 0.0 };
+            assert!(used <= room, "row {row}, tag {tag}: {fit:?}");
+            assert!(!fit.show_tag || fit.title_max_w >= HEADER_TITLE_MIN_W);
+        }
+    }
+}
+
+#[test]
+fn short_header_title_keeps_its_tag_in_a_narrow_row() {
+    assert!(header_title_fit(120.0, 60.0, 40.0, 8.0).show_tag);
+    assert!(!header_title_fit(100.0, 60.0, 40.0, 8.0).show_tag);
+}
+
+const FILTER_TABS: [f32; 5] = [50.0, 70.0, 54.0, 42.0, 56.0];
+
+#[test]
+fn filter_tabs_that_fit_have_no_menu() {
+    let total = FILTER_TABS.iter().sum::<f32>() + 4.0 * 8.0;
+    let fit = filter_tabs_fit(total, &FILTER_TABS, 8.0, 0);
+    assert_eq!(fit.visible, vec![0, 1, 2, 3, 4]);
+    assert!(fit.overflowed.is_empty());
+    // One pixel less: the last tab moves as a whole, it is not cut.
+    let fit = filter_tabs_fit(total - 1.0, &FILTER_TABS, 8.0, 0);
+    assert_eq!(fit.visible, vec![0, 1, 2, 3]);
+    assert_eq!(fit.overflowed, vec![4]);
+}
+
+#[test]
+fn active_filter_tab_is_never_in_the_menu() {
+    // 304 px are needed; without the 42 px tab and with the 24 px menu button, 286.
+    let fit = filter_tabs_fit(290.0, &FILTER_TABS, 8.0, 4);
+    assert!(fit.visible.contains(&4));
+    assert_eq!(fit.overflowed, vec![3]);
+    assert_eq!(filter_tabs_fit(f32::NAN, &FILTER_TABS, 8.0, 2).visible, vec![2]);
+    assert!(filter_tabs_fit(100.0, &[], 8.0, 0).visible.is_empty());
+}
+
+#[test]
+fn filter_tabs_and_menu_stay_inside_the_row() {
+    for active in 0..FILTER_TABS.len() {
+        let mut avail = 110.0_f32;
+        while avail <= 400.0 {
+            let fit = filter_tabs_fit(avail, &FILTER_TABS, 8.0, active);
+            let mut used: f32 = fit.visible.iter().map(|i| FILTER_TABS[*i]).sum::<f32>()
+                + (fit.visible.len() - 1) as f32 * 8.0;
+            if !fit.overflowed.is_empty() {
+                used += FILTER_TABS_MORE_W + 8.0;
+            }
+            assert!(used <= avail, "avail {avail}, active {active}: {fit:?}");
+            assert_eq!(fit.visible.len() + fit.overflowed.len(), FILTER_TABS.len());
+            avail += 5.0;
+        }
+    }
 }

@@ -1497,176 +1497,216 @@ impl ZaloGuiApp {
                                             )
                                     })
                                     .count();
-                                egui::ScrollArea::horizontal()
-                                    .id_salt("sidebar_filter_tabs_scroll")
-                                    .max_width(if pinned_cnt > 0 {
-                                        (avail_tab_w - 64.0).max(120.0)
-                                    } else {
-                                        avail_tab_w
-                                    })
-                                    .scroll_bar_visibility(
-                                        egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
-                                    )
-                                    .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            for (filter, label, badge_unread) in tab_defs {
-                                                let active = self.thread_filter == filter;
-                                                let text_w = ui.fonts_mut(|f| {
-                                                    f.layout_no_wrap(
-                                                        label.clone(),
-                                                        FontId::proportional(tab_font_size),
-                                                        pal.text_primary,
-                                                    )
-                                                    .size()
-                                                    .x
-                                                });
-                                                let badge_info = if badge_unread > 0 {
-                                                    let badge_txt =
-                                                        super::responsive::badge_count_label(
-                                                            badge_unread,
-                                                            99,
-                                                        );
-                                                    let label_w = ui.fonts_mut(|f| {
-                                                        f.layout_no_wrap(
-                                                            badge_txt.clone(),
-                                                            role_font(TextRole::Caption),
-                                                            Color32::WHITE,
-                                                        )
-                                                        .size()
-                                                        .x
-                                                    });
-                                                    let bw = super::responsive::badge_pill_width(label_w);
-                                                    Some((badge_txt, bw))
-                                                } else {
-                                                    None
-                                                };
-                                                let total_w = text_w
-                                                    + badge_info
-                                                        .as_ref()
-                                                        .map_or(0.0, |(_, bw)| *bw + 4.0)
-                                                    + 4.0;
-                                                let (tab_rect, tab_resp) = ui.allocate_exact_size(
-                                                    Vec2::new(total_w, 26.0),
-                                                    Sense::click(),
+                                let tabs_avail_w = if pinned_cnt > 0 {
+                                    (avail_tab_w - 64.0).max(120.0)
+                                } else {
+                                    avail_tab_w
+                                };
+                                let tabs: Vec<FilterTab> = tab_defs
+                                    .into_iter()
+                                    .map(|(filter, label, badge_unread)| {
+                                        let text_w = ui.fonts_mut(|f| {
+                                            f.layout_no_wrap(
+                                                label.clone(),
+                                                FontId::proportional(tab_font_size),
+                                                pal.text_primary,
+                                            )
+                                            .size()
+                                            .x
+                                        });
+                                        let badge_info = if badge_unread > 0 {
+                                            let badge_txt =
+                                                super::responsive::badge_count_label(
+                                                    badge_unread,
+                                                    99,
                                                 );
-                                                let fg = if active {
-                                                    pal.primary_hover
-                                                } else if tab_resp.hovered() {
-                                                    pal.text_primary
-                                                } else {
-                                                    pal.text_secondary
-                                                };
-                                                if let Some((badge_txt, bw)) = badge_info {
-                                                    ui.painter().text(
-                                                        Pos2::new(
-                                                            tab_rect.left() + 2.0,
-                                                            tab_rect.top() + 8.0,
-                                                        ),
-                                                        egui::Align2::LEFT_CENTER,
-                                                        &label,
-                                                        FontId::proportional(tab_font_size),
-                                                        fg,
-                                                    );
-                                                    let badge_rect = Rect::from_center_size(
-                                                        Pos2::new(
-                                                            tab_rect.left()
-                                                                + 2.0
-                                                                + text_w
-                                                                + 4.0
-                                                                + bw * 0.5,
-                                                            tab_rect.top() + 8.0,
-                                                        ),
-                                                        Vec2::new(bw, super::responsive::BADGE_PILL_HEIGHT),
-                                                    );
-                                                    ui.painter().rect_filled(
-                                                        badge_rect,
-                                                        CornerRadius::from(super::responsive::BADGE_PILL_HEIGHT * 0.5),
-                                                        pal.danger,
-                                                    );
-                                                    ui.painter().text(
-                                                        badge_rect.center(),
-                                                        egui::Align2::CENTER_CENTER,
-                                                        badge_txt,
-                                                        role_font(TextRole::Caption),
-                                                        Color32::WHITE,
-                                                    );
-                                                } else {
-                                                    ui.painter().text(
-                                                        Pos2::new(
-                                                            tab_rect.center().x,
-                                                            tab_rect.top() + 8.0,
-                                                        ),
-                                                        egui::Align2::CENTER_CENTER,
-                                                        &label,
-                                                        FontId::proportional(tab_font_size),
-                                                        fg,
-                                                    );
-                                                }
-                                                if active {
-                                                    let line_y = tab_rect.bottom() - 1.0;
-                                                    ui.painter().line_segment(
-                                                        [
-                                                            Pos2::new(tab_rect.left(), line_y),
-                                                            Pos2::new(tab_rect.right(), line_y),
-                                                        ],
-                                                        Stroke::new(2.2_f32, pal.primary),
-                                                    );
-                                                }
-                                                if tab_resp
-                                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                                    .clicked()
+                                            let label_w = ui.fonts_mut(|f| {
+                                                f.layout_no_wrap(
+                                                    badge_txt.clone(),
+                                                    role_font(TextRole::Caption),
+                                                    Color32::WHITE,
+                                                )
+                                                .size()
+                                                .x
+                                            });
+                                            let bw = super::responsive::badge_pill_width(label_w);
+                                            Some((badge_txt, bw))
+                                        } else {
+                                            None
+                                        };
+                                        let total_w = text_w
+                                            + badge_info
+                                                .as_ref()
+                                                .map_or(0.0, |(_, bw)| *bw + 4.0)
+                                            + 4.0;
+                                        FilterTab { filter, label, unread: badge_unread, text_w, badge: badge_info, total_w }
+                                    })
+                                    .collect();
+                                let tab_widths: Vec<f32> = tabs.iter().map(|t| t.total_w).collect();
+                                let active_tab =
+                                    tabs.iter().position(|t| t.filter == self.thread_filter).unwrap_or(0);
+                                let tabs_fit = super::responsive::filter_tabs_fit(
+                                    tabs_avail_w,
+                                    &tab_widths,
+                                    ui.spacing().item_spacing.x,
+                                    active_tab,
+                                );
+                                let mut picked_filter: Option<ThreadFilter> = None;
+                                for tab in tabs_fit.visible.iter().filter_map(|i| tabs.get(*i)) {
+                                    let FilterTab { filter, text_w, total_w, .. } = *tab;
+                                    let label = &tab.label;
+                                    let active = self.thread_filter == filter;
+                                    let (tab_rect, tab_resp) = ui.allocate_exact_size(
+                                        Vec2::new(total_w, 26.0),
+                                        Sense::click(),
+                                    );
+                                    let fg = if active {
+                                        pal.primary_hover
+                                    } else if tab_resp.hovered() {
+                                        pal.text_primary
+                                    } else {
+                                        pal.text_secondary
+                                    };
+                                    if let Some((badge_txt, bw)) = &tab.badge {
+                                        ui.painter().text(
+                                            Pos2::new(
+                                                tab_rect.left() + 2.0,
+                                                tab_rect.top() + 8.0,
+                                            ),
+                                            egui::Align2::LEFT_CENTER,
+                                            label,
+                                            FontId::proportional(tab_font_size),
+                                            fg,
+                                        );
+                                        let badge_rect = Rect::from_center_size(
+                                            Pos2::new(
+                                                tab_rect.left()
+                                                    + 2.0
+                                                    + text_w
+                                                    + 4.0
+                                                    + bw * 0.5,
+                                                tab_rect.top() + 8.0,
+                                            ),
+                                            Vec2::new(*bw, super::responsive::BADGE_PILL_HEIGHT),
+                                        );
+                                        ui.painter().rect_filled(
+                                            badge_rect,
+                                            CornerRadius::from(super::responsive::BADGE_PILL_HEIGHT * 0.5),
+                                            pal.danger,
+                                        );
+                                        ui.painter().text(
+                                            badge_rect.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            badge_txt,
+                                            role_font(TextRole::Caption),
+                                            Color32::WHITE,
+                                        );
+                                    } else {
+                                        ui.painter().text(
+                                            Pos2::new(
+                                                tab_rect.center().x,
+                                                tab_rect.top() + 8.0,
+                                            ),
+                                            egui::Align2::CENTER_CENTER,
+                                            label,
+                                            FontId::proportional(tab_font_size),
+                                            fg,
+                                        );
+                                    }
+                                    if active {
+                                        let line_y = tab_rect.bottom() - 1.0;
+                                        ui.painter().line_segment(
+                                            [
+                                                Pos2::new(tab_rect.left(), line_y),
+                                                Pos2::new(tab_rect.right(), line_y),
+                                            ],
+                                            Stroke::new(2.2_f32, pal.primary),
+                                        );
+                                    }
+                                    if tab_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                        picked_filter = Some(filter);
+                                    }
+                                }
+                                if !tabs_fit.overflowed.is_empty() {
+                                    let hidden_unread =
+                                        tabs_fit.overflowed.iter().filter_map(|i| tabs.get(*i)).any(|t| t.unread > 0);
+                                    let more_resp = filter_tabs_more_button(ui, pal, hidden_unread);
+                                    let more_id = ui.make_persistent_id("sidebar_filter_tabs_more");
+                                    if more_resp.clicked() {
+                                        egui::Popup::toggle_id(ui.ctx(), more_id);
+                                    }
+                                    controls::popup_below_widget(
+                                        ui,
+                                        more_id,
+                                        &more_resp,
+                                        egui::PopupCloseBehavior::CloseOnClick,
+                                        |ui| {
+                                            ui.set_min_width(180.0);
+                                            for tab in
+                                                tabs_fit.overflowed.iter().filter_map(|i| tabs.get(*i))
+                                            {
+                                                let count = (tab.unread > 0)
+                                                    .then(|| super::responsive::badge_count_label(tab.unread, 99));
+                                                if super::controls::menu_item(
+                                                    ui, pal, None, &tab.label, count.as_deref(), true, false,
+                                                )
+                                                .clicked()
                                                 {
-                                                    self.thread_filter = filter;
-                                                    self.acct.thread_data.thread_list_cache = None;
-                                                    if filter == ThreadFilter::Groups {
-                                                        if let Some((gidx, gthread)) = self
-                                                            .acct.thread_data.threads
-                                                            .iter()
-                                                            .enumerate()
-                                                            .find(|(_, t)| {
-                                                                t.is_group
-                                                                    && !self.is_thread_hidden(
-                                                                        &t.id,
-                                                                        t.presentation.hidden,
-                                                                    )
-                                                                    && (!split_enabled
-                                                                        || !self.is_thread_archived(
-                                                                            &t.id,
-                                                                            t.is_group,
-                                                                        ))
-                                                            })
-                                                        {
-                                                            let gid = gthread.id.clone();
-                                                            let cur_len = gthread.messages.len();
-                                                            self.switch_thread_with_draft(gidx);
-                                                            if let Some(tx) = WORKER_TX.get() {
-                                                                let _ = tx.send(
-                                                                    WorkerCmd::LoadGroupHistory {
-                                                                        group_id: gid,
-                                                                        is_group: true,
-                                                                        have: cur_len,
-                                                                        user_initiated: false,
-                                                                    },
-                                                                );
-                                                            }
-                                                        }
-                                                        if group_tab_cnt == 0
-                                                            || self.acct.thread_data.threads.iter().any(|t| {
-                                                                t.is_group
-                                                                    && crate::chat::is_generic_thread_name(&t.name)
-                                                            })
-                                                        {
-                                                            if let Some(tx) = WORKER_TX.get() {
-                                                                let _ = tx.send(
-                                                                    WorkerCmd::RefreshThreads,
-                                                                );
-                                                            }
-                                                        }
-                                                    }
+                                                    picked_filter = Some(tab.filter);
                                                 }
                                             }
-                                        });
-                                    });
+                                        },
+                                    );
+                                }
+                                if let Some(filter) = picked_filter {
+                                    self.thread_filter = filter;
+                                    self.acct.thread_data.thread_list_cache = None;
+                                    if filter == ThreadFilter::Groups {
+                                        if let Some((gidx, gthread)) = self
+                                            .acct.thread_data.threads
+                                            .iter()
+                                            .enumerate()
+                                            .find(|(_, t)| {
+                                                t.is_group
+                                                    && !self.is_thread_hidden(
+                                                        &t.id,
+                                                        t.presentation.hidden,
+                                                    )
+                                                    && (!split_enabled
+                                                        || !self.is_thread_archived(
+                                                            &t.id,
+                                                            t.is_group,
+                                                        ))
+                                            })
+                                        {
+                                            let gid = gthread.id.clone();
+                                            let cur_len = gthread.messages.len();
+                                            self.switch_thread_with_draft(gidx);
+                                            if let Some(tx) = WORKER_TX.get() {
+                                                let _ = tx.send(
+                                                    WorkerCmd::LoadGroupHistory {
+                                                        group_id: gid,
+                                                        is_group: true,
+                                                        have: cur_len,
+                                                        user_initiated: false,
+                                                    },
+                                                );
+                                            }
+                                        }
+                                        if group_tab_cnt == 0
+                                            || self.acct.thread_data.threads.iter().any(|t| {
+                                                t.is_group
+                                                    && crate::chat::is_generic_thread_name(&t.name)
+                                            })
+                                        {
+                                            if let Some(tx) = WORKER_TX.get() {
+                                                let _ = tx.send(
+                                                    WorkerCmd::RefreshThreads,
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
                                 if pinned_cnt > 0 {
                                     let full_lbl = format!("Đã ghim ({pinned_cnt})");
                                     let short_lbl = format!("Ghim ({pinned_cnt})");
@@ -6699,6 +6739,85 @@ impl ZaloGuiApp {
                                 let actions_w = hdr_fit.actions_w;
                                 let left_info_w =
                                     (ui.available_width() - actions_w).max(24.0);
+                                let (tag_lbl, tag_fg, tag_bg, tag_stroke) =
+                                    if is_cloud_thread {
+                                        (
+                                            "Đám mây".to_string(),
+                                            pal.primary_hover,
+                                            pal.soft_tint(pal.primary),
+                                            pal.soft_stroke(pal.primary),
+                                        )
+                                    } else if is_system_thread {
+                                        (
+                                            "Hệ thống".to_string(),
+                                            pal.primary_hover,
+                                            pal.soft_tint(pal.primary),
+                                            pal.soft_stroke(pal.primary),
+                                        )
+                                    } else if is_self_thread {
+                                        (
+                                            "Của bạn".to_string(),
+                                            pal.primary_hover,
+                                            pal.soft_tint(pal.primary),
+                                            pal.soft_stroke(pal.primary),
+                                        )
+                                    } else if is_group {
+                                        (
+                                            "Nhóm".to_string(),
+                                            pal.text_secondary,
+                                            pal.bg_elevated,
+                                            pal.border,
+                                        )
+                                    } else {
+                                        match cur_friendship {
+                                            crate::chat::FriendshipStatus::Friend => (
+                                                format!("{} Bạn bè", lucide::CHECK),
+                                                pal.accent_online,
+                                                pal.soft_tint(pal.accent_online),
+                                                pal.soft_stroke(pal.accent_online),
+                                            ),
+                                            crate::chat::FriendshipStatus::IncomingPending => (
+                                                "Chờ đồng ý kết bạn".to_string(),
+                                                pal.primary_hover,
+                                                pal.soft_tint(pal.primary),
+                                                pal.soft_stroke(pal.primary),
+                                            ),
+                                            crate::chat::FriendshipStatus::OutgoingPending => (
+                                                "Đã gửi lời mời".to_string(),
+                                                pal.warning,
+                                                pal.soft_tint(pal.warning),
+                                                pal.soft_stroke(pal.warning),
+                                            ),
+                                            crate::chat::FriendshipStatus::Stranger => {
+                                                let st_c = pal.stranger_fg();
+                                                (
+                                                    "Người lạ".to_string(),
+                                                    st_c,
+                                                    pal.soft_tint(pal.stranger_fg()),
+                                                    pal.soft_stroke(pal.stranger_fg()),
+                                                )
+                                            }
+                                            crate::chat::FriendshipStatus::Unknown => (
+                                                "Đang kiểm tra…".to_string(),
+                                                pal.text_muted,
+                                                pal.bg_elevated,
+                                                pal.border,
+                                            ),
+                                        }
+                                    };
+                                let title_text = RichText::new(crate::text_norm::nfc(&thread_name))
+                                    .role(TextRole::Title)
+                                    .color(pal.text_primary)
+                                    .strong();
+                                let tag_w = ui.fonts_mut(|f| {
+                                    f.layout_no_wrap(tag_lbl.clone(), role_font(TextRole::Caption), tag_fg).size().x
+                                }) + 2.0 * f32::from(HEADER_TAG_PAD_X);
+                                let title_fit = super::responsive::header_title_fit(
+                                    left_info_w,
+                                    title_w,
+                                    if header_compact { f32::INFINITY } else { tag_w },
+                                    ui.spacing().item_spacing.x,
+                                );
                                 ui.allocate_ui_with_layout(
                                     Vec2::new(left_info_w, 44.0),
                                     Layout::top_down(Align::Min),
@@ -6711,93 +6830,17 @@ impl ZaloGuiApp {
                                         );
                                         ui.spacing_mut().item_spacing.y = 2.0;
                                         ui.add_space(1.5);
-                                        let name_max = ((left_info_w - if header_compact { 8.0 } else { 88.0 }).max(48.0) / 8.5) as usize;
-                                        let name_max = name_max.clamp(8, 42);
                                         ui.horizontal(|ui| {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(truncate_chars(
-                                                        &thread_name,
-                                                        name_max,
-                                                    ))
-                                                    .role(TextRole::Title)
-                                                    .color(pal.text_primary)
-                                                    .strong(),
-                                                )
-                                                .truncate(),
-                                            );
-                                            if !header_compact && left_info_w > 170.0 {
-                                                let (tag_lbl, tag_fg, tag_bg, tag_stroke) =
-                                                    if is_cloud_thread {
-                                                        (
-                                                            "Đám mây".to_string(),
-                                                            pal.primary_hover,
-                                                            pal.soft_tint(pal.primary),
-                                                            pal.soft_stroke(pal.primary),
-                                                        )
-                                                    } else if is_system_thread {
-                                                        (
-                                                            "Hệ thống".to_string(),
-                                                            pal.primary_hover,
-                                                            pal.soft_tint(pal.primary),
-                                                            pal.soft_stroke(pal.primary),
-                                                        )
-                                                    } else if is_self_thread {
-                                                        (
-                                                            "Của bạn".to_string(),
-                                                            pal.primary_hover,
-                                                            pal.soft_tint(pal.primary),
-                                                            pal.soft_stroke(pal.primary),
-                                                        )
-                                                    } else if is_group {
-                                                        (
-                                                            "Nhóm".to_string(),
-                                                            pal.text_secondary,
-                                                            pal.bg_elevated,
-                                                            pal.border,
-                                                        )
-                                                    } else {
-                                                        match cur_friendship {
-                                                            crate::chat::FriendshipStatus::Friend => (
-                                                                format!("{} Bạn bè", lucide::CHECK),
-                                                                pal.accent_online,
-                                                                pal.soft_tint(pal.accent_online),
-                                                                pal.soft_stroke(pal.accent_online),
-                                                            ),
-                                                            crate::chat::FriendshipStatus::IncomingPending => (
-                                                                "Chờ đồng ý kết bạn".to_string(),
-                                                                pal.primary_hover,
-                                                                pal.soft_tint(pal.primary),
-                                                                pal.soft_stroke(pal.primary),
-                                                            ),
-                                                            crate::chat::FriendshipStatus::OutgoingPending => (
-                                                                "Đã gửi lời mời".to_string(),
-                                                                pal.warning,
-                                                                pal.soft_tint(pal.warning),
-                                                                pal.soft_stroke(pal.warning),
-                                                            ),
-                                                            crate::chat::FriendshipStatus::Stranger => {
-                                                                let st_c = pal.stranger_fg();
-                                                                (
-                                                                    "Người lạ".to_string(),
-                                                                    st_c,
-                                                                    pal.soft_tint(pal.stranger_fg()),
-                                                                    pal.soft_stroke(pal.stranger_fg()),
-                                                                )
-                                                            }
-                                                            crate::chat::FriendshipStatus::Unknown => (
-                                                                "Đang kiểm tra…".to_string(),
-                                                                pal.text_muted,
-                                                                pal.bg_elevated,
-                                                                pal.border,
-                                                            ),
-                                                        }
-                                                    };
+                                            ui.scope(|ui| {
+                                                ui.set_max_width(title_fit.title_max_w);
+                                                ui.add(egui::Label::new(title_text).truncate());
+                                            });
+                                            if title_fit.show_tag {
                                                 egui::Frame::new()
                                                     .fill(tag_bg)
                                                     .stroke(Stroke::new(1.0_f32, tag_stroke))
                                                     .corner_radius(CornerRadius::same(6))
-                                                    .inner_margin(Margin::symmetric(6, 2))
+                                                    .inner_margin(Margin::symmetric(HEADER_TAG_PAD_X, 2))
                                                     .stroke_inside()
                                                     .show(ui, |ui| {
                                                         ui.label(
@@ -6839,7 +6882,7 @@ impl ZaloGuiApp {
                                             } else {
                                                 match cur_friendship {
                                                     crate::chat::FriendshipStatus::Friend => {
-                                                        let badge_shown = !header_compact && left_info_w > 170.0;
+                                                        let badge_shown = title_fit.show_tag;
                                                         match cur_onl {
                                                             Some((true, lbl)) if !lbl.is_empty() => (
                                                                 if badge_shown {
@@ -12323,6 +12366,37 @@ fn overflow_menu_button(ui: &mut egui::Ui, size: Vec2, rounding: f32, pal: &Them
         ui.painter().circle_filled(Pos2::new(rect.center().x + dx, rect.center().y), 1.7, col);
     }
     resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text_named(tooltip)
+}
+
+/// One measured conversation filter tab ("Ưu tiên", "Khác"…) of the sidebar.
+struct FilterTab {
+    filter: ThreadFilter,
+    label: String,
+    unread: usize,
+    text_w: f32,
+    /// Unread pill text and its width.
+    badge: Option<(String, f32)>,
+    total_w: f32,
+}
+
+/// Horizontal padding inside the status tag next to the chat title.
+const HEADER_TAG_PAD_X: i8 = 6;
+
+/// Draws the "…" button after the conversation filter tabs, on the text line of the tabs. A dot
+/// tells that a tab inside the menu has unread messages.
+fn filter_tabs_more_button(ui: &mut egui::Ui, pal: &ThemePalette, unread: bool) -> egui::Response {
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(super::responsive::FILTER_TABS_MORE_W, 26.0), Sense::click());
+    let center = Pos2::new(rect.center().x, rect.top() + 8.0);
+    let col = if resp.hovered() { pal.text_primary } else { pal.text_secondary };
+    for dx in [-5.0_f32, 0.0, 5.0] {
+        ui.painter().circle_filled(center + Vec2::new(dx, 0.0), 1.7, col);
+    }
+    if unread {
+        ui.painter().circle_filled(center + Vec2::new(9.0, -6.0), 3.0, pal.danger);
+    }
+    let name = if unread { "Bộ lọc khác, có tin chưa đọc" } else { "Bộ lọc khác" };
+    resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text_named(name)
 }
 
 impl ZaloGuiApp {
