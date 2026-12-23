@@ -9,6 +9,12 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 - **Chữ dễ đọc hơn trên màn hình 100%**: Chữ được căn nét ngang theo điểm ảnh, khoảng cách giữa các ký tự đều hơn, kể cả khi có dấu tiếng Việt chồng. Áp dụng cho cả font hệ thống lẫn Be Vietnam Pro.
 - **Gợi ý trong ô nhập có màu xám**: Dòng gợi ý như "Tìm kiếm" không còn cùng màu với chữ đã gõ; dòng quá dài được rút gọn bằng dấu "…".
+- **Tin nhắn cuộc gọi gọn hơn**: Thẻ cuộc gọi chỉ còn một hàng: kết quả, thời lượng, giờ và nút gọi lại. Màu đỏ chỉ dành cho cuộc gọi đến bị nhỡ; huy hiệu trên icon cho biết gọi đến, gọi đi hay nhỡ.
+
+### Sửa lỗi
+
+- **Cuộc gọi thoại đến không còn bị báo là cuộc gọi video**: Trước đây mọi lời mời có kèm danh sách codec video đều bị coi là cuộc gọi video. Tin cuộc gọi đã lưu từ trước giữ nguyên nội dung cũ.
+- **Tin cuộc gọi hiện đúng kết quả**: Cuộc gọi nhỡ hoặc bị bạn từ chối không còn hiện thành "Đã kết thúc", và giờ gọi trên thẻ gọi đi đã đọc được ở giao diện sáng.
 
 ## [0.18.0] - 2026-12-22
 

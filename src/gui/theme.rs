@@ -1427,6 +1427,8 @@ pub mod lucide {
     pub const EXTERNAL_LINK: &str = "\u{e0b9}";
     pub const EYE: &str = "\u{e0ba}";
     pub const X: &str = "\u{e1b2}";
+    pub const ARROW_UP_RIGHT: &str = "\u{e04d}";
+    pub const ARROW_DOWN_LEFT: &str = "\u{e043}";
     pub const PLUS: &str = "\u{e13d}";
     pub const MINUS: &str = "\u{e11c}";
     pub const STORE: &str = "\u{e3e4}";

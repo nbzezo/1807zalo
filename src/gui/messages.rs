@@ -1,4 +1,5 @@
 use super::*;
+use crate::call_card::{CallCardView, CallOutcome};
 
 // Chat Bubble & Sticker Widget Rendering
 
@@ -72,311 +73,163 @@ pub(super) fn render_sticker_widget(
     }
 }
 
-#[derive(Debug, Clone)]
-pub(super) struct CallCardView {
-    pub(super) title: String,
-    pub(super) status_badge: String,
-    pub(super) reason: Option<String>,
-    pub(super) is_video: bool,
-    pub(super) is_missed_or_failed: bool,
-}
-
 /// Detect whether `msg` is a voice/video call log entry and parse its structured metadata.
 pub(super) fn extract_call_card_view(msg: &ChatMessage) -> Option<CallCardView> {
-    let raw = strip_recall_prefix(msg.text.trim());
-    let is_call_id = msg.id.starts_with("call_");
-    let colon_secs = crate::history_sync::parse_colon_duration_secs(raw);
-    let is_legacy_call_bubble = msg.link_title.as_deref() == Some("sendBubbleMessage")
-        || (msg
-            .link_desc
-            .as_deref()
-            .is_some_and(|d| matches!(d.trim(), "Cuộc gọi" | "Cuộc gọi thoại" | "Cuộc gọi video"))
-            && (raw.is_empty() || colon_secs.is_some()));
-    let is_call_text = raw == "Cuộc gọi"
-        || raw == "Cuộc gọi thoại"
-        || raw == "Cuộc gọi video"
-        || raw == "Bạn đã hủy"
-        || raw == "Bạn bị nhỡ"
-        || raw.starts_with("📞")
-        || raw.starts_with("📹")
-        || raw.starts_with("Cuộc gọi đi")
-        || raw.starts_with("Cuộc gọi đến")
-        || raw.starts_with("Cuộc gọi thoại")
-        || raw.starts_with("Cuộc gọi video");
-    if !is_call_id && !is_call_text && !is_legacy_call_bubble {
-        return None;
-    }
-
-    let lower = raw.to_lowercase();
-    let desc_lower = msg
-        .link_desc
-        .as_deref()
-        .unwrap_or_default()
-        .to_lowercase();
-    let is_video = lower.contains("video") || desc_lower.contains("video") || raw.starts_with("📹");
-    let is_incoming = lower.contains("gọi đến")
-        || lower.contains("gọi thoại đến")
-        || lower.contains("gọi video đến")
-        || raw == "Bạn bị nhỡ"
-        || (!lower.contains("gọi đi")
-            && !lower.contains("gọi thoại đi")
-            && !lower.contains("gọi video đi")
-            && raw != "Bạn đã hủy"
-            && !msg.is_outgoing);
-
-    // Parse optional duration `(Ns)` or Sync V2 bare `mm:ss` / `hh:mm:ss`
-    let secs_opt: Option<u64> = raw
-        .find('(')
-        .and_then(|open| {
-            let rest = &raw[open + 1..];
-            let close = rest.find("s)")?;
-            rest[..close].trim().parse::<u64>().ok()
-        })
-        .or(colon_secs);
-
-    // Parse optional failure/rejection reason after `—` or `-`
-    let raw_reason = raw
-        .split_once(" — ")
-        .or_else(|| raw.split_once(" - "))
-        .map(|(_, r)| r.trim().to_string())
-        .filter(|r| !r.is_empty());
-
-    let is_missed_or_failed = match secs_opt {
-        Some(0) => true,
-        Some(_) => raw_reason.is_some(),
-        None => {
-            raw_reason.is_some()
-                || raw.is_empty()
-                || raw == "Bạn đã hủy"
-                || raw == "Bạn bị nhỡ"
-                || (!msg.is_outgoing && raw == "Cuộc gọi")
-        }
-    };
-
-    let call_kind_label = if is_video {
-        "Cuộc gọi video"
-    } else {
-        "Cuộc gọi thoại"
-    };
-    let is_cancelled_by_caller = !is_incoming
-        && is_missed_or_failed
-        && (raw == "Bạn đã hủy"
-            || raw.is_empty()
-            || raw_reason.as_deref() == Some("Bạn đã hủy"));
-    let is_missed_incoming = is_incoming
-        && is_missed_or_failed
-        && (raw == "Bạn bị nhỡ"
-            || raw.is_empty()
-            || matches!(
-                raw_reason.as_deref(),
-                None | Some("Bạn bị nhỡ") | Some("Bạn đã bỏ lỡ cuộc gọi này")
-            ));
-
-    let title = if is_cancelled_by_caller {
-        "Bạn đã hủy".to_string()
-    } else if is_missed_incoming {
-        "Bạn bị nhỡ".to_string()
-    } else if is_video {
-        if is_incoming {
-            if is_missed_or_failed {
-                "Cuộc gọi video nhỡ".to_string()
-            } else {
-                "Cuộc gọi video đến".to_string()
-            }
-        } else {
-            "Cuộc gọi video đi".to_string()
-        }
-    } else if is_incoming {
-        if is_missed_or_failed {
-            "Cuộc gọi thoại nhỡ".to_string()
-        } else {
-            "Cuộc gọi thoại đến".to_string()
-        }
-    } else {
-        "Cuộc gọi thoại đi".to_string()
-    };
-
-    let dir_prefix = if is_incoming { "Đến ·" } else { "Đi ·" };
-    let status_badge = if is_cancelled_by_caller || is_missed_incoming {
-        format!("{dir_prefix} {call_kind_label}")
-    } else {
-        match (is_missed_or_failed, secs_opt) {
-            (true, _) => {
-                let reason_txt = raw_reason
-                    .as_deref()
-                    .filter(|r| !r.is_empty())
-                    .map(str::to_string)
-                    .unwrap_or_else(|| {
-                        if is_incoming {
-                            "Bạn đã bỏ lỡ cuộc gọi này".to_string()
-                        } else {
-                            "Người nhận không nghe máy".to_string()
-                        }
-                    });
-                format!("{dir_prefix} {reason_txt}")
-            }
-            (false, Some(s)) if s >= 3600 => {
-                format!(
-                    "{dir_prefix} {} giờ {} phút {} giây",
-                    s / 3600,
-                    (s % 3600) / 60,
-                    s % 60
-                )
-            }
-            (false, Some(s)) => {
-                format!("{dir_prefix} {} phút {} giây", s / 60, s % 60)
-            }
-            (false, None) => format!("{dir_prefix} Đã kết thúc"),
-        }
-    };
-
-    // When the call is missed/failed the badge already carries the reason, so only surface a
-    // separate reason line for calls that otherwise look successful.
-    let reason = if is_missed_or_failed {
-        None
-    } else {
-        raw_reason.map(|r| {
-            if r.contains("gián đoạn") || r.contains("từ chối") {
-                "Người nhận từ chối hoặc kết nối gián đoạn".to_string()
-            } else if r.contains("đang bận") {
-                "Người nhận đang bận hoặc từ chối".to_string()
-            } else {
-                r
-            }
-        })
-    };
-
-    Some(CallCardView {
-        title,
-        status_badge,
-        reason,
-        is_video,
-        is_missed_or_failed,
+    crate::call_card::parse_call_log(&crate::call_card::CallLogSource {
+        id: &msg.id,
+        text: strip_recall_prefix(&msg.text),
+        is_outgoing: msg.is_outgoing,
+        link_title: msg.link_title.as_deref(),
+        link_desc: msg.link_desc.as_deref(),
     })
 }
 
+const CALL_ICON_SIZE: f32 = 40.0;
+const CALL_BUTTON_HEIGHT: f32 = 32.0;
+const CALL_CARD_GAP: f32 = 12.0;
+/// Below this title width a missed call falls back to the round icon-only button.
+const CALL_TITLE_MIN_WIDTH: f32 = 96.0;
+
+/// Lucide glyph centred by its ink: the font's line box sits high, which shows inside a circle.
+fn draw_centered_icon(painter: &egui::Painter, center: Pos2, icon: &str, size: f32, color: Color32) {
+    let galley = painter.layout_no_wrap(icon.to_owned(), FontId::proportional(size), color);
+    let origin = center - galley.mesh_bounds.center().to_vec2();
+    painter.galley(origin, galley, color);
+}
+
+/// One-row call log: status icon, outcome with time, and a "call again" button.
+/// The icon badge repeats the direction so the outcome never relies on colour alone.
 pub(super) fn render_call_card_widget(
     ui: &mut egui::Ui,
     card: &CallCardView,
+    time: &str,
     pal: &ThemePalette,
     card_width: f32,
 ) -> Option<BubbleAction> {
-    let mut action = None;
-    let accent = if card.is_missed_or_failed {
+    let accent = match card.outcome {
+        CallOutcome::Missed => pal.danger_text,
+        CallOutcome::Ended => pal.accent_online,
+        CallOutcome::NotConnected => pal.text_secondary,
+    };
+    let kind_icon = if card.is_video { lucide::VIDEO } else { lucide::PHONE };
+    let button_text = "Gọi lại";
+    let button_font = role_font_weighted(TextRole::Label, Weight::SemiBold);
+    let button_text_w = ui
+        .painter()
+        .layout_no_wrap(button_text.to_owned(), button_font.clone(), pal.primary_text)
+        .size()
+        .x;
+    let text_space = card_width - CALL_ICON_SIZE - 2.0 * CALL_CARD_GAP;
+    let pill_w = button_text_w.ceil() + 44.0;
+    let show_pill =
+        card.outcome == CallOutcome::Missed && text_space - pill_w >= CALL_TITLE_MIN_WIDTH;
+    let button_w = if show_pill { pill_w } else { CALL_BUTTON_HEIGHT };
+
+    let (row, _) = ui.allocate_exact_size(Vec2::new(card_width, CALL_ICON_SIZE), Sense::hover());
+
+    let icon_center = Pos2::new(row.left() + CALL_ICON_SIZE / 2.0, row.center().y);
+    ui.painter().circle_filled(
+        icon_center,
+        CALL_ICON_SIZE / 2.0,
+        accent.gamma_multiply(if pal.is_dark { 0.20 } else { 0.11 }),
+    );
+    draw_centered_icon(ui.painter(), icon_center, kind_icon, 18.0, accent);
+    let badge_center = icon_center + Vec2::splat(14.0);
+    let badge_icon = match (card.outcome, card.is_incoming) {
+        (CallOutcome::Missed, _) => lucide::X,
+        (_, true) => lucide::ARROW_DOWN_LEFT,
+        (_, false) => lucide::ARROW_UP_RIGHT,
+    };
+    ui.painter().circle_filled(badge_center, 9.0, pal.bg_elevated);
+    ui.painter().circle_filled(badge_center, 7.0, accent);
+    draw_centered_icon(ui.painter(), badge_center, badge_icon, 10.0, pal.bg_elevated);
+
+    let text_rect = Rect::from_min_max(
+        Pos2::new(row.left() + CALL_ICON_SIZE + CALL_CARD_GAP, row.top()),
+        Pos2::new(row.right() - button_w - CALL_CARD_GAP, row.bottom()),
+    );
+    let title_color = if card.outcome == CallOutcome::Missed {
         pal.danger_text
     } else {
-        pal.accent_online
+        pal.text_primary
     };
+    let mut text_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(text_rect)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    text_ui.spacing_mut().item_spacing.y = 1.0;
+    text_ui.add_space(2.0);
+    text_ui.add(
+        egui::Label::new(
+            RichText::new(&card.title)
+                .font(role_font_weighted(TextRole::Body, Weight::SemiBold))
+                .color(title_color),
+        )
+        .truncate(),
+    );
+    text_ui.add(
+        egui::Label::new(
+            RichText::new(card.subtitle(time)).role(TextRole::Label).color(pal.text_secondary),
+        )
+        .truncate(),
+    );
 
-    ui.set_width(card_width);
-    let text_col_w = (card_width - 62.0).max(80.0);
-    ui.vertical(|ui| {
-        ui.set_width(card_width);
-        ui.horizontal(|ui| {
-            let (icon_rect, _) = ui.allocate_exact_size(Vec2::new(40.0, 40.0), Sense::hover());
-            ui.painter().circle_filled(
-                icon_rect.center(),
-                20.0,
-                accent.linear_multiply(if pal.is_dark { 0.18 } else { 0.14 }),
-            );
-            ui.painter().circle_stroke(
-                icon_rect.center(),
-                20.0,
-                Stroke::new(1.2_f32, accent.linear_multiply(0.55)),
-            );
-            if card.is_video {
-                draw_icon_video(ui.painter(), icon_rect.center(), 18.0, accent);
-            } else {
-                draw_icon_phone(ui.painter(), icon_rect.center(), 18.0, accent);
-            }
-
-            ui.add_space(6.0);
-            ui.vertical(|ui| {
-                ui.set_width(text_col_w);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(&card.title)
-                            .role(TextRole::Body)
-                            .color(pal.text_primary)
-                            .strong(),
-                    )
-                    .wrap(),
-                );
-                ui.add_space(2.0);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(&card.status_badge)
-                            .role(TextRole::Label)
-                            .color(if card.is_missed_or_failed {
-                                pal.danger_text
-                            } else {
-                                pal.text_secondary
-                            }),
-                    )
-                    .wrap(),
-                );
-                if let Some(reason) = &card.reason {
-                    ui.add_space(3.0);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(reason).role(TextRole::Label).color(pal.text_secondary),
-                        )
-                        .wrap(),
-                    );
-                }
-            });
-        });
-        ui.add_space(8.0);
-        let (sep_rect, _) = ui.allocate_exact_size(Vec2::new(card_width, 1.0), Sense::hover());
-        ui.painter().line_segment(
-            [sep_rect.left_center(), sep_rect.right_center()],
+    let button_rect = Rect::from_min_size(
+        Pos2::new(row.right() - button_w, row.center().y - CALL_BUTTON_HEIGHT / 2.0),
+        Vec2::new(button_w, CALL_BUTTON_HEIGHT),
+    );
+    let button = ui
+        .allocate_rect(button_rect, Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text_named(if card.is_video { "Gọi video lại" } else { "Gọi lại" });
+    let round = CornerRadius::same(16);
+    let hovered = button.hovered();
+    if show_pill || hovered {
+        let strength = match (pal.is_dark, hovered) {
+            (false, false) => 0.12,
+            (false, true) => 0.20,
+            (true, false) => 0.24,
+            (true, true) => 0.34,
+        };
+        ui.painter()
+            .rect_filled(button_rect, round, pal.primary.gamma_multiply(strength));
+    } else {
+        ui.painter().rect_stroke(
+            button_rect,
+            round,
             Stroke::new(1.0_f32, pal.border),
+            egui::StrokeKind::Inside,
         );
-        ui.add_space(6.0);
-
-        let btn_label = if card.is_video {
-            format!("{}  Gọi video lại", lucide::VIDEO)
-        } else {
-            format!("{}  Gọi lại", lucide::PHONE)
-        };
-        let (btn_rect, btn_resp) =
-            ui.allocate_exact_size(Vec2::new(card_width, 32.0), Sense::click());
-        let btn_fill = if btn_resp.hovered() {
-            pal.soft_tint(pal.primary)
-        } else {
-            pal.bg_hover
-        };
-        let btn_stroke = if btn_resp.hovered() {
-            pal.soft_stroke(pal.primary)
-        } else {
-            pal.border
-        };
-        let btn_fg = if btn_resp.hovered() {
-            pal.primary_hover
-        } else {
-            pal.text_primary
-        };
-        ui.painter()
-            .rect_filled(btn_rect, CornerRadius::same(8), btn_fill);
-        ui.painter()
-            .rect_stroke(btn_rect, CornerRadius::same(8), Stroke::new(1.0_f32, btn_stroke), egui::StrokeKind::Inside);
+    }
+    if show_pill {
+        let icon_center = Pos2::new(button_rect.left() + 19.0, button_rect.center().y);
+        draw_centered_icon(ui.painter(), icon_center, kind_icon, 14.0, pal.primary_text);
         ui.painter().text(
-            btn_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            btn_label,
-            role_font(TextRole::Label),
-            btn_fg,
+            Pos2::new(button_rect.left() + 32.0, button_rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            button_text,
+            button_font,
+            pal.primary_text,
         );
-        if btn_resp
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .clicked()
-        {
-            action = Some(BubbleAction::CallAgain {
-                is_video: card.is_video,
-            });
-        }
-    });
-    action
+    } else {
+        let color = if hovered { pal.primary_text } else { pal.text_secondary };
+        draw_centered_icon(ui.painter(), button_rect.center(), kind_icon, 15.0, color);
+    }
+
+    if let Some(detail) = &card.detail {
+        ui.add_space(6.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new(detail).role(TextRole::Label).color(pal.text_secondary),
+            )
+            .wrap(),
+        );
+    }
+
+    button.clicked().then_some(BubbleAction::CallAgain {
+        is_video: card.is_video,
+    })
 }
 
 /// Open a URL in the user's default system browser. Trả `Err` thân thiện để
@@ -2691,12 +2544,10 @@ const TIME_NOTE_GAP: f32 = 10.0;
 fn outgoing_status(
     msg: &ChatMessage,
     is_latest_outgoing: bool,
-    cancelled_call: bool,
     pal: &ThemePalette,
 ) -> (String, Color32) {
     use crate::message_model::DeliveryState;
     let (text, color) = match msg.delivery {
-        _ if cancelled_call => (msg.time.clone(), pal.text_muted),
         DeliveryState::Pending => (format!("{} · Đang gửi…", msg.time), pal.text_muted),
         DeliveryState::Failed => (format!("{} · Lỗi gửi", msg.time), pal.danger_text),
         DeliveryState::DeliveryUnknown => {
@@ -6270,6 +6121,8 @@ fn render_unsent_actions(ui: &mut egui::Ui, pal: &ThemePalette) -> Option<Bubble
 fn bubble_a11y_label(msg: &ChatMessage, is_group: bool, thread_name: &str, is_latest_outgoing: bool) -> String {
     use crate::message_model::DeliveryState;
     let status = match msg.delivery {
+        // Nobody "receives" a call log entry.
+        _ if extract_call_card_view(msg).is_some() => None,
         DeliveryState::Pending => Some("Đang gửi"),
         DeliveryState::Failed => Some("Lỗi gửi"),
         DeliveryState::DeliveryUnknown => Some("Chưa rõ đã gửi"),
@@ -6643,7 +6496,7 @@ pub(super) fn render_chat_bubble(
         let mut text_w = galley.size().x;
         if show_timestamp || (msg.is_outgoing && is_pending_or_failed) {
             let note = if msg.is_outgoing {
-                outgoing_status(msg, is_latest_outgoing, false, pal).0
+                outgoing_status(msg, is_latest_outgoing, pal).0
             } else {
                 with_edited_mark(msg, msg.time.clone())
             };
@@ -6697,6 +6550,8 @@ pub(super) fn render_chat_bubble(
         0.0_f32
     } else if has_sticker {
         2.0_f32
+    } else if is_call_card {
+        text_pad_v.max(10.0)
     } else {
         text_pad_v
     };
@@ -6763,13 +6618,12 @@ pub(super) fn render_chat_bubble(
                             );
                             ui.spacing_mut().item_spacing.y = body_gap;
                             let time_note = ((show_timestamp || is_pending_or_failed)
+                                && !is_call_card
                                 && !has_sticker
                                 && !is_frameless_photo)
                                 .then(|| {
-                                let cancelled =
-                                    call_card_opt.as_ref().is_some_and(|c| c.is_missed_or_failed);
                                 let (status_str, status_col) =
-                                    outgoing_status(msg, is_latest_outgoing, cancelled, pal);
+                                    outgoing_status(msg, is_latest_outgoing, pal);
                                 // Nhãn "(đã sửa)": tooltip liệt kê bản cũ; click handled
                                 // qua menu "Xem lịch sử sửa" (BubbleAction::ShowEditHistory).
                                 let hover = if msg.edited {
@@ -6780,7 +6634,7 @@ pub(super) fn render_chat_bubble(
                                 TimeNote::new(status_str, status_col, hover)
                             });
                             if let Some(card) = &call_card_opt {
-                                card_action = render_call_card_widget(ui, card, pal, content_width);
+                                card_action = render_call_card_widget(ui, card, &msg.time, pal, content_width);
                             } else if !render_sticker_widget(
                                 ui,
                                 msg,
@@ -6999,12 +6853,12 @@ pub(super) fn render_chat_bubble(
                                 (Some(sticker_textures), Some(loading_stickers), Some(failed_stickers)),
                             );
                             ui.spacing_mut().item_spacing.y = body_gap;
-                            let time_note = (show_timestamp && !has_sticker && !is_frameless_photo).then(|| {
+                            let time_note = (show_timestamp && !is_call_card && !has_sticker && !is_frameless_photo).then(|| {
                                 let text = with_edited_mark(msg, msg.time.clone());
                                 TimeNote::new(text, pal.bubble_in_meta, "")
                             });
                             if let Some(card) = &call_card_opt {
-                                card_action = render_call_card_widget(ui, card, pal, content_width);
+                                card_action = render_call_card_widget(ui, card, &msg.time, pal, content_width);
                             } else if !render_sticker_widget(
                                 ui,
                                 msg,
