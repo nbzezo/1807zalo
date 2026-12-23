@@ -88,31 +88,17 @@ pub fn next_conversation(
 
 /// Indices of `names` matching `query`, best first, at most `limit`. Matching ignores case and
 /// Vietnamese diacritics ("ha long" finds "Hạ Long"); every query word must appear. Names that
-/// start with the query rank before word-prefix matches, which rank before other matches;
-/// ties keep the input order (the sidebar's recency order). An empty query matches nothing.
+/// start with the query rank first, then names whose words start with the query words, then
+/// other matches (see [`crate::vn_search::NameQuery::rank`]); ties keep the input order (the sidebar's recency order). An empty query matches nothing.
 pub fn quick_switch_matches(query: &str, names: &[&str], limit: usize) -> Vec<usize> {
-    let q = fold_vn_search(query.trim());
-    let words: Vec<&str> = q.split_whitespace().collect();
-    if words.is_empty() || limit == 0 {
+    let query = crate::vn_search::NameQuery::new(query);
+    if query.is_empty() || limit == 0 {
         return Vec::new();
     }
     let mut scored: Vec<(u8, usize)> = names
         .iter()
         .enumerate()
-        .filter_map(|(idx, name)| {
-            let folded = fold_vn_search(name);
-            if !words.iter().all(|w| folded.contains(w)) {
-                return None;
-            }
-            let rank = if folded.starts_with(&q) {
-                0
-            } else if folded.split_whitespace().any(|part| part.starts_with(words[0])) {
-                1
-            } else {
-                2
-            };
-            Some((rank, idx))
-        })
+        .filter_map(|(idx, name)| Some((query.rank(name)?, idx)))
         .collect();
     scored.sort_by_key(|&(rank, idx)| (rank, idx));
     scored.into_iter().take(limit).map(|(_, idx)| idx).collect()

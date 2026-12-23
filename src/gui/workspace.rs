@@ -1793,6 +1793,7 @@ impl ZaloGuiApp {
 
                 let query = self.acct.dialogs.search_query.trim().to_lowercase();
                 let query_folded = fold_vn_search(&query);
+                let name_query = crate::vn_search::NameQuery::new(&query);
                 let sidebar_stranger_box = crate::chat::summarize_stranger_box(
                     &self.acct.thread_data.threads,
                     &self.acct.thread_data.unread_counts,
@@ -2065,7 +2066,7 @@ impl ZaloGuiApp {
                                 && not_hidden
                                 && has_messages
                                 && (query.is_empty()
-                                    || matches_vn_query(&t.name, &query, &query_folded)
+                                    || name_query.matches(&t.name)
                                     || t.id.contains(&query))
                         })
                         .map(|(i, _)| i)
@@ -2076,17 +2077,18 @@ impl ZaloGuiApp {
                             || self.settings.pinned_threads.contains(&t.id)
                             || crate::chat::is_pinned_in_list(&t.id, t.is_group, &self.settings.pinned_threads)
                     };
-                    let mut keyed: Vec<(usize, bool, i64)> = filtered_indices
+                    let mut keyed: Vec<(usize, u8, bool, i64)> = filtered_indices
                         .iter()
                         .map(|&i| {
                             let t = &self.acct.thread_data.threads[i];
                             let last_ts =
                                 t.messages.iter().map(|m| normalize_ts_ms(m.ts)).max().unwrap_or(0);
-                            (i, is_pinned(t), last_ts)
+                            let rank = name_query.rank(&t.name).unwrap_or(u8::MAX);
+                            (i, rank, is_pinned(t), last_ts)
                         })
                         .collect();
-                    keyed.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.2.cmp(&a.2)));
-                    filtered_indices = keyed.into_iter().map(|(i, _, _)| i).collect();
+                    keyed.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| b.2.cmp(&a.2)).then_with(|| b.3.cmp(&a.3)));
+                    filtered_indices = keyed.into_iter().map(|(i, ..)| i).collect();
 
                     let msg_hits: crate::gui::MsgHits =
                         if search_settled && !pin_query_matched {
@@ -4609,12 +4611,13 @@ impl ZaloGuiApp {
                                         }
 
                                         let q = self.group_member_search.trim().to_lowercase();
+                                        let name_query = crate::vn_search::NameQuery::new(&q);
                                         let filtered_members: Vec<&crate::chat::SidebarMember> =
                                             group_members
                                                 .iter()
                                                 .filter(|m| {
                                                     q.is_empty()
-                                                        || m.name.to_lowercase().contains(&q)
+                                                        || name_query.matches(&m.name)
                                                         || m.id.contains(&q)
                                                 })
                                                 .collect();

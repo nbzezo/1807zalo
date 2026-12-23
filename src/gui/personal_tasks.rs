@@ -1438,7 +1438,7 @@ impl ZaloGuiApp {
                 });
                 filter_heading(ui, pal, "Hội thoại");
                 controls::search_field(ui, pal, thread_query, "Tìm hội thoại", "Tìm hội thoại để lọc công việc", ui.available_width());
-                let query = thread_query.trim().to_lowercase();
+                let query = crate::vn_search::NameQuery::new(thread_query);
                 egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     let check = |selected: bool| Some(if selected { lucide::CHECK } else { "" });
@@ -1446,7 +1446,7 @@ impl ZaloGuiApp {
                         filter.thread_id = None;
                         changed = true;
                     }
-                    for thread in threads.iter().filter(|thread| thread.name.to_lowercase().contains(&query)).take(48) {
+                    for thread in threads.iter().filter(|thread| query.matches(&thread.name)).take(48) {
                         let selected = filter.thread_id.as_deref() == Some(thread.id.as_str());
                         if controls::menu_item(ui, pal, check(selected), &thread.name, None, true, false).clicked() && !selected {
                             filter.thread_id = Some(thread.id.clone());
