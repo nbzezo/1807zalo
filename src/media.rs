@@ -2,7 +2,7 @@
 //!
 //! v1: captures mic, encodes Opus, sends RTP to `rtp_addr`; receives RTP,
 //! decodes Opus, plays to speaker. Simple blocking loop with 20 ms frames.
-//! No jitter buffer / resampling / echo cancellation yet.
+//! Echo cancellation lives in `echo_cancel`; there is no jitter buffer yet.
 
 use anyhow::Result;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -2656,6 +2656,8 @@ fn run_media_loop(
     // Output stream: upsample 16000 Hz mono -> `out_rate` and duplicate across `out_channels`
     let ob2 = output_buf.clone();
     let mut pb_resampler = PlaybackResampler::new(SAMPLE_RATE, out_rate, out_channels);
+    let echo_ref = Arc::new(Mutex::new(crate::echo_cancel::EchoReference::new(out_rate, out_channels)));
+    let echo_ref_cb = echo_ref.clone();
     let output_stream = match output_dev.build_output_stream(
         &out_cfg.into(),
         move |data: &mut [f32], _| {
@@ -2663,6 +2665,11 @@ fn run_media_loop(
                 pb_resampler.fill_output(&mut b, data);
             } else {
                 data.fill(0.0);
+            }
+            if crate::echo_cancel::is_enabled() {
+                if let Ok(mut r) = echo_ref_cb.lock() {
+                    r.push_played(data);
+                }
             }
         },
         |e| eprintln!("output stream err {e}"),
@@ -2785,12 +2792,25 @@ fn run_media_loop(
         room_partners.push(partner_uid_u32);
     }
 
+    let mut echo_canceller: Option<crate::echo_cancel::EchoCanceller> = None;
     while !stop.load(Ordering::Relaxed) {
         let mut frame: Vec<f32> = input_buf
             .lock()
             .ok()
             .and_then(|mut b| b.pop_frame(FRAME_SAMPLES))
             .unwrap_or_default();
+        if !crate::echo_cancel::is_enabled() {
+            if echo_canceller.take().is_some() {
+                if let Ok(mut r) = echo_ref.lock() {
+                    r.clear();
+                }
+            }
+        } else if !frame.is_empty() {
+            let played = echo_ref.lock().map(|mut r| r.take_blocks()).unwrap_or_default();
+            echo_canceller
+                .get_or_insert_with(crate::echo_cancel::EchoCanceller::new)
+                .process(&played, &mut frame);
+        }
         if frame.is_empty() && last_rtp_tx.elapsed() >= Duration::from_millis(30) {
             frame = vec![0.0_f32; FRAME_SAMPLES];
         }
@@ -2807,6 +2827,7 @@ fn run_media_loop(
                 }
             }
             MIC_LEVEL_PERMILLE.store((peak * 1000.0).clamp(0.0, 1000.0) as u32, Ordering::Relaxed);
+            crate::call_recording::tap_mic(slot_idx, &frame);
             mix_peer_bridge_audio(slot_idx, &mut frame);
             let mut out = vec![0u8; 4000];
             match encoder.encode_float(&frame, &mut out) {
@@ -3404,6 +3425,7 @@ fn run_media_loop(
                             let r_peak = pcm.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
                             REMOTE_AUDIO_ACTIVE.store(r_peak > 0.025, Ordering::Relaxed);
                             push_peer_bridge_audio(slot_idx, &pcm);
+                            crate::call_recording::tap_peer(slot_idx, &pcm);
                             if let Ok(mut b) = output_buf.lock() {
                                 b.push_samples(&pcm);
                             }

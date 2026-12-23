@@ -68,6 +68,8 @@ pub const SETTINGS_INDEX: &[SettingsEntry] = &[
     entry(T::General, "Ghi nhớ tài khoản đăng nhập lần trước", "đăng nhập"),
     entry(T::General, "Âm thanh & Video cuộc gọi", "micro mic camera loa"),
     entry(T::General, "Âm lượng thu âm", "micro mic"),
+    entry(T::General, "Khử tiếng vọng", "echo vọng loa ngoài micro"),
+    entry(T::General, "Tự động ghi âm cuộc gọi", "ghi âm thu âm record cuộc gọi"),
     entry(T::General, "Máy chủ Proxy", "proxy mạng"),
     entry(T::Account, "Tài khoản đang đăng nhập", "account đăng xuất"),
     entry(T::Account, "Mở nhiều cửa sổ độc lập", "nhiều tài khoản"),

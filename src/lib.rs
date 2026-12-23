@@ -10,10 +10,12 @@ pub mod backup;
 /// Temporary local recovery of an authorized Desktop backup key.
 pub mod backup_recovery;
 pub mod call;
+pub mod call_recording;
 pub mod chat;
 pub mod clock;
 pub mod crypto;
 pub mod doc_preview;
+pub mod echo_cancel;
 pub mod endpoints;
 pub mod event_budget;
 pub mod feed;

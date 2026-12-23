@@ -5,6 +5,11 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thêm mới
+
+- **Tự động ghi âm cuộc gọi**: Bật trong **Cài đặt → Cài đặt chung → Âm thanh & Video cuộc gọi** để lưu mọi cuộc gọi thoại, video và nhóm thành tệp MP3 trên máy (kênh trái là bạn, kênh phải là người bên kia). Mặc định tắt; khi đang ghi, cửa sổ cuộc gọi hiện dòng "Đang ghi âm cuộc gọi". Bên kia không được thông báo, hãy xin phép trước khi ghi âm.
+- **Khử tiếng vọng khi gọi**: Khi gọi bằng loa ngoài, tiếng loa lọt vào micro được lọc bỏ, nên người bên kia ít nghe lại tiếng của chính họ và bản ghi âm sạch hơn. Bật sẵn, có thể tắt trong **Cài đặt → Cài đặt chung → Âm thanh & Video cuộc gọi**.
+
 ### Thay đổi
 
 - **Chữ dễ đọc hơn trên màn hình 100%**: Chữ được căn nét ngang theo điểm ảnh, khoảng cách giữa các ký tự đều hơn, kể cả khi có dấu tiếng Việt chồng. Áp dụng cho cả font hệ thống lẫn Be Vietnam Pro.
