@@ -661,6 +661,17 @@ pub enum WorkerCmd {
         key: zeroize::Zeroizing<String>,
         operation: std::sync::Arc<BackupOperation>,
     },
+    /// Ask where to save, then write an encrypted backup of the active account.
+    CreateLocalBackup {
+        password: zeroize::Zeroizing<String>,
+        include_media: bool,
+        operation: std::sync::Arc<BackupOperation>,
+    },
+    /// Ask for an encrypted backup, then stage it for the next start.
+    RestoreLocalBackup {
+        password: zeroize::Zeroizing<String>,
+        operation: std::sync::Arc<BackupOperation>,
+    },
     /// Read OS authorization without prompting.
     ReadNotificationAuthorization {
         request_id: u64,
@@ -1220,6 +1231,47 @@ pub enum WorkerCmd {
         /// Number from [`crate::account_bind::raise_switch`], echoed back to end this switch.
         seq: u64,
     },
+}
+
+/// Run one encrypted backup task on a blocking thread. It holds [`BACKUP_RUNNING`] so a local wipe
+/// waits for it, and releases it only after its terminal event is queued.
+fn spawn_local_backup(
+    gui_tx: &GuiTx,
+    egui_ctx: &egui::Context,
+    operation: std::sync::Arc<BackupOperation>,
+    run: impl FnOnce(&BackupOperation, &dyn Fn(&str)) -> Result<LocalBackupDone, String> + Send + 'static,
+) {
+    use std::sync::atomic::Ordering;
+    let tx = gui_tx.clone();
+    let ctx = egui_ctx.clone();
+    if BACKUP_RUNNING.swap(true, Ordering::SeqCst) {
+        let _ = tx.send(GuiEvent::LocalBackupFinished {
+            operation,
+            result: Err("Đang có tác vụ sao lưu khác chạy".into()),
+        });
+        ctx.request_repaint();
+        return;
+    }
+    tokio::spawn(async move {
+        let task = operation.clone();
+        let progress_tx = tx.clone();
+        let progress_ctx = ctx.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let progress = |phase: &str| {
+                let _ = progress_tx.send(GuiEvent::LocalBackupProgress {
+                    operation: task.clone(),
+                    phase: phase.to_owned(),
+                });
+                progress_ctx.request_repaint();
+            };
+            run(&task, &progress)
+        })
+        .await
+        .unwrap_or_else(|_| Err("Tác vụ sao lưu kết thúc ngoài dự kiến".into()));
+        let _ = tx.send(GuiEvent::LocalBackupFinished { operation, result });
+        BACKUP_RUNNING.store(false, Ordering::SeqCst);
+        ctx.request_repaint();
+    });
 }
 
 static BACKUP_RUNNING: std::sync::atomic::AtomicBool =
@@ -4706,6 +4758,55 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 ctx.request_repaint();
             });
         }
+        WorkerCmd::CreateLocalBackup { password, include_media, operation } => {
+            *backup_operation = Some(operation.clone());
+            spawn_local_backup(gui_tx, egui_ctx, operation, move |task, progress| {
+                let name = crate::local_backup::default_file_name();
+                let start = crate::account_manager::os_downloads_dir();
+                let target = match super::attachments::pick_save_path(&start, &name) {
+                    super::messages::FolderPick::Picked(path) => path,
+                    super::messages::FolderPick::Cancelled => return Ok(LocalBackupDone::Dismissed),
+                    super::messages::FolderPick::LaunchFailed(reason) => return Err(reason),
+                };
+                progress("Đang lưu nốt dữ liệu đang chờ…");
+                if !crate::store_jobs::shared().flush(std::time::Duration::from_secs(5)) {
+                    return Err("Còn dữ liệu đang được ghi, hãy thử lại sau ít phút".into());
+                }
+                crate::local_backup::create(
+                    &crate::local_backup::AccountPaths::current(&task.account_id),
+                    &task.account_id,
+                    &target,
+                    &password,
+                    crate::local_backup::BackupOptions {
+                        include_media,
+                        iterations: crate::local_backup::KDF_ITERATIONS,
+                    },
+                    &task.cancelled,
+                    progress,
+                )
+                .map(LocalBackupDone::Created)
+                .map_err(|e| crate::local_backup::user_message(&e))
+            });
+        }
+        WorkerCmd::RestoreLocalBackup { password, operation } => {
+            *backup_operation = Some(operation.clone());
+            spawn_local_backup(gui_tx, egui_ctx, operation, move |task, progress| {
+                let Some(source) = super::attachments::pick_single_file() else {
+                    return Ok(LocalBackupDone::Dismissed);
+                };
+                crate::store_jobs::shared().flush(std::time::Duration::from_secs(5));
+                crate::local_backup::restore(
+                    &crate::local_backup::AccountPaths::current(&task.account_id),
+                    &task.account_id,
+                    &source,
+                    &password,
+                    &task.cancelled,
+                    progress,
+                )
+                .map(LocalBackupDone::Staged)
+                .map_err(|e| crate::local_backup::user_message(&e))
+            });
+        }
         WorkerCmd::ReadNotificationAuthorization { request_id }
         | WorkerCmd::RequestNotificationAuthorization { request_id } => {
             let request = matches!(
@@ -5013,6 +5114,15 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                                 crate::logger::log_error(
                                     "worker::wipe_local_data",
                                     &format!("upgrade backups not removed: {e:#}"),
+                                );
+                            }
+                            if let Err(e) = crate::local_backup::remove_copies(
+                                &crate::local_backup::AccountPaths::current(&cur_uin),
+                                &cur_uin,
+                            ) {
+                                crate::logger::log_error(
+                                    "worker::wipe_local_data",
+                                    &format!("restore copies not removed: {e:#}"),
                                 );
                             }
                             let _ = std::fs::remove_file(

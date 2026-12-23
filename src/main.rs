@@ -218,6 +218,7 @@ fn main() -> Result<()> {
             // A probe-only launch drops the guard at once, releasing the lock.
             Ok(single_instance::Acquired::Primary(guard)) => {
                 if launches_gui {
+                    zalo_rust::local_backup::apply_pending_in(here);
                     instance_guard = Some(guard);
                 }
             }

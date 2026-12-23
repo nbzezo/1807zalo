@@ -4874,6 +4874,161 @@ impl ZaloGuiApp {
                 }
             }
         });
+
+        self.settings_local_backup(ui, pal, inner_w, card_w);
+    }
+
+    /// Encrypted backup file and its restore.
+    fn settings_local_backup(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        inner_w: f32,
+        card_w: f32,
+    ) {
+        let idle = self.backup_operation.is_none();
+        let ready = idle && self.is_logged_in && !self.user_uin.is_empty();
+        let password_field = |ui: &mut egui::Ui, value: &mut String, hint: &str| {
+            ui.add_enabled(
+                ready,
+                egui::TextEdit::singleline(value)
+                    .desired_width((card_w - 40.0).min(360.0))
+                    .password(true)
+                    .hint_text(hint),
+            );
+        };
+
+        ui.add_space(16.0);
+        settings_section_header(ui, inner_w, "Sao lưu mã hóa", None, None, pal);
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            ui.label(
+                RichText::new("Lưu tin nhắn, ghi chú, công việc và nhãn của tài khoản này vào một tệp có mật khẩu. Bạn có thể đặt tệp trong thư mục Google Drive hoặc OneDrive.")
+                    .color(pal.text_primary)
+                    .role(TextRole::Body),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Quên mật khẩu thì không ai mở được tệp. Bản sao lưu không chứa phiên đăng nhập và cài đặt ứng dụng.")
+                    .color(pal.text_muted)
+                    .role(TextRole::Caption),
+            );
+            ui.add_space(8.0);
+            password_field(ui, &mut self.local_backup.password, "Mật khẩu sao lưu (ít nhất 10 ký tự)");
+            ui.add_space(6.0);
+            password_field(ui, &mut self.local_backup.confirmation, "Nhập lại mật khẩu");
+            ui.add_space(6.0);
+            ui.add_enabled(
+                ready,
+                egui::Checkbox::new(
+                    &mut self.local_backup.include_media,
+                    RichText::new("Kèm ảnh, video, tệp và ghi âm đã lưu trên máy").role(TextRole::Body),
+                ),
+            );
+            ui.add_space(8.0);
+            let check = crate::local_backup::check_new_password(
+                &self.local_backup.password,
+                &self.local_backup.confirmation,
+            );
+            ui.add_enabled_ui(ready && check.is_ok(), |ui| {
+                if settings_btn_primary(ui, "Tạo bản sao lưu…", pal).clicked() {
+                    let password = std::mem::take(&mut self.local_backup.password);
+                    self.local_backup.confirmation = Default::default();
+                    let include_media = self.local_backup.include_media;
+                    self.start_local_backup("Đang chọn nơi lưu…", |operation| {
+                        WorkerCmd::CreateLocalBackup { password, include_media, operation }
+                    });
+                }
+            });
+            if let Err(reason) = check {
+                if !self.local_backup.password.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(reason).color(pal.text_muted).role(TextRole::Caption));
+                }
+            }
+        });
+
+        ui.add_space(16.0);
+        settings_section_header(ui, inner_w, "Khôi phục từ bản sao lưu", None, None, pal);
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            ui.label(
+                RichText::new("Đăng nhập đúng tài khoản đã sao lưu. Tin nhắn trong tệp được gộp với tin đang có; ghi chú, công việc và nhãn hiện tại được thay bằng bản trong tệp.")
+                    .color(pal.text_primary)
+                    .role(TextRole::Body),
+            );
+            ui.add_space(8.0);
+            let uin = self.user_uin.clone();
+            let known = self.local_backup.pending.as_ref().filter(|(owner, _)| *owner == uin);
+            let pending = known.map_or_else(
+                || {
+                    crate::local_backup::is_pending(
+                        &crate::local_backup::AccountPaths::current(&uin),
+                        &uin,
+                    )
+                },
+                |(_, pending)| *pending,
+            );
+            self.local_backup.pending = Some((uin.clone(), pending));
+            if pending {
+                ui.label(
+                    RichText::new("Hãy thoát hẳn ứng dụng (kể cả ở khay hệ thống) rồi mở lại để hoàn tất khôi phục.")
+                        .color(pal.text_primary)
+                        .role(TextRole::Body)
+                        .strong(),
+                );
+                ui.add_space(8.0);
+                ui.add_enabled_ui(idle, |ui| {
+                    if settings_btn_secondary(ui, "Hủy khôi phục", pal).clicked() {
+                        let paths = crate::local_backup::AccountPaths::current(&uin);
+                        match crate::local_backup::discard_pending(&paths, &uin) {
+                            Ok(()) => {
+                                self.local_backup.pending = Some((uin.clone(), false));
+                                self.local_backup.status = "Đã hủy khôi phục.".into();
+                            }
+                            Err(e) => {
+                                self.local_backup.status = format!("Chưa hủy được khôi phục: {e:#}");
+                            }
+                        }
+                    }
+                });
+            } else {
+                password_field(ui, &mut self.local_backup.restore_password, "Mật khẩu của bản sao lưu");
+                ui.add_space(8.0);
+                let can_restore = ready && !self.local_backup.restore_password.is_empty();
+                ui.add_enabled_ui(can_restore, |ui| {
+                    if settings_btn_secondary(ui, "Chọn tệp và khôi phục…", pal).clicked() {
+                        let password = std::mem::take(&mut self.local_backup.restore_password);
+                        self.start_local_backup("Đang chọn bản sao lưu…", |operation| {
+                            WorkerCmd::RestoreLocalBackup { password, operation }
+                        });
+                    }
+                });
+            }
+        });
+
+        if self.local_backup.status.is_empty() {
+            return;
+        }
+        ui.add_space(10.0);
+        ui.horizontal_wrapped(|ui| {
+            if let Some(operation) = &self.backup_operation {
+                ui.spinner();
+                ui.add_enabled_ui(!operation.is_cancelled(), |ui| {
+                    if settings_btn_danger(ui, "Dừng tác vụ", pal).clicked() {
+                        operation.cancel();
+                        self.local_backup.status = "Đang dừng tác vụ…".into();
+                    }
+                });
+            }
+            ui.label(
+                RichText::new(&self.local_backup.status)
+                    .color(pal.text_secondary)
+                    .role(TextRole::Label),
+            );
+        });
     }
 
     fn settings_tab_appearance(

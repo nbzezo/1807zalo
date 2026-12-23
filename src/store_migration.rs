@@ -191,6 +191,29 @@ pub(crate) fn ensure_backup(db_path: &Path, from: i64) -> Result<PathBuf> {
     write_backup(db_path, from)
 }
 
+/// Copy the database file `db_path` to the new file `dest` with the SQLite backup API: a consistent
+/// snapshot, WAL content included, safe while the database is in use.
+///
+/// # Errors
+/// Returns the open or copy error; `dest` may then be left incomplete.
+pub(crate) fn snapshot_database(db_path: &Path, dest: &Path) -> Result<()> {
+    let src = Connection::open_with_flags(
+        db_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    src.busy_timeout(std::time::Duration::from_millis(5000))?;
+    let mut dst = Connection::open(dest)?;
+    {
+        let backup = rusqlite::backup::Backup::new(&src, &mut dst)?;
+        match backup.step(-1)? {
+            rusqlite::backup::StepResult::Done => {}
+            other => anyhow::bail!("incomplete: {other:?}"),
+        }
+    }
+    dst.query_row("PRAGMA journal_mode = DELETE", [], |r| r.get::<_, String>(0))?;
+    Ok(())
+}
+
 /// Copy the database file `db_path` to [`backup_path_for`] through a staging file private to this
 /// call, from a separate read-only connection in one read transaction (a consistent snapshot,
 /// WAL content included, rowids kept for the FTS index). The copy is switched to the `DELETE`
@@ -206,24 +229,7 @@ fn write_backup(db_path: &Path, from: i64) -> Result<PathBuf> {
     ));
     let staging = PathBuf::from(staging);
     let context = || format!("backup to {}", staging.display());
-    let copied = (|| -> Result<()> {
-        let src = Connection::open_with_flags(
-            db_path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        src.busy_timeout(std::time::Duration::from_millis(5000))?;
-        let mut dst = Connection::open(&staging)?;
-        {
-            let backup = rusqlite::backup::Backup::new(&src, &mut dst)?;
-            match backup.step(-1)? {
-                rusqlite::backup::StepResult::Done => {}
-                other => anyhow::bail!("incomplete: {other:?}"),
-            }
-        }
-        dst.query_row("PRAGMA journal_mode = DELETE", [], |r| r.get::<_, String>(0))?;
-        Ok(())
-    })()
-    .with_context(context);
+    let copied = snapshot_database(db_path, &staging).with_context(context);
     if let Err(e) = copied {
         let _ = std::fs::remove_file(&staging);
         return Err(e);

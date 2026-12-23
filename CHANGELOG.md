@@ -8,6 +8,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 ### Thêm mới
 
 - **Kho Cloud**: Hội thoại **Cloud của tôi** có thêm nút **Tin nhắn | Kho** ở đầu khung. Kho hiện ảnh, video, file, link và ghi chú thành danh sách theo ngày, có tìm kiếm, sắp xếp và lọc theo loại. Bạn tạo thư mục rồi kéo mục vào, dùng menu "⋯", hoặc chọn nhiều mục để chuyển một lần. Mỗi mục nằm trong một thư mục; xóa thư mục không xóa tin. Thư mục chỉ lưu trên máy này theo từng tài khoản, không gửi lên Zalo. Kho chỉ hiện tin đã tải về máy; bấm **Tải thêm tin cũ** để lấy thêm.
+- **Sao lưu mã hóa và khôi phục**: Trong **Cài đặt → Quản lý dữ liệu**, lưu tin nhắn, ghi chú, công việc và nhãn vào một tệp có mật khẩu (tùy chọn kèm ảnh, video, tệp), rồi khôi phục trên máy khác. Có thể đặt tệp trong thư mục Google Drive hoặc OneDrive. Việc khôi phục hoàn tất khi mở lại ứng dụng; tin hẹn giờ trong bản sao lưu được tạm dừng để tránh gửi trùng.
 
 ### Thay đổi
 

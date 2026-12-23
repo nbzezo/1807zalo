@@ -33,6 +33,8 @@ pub mod history_sync;
 pub mod hydrate_match;
 pub mod in_chat_db_search;
 pub mod in_chat_filter;
+/// Password-encrypted backup and restore of one account.
+pub mod local_backup;
 /// Location parsing, Web Mercator tile math, stitching, and cookieless tile fetching.
 pub mod location;
 pub mod logger;

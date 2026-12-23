@@ -769,6 +769,26 @@ impl BackupOperation {
     }
 }
 
+/// Form state of the encrypted backup section in Settings.
+#[derive(Default)]
+struct LocalBackupUi {
+    password: zeroize::Zeroizing<String>,
+    confirmation: zeroize::Zeroizing<String>,
+    restore_password: zeroize::Zeroizing<String>,
+    include_media: bool,
+    status: String,
+    /// Whether a restore waits for the next start, looked up once per account.
+    pending: Option<(String, bool)>,
+}
+
+/// What a finished encrypted backup task produced.
+pub enum LocalBackupDone {
+    /// The user closed the file dialog.
+    Dismissed,
+    Created(crate::local_backup::BackupSummary),
+    Staged(crate::local_backup::RestoreSummary),
+}
+
 /// Identifies the account and cache generation for a restored-media request.
 pub struct BackupMediaScope {
     account_id: String,
@@ -967,6 +987,16 @@ pub enum GuiEvent {
     BackupProgress {
         operation: std::sync::Arc<BackupOperation>,
         phase: String,
+    },
+    /// Phase update of an encrypted backup or restore.
+    LocalBackupProgress {
+        operation: std::sync::Arc<BackupOperation>,
+        phase: String,
+    },
+    /// Terminal response of an encrypted backup or restore.
+    LocalBackupFinished {
+        operation: std::sync::Arc<BackupOperation>,
+        result: Result<LocalBackupDone, String>,
     },
     /// Terminal response for the local backup import.
     BackupImportFinished {
@@ -3400,6 +3430,7 @@ pub struct ZaloGuiApp {
     backup_key: zeroize::Zeroizing<String>,
     backup_operation: Option<std::sync::Arc<BackupOperation>>,
     backup_status: String,
+    local_backup: LocalBackupUi,
     settings_tab: SettingsTab,
     /// Text of the "Tìm trong Cài đặt…" box in the settings sidebar.
     settings_search_query: String,
@@ -3851,6 +3882,7 @@ impl ZaloGuiApp {
             backup_key: zeroize::Zeroizing::new(String::new()),
             backup_operation: None,
             backup_status: String::new(),
+            local_backup: LocalBackupUi::default(),
             settings_tab: SettingsTab::General,
             settings_search_query: String::new(),
             settings_save_debounce: Default::default(),
@@ -3971,6 +4003,9 @@ impl ZaloGuiApp {
             },
         };
         let mut app = app;
+        if let Some(notice) = crate::local_backup::take_startup_notice() {
+            app.show_toast(notice);
+        }
         if session.proxy_blocked() {
             app.show_toast_kind(format!("⚠️ Lỗi cấu hình Proxy: {}", crate::session::PROXY_BLOCKED_NOTICE), toast::ToastKind::Warning);
         }
@@ -6450,6 +6485,58 @@ impl ZaloGuiApp {
         self.backup_key = zeroize::Zeroizing::new(String::new());
         self.backup_file = None;
         self.backup_status.clear();
+        self.local_backup = LocalBackupUi::default();
+    }
+
+    /// Start an encrypted backup task; it shares the one-at-a-time slot of the Desktop import.
+    fn start_local_backup(
+        &mut self,
+        status: &str,
+        command: impl FnOnce(std::sync::Arc<BackupOperation>) -> WorkerCmd,
+    ) {
+        self.start_backup_operation("", command);
+        self.local_backup.status = if self.backup_operation.is_some() {
+            status.to_owned()
+        } else {
+            std::mem::take(&mut self.backup_status)
+        };
+    }
+
+    fn finish_local_backup(&mut self, result: Result<LocalBackupDone, String>) {
+        match result {
+            Ok(LocalBackupDone::Dismissed) => self.local_backup.status.clear(),
+            Ok(LocalBackupDone::Created(done)) => {
+                self.local_backup.status = format!(
+                    "Đã sao lưu {} tin nhắn ({}) vào {}",
+                    done.messages,
+                    crate::storage_manager::format_bytes(done.bytes),
+                    done.path.display()
+                );
+                self.show_toast("Đã tạo và kiểm tra xong bản sao lưu.");
+            }
+            Ok(LocalBackupDone::Staged(done)) => {
+                self.local_backup.pending = Some((self.user_uin.clone(), true));
+                let made = chrono::DateTime::from_timestamp(done.created_at, 0)
+                    .map(|t| t.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
+                    .unwrap_or_default();
+                let mut status = format!(
+                    "Bản sao lưu ngày {made} đã sẵn sàng: {} tin nhắn, thêm {} tệp.",
+                    done.messages, done.files_added
+                );
+                if done.parked_schedules > 0 {
+                    status.push_str(&format!(
+                        " {} tin hẹn giờ được tạm dừng để tránh gửi trùng.",
+                        done.parked_schedules
+                    ));
+                }
+                self.local_backup.status = status;
+                self.show_toast("Hãy thoát hẳn rồi mở lại ứng dụng để hoàn tất khôi phục.");
+            }
+            Err(error) => {
+                self.local_backup.status = error.clone();
+                self.show_error_toast(error, None);
+            }
+        }
     }
 
     /// Reset UI session state shared across normal logout and forgot-passcode sign-out.
@@ -7257,6 +7344,18 @@ impl ZaloGuiApp {
                 if self.matches_backup_operation(&operation) && !operation.is_cancelled() {
                     self.backup_status = phase;
                 }
+            }
+            GuiEvent::LocalBackupProgress { operation, phase } => {
+                if self.matches_backup_operation(&operation) && !operation.is_cancelled() {
+                    self.local_backup.status = phase;
+                }
+            }
+            GuiEvent::LocalBackupFinished { operation, result } => {
+                if !self.matches_backup_operation(&operation) {
+                    return EventFlow::Next;
+                }
+                self.backup_operation = None;
+                self.finish_local_backup(result);
             }
             GuiEvent::BackupKeyRecovered { operation, result } => {
                 if !self.matches_backup_operation(&operation) {

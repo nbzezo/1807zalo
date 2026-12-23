@@ -89,6 +89,10 @@ Trên macOS và Linux, mở app từ menu ứng dụng hay từ terminal ở b�
 ### 2.3. Bảo mật PIN 4 số, Đa tài khoản, Khay hệ thống & Bộ nhớ
 - **Khóa ứng dụng (App Lock PIN4):** Bật trong **Cài đặt → Quyền riêng tư** (hoặc modal thiết lập nhanh), hỗ trợ khóa tức thì bằng phím tắt `Ctrl+L` / nút ổ khóa trên thanh tiêu đề, tự động khóa khi không tương tác hoặc ngủ máy, ẩn nội dung thông báo và cách ly cuộc gọi khi đang khóa.
 - **Quản lý bộ nhớ 3 tầng (Storage Manager):** Mở trong **Cài đặt → Lưu trữ** để xem dung lượng dữ liệu gốc, media, cache, dọn dẹp hoặc di chuyển thư mục lưu trữ.
+- **Sao lưu mã hóa và khôi phục:** Trong **Cài đặt → Quản lý dữ liệu → Sao lưu mã hóa**, đặt mật khẩu (ít nhất 10 ký tự) rồi chọn nơi lưu tệp `.1807backup`; có thể đặt trong thư mục Google Drive hoặc OneDrive. Tệp chứa tin nhắn, ghi chú (kèm tệp đính kèm), công việc và nhãn của tài khoản đang mở; ảnh, video và ghi âm là tùy chọn. Tệp không chứa phiên đăng nhập, khóa đồng bộ và cài đặt ứng dụng. Quên mật khẩu thì không mở lại được tệp.
+  - **Chuyển sang máy khác:** đăng nhập đúng tài khoản, mở **Khôi phục từ bản sao lưu**, nhập mật khẩu và chọn tệp, sau đó thoát hẳn ứng dụng (kể cả ở khay hệ thống) rồi mở lại giao diện.
+  - Tin nhắn trong tệp được gộp với tin đang có. Ghi chú, công việc và nhãn được thay bằng bản trong tệp. Dữ liệu trước khi khôi phục được giữ ở `accounts/<uin>/before_restore/` tới lần khôi phục sau hoặc khi xoá dữ liệu cục bộ.
+  - Tin hẹn giờ trong bản sao lưu bị tạm dừng để không gửi trùng; hãy kiểm tra và hẹn lại.
 - **Đa tài khoản (Multi-Account Switcher):** Quản lý và chuyển đổi tức thì giữa các tài khoản đã đăng nhập với cơ sở dữ liệu SQLite v8 khóa theo UIN (`storage_meta`), snapshot JSON summary-only (`accounts/<uin>_threads.json`) và cài đặt ghim/nhãn riêng biệt.
 - **Thu gọn xuống khay hệ thống (Close-to-Tray) & Kênh Beta:** Bật Close-to-Tray trong Cài đặt trên Windows (`#213`) hoặc Linux X11 (`#166`). Trong **Cài đặt → Thông tin**, có thể bật tùy chọn **Nhận bản cập nhật thử nghiệm (Beta / Pre-release)** ngoài kênh ổn định mặc định.
 
