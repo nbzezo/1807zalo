@@ -7,8 +7,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ### Thêm mới
 
-- **Tự động ghi âm cuộc gọi**: Bật trong **Cài đặt → Cài đặt chung → Âm thanh & Video cuộc gọi** để lưu mọi cuộc gọi thoại, video và nhóm thành tệp MP3 trên máy (kênh trái là bạn, kênh phải là người bên kia). Mặc định tắt; khi đang ghi, cửa sổ cuộc gọi hiện dòng "Đang ghi âm cuộc gọi". Bên kia không được thông báo, hãy xin phép trước khi ghi âm.
-- **Khử tiếng vọng khi gọi**: Khi gọi bằng loa ngoài, tiếng loa lọt vào micro được lọc bỏ, nên người bên kia ít nghe lại tiếng của chính họ và bản ghi âm sạch hơn. Bật sẵn, có thể tắt trong **Cài đặt → Cài đặt chung → Âm thanh & Video cuộc gọi**.
+- **Tự động ghi âm cuộc gọi**: Bật trong **Cài đặt → Cài đặt chung → Âm thanh & Video cuộc gọi** để lưu mọi cuộc gọi thoại, video và nhóm thành tệp MP3 trên máy (kênh trái là bạn, kênh phải là người bên kia). Mặc định tắt; bật trước khi gọi, tệp chỉ bắt đầu từ lúc có người nghe máy. Khi đang ghi, cửa sổ cuộc gọi hiện dòng "Đang ghi âm cuộc gọi". Bên kia không được thông báo, hãy xin phép trước khi ghi âm.
+- **Khử tiếng vọng khi gọi**: Khi gọi bằng loa ngoài, tiếng loa lọt vào micro được lọc bỏ, nên người bên kia ít nghe lại tiếng của chính họ và bản ghi âm sạch hơn. Đang thử nghiệm, mặc định tắt; bật trong **Cài đặt → Cài đặt chung → Âm thanh & Video cuộc gọi**.
 
 ### Thay đổi
 
@@ -17,7 +17,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 ### Sửa lỗi
 
 - **Cuộc gọi thoại đến không còn bị báo là cuộc gọi video**: Trước đây mọi lời mời có kèm danh sách codec video đều bị coi là cuộc gọi video. Tin cuộc gọi đã lưu từ trước giữ nguyên nội dung cũ.
-- **Tin cuộc gọi hiện đúng kết quả**: Cuộc gọi nhỡ hoặc bị bạn từ chối không còn hiện thành "Đã kết thúc", và giờ gọi trên thẻ gọi đi đã đọc được ở giao diện sáng.
+- **Tin cuộc gọi hiện đúng kết quả**: Cuộc gọi nhỡ hoặc bị bạn từ chối không còn hiện thành "Đã kết thúc", và giờ gọi trên thẻ gọi đi đã đọc được ở giao diện sáng. Khi bạn cúp máy trước lúc bên kia nghe, thẻ ghi "Bạn đã hủy".
 
 ## [0.19.0] - 2026-12-23
 

@@ -95,8 +95,8 @@ Trên macOS và Linux, mở app từ menu ứng dụng hay từ terminal ở b�
 ### 2.4. Gọi thoại và gọi video 1-1
 - Trong cuộc trò chuyện cá nhân, bấm biểu tượng điện thoại hoặc máy quay ở góc phải thanh tiêu đề hội thoại để bắt đầu cuộc gọi.
 - Thiết bị thu âm (Mic) và máy ảnh (Camera) có thể chọn trực tiếp trong cửa sổ cuộc gọi hoặc tại mục **Cài đặt -> Cài đặt chung**.
-- **Khử tiếng vọng:** bật sẵn, giúp người bên kia không nghe lại tiếng của họ khi bạn dùng loa ngoài. Bật/tắt tại **Cài đặt -> Cài đặt chung -> Âm thanh & Video cuộc gọi**, có hiệu lực ngay trong cuộc gọi.
-- **Tự động ghi âm cuộc gọi:** bật tại **Cài đặt -> Cài đặt chung -> Âm thanh & Video cuộc gọi**. Mỗi cuộc gọi được lưu thành một tệp MP3 (kênh trái: bạn, kênh phải: người bên kia) trong thư mục `media/<tài khoản>/calls` của vị trí lưu trữ; bấm **Mở thư mục ghi âm** để xem. Cuộc gọi không ai nghe máy hoặc ngắn hơn 1 giây không tạo tệp. Bên kia không được thông báo, hãy xin phép trước khi ghi âm.
+- **Khử tiếng vọng (thử nghiệm):** mặc định tắt, giúp người bên kia không nghe lại tiếng của họ khi bạn dùng loa ngoài. Bật/tắt tại **Cài đặt -> Cài đặt chung -> Âm thanh & Video cuộc gọi**, có hiệu lực ngay trong cuộc gọi.
+- **Tự động ghi âm cuộc gọi:** bật tại **Cài đặt -> Cài đặt chung -> Âm thanh & Video cuộc gọi**. Thiết lập áp dụng từ cuộc gọi tiếp theo; tệp bắt đầu từ lúc có người nghe máy. Mỗi cuộc gọi được lưu thành một tệp MP3 (kênh trái: bạn, kênh phải: người bên kia) trong thư mục `media/<tài khoản>/calls` của vị trí lưu trữ; bấm **Mở thư mục ghi âm** để xem. Cuộc gọi không ai nghe máy hoặc ngắn hơn 1 giây không tạo tệp. Bên kia không được thông báo, hãy xin phép trước khi ghi âm.
 
 ---
 

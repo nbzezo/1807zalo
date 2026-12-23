@@ -195,6 +195,24 @@ fn unanswered_or_too_short_calls_leave_no_file() {
     assert_eq!(std::fs::read_dir(dir.path()).expect("list").count(), 0);
 }
 
+#[test]
+fn microphone_audio_before_the_peer_answers_is_not_stored() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let recorder = CallRecorder::start(dir.path(), "ringing.mp3").expect("start");
+    let tap = recorder.tap();
+    for i in 0..100 {
+        tap.mic(0, &tone(330.0, i, 0.4));
+    }
+    for i in 100..160 {
+        tap.peer(0, &tone(880.0, i, 0.4));
+        tap.mic(0, &tone(330.0, i, 0.4));
+    }
+    drop(tap);
+    let summary = recorder.finish();
+    assert!(summary.path.is_some());
+    assert_eq!(summary.duration_ms, 60 * 20, "only the answered part");
+}
+
 /// The only test that touches the process-wide tap, so it cannot race another one.
 #[test]
 fn media_taps_follow_the_setting_and_the_active_call() {

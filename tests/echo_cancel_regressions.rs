@@ -33,7 +33,7 @@ fn echo_of(played: &[f32], delay: usize) -> Vec<f32> {
 fn run(played: &[f32], mic: &[f32]) -> Vec<f32> {
     let mut aec = EchoCanceller::new();
     let mut out = Vec::with_capacity(mic.len());
-    for (p, m) in played.chunks_exact(FRAME_SAMPLES).zip(mic.chunks_exact(FRAME_SAMPLES)) {
+    for (p, m) in played.as_chunks::<FRAME_SAMPLES>().0.iter().zip(mic.as_chunks::<FRAME_SAMPLES>().0) {
         let mut frame = m.to_vec();
         aec.process(p, &mut frame);
         out.extend_from_slice(&frame);
@@ -101,10 +101,10 @@ fn bursty_device_callbacks_still_cancel() {
     let mut reference = EchoReference::new(48_000, 2);
     let mut aec = EchoCanceller::new();
     let mut out = Vec::new();
-    for (p, m) in played.chunks_exact(FRAME_SAMPLES * 2).zip(mic.chunks_exact(FRAME_SAMPLES * 2)) {
+    for (p, m) in played.as_chunks::<{ FRAME_SAMPLES * 2 }>().0.iter().zip(mic.as_chunks::<{ FRAME_SAMPLES * 2 }>().0) {
         let speaker: Vec<f32> = p.iter().flat_map(|s| [*s; 6]).collect();
         reference.push_played(&speaker);
-        for half in m.chunks_exact(FRAME_SAMPLES) {
+        for half in m.as_chunks::<FRAME_SAMPLES>().0 {
             let mut frame = half.to_vec();
             aec.process(&reference.take_blocks(), &mut frame);
             out.extend_from_slice(&frame);

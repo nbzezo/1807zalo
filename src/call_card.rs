@@ -156,6 +156,23 @@ pub fn parse_call_log(src: &CallLogSource<'_>) -> Option<CallCardView> {
     })
 }
 
+/// Call log text written when this side hangs up. An outgoing call nobody has answered yet was
+/// cancelled by the user, not left unanswered by the peer.
+#[must_use]
+pub fn own_hangup_text(is_caller: bool, is_video: bool, is_connected: bool, secs: u64) -> String {
+    let head = match (is_caller, is_video) {
+        (true, true) => "📹 Cuộc gọi video đi",
+        (true, false) => "📞 Cuộc gọi đi",
+        (false, true) => "📹 Cuộc gọi video đến",
+        (false, false) => "📞 Cuộc gọi đến",
+    };
+    if is_caller && !is_connected {
+        format!("{head} (0s) — Bạn đã hủy")
+    } else {
+        format!("{head} ({secs}s)")
+    }
+}
+
 /// Short title for an outgoing call that never connected, plus the full reason when the title
 /// would hide something (server errors, dropped connections).
 fn outgoing_failure(reason: &str) -> (&'static str, Option<String>) {

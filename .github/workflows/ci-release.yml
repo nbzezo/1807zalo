@@ -285,7 +285,7 @@ jobs:
           cp packaging/linux/uninstall.sh "$STAGE/uninstall.sh"
           cp packaging/linux/1807zalo.desktop "$STAGE/1807zalo.desktop"
           cp src/assets/app_icon.png "$STAGE/1807zalo.png"
-          cp README.md LICENSE-MIT LICENSE-APACHE "$STAGE/"
+          cp README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md "$STAGE/"
           chmod +x "$STAGE/1807zalo" "$STAGE/install.sh" "$STAGE/uninstall.sh"
           tar -czf "dist/${STAGE}.tar.gz" "$STAGE"
       - uses: actions/upload-artifact@v4
@@ -348,7 +348,7 @@ jobs:
           cp packaging/linux/uninstall.sh "$STAGE/uninstall.sh"
           cp packaging/linux/1807zalo.desktop "$STAGE/1807zalo.desktop"
           cp src/assets/app_icon.png "$STAGE/1807zalo.png"
-          cp README.md LICENSE-MIT LICENSE-APACHE "$STAGE/"
+          cp README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md "$STAGE/"
           chmod +x "$STAGE/1807zalo" "$STAGE/install.sh" "$STAGE/uninstall.sh"
           tar -czf "dist/${STAGE}.tar.gz" "$STAGE"
       - uses: actions/upload-artifact@v4
@@ -378,7 +378,7 @@ jobs:
           cargo build --release --locked --bin 1807zalo
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item target\release\1807zalo.exe "dist\1807zalo-$($env:VERSION)-portable-windows-x86_64.exe"
-          Compress-Archive -Path "dist\1807zalo-$($env:VERSION)-portable-windows-x86_64.exe","README.md","LICENSE-MIT","LICENSE-APACHE" -DestinationPath "dist\1807zalo-$($env:VERSION)-portable-windows-x86_64.zip" -Force
+          Compress-Archive -Path "dist\1807zalo-$($env:VERSION)-portable-windows-x86_64.exe","README.md","LICENSE-MIT","LICENSE-APACHE","THIRD_PARTY_NOTICES.md" -DestinationPath "dist\1807zalo-$($env:VERSION)-portable-windows-x86_64.zip" -Force
           iscc "/DMyAppVersion=$($env:VERSION)" "/DMyAppNumericVersion=$($env:NUMERIC_VERSION)" packaging\windows\installer.iss
           Move-Item dist\1807zalo-setup-windows-x86_64.exe "dist\1807zalo-$($env:VERSION)-setup-windows-x86_64.exe" -Force
       - uses: actions/upload-artifact@v4

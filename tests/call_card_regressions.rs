@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 use zalo_rust::call::incoming_call_is_video;
-use zalo_rust::call_card::{parse_call_log, CallCardView, CallLogSource, CallOutcome};
+use zalo_rust::call_card::{own_hangup_text, parse_call_log, CallCardView, CallLogSource, CallOutcome};
 
 fn card(text: &str, is_outgoing: bool) -> CallCardView {
     parse_call_log(&CallLogSource {
@@ -50,6 +50,15 @@ fn outgoing_outcomes() {
     check("📞 Cuộc gọi đi (0s) — Người nhận không trả lời cuộc gọi", true, NotConnected, "Không nghe máy", "Thoại đi · 14:30");
     check("📹 Cuộc gọi video đi (0s) — Người nhận từ chối", true, NotConnected, "Người nhận từ chối", "Video đi · 14:30");
     check("Bạn đã hủy", true, NotConnected, "Bạn đã hủy", "Thoại đi · 14:30");
+}
+
+#[test]
+fn hanging_up_before_the_answer_is_a_cancellation() {
+    use CallOutcome::{Ended, NotConnected};
+    check(&own_hangup_text(true, false, false, 0), true, NotConnected, "Bạn đã hủy", "Thoại đi · 14:30");
+    check(&own_hangup_text(true, true, false, 0), true, NotConnected, "Bạn đã hủy", "Video đi · 14:30");
+    check(&own_hangup_text(true, false, true, 65), true, Ended, "Cuộc gọi thoại đi", "1 phút 5 giây · 14:30");
+    check(&own_hangup_text(false, true, true, 9), true, Ended, "Cuộc gọi video đến", "9 giây · 14:30");
 }
 
 #[test]

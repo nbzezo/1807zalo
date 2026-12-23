@@ -16,7 +16,7 @@ pub const BLOCK_SAMPLES: usize = SAMPLE_RATE as usize / 100;
 /// Playback history kept while no microphone frame arrives; older samples are dropped.
 pub const REFERENCE_MAX_SAMPLES: usize = BLOCK_SAMPLES * 30;
 
-static ENABLED: AtomicBool = AtomicBool::new(true);
+static ENABLED: AtomicBool = AtomicBool::new(false);
 
 /// Turn echo cancellation on or off; takes effect on the next microphone frame.
 pub fn set_enabled(enabled: bool) {
@@ -96,12 +96,12 @@ impl EchoCanceller {
     /// Clean `mic` in place, given the audio `played` since the previous call. Both are processed
     /// in 10 ms blocks; a trailing partial block and a block the engine rejects stay unchanged.
     pub fn process(&mut self, played: &[f32], mic: &mut [f32]) {
-        for block in played.chunks_exact(BLOCK_SAMPLES) {
-            let _ = self.apm.process_render_f32(&[block], &mut [&mut self.out]);
+        for block in played.as_chunks::<BLOCK_SAMPLES>().0 {
+            let _ = self.apm.process_render_f32(&[block.as_slice()], &mut [&mut self.out]);
         }
-        for block in mic.chunks_exact_mut(BLOCK_SAMPLES) {
-            if self.apm.process_capture_f32(&[&*block], &mut [&mut self.out]).is_ok() {
-                block.copy_from_slice(&self.out);
+        for block in mic.as_chunks_mut::<BLOCK_SAMPLES>().0 {
+            if self.apm.process_capture_f32(&[block.as_slice()], &mut [&mut self.out]).is_ok() {
+                *block = self.out;
             }
         }
     }

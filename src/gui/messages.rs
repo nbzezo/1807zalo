@@ -87,8 +87,6 @@ pub(super) fn extract_call_card_view(msg: &ChatMessage) -> Option<CallCardView> 
 const CALL_ICON_SIZE: f32 = 40.0;
 const CALL_BUTTON_HEIGHT: f32 = 32.0;
 const CALL_CARD_GAP: f32 = 12.0;
-/// Below this title width a missed call falls back to the round icon-only button.
-const CALL_TITLE_MIN_WIDTH: f32 = 96.0;
 
 /// Lucide glyph centred by its ink: the font's line box sits high, which shows inside a circle.
 fn draw_centered_icon(painter: &egui::Painter, center: Pos2, icon: &str, size: f32, color: Color32) {
@@ -98,7 +96,8 @@ fn draw_centered_icon(painter: &egui::Painter, center: Pos2, icon: &str, size: f
 }
 
 /// One-row call log: status icon, outcome with time, and a "call again" button.
-/// The icon badge repeats the direction so the outcome never relies on colour alone.
+/// The icon badge repeats the direction so the outcome never relies on colour alone. When the text
+/// does not fit beside the button, the button moves below it and the text wraps instead of being cut.
 pub(super) fn render_call_card_widget(
     ui: &mut egui::Ui,
     card: &CallCardView,
@@ -119,15 +118,33 @@ pub(super) fn render_call_card_widget(
         .layout_no_wrap(button_text.to_owned(), button_font.clone(), pal.primary_text)
         .size()
         .x;
+    let title_font = role_font_weighted(TextRole::Body, Weight::SemiBold);
+    let subtitle = card.subtitle(time);
+    let text_size = |wrap: f32| {
+        let title = ui.painter().layout(card.title.clone(), title_font.clone(), pal.text_primary, wrap);
+        let sub = ui.painter().layout(subtitle.clone(), role_font(TextRole::Label), pal.text_secondary, wrap);
+        Vec2::new(title.size().x.max(sub.size().x), title.size().y + sub.size().y)
+    };
+    let text_w = text_size(f32::INFINITY).x.ceil();
     let text_space = card_width - CALL_ICON_SIZE - 2.0 * CALL_CARD_GAP;
     let pill_w = button_text_w.ceil() + 44.0;
+    let stacked = text_w > text_space - CALL_BUTTON_HEIGHT;
     let show_pill =
-        card.outcome == CallOutcome::Missed && text_space - pill_w >= CALL_TITLE_MIN_WIDTH;
-    let button_w = if show_pill { pill_w } else { CALL_BUTTON_HEIGHT };
+        stacked || (card.outcome == CallOutcome::Missed && text_w <= text_space - pill_w);
+    let button_w = match (stacked, show_pill) {
+        (true, _) => -CALL_CARD_GAP,
+        (false, true) => pill_w,
+        (false, false) => CALL_BUTTON_HEIGHT,
+    };
+    let row_h = if stacked {
+        CALL_ICON_SIZE.max(text_size(text_space + CALL_CARD_GAP).y + 4.0)
+    } else {
+        CALL_ICON_SIZE
+    };
 
-    let (row, _) = ui.allocate_exact_size(Vec2::new(card_width, CALL_ICON_SIZE), Sense::hover());
+    let (row, _) = ui.allocate_exact_size(Vec2::new(card_width, row_h), Sense::hover());
 
-    let icon_center = Pos2::new(row.left() + CALL_ICON_SIZE / 2.0, row.center().y);
+    let icon_center = Pos2::new(row.left() + CALL_ICON_SIZE / 2.0, row.top() + CALL_ICON_SIZE / 2.0);
     ui.painter().circle_filled(
         icon_center,
         CALL_ICON_SIZE / 2.0,
@@ -162,23 +179,28 @@ pub(super) fn render_call_card_widget(
     text_ui.add_space(2.0);
     text_ui.add(
         egui::Label::new(
-            RichText::new(&card.title)
-                .font(role_font_weighted(TextRole::Body, Weight::SemiBold))
-                .color(title_color),
+            RichText::new(&card.title).font(title_font).color(title_color),
         )
-        .truncate(),
+        .wrap(),
     );
     text_ui.add(
         egui::Label::new(
-            RichText::new(card.subtitle(time)).role(TextRole::Label).color(pal.text_secondary),
+            RichText::new(subtitle).role(TextRole::Label).color(pal.text_secondary),
         )
-        .truncate(),
+        .wrap(),
     );
 
-    let button_rect = Rect::from_min_size(
-        Pos2::new(row.right() - button_w, row.center().y - CALL_BUTTON_HEIGHT / 2.0),
-        Vec2::new(button_w, CALL_BUTTON_HEIGHT),
-    );
+    let button_rect = if stacked {
+        Rect::from_min_size(
+            row.left_bottom() + Vec2::new(0.0, 8.0),
+            Vec2::new(card_width, CALL_BUTTON_HEIGHT),
+        )
+    } else {
+        Rect::from_min_size(
+            Pos2::new(row.right() - button_w, row.center().y - CALL_BUTTON_HEIGHT / 2.0),
+            Vec2::new(button_w, CALL_BUTTON_HEIGHT),
+        )
+    };
     let button = ui
         .allocate_rect(button_rect, Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand)
@@ -203,10 +225,11 @@ pub(super) fn render_call_card_widget(
         );
     }
     if show_pill {
-        let icon_center = Pos2::new(button_rect.left() + 19.0, button_rect.center().y);
+        let content_left = button_rect.center().x - pill_w / 2.0;
+        let icon_center = Pos2::new(content_left + 19.0, button_rect.center().y);
         draw_centered_icon(ui.painter(), icon_center, kind_icon, 14.0, pal.primary_text);
         ui.painter().text(
-            Pos2::new(button_rect.left() + 32.0, button_rect.center().y),
+            Pos2::new(content_left + 32.0, button_rect.center().y),
             egui::Align2::LEFT_CENTER,
             button_text,
             button_font,

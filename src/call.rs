@@ -4023,16 +4023,12 @@ impl CallBridge {
                                     call_type,
                                     x if x == CallType::DirectVideo as u8 || x == CallType::GroupVideo as u8
                                 );
-                                let label = match (is_caller, is_vid_call) {
-                                    (true, true) => {
-                                        format!("📹 Cuộc gọi video đi ({duration_sec}s)")
-                                    }
-                                    (true, false) => format!("📞 Cuộc gọi đi ({duration_sec}s)"),
-                                    (false, true) => {
-                                        format!("📹 Cuộc gọi video đến ({duration_sec}s)")
-                                    }
-                                    (false, false) => format!("📞 Cuộc gọi đến ({duration_sec}s)"),
-                                };
+                                let label = crate::call_card::own_hangup_text(
+                                    is_caller,
+                                    is_vid_call,
+                                    is_connected,
+                                    duration_sec,
+                                );
                                 let _ = gui_tx.send(GuiEvent::CallNotice {
                                     origin: st.origin.clone(),
                                     thread_id: thread_id.clone(),

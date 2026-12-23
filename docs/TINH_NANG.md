@@ -106,7 +106,7 @@ Cột **Issue** trỏ tới nơi đang theo dõi. Nếu issue đã đóng, tính
 | Gọi thoại 1-1 | 🟡 | Đã có luồng gọi; chất lượng phụ thuộc mạng | |
 | Gọi video | 🟡 | Cần `ffmpeg` trong `PATH` để thu và giải mã hình | |
 | Gọi nhóm | 🟡 | | |
-| Khử tiếng vọng khi gọi | 🟡 | AEC3 (`sonora`), bật sẵn; gọi nhóm nhiều luồng chỉ lọc được tiếng của luồng tương ứng | |
+| Khử tiếng vọng khi gọi | 🟡 | AEC3 (`sonora`), thử nghiệm, mặc định tắt; gọi nhóm nhiều luồng chỉ lọc được tiếng của luồng tương ứng | |
 | Tự động ghi âm cuộc gọi | 🟡 | Mặc định tắt; bật trong Cài đặt chung. Lưu MP3 stereo 16 kHz theo từng tài khoản (trái: mình, phải: bên kia); chỉ ghi tiếng, chưa ghi hình | |
 
 ---

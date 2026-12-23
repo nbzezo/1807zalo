@@ -2326,7 +2326,7 @@ pub(crate) struct AppSettings {
     selected_camera_device: String,
     mic_gain_percent: u32,
     /// Remove the speaker's echo from the microphone during calls.
-    #[serde(default = "settings_default_true")]
+    #[serde(default)]
     echo_cancellation: bool,
     /// Record every call to an MP3 file under the account's media folder.
     #[serde(default)]
@@ -2454,7 +2454,7 @@ impl Default for AppSettings {
             selected_mic_device: String::new(),
             selected_camera_device: String::new(),
             mic_gain_percent: 100,
-            echo_cancellation: true,
+            echo_cancellation: false,
             auto_record_calls: false,
             pinned_threads: Vec::new(),
             muted_threads: HashMap::new(),

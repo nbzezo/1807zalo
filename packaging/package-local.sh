@@ -76,7 +76,7 @@ else
   cp packaging/linux/uninstall.sh "$STAGE_DIR/$STAGE/uninstall.sh"
   cp packaging/linux/1807zalo.desktop "$STAGE_DIR/$STAGE/1807zalo.desktop"
   cp src/assets/app_icon.png "$STAGE_DIR/$STAGE/1807zalo.png"
-  cp README.md LICENSE-MIT LICENSE-APACHE "$STAGE_DIR/$STAGE/"
+  cp README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md "$STAGE_DIR/$STAGE/"
   chmod +x "$STAGE_DIR/$STAGE/1807zalo" "$STAGE_DIR/$STAGE/install.sh" "$STAGE_DIR/$STAGE/uninstall.sh"
   tar -C "$STAGE_DIR" -czf "dist/${STAGE}.tar.gz" "$STAGE"
   echo "=== Built dist/${STAGE}.tar.gz ==="

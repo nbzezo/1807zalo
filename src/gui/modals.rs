@@ -3755,7 +3755,7 @@ impl ZaloGuiApp {
                 ui,
                 card_w,
                 "Tự động ghi âm cuộc gọi",
-                Some("Lưu mọi cuộc gọi thành tệp MP3 trên máy này (kênh trái: bạn, kênh phải: người bên kia). Bên kia không được thông báo — hãy xin phép trước khi ghi âm."),
+                Some("Lưu mọi cuộc gọi thành tệp MP3 trên máy này (kênh trái: bạn, kênh phải: người bên kia). Áp dụng từ cuộc gọi tiếp theo. Bên kia không được thông báo — hãy xin phép trước khi ghi âm."),
                 &mut self.settings.auto_record_calls,
                 pal,
             )

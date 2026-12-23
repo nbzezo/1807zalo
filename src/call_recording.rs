@@ -284,6 +284,8 @@ fn restrict_to_owner(path: &Path, mode: u32) {
     }
 }
 
+/// Mixes and encodes until every tap is dropped. The file starts at the first peer audio, so what
+/// the microphone picks up while a call is still ringing is never stored.
 fn run_writer(rx: Receiver<TapFrame>, mut file: std::fs::File, path: PathBuf) -> RecordingSummary {
     let mut mixer = CallMixer::new();
     let mut encoder = rusty_mp3::Mp3Encoder::new(rusty_mp3::Mp3EncoderConfig {
@@ -292,9 +294,14 @@ fn run_writer(rx: Receiver<TapFrame>, mut file: std::fs::File, path: PathBuf) ->
     });
     let mut frames: u64 = 0;
     let mut healthy = true;
+    let mut answered = false;
     while let Ok(msg) = rx.recv() {
         match msg {
-            TapFrame::Peer(slot, pcm) => mixer.push_peer(slot, &pcm),
+            TapFrame::Peer(slot, pcm) => {
+                answered = true;
+                mixer.push_peer(slot, &pcm);
+            }
+            TapFrame::Mic(..) if !answered => {}
             TapFrame::Mic(slot, mic) => {
                 let Some(stereo) = mixer.mix_mic_frame(slot, &mic) else {
                     continue;
