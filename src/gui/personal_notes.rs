@@ -2438,8 +2438,8 @@ impl ZaloGuiApp {
                                 let search = controls::search_field(ui, pal, &mut chooser.thread_query, "Tìm hội thoại", "Tìm hội thoại chứa tệp", left);
                                 if search.changed() { chooser.page = 0; }
                                 if chooser.focus && chooser.thread.is_none() { search.request_focus(); chooser.focus = false; }
-                                let query = chooser.thread_query.trim().to_lowercase();
-                                let matches: Vec<_> = chooser.threads.iter().filter(|(_, name)| name.to_lowercase().contains(&query)).collect();
+                                let query = crate::vn_search::NameQuery::new(&chooser.thread_query);
+                                let matches: Vec<_> = chooser.threads.iter().filter(|(_, name)| query.matches(name)).collect();
                                 if matches.is_empty() && !chooser.loading {
                                     ui.label(RichText::new("Chưa có hội thoại phù hợp. Hãy đồng bộ hoặc đổi từ tìm kiếm.").role(TextRole::Label).color(pal.text_muted));
                                 }

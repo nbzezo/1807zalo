@@ -1400,7 +1400,7 @@ fn labels_body(ui: &mut egui::Ui, pal: &ThemePalette, env: &mut PropEnv, label_i
 fn related_body(ui: &mut egui::Ui, pal: &ThemePalette, env: &mut PropEnv, related: &mut Vec<RelatedParty>) {
     ui.set_width(300.0);
     controls::search_field(ui, pal, env.related_query, "Tìm tên trong danh bạ và nhóm", "Tìm cá nhân và nhóm liên quan", ui.available_width());
-    let query = env.related_query.trim().to_lowercase();
+    let query = crate::vn_search::NameQuery::new(env.related_query);
     let mut remove = None;
     let mut add = None;
     egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
@@ -1414,7 +1414,7 @@ fn related_body(ui: &mut egui::Ui, pal: &ThemePalette, env: &mut PropEnv, relate
         ui.label(RichText::new(if query.is_empty() { "Gần đây" } else { "Kết quả" }).font(role_font_weighted(TextRole::Caption, Weight::SemiBold)).color(pal.text_muted));
         let mut seen = std::collections::HashSet::new();
         for thread in env.threads.iter()
-            .filter(|thread| thread.id != env.send2me && thread.name.to_lowercase().contains(&query))
+            .filter(|thread| thread.id != env.send2me && query.matches(&thread.name))
             .filter(|thread| seen.insert((thread.is_group, thread.id.clone())))
             .take(48)
         {

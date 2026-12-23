@@ -10096,7 +10096,7 @@ impl ZaloGuiApp {
                     );
                     ui.add_space(4.0);
 
-                    let q_fold = call.invite_search_query.trim().to_lowercase();
+                    let name_query = crate::vn_search::NameQuery::new(&call.invite_search_query);
                     let active_names: Vec<String> =
                         group_remotes.iter().map(|(n, _)| n.clone()).collect();
                     let members_list = self
@@ -10116,7 +10116,7 @@ impl ZaloGuiApp {
                                 {
                                     continue;
                                 }
-                                if !q_fold.is_empty() && !m.name.to_lowercase().contains(&q_fold) {
+                                if !name_query.matches(&m.name) {
                                     continue;
                                 }
                                 any_shown = true;
@@ -11788,7 +11788,7 @@ impl ZaloGuiApp {
 
         let q_trim = self.acct.dialogs.forward_filter.trim();
         let q_lower = q_trim.to_lowercase();
-        let q_folded = fold_vn_search(q_trim);
+        let name_query = crate::vn_search::NameQuery::new(q_trim);
 
         struct FwdCandidate {
             id: String,
@@ -11831,7 +11831,7 @@ impl ZaloGuiApp {
                     return None;
                 }
                 if !q_lower.is_empty()
-                    && !matches_vn_query(&t.name, &q_lower, &q_folded)
+                    && !name_query.matches(&t.name)
                     && !t.id.to_lowercase().contains(&q_lower)
                 {
                     return None;
@@ -14948,8 +14948,7 @@ impl ZaloGuiApp {
                     pal.text_primary,
                 );
 
-                let q_low = self.contacts_search_query.trim().to_lowercase();
-                let q_fold = fold_vn_search(&q_low);
+                let name_query = crate::vn_search::NameQuery::new(&self.contacts_search_query);
                 let mut open_thread_id: Option<(String, bool)> = None;
 
                 egui::ScrollArea::vertical()
@@ -14970,9 +14969,7 @@ impl ZaloGuiApp {
                                                 .filter(|t| {
                                                     t.is_group == want_group
                                                         && !t.name.contains("Cloud của tôi")
-                                                        && matches_vn_query(
-                                                            &t.name, &q_low, &q_fold,
-                                                        )
+                                                        && name_query.matches(&t.name)
                                                 })
                                                 .map(|t| {
                                                     (

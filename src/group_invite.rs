@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use serde_json::{json, Value};
 
 use crate::chat::{canonical_group_id, SidebarMember, Thread};
-use crate::vn_search::VnQuery;
+use crate::vn_search::NameQuery;
 
 /// `memberType` the Zalo client sends when the caller names no type.
 const DEFAULT_MEMBER_TYPE: i64 = -1;
@@ -148,7 +148,7 @@ pub fn candidates(
     query: &str,
 ) -> Vec<Candidate> {
     let present: HashSet<&str> = members.iter().map(|member| member.id.as_str()).collect();
-    let mut query = VnQuery::new(query);
+    let query = NameQuery::new(query);
     let mut found: Vec<Candidate> = threads
         .iter()
         .filter(|t| !t.is_group && t.id != own_id && !present.contains(t.id.as_str()))

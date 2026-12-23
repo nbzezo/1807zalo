@@ -114,6 +114,70 @@ impl VnQuery {
     }
 }
 
+/// A people/conversation name query: every word typed must appear in the name, in any order,
+/// ignoring case, Vietnamese diacritics and punctuation. "MIC Linh" finds
+/// "MIC - Lê Tuấn Linh - TP TT CSKH", which a plain substring match misses.
+///
+/// Message text keeps the phrase match of [`VnQuery`].
+#[derive(Debug, Clone, Default)]
+pub struct NameQuery {
+    phrase: String,
+    words: Vec<String>,
+}
+
+impl NameQuery {
+    /// Prepare `raw` as typed in a search box, decomposed accents included. A query of only
+    /// symbols or emoji is matched literally.
+    pub fn new(raw: &str) -> Self {
+        let phrase = fold_vn_search(&crate::text_norm::nfc(raw.trim()));
+        let mut words: Vec<String> = name_words(&phrase).map(str::to_owned).collect();
+        if words.is_empty() {
+            words = phrase.split_whitespace().map(str::to_owned).collect();
+        }
+        Self { phrase, words }
+    }
+
+    /// An empty query matches every name.
+    pub fn is_empty(&self) -> bool {
+        self.words.is_empty()
+    }
+
+    /// Whether `name` contains every word of the query.
+    pub fn matches(&self, name: &str) -> bool {
+        self.rank(name).is_some()
+    }
+
+    /// How well `name` matches, lower is better, `None` when a word is missing:
+    /// 0 the name starts with the query, 1 every query word starts a word of the name,
+    /// 2 the query appears as typed, 3 the words only appear inside other words.
+    pub fn rank(&self, name: &str) -> Option<u8> {
+        if self.is_empty() {
+            return Some(0);
+        }
+        let folded = fold_vn_search(&crate::text_norm::nfc(name));
+        if !self.words.iter().all(|word| folded.contains(word.as_str())) {
+            return None;
+        }
+        Some(if folded.trim_start().starts_with(&self.phrase) {
+            0
+        } else if self
+            .words
+            .iter()
+            .all(|word| name_words(&folded).any(|part| part.starts_with(word.as_str())))
+        {
+            1
+        } else if folded.contains(&self.phrase) {
+            2
+        } else {
+            3
+        })
+    }
+}
+
+fn name_words(folded: &str) -> impl Iterator<Item = &str> {
+    folded.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty())
+}
+
 /// Whether the ASCII `haystack`, lower-cased, contains the lower-case `needle`.
 fn ascii_contains_lower(haystack: &str, needle: &str) -> bool {
     let (hay, needle) = (haystack.as_bytes(), needle.as_bytes());

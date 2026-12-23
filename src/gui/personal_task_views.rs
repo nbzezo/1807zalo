@@ -223,11 +223,11 @@ impl ZaloGuiApp {
                 ui.label(RichText::new("Tin được điền sẵn vào ô soạn tin. Bạn xem lại rồi tự bấm gửi.").role(TextRole::Label).color(pal.text_secondary));
                 ui.add(egui::TextEdit::multiline(&mut pick.text).desired_rows(6).desired_width(f32::INFINITY)).named("Nội dung tin");
                 ui.add(egui::TextEdit::singleline(&mut pick.query).hint_text("Tìm hội thoại").desired_width(f32::INFINITY)).named("Tìm hội thoại");
-                let query = pick.query.trim().to_lowercase();
+                let query = crate::vn_search::NameQuery::new(&pick.query);
                 egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                     let mut shown = 0;
                     for (index, thread) in threads.iter().enumerate() {
-                        if !query.is_empty() && !thread.name.to_lowercase().contains(&query) {
+                        if !query.matches(&thread.name) {
                             continue;
                         }
                         shown += 1;

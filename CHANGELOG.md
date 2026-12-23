@@ -11,6 +11,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ### Sửa lỗi
 
+- **Tìm bạn bè và hội thoại theo tên**: Gõ vài từ trong tên là ra, không cần liền nhau hay đúng thứ tự, ví dụ "MIC Linh" tìm được "MIC - Lê Tuấn Linh - TP TT CSKH". Tên khớp nhất hiện lên đầu danh sách hội thoại. Các ô tìm người, nhóm và hội thoại ở Danh bạ, Chuyển tiếp, Thêm vào nhóm, Ctrl+K, thành viên nhóm, ghi chú và công việc dùng chung cách tìm này, không cần gõ dấu.
 - **Menu chuột phải của tin nhắn**: Không còn hai đường kẻ sát nhau, không còn hai mục sao chép ảnh trùng nhau, và menu của tin vị trí không còn bị tràn khỏi cạnh dưới cửa sổ.
 - **Danh sách chưa đọc qua API/MCP**: Phần xem trước luôn lấy từ tin chưa đọc mới nhất, không lấy nhầm tin đã đọc.
 - **Đánh dấu đã đọc qua API/MCP**: Khi Zalo từ chối, công cụ báo lỗi và không lưu mốc đã đọc.
