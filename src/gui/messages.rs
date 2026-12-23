@@ -1,5 +1,6 @@
 use super::*;
 use crate::call_card::{CallCardView, CallOutcome};
+use crate::message_menu::{MenuGroup, MenuRows};
 
 // Chat Bubble & Sticker Widget Rendering
 
@@ -7180,66 +7181,72 @@ struct ContextMenuMetrics {
     inner_w: f32,
     outer_w: f32,
     outer_h: f32,
+    rows: MenuRows,
 }
 
 /// Compute context menu dimensions from rendered rows alone so hover flyouts never shift size.
-fn compute_context_menu_metrics(msg: &ChatMessage, now_ms: i64) -> ContextMenuMetrics {
-    let vanished = msg.text.trim() == crate::chat::VANISH_EXPIRED_TEXT;
+fn compute_context_menu_metrics(
+    msg: &ChatMessage,
+    now_ms: i64,
+    note_open: bool,
+) -> ContextMenuMetrics {
     let has_reactions = !msg.reaction_summaries.is_empty() || !msg.reactions.is_empty();
     let inner_w = if has_reactions { 220.0_f32 } else { 196.0_f32 };
-    let mut rows = 0_usize;
-    if has_reactions && !vanished {
-        rows += 1;
+    let rows = context_menu_rows(msg, now_ms, note_open);
+    ContextMenuMetrics {
+        inner_w,
+        outer_w: inner_w + 22.0,
+        outer_h: rows.outer_height(),
+        rows,
     }
-    if !vanished {
-        rows += 3;
-    }
-    if !vanished && !msg.text.trim().is_empty() {
-        rows += 1;
-    }
-    rows += 2;
-    if !vanished {
-        rows += 2;
-    }
-    if !vanished && is_zalo_photo_message(msg) && photo_primary_url(msg).is_some() {
-        rows += 4;
-    }
-    if !vanished && is_zalo_file_or_video_message(msg) && attachment_download_target(msg).is_some() {
-        if msg.link_url.as_deref().is_some_and(|url| !url.is_empty()) && matches!(
-            classify_attachment(msg),
-            Some(AttachmentKind::Voice | AttachmentKind::Audio)
-        ) {
-            rows += 1;
-        }
-        if matches!(classify_attachment(msg), Some(AttachmentKind::Image)) {
-            rows += 2;
-        }
-        rows += 2;
-    }
+}
+
+/// Count the rows `bubble_context_menu` draws in each group; keep both in step.
+fn context_menu_rows(msg: &ChatMessage, now_ms: i64, note_open: bool) -> MenuRows {
+    let vanished = msg.text.trim() == crate::chat::VANISH_EXPIRED_TEXT;
+    let has_reactions = !msg.reaction_summaries.is_empty() || !msg.reactions.is_empty();
+    // Pin and save; multi-select and delete.
+    let mut rows = MenuRows { keep: 2, manage: 2, ..MenuRows::default() };
     if crate::chat::can_edit_message(msg, now_ms) && crate::outgoing::can_edit(msg) {
-        rows += 1;
+        rows.quick += 1;
     }
     if msg.is_outgoing && msg.edited {
-        rows += 1;
+        rows.manage += 1;
     }
-    if !vanished
-        && msg.is_outgoing
+    if vanished {
+        return rows;
+    }
+    rows.quick += 3 + usize::from(has_reactions) + usize::from(!msg.text.trim().is_empty());
+    if msg.resolved_location().is_some() {
+        rows.content += 3;
+    }
+    if is_zalo_photo_message(msg) && photo_primary_url(msg).is_some() {
+        rows.content += 3;
+    }
+    if is_zalo_file_or_video_message(msg) && attachment_download_target(msg).is_some() {
+        let kind = classify_attachment(msg);
+        if msg.link_url.as_deref().is_some_and(|url| !url.is_empty())
+            && matches!(kind, Some(AttachmentKind::Voice | AttachmentKind::Audio))
+        {
+            rows.content += 1;
+        }
+        if matches!(kind, Some(AttachmentKind::Image)) {
+            rows.content += 1;
+        }
+        rows.content += 2;
+    }
+    rows.keep += 1;
+    rows.create += 1;
+    if !crate::note_message::unavailable(msg) {
+        rows.create += 3 + usize::from(note_open);
+    }
+    if msg.is_outgoing
         && msg.text.trim() != "[Tin nhắn đã thu hồi]"
         && !msg.text.starts_with("[Đã thu hồi]")
     {
-        rows += 1;
+        rows.manage += 1;
     }
-    rows += 2;
-    let outer_w = inner_w + 22.0;
-    if !vanished && !crate::note_message::unavailable(msg) {
-        rows += 3;
-    }
-    let outer_h = 76.0 + rows as f32 * 31.0;
-    ContextMenuMetrics {
-        inner_w,
-        outer_w,
-        outer_h,
-    }
+    rows
 }
 
 /// Clamp the context menu position within `screen` using its full outer width and height.
@@ -7425,7 +7432,12 @@ pub(super) fn bubble_context_menu(
 
     let has_reactions = !msg.reaction_summaries.is_empty() || !msg.reactions.is_empty();
     let now_ms = crate::login::unix_now() * 1000;
-    let metrics = compute_context_menu_metrics(msg, now_ms);
+    let note_open = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(Id::unique(super::personal_notes::NOTE_OPEN_FLAG)))
+        .unwrap_or(false);
+    let metrics = compute_context_menu_metrics(msg, now_ms, note_open);
+    let rows = metrics.rows;
     let screen = ui.ctx().content_rect();
     let menu_w = metrics.inner_w;
     let pos = clamp_context_menu_pos(menu_pos, screen, metrics.outer_w, metrics.outer_h);
@@ -7504,7 +7516,9 @@ pub(super) fn bubble_context_menu(
                             }
                         }
                     });
-                    ui.separator();
+                    if rows.divider_before(MenuGroup::Quick) {
+                        ui.separator();
+                    }
                     if has_reactions
                         && !vanished
                         && menu_item(ui, lucide::X, "Bỏ thả cảm xúc", pal.danger_text).clicked()
@@ -7526,8 +7540,14 @@ pub(super) fn bubble_context_menu(
                         close_menu = true;
                     }
 
+                    // Photos copy the image itself, so the label says so.
+                    let copy_label = if message_copy_image_target(msg).is_some() {
+                        "Sao chép ảnh"
+                    } else {
+                        "Sao chép tin nhắn"
+                    };
                     if !vanished
-                        && menu_item(ui, lucide::COPY, "Sao chép tin nhắn", pal.text_primary)
+                        && menu_item(ui, lucide::COPY, copy_label, pal.text_primary)
                             .clicked()
                     {
                         if let Some((url, fallback_url)) = message_copy_image_target(msg) {
@@ -7537,50 +7557,15 @@ pub(super) fn bubble_context_menu(
                         }
                         close_menu = true;
                     }
-                    if !vanished {
-                        if let Some(loc) = msg.resolved_location() {
-                            if menu_item(ui, lucide::GLOBE, "Xem bản đồ phóng to", pal.text_primary)
-                                .clicked()
-                            {
-                                action = Some(BubbleAction::OpenMapPopup {
-                                    lat: loc.lat,
-                                    lon: loc.lon,
-                                    title: loc.label.clone(),
-                                    address: loc.address.clone(),
-                                    sender: if msg.is_outgoing {
-                                        "Tôi".to_string()
-                                    } else {
-                                        _display_sender.to_string()
-                                    },
-                                    time: msg.time.clone(),
-                                });
-                                close_menu = true;
-                            }
-                            if menu_item(
-                                ui,
-                                lucide::EXTERNAL_LINK,
-                                "Mở trên Google Maps",
-                                pal.text_primary,
-                            )
-                            .clicked()
-                            {
-                                let _ = open_external_url(&crate::location::google_maps_url(
-                                    loc.lat, loc.lon,
-                                ));
-                                close_menu = true;
-                            }
-                            if menu_item(ui, lucide::COPY, "Sao chép tọa độ", pal.text_primary)
-                                .clicked()
-                            {
-                                ui.ctx()
-                                    .copy_text(crate::location::format_coords(loc.lat, loc.lon));
-                                close_menu = true;
-                            }
-                        }
+                    // Editing is recall plus resend: the other side sees a recall and a new message.
+                    if crate::chat::can_edit_message(msg, now_ms)
+                        && crate::outgoing::can_edit(msg)
+                        && menu_item(ui, lucide::SLIDERS, "Sửa", pal.text_primary).clicked()
+                    {
+                        action = Some(BubbleAction::EditMessage);
+                        close_menu = true;
                     }
-                    // dịch"; đang pending → disable; còn lại chọn nguồn
-                    // ("Tự động" = heuristic; Latin ngoài en nên chọn tay vì
-                    // MyMemory autodetect không đáng tin).
+                    // Click translates with auto-detect; hover picks the source language.
                     if !vanished && !msg.text.trim().is_empty() {
                         if msg.translation.is_some() {
                             if menu_item(ui, lucide::GLOBE, "Ẩn bản dịch", pal.text_primary)
@@ -7629,66 +7614,50 @@ pub(super) fn bubble_context_menu(
                         }
                     }
 
-                    let pin_label = if msg.is_pinned {
-                        "Bỏ ghim tin nhắn"
-                    } else {
-                        "Ghim tin nhắn"
-                    };
-                    if menu_item(ui, lucide::PIN, pin_label, pal.text_primary).clicked() {
-                        action = Some(BubbleAction::TogglePin);
-                        close_menu = true;
+                    if rows.divider_before(MenuGroup::Content) {
+                        ui.separator();
                     }
-
-                    let star_label = if msg.is_starred {
-                        "Bỏ lưu tin nhắn"
-                    } else {
-                        "Lưu tin nhắn"
-                    };
-                    if menu_item(ui, lucide::STAR, star_label, pal.text_primary).clicked() {
-                        action = Some(BubbleAction::ToggleStar);
-                        close_menu = true;
-                    }
-
-                    if !vanished
-                        && menu_item(ui, lucide::BELL, "Nhắc tôi về tin này", pal.text_primary)
+                    if !vanished {
+                        if let Some(loc) = msg.resolved_location() {
+                            if menu_item(ui, lucide::GLOBE, "Xem bản đồ phóng to", pal.text_primary)
+                                .clicked()
+                            {
+                                action = Some(BubbleAction::OpenMapPopup {
+                                    lat: loc.lat,
+                                    lon: loc.lon,
+                                    title: loc.label.clone(),
+                                    address: loc.address.clone(),
+                                    sender: if msg.is_outgoing {
+                                        "Tôi".to_string()
+                                    } else {
+                                        _display_sender.to_string()
+                                    },
+                                    time: msg.time.clone(),
+                                });
+                                close_menu = true;
+                            }
+                            if menu_item(
+                                ui,
+                                lucide::EXTERNAL_LINK,
+                                "Mở trên Google Maps",
+                                pal.text_primary,
+                            )
                             .clicked()
-                    {
-                        action = Some(BubbleAction::RemindMessage);
-                        close_menu = true;
-                    }
-
-                    if !vanished && !crate::note_message::unavailable(msg)
-                        && menu_item(ui, lucide::FILE_TEXT, "Thêm vào ghi chú", pal.text_primary).clicked()
-                    {
-                        action = Some(BubbleAction::AddToNote);
-                        close_menu = true;
-                    }
-
-                    let note_open = ui.ctx().data(|data| data.get_temp::<bool>(Id::unique(super::personal_notes::NOTE_OPEN_FLAG))).unwrap_or(false);
-                    if note_open && !vanished && !crate::note_message::unavailable(msg)
-                        && menu_item(ui, lucide::MESSAGE_SQUARE, "Trích vào ghi chú đang mở", pal.text_primary).clicked()
-                    {
-                        action = Some(BubbleAction::QuoteToNote);
-                        close_menu = true;
-                    }
-
-                    if !vanished && !crate::note_message::unavailable(msg) {
-                        for (kind, label) in [(crate::personal_tasks::TaskKind::Work, "Tạo công việc"), (crate::personal_tasks::TaskKind::Appointment, "Tạo lịch hẹn")] {
-                            if menu_item(ui, lucide::FILE_TEXT, label, pal.text_primary).clicked() {
-                                action = Some(BubbleAction::CreateTask(kind));
+                            {
+                                let _ = open_external_url(&crate::location::google_maps_url(
+                                    loc.lat, loc.lon,
+                                ));
+                                close_menu = true;
+                            }
+                            if menu_item(ui, lucide::COPY, "Sao chép tọa độ", pal.text_primary)
+                                .clicked()
+                            {
+                                ui.ctx()
+                                    .copy_text(crate::location::format_coords(loc.lat, loc.lon));
                                 close_menu = true;
                             }
                         }
                     }
-
-                    if !vanished
-                        && menu_item(ui, lucide::BELL, "Hẹn giờ / Nhắc hẹn", pal.text_primary)
-                            .clicked()
-                    {
-                        action = Some(BubbleAction::ScheduleReminder);
-                        close_menu = true;
-                    }
-
                     if !vanished && is_zalo_photo_message(msg) {
                         if let Some(thumb_url) = photo_primary_url(msg) {
                             let photo_title = msg
@@ -7700,7 +7669,7 @@ pub(super) fn bubble_context_menu(
                                         && !t.starts_with("https://")
                                 })
                                 .unwrap_or_else(|| "Hình ảnh".to_string());
-                            if menu_item(ui, lucide::SEARCH, "Xem ảnh phóng to", pal.text_primary)
+                            if menu_item(ui, lucide::EYE, "Xem ảnh phóng to", pal.text_primary)
                                 .clicked()
                             {
                                 action = Some(BubbleAction::OpenImagePopup {
@@ -7716,12 +7685,12 @@ pub(super) fn bubble_context_menu(
                                 });
                                 close_menu = true;
                             }
-                            if menu_item(ui, lucide::COPY, "Sao chép ảnh", pal.text_primary)
+                            if menu_item(ui, lucide::DOWNLOAD, "Tải ảnh về máy", pal.text_primary)
                                 .clicked()
                             {
-                                action = Some(BubbleAction::CopyImage {
+                                action = Some(BubbleAction::SaveMedia {
                                     url: photo_open_target(msg, thumb_url),
-                                    fallback_url: Some(thumb_url.to_string()),
+                                    file_name: msg.link_title.clone().unwrap_or_default(),
                                 });
                                 close_menu = true;
                             }
@@ -7735,19 +7704,10 @@ pub(super) fn bubble_context_menu(
                                 });
                                 close_menu = true;
                             }
-                            if menu_item(ui, lucide::DOWNLOAD, "Tải ảnh về máy", pal.text_primary)
-                                .clicked()
-                            {
-                                action = Some(BubbleAction::SaveMedia {
-                                    url: photo_open_target(msg, thumb_url),
-                                    file_name: msg.link_title.clone().unwrap_or_default(),
-                                });
-                                close_menu = true;
-                            }
                         }
                     }
 
-                    // 7. Nếu là file / video / voice: Lưu tập tin (+ Nghe thoại cho voice)
+                    // File, video and voice actions.
                     if !vanished && is_zalo_file_or_video_message(msg) {
                         if let Some(url) = attachment_download_target(msg) {
                             let resolved_name = crate::chat::resolve_attachment_file_name(
@@ -7784,16 +7744,6 @@ pub(super) fn bubble_context_menu(
                                 att_kind,
                                 Some(AttachmentKind::Image | AttachmentKind::Video)
                             );
-                            if matches!(att_kind, Some(AttachmentKind::Image))
-                                && menu_item(ui, lucide::COPY, "Sao chép ảnh", pal.text_primary)
-                                    .clicked()
-                            {
-                                action = Some(BubbleAction::CopyImage {
-                                    url: url.to_string(),
-                                    fallback_url: msg.link_thumb.clone(),
-                                });
-                                close_menu = true;
-                            }
                             if matches!(att_kind, Some(AttachmentKind::Image))
                                 && menu_item(ui, lucide::PRINTER, "In ảnh…", pal.text_primary)
                                     .clicked()
@@ -7837,33 +7787,97 @@ pub(super) fn bubble_context_menu(
                         }
                     }
 
-                    ui.separator();
+                    if rows.divider_before(MenuGroup::Keep) {
+                        ui.separator();
+                    }
+                    let pin_label = if msg.is_pinned {
+                        "Bỏ ghim tin nhắn"
+                    } else {
+                        "Ghim tin nhắn"
+                    };
+                    if menu_item(ui, lucide::PIN, pin_label, pal.text_primary).clicked() {
+                        action = Some(BubbleAction::TogglePin);
+                        close_menu = true;
+                    }
 
-                    // recall + gửi mới (hạn chế: bên kia thấy thu hồi + tin mới).
-                    {
-                        if crate::chat::can_edit_message(msg, now_ms)
-                            && crate::outgoing::can_edit(msg)
-                            && menu_item(ui, lucide::SLIDERS, "Sửa", pal.text_primary).clicked()
-                        {
-                            action = Some(BubbleAction::EditMessage);
-                            close_menu = true;
-                        }
-                        if msg.is_outgoing
-                            && msg.edited
-                            && menu_item(
-                                ui,
-                                lucide::HISTORY,
-                                "Xem lịch sử sửa",
-                                pal.text_primary,
-                            )
+                    let star_label = if msg.is_starred {
+                        "Bỏ lưu tin nhắn"
+                    } else {
+                        "Lưu tin nhắn"
+                    };
+                    if menu_item(ui, lucide::STAR, star_label, pal.text_primary).clicked() {
+                        action = Some(BubbleAction::ToggleStar);
+                        close_menu = true;
+                    }
+
+                    if !vanished
+                        && menu_item(ui, lucide::BELL, "Nhắc tôi về tin này", pal.text_primary)
                             .clicked()
-                        {
-                            action = Some(BubbleAction::ShowEditHistory);
-                            close_menu = true;
+                    {
+                        action = Some(BubbleAction::RemindMessage);
+                        close_menu = true;
+                    }
+
+                    if rows.divider_before(MenuGroup::Create) {
+                        ui.separator();
+                    }
+                    if !vanished && !crate::note_message::unavailable(msg)
+                        && menu_item(ui, lucide::FILE_TEXT, "Thêm vào ghi chú", pal.text_primary).clicked()
+                    {
+                        action = Some(BubbleAction::AddToNote);
+                        close_menu = true;
+                    }
+
+                    if note_open && !vanished && !crate::note_message::unavailable(msg)
+                        && menu_item(ui, lucide::MESSAGE_SQUARE, "Trích vào ghi chú đang mở", pal.text_primary).clicked()
+                    {
+                        action = Some(BubbleAction::QuoteToNote);
+                        close_menu = true;
+                    }
+
+                    if !vanished && !crate::note_message::unavailable(msg) {
+                        for (kind, icon, label) in [
+                            (crate::personal_tasks::TaskKind::Work, lucide::SQUARE_CHECK, "Tạo công việc"),
+                            (crate::personal_tasks::TaskKind::Appointment, lucide::CALENDAR, "Tạo lịch hẹn"),
+                        ] {
+                            if menu_item(ui, icon, label, pal.text_primary).clicked() {
+                                action = Some(BubbleAction::CreateTask(kind));
+                                close_menu = true;
+                            }
                         }
                     }
 
-                    ui.separator();
+                    // Sends a message to this chat later, unlike the private reminder above.
+                    if !vanished
+                        && menu_item(ui, lucide::CLOCK, "Hẹn giờ gửi tin nhắc…", pal.text_primary)
+                            .clicked()
+                    {
+                        action = Some(BubbleAction::ScheduleReminder);
+                        close_menu = true;
+                    }
+
+                    if rows.divider_before(MenuGroup::Manage) {
+                        ui.separator();
+                    }
+                    if menu_item(ui, lucide::LIST_CHECKS, "Chọn nhiều tin nhắn", pal.text_primary)
+                        .clicked()
+                    {
+                        action = Some(BubbleAction::StartMultiSelect);
+                        close_menu = true;
+                    }
+                    if msg.is_outgoing
+                        && msg.edited
+                        && menu_item(
+                            ui,
+                            lucide::HISTORY,
+                            "Xem lịch sử sửa",
+                            pal.text_primary,
+                        )
+                        .clicked()
+                    {
+                        action = Some(BubbleAction::ShowEditHistory);
+                        close_menu = true;
+                    }
                     if !vanished
                         && msg.is_outgoing
                         && msg.text.trim() != "[Tin nhắn đã thu hồi]"
@@ -7875,12 +7889,6 @@ pub(super) fn bubble_context_menu(
                             close_menu = true;
                         }
 
-                    if menu_item(ui, lucide::CHECK, "Chọn nhiều tin nhắn", pal.text_primary)
-                        .clicked()
-                    {
-                        action = Some(BubbleAction::StartMultiSelect);
-                        close_menu = true;
-                    }
                     if menu_item(
                         ui,
                         lucide::TRASH_2,
