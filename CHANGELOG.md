@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-23
+
 ### Tính năng mới
 
 - **Chọn chu kỳ sao lưu**: Hằng ngày, hằng tuần, hằng tháng hoặc chỉ khi bạn bấm. Nút **Sao lưu ngay** luôn dùng được, dù chọn chu kỳ nào.
