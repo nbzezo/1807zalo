@@ -1313,6 +1313,19 @@ fn format_highlight_msg(obj: &Map<String, Value>) -> Option<String> {
     Some(out)
 }
 
+/// Whether a call bubble's metadata says it was a video call (`callType` is `1` for video).
+#[must_use]
+pub fn call_bubble_is_video(params_raw: Option<&str>, description: Option<&str>) -> bool {
+    let call_type = parse_json_obj(params_raw).and_then(|p| {
+        ["calltype", "callType"].iter().find_map(|k| {
+            let v = p.get(*k)?;
+            v.as_i64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        })
+    });
+    call_type == Some(1) || description.is_some_and(|d| d.to_lowercase().contains("video"))
+}
+
 /// Format canonical Vietnamese call bubble text (`📞 Cuộc gọi thoại ...` / `📹 Cuộc gọi video ...`)
 /// from Sync V2 or V1 call metadata.
 #[must_use]
@@ -1344,8 +1357,7 @@ pub fn format_sync_v2_call_text(
         None
     };
 
-    let is_video = param_u64(&["calltype", "callType"]) == Some(1)
-        || description.is_some_and(|d| d.to_lowercase().contains("video"))
+    let is_video = call_bubble_is_video(params_raw, description)
         || content.to_lowercase().contains("video");
 
     let is_caller = params

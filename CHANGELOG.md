@@ -5,6 +5,15 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Tin nhắn cuộc gọi gọn hơn**: Thẻ cuộc gọi chỉ còn một hàng: kết quả, thời lượng, giờ và nút gọi lại. Màu đỏ chỉ dành cho cuộc gọi đến bị nhỡ; huy hiệu trên icon cho biết gọi đến, gọi đi hay nhỡ.
+
+### Sửa lỗi
+
+- **Cuộc gọi thoại đến không còn bị báo là cuộc gọi video**: Trước đây mọi lời mời có kèm danh sách codec video đều bị coi là cuộc gọi video. Tin cuộc gọi đã lưu từ trước giữ nguyên nội dung cũ.
+- **Tin cuộc gọi hiện đúng kết quả**: Cuộc gọi nhỡ hoặc bị bạn từ chối không còn hiện thành "Đã kết thúc", và giờ gọi trên thẻ gọi đi đã đọc được ở giao diện sáng.
+
 ## [0.19.0] - 2026-12-23
 
 ### Thay đổi

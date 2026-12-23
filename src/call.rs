@@ -1081,6 +1081,40 @@ pub fn event_media_params(data: &Value) -> Value {
     serde_json::from_str::<Value>(trimmed).unwrap_or(Value::Null)
 }
 
+/// Whether an incoming `request` / `group_request` event is a video call.
+///
+/// The `video` codec list in `extendData` is only a capability: every client, ours included,
+/// sends it for voice calls too. The explicit `callType` decides (`extendData`: 0 voice /
+/// 1 video; event: see [`CallType`], except group signaling, which uses 0 / 1) and `video.enable` is read only when no type is given.
+pub fn incoming_call_is_video(act: &str, data: &Value, media: &Value, extend_data: &Value) -> bool {
+    let as_int = |v: &Value| {
+        v.as_i64()
+            .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+    };
+    let zrtc = media.get("zrtc_config");
+    let event_type = zrtc
+        .and_then(|z| z.get("callType"))
+        .or_else(|| data.get("callType"))
+        .and_then(as_int);
+    let ext_type = extend_data.get("callType").and_then(as_int);
+    if matches!(event_type, Some(3 | 6)) || ext_type == Some(1) {
+        return true;
+    }
+    if ext_type.is_some() {
+        return false;
+    }
+    match event_type {
+        Some(1) if act == "group_request" => true,
+        Some(_) => false,
+        None => [zrtc, Some(data)].into_iter().flatten().any(|node| {
+            node.get("video")
+                .and_then(|v| v.get("enable"))
+                .and_then(as_int)
+                == Some(1)
+        }),
+    }
+}
+
 /// Extract `voip` control events from a decrypted `getControllFromPolling` payload (`_processCtrlMessages`).
 pub fn extract_voip_controls(data_node: &Value) -> Vec<Value> {
     let mut voip_events = Vec::new();
@@ -4887,25 +4921,7 @@ impl CallBridge {
                                     .or_else(|| data.get("callType"))
                                     .and_then(Value::as_u64)
                                     .unwrap_or(1);
-                                let ext_call_type = ext_parsed
-                                    .get("callType")
-                                    .and_then(Value::as_i64)
-                                    .unwrap_or(-1);
-                                let is_video = call_type == 3
-                                    || call_type == 6
-                                    || ext_call_type == 1
-                                    || ext_parsed.get("video").is_some()
-                                    || media
-                                        .get("zrtc_config")
-                                        .and_then(|z| z.get("video"))
-                                        .and_then(|v| v.get("enable"))
-                                        .and_then(Value::as_i64)
-                                        == Some(1)
-                                    || data
-                                        .get("video")
-                                        .and_then(|v| v.get("enable"))
-                                        .and_then(Value::as_i64)
-                                        == Some(1);
+                                let is_video = incoming_call_is_video(act, &data, &media, &ext_parsed);
                                 let is_group = act == "group_request" || call_type >= 5;
                                 let group_id_str = data
                                     .get("groupId")

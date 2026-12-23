@@ -7225,10 +7225,16 @@ fn extract_zalo_message_text_and_meta(
         }
         // Call bubble or link/file (msgType == 6, 18, 19)
         if let Some(action) = val.get("action").and_then(|v| v.as_str()) {
+            let is_video = crate::sync_proto::call_bubble_is_video(
+                val.get("params").and_then(|v| v.as_str()),
+                val.get("description").and_then(|v| v.as_str()),
+            );
             if action == "recommened.calltime" {
-                return ("📞 Cuộc gọi thoại/video".to_string(), meta);
+                let text = if is_video { "📹 Cuộc gọi video" } else { "📞 Cuộc gọi thoại" };
+                return (text.to_string(), meta);
             } else if action == "recommened.misscall" {
-                return ("📞 Cuộc gọi nhỡ".to_string(), meta);
+                let text = if is_video { "📹 Cuộc gọi video nhỡ" } else { "📞 Cuộc gọi nhỡ" };
+                return (text.to_string(), meta);
             }
         }
         let href = val.get("href").and_then(|v| v.as_str()).unwrap_or_default();
