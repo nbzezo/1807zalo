@@ -14,6 +14,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Icon tin nhắn tự xóa**: Thanh tiêu đề, menu "Thêm" và bảng thông tin dùng chung một icon đồng hồ bấm giờ. Bảng thông tin ghi thời gian dễ đọc ("1 giờ" thay cho "3600 giây") và nói rõ tính năng chỉ ẩn tin phía bạn, kể cả trong nhóm.
 - **Xem lịch sử sửa**: Hiện lại các bản cũ của tin đã sửa, kể cả khi sửa nhiều lần. Trước đây danh sách này có thể trống.
 - **Tin đã lưu và nhắc hẹn**: Vẫn gắn đúng tin sau khi tin được sửa hoặc nhận mã từ máy chủ.
+- **Hiện "đang soạn thảo" khi người khác gõ tin**: Ứng dụng đọc được tín hiệu Zalo gửi về cho cả chat riêng và nhóm. Dòng này tắt ngay khi tin nhắn tới; trong nhóm, nếu chưa biết tên thì ghi "Có người đang soạn thảo…".
 
 ## [0.24.0] - 2026-12-23
 

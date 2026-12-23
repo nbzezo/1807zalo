@@ -2498,22 +2498,25 @@ impl ZaloGuiApp {
                                     && !pin_query_matched;
                                 let last_outgoing =
                                     t.messages.last().map(|m| m.is_outgoing).unwrap_or(false);
-                                let is_typing_in_t = !is_hidden_locked
-                                    && self.settings.show_typing_indicator
-                                    && self
-                                        .acct.thread_data.typing_map
-                                        .get(&t.id)
-                                        .map(|(_, until)| *until > std::time::Instant::now())
-                                        .unwrap_or(false);
+                                let typing_label = (!is_hidden_locked
+                                    && self.settings.show_typing_indicator)
+                                    .then(|| {
+                                        self.acct
+                                            .thread_data
+                                            .typing
+                                            .label(&t.id, std::time::Instant::now())
+                                    })
+                                    .flatten();
+                                let is_typing_in_t = typing_label.is_some();
+                                if is_typing_in_t {
+                                    ui.ctx().request_repaint_after(
+                                        std::time::Duration::from_millis(500),
+                                    );
+                                }
                                 let (preview_call_icon, raw_preview) = if is_hidden_locked {
                                     (None, "Cuộc trò chuyện đã ẩn · Nhập PIN để mở".to_string())
-                                } else if is_typing_in_t {
-                                    let who = self
-                                        .acct.thread_data.typing_map
-                                        .get(&t.id)
-                                        .map(|(w, _)| w.as_str())
-                                        .unwrap_or("Đang");
-                                    (None, format!("✍ {who} đang soạn thảo…"))
+                                } else if let Some(label) = typing_label {
+                                    (None, label)
                                 } else if t.preview.is_empty() {
                                     (
                                         None,
@@ -6943,14 +6946,19 @@ impl ZaloGuiApp {
                                                     });
                                             }
                                         });
-                                        let is_typing_now = self.settings.show_typing_indicator
-                                            && self.acct.thread_data.typing_map.get(&thread_id)
-                                                .map(|(_, until)| *until > std::time::Instant::now())
-                                                .unwrap_or(false);
+                                        let typing_label = self
+                                            .settings
+                                            .show_typing_indicator
+                                            .then(|| {
+                                                self.acct
+                                                    .thread_data
+                                                    .typing
+                                                    .label(&thread_id, std::time::Instant::now())
+                                            })
+                                            .flatten();
                                         let (sub_status_lbl, sub_status_col): (String, Color32) =
-                                            if is_typing_now {
-                                                let who = self.acct.thread_data.typing_map.get(&thread_id).map(|(w, _)| w.as_str()).unwrap_or("Đang");
-                                                (format!("✍ {who} đang soạn thảo…"), pal.primary_text)
+                                            if let Some(label) = typing_label {
+                                                (label, pal.primary_text)
                                             } else if is_group {
                                                 let m_cnt = self.acct.thread_data.group_members_map.get(&thread_id)
                                                     .map(|m| m.len())
@@ -8204,9 +8212,8 @@ impl ZaloGuiApp {
                     // area and composer input box never shift or lose IME focus while typing.
                     let has_typing_banner = self.settings.show_typing_indicator
                         && self
-                            .acct.thread_data.typing_map
-                            .get(&thread_id)
-                            .is_some_and(|(_, until)| *until > std::time::Instant::now());
+                            .acct.thread_data.typing
+                            .is_typing(&thread_id, std::time::Instant::now());
                     let has_sched_banner = self
                         .acct.saved.scheduled_items
                         .iter()
@@ -9661,27 +9668,25 @@ impl ZaloGuiApp {
                     }
                     // 3b-2. Live Typing Indicator Banner
                     if self.settings.show_typing_indicator {
-                        if let Some((typing_who, until)) = self.acct.thread_data.typing_map.get(&thread_id) {
-                            if *until > std::time::Instant::now() {
-                                egui::Frame::new()
-                                    .fill(pal.bg_elevated)
-                                    .inner_margin(Margin::symmetric(14, 5))
-                                    .corner_radius(CornerRadius::same(8))
-                                    .stroke(Stroke::new(1.0_f32, pal.primary.linear_multiply(0.4)))
-                                    .stroke_inside()
-                                    .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.label(
-                                                RichText::new(format!("✍  {typing_who} đang soạn thảo…"))
-                                                    .role(TextRole::Label)
-                                                    .italics()
-                                                    .color(pal.primary_text),
-                                            );
-                                        });
+                        if let Some(label) = self.acct.thread_data.typing.label(&thread_id, std::time::Instant::now()) {
+                            egui::Frame::new()
+                                .fill(pal.bg_elevated)
+                                .inner_margin(Margin::symmetric(14, 5))
+                                .corner_radius(CornerRadius::same(8))
+                                .stroke(Stroke::new(1.0_f32, pal.primary.linear_multiply(0.4)))
+                                .stroke_inside()
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(label)
+                                                .role(TextRole::Label)
+                                                .italics()
+                                                .color(pal.primary_text),
+                                        );
                                     });
-                                ui.add_space(3.0);
-                                ctx.request_repaint_after(std::time::Duration::from_millis(500));
-                            }
+                                });
+                            ui.add_space(3.0);
+                            ctx.request_repaint_after(std::time::Duration::from_millis(500));
                         }
                     }
                     // 3c. Attachments pasted with `Ctrl+V` / `Shift+Insert`; the strip is drawn inside the composer box

@@ -249,7 +249,7 @@ pub(crate) struct ThreadDataState {
     /// Sidebar list cache (query, filter, len, fingerprint, selected, indices, at).
     /// Avoids re-filter+sort (~1300 threads) every repaint (#135).
     pub(super) thread_list_cache: crate::gui::workspace::ThreadListCache,
-    pub(crate) typing_map: HashMap<String, (String, std::time::Instant)>,
+    pub(crate) typing: crate::typing_state::TypingState,
     pub(super) user_online_map: HashMap<String, (bool, String)>,
     pub(super) friend_status_map: HashMap<String, crate::chat::FriendshipStatus>,
     pub(super) checking_friend_status: HashSet<String>,

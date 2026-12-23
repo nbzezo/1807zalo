@@ -12627,13 +12627,21 @@ pub struct SeenEvent {
 }
 
 /// Parse `act_type: "typing"` and `act_type: "seen"` controls from WebSocket `ev.payload` or `lp_control`.
+///
+/// Typing arrives on `cmd 602` as `actions[]` (`act` is `typing` or `gtyping`, group id in `gid`);
+/// its `data` string lacks the outer braces. See `docs/re-notes/50_typing_signal.md`. The
+/// `controls[]` shape is still accepted.
 pub fn extract_typing_and_seen_controls(data_node: &Value) -> (Vec<TypingEvent>, Vec<SeenEvent>) {
     let mut typing_events = Vec::new();
     let mut seen_events = Vec::new();
     let mut candidates: Vec<&Value> = Vec::new();
 
-    if let Some(arr) = data_node.get("controls").and_then(Value::as_array) {
-        candidates.extend(arr.iter());
+    let lists: Vec<&Vec<Value>> = ["controls", "actions"]
+        .iter()
+        .filter_map(|key| data_node.get(key).and_then(Value::as_array))
+        .collect();
+    if !lists.is_empty() {
+        candidates.extend(lists.into_iter().flatten());
     } else if let Some(arr) = data_node.as_array() {
         for item in arr {
             if let Some(sub) = item.get("controls").and_then(Value::as_array) {
@@ -12657,7 +12665,9 @@ pub fn extract_typing_and_seen_controls(data_node: &Value) -> (Vec<TypingEvent>,
         let raw_data = c.get("data").unwrap_or(c);
         let parsed_data: Value;
         let d = if let Some(s) = raw_data.as_str() {
-            if let Ok(v) = serde_json::from_str::<Value>(s) {
+            if let Ok(v) = serde_json::from_str::<Value>(s)
+                .or_else(|_| serde_json::from_str::<Value>(&format!("{{{s}}}")))
+            {
                 parsed_data = v;
                 &parsed_data
             } else {
@@ -12667,7 +12677,7 @@ pub fn extract_typing_and_seen_controls(data_node: &Value) -> (Vec<TypingEvent>,
             raw_data
         };
 
-        if act_type == "typing" || act == "typing" {
+        if act_type == "typing" || matches!(act, "typing" | "gtyping") {
             let from_uid = d
                 .get("fromUid")
                 .or_else(|| d.get("uid"))
@@ -12679,7 +12689,7 @@ pub fn extract_typing_and_seen_controls(data_node: &Value) -> (Vec<TypingEvent>,
                 })
                 .unwrap_or_default();
 
-            let grid = d.get("grid").and_then(|v| {
+            let grid = d.get("grid").or_else(|| d.get("gid")).and_then(|v| {
                 v.as_str()
                     .map(str::to_owned)
                     .or_else(|| v.as_i64().map(|n| n.to_string()))

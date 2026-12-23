@@ -133,6 +133,7 @@ pub mod tui;
 pub mod ui;
 /// Log of slow UI frames.
 pub mod ui_perf;
+pub mod typing_state;
 pub mod unread;
 pub mod vn_search;
 pub mod voip_log;

@@ -7596,6 +7596,13 @@ impl ZaloGuiApp {
             | GuiEvent::HistoryThreadsLoaded {
                 threads: updates, ..
             } => {
+                if delivery.live_delivery {
+                    let data = &mut self.acct.thread_data;
+                    for update in &updates {
+                        let known = data.threads.iter().find(|t| t.id == update.id);
+                        data.typing.message_arrived(update, known.map_or(&[], |t| &t.messages));
+                    }
+                }
                 self.merge_thread_batch(ctx, updates, delivery);
             }
             GuiEvent::SessionExpired { origin, .. }
@@ -8199,39 +8206,18 @@ impl ZaloGuiApp {
             }
             GuiEvent::TypingEventsReceived { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
             GuiEvent::TypingEventsReceived { origin: _, events: evs } => {
+                let now = std::time::Instant::now();
                 for ev in evs {
-                    if ev.is_typing {
-                        let name = if let Some(t) =
-                            self.acct.thread_data.threads.iter().find(|t| t.id == ev.thread_id)
-                        {
-                            if t.is_group {
-                                self.acct.thread_data.group_members_map
-                                    .get(&t.id)
-                                    .and_then(|members| members.iter().find(|m| m.id == ev.uid))
-                                    .map(|m| m.name.clone())
-                                    .unwrap_or_else(|| {
-                                        if ev.uid.is_empty() {
-                                            "Thành viên".to_string()
-                                        } else {
-                                            format!("Người dùng {}", ev.uid)
-                                        }
-                                    })
-                            } else {
-                                t.name.clone()
-                            }
-                        } else {
-                            "Đối phương".to_string()
-                        };
-                        self.acct.thread_data.typing_map.insert(
-                            ev.thread_id,
-                            (
-                                name,
-                                std::time::Instant::now() + std::time::Duration::from_secs(6),
-                            ),
-                        );
-                    } else {
-                        self.acct.thread_data.typing_map.remove(&ev.thread_id);
-                    }
+                    let data = &mut self.acct.thread_data;
+                    let name = match data.threads.iter().find(|t| t.id == ev.thread_id) {
+                        Some(t) if !t.is_group => Some(t.name.clone()),
+                        _ => data
+                            .group_members_map
+                            .get(&ev.thread_id)
+                            .and_then(|members| members.iter().find(|m| m.id == ev.uid))
+                            .map(|m| m.name.clone()),
+                    };
+                    data.typing.apply(ev, name, &self.user_uin, now);
                 }
                 ctx.request_repaint();
             }
