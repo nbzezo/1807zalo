@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-23
+
 ### Thêm mới
 
 - **Kho Cloud**: Hội thoại **Cloud của tôi** có thêm nút **Tin nhắn | Kho** ở đầu khung. Kho hiện ảnh, video, file, link và ghi chú thành danh sách theo ngày, có tìm kiếm, sắp xếp và lọc theo loại. Bạn tạo thư mục rồi kéo mục vào, dùng menu "⋯", hoặc chọn nhiều mục để chuyển một lần. Mỗi mục nằm trong một thư mục; xóa thư mục không xóa tin. Thư mục chỉ lưu trên máy này theo từng tài khoản, không gửi lên Zalo. Kho chỉ hiện tin đã tải về máy; bấm **Tải thêm tin cũ** để lấy thêm.
