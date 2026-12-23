@@ -5,6 +5,12 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-23
+
+### Thay đổi
+
+- **Dữ liệu trên máy được nâng cấp** để tin hẹn giờ giữ được người được gắn tên. Sau khi mở bản này, các bản 0.22.0 trở về trước không mở được dữ liệu đó nữa.
+
 ### Sửa lỗi
 
 - **Gắn tên thành viên (@) trong nhóm**: Người được gắn tên nhận được thông báo và mọi người thấy tên nổi bật, thay vì chỉ thấy chữ `@Tên` thường. Áp dụng cho tin văn bản, trả lời, liên kết, chú thích ảnh, tin hẹn giờ và tin sửa lại. Chú thích có gắn tên được gửi thành tin riêng sau ảnh.
