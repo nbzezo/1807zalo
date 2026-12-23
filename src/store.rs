@@ -353,6 +353,18 @@ const SENDER_NAMES_SCHEMA: &str = "
         BEGIN INSERT OR IGNORE INTO sender_names(name) VALUES (NEW.sender_name); END;
 ";
 
+/// Schema step 17: the tables that point at a message by id move with it when its id changes (a
+/// local send that gets its server id, an edit that replaces the message). Cloud folders have
+/// their own trigger in [`crate::cloud_library`].
+const MESSAGE_LINKS_FOLLOW_ID_SQL: &str = "
+    CREATE TRIGGER IF NOT EXISTS message_links_follow_id
+    AFTER UPDATE OF msg_id ON messages WHEN OLD.msg_id != NEW.msg_id
+    BEGIN
+        UPDATE OR REPLACE message_edits SET msg_id = NEW.msg_id WHERE msg_id = OLD.msg_id;
+        UPDATE OR REPLACE saved_items SET msg_id = NEW.msg_id WHERE msg_id = OLD.msg_id;
+        UPDATE message_reminders SET msg_id = NEW.msg_id WHERE msg_id = OLD.msg_id;
+    END;";
+
 /// Columns every history read hydrates, in `StoredMessage` field order.
 macro_rules! history_columns {
     () => {
@@ -1025,6 +1037,7 @@ impl MessageStore {
         crate::personal_notes::apply_schema(conn)?;
         crate::personal_tasks::apply_schema(conn)?;
         crate::scheduler::init_scheduler_schema(conn)?;
+        conn.execute_batch(MESSAGE_LINKS_FOLLOW_ID_SQL)?;
         Ok(())
     }
 
@@ -1515,7 +1528,7 @@ impl MessageStore {
             14 => {
                 conn.execute_batch(SENDER_NAMES_SCHEMA)?;
             }
-            15 | 16 => {}
+            15..=17 => {}
             other => anyhow::bail!("unknown schema step {other} (from v{from})"),
         }
         Ok(())
@@ -2498,6 +2511,78 @@ impl MessageStore {
              VALUES (?1, ?2, ?3, ?4)",
             params![msg_id, thread_id, old_text, edited_at],
         )?;
+        Ok(())
+    }
+
+    /// Record an edit (recall + resend): the message `old_id` is now `new_id`. Keeps `old_text` in
+    /// the edit history and moves the stored row, its earlier history, saved item, reminders and
+    /// backup rows and Cloud folder to `new_id`, in one transaction. When `new_id` is already
+    /// stored only the links move; otherwise the id triggers have moved them and the explicit
+    /// updates find nothing. When the user already deleted `new_id`, the old row and its history
+    /// are that message: they are deleted too, and marked like any deleted message.
+    ///
+    /// # Errors
+    /// Returns the SQLite error; nothing changes then.
+    pub fn replace_edited_message(
+        &mut self,
+        old_id: &str,
+        new_id: &str,
+        thread_id: &str,
+        old_text: &str,
+        edited_at: i64,
+    ) -> Result<()> {
+        if old_id.is_empty() || new_id.is_empty() || old_id == new_id {
+            let id = if new_id.is_empty() { old_id } else { new_id };
+            return self.save_message_edit(id, thread_id, old_text, edited_at);
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let deleted: bool = Self::has_tombstone_schema(&tx)?
+            && tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM deleted_messages WHERE msg_id = ?1)",
+                params![new_id],
+                |r| r.get(0),
+            )?;
+        if deleted {
+            tx.execute(
+                "INSERT INTO deleted_messages (msg_id, cli_msg_id, thread_id)
+                 SELECT ?1, COALESCE((SELECT cli_msg_id FROM messages WHERE msg_id = ?1), ''), thread_id
+                 FROM deleted_messages WHERE msg_id = ?2
+                 ON CONFLICT(msg_id) DO NOTHING",
+                params![old_id, new_id],
+            )?;
+            tx.execute("DELETE FROM message_edits WHERE msg_id = ?1", params![old_id])?;
+            tx.execute("DELETE FROM messages WHERE msg_id = ?1", params![old_id])?;
+            tx.commit()?;
+            return Ok(());
+        }
+        tx.execute_batch("PRAGMA defer_foreign_keys = ON;")?;
+        let moved = tx.execute(
+            "UPDATE messages SET msg_id = ?2
+             WHERE msg_id = ?1 AND NOT EXISTS (SELECT 1 FROM messages WHERE msg_id = ?2)",
+            params![old_id, new_id],
+        )?;
+        if moved > 0 {
+            for table in ["backup_media", "backup_unknown_records"] {
+                tx.execute(
+                    &format!("UPDATE {table} SET msg_id = ?2 WHERE msg_id = ?1"),
+                    params![old_id, new_id],
+                )?;
+            }
+        }
+        for table in ["message_edits", "saved_items", "message_reminders", "cloud_folder_items"] {
+            tx.execute(
+                &format!("UPDATE OR REPLACE {table} SET msg_id = ?2 WHERE msg_id = ?1"),
+                params![old_id, new_id],
+            )?;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO message_edits (msg_id, thread_id, old_text, edited_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![new_id, thread_id, old_text, edited_at],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 

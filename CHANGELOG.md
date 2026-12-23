@@ -12,6 +12,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Đồng bộ từ điện thoại không còn bỏ sót tin ở giữa**: Trước đây, nếu ứng dụng vừa mở lại đã nhận vài tin mới thì lần đồng bộ sau bỏ qua các tin đến trong lúc tắt máy. Nay mỗi hội thoại được lấy tiếp từ lần đồng bộ hoàn tất gần nhất; hội thoại chưa từng đồng bộ được lấy từ đầu.
 - **Nghe máy trên điện thoại thì máy tính ngừng đổ chuông**: Trước đây máy tính có thể đổ chuông lại sau khi bạn đã nghe trên điện thoại, kéo dài tới một phút hoặc để lại thẻ "Cuộc gọi nhỡ".
 - **Icon tin nhắn tự xóa**: Thanh tiêu đề, menu "Thêm" và bảng thông tin dùng chung một icon đồng hồ bấm giờ. Bảng thông tin ghi thời gian dễ đọc ("1 giờ" thay cho "3600 giây") và nói rõ tính năng chỉ ẩn tin phía bạn, kể cả trong nhóm.
+- **Xem lịch sử sửa**: Hiện lại các bản cũ của tin đã sửa, kể cả khi sửa nhiều lần. Trước đây danh sách này có thể trống.
+- **Tin đã lưu và nhắc hẹn**: Vẫn gắn đúng tin sau khi tin được sửa hoặc nhận mã từ máy chủ.
 
 ## [0.24.0] - 2026-12-23
 

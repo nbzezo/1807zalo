@@ -8040,7 +8040,7 @@ impl ZaloGuiApp {
                 // Lưu bản cũ vào bảng message_edits (không block UI khi lỗi).
                 let db = crate::store::db_path_for_account(&self.user_uin);
                 crate::store_jobs::shared().submit(db, "gui::save_message_edit", move |st| {
-                    st.save_message_edit(&old_msg_id, &thread_id, &old_text, new_ts)?;
+                    st.replace_edited_message(&old_msg_id, &new_msg_id, &thread_id, &old_text, new_ts)?;
                     Ok(())
                 });
                 self.status_msg = format!("Đã sửa tin nhắn lúc {}", crate::ui::clock());
