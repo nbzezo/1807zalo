@@ -4289,26 +4289,14 @@ impl ZaloGuiApp {
                                         if d_is_group {
                                             if draw_circle_action(
                                                 ui,
-                                                lucide::USERS,
+                                                lucide::USER_PLUS,
                                                 "Thêm",
                                                 "thành viên",
                                                 false,
                                             )
                                             .clicked()
                                             {
-                                                ui.ctx().data_mut(|d| {
-                                                    d.insert_temp(
-                                                        Id::unique(("drw_sec_members", d_id.as_str())),
-                                                        true,
-                                                    );
-                                                });
-                                                if let Some(tx) = WORKER_TX.get() {
-                                                    let _ = tx.send(WorkerCmd::FetchGroupMembers {
-                                                        group_id: d_id.clone(),
-                                                    });
-                                                }
-                                                self.acct.thread_data.fetching_group_members.insert(d_id.clone());
-                                                self.show_toast("Đã mở danh sách thành viên nhóm");
+                                                self.open_group_invite(d_id, d_name);
                                             }
                                         } else if self.feed_enabled() && draw_circle_action(
                                             ui,
@@ -4515,6 +4503,20 @@ impl ZaloGuiApp {
                                                                 .color(pal.text_primary)
                                                                 .strong(),
                                                         );
+                                                        if !group_members.is_empty() {
+                                                            ui.label(
+                                                                RichText::new(format!(
+                                                                    "· {}",
+                                                                    group_members.len()
+                                                                ))
+                                                                .role(TextRole::Label)
+                                                                .color(pal.text_secondary),
+                                                            )
+                                                            .on_hover_text_named(format!(
+                                                                "{} thành viên",
+                                                                group_members.len()
+                                                            ));
+                                                        }
                                                         ui.with_layout(
                                                             Layout::right_to_left(Align::Center),
                                                             |ui| {
@@ -4564,28 +4566,6 @@ impl ZaloGuiApp {
                                     }
 
                                     if sec_mem_open {
-                                        ui.add_space(6.0);
-                                        ui.horizontal(|ui| {
-                                            ui.label(
-                                                RichText::new(lucide::USERS)
-                                                    .icon_size(13.5)
-                                                    .color(pal.text_secondary),
-                                            );
-                                            ui.add_space(6.0);
-                                            ui.label(
-                                                RichText::new(format!(
-                                                    "{} thành viên",
-                                                    group_members.len()
-                                                ))
-                                                .role(TextRole::Label)
-                                                .color(pal.text_primary),
-                                            );
-                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                if controls::text_button(ui, pal, Some(lucide::USER_PLUS), "Thêm thành viên", true).clicked() {
-                                                    self.open_group_invite(d_id, d_name);
-                                                }
-                                            });
-                                        });
                                     ui.add_space(8.0);
 
                                     if is_fetching && group_members.is_empty() {
