@@ -93,6 +93,7 @@ pub const SETTINGS_INDEX: &[SettingsEntry] = &[
     entry(T::DataStorage, "Tổng quan dung lượng", "bộ nhớ ổ đĩa storage"),
     entry(T::DataStorage, "Chi tiết dữ liệu lưu trên máy", "xoá dọn bộ nhớ"),
     entry(T::DataStorage, "Sao lưu mã hóa", "backup sao lưu cloud google drive onedrive"),
+    entry(T::DataStorage, "Tự động sao lưu", "auto backup google drive hằng ngày cloud"),
     entry(T::DataStorage, "Khôi phục từ bản sao lưu", "restore backup chuyển máy"),
     entry(T::Appearance, "Chế độ hiển thị", "sáng tối dark light theme"),
     entry(T::Appearance, "Phông chữ & Kích thước hiển thị", "font cỡ chữ"),

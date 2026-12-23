@@ -779,6 +779,15 @@ struct LocalBackupUi {
     status: String,
     /// Whether a restore waits for the next start, looked up once per account.
     pending: Option<(String, bool)>,
+    /// Saved automatic backup settings, or why they cannot be read.
+    auto: Option<Result<crate::auto_backup::AutoBackupView, String>>,
+    auto_password: zeroize::Zeroizing<String>,
+    auto_confirmation: zeroize::Zeroizing<String>,
+    auto_include_media: bool,
+    auto_destination: crate::auto_backup::Destination,
+    auto_folder: Option<std::path::PathBuf>,
+    /// Backups on Drive, once listed.
+    remote: Option<Vec<crate::drive_backup::RemoteBackup>>,
 }
 
 /// What a finished encrypted backup task produced.
@@ -787,6 +796,12 @@ pub enum LocalBackupDone {
     Dismissed,
     Created(crate::local_backup::BackupSummary),
     Staged(crate::local_backup::RestoreSummary),
+    DriveConnected,
+    DriveDisconnected { revoked: bool },
+    DriveListed(Vec<crate::drive_backup::RemoteBackup>),
+    FolderPicked(std::path::PathBuf),
+    /// A daily run that nobody is waiting for failed; `first` when the one before it did not.
+    AutoFailed { error: String, first: bool },
 }
 
 /// Identifies the account and cache generation for a restored-media request.
@@ -989,6 +1004,9 @@ pub enum GuiEvent {
         phase: String,
     },
     /// Phase update of an encrypted backup or restore.
+    /// The daily backup of this account should run now; ignored while another task runs, as the
+    /// timer asks again a few minutes later.
+    AutoBackupDue(String),
     LocalBackupProgress {
         operation: std::sync::Arc<BackupOperation>,
         phase: String,
@@ -6540,6 +6558,37 @@ impl ZaloGuiApp {
     fn finish_local_backup(&mut self, result: Result<LocalBackupDone, String>) {
         match result {
             Ok(LocalBackupDone::Dismissed) => self.local_backup.status.clear(),
+            Ok(LocalBackupDone::DriveConnected) => {
+                self.local_backup.auto_destination = crate::auto_backup::Destination::Drive;
+                self.local_backup.status = "Đã kết nối Google Drive.".into();
+            }
+            Ok(LocalBackupDone::DriveDisconnected { revoked }) => {
+                self.local_backup.remote = None;
+                self.local_backup.status = if revoked {
+                    "Đã ngắt kết nối Google Drive. Các bản sao lưu trên Drive vẫn còn."
+                } else {
+                    "Đã xóa kết nối trên máy này nhưng chưa báo được cho Google. Hãy gỡ quyền của ứng dụng tại myaccount.google.com/connections."
+                }
+                .into();
+            }
+            Ok(LocalBackupDone::DriveListed(found)) => {
+                self.local_backup.status = if found.is_empty() {
+                    "Google Drive chưa có bản sao lưu nào của tài khoản này.".into()
+                } else {
+                    String::new()
+                };
+                self.local_backup.remote = Some(found);
+            }
+            Ok(LocalBackupDone::FolderPicked(folder)) => {
+                self.local_backup.auto_folder = Some(folder);
+                self.local_backup.status.clear();
+            }
+            Ok(LocalBackupDone::AutoFailed { error, first }) => {
+                self.local_backup.status.clear();
+                if first {
+                    self.show_error_toast(format!("Tự động sao lưu chưa chạy được: {error}"), None);
+                }
+            }
             Ok(LocalBackupDone::Created(done)) => {
                 self.local_backup.status = format!(
                     "Đã sao lưu {} tin nhắn ({}) vào {}",
@@ -7380,6 +7429,13 @@ impl ZaloGuiApp {
                     self.backup_status = phase;
                 }
             }
+            GuiEvent::AutoBackupDue(uin) => {
+                if self.is_logged_in && self.user_uin == uin && self.backup_operation.is_none() {
+                    self.start_local_backup("Đang tự động sao lưu…", |operation| {
+                        WorkerCmd::RunAutoBackup { quiet: true, operation }
+                    });
+                }
+            }
             GuiEvent::LocalBackupProgress { operation, phase } => {
                 if self.matches_backup_operation(&operation) && !operation.is_cancelled() {
                     self.local_backup.status = phase;
@@ -7390,6 +7446,7 @@ impl ZaloGuiApp {
                     return EventFlow::Next;
                 }
                 self.backup_operation = None;
+                self.local_backup.auto = None;
                 self.finish_local_backup(result);
             }
             GuiEvent::BackupKeyRecovered { operation, result } => {

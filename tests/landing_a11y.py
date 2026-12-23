@@ -6,7 +6,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 LANDING = ROOT / "ctdozlite_landing"
-PAGES = ["index.html", "contributors.html", "disclaimer.html", "issues.html", "privacy.html"]
+PAGES = ["index.html", "contributors.html", "disclaimer.html", "issues.html", "privacy.html", "google-drive.html"]
 FONT_FILES = [
     "be-vietnam-pro-regular.woff2",
     "be-vietnam-pro-semibold.woff2",

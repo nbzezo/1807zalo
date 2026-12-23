@@ -667,6 +667,41 @@ pub enum WorkerCmd {
         include_media: bool,
         operation: std::sync::Arc<BackupOperation>,
     },
+    /// Sign in to Google in the browser and remember the Drive permission.
+    ConnectDrive {
+        operation: std::sync::Arc<BackupOperation>,
+    },
+    /// Give the Drive permission back and forget it.
+    DisconnectDrive {
+        operation: std::sync::Arc<BackupOperation>,
+    },
+    /// List the account's backups on Drive.
+    ListDriveBackups {
+        operation: std::sync::Arc<BackupOperation>,
+    },
+    /// Download a backup from Drive, then stage it for the next start.
+    RestoreDriveBackup {
+        id: String,
+        password: zeroize::Zeroizing<String>,
+        operation: std::sync::Arc<BackupOperation>,
+    },
+    /// Ask for the folder of the automatic backups.
+    PickAutoBackupFolder {
+        operation: std::sync::Arc<BackupOperation>,
+    },
+    /// Save the settings of the automatic backup, turn it on and make the first one.
+    EnableAutoBackup {
+        password: zeroize::Zeroizing<String>,
+        include_media: bool,
+        destination: crate::auto_backup::Destination,
+        folder: Option<std::path::PathBuf>,
+        operation: std::sync::Arc<BackupOperation>,
+    },
+    /// Make one automatic backup; `quiet` when the timer asked for it.
+    RunAutoBackup {
+        quiet: bool,
+        operation: std::sync::Arc<BackupOperation>,
+    },
     /// Ask for an encrypted backup, then stage it for the next start.
     RestoreLocalBackup {
         password: zeroize::Zeroizing<String>,
@@ -1277,6 +1312,65 @@ fn spawn_local_backup(
         let _ = tx.send(GuiEvent::LocalBackupFinished { operation, result });
         BACKUP_RUNNING.store(false, Ordering::SeqCst);
         ctx.request_repaint();
+    });
+}
+
+/// HTTP client and OAuth client for Google, through the account's proxy.
+fn drive_access() -> anyhow::Result<(reqwest::Client, crate::drive_backup::Credentials)> {
+    let credentials = crate::drive_backup::Credentials::built_in()
+        .ok_or_else(|| anyhow::anyhow!("Bản ứng dụng này chưa hỗ trợ kết nối Google Drive"))?;
+    let proxy = applied_proxy_blocking()
+        .ok_or_else(|| anyhow::anyhow!("Ứng dụng đang bận, hãy thử lại sau ít phút"))?;
+    Ok((crate::drive_backup::http_client(proxy.as_deref())?, credentials))
+}
+
+fn open_drive(grant: &crate::drive_backup::Grant) -> anyhow::Result<crate::drive_backup::Drive> {
+    let (client, credentials) = drive_access()?;
+    Ok(crate::drive_backup::Drive::new(
+        client,
+        credentials,
+        crate::drive_backup::Endpoints::default(),
+        grant.refresh_token.clone(),
+    ))
+}
+
+/// The Drive connected for account `uin`.
+fn connected_drive(uin: &str) -> anyhow::Result<crate::drive_backup::Drive> {
+    let config = crate::auto_backup::load(&crate::account_manager::accounts_dir(), uin)?;
+    let grant = config.drive.ok_or_else(|| anyhow::anyhow!("Chưa kết nối Google Drive"))?;
+    open_drive(&grant)
+}
+
+/// Make one automatic backup with the saved settings of the task's account.
+fn run_auto_backup(
+    task: &BackupOperation,
+    runtime: &tokio::runtime::Handle,
+    progress: &dyn Fn(&str),
+) -> anyhow::Result<crate::local_backup::BackupSummary> {
+    crate::store_jobs::shared().flush(std::time::Duration::from_secs(5));
+    crate::auto_backup::Run {
+        paths: &crate::local_backup::AccountPaths::current(&task.account_id),
+        uin: &task.account_id,
+        iterations: crate::local_backup::KDF_ITERATIONS,
+        runtime,
+        cancelled: &task.cancelled,
+        progress,
+    }
+    .start(open_drive)
+}
+
+/// [`spawn_local_backup`] for tasks that report errors through `anyhow` and wait for the network.
+fn spawn_drive_task(
+    gui_tx: &GuiTx,
+    egui_ctx: &egui::Context,
+    operation: std::sync::Arc<BackupOperation>,
+    run: impl FnOnce(&BackupOperation, &tokio::runtime::Handle, &dyn Fn(&str)) -> anyhow::Result<LocalBackupDone>
+        + Send
+        + 'static,
+) {
+    let runtime = tokio::runtime::Handle::current();
+    spawn_local_backup(gui_tx, egui_ctx, operation, move |task, progress| {
+        run(task, &runtime, progress).map_err(|e| crate::local_backup::user_message(&e))
     });
 }
 
@@ -4422,6 +4516,31 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                     });
                 }
 
+                {
+                    let gui_tx_backup = gui_tx.clone();
+                    let ctx_backup = egui_ctx.clone();
+                    tokio::spawn(async move {
+                        let mut ticker = tokio::time::interval(Duration::from_secs(5 * 60));
+                        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                        ticker.tick().await;
+                        loop {
+                            ticker.tick().await;
+                            let due = tokio::task::spawn_blocking(|| {
+                                let uin = crate::account_manager::active_uin();
+                                let root = crate::account_manager::accounts_dir();
+                                crate::auto_backup::load(&root, &uin)
+                                    .is_ok_and(|c| c.is_due(crate::login::unix_now()))
+                                    .then_some(uin)
+                            })
+                            .await;
+                            if let Ok(Some(uin)) = due {
+                                let _ = gui_tx_backup.send(GuiEvent::AutoBackupDue(uin));
+                                ctx_backup.request_repaint();
+                            }
+                        }
+                    });
+                }
+
                 // Inactive accounts keep a passive socket so they still notify (multi-account).
                 {
                     let gui_tx_bg = gui_tx.clone();
@@ -4798,6 +4917,114 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 .map_err(|e| crate::local_backup::user_message(&e))
             });
         }
+        WorkerCmd::ConnectDrive { operation } => {
+            *backup_operation = Some(operation.clone());
+            spawn_drive_task(gui_tx, egui_ctx, operation, |task, runtime, progress| {
+                let (client, credentials) = drive_access()?;
+                progress("Hãy đăng nhập Google và bấm cho phép trong trình duyệt…");
+                let grant = runtime.block_on(crate::drive_backup::until_cancelled(
+                    &task.cancelled,
+                    crate::drive_backup::connect(
+                        client,
+                        credentials,
+                        crate::drive_backup::Endpoints::default(),
+                        &super::messages::open_external_url,
+                    ),
+                ))?;
+                let root = crate::account_manager::accounts_dir();
+                crate::auto_backup::update(&root, &task.account_id, |c| c.drive = Some(grant))?;
+                Ok(LocalBackupDone::DriveConnected)
+            });
+        }
+        WorkerCmd::DisconnectDrive { operation } => {
+            *backup_operation = Some(operation.clone());
+            spawn_drive_task(gui_tx, egui_ctx, operation, |task, runtime, _| {
+                let revoked = connected_drive(&task.account_id).and_then(|drive| {
+                    runtime.block_on(crate::drive_backup::until_cancelled(&task.cancelled, drive.revoke()))
+                });
+                let root = crate::account_manager::accounts_dir();
+                crate::auto_backup::update(&root, &task.account_id, |c| c.forget_drive())?;
+                Ok(LocalBackupDone::DriveDisconnected { revoked: revoked.is_ok() })
+            });
+        }
+        WorkerCmd::ListDriveBackups { operation } => {
+            *backup_operation = Some(operation.clone());
+            spawn_drive_task(gui_tx, egui_ctx, operation, |task, runtime, _| {
+                let drive = connected_drive(&task.account_id)?;
+                runtime
+                    .block_on(crate::drive_backup::until_cancelled(
+                        &task.cancelled,
+                        drive.list(&task.account_id, None),
+                    ))
+                    .map(LocalBackupDone::DriveListed)
+            });
+        }
+        WorkerCmd::RestoreDriveBackup { id, password, operation } => {
+            *backup_operation = Some(operation.clone());
+            spawn_drive_task(gui_tx, egui_ctx, operation, move |task, runtime, progress| {
+                let paths = crate::local_backup::AccountPaths::current(&task.account_id);
+                let drive = connected_drive(&task.account_id)?;
+                let work = crate::local_backup::WorkDir::transfer(&paths, &task.account_id)?;
+                let file = work.path().join("drive.1807backup");
+                let received =
+                    crate::auto_backup::percent_progress("Đang tải về từ Google Drive…", progress);
+                runtime.block_on(crate::drive_backup::until_cancelled(
+                    &task.cancelled,
+                    drive.download(&id, &file, &received),
+                ))?;
+                crate::store_jobs::shared().flush(std::time::Duration::from_secs(5));
+                crate::local_backup::restore(
+                    &paths,
+                    &task.account_id,
+                    &file,
+                    &password,
+                    &task.cancelled,
+                    progress,
+                )
+                .map(LocalBackupDone::Staged)
+            });
+        }
+        WorkerCmd::PickAutoBackupFolder { operation } => {
+            *backup_operation = Some(operation.clone());
+            spawn_local_backup(gui_tx, egui_ctx, operation, |_, _| {
+                match super::messages::pick_native_folder_dialog_result("Chọn thư mục sao lưu") {
+                    super::messages::FolderPick::Picked(path) => Ok(LocalBackupDone::FolderPicked(path)),
+                    super::messages::FolderPick::Cancelled => Ok(LocalBackupDone::Dismissed),
+                    super::messages::FolderPick::LaunchFailed(reason) => Err(reason),
+                }
+            });
+        }
+        WorkerCmd::EnableAutoBackup { password, include_media, destination, folder, operation } => {
+            *backup_operation = Some(operation.clone());
+            spawn_drive_task(gui_tx, egui_ctx, operation, move |task, runtime, progress| {
+                let root = crate::account_manager::accounts_dir();
+                crate::auto_backup::update(&root, &task.account_id, |c| {
+                    c.enabled = true;
+                    c.password = password;
+                    c.include_media = include_media;
+                    c.destination = destination;
+                    c.folder = folder;
+                    c.last_error.clear();
+                })?;
+                run_auto_backup(task, runtime, progress).map(LocalBackupDone::Created)
+            });
+        }
+        WorkerCmd::RunAutoBackup { quiet, operation } => {
+            *backup_operation = Some(operation.clone());
+            spawn_drive_task(gui_tx, egui_ctx, operation, move |task, runtime, progress| {
+                let root = crate::account_manager::accounts_dir();
+                let first = crate::auto_backup::load(&root, &task.account_id)
+                    .is_ok_and(|c| c.last_error.is_empty());
+                match run_auto_backup(task, runtime, progress) {
+                    Ok(done) => Ok(LocalBackupDone::Created(done)),
+                    Err(e) if quiet => Ok(LocalBackupDone::AutoFailed {
+                        error: crate::local_backup::user_message(&e),
+                        first: first && !task.is_cancelled(),
+                    }),
+                    Err(e) => Err(e),
+                }
+            });
+        }
         WorkerCmd::RestoreLocalBackup { password, operation } => {
             *backup_operation = Some(operation.clone());
             spawn_local_backup(gui_tx, egui_ctx, operation, move |task, progress| {
@@ -5124,6 +5351,15 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                                 crate::logger::log_error(
                                     "worker::wipe_local_data",
                                     &format!("upgrade backups not removed: {e:#}"),
+                                );
+                            }
+                            if let Err(e) = crate::auto_backup::remove(
+                                &crate::account_manager::accounts_dir(),
+                                &cur_uin,
+                            ) {
+                                crate::logger::log_error(
+                                    "worker::wipe_local_data",
+                                    &format!("automatic backup not turned off: {e:#}"),
                                 );
                             }
                             if let Err(e) = crate::local_backup::remove_copies(

@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>1807zalo: sao lưu lên Google Drive</title>
+<meta name="description" content="Sao lưu tin nhắn, ghi chú và công việc của 1807zalo lên Google Drive của bạn, mã hóa bằng mật khẩu.">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://nbzezo.github.io/1807zalo/google-drive.html">
+<link rel="icon" href="assets/app_icon.png">
+<link rel="preload" href="assets/fonts/be-vietnam-pro-regular.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+  @font-face {
+    font-family: 'Be Vietnam Pro';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url('assets/fonts/be-vietnam-pro-regular.woff2') format('woff2');
+  }
+  @font-face {
+    font-family: 'Be Vietnam Pro';
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    src: url('assets/fonts/be-vietnam-pro-semibold.woff2') format('woff2');
+  }
+  @font-face {
+    font-family: 'Be Vietnam Pro';
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src: url('assets/fonts/be-vietnam-pro-bold.woff2') format('woff2');
+  }
+</style>
+<style>
+  :root {
+    --radius-card: 12px;
+    --radius-btn: 8px;
+    --radius-chip: 999px;
+    --max: 860px;
+    --sans: 'Be Vietnam Pro', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Consolas, 'Liberation Mono', monospace;
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  html[data-theme="dark"] {
+    --bg: #282c34;
+    --surface: #2c313a;
+    --surface-2: #353b45;
+    --text: #e5e5e6;
+    --text-2: #abb2bf;
+    --border: #181a1f;
+    --accent: #61afef;
+    --accent-contrast: #21252b;
+    --accent-soft: rgba(97, 175, 239, 0.15);
+    --highlight: #56b6c2;
+  }
+
+  html[data-theme="light"] {
+    --bg: #fafafa;
+    --surface: #ffffff;
+    --surface-2: #f0f0f1;
+    --text: #202227;
+    --text-2: #383a42;
+    --border: #e5e5e6;
+    --accent: #4078f2;
+    --accent-contrast: #ffffff;
+    --accent-soft: rgba(64, 120, 242, 0.12);
+    --highlight: #0184bc;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text-2);
+    font-family: var(--sans);
+    font-size: 15.5px;
+    line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+    transition: background-color 0.28s var(--ease), color 0.28s var(--ease);
+  }
+
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code {
+    font-family: var(--mono);
+    font-size: 13px;
+    background: var(--surface-2);
+    padding: 2px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+
+  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
+
+  header.nav {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--bg) 85%, transparent);
+    backdrop-filter: blur(14px);
+  }
+
+  .nav-in {
+    height: 70px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .logo { display: flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; }
+  .logo img { width: 24px; height: 24px; border-radius: 6px; }
+  .logo span { font-family: var(--mono); font-size: 14px; font-weight: 600; }
+
+  .nav-right { display: flex; align-items: center; gap: 12px; }
+
+  .theme-toggle {
+    display: inline-flex;
+    align-items: center;
+    height: 34px;
+    padding: 0 4px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-chip);
+    background: var(--surface);
+    cursor: pointer;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-2);
+  }
+
+  .theme-toggle b {
+    display: inline-flex;
+    align-items: center;
+    height: 26px;
+    padding: 0 9px;
+    border-radius: var(--radius-chip);
+    font-weight: 500;
+  }
+
+  html[data-theme="dark"] .theme-toggle .t-dark,
+  html[data-theme="light"] .theme-toggle .t-light {
+    background: var(--accent);
+    color: #ffffff;
+  }
+
+  main { padding: 60px 0 90px; }
+
+  .meta-tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 12px;
+  }
+
+  h1 {
+    font-size: clamp(30px, 4vw, 44px);
+    color: var(--text);
+    letter-spacing: -0.03em;
+    line-height: 1.15;
+    margin-bottom: 12px;
+    font-weight: 700;
+  }
+
+  .updated {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text-2);
+    margin-bottom: 40px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .card-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    padding: 24px 28px;
+    margin-bottom: 32px;
+  }
+
+  h2 {
+    font-size: 20px;
+    color: var(--text);
+    letter-spacing: -0.02em;
+    margin: 32px 0 12px;
+    font-weight: 600;
+  }
+
+  p { margin-bottom: 16px; }
+
+  ul {
+    margin-bottom: 20px;
+    padding-left: 20px;
+  }
+
+  li { margin-bottom: 8px; }
+
+  footer {
+    border-top: 1px solid var(--border);
+    padding: 36px 0;
+    font-size: 13px;
+    font-family: var(--mono);
+    color: var(--text-2);
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+
+  .skip-link {
+    position: absolute;
+    left: 12px;
+    top: -48px;
+    z-index: 1000;
+    padding: 8px 14px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: var(--accent-contrast);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .skip-link:focus { top: 12px; }
+
+  a:focus-visible,
+  button:focus-visible,
+  summary:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  main[tabindex="-1"]:focus { outline: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    * { transition: none !important; animation: none !important; }
+    .reveal { opacity: 1; transform: none; }
+  }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Bỏ qua tới nội dung</a>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a href="index.html" class="logo">
+      <img src="assets/app_icon.png" alt="1807zalo">
+      <span>1807zalo</span>
+    </a>
+    <div class="nav-right">
+      <button class="theme-toggle" id="themeToggle" type="button" aria-label="Chuyển giao diện sáng tối">
+        <b class="t-light">Sáng</b><b class="t-dark">Tối</b>
+      </button>
+      <a href="index.html" style="font-size: 13px; margin-left: 6px;">Trang chủ</a>
+    </div>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+  <div class="wrap">
+    <div class="meta-tag">Tính năng tùy chọn</div>
+    <h1>1807zalo: sao lưu lên Google Drive</h1>
+    <div class="updated">Ứng dụng máy tính mã nguồn mở để nhắn tin và ghi chú · Không liên kết với Zalo hay Google</div>
+
+    <div class="card-box">
+      <p style="margin-bottom: 0; color: var(--text); font-weight: 500;">
+        1807zalo là ứng dụng máy tính giúp bạn quản lý tin nhắn, ghi chú và công việc của mình. Khi kết nối Google Drive, ứng dụng tự tạo mỗi ngày một bản sao lưu có mật khẩu và lưu vào Drive của chính bạn, để không mất dữ liệu khi hỏng hoặc đổi máy.
+      </p>
+    </div>
+
+    <h2>Cách hoạt động</h2>
+    <ul>
+      <li>Bạn bấm <strong>Kết nối Google Drive</strong> trong Cài đặt &rarr; Quản lý dữ liệu và đăng nhập Google trên trình duyệt. Ứng dụng không thấy mật khẩu Google của bạn.</li>
+      <li>Bạn đặt mật khẩu sao lưu. Dữ liệu được mã hoá ngay trên máy trước khi tải lên.</li>
+      <li>Khi ứng dụng đang mở, mỗi ngày có một bản mới trong thư mục <strong>1807zalo Backup</strong>; mỗi máy giữ 5 bản mới nhất.</li>
+      <li>Trên máy mới, bạn kết nối lại Drive, chọn bản sao lưu và nhập mật khẩu để khôi phục.</li>
+    </ul>
+
+    <h2>Vì sao cần quyền Google Drive</h2>
+    <p>
+      Ứng dụng chỉ xin quyền <code>drive.file</code>: tạo, đọc và xoá những tệp do chính nó tạo. Ứng dụng không xem được các tệp khác trên Drive của bạn. Email tài khoản Google chỉ dùng để hiển thị bạn đang kết nối tài khoản nào.
+    </p>
+
+    <h2>Quyền kiểm soát của bạn</h2>
+    <ul>
+      <li>Quên mật khẩu sao lưu thì không ai mở được các bản sao lưu, kể cả nhóm phát triển.</li>
+      <li>Bạn có thể ngắt kết nối trong ứng dụng hoặc tại <a href="https://myaccount.google.com/connections" target="_blank" rel="noreferrer">trang kết nối của Tài khoản Google</a>.</li>
+      <li>Xem <a href="privacy.html#google-drive">Chính sách quyền riêng tư</a> để biết dữ liệu nào được dùng và lưu ở đâu.</li>
+    </ul>
+
+    <h2>Tải ứng dụng và hỗ trợ</h2>
+    <p>
+      <a href="https://github.com/nbzezo/1807zalo/releases/latest" target="_blank" rel="noreferrer">Tải bản mới nhất</a> · <a href="https://github.com/nbzezo/1807zalo/issues" target="_blank" rel="noreferrer">Báo lỗi hoặc đặt câu hỏi</a>
+    </p>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap" style="width: 100%; display: flex; justify-content: space-between; flex-wrap: wrap;">
+    <div>1807zalo</div>
+    <div style="display: flex; gap: 18px;">
+      <a href="index.html" style="color: var(--text-2);">Trang chủ</a>
+      <a href="privacy.html" style="color: var(--text-2);">Chính sách quyền riêng tư</a>
+      <a href="disclaimer.html" style="color: var(--text-2);">Miễn trừ trách nhiệm</a>
+      <a href="https://github.com/nbzezo/1807zalo" target="_blank" rel="noreferrer" style="color: var(--text-2);">GitHub</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+  const root = document.documentElement;
+  const toggle = document.getElementById('themeToggle');
+  const stored = localStorage.getItem('ctdozlite-theme');
+  const initial = stored || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  root.setAttribute('data-theme', initial);
+
+  toggle.addEventListener('click', () => {
+    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    localStorage.setItem('ctdozlite-theme', next);
+  });
+</script>
+
+</body>
+</html>

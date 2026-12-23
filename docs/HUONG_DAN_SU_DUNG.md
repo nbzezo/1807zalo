@@ -93,6 +93,10 @@ Trên macOS và Linux, mở app từ menu ứng dụng hay từ terminal ở b�
   - **Chuyển sang máy khác:** đăng nhập đúng tài khoản, mở **Khôi phục từ bản sao lưu**, nhập mật khẩu và chọn tệp, sau đó thoát hẳn ứng dụng (kể cả ở khay hệ thống) rồi mở lại giao diện.
   - Tin nhắn trong tệp được gộp với tin đang có. Ghi chú, công việc và nhãn được thay bằng bản trong tệp. Dữ liệu trước khi khôi phục được giữ ở `accounts/<uin>/before_restore/` tới lần khôi phục sau hoặc khi xoá dữ liệu cục bộ.
   - Tin hẹn giờ trong bản sao lưu bị tạm dừng để không gửi trùng; hãy kiểm tra và hẹn lại.
+- **Tự động sao lưu hằng ngày:** Trong **Cài đặt → Quản lý dữ liệu → Tự động sao lưu**, chọn nơi lưu, đặt mật khẩu rồi bấm **Bật sao lưu hằng ngày**. Ứng dụng tạo mỗi ngày một bản khi giao diện đang mở và giữ 5 bản mới nhất của máy này. Nếu lỗi, ứng dụng thử lại sau một giờ.
+  - **Google Drive:** bấm **Kết nối Google Drive…**, đăng nhập trên trình duyệt và đánh dấu quyền lưu tệp. Bản sao lưu nằm trong thư mục **1807zalo Backup**. Ứng dụng chỉ thấy các tệp do chính nó tạo. Bản tự biên dịch không có mã Google sẽ không hiện nút này.
+  - **Khôi phục từ Drive trên máy khác:** đăng nhập đúng tài khoản Zalo, kết nối Google Drive, nhập mật khẩu ở **Khôi phục từ bản sao lưu**, bấm **Xem bản sao lưu trên Google Drive**, chọn bản rồi thoát hẳn và mở lại ứng dụng.
+  - Mật khẩu và quyền truy cập Drive được mã hóa theo máy. Xóa dữ liệu cục bộ sẽ tắt tự động sao lưu và quên kết nối; các bản đã tạo vẫn còn.
 - **Đa tài khoản (Multi-Account Switcher):** Quản lý và chuyển đổi tức thì giữa các tài khoản đã đăng nhập với cơ sở dữ liệu SQLite v8 khóa theo UIN (`storage_meta`), snapshot JSON summary-only (`accounts/<uin>_threads.json`) và cài đặt ghim/nhãn riêng biệt.
 - **Thu gọn xuống khay hệ thống (Close-to-Tray) & Kênh Beta:** Bật Close-to-Tray trong Cài đặt trên Windows (`#213`) hoặc Linux X11 (`#166`). Trong **Cài đặt → Thông tin**, có thể bật tùy chọn **Nhận bản cập nhật thử nghiệm (Beta / Pre-release)** ngoài kênh ổn định mặc định.
 

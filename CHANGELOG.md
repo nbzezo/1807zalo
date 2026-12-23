@@ -5,6 +5,11 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Tính năng mới
+
+- **Tự động sao lưu hằng ngày**: Trong Cài đặt → Quản lý dữ liệu, bật một lần để ứng dụng tự tạo bản sao lưu có mật khẩu mỗi ngày khi đang mở. Bản sao lưu được lưu vào thư mục bạn chọn hoặc Google Drive, giữ 5 bản mới nhất của mỗi máy.
+- **Kết nối Google Drive (đang thử nghiệm)**: Đăng nhập Google trên trình duyệt để lưu bản sao lưu lên Drive của bạn và khôi phục trên máy khác. Dữ liệu được mã hóa trước khi tải lên; ứng dụng chỉ thấy các tệp do chính nó tạo. Nút kết nối chỉ hiện ở bản đã đăng ký với Google, và trong giai đoạn thử nghiệm chỉ tài khoản được mời mới đăng nhập được.
+
 ## [0.22.1] - 2026-12-23
 
 ### Thay đổi

@@ -4950,6 +4950,8 @@ impl ZaloGuiApp {
             }
         });
 
+        self.settings_auto_backup(ui, pal, inner_w, card_w, ready);
+
         ui.add_space(16.0);
         settings_section_header(ui, inner_w, "Khôi phục từ bản sao lưu", None, None, pal);
         settings_card_frame(pal).show(ui, |ui| {
@@ -5007,6 +5009,7 @@ impl ZaloGuiApp {
                         });
                     }
                 });
+                self.settings_drive_restore(ui, pal, ready);
             }
         });
 
@@ -5030,6 +5033,292 @@ impl ZaloGuiApp {
                     .role(TextRole::Label),
             );
         });
+    }
+
+    /// Daily backup to a folder or to Google Drive, with the Drive connection.
+    fn settings_auto_backup(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        inner_w: f32,
+        card_w: f32,
+        ready: bool,
+    ) {
+        use crate::auto_backup::{self, Destination};
+        let uin = self.user_uin.clone();
+        let root = crate::account_manager::accounts_dir();
+        if self.local_backup.auto.is_none() && !uin.is_empty() {
+            let loaded = auto_backup::load(&root, &uin).map(|c| c.view());
+            if let Ok(view) = &loaded {
+                if self.local_backup.auto_folder.is_none() {
+                    self.local_backup.auto_folder.clone_from(&view.folder);
+                }
+            }
+            self.local_backup.auto = Some(loaded.map_err(|e| format!("{e:#}")));
+        }
+        let Some(auto) = self.local_backup.auto.clone() else { return };
+
+        ui.add_space(16.0);
+        settings_section_header(ui, inner_w, "Tự động sao lưu", None, None, pal);
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            let view = match auto {
+                Ok(view) => view,
+                Err(reason) => {
+                    ui.label(RichText::new(reason).color(pal.text_primary).role(TextRole::Body));
+                    ui.add_space(8.0);
+                    ui.add_enabled_ui(ready, |ui| {
+                        if settings_btn_secondary(ui, "Thiết lập lại từ đầu", pal).clicked() {
+                            if let Err(e) = auto_backup::remove(&root, &uin) {
+                                self.local_backup.status = format!("Chưa thiết lập lại được: {e:#}");
+                            }
+                            self.local_backup.auto = None;
+                        }
+                    });
+                    return;
+                }
+            };
+            ui.label(
+                RichText::new(format!(
+                    "Mỗi ngày tạo một bản sao lưu mã hóa khi ứng dụng đang mở và giữ {} bản mới nhất của máy này.",
+                    auto_backup::KEEP
+                ))
+                .color(pal.text_primary)
+                .role(TextRole::Body),
+            );
+            ui.add_space(8.0);
+
+            let drive_ready = crate::drive_backup::Credentials::built_in().is_some();
+            match &view.drive_email {
+                Some(email) => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!("Google Drive: {email}"))
+                                .color(pal.text_primary)
+                                .role(TextRole::Body),
+                        );
+                        ui.add_enabled_ui(ready, |ui| {
+                            if settings_btn_secondary(ui, "Ngắt kết nối", pal).clicked() {
+                                self.start_local_backup("Đang ngắt kết nối…", |operation| {
+                                    WorkerCmd::DisconnectDrive { operation }
+                                });
+                            }
+                        });
+                    });
+                    ui.add_space(8.0);
+                }
+                None if drive_ready => {
+                    ui.add_enabled_ui(ready, |ui| {
+                        if settings_btn_secondary(ui, "Kết nối Google Drive…", pal).clicked() {
+                            self.start_local_backup("Đang mở trình duyệt…", |operation| {
+                                WorkerCmd::ConnectDrive { operation }
+                            });
+                        }
+                    });
+                    ui.label(
+                        RichText::new("Ứng dụng chỉ thấy các tệp do chính nó tạo trên Drive của bạn.")
+                            .color(pal.text_muted)
+                            .role(TextRole::Caption),
+                    );
+                    ui.add_space(8.0);
+                }
+                None => {}
+            }
+
+            if view.enabled {
+                let place = match view.destination {
+                    Destination::Drive => "Google Drive".to_owned(),
+                    Destination::Folder => {
+                        view.folder.as_ref().map(|f| f.display().to_string()).unwrap_or_default()
+                    }
+                };
+                ui.label(
+                    RichText::new(format!("Đang bật. Nơi lưu: {place}"))
+                        .color(pal.text_primary)
+                        .role(TextRole::Body)
+                        .strong(),
+                );
+                let last = chrono::DateTime::from_timestamp(view.last_success, 0)
+                    .filter(|_| view.last_success > 0)
+                    .map_or_else(
+                        || "Chưa có bản nào hoàn tất.".to_owned(),
+                        |t| {
+                            let local = t.with_timezone(&chrono::Local);
+                            format!("Lần gần nhất: {}", local.format("%d/%m/%Y %H:%M"))
+                        },
+                    );
+                ui.label(RichText::new(last).color(pal.text_secondary).role(TextRole::Label));
+                if !view.last_error.is_empty() {
+                    ui.label(
+                        RichText::new(format!("Lần thử gần nhất bị lỗi: {}", view.last_error))
+                            .color(pal.danger)
+                            .role(TextRole::Label),
+                    );
+                }
+                ui.add_space(8.0);
+                ui.add_enabled_ui(ready, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if settings_btn_primary(ui, "Sao lưu ngay", pal).clicked() {
+                            self.start_local_backup("Đang sao lưu…", |operation| {
+                                WorkerCmd::RunAutoBackup { quiet: false, operation }
+                            });
+                        }
+                        if settings_btn_secondary(ui, "Tắt tự động sao lưu", pal).clicked() {
+                            self.local_backup.status =
+                                match auto_backup::update(&root, &uin, |c| c.disable()) {
+                                    Ok(_) => "Đã tắt tự động sao lưu. Các bản đã tạo vẫn còn.".into(),
+                                    Err(e) => format!("Chưa tắt được: {e:#}"),
+                                };
+                            self.local_backup.auto = None;
+                        }
+                    });
+                });
+                return;
+            }
+
+            if view.drive_email.is_none() {
+                self.local_backup.auto_destination = Destination::Folder;
+            }
+            ui.add_enabled_ui(ready, |ui| {
+                if view.drive_email.is_some() {
+                    ui.radio_value(
+                        &mut self.local_backup.auto_destination,
+                        Destination::Drive,
+                        RichText::new("Lưu lên Google Drive").role(TextRole::Body),
+                    );
+                }
+                ui.radio_value(
+                    &mut self.local_backup.auto_destination,
+                    Destination::Folder,
+                    RichText::new("Lưu vào thư mục trên máy, ổ USB hoặc ổ mạng").role(TextRole::Body),
+                );
+                if self.local_backup.auto_destination == Destination::Folder {
+                    ui.horizontal_wrapped(|ui| {
+                        if settings_btn_secondary(ui, "Chọn thư mục…", pal).clicked() {
+                            self.start_local_backup("Đang chọn thư mục…", |operation| {
+                                WorkerCmd::PickAutoBackupFolder { operation }
+                            });
+                        }
+                        let folder = self.local_backup.auto_folder.as_ref();
+                        ui.label(
+                            RichText::new(folder.map_or_else(
+                                || "Chưa chọn thư mục".to_owned(),
+                                |f| f.display().to_string(),
+                            ))
+                            .color(pal.text_secondary)
+                            .role(TextRole::Label),
+                        );
+                    });
+                }
+                ui.add_space(6.0);
+                for (value, hint) in [
+                    (&mut self.local_backup.auto_password, "Mật khẩu sao lưu (ít nhất 10 ký tự)"),
+                    (&mut self.local_backup.auto_confirmation, "Nhập lại mật khẩu"),
+                ] {
+                    let value: &mut String = value;
+                    ui.add(
+                        egui::TextEdit::singleline(value)
+                            .desired_width((card_w - 40.0).min(360.0))
+                            .password(true)
+                            .hint_text(hint),
+                    );
+                    ui.add_space(6.0);
+                }
+                ui.checkbox(
+                    &mut self.local_backup.auto_include_media,
+                    RichText::new("Kèm ảnh, video, tệp và ghi âm đã lưu trên máy").role(TextRole::Body),
+                );
+            });
+            ui.label(
+                RichText::new("Mật khẩu được mã hóa và giữ trên máy này để tự chạy. Hãy ghi nhớ: máy khác cần mật khẩu này để khôi phục.")
+                    .color(pal.text_muted)
+                    .role(TextRole::Caption),
+            );
+            ui.add_space(8.0);
+            let check = crate::local_backup::check_new_password(
+                &self.local_backup.auto_password,
+                &self.local_backup.auto_confirmation,
+            );
+            let destination = self.local_backup.auto_destination;
+            let placed = destination == Destination::Drive || self.local_backup.auto_folder.is_some();
+            ui.add_enabled_ui(ready && placed && check.is_ok(), |ui| {
+                if settings_btn_primary(ui, "Bật sao lưu hằng ngày", pal).clicked() {
+                    let password = std::mem::take(&mut self.local_backup.auto_password);
+                    self.local_backup.auto_confirmation = Default::default();
+                    let include_media = self.local_backup.auto_include_media;
+                    let folder = self.local_backup.auto_folder.clone();
+                    self.start_local_backup("Đang bật tự động sao lưu…", |operation| {
+                        WorkerCmd::EnableAutoBackup { password, include_media, destination, folder, operation }
+                    });
+                }
+            });
+            if let Err(reason) = check {
+                if !self.local_backup.auto_password.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(reason).color(pal.text_muted).role(TextRole::Caption));
+                }
+            }
+        });
+    }
+
+    /// The account's backups on the connected Drive, each with its restore button.
+    fn settings_drive_restore(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, ready: bool) {
+        let connected = matches!(&self.local_backup.auto, Some(Ok(view)) if view.drive_email.is_some());
+        if !connected {
+            if crate::drive_backup::Credentials::built_in().is_some() {
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new("Bản sao lưu nằm trên Google Drive? Hãy kết nối Google Drive ở mục Tự động sao lưu phía trên.")
+                        .color(pal.text_muted)
+                        .role(TextRole::Caption),
+                );
+            }
+            return;
+        }
+        ui.add_space(8.0);
+        ui.add_enabled_ui(ready, |ui| {
+            if settings_btn_secondary(ui, "Xem bản sao lưu trên Google Drive", pal).clicked() {
+                self.start_local_backup("Đang tải danh sách…", |operation| {
+                    WorkerCmd::ListDriveBackups { operation }
+                });
+            }
+        });
+        let remote = self.local_backup.remote.clone().unwrap_or_default();
+        if remote.is_empty() {
+            return;
+        }
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new("Nhập mật khẩu của bản sao lưu ở ô trên rồi chọn bản cần khôi phục.")
+                .color(pal.text_muted)
+                .role(TextRole::Caption),
+        );
+        let can_restore = ready && !self.local_backup.restore_password.is_empty();
+        for backup in remote {
+            ui.push_id(&backup.id, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let made = chrono::DateTime::from_timestamp(backup.created_at, 0)
+                        .map(|t| t.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
+                        .unwrap_or_default();
+                    let size = crate::storage_manager::format_bytes(backup.bytes);
+                    ui.label(
+                        RichText::new(format!("{made} · {size}"))
+                            .color(pal.text_primary)
+                            .role(TextRole::Body),
+                    );
+                    ui.add_enabled_ui(can_restore, |ui| {
+                        if settings_btn_secondary(ui, "Khôi phục", pal).clicked() {
+                            let password = std::mem::take(&mut self.local_backup.restore_password);
+                            let id = backup.id.clone();
+                            self.start_local_backup("Đang tải về từ Google Drive…", |operation| {
+                                WorkerCmd::RestoreDriveBackup { id, password, operation }
+                            });
+                        }
+                    });
+                });
+            });
+        }
     }
 
     fn settings_tab_appearance(

@@ -197,6 +197,9 @@ jobs:
             libxcb-xfixes0-dev libxkbcommon-dev libssl-dev \
             libgtk-3-dev rpm file desktop-file-utils libfuse2
       - name: Build release binary (static libopus & sqlite3)
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
           cargo build --release --locked --bin 1807zalo
           strip target/release/1807zalo
@@ -320,6 +323,9 @@ jobs:
         with:
           key: bullseye-glibc231
       - name: Build legacy release binary & .deb + .tar.gz
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
           cargo build --release --locked --bin 1807zalo
           strip target/release/1807zalo
@@ -373,6 +379,9 @@ jobs:
       - name: Run test suite
         run: cargo test --locked
       - name: Build release binary & installer
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         shell: pwsh
         run: |
           cargo build --release --locked --bin 1807zalo
@@ -416,6 +425,9 @@ jobs:
           CMAKE_TOOLCHAIN_FILE="$PWD/packaging/macos/toolchain-arm64.cmake" \
             cargo test --locked
       - name: Build release binaries (Apple Silicon arm64 + Intel x86_64 + Universal) & .dmg packages
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
           set -euo pipefail
           VER="${VERSION:-0.0.3}"

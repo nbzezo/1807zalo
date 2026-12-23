@@ -50,10 +50,12 @@ const NOTE_FILES_DIR: &str = "note_files";
 const WORK_DIR: &str = "local_backup_work";
 const READY_DIR: &str = "restore_ready";
 const PREVIOUS_DIR: &str = "before_restore";
+/// Encrypted file on its way to or from Google Drive.
+const TRANSFER_DIR: &str = "drive_transfer";
 
 const DAMAGED: &str = "Tệp sao lưu bị hỏng hoặc bị cắt ngắn";
 const WRONG_PASSWORD: &str = "Sai mật khẩu hoặc tệp sao lưu bị hỏng";
-const CANCELLED: &str = "Đã dừng tác vụ";
+pub(crate) const CANCELLED: &str = "Đã dừng tác vụ";
 
 static STARTUP_NOTICE: Mutex<Option<String>> = Mutex::new(None);
 
@@ -152,7 +154,7 @@ pub fn check_new_password(password: &str, confirmation: &str) -> std::result::Re
 #[must_use]
 pub fn user_message(error: &anyhow::Error) -> String {
     let full = format!("{error:#}");
-    [CANCELLED, WRONG_PASSWORD, DAMAGED]
+    [CANCELLED, WRONG_PASSWORD, DAMAGED, crate::drive_backup::RECONNECT]
         .into_iter()
         .find(|reason| full.contains(reason))
         .map_or(full.clone(), str::to_owned)
@@ -325,11 +327,27 @@ impl<R: Read> Read for OpenReader<'_, R> {
 }
 
 /// Scratch folder of one run, inside the account's private folder and removed when dropped.
-struct WorkDir(PathBuf);
+pub(crate) struct WorkDir(PathBuf);
 
 impl WorkDir {
     fn create(account_dir: &Path) -> Result<Self> {
-        let dir = account_dir.join(WORK_DIR);
+        Self::named(account_dir, WORK_DIR)
+    }
+
+    /// Scratch folder for a file on its way to or from Google Drive.
+    pub(crate) fn transfer(paths: &AccountPaths, uin: &str) -> Result<Self> {
+        if !crate::account_manager::is_safe_uin(uin) {
+            bail!("Thiếu mã tài khoản hiện tại");
+        }
+        Self::named(&paths.account_dir(uin), TRANSFER_DIR)
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn named(account_dir: &Path, name: &str) -> Result<Self> {
+        let dir = account_dir.join(name);
         remove_dir_if_exists(&dir)?;
         fs::create_dir_all(&dir).context("Không tạo được thư mục tạm")?;
         Ok(Self(dir))
@@ -368,7 +386,7 @@ fn count_messages(db: &Path) -> Result<u64> {
     Ok(u64::try_from(count).unwrap_or(0))
 }
 
-fn new_archive_file(path: &Path) -> io::Result<File> {
+pub(crate) fn new_archive_file(path: &Path) -> io::Result<File> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -706,7 +724,7 @@ pub fn discard_pending(paths: &AccountPaths, uin: &str) -> Result<()> {
 pub fn remove_copies(paths: &AccountPaths, uin: &str) -> Result<()> {
     let dir = paths.account_dir(uin);
     let mut first = Ok(());
-    for name in [READY_DIR, PREVIOUS_DIR, WORK_DIR] {
+    for name in [READY_DIR, PREVIOUS_DIR, WORK_DIR, TRANSFER_DIR] {
         let removed = remove_dir_if_exists(&dir.join(name));
         if first.is_ok() {
             first = removed;

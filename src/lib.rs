@@ -4,6 +4,7 @@ pub mod account_reset;
 /// Application passcode lock config, PBKDF2-HMAC-SHA256 verification, and sleep/idle policy.
 pub mod app_lock;
 pub mod audio;
+pub mod auto_backup;
 pub mod background_accounts;
 /// Compatibility helpers for Zalo Desktop backup files.
 pub mod backup;
@@ -17,6 +18,7 @@ pub mod chat;
 pub mod clock;
 pub mod crypto;
 pub mod doc_preview;
+pub mod drive_backup;
 pub mod echo_cancel;
 pub mod endpoints;
 pub mod event_budget;

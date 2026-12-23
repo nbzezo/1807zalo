@@ -267,11 +267,11 @@
   <div class="wrap">
     <div class="meta-tag">Chính sách minh bạch &amp; Bảo vệ dữ liệu cá nhân</div>
     <h1>Chính sách quyền riêng tư</h1>
-    <div class="updated">Cập nhật lần cuối: 12/12/2026 (v0.1.7 / v0.1.8-beta) · Tham chiếu Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 &amp; Nghị định 356/2025/NĐ-CP</div>
+    <div class="updated">Cập nhật lần cuối: 23/12/2026 · Tham chiếu Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 &amp; Nghị định 356/2025/NĐ-CP</div>
 
     <div class="card-box">
       <p style="margin-bottom: 0; color: var(--text); font-weight: 500;">
-        Cam kết cốt lõi: <strong>ctdozlite xử lý dữ liệu trên máy của bạn (Local-first), không thiết lập máy chủ thu thập dữ liệu trung gian, không tích hợp SDK theo dõi hành vi (zero telemetry gửi về máy chủ của nhóm phát triển). Ngoại trừ kết nối tới Zalo, dữ liệu hội thoại chỉ rời máy khi bạn chủ động bật một tính năng tuỳ chọn (trợ lý AI hoặc cầu nối Telegram) — chi tiết ở mục 4.</strong>
+        Cam kết cốt lõi: <strong>ctdozlite xử lý dữ liệu trên máy của bạn (Local-first), không thiết lập máy chủ thu thập dữ liệu trung gian, không tích hợp SDK theo dõi hành vi (zero telemetry gửi về máy chủ của nhóm phát triển). Ngoại trừ kết nối tới Zalo, dữ liệu hội thoại chỉ rời máy khi bạn chủ động bật một tính năng tuỳ chọn (trợ lý AI, cầu nối Telegram hoặc sao lưu lên Google Drive) — chi tiết ở mục 4.</strong>
       </p>
     </div>
 
@@ -315,8 +315,9 @@
     <ul>
       <li><strong>Trợ lý AI (LLM):</strong> khi dùng chức năng tóm tắt/trả lời (ví dụ lệnh <code>/sum</code> trong TUI, agent trong GUI), nội dung hội thoại và ghi chú được gửi tới endpoint AI bạn cấu hình trong Cài đặt &rarr; Trợ lý AI. Nếu endpoint là một dịch vụ host (DeepSeek, OpenAI, Anthropic, OpenRouter...), nội dung đó rời máy và chịu điều khoản của nhà cung cấp đó — thường đặt máy chủ ở nước ngoài. Nếu endpoint là Ollama trên 127.0.0.1, dữ liệu không rời máy. Ứng dụng có thể tự nhận cấu hình từ <code>~/.config/opencode/opencode.json</code> nếu bạn có — hãy kiểm tra mục "Trợ lý AI" trong Cài đặt để biết provider đang dùng.</li>
       <li><strong>Cầu nối Telegram &harr; Zalo (<code>--tg-bridge</code>):</strong> nội dung tin nhắn, tệp đính kèm và thông tin điều khiển được chuyển qua Telegram Bot API tới/từ các chat Telegram bạn cấu hình qua <code>TELEGRAM_BOT_TOKEN</code> và <code>TELEGRAM_OWNER_ID</code>.</li>
+      <li><strong>Sao lưu lên Google Drive:</strong> khi bạn kết nối Google Drive, ứng dụng tải bản sao lưu đã mã hoá lên Drive của chính bạn. Chi tiết ở <a href="#google-drive">mục 8</a>.</li>
       <li><strong>Kiểm tra cập nhật:</strong> Ứng dụng truy vấn GitHub Releases API (<code>api.github.com</code>) để kiểm tra phiên bản ổn định mới (hoặc bản thử nghiệm Pre-release như v0.1.8-beta nếu bạn tự bật tùy chọn kênh Beta trong <em>Cài đặt &rarr; Cập nhật</em>). GitHub nhìn thấy địa chỉ IP và User-Agent của kết nối HTTP; không có dữ liệu hội thoại nào được gửi kèm.</li>
-      <li><strong>Trang web dự án:</strong> Phông chữ của <code>ctdozlite.ctdo.net</code> (Be Vietnam Pro, giấy phép SIL OFL) được lưu ngay trên trang, nên trình duyệt không cần kết nối tới máy chủ phông chữ bên thứ ba khi hiển thị. Ứng dụng desktop không kết nối tới Google.</li>
+      <li><strong>Trang web dự án:</strong> Phông chữ của <code>ctdozlite.ctdo.net</code> (Be Vietnam Pro, giấy phép SIL OFL) được lưu ngay trên trang, nên trình duyệt không cần kết nối tới máy chủ phông chữ bên thứ ba khi hiển thị. Ứng dụng desktop chỉ kết nối tới Google khi bạn bấm <strong>Kết nối Google Drive</strong>.</li>
     </ul>
     <p>
       Nhóm phát triển <strong>không</strong> phải là bên kiểm soát hay xử lý dữ liệu cho các kết nối này. Nếu bạn bật một tính năng tùy chọn, bạn chính là bên quyết định chuyển dữ liệu (có thể bao gồm dữ liệu của người khác trong hội thoại) tới dịch vụ bạn chọn, và chịu trách nhiệm với điều khoản của dịch vụ đó, cũng như các quy định về chuyển dữ liệu cá nhân ra nước ngoài (Điều 20 Luật 91/2025/QH15) nếu endpoint đặt ở nước ngoài. Với hội thoại nhóm/1-1, người gửi khác trong hội thoại không thể đồng ý trước với việc bạn dùng trợ lý AI — hãy cân nhắc trước khi bật cho các hội thoại nhạy cảm.
@@ -360,6 +361,27 @@
     <h2>7. Mã nguồn mở &amp; Giám sát độc lập</h2>
     <p>
       Toàn bộ mã nguồn của ctdozlite được công khai tại <a href="https://github.com/ctdoteam1110/ctdozlite" target="_blank" rel="noreferrer">GitHub Repository</a>. Bất kỳ ai cũng có thể tự do kiểm tra, rà soát mã nguồn (code audit) để đảm bảo ứng dụng không chứa bất kỳ backdoor hay tiến trình thu thập dữ liệu ngầm nào.
+    </p>
+
+    <h2 id="google-drive">8. Dữ liệu người dùng Google (sao lưu lên Google Drive)</h2>
+    <p>
+      Mục này áp dụng cho ứng dụng 1807zalo khi bạn tự bấm <strong>Kết nối Google Drive</strong>. Xem thêm <a href="google-drive.html">trang giới thiệu tính năng</a>.
+    </p>
+    <ul>
+      <li><strong>Dữ liệu được truy cập:</strong> địa chỉ email của tài khoản Google (để hiển thị tài khoản đang kết nối) và các tệp do chính ứng dụng tạo, theo quyền <code>drive.file</code>. Ứng dụng không xem được các tệp khác trên Drive của bạn.</li>
+      <li><strong>Mục đích:</strong> chỉ để tải lên, liệt kê, tải về và xoá các bản sao lưu cũ của ứng dụng.</li>
+      <li><strong>Nội dung tải lên:</strong> tin nhắn, ghi chú, công việc và nhãn, cùng ảnh, video, tệp và ghi âm nếu bạn chọn. Tất cả được mã hoá trên máy bằng mật khẩu của bạn trước khi gửi đi; Google và nhóm phát triển không đọc được.</li>
+      <li><strong>Lưu trữ:</strong> khoá truy cập Drive, email và mật khẩu sao lưu được mã hoá và chỉ lưu trên máy của bạn. Nhóm phát triển không có máy chủ nhận các dữ liệu này.</li>
+      <li><strong>Chia sẻ:</strong> dữ liệu nhận từ Google không được bán, chuyển cho bên thứ ba, dùng cho quảng cáo hay dùng để huấn luyện mô hình AI.</li>
+      <li><strong>Thời hạn và xoá:</strong> ứng dụng giữ 5 bản tự động mới nhất của mỗi máy. Bạn có thể xoá các bản sao lưu bất cứ lúc nào trong thư mục <strong>1807zalo Backup</strong> trên Drive.</li>
+      <li><strong>Thu hồi quyền:</strong> bấm <strong>Ngắt kết nối</strong> trong Cài đặt &rarr; Quản lý dữ liệu, hoặc gỡ ứng dụng tại <a href="https://myaccount.google.com/connections" target="_blank" rel="noreferrer">trang kết nối của Tài khoản Google</a>.</li>
+      <li><strong>Liên hệ:</strong> <a href="https://github.com/nbzezo/1807zalo/issues" target="_blank" rel="noreferrer">GitHub Issues của 1807zalo</a>.</li>
+    </ul>
+    <p>
+      Việc sử dụng thông tin nhận từ Google API tuân thủ <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noreferrer">Chính sách dữ liệu người dùng của dịch vụ Google API</a>, bao gồm các yêu cầu về Sử dụng hạn chế (Limited Use).
+    </p>
+    <p lang="en">
+      1807zalo's use and transfer of information received from Google APIs to any other app will adhere to the Google API Services User Data Policy, including the Limited Use requirements.
     </p>
 
     <div style="margin-top: 48px; padding-top: 24px; border-top: 1px solid var(--border);">
