@@ -57,6 +57,7 @@ pub mod login_attempt;
 pub mod login_error;
 pub mod media;
 pub mod message_edit;
+pub mod message_menu;
 pub mod message_model;
 /// Message reminders acknowledged only after the GUI really drew them.
 pub mod message_reminder_ack;

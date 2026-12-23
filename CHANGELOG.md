@@ -5,6 +5,14 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Menu chuột phải của tin nhắn gọn và rõ hơn**: Các mục được xếp lại theo nhóm: trả lời và sao chép, thao tác với ảnh/tệp, ghim và lưu, tạo ghi chú/công việc/lịch hẹn, cuối cùng là thu hồi và xóa. Công việc và lịch hẹn có biểu tượng riêng. Mục "Hẹn giờ / Nhắc hẹn" đổi tên thành **Hẹn giờ gửi tin nhắc…** vì mục này gửi tin vào hội thoại; muốn nhắc riêng mình, dùng **Nhắc tôi về tin này**.
+
+### Sửa lỗi
+
+- **Menu chuột phải của tin nhắn**: Không còn hai đường kẻ sát nhau, không còn hai mục sao chép ảnh trùng nhau, và menu của tin vị trí không còn bị tràn khỏi cạnh dưới cửa sổ.
+
 ## [0.21.0] - 2026-12-23
 
 ### Thêm mới
