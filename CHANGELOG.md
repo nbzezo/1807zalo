@@ -5,6 +5,11 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Cuộn bằng trackpad bám theo ngón tay**: Kéo đến đâu nội dung đi đến đó, không còn đi sau ngón tay hay trôi thêm khi dừng. Tốc độ trackpad chỉnh riêng tại **Cài đặt → Tin nhắn**, mặc định 1.3x.
+- **Tốc độ cuộn chuột** mặc định là 1.8x (trước đây 2.2x). Máy đã lưu cài đặt giữ nguyên tốc độ cũ.
+
 ### Sửa lỗi
 
 - **Bấm vào tên được gắn (@)**: Mở đúng hồ sơ của người được gắn khi trong tin có hai người trùng tên, và trong tin có liên kết.

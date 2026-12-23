@@ -2321,6 +2321,8 @@ pub(crate) struct AppSettings {
     pub(crate) font_scale: f32,
     #[serde(default = "default_scroll_speed")]
     pub(crate) scroll_speed: f32,
+    #[serde(default = "default_trackpad_scroll_speed")]
+    pub(crate) trackpad_scroll_speed: f32,
     #[serde(default = "settings_default_true")]
     pub(crate) animations_enabled: bool,
     #[serde(default = "settings_default_animation_speed")]
@@ -2464,6 +2466,7 @@ impl Default for AppSettings {
             conversation_density: ConversationDensity::Standard,
             font_scale: 1.0,
             scroll_speed: default_scroll_speed(),
+            trackpad_scroll_speed: default_trackpad_scroll_speed(),
             animations_enabled: true,
             animation_speed: 1.0,
             custom_primary_color: None,
@@ -2547,11 +2550,11 @@ impl AppSettings {
         }
     }
 
-    pub(crate) fn normalized_scroll_speed(&self) -> f32 {
-        if !self.scroll_speed.is_finite() || self.scroll_speed <= 0.0 {
-            default_scroll_speed()
-        } else {
-            self.scroll_speed.clamp(0.5, 4.0)
+    pub(crate) fn scroll_speeds(&self) -> crate::scroll_input::ScrollSpeeds {
+        use crate::scroll_input::normalized_speed;
+        crate::scroll_input::ScrollSpeeds {
+            wheel: normalized_speed(self.scroll_speed, default_scroll_speed()),
+            trackpad: normalized_speed(self.trackpad_scroll_speed, default_trackpad_scroll_speed()),
         }
     }
 
@@ -3341,6 +3344,7 @@ pub struct ZaloGuiApp {
     /// egui input clock (`InputState::time`) at the start of the current frame; dates toasts
     /// raised from code that has no `egui::Context` at hand.
     ui_clock_secs: f64,
+    scroll_input: crate::scroll_input::ScrollInput,
     /// The window was closed while hidden, when only `logic` ran.
     close_requested_while_hidden: bool,
     hidden_pass_asked: bool,
@@ -3807,6 +3811,7 @@ impl ZaloGuiApp {
             sync_btn_rect: None,
             toasts: Default::default(),
             ui_clock_secs: 0.0,
+            scroll_input: crate::scroll_input::ScrollInput::default(),
             close_requested_while_hidden: false,
             hidden_pass_asked: false,
             phone_modal_input: String::new(),
@@ -10672,14 +10677,9 @@ const HIDDEN_HEARTBEAT: Duration = Duration::from_millis(400);
 
 impl eframe::App for ZaloGuiApp {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        let scroll_scale = self.settings.normalized_scroll_speed();
-        if (scroll_scale - 1.0).abs() > f32::EPSILON {
-            for event in &mut raw_input.events {
-                if let egui::Event::MouseWheel { delta, .. } = event {
-                    *delta *= scroll_scale;
-                }
-            }
-        }
+        let time = raw_input.time.unwrap_or(self.ui_clock_secs);
+        self.scroll_input
+            .process(&mut raw_input.events, time, self.settings.scroll_speeds());
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -13697,7 +13697,11 @@ fn settings_default_animation_speed() -> f32 {
 }
 
 fn default_scroll_speed() -> f32 {
-    2.2
+    crate::scroll_input::DEFAULT_WHEEL_SPEED
+}
+
+fn default_trackpad_scroll_speed() -> f32 {
+    crate::scroll_input::DEFAULT_TRACKPAD_SPEED
 }
 
 pub(super) fn resolve_dark_mode(theme_mode: &str, ctx: &egui::Context) -> bool {

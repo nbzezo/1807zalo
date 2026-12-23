@@ -6448,6 +6448,19 @@ impl ZaloGuiApp {
             ) {
                 self.save_settings_soon(ui.ctx());
             }
+            settings_row_divider(ui, card_w, pal);
+            let trackpad_txt = format!("{:.1}x", self.settings.trackpad_scroll_speed);
+            if settings_slider_row(
+                ui,
+                card_w,
+                "Tốc độ cuộn trackpad",
+                &mut self.settings.trackpad_scroll_speed,
+                (0.5, 4.0, 0.1),
+                &trackpad_txt,
+                pal,
+            ) {
+                self.save_settings_soon(ui.ctx());
+            }
         });
     }
 
