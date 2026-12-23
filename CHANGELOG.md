@@ -12,6 +12,9 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 ### Sửa lỗi
 
 - **Menu chuột phải của tin nhắn**: Không còn hai đường kẻ sát nhau, không còn hai mục sao chép ảnh trùng nhau, và menu của tin vị trí không còn bị tràn khỏi cạnh dưới cửa sổ.
+- **Danh sách chưa đọc qua API/MCP**: Phần xem trước luôn lấy từ tin chưa đọc mới nhất, không lấy nhầm tin đã đọc.
+- **Đánh dấu đã đọc qua API/MCP**: Khi Zalo từ chối, công cụ báo lỗi và không lưu mốc đã đọc.
+- **Ghép lịch sử**: Không còn chậm dần khi cùng một tin được gộp nhiều lần.
 
 ## [0.21.0] - 2026-12-23
 

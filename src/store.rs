@@ -274,17 +274,14 @@ use crate::store_migration::SCHEMA_VERSION;
 
 /// SQL of [`MessageStore::list_unread_threads`] with an extra `WHERE` filter and a `LIMIT`
 /// expression, so the one-thread lookup [`MessageStore::unread_thread`] counts exactly the same way.
+///
+/// The preview text and sender are bare columns beside the only `MAX(m.ts)` aggregate, so SQLite
+/// takes them from the newest row of the group, which is always an unread message.
 macro_rules! unread_threads_sql {
     ($filter:literal, $limit:literal) => {
         concat!(
             "SELECT t.thread_id, COALESCE(t.name, ''), COALESCE(t.is_group, 0), t.last_read_msg_id,
-                    COUNT(m.msg_id), MAX(m.ts),
-                    (SELECT COALESCE(l.text, '') FROM messages l
-                      WHERE l.thread_id = t.thread_id AND l.is_outgoing = 0
-                      ORDER BY l.ts DESC LIMIT 1),
-                    (SELECT COALESCE(l.sender_name, '') FROM messages l
-                      WHERE l.thread_id = t.thread_id AND l.is_outgoing = 0
-                      ORDER BY l.ts DESC LIMIT 1)
+                    COUNT(m.msg_id), MAX(m.ts), COALESCE(m.text, ''), COALESCE(m.sender_name, '')
              FROM threads t CROSS JOIN messages m
              WHERE m.thread_id = t.thread_id
                AND length(t.last_read_msg_id) BETWEEN 1 AND 18 AND t.last_read_msg_id NOT GLOB '*[^0-9]*'

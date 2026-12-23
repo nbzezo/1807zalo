@@ -1,6 +1,7 @@
 //! `list_unread_threads` through `idx_messages_unread_num` (schema step 14, design A3): the same
 //! summaries as the former full scan, except the three differences the owner accepted (ids over
-//! 18 digits are not counted, leading zeros are ignored, ties are ordered by `thread_id`).
+//! 18 digits are not counted, leading zeros are ignored, ties are ordered by `thread_id`) and the
+//! preview, which the former scan could take from a message already read.
 
 use rusqlite::params;
 use zalo_rust::store::{MessageStore, UnreadThreadSummary};
@@ -37,6 +38,27 @@ fn old_unread(store: &MessageStore, limit: usize) -> Vec<UnreadThreadSummary> {
     .unwrap()
     .map(Result::unwrap)
     .collect()
+}
+
+/// Whether the preview is an unread incoming message with the time of the newest one.
+fn previews_newest_unread(store: &MessageStore, summary: &UnreadThreadSummary) -> bool {
+    store
+        .conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages
+              WHERE thread_id = ?1 AND text = ?2 AND sender_name = ?3 AND COALESCE(ts, 0) = ?4
+                AND COALESCE(is_outgoing, 0) = 0 AND msg_id NOT GLOB '*[^0-9]*'
+                AND CAST(msg_id AS INTEGER) > CAST(?5 AS INTEGER))",
+            params![
+                summary.thread_id,
+                summary.latest_text,
+                summary.latest_sender,
+                summary.latest_ts,
+                summary.last_read_msg_id
+            ],
+            |r| r.get(0),
+        )
+        .unwrap()
 }
 
 /// Small deterministic generator, so a failure always reproduces.
@@ -120,7 +142,19 @@ fn unread_summaries_match_the_former_scan() {
         let store = seeded(seed);
         for limit in [1, 5, 50, 500] {
             let new = store.list_unread_threads(limit).unwrap();
-            assert_eq!(new, old_unread(&store, limit), "seed {seed}, limit {limit}");
+            let counts = |list: &[UnreadThreadSummary]| -> Vec<UnreadThreadSummary> {
+                list.iter()
+                    .map(|s| UnreadThreadSummary {
+                        latest_text: String::new(),
+                        latest_sender: String::new(),
+                        ..s.clone()
+                    })
+                    .collect()
+            };
+            assert_eq!(counts(&new), counts(&old_unread(&store, limit)), "seed {seed}, limit {limit}");
+            for summary in &new {
+                assert!(previews_newest_unread(&store, summary), "seed {seed}: {summary:?}");
+            }
         }
         let all = store.list_unread_threads(500).unwrap();
         assert!(all.len() > 20, "seed {seed} has enough unread threads: {}", all.len());
