@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-23
+
 ### Tính năng mới
 
 - **Tự động sao lưu hằng ngày**: Trong Cài đặt → Quản lý dữ liệu, bật một lần để ứng dụng tự tạo bản sao lưu có mật khẩu mỗi ngày khi đang mở. Bản sao lưu được lưu vào thư mục bạn chọn hoặc Google Drive, giữ 5 bản mới nhất của mỗi máy.
