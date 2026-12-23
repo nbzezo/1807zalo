@@ -1081,6 +1081,25 @@ pub fn event_media_params(data: &Value) -> Value {
     serde_json::from_str::<Value>(trimmed).unwrap_or(Value::Null)
 }
 
+/// Whether an `answer` that arrives while no call is tracked may stand in for a missed `request`.
+///
+/// Signaling events are delivered twice, and our own phone answering shows up here as an
+/// `answer` with outer `status=3` carrying the full invite media (docs/re-notes/07_voip_log.md §7).
+/// The second copy must not ring again for a call this client already closed.
+#[must_use]
+pub fn answer_may_stand_in_for_request(
+    call_id: i64,
+    already_closed: bool,
+    is_from_peer: bool,
+    status: i64,
+    has_invite_media: bool,
+) -> bool {
+    call_id != 0
+        && !already_closed
+        && is_from_peer
+        && (status == 5 || (matches!(status, 0 | 3) && has_invite_media))
+}
+
 /// Whether an incoming `request` / `group_request` event is a video call.
 ///
 /// The `video` codec list in `extendData` is only a capability: every client, ours included,
@@ -2551,10 +2570,9 @@ impl CallBridge {
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<CallEngineCmd>();
         let active_call: Arc<Mutex<Option<PureRustCallState>>> = Arc::new(Mutex::new(None));
         let cmd_tx_inner = cmd_tx.clone();
-        // Call đã dismiss vì thiết bị khác xử lý (nghe/từ chối/kết thúc):
-        // decline sau đó chỉ đóng UI local, TUYỆT ĐỐI không gửi 402 lên server
-        // (server đã chuyển call cho mobile, 402 lúc này gây -101 + chập chờn).
         let dial_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        // Direct calls this client already closed: handled on another device (answered, declined)
+        // or ended by the peer. Duplicate `answer`/`request` events for them must not ring again.
         let mut dismissed_by_peer: std::collections::HashSet<i64> =
             std::collections::HashSet::new();
 
@@ -4247,11 +4265,13 @@ impl CallBridge {
                                             .and_then(Value::as_str)
                                             .unwrap_or("")
                                             .is_empty();
-                                    if ev_call_id != 0
-                                        && is_from_peer
-                                        && (status == 5
-                                            || (matches!(status, 0 | 3) && has_invite_media))
-                                    {
+                                    if answer_may_stand_in_for_request(
+                                        ev_call_id,
+                                        dismissed_by_peer.contains(&ev_call_id),
+                                        is_from_peer,
+                                        status,
+                                        has_invite_media,
+                                    ) {
                                         drop(guard);
                                         let mut synth = voip_ctrl.clone();
                                         if let Some(obj) = synth.as_object_mut() {
@@ -4779,7 +4799,31 @@ impl CallBridge {
                                     egui_ctx.request_repaint();
                                 }
                             }
+                            // Caller confirms the pick-up; still ringing here means another device took it.
+                            "answer_ack" => {
+                                let mut guard = active_call.lock().await;
+                                let answered_elsewhere = guard.as_ref().is_some_and(|st| {
+                                    ev_call_id != 0
+                                        && st.call_id == ev_call_id
+                                        && !st.is_group
+                                        && !st.is_caller
+                                        && !st.is_connected
+                                        && !st.ringing_sent
+                                });
+                                if answered_elsewhere {
+                                    *guard = None;
+                                    dismissed_by_peer.insert(ev_call_id);
+                                    let _ = gui_tx.send(GuiEvent::CallStateChanged("free".into()));
+                                    let _ = gui_tx.send(GuiEvent::StatusUpdate(
+                                        "Cuộc gọi đã được trả lời trên thiết bị khác".into(),
+                                    ));
+                                    egui_ctx.request_repaint();
+                                }
+                            }
                             "end_call" | "cancel" | "group_end_call" | "group_cancel" => {
+                                if ev_call_id != 0 && !act.starts_with("group_") {
+                                    dismissed_by_peer.insert(ev_call_id);
+                                }
                                 let mut guard = active_call.lock().await;
                                 let Some(ref st_check) = *guard else {
                                     continue;
@@ -4879,6 +4923,9 @@ impl CallBridge {
                                 egui_ctx.request_repaint();
                             }
                             "request" | "group_request" => {
+                                if dismissed_by_peer.contains(&ev_call_id) {
+                                    continue;
+                                }
                                 // Skip if already handling this call with a full extendData
                                 let mut is_upgrade = false;
                                 {

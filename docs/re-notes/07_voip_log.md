@@ -97,3 +97,27 @@ this is the current call-death point.
 - Healthy native callee `_doInitZRTP size` value (no successful callee session in this log).
 - Official `402` request body (log carries no bodies; hook capture never saw one).
 - Exact semantics of `size` (relay-server count vs p2p-entry count) — inference in §3.
+
+
+## 7. Incoming call answered on the phone, as seen by a second client [O]
+
+`call_trace.log`, 2026-12-23, three direct voice calls rung on this client and picked up on the
+account's phone (ids and session values omitted).
+
+- Every control event is delivered **twice**; the copies are not always in the same order.
+- Pick-up on the phone arrives as `act=answer` with outer `status="3"`, `params.status=0`,
+  `params.reveiverId=<own uid32>` and the full invite media (`sessId`, `extendData`, `rtpSerIp`).
+  Outer `uidFrom`/`uidN` still name the **caller**, so they cannot tell whose device answered.
+- It is followed within 20–170 ms by either `act=cancel` (`params.receiverId=<own uid32>`,
+  `status=0`; calls 1–2) or `act=answer_ack` (`needACK=1`; call 3). No `end_call` reaches this
+  client afterwards.
+- After a restart the server replays the whole sequence with the original `ts`.
+
+Consequence fixed in `call.rs`: the first `answer` dismisses the ringing call, the duplicate found
+no tracked call and was turned into a synthetic `request`, so the call rang again and was logged
+as "Cuộc gọi nhỡ". Closed call ids are now remembered and block that path. With `answer_ack` instead
+of `cancel` nothing stopped the second ring until the 60 s timeout; a matching `answer_ack` for a
+call still ringing here now dismisses it too.
+
+Unknown [U]: how a caller-side cancel differs from this `cancel` (same `status=0` in the capture),
+and what a decline on the phone looks like.

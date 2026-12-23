@@ -1,7 +1,7 @@
 //! Call log cards must state the right outcome, direction and kind (voice or video).
 
 use serde_json::{json, Value};
-use zalo_rust::call::incoming_call_is_video;
+use zalo_rust::call::{answer_may_stand_in_for_request, incoming_call_is_video};
 use zalo_rust::call_card::{own_hangup_text, parse_call_log, CallCardView, CallLogSource, CallOutcome};
 
 fn card(text: &str, is_outgoing: bool) -> CallCardView {
@@ -111,4 +111,31 @@ fn video_invites_are_still_video() {
     assert!(incoming_call_is_video("group_request", &json!({"callType": 1}), &none, &none));
     assert!(incoming_call_is_video("request", &none, &none, &json!({"callType": 1})));
     assert!(incoming_call_is_video("request", &json!({"video": {"enable": 1}}), &none, &none));
+}
+
+/// Capture 2026-12-23 (docs/re-notes/07_voip_log.md §7): the phone answers, this client gets
+/// `answer status=3` twice. The first copy stops the ringing; the second one used to be turned
+/// back into a `request`, so the call rang again here and was logged as missed when it ended.
+#[test]
+fn duplicate_answer_does_not_ring_again_for_a_closed_call() {
+    // No call tracked yet and never seen: the answer may replace a lost request.
+    assert!(answer_may_stand_in_for_request(597_592_736, false, true, 3, true));
+    assert!(answer_may_stand_in_for_request(597_592_736, false, true, 5, false));
+    // Same event after the call was dismissed or cancelled.
+    assert!(!answer_may_stand_in_for_request(597_592_736, true, true, 3, true));
+    assert!(!answer_may_stand_in_for_request(597_592_736, true, true, 5, false));
+    // Unchanged guards.
+    assert!(!answer_may_stand_in_for_request(0, false, true, 3, true));
+    assert!(!answer_may_stand_in_for_request(597_592_736, false, false, 3, true));
+    assert!(!answer_may_stand_in_for_request(597_592_736, false, true, 3, false));
+}
+
+#[test]
+fn closed_calls_are_remembered_and_checked() {
+    let call = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/call.rs"),
+    )
+    .expect("src/call.rs");
+    assert_eq!(call.matches("dismissed_by_peer.insert(ev_call_id)").count(), 3, "dismiss + answer_ack + cancel/end");
+    assert_eq!(call.matches("dismissed_by_peer.contains(&ev_call_id)").count(), 2, "answer + request");
 }
