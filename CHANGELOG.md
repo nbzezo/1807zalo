@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-23
+
 ### Thay đổi
 
 - **Chữ dễ đọc hơn trên màn hình 100%**: Chữ được căn nét ngang theo điểm ảnh, khoảng cách giữa các ký tự đều hơn, kể cả khi có dấu tiếng Việt chồng. Áp dụng cho cả font hệ thống lẫn Be Vietnam Pro.
