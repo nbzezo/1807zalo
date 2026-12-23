@@ -4,56 +4,80 @@
 
 use zalo_rust::gui::responsive::{
     chat_stream_height, composer_reserved_height, composer_visible_lines, filter_tabs_fit, header_actions_fit, header_title_fit,
-    toolbar_layout, ComposerTool, HeaderAction, COMPOSER_TOOLS_DISPLAY_ORDER, FILTER_TABS_MORE_W, HEADER_TITLE_MIN_W,
+    composer_bar_layout, toolbar_layout, ComposerTool, HeaderAction, COMPOSER_SEND_ICON_W, COMPOSER_TOOLS_DISPLAY_ORDER, COMPOSER_TOOL_GAP, FILTER_TABS_MORE_W, HEADER_TITLE_MIN_W,
 };
 
-/// Width of the toolbar row for a chat column `chat_w` wide (frame padding 14 px per side).
-fn toolbar_row_for_chat(chat_w: f32) -> f32 {
-    chat_w - 28.0
+/// Width of the tool row for a chat column `chat_w` wide (14 px frame and 8 px box padding per side).
+fn tool_row_for_chat(chat_w: f32) -> f32 {
+    chat_w - 44.0
 }
 
 #[test]
-fn chat_268px_keeps_five_buttons_and_a_menu_with_hd_and_schedule() {
-    let layout = toolbar_layout(toolbar_row_for_chat(268.0));
+fn tools_are_grouped_attach_then_express_then_schedule() {
     assert_eq!(
-        layout.visible,
-        vec![
-            ComposerTool::Sticker,
+        COMPOSER_TOOLS_DISPLAY_ORDER,
+        [
             ComposerTool::Image,
             ComposerTool::Attach,
             ComposerTool::Screenshot,
+            ComposerTool::Sticker,
             ComposerTool::Voice,
+            ComposerTool::Schedule,
         ]
     );
-    assert_eq!(layout.overflowed, vec![ComposerTool::Hd, ComposerTool::Schedule]);
-    assert!(layout.show_divider);
 }
 
 #[test]
-fn chat_from_290px_shows_all_seven_buttons_without_a_menu() {
+fn chat_268px_keeps_four_tools_and_a_menu_with_screenshot_and_schedule() {
+    let bar = composer_bar_layout(tool_row_for_chat(268.0), None);
+    assert_eq!(
+        bar.tools.visible,
+        vec![ComposerTool::Image, ComposerTool::Attach, ComposerTool::Sticker, ComposerTool::Voice]
+    );
+    assert_eq!(bar.tools.overflowed, vec![ComposerTool::Screenshot, ComposerTool::Schedule]);
+    assert!(bar.tools.show_divider);
+}
+
+#[test]
+fn chat_from_290px_shows_all_six_tools_without_a_menu() {
     for chat_w in [290.0_f32, 320.0, 440.0, 652.0, 1200.0] {
-        let layout = toolbar_layout(toolbar_row_for_chat(chat_w));
-        assert_eq!(layout.visible, COMPOSER_TOOLS_DISPLAY_ORDER.to_vec(), "chat {chat_w}");
-        assert!(layout.overflowed.is_empty());
+        let bar = composer_bar_layout(tool_row_for_chat(chat_w), None);
+        assert_eq!(bar.tools.visible, COMPOSER_TOOLS_DISPLAY_ORDER.to_vec(), "chat {chat_w}");
+        assert!(bar.tools.overflowed.is_empty());
     }
 }
 
 #[test]
-fn toolbar_always_fits_one_row_and_keeps_the_sticker_button() {
-    for chat_w in [240.0_f32, 268.0, 290.0, 320.0, 440.0, 652.0] {
-        let row_w = toolbar_row_for_chat(chat_w);
-        let layout = toolbar_layout(row_w);
-        assert!(layout.width() <= row_w, "chat {chat_w}: {} > {row_w}", layout.width());
-        assert!(layout.visible.contains(&ComposerTool::Sticker));
-        assert_eq!(layout.visible.len() + layout.overflowed.len(), 7);
-        assert_eq!(layout.show_divider, {
-            layout.visible.contains(&ComposerTool::Screenshot)
-                && layout.visible.contains(&ComposerTool::Voice)
-        });
+fn tools_and_send_always_fit_one_row() {
+    let mut chat_w = 240.0_f32;
+    while chat_w <= 700.0 {
+        let row_w = tool_row_for_chat(chat_w);
+        for label in [None, Some(75.0_f32), Some(115.0)] {
+            let bar = composer_bar_layout(row_w, label);
+            let send_w = if bar.send_label { label.unwrap() } else { COMPOSER_SEND_ICON_W };
+            let used = bar.tools.width() + COMPOSER_TOOL_GAP + send_w;
+            assert!(used <= row_w, "chat {chat_w}: {used} > {row_w}");
+            assert!(bar.tools.visible.contains(&ComposerTool::Sticker));
+            assert_eq!(bar.tools.visible.len() + bar.tools.overflowed.len(), 6);
+        }
+        chat_w += 2.0;
     }
     let tiny = toolbar_layout(0.0);
     assert_eq!(tiny.visible, vec![ComposerTool::Sticker]);
+    assert!(!tiny.show_divider);
     assert_eq!(toolbar_layout(f32::NAN).visible, vec![ComposerTool::Sticker]);
+}
+
+#[test]
+fn typing_never_moves_a_tool_into_the_menu() {
+    let mut row_w = 0.0_f32;
+    while row_w <= 700.0 {
+        let empty = composer_bar_layout(row_w, None);
+        assert!(!empty.send_label);
+        assert_eq!(composer_bar_layout(row_w, Some(115.0)).tools, empty.tools, "row {row_w}");
+        row_w += 2.0;
+    }
+    assert!(composer_bar_layout(600.0, Some(115.0)).send_label);
 }
 
 #[test]

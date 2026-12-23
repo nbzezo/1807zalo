@@ -22,11 +22,11 @@ fn composer_text_lines(ui: &egui::Ui, text: &str, input_w: f32) -> usize {
     super::responsive::composer_visible_lines(rows)
 }
 
-/// Base height reserved below the message stream for the 2-row composer bar
-/// (outer margins + Row 1 toolbar + gap + Row 2 input frame + stroke clearance).
+/// Base height reserved below the message stream for the composer
+/// (outer margins + input row + gap + tool row + frame padding + stroke clearance).
 pub(crate) const COMPOSER_BASE_HEIGHT: f32 = 118.0;
 
-/// Exact horizontal width budgets for the message composer bar so Row 2 never overflows `central_rect`.
+/// Exact horizontal width budgets for the message composer so its box never overflows `central_rect`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ComposerLayoutMetrics {
     pub(crate) outer_w: f32,
@@ -34,15 +34,12 @@ pub(crate) struct ComposerLayoutMetrics {
     pub(crate) comp_inner_w: f32,
     pub(crate) row_pad_x: f32,
     pub(crate) row_inner_w: f32,
-    pub(crate) gap_x: f32,
-    pub(crate) compact_send: bool,
-    pub(crate) send_btn_w: f32,
     pub(crate) input_w: f32,
     pub(crate) text_desired_w: f32,
 }
 
-/// Computes bounded horizontal widths for the composer frame, Row 2 container, input field, and Send button.
-pub(crate) fn compute_composer_layout(central_w: f32, is_narrow_w: bool) -> ComposerLayoutMetrics {
+/// Computes bounded horizontal widths for the composer frame, the box inside it, and the input field.
+pub(crate) fn compute_composer_layout(central_w: f32) -> ComposerLayoutMetrics {
     let outer_w = if central_w.is_finite() && central_w > 0.0 {
         central_w
     } else {
@@ -50,13 +47,9 @@ pub(crate) fn compute_composer_layout(central_w: f32, is_narrow_w: bool) -> Comp
     };
     let frame_pad_x = if outer_w < 260.0 { 8.0 } else { 14.0 };
     let comp_inner_w = (outer_w - frame_pad_x * 2.0).max(0.0);
-    let row_pad_x = if outer_w < 260.0 { 8.0 } else { 12.0 };
+    let row_pad_x = 8.0;
     let row_inner_w = (comp_inner_w - row_pad_x * 2.0).max(0.0);
-    let gap_x = 8.0;
-    let compact_send = is_narrow_w || row_inner_w < 280.0;
-    // macOS-style round send button inside the pill-shaped input, at every width.
-    let send_btn_w = 32.0_f32.min(row_inner_w);
-    let input_w = (row_inner_w - send_btn_w - gap_x).max(0.0);
+    let input_w = row_inner_w;
     let text_desired_w = (input_w - 8.0).max(0.0);
     ComposerLayoutMetrics {
         outer_w,
@@ -64,9 +57,6 @@ pub(crate) fn compute_composer_layout(central_w: f32, is_narrow_w: bool) -> Comp
         comp_inner_w,
         row_pad_x,
         row_inner_w,
-        gap_x,
-        compact_send,
-        send_btn_w,
         input_w,
         text_desired_w,
     }
@@ -6517,7 +6507,7 @@ impl ZaloGuiApp {
         drawer_overlay_mode: bool,
     ) {
         let ctx = &root.ctx().clone();
-        let WorkspaceFrame { density, is_narrow_w, .. } = frame;
+        let WorkspaceFrame { density, .. } = frame;
         let ChatSelection { thread_meta, selected_is_oa, selected_is_hidden_locked } = sel;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(pal.bg_chat_canvas))
@@ -8188,7 +8178,7 @@ impl ZaloGuiApp {
                     let composer_lines = composer_text_lines(
                         ui,
                         &self.acct.composer.input_message,
-                        compute_composer_layout(central_rect.width(), is_narrow_w).input_w,
+                        compute_composer_layout(central_rect.width()).input_w,
                     );
                     let composer_extra_h = if posting_restricted { 0.0 } else { (composer_lines.saturating_sub(1) as f32) * 20.0 };
                     let base_composer_h = if posting_restricted { 64.0 } else { COMPOSER_BASE_HEIGHT };
@@ -9642,7 +9632,7 @@ impl ZaloGuiApp {
                             }
                         }
                     }
-                    // 3c. Pending attachment strip (`Ctrl+V` / `Shift+Insert`, drag-and-drop, pickers)
+                    // 3c. Attachments pasted with `Ctrl+V` / `Shift+Insert`; the strip is drawn inside the composer box
                     if is_clipboard_paste_triggered(ctx) && self.paste_clipboard_attachments(ctx) {
                         // Swallow the text Paste event so the composer does not also receive a file path.
                         ctx.input_mut(|i| {
@@ -9651,132 +9641,6 @@ impl ZaloGuiApp {
                     }
                     if !self.acct.composer.pending_attachments.is_empty() && ui.input(|i| i.key_pressed(Key::Escape)) {
                         self.acct.composer.pending_attachments.clear();
-                    }
-                    if !self.acct.composer.pending_attachments.is_empty() {
-                        let mut remove_idx: Option<usize> = None;
-                        let mut clear_all = false;
-                        egui::Frame::new()
-                            .fill(pal.bg_elevated)
-                            .inner_margin(Margin::symmetric(14, 6))
-                            .stroke(Stroke::new(1.0_f32, pal.primary.linear_multiply(0.55)))
-                            .stroke_inside()
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{} {} / {} tệp đính kèm — nhập chú thích rồi nhấn Enter để gửi",
-                                            lucide::PAPERCLIP,
-                                            self.acct.composer.pending_attachments.len(),
-                                            super::attachments::MAX_PENDING_ATTACHMENTS
-                                        ))
-                                        .role(TextRole::Label)
-                                        .color(pal.primary_text)
-                                        .strong(),
-                                    );
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if ui
-                                            .small_button(format!("{} Hủy tất cả", lucide::X)).widen_hit(ui)
-                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text_named("Bỏ toàn bộ tệp đang chờ (Esc)")
-                                            .clicked()
-                                        {
-                                            clear_all = true;
-                                        }
-                                    });
-                                });
-                                ui.add_space(4.0);
-                                egui::ScrollArea::horizontal()
-                                    .id_salt("pending_attachments_strip")
-                                    .max_height(56.0)
-                                    .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            for (idx, att) in self.acct.composer.pending_attachments.iter().enumerate() {
-                                                let (tile, tile_resp) = ui.allocate_exact_size(
-                                                    Vec2::new(52.0, 52.0),
-                                                    Sense::click(),
-                                                );
-                                                let fname = att
-                                                    .path
-                                                    .file_name()
-                                                    .map(|n| n.to_string_lossy().into_owned())
-                                                    .unwrap_or_default();
-                                                match &att.thumb {
-                                                    Some(tex) => {
-                                                        egui::Image::new(tex)
-                                                            .fit_to_exact_size(tile.size())
-                                                            .corner_radius(CornerRadius::same(6))
-                                                            .paint_at(ui, tile);
-                                                    }
-                                                    None => {
-                                                        let is_vid = super::attachments::is_video_path(&att.path);
-                                                        let tile_bg = if is_vid {
-                                                            pal.bg_selected
-                                                        } else {
-                                                            pal.bg_hover
-                                                        };
-                                                        let icon_glyph = if is_vid {
-                                                            lucide::FILM
-                                                        } else {
-                                                            lucide::FILE_TEXT
-                                                        };
-                                                        let icon_col = if is_vid {
-                                                            pal.primary
-                                                        } else {
-                                                            pal.text_secondary
-                                                        };
-                                                        ui.painter().rect_filled(tile, CornerRadius::same(6), tile_bg);
-                                                        draw_lucide_icon(
-                                                            ui.painter(),
-                                                            tile.center() - Vec2::new(0.0, 7.0),
-                                                            icon_glyph,
-                                                            18.0,
-                                                            icon_col,
-                                                        );
-                                                        let lbl = if is_vid {
-                                                            "VIDEO".to_string()
-                                                        } else {
-                                                            att.path
-                                                                .extension()
-                                                                .map(|e| e.to_string_lossy().to_uppercase())
-                                                                .unwrap_or_default()
-                                                        };
-                                                        ui.painter().text(
-                                                            tile.center() + Vec2::new(0.0, 13.0),
-                                                            egui::Align2::CENTER_CENTER,
-                                                            truncate_chars(&lbl, 5),
-                                                            role_font(TextRole::Caption),
-                                                            icon_col,
-                                                        );
-                                                    }
-                                                }
-                                                if tile_resp.hovered() {
-                                                    let badge = tile.right_top() + Vec2::new(-8.0, 8.0);
-                                                    ui.painter().circle_filled(badge, 7.0, pal.bg_sidebar);
-                                                    draw_lucide_icon(ui.painter(), badge, lucide::X, 10.0, pal.text_primary);
-                                                }
-                                                let hover_text = match att.dims {
-                                                    Some((w, h)) => format!("{fname} · {w}×{h} px — bấm để bỏ"),
-                                                    None if super::attachments::is_video_path(&att.path) => {
-                                                        format!("{fname} (Gửi dạng Video) — bấm để bỏ")
-                                                    }
-                                                    None => format!("{fname} — bấm để bỏ"),
-                                                };
-                                                if tile_resp
-                                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                                    .on_hover_text_named(hover_text)
-                                                    .clicked()
-                                                {
-                                                    remove_idx = Some(idx);
-                                                }
-                                            }
-                                        });
-                                    });
-                            });
-                        if clear_all {
-                            self.acct.composer.pending_attachments.clear();
-                        } else if let Some(idx) = remove_idx {
-                            self.acct.composer.pending_attachments.remove(idx);
-                        }
                     }
 
                     let thread_sched: Vec<crate::scheduler::ScheduledMessage> = self
@@ -9826,9 +9690,9 @@ impl ZaloGuiApp {
                         }
                     }
 
-                    // 4. Bottom Message Composer Bar — Zalo PC 2-row style (Toolbar strip + Full-width Input & Send)
+                    // 4. Message composer: one box holding the queued attachments, the input and the tool row
                     let mut sticker_btn_rect = Rect::NOTHING;
-                    let comp_layout = compute_composer_layout(central_rect.width(), is_narrow_w);
+                    let comp_layout = compute_composer_layout(central_rect.width());
                     let comp_inner_w = comp_layout.comp_inner_w;
                     let composer_frame = egui::Frame::new()
                         .fill(pal.bg_chat_canvas)
@@ -10043,342 +9907,9 @@ impl ZaloGuiApp {
                                 });
                             }
 
-                            // Row 1: Zalo PC Icon Toolbar Strip (never crowds the text box)
-                            let toolbar = super::responsive::toolbar_layout(comp_inner_w);
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing = Vec2::new(super::responsive::COMPOSER_TOOL_GAP, 4.0);
-
-                                for tool in toolbar.visible.iter().copied() {
-                                match tool {
-                                    super::responsive::ComposerTool::Sticker => {
-                                        let (stk_rect, stk_resp) = ui.allocate_exact_size(
-                                            Vec2::new(30.0, 28.0),
-                                            Sense::click(),
-                                        );
-                                        sticker_btn_rect = stk_rect;
-                                        if self.sticker_picker_open {
-                                            ui.painter().rect_filled(
-                                                stk_rect,
-                                                CornerRadius::same(6),
-                                                pal.bg_selected,
-                                            );
-                                        } else if stk_resp.hovered() {
-                                            ui.painter().rect_filled(
-                                                stk_rect,
-                                                CornerRadius::same(6),
-                                                pal.bg_hover,
-                                            );
-                                        }
-                                        draw_icon_sticker(
-                                            ui.painter(),
-                                            stk_rect.center(),
-                                            17.0,
-                                            if self.sticker_picker_open {
-                                                pal.primary
-                                            } else if stk_resp.hovered() {
-                                                pal.text_primary
-                                            } else {
-                                                pal.text_secondary
-                                            },
-                                        );
-                                        if stk_resp
-                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text_named("Nhãn dán & Emoji")
-                                            .clicked()
-                                        {
-                                            self.sticker_picker_open = !self.sticker_picker_open;
-                                        }
-                                    }
-                                    super::responsive::ComposerTool::Image => {
-                                        let (img_rect, img_resp) = ui.allocate_exact_size(
-                                            Vec2::new(30.0, 28.0),
-                                            Sense::click(),
-                                        );
-                                        if img_resp.hovered() {
-                                            ui.painter().rect_filled(
-                                                img_rect,
-                                                CornerRadius::same(6),
-                                                pal.bg_hover,
-                                            );
-                                        }
-                                        draw_icon_image(
-                                            ui.painter(),
-                                            img_rect.center(),
-                                            17.0,
-                                            if img_resp.hovered() {
-                                                pal.accent_online
-                                            } else {
-                                                pal.text_secondary
-                                            },
-                                        );
-                                        if img_resp
-                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text_named("Gửi hình ảnh (chọn được nhiều ảnh)")
-                                            .clicked()
-                                        {
-                                            if let Some(tx) = WORKER_TX.get() {
-                                                let _ = tx.send(WorkerCmd::PickAttachments {
-                                                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                                                    mode: super::attachments::PickMode::Images,
-                                                });
-                                            }
-                                        }
-                                    }
-                                    super::responsive::ComposerTool::Hd => {
-                                        let hd_active = self.send_hd_original;
-                                        let (hd_rect, hd_resp) = ui.allocate_exact_size(
-                                            Vec2::new(30.0, 28.0),
-                                            Sense::click(),
-                                        );
-                                        let (hd_bg, hd_stroke, hd_text_col) = if hd_active {
-                                            (
-                                                if hd_resp.hovered() {
-                                                    pal.primary.gamma_multiply(0.24)
-                                                } else {
-                                                    pal.soft_tint(pal.primary)
-                                                },
-                                                pal.soft_stroke(pal.primary),
-                                                pal.primary_hover,
-                                            )
-                                        } else {
-                                            (
-                                                if hd_resp.hovered() {
-                                                    pal.bg_hover
-                                                } else {
-                                                    Color32::TRANSPARENT
-                                                },
-                                                pal.border,
-                                                pal.text_secondary,
-                                            )
-                                        };
-                                        ui.painter().rect_filled(
-                                            hd_rect,
-                                            CornerRadius::same(6),
-                                            hd_bg,
-                                        );
-                                        ui.painter().rect_stroke(
-                                            hd_rect,
-                                            CornerRadius::same(6),
-                                            Stroke::new(1.0_f32, hd_stroke),
-                                            egui::StrokeKind::Inside,
-                                        );
-                                        ui.painter().text(
-                                            hd_rect.center(),
-                                            egui::Align2::CENTER_CENTER,
-                                            "HD",
-                                            role_font(TextRole::Caption),
-                                            hd_text_col,
-                                        );
-                                        let hd_tooltip = if hd_active {
-                                            "Chế độ gửi ảnh gốc Original / HD: ĐANG BẬT (Ảnh không bị nén, giữ nguyên 100% chất lượng)"
-                                        } else {
-                                            "Chế độ gửi ảnh gốc Original / HD: Đang TẮT (Bấm để bật gửi ảnh chất lượng cao không nén)"
-                                        };
-                                        if hd_resp
-                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text_named(hd_tooltip)
-                                            .clicked()
-                                        {
-                                            self.send_hd_original = !self.send_hd_original;
-                                            let msg = if self.send_hd_original {
-                                                "Đã BẬT gửi ảnh gốc Original / HD (không nén)"
-                                            } else {
-                                                "Đã TẮT gửi ảnh gốc Original (chế độ thường)"
-                                            };
-                                            self.show_toast(msg.to_string());
-                                        }
-                                    }
-                                    super::responsive::ComposerTool::Attach => {
-                                        let (att_rect, att_resp) = ui.allocate_exact_size(
-                                            Vec2::new(30.0, 28.0),
-                                            Sense::click(),
-                                        );
-                                        if att_resp.hovered() {
-                                            ui.painter().rect_filled(
-                                                att_rect,
-                                                CornerRadius::same(6),
-                                                pal.bg_hover,
-                                            );
-                                        }
-                                        draw_icon_attachment(
-                                            ui.painter(),
-                                            att_rect.center(),
-                                            16.5,
-                                            if att_resp.hovered() {
-                                                pal.primary_hover
-                                            } else {
-                                                pal.text_secondary
-                                            },
-                                        );
-                                        let attach_menu_id = ui.make_persistent_id("composer_attach_menu");
-                                        let att_resp = att_resp
-                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text_named("Đính kèm File / Thư mục");
-                                        if att_resp.clicked() {
-                                            egui::Popup::toggle_id(ui.ctx(), attach_menu_id);
-                                        }
-                                        let mut pick_mode: Option<super::attachments::PickMode> = None;
-                                        controls::popup_above_widget(
-                                            ui,
-                                            attach_menu_id,
-                                            &att_resp,
-                                            egui::PopupCloseBehavior::CloseOnClick,
-                                            |ui| {
-                                                ui.set_min_width(170.0);
-                                                if ui
-                                                    .button(format!("{}  Chọn File", lucide::FILE_TEXT))
-                                                    .clicked()
-                                                {
-                                                    pick_mode = Some(super::attachments::PickMode::Files);
-                                                }
-                                                if ui
-                                                    .button(format!("{}  Chọn Thư mục", lucide::FOLDER_OPEN))
-                                                    .clicked()
-                                                {
-                                                    pick_mode = Some(super::attachments::PickMode::Folder);
-                                                }
-                                            },
-                                        );
-                                        if let Some(mode) = pick_mode {
-                                            if let Some(tx) = WORKER_TX.get() {
-                                                let _ = tx.send(WorkerCmd::PickAttachments { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), mode });
-                                            }
-                                        }
-                                    }
-                                    super::responsive::ComposerTool::Screenshot => {
-                                        let (cam_rect, cam_resp) = ui.allocate_exact_size(
-                                            Vec2::new(30.0, 28.0),
-                                            Sense::click(),
-                                        );
-                                        if cam_resp.hovered() {
-                                            ui.painter().rect_filled(
-                                                cam_rect,
-                                                CornerRadius::same(6),
-                                                pal.bg_hover,
-                                            );
-                                        }
-                                        draw_icon_camera(
-                                            ui.painter(),
-                                            cam_rect.center(),
-                                            17.0,
-                                            if cam_resp.hovered() {
-                                                pal.primary_hover
-                                            } else {
-                                                pal.text_secondary
-                                            },
-                                        );
-                                        if cam_resp
-                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text_named("Chụp ảnh màn hình (Alt+A hoặc click)")
-                                            .clicked()
-                                        {
-                                            if let Some(tx) = WORKER_TX.get() {
-                                                let _ = tx.send(WorkerCmd::TriggerScreenshot { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch) });
-                                                self.show_toast("Đang bật chế độ chụp màn hình… Kéo chuột để chọn vùng cần chụp");
-                                            }
-                                        }
-                                    }
-                                    super::responsive::ComposerTool::Voice => {
-                                        if toolbar.show_divider {
-                                            let (tb_div, _) = ui.allocate_exact_size(
-                                                Vec2::new(9.0, 28.0),
-                                                Sense::hover(),
-                                            );
-                                            ui.painter().line_segment(
-                                                [
-                                                    Pos2::new(tb_div.center().x, tb_div.top() + 6.0),
-                                                    Pos2::new(tb_div.center().x, tb_div.bottom() - 6.0),
-                                                ],
-                                                Stroke::new(1.0_f32, pal.border),
-                                            );
-                                        }
-                                        let (mic_rect, mic_resp) = ui.allocate_exact_size(
-                                            Vec2::new(30.0, 28.0),
-                                            Sense::click(),
-                                        );
-                                        let mic_active = self.acct.composer.voice_recorder.is_some();
-                                        if mic_resp.hovered() || mic_active {
-                                            ui.painter().rect_filled(
-                                                mic_rect,
-                                                CornerRadius::same(6),
-                                                if mic_active {
-                                                    pal.danger.linear_multiply(0.2)
-                                                } else {
-                                                    pal.bg_hover
-                                                },
-                                            );
-                                        }
-                                        draw_icon_mic(
-                                            ui.painter(),
-                                            mic_rect.center(),
-                                            17.0,
-                                            if mic_active {
-                                                pal.danger
-                                            } else if mic_resp.hovered() {
-                                                pal.primary_hover
-                                            } else {
-                                                pal.text_secondary
-                                            },
-                                        );
-                                        if mic_resp
-                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text_named(if mic_active {
-                                                "Đang thu — bấm để dừng và gửi"
-                                            } else {
-                                                "Ghi âm tin nhắn thoại"
-                                            })
-                                            .clicked()
-                                        {
-                                            if mic_active {
-                                                self.finish_voice_recording(&thread_id, is_group);
-                                            } else {
-                                                self.toggle_voice_recording();
-                                            }
-                                        }
-                                    }
-                                    super::responsive::ComposerTool::Schedule => {
-                                        let (sched_rect, sched_resp) = ui.allocate_exact_size(
-                                            Vec2::new(30.0, 28.0),
-                                            Sense::click(),
-                                        );
-                                        if self.acct.dialogs.schedule_modal_open || sched_resp.hovered() {
-                                            ui.painter().rect_filled(
-                                                sched_rect,
-                                                CornerRadius::same(6),
-                                                pal.bg_hover,
-                                            );
-                                        }
-                                        draw_icon_clock(
-                                            ui.painter(),
-                                            sched_rect.center(),
-                                            16.5,
-                                            if self.acct.dialogs.schedule_modal_open || sched_resp.hovered() {
-                                                pal.primary_hover
-                                            } else {
-                                                pal.text_secondary
-                                            },
-                                        );
-                                        if sched_resp
-                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text_named("Hẹn giờ gửi tin nhắn & Nhắc hẹn")
-                                            .clicked()
-                                        {
-                                            self.acct.dialogs.schedule_modal_open = !self.acct.dialogs.schedule_modal_open;
-                                        }
-                                    }
-                                }
-                                }
-                                if !toolbar.overflowed.is_empty() {
-                                    self.render_composer_tool_overflow(ui, &toolbar.overflowed, &thread_id, is_group, pal);
-                                }
-                            });
-
-                            ui.add_space(8.0);
-
-                            // Row 2: Full-width Input Box + Right-locked Send Button
                             egui::Frame::new()
                                 .fill(pal.bg_input)
-                                .corner_radius(CornerRadius::same(22))
+                                .corner_radius(CornerRadius::same(12))
                                 .stroke(Stroke::new(
                                     1.0_f32,
                                     if composer_has_focus {
@@ -10387,32 +9918,34 @@ impl ZaloGuiApp {
                                         pal.border
                                     },
                                 ))
-                                .inner_margin(Margin::from(Vec2::new(comp_layout.row_pad_x, 5.0)))
+                                .inner_margin(Margin::from(Vec2::new(comp_layout.row_pad_x, 6.0)))
                                 .stroke_inside()
                                 .show(ui, |ui| {
                                     let row_inner_w = comp_layout.row_inner_w;
                                     ui.set_width(row_inner_w);
                                     ui.set_max_width(row_inner_w);
 
-                                    let mut send_clicked = false;
+                                    if !self.acct.composer.pending_attachments.is_empty() {
+                                        self.render_composer_attachments(ui, pal);
+                                    }
+
                                     let mut send_selected_sticker: Option<
                                         crate::chat::StickerItem,
                                     > = None;
 
                                     let response = ui
                                         .horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = comp_layout.gap_x;
-
-                                            let send_btn_w = comp_layout.send_btn_w;
                                             let input_w = comp_layout.input_w;
                                             let vis_lines =
                                                 composer_text_lines(ui, &self.acct.composer.input_message, input_w);
                                             let box_h = if vis_lines <= 1 {
                                                 38.0
                                             } else {
-                                                18.0 + (vis_lines as f32 * 20.0)
+                                                14.0 + vis_lines as f32 * ui.text_style_height(&egui::TextStyle::Body)
                                             };
-                                            let hint_str = if is_group {
+                                            let hint_str = if !self.acct.composer.pending_attachments.is_empty() {
+                                                "Thêm chú thích…".to_string()
+                                            } else if is_group {
                                                 format!(
                                                     "Nhắn tin tới {} (gõ @ để nhắc tên)…",
                                                     truncate_chars(&thread_name, 22)
@@ -10528,53 +10061,16 @@ impl ZaloGuiApp {
                                                 }
                                             }
 
-                                            // Right-locked Send Button (never overflows `row_inner_w`)
-                                            ui.with_layout(
-                                                Layout::right_to_left(Align::Center),
-                                                |ui| {
-                                                    let can_send = !self
-                                                        .acct.composer.input_message
-                                                        .trim()
-                                                        .is_empty()
-                                                        || !self.acct.composer.pending_attachments.is_empty();
-                                                    let (send_rect, send_resp) = ui
-                                                        .allocate_exact_size(
-                                                            Vec2::new(send_btn_w, 32.0),
-                                                            Sense::click(),
-                                                        );
-                                                    if send_resp.secondary_clicked() {
-                                                        self.acct.dialogs.schedule_modal_open = true;
-                                                    }
-                                                    let (send_bg, send_fg) = if !can_send {
-                                                        (pal.bg_hover, pal.text_muted)
-                                                    } else if send_resp.hovered() {
-                                                        (pal.primary_hover, Color32::WHITE)
-                                                    } else {
-                                                        (pal.primary, Color32::WHITE)
-                                                    };
-                                                    ui.painter().circle_filled(
-                                                        send_rect.center(),
-                                                        send_rect.width().min(send_rect.height()) * 0.5,
-                                                        send_bg,
-                                                    );
-                                                    draw_icon_send(
-                                                        ui.painter(),
-                                                        send_rect.center(),
-                                                        14.5,
-                                                        send_fg,
-                                                    );
-                                                    send_clicked = send_resp
-                                                        .on_hover_cursor(if can_send {
-                                                            CursorIcon::PointingHand
-                                                        } else {
-                                                            CursorIcon::Default
-                                                        })
-                                                        .clicked();
-                                                },
-                                            );
                                             resp
                                         })
                                         .inner;
+                                    let send_clicked = self.render_composer_tool_row(
+                                        ui,
+                                        &thread_id,
+                                        is_group,
+                                        &mut sticker_btn_rect,
+                                        pal,
+                                    );
 
                                     if is_ime_busy && response.lost_focus() {
                                         response.request_focus();
@@ -12400,6 +11896,410 @@ fn filter_tabs_more_button(ui: &mut egui::Ui, pal: &ThemePalette, unread: bool) 
 }
 
 impl ZaloGuiApp {
+    /// Draws the row under the composer input: attach tools, expression tools, then schedule and
+    /// Send on the right. Returns whether Send was clicked.
+    fn render_composer_tool_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        thread_id: &str,
+        is_group: bool,
+        sticker_btn_rect: &mut Rect,
+        pal: &ThemePalette,
+    ) -> bool {
+        use super::responsive::{
+            composer_bar_layout, ComposerTool, COMPOSER_SEND_ICON_W, COMPOSER_TOOL_DIVIDER_W, COMPOSER_TOOL_GAP,
+        };
+        const SEND_ICON: f32 = 14.5;
+        const SEND_PAD_X: f32 = 12.0;
+        const SEND_ICON_GAP: f32 = 7.0;
+
+        let pending = &self.acct.composer.pending_attachments;
+        let can_send = !self.acct.composer.input_message.trim().is_empty() || !pending.is_empty();
+        let send_label = if pending.is_empty() {
+            "Gửi".to_string()
+        } else if pending.iter().all(|a| super::attachments::is_image_path(&a.path)) {
+            format!("Gửi {} ảnh", pending.len())
+        } else {
+            format!("Gửi {} tệp", pending.len())
+        };
+        let send_galley = ui.painter().layout_no_wrap(
+            send_label.clone(),
+            role_font_weighted(TextRole::Body, Weight::SemiBold),
+            pal.primary_fg,
+        );
+        let labelled_w = send_galley.size().x + SEND_ICON_GAP + SEND_ICON + 2.0 * SEND_PAD_X;
+        let row_w = ui.available_width();
+        let bar = composer_bar_layout(row_w, can_send.then_some(labelled_w));
+        let mut send_clicked = false;
+
+        ui.allocate_ui_with_layout(Vec2::new(row_w, 32.0), Layout::left_to_right(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(COMPOSER_TOOL_GAP, 0.0);
+            for tool in bar.tools.visible.iter().copied() {
+                match tool {
+                    ComposerTool::Image => {
+                        if composer_tool_button(ui, pal, "Gửi hình ảnh (chọn được nhiều ảnh)", None, draw_icon_image).clicked() {
+                            self.pick_composer_attachments(super::attachments::PickMode::Images);
+                        }
+                    }
+                    ComposerTool::Attach => {
+                        let resp = composer_tool_button(ui, pal, "Đính kèm File / Thư mục", None, draw_icon_attachment);
+                        let menu_id = ui.make_persistent_id("composer_attach_menu");
+                        if resp.clicked() {
+                            egui::Popup::toggle_id(ui.ctx(), menu_id);
+                        }
+                        let mut pick_mode = None;
+                        controls::popup_above_widget(
+                            ui,
+                            menu_id,
+                            &resp,
+                            egui::PopupCloseBehavior::CloseOnClick,
+                            |ui| {
+                                ui.set_min_width(170.0);
+                                if ui.button(format!("{}  Chọn File", lucide::FILE_TEXT)).clicked() {
+                                    pick_mode = Some(super::attachments::PickMode::Files);
+                                }
+                                if ui.button(format!("{}  Chọn Thư mục", lucide::FOLDER_OPEN)).clicked() {
+                                    pick_mode = Some(super::attachments::PickMode::Folder);
+                                }
+                            },
+                        );
+                        if let Some(mode) = pick_mode {
+                            self.pick_composer_attachments(mode);
+                        }
+                    }
+                    ComposerTool::Screenshot => {
+                        if composer_tool_button(ui, pal, "Chụp ảnh màn hình (Alt+A hoặc click)", None, draw_icon_camera).clicked() {
+                            self.start_composer_screenshot();
+                        }
+                    }
+                    ComposerTool::Sticker => {
+                        if bar.tools.show_divider {
+                            let (div, _) = ui.allocate_exact_size(
+                                Vec2::new(COMPOSER_TOOL_DIVIDER_W, 28.0),
+                                Sense::hover(),
+                            );
+                            ui.painter().vline(
+                                div.center().x,
+                                (div.top() + 6.0)..=(div.bottom() - 6.0),
+                                Stroke::new(1.0_f32, pal.border),
+                            );
+                        }
+                        let active = self.sticker_picker_open.then_some((pal.bg_selected, pal.primary));
+                        let resp = composer_tool_button(ui, pal, "Nhãn dán & Emoji", active, draw_icon_sticker);
+                        *sticker_btn_rect = resp.rect;
+                        if resp.clicked() {
+                            self.sticker_picker_open = !self.sticker_picker_open;
+                        }
+                    }
+                    ComposerTool::Voice => {
+                        let recording = self.acct.composer.voice_recorder.is_some();
+                        let name = if recording {
+                            "Đang thu — bấm để dừng và gửi"
+                        } else {
+                            "Ghi âm tin nhắn thoại"
+                        };
+                        let active = recording.then_some((pal.danger.linear_multiply(0.2), pal.danger));
+                        if composer_tool_button(ui, pal, name, active, draw_icon_mic).clicked() {
+                            if recording {
+                                self.finish_voice_recording(thread_id, is_group);
+                            } else {
+                                self.toggle_voice_recording();
+                            }
+                        }
+                    }
+                    // Drawn next to Send below.
+                    ComposerTool::Schedule => {}
+                }
+            }
+            if !bar.tools.overflowed.is_empty() {
+                self.render_composer_tool_overflow(ui, &bar.tools.overflowed, thread_id, is_group, pal);
+            }
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let send_w = if bar.send_label { labelled_w } else { COMPOSER_SEND_ICON_W.min(row_w) };
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(send_w, 32.0), Sense::click());
+                if resp.secondary_clicked() {
+                    self.acct.dialogs.schedule_modal_open = true;
+                }
+                let (bg, fg) = if !can_send {
+                    (pal.bg_hover, pal.text_muted)
+                } else if resp.hovered() {
+                    (pal.primary_hover, pal.primary_fg)
+                } else {
+                    (pal.primary, pal.primary_fg)
+                };
+                ui.painter().rect_filled(rect, CornerRadius::same(8), bg);
+                if bar.send_label {
+                    let text_pos = Pos2::new(rect.left() + SEND_PAD_X, rect.center().y - send_galley.size().y * 0.5);
+                    ui.painter().galley(text_pos, send_galley, fg);
+                    let icon_x = rect.right() - SEND_PAD_X - SEND_ICON * 0.5;
+                    draw_icon_send(ui.painter(), Pos2::new(icon_x, rect.center().y), SEND_ICON, fg);
+                } else {
+                    draw_icon_send(ui.painter(), rect.center(), SEND_ICON, fg);
+                }
+                send_clicked = resp
+                    .on_hover_cursor(if can_send { CursorIcon::PointingHand } else { CursorIcon::Default })
+                    .on_hover_text_named(format!("{send_label} (chuột phải để hẹn giờ)"))
+                    .clicked();
+
+                if bar.tools.visible.contains(&ComposerTool::Schedule) {
+                    let active = self
+                        .acct.dialogs.schedule_modal_open
+                        .then_some((pal.bg_hover, pal.primary_hover));
+                    if composer_tool_button(ui, pal, "Hẹn giờ gửi tin nhắn & Nhắc hẹn", active, draw_icon_clock).clicked() {
+                        self.acct.dialogs.schedule_modal_open = !self.acct.dialogs.schedule_modal_open;
+                    }
+                }
+
+                if !can_send {
+                    let hint = match (self.settings.send_message_key == "cmd_enter", cfg!(target_os = "macos")) {
+                        (true, true) => "Cmd+Enter để gửi · Enter xuống dòng",
+                        (true, false) => "Ctrl+Enter để gửi · Enter xuống dòng",
+                        (false, _) => "Enter để gửi · Shift+Enter xuống dòng",
+                    };
+                    let galley =
+                        ui.painter().layout_no_wrap(hint.to_owned(), role_font(TextRole::Caption), pal.text_muted);
+                    // Only when it fits whole, with some air after the left tools.
+                    if galley.size().x + 24.0 <= ui.available_width() {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(hint).role(TextRole::Caption).color(pal.text_muted));
+                    }
+                }
+            });
+        });
+        send_clicked
+    }
+
+    /// Draws the queued attachments at the top of the composer box: thumbnails, the count, the
+    /// original-quality switch (only with an image queued) and the clear button.
+    fn render_composer_attachments(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
+        const TILE: f32 = 52.0;
+        let mut remove_idx = None;
+        let mut clear_all = false;
+        let row_w = ui.available_width();
+        if row_w >= 460.0 {
+            ui.allocate_ui_with_layout(Vec2::new(row_w, TILE + 4.0), Layout::right_to_left(Align::Center), |ui| {
+                clear_all = self.render_attachment_controls(ui, pal);
+                let tiles_w = ui.available_width();
+                ui.allocate_ui_with_layout(
+                    Vec2::new(tiles_w, TILE + 4.0),
+                    Layout::top_down(Align::Min),
+                    |ui| remove_idx = self.render_attachment_tiles(ui, TILE, pal),
+                );
+            });
+        } else {
+            ui.allocate_ui_with_layout(Vec2::new(row_w, 30.0), Layout::right_to_left(Align::Center), |ui| {
+                clear_all = self.render_attachment_controls(ui, pal);
+            });
+            remove_idx = self.render_attachment_tiles(ui, TILE, pal);
+        }
+        let (line, _) = ui.allocate_exact_size(Vec2::new(row_w, 5.0), Sense::hover());
+        ui.painter().hline(line.x_range(), line.center().y, Stroke::new(1.0_f32, pal.border));
+
+        if clear_all {
+            self.acct.composer.pending_attachments.clear();
+        } else if let Some(idx) = remove_idx {
+            self.acct.composer.pending_attachments.remove(idx);
+        }
+    }
+
+    /// Count, HD switch and clear button of the attachment strip, laid out right to left.
+    /// Returns whether everything should be cleared.
+    fn render_attachment_controls(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) -> bool {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let clear =
+            controls::icon_button(ui, pal, lucide::X, "Bỏ toàn bộ tệp đang chờ (Esc)", true).clicked();
+        let pending = &self.acct.composer.pending_attachments;
+        let count = pending.len();
+        if pending.iter().any(|a| super::attachments::is_image_path(&a.path)) {
+            self.render_hd_switch(ui, pal);
+        }
+        ui.label(
+            RichText::new(format!("{count}/{} tệp", super::attachments::MAX_PENDING_ATTACHMENTS))
+                .role(TextRole::Label)
+                .color(pal.text_secondary),
+        );
+        clear
+    }
+
+    /// Pill that switches sending images in original quality.
+    fn render_hd_switch(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
+        const ICON: f32 = 13.0;
+        let on = self.send_hd_original;
+        let color = if on { pal.primary_text } else { pal.text_secondary };
+        let galley = ui.painter().layout_no_wrap("Gửi ảnh HD".to_owned(), role_font(TextRole::Label), color);
+        let icon_w = if on { ICON + 4.0 } else { 0.0 };
+        let (hit, resp) =
+            ui.allocate_exact_size(Vec2::new(galley.size().x + icon_w + 20.0, 28.0), Sense::click());
+        let pill = hit.shrink2(Vec2::new(0.0, 3.0));
+        let (fill, stroke) = match (on, resp.hovered()) {
+            (true, true) => (pal.primary.gamma_multiply(0.24), pal.soft_stroke(pal.primary)),
+            (true, false) => (pal.soft_tint(pal.primary), pal.soft_stroke(pal.primary)),
+            (false, true) => (pal.bg_hover, pal.border),
+            (false, false) => (Color32::TRANSPARENT, pal.border),
+        };
+        ui.painter().rect(
+            pill,
+            CornerRadius::same(11),
+            fill,
+            Stroke::new(1.0_f32, stroke),
+            egui::StrokeKind::Inside,
+        );
+        if on {
+            let icon_at = Pos2::new(pill.left() + 10.0 + ICON * 0.5, pill.center().y);
+            draw_lucide_icon(ui.painter(), icon_at, lucide::CHECK, ICON, color);
+        }
+        let text_at = Pos2::new(pill.left() + 10.0 + icon_w, pill.center().y - galley.size().y * 0.5);
+        ui.painter().galley(text_at, galley, color);
+        let tooltip = if on {
+            "Gửi ảnh gốc HD: ĐANG BẬT (ảnh không bị nén, giữ nguyên chất lượng)"
+        } else {
+            "Gửi ảnh gốc HD: Đang TẮT (bấm để gửi ảnh không nén)"
+        };
+        if resp
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text_named(tooltip)
+            .clicked()
+        {
+            self.send_hd_original = !on;
+        }
+    }
+
+    /// Thumbnails of the queued attachments; returns the index of the one to remove.
+    fn render_attachment_tiles(&self, ui: &mut egui::Ui, size: f32, pal: &ThemePalette) -> Option<usize> {
+        let mut remove_idx = None;
+        egui::ScrollArea::horizontal()
+            .id_salt("pending_attachments_strip")
+            .max_height(size + 4.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (idx, att) in self.acct.composer.pending_attachments.iter().enumerate() {
+                        let (tile, tile_resp) = ui.allocate_exact_size(
+                            Vec2::splat(size),
+                            Sense::click(),
+                        );
+                        let fname = att
+                            .path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        match &att.thumb {
+                            Some(tex) => {
+                                egui::Image::new(tex)
+                                    .fit_to_exact_size(tile.size())
+                                    .corner_radius(CornerRadius::same(6))
+                                    .paint_at(ui, tile);
+                            }
+                            None => {
+                                let is_vid = super::attachments::is_video_path(&att.path);
+                                let tile_bg = if is_vid {
+                                    pal.bg_selected
+                                } else {
+                                    pal.bg_hover
+                                };
+                                let icon_glyph = if is_vid {
+                                    lucide::FILM
+                                } else {
+                                    lucide::FILE_TEXT
+                                };
+                                let icon_col = if is_vid {
+                                    pal.primary
+                                } else {
+                                    pal.text_secondary
+                                };
+                                ui.painter().rect_filled(tile, CornerRadius::same(6), tile_bg);
+                                draw_lucide_icon(
+                                    ui.painter(),
+                                    tile.center() - Vec2::new(0.0, 7.0),
+                                    icon_glyph,
+                                    18.0,
+                                    icon_col,
+                                );
+                                let lbl = if is_vid {
+                                    "VIDEO".to_string()
+                                } else {
+                                    att.path
+                                        .extension()
+                                        .map(|e| e.to_string_lossy().to_uppercase())
+                                        .unwrap_or_default()
+                                };
+                                ui.painter().text(
+                                    tile.center() + Vec2::new(0.0, 13.0),
+                                    egui::Align2::CENTER_CENTER,
+                                    truncate_chars(&lbl, 5),
+                                    role_font(TextRole::Caption),
+                                    icon_col,
+                                );
+                            }
+                        }
+                        let badge = tile.right_top() + Vec2::new(-9.0, 9.0);
+                        let badge_bg = if tile_resp.hovered() { pal.danger } else { pal.bg_sidebar };
+                        let badge_fg = if tile_resp.hovered() { pal.primary_fg } else { pal.text_primary };
+                        ui.painter().circle_filled(badge, 7.0, badge_bg);
+                        draw_lucide_icon(ui.painter(), badge, lucide::X, 10.0, badge_fg);
+                        let hover_text = match att.dims {
+                            Some((w, h)) => format!("{fname} · {w}×{h} px — bấm để bỏ"),
+                            None if super::attachments::is_video_path(&att.path) => {
+                                format!("{fname} (Gửi dạng Video) — bấm để bỏ")
+                            }
+                            None => format!("{fname} — bấm để bỏ"),
+                        };
+                        if tile_resp
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text_named(hover_text)
+                            .clicked()
+                        {
+                            remove_idx = Some(idx);
+                        }
+                    }
+                });
+            });
+        remove_idx
+    }
+
+    /// Opens the native picker; the chosen files come back into the composer queue.
+    fn pick_composer_attachments(&self, mode: super::attachments::PickMode) {
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::PickAttachments {
+                origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
+                mode,
+            });
+        }
+    }
+
+    /// Starts a screen capture whose result lands in the composer queue.
+    fn start_composer_screenshot(&mut self) {
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::TriggerScreenshot {
+                origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
+            });
+            self.show_toast("Đang bật chế độ chụp màn hình… Kéo chuột để chọn vùng cần chụp");
+        }
+    }
+}
+
+/// Icon button of the composer tool row; `name` is the tooltip and the screen-reader name.
+/// `active` is the fill and icon color while the tool is on.
+fn composer_tool_button(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    name: &str,
+    active: Option<(Color32, Color32)>,
+    draw_icon: fn(&egui::Painter, Pos2, f32, Color32),
+) -> egui::Response {
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(super::responsive::COMPOSER_TOOL_BUTTON_W, 28.0), Sense::click());
+    let (fill, color) = match active {
+        Some(colors) => colors,
+        None if resp.hovered() => (pal.bg_hover, pal.text_primary),
+        None => (Color32::TRANSPARENT, pal.text_secondary),
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+    draw_icon(ui.painter(), rect.center(), 17.0, color);
+    resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text_named(name)
+}
+
+impl ZaloGuiApp {
     /// Draws the composer toolbar's "…" button and the menu of the buttons that did not fit.
     fn render_composer_tool_overflow(
         &mut self,
@@ -12432,28 +12332,7 @@ impl ZaloGuiApp {
                         }
                         ComposerTool::Image => {
                             if ui.button(format!("{}  Gửi hình ảnh", lucide::IMAGE)).clicked() {
-                                if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::PickAttachments {
-                                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                                        mode: super::attachments::PickMode::Images,
-                                    });
-                                }
-                            }
-                        }
-                        ComposerTool::Hd => {
-                            let label = if self.send_hd_original {
-                                "HD  Gửi ảnh gốc: Đang bật"
-                            } else {
-                                "HD  Gửi ảnh gốc: Đang tắt"
-                            };
-                            if ui.button(label).clicked() {
-                                self.send_hd_original = !self.send_hd_original;
-                                let msg = if self.send_hd_original {
-                                    "Đã BẬT gửi ảnh gốc Original / HD (không nén)"
-                                } else {
-                                    "Đã TẮT gửi ảnh gốc Original (chế độ thường)"
-                                };
-                                self.show_toast(msg.to_string());
+                                self.pick_composer_attachments(super::attachments::PickMode::Images);
                             }
                         }
                         ComposerTool::Attach => {
@@ -12465,17 +12344,12 @@ impl ZaloGuiApp {
                                 pick_mode = Some(super::attachments::PickMode::Folder);
                             }
                             if let Some(mode) = pick_mode {
-                                if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::PickAttachments { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), mode });
-                                }
+                                self.pick_composer_attachments(mode);
                             }
                         }
                         ComposerTool::Screenshot => {
                             if ui.button(format!("{}  Chụp màn hình", lucide::CAMERA)).clicked() {
-                                if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::TriggerScreenshot { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch) });
-                                    self.show_toast("Đang bật chế độ chụp màn hình… Kéo chuột để chọn vùng cần chụp");
-                                }
+                                self.start_composer_screenshot();
                             }
                         }
                         ComposerTool::Voice => {
@@ -14450,19 +14324,10 @@ mod composer_layout_tests {
 
     #[test]
     fn composer_layout_stays_within_central_bounds_across_widths() {
-        let cases = [
-            (652.5_f32, false),
-            (1100.0_f32, false),
-            (320.0_f32, false),
-            (320.0_f32, true),
-            (220.0_f32, true),
-            (100.0_f32, true),
-            (0.0_f32, true),
-            (f32::NAN, false),
-        ];
+        let cases = [652.5_f32, 1100.0, 320.0, 220.0, 100.0, 0.0, f32::NAN];
 
-        for (central_w, narrow) in cases {
-            let m = compute_composer_layout(central_w, narrow);
+        for central_w in cases {
+            let m = compute_composer_layout(central_w);
             assert!(m.outer_w > 0.0 && m.outer_w.is_finite());
             assert!(
                 m.comp_inner_w + 2.0 * m.frame_pad_x <= m.outer_w + 1e-3,
@@ -14473,15 +14338,9 @@ mod composer_layout_tests {
                 "row_inner_w overflows comp_inner_w for central_w={central_w}"
             );
             assert!(
-                m.input_w + m.send_btn_w <= m.row_inner_w + 1e-3,
-                "row children overflow row_inner_w for central_w={central_w}"
+                m.input_w <= m.row_inner_w + 1e-3,
+                "input_w overflows row_inner_w for central_w={central_w}"
             );
-            if m.input_w > 0.0 {
-                assert!(
-                    m.input_w + m.gap_x + m.send_btn_w <= m.row_inner_w + 1e-3,
-                    "row children + gap overflow row_inner_w for central_w={central_w}"
-                );
-            }
             if m.input_w >= 8.0 {
                 assert!(
                     m.text_desired_w + 8.0 <= m.input_w + 1e-3,
@@ -14490,11 +14349,9 @@ mod composer_layout_tests {
             }
         }
 
-        let standard = compute_composer_layout(652.5, false);
-        assert!(!standard.compact_send);
-        assert_eq!(standard.send_btn_w, 32.0);
+        let standard = compute_composer_layout(652.5);
         assert!((standard.comp_inner_w - 624.5).abs() < 1e-3);
-        assert!((standard.row_inner_w - 600.5).abs() < 1e-3);
+        assert!((standard.row_inner_w - 608.5).abs() < 1e-3);
         const { assert!(COMPOSER_BASE_HEIGHT >= 116.0) };
     }
 }

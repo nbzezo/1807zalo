@@ -5,6 +5,11 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Khung soạn tin gọn hơn**: Ô nhập, công cụ và nút Gửi nằm chung một khung. Công cụ chia nhóm rõ ràng (ảnh, tệp, chụp màn hình | nhãn dán, ghi âm); hẹn giờ đứng cạnh nút Gửi. Nút Gửi đổi sang màu nhấn kèm chữ khi có nội dung, ví dụ "Gửi 2 ảnh".
+- **Tệp đính kèm hiện ngay trong khung soạn tin**: Mỗi tệp có sẵn dấu bỏ chọn. Công tắc "Gửi ảnh HD" chỉ hiện khi có ảnh đang chờ gửi, không còn chiếm chỗ trên thanh công cụ.
+
 ## [0.20.0] - 2026-12-23
 
 ### Thêm mới

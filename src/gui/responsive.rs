@@ -237,15 +237,13 @@ pub fn readable_margin(width: f32, pad: f32, max_content: f32) -> f32 {
     ((width - max_content) * 0.5).max(pad)
 }
 
-/// A button of the composer toolbar (the row above the message input).
+/// A button of the composer tool row (under the message input, inside the same box).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComposerTool {
     /// "Nhãn dán & Emoji": opens the sticker picker.
     Sticker,
     /// "Gửi hình ảnh": picks images to send.
     Image,
-    /// "HD": toggles sending original-quality images.
-    Hd,
     /// "Đính kèm": attaches files or a folder.
     Attach,
     /// "Chụp màn hình": starts a screen capture.
@@ -256,34 +254,35 @@ pub enum ComposerTool {
     Schedule,
 }
 
-/// Left-to-right order of the composer toolbar buttons.
-pub const COMPOSER_TOOLS_DISPLAY_ORDER: [ComposerTool; 7] = [
-    ComposerTool::Sticker,
+/// Left-to-right order of the composer tools: what to attach, how to express it, when to send.
+/// The schedule button is drawn at the right end, next to Send.
+pub const COMPOSER_TOOLS_DISPLAY_ORDER: [ComposerTool; 6] = [
     ComposerTool::Image,
-    ComposerTool::Hd,
     ComposerTool::Attach,
     ComposerTool::Screenshot,
+    ComposerTool::Sticker,
     ComposerTool::Voice,
     ComposerTool::Schedule,
 ];
 
 /// Order in which toolbar buttons keep their place when the row is short (first = kept longest).
-pub const COMPOSER_TOOLS_PRIORITY: [ComposerTool; 7] = [
+pub const COMPOSER_TOOLS_PRIORITY: [ComposerTool; 6] = [
     ComposerTool::Sticker,
     ComposerTool::Image,
     ComposerTool::Attach,
     ComposerTool::Voice,
     ComposerTool::Screenshot,
-    ComposerTool::Hd,
     ComposerTool::Schedule,
 ];
 
 /// Size of one composer toolbar button (and of the "…" overflow button).
 pub const COMPOSER_TOOL_BUTTON_W: f32 = 30.0;
 /// Horizontal gap between composer toolbar items.
-pub const COMPOSER_TOOL_GAP: f32 = 6.0;
-/// Width of the separator drawn between the screenshot and voice buttons.
+pub const COMPOSER_TOOL_GAP: f32 = 2.0;
+/// Width of the separator drawn between the attach tools and the sticker button.
 pub const COMPOSER_TOOL_DIVIDER_W: f32 = 9.0;
+/// Width of the Send button when it shows only its icon.
+pub const COMPOSER_SEND_ICON_W: f32 = 40.0;
 
 /// Buttons that fit on the composer toolbar row and the ones moved into the "…" menu.
 #[derive(Debug, Clone, PartialEq)]
@@ -292,7 +291,7 @@ pub struct ToolbarLayout {
     pub visible: Vec<ComposerTool>,
     /// Buttons listed in the "…" menu, in display order. Empty when everything fits.
     pub overflowed: Vec<ComposerTool>,
-    /// Whether the separator between the screenshot and voice buttons is drawn.
+    /// Whether the separator between the attach tools and the sticker button is drawn.
     pub show_divider: bool,
 }
 
@@ -331,8 +330,7 @@ pub fn toolbar_layout(row_w: f32) -> ToolbarLayout {
             .copied()
             .filter(|t| !kept.contains(t))
             .collect();
-        let show_divider = visible.contains(&ComposerTool::Screenshot)
-            && visible.contains(&ComposerTool::Voice);
+        let show_divider = visible.contains(&ComposerTool::Image);
         ToolbarLayout {
             visible,
             overflowed,
@@ -344,6 +342,26 @@ pub fn toolbar_layout(row_w: f32) -> ToolbarLayout {
         .map(build)
         .find(|layout| layout.width() <= row_w)
         .unwrap_or_else(|| build(1))
+}
+
+/// The composer tool row with the Send button locked at its right end.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComposerBarLayout {
+    /// Tools left of Send.
+    pub tools: ToolbarLayout,
+    /// Whether Send shows its text next to the icon.
+    pub send_label: bool,
+}
+
+/// Fit the tools and the Send button into one row `row_w` pixels wide.
+///
+/// `labelled_send_w` is the width of Send with its text, `None` while there is nothing to send.
+/// The text only shows when it costs no tool its place, so typing never moves a button into the
+/// "…" menu.
+pub fn composer_bar_layout(row_w: f32, labelled_send_w: Option<f32>) -> ComposerBarLayout {
+    let tools = toolbar_layout(row_w - COMPOSER_SEND_ICON_W - COMPOSER_TOOL_GAP);
+    let send_label = labelled_send_w.is_some_and(|w| tools.width() + COMPOSER_TOOL_GAP + w <= row_w);
+    ComposerBarLayout { tools, send_label }
 }
 
 /// Height reserved below the message list for the composer and its banners.

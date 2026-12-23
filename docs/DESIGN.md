@@ -110,7 +110,7 @@ rounded:
   panel: "12px"
   hover-bar: "16px"
   bubble: "18px"
-  composer: "22px"
+  composer: "12px"
 spacing:
   item-gap: "8px 6px"
   button-padding: "10px 6px"
@@ -263,7 +263,7 @@ Hệ thống **phẳng, phân tầng bằng tông nền**. Thứ tự từ sâu 
 
 ## Shapes
 
-Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuông: `outlined_checkbox`, ô chọn nhiều của Công việc, checklist trên thẻ ghi chú), **6px** (nút nhỏ, nút ảnh, hàng sidebar nguồn, góc nối trong cụm bong bóng), **8px** (nút, mặc định của widget), **10px** (hàng hội thoại), **11px** (pill cảm xúc và chip), **12px** (khung panel/modal), **16px** (thanh hover), **18px** (bong bóng), **22px** (ô soạn tin dạng viên thuốc). Avatar luôn tròn. Viền 1px, đổi sang `primary` khi hover/chọn.
+Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuông: `outlined_checkbox`, ô chọn nhiều của Công việc, checklist trên thẻ ghi chú), **6px** (nút nhỏ, nút ảnh, hàng sidebar nguồn, góc nối trong cụm bong bóng), **8px** (nút, mặc định của widget), **10px** (hàng hội thoại), **11px** (pill cảm xúc và chip), **12px** (khung panel/modal, khung soạn tin), **16px** (thanh hover), **18px** (bong bóng). Avatar luôn tròn. Viền 1px, đổi sang `primary` khi hover/chọn.
 
 **Viền nút và mép cuộn.** egui tính viền vào kích thước nút, nên mọi trạng thái của widget dùng cùng bề dày viền 1px; nút không viền dùng `theme::NO_BUTTON_OUTLINE` (1px trong suốt), không dùng `Stroke::NONE`, để nút không đổi cỡ khi hover. Vùng cuộn không nảy quá mép và không có dải mờ ở mép (`kinetic.rubber_band = false`, `fade.strength = 0`).
 
@@ -301,8 +301,10 @@ Hình khối mềm. Bo góc theo bậc, đếm từ code: **4px** (ô tích vuô
 - **Hàng tab bộ lọc** (Ưu tiên, Khác, Cá nhân, Nhóm, Người lạ): không bao giờ cắt giữa chữ. Tab không đủ chỗ chuyển từ cuối hàng vào nút **"…"** (chấm `danger` khi bên trong có tin chưa đọc); tab đang chọn luôn hiện (`responsive::filter_tabs_fit`).
 
 ### Ô soạn tin
-- Nền vùng soạn = `bg-chat-canvas`. Ô nhập dạng viên thuốc bo 22px, viền `primary` khi focus. Nút gửi tròn 32px bên trong ô, màu nhấn khi có nội dung.
-- Thanh công cụ phía trên ô nhập **luôn một hàng** (nút 30px, cách 6px). Thiếu chỗ thì nút cuối danh sách ưu tiên gom vào nút **"…"** mở menu; thứ tự giữ lại: Nhãn dán & Emoji → Gửi ảnh → Đính kèm → Ghi âm → Chụp màn hình → HD → Hẹn giờ. Chat từ 290px trở lên hiện đủ 7 nút.
+- Nền vùng soạn = `bg-chat-canvas`. **Một khung duy nhất** bo 12px, viền `primary` khi focus, từ trên xuống: tệp đính kèm đang chờ (nếu có), ô nhập, hàng công cụ.
+- Nút gửi cao 32px, bo 8px, ở cuối hàng công cụ: chưa có nội dung thì xám và chỉ có icon; có nội dung thì màu nhấn kèm chữ ("Gửi", "Gửi 2 ảnh", "Gửi 3 tệp"). Chữ chỉ hiện khi không làm công cụ nào mất chỗ. Hẹn giờ đứng ngay cạnh nút gửi. Khi ô trống và đủ chỗ, bên trái hiện gợi ý phím gửi.
+- Công tắc **"Gửi ảnh HD"** chỉ hiện ở dải tệp đính kèm khi có ảnh đang chờ.
+- Hàng công cụ dưới ô nhập **luôn một hàng** (nút 30px, cách 2px), chia nhóm: ảnh, tệp, chụp màn hình | nhãn dán, ghi âm. Thiếu chỗ thì nút cuối danh sách ưu tiên gom vào nút **"…"** mở menu; thứ tự giữ lại: Nhãn dán & Emoji → Gửi ảnh → Đính kèm → Ghi âm → Chụp màn hình → Hẹn giờ. Chat từ 290px trở lên hiện đủ 6 nút.
 - Chiều cao vùng soạn tin (kể cả các dải trả lời / sửa / ghi âm / tệp đính kèm) được **đo thật** mỗi frame; danh sách tin nhận phần còn lại (sàn 48px), nên khung soạn tin không bị đẩy khỏi đáy. Số dòng ô nhập (tối đa 5) tính theo font thật.
 
 ### Header chat
