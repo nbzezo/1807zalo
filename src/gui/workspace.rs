@@ -305,7 +305,7 @@ impl ZaloGuiApp {
     }
 
     /// The members tagged in the composer text, for the message about to be sent.
-    fn composer_mentions(&mut self, thread_id: &str) -> Vec<crate::outgoing_mentions::OutgoingMention> {
+    pub(super) fn composer_mentions(&mut self, thread_id: &str) -> Vec<crate::outgoing_mentions::OutgoingMention> {
         let composer = &mut self.acct.composer;
         composer.confirmed_mentions.sync(&self.user_uin, thread_id, &composer.input_message);
         composer.confirmed_mentions.tags()
@@ -8077,7 +8077,7 @@ impl ZaloGuiApp {
                         }
                         None => self.acct.composer.input_message.as_str(),
                     };
-                    self.acct.composer.confirmed_mentions.sync(&self.user_uin, &thread_id, &self.acct.composer.input_message);
+                    self.acct.composer.confirmed_mentions.sync_at(&self.user_uin, &thread_id, &self.acct.composer.input_message, composer_cursor_char);
                     let active_mention_info = if self.settings.suggest_mentions {
                         extract_active_mention_query(mention_head)
                             .filter(|(pos, _)| !self.acct.composer.confirmed_mentions.is_confirmed(
@@ -9062,12 +9062,20 @@ impl ZaloGuiApp {
                                             crate::message_edit::EditFailStage::NotEditable,
                                         ));
                                     } else if crate::chat::can_edit_message(&m, now_ms) {
-                                        let saved_draft = self
-                                            .acct.composer.editing_message
-                                            .take()
-                                            .map(|prev| prev.draft)
-                                            .unwrap_or_else(|| std::mem::take(&mut self.acct.composer.input_message));
-                                        self.acct.composer.input_message = m.text.clone();
+                                        let composer = &mut self.acct.composer;
+                                        let (saved_draft, saved_tags) = match composer.editing_message.take() {
+                                            Some(prev) => (prev.draft, prev.draft_tags),
+                                            None => {
+                                                let draft = std::mem::take(&mut composer.input_message);
+                                                composer.confirmed_mentions.sync(&self.user_uin, &thread_id, &draft);
+                                                (draft, composer.confirmed_mentions.snapshot())
+                                            }
+                                        };
+                                        composer.input_message = m.text.clone();
+                                        composer.confirmed_mentions.restore(
+                                            &m.text,
+                                            crate::outgoing_mentions::draft_tags(&m.text, &crate::outgoing_mentions::of_message(&m)),
+                                        );
                                         self.acct.composer.editing_message = Some(EditingMessage {
                                             thread_id: thread_id.clone(),
                                             is_group,
@@ -9075,6 +9083,7 @@ impl ZaloGuiApp {
                                             msg_ts: m.ts,
                                             old_text: m.text.clone(),
                                             draft: saved_draft,
+                                            draft_tags: saved_tags,
                                         });
                                         self.composer_focus_pending = true;
                                     } else {
@@ -9247,12 +9256,13 @@ impl ZaloGuiApp {
                                     );
                                     ctx.request_repaint();
                                 }
-                                BubbleAction::OpenMentionProfile { name } => {
+                                BubbleAction::OpenMentionProfile { name, uid } => {
                                     let sheet = self.resolve_mention_profile(
                                         &thread_id,
                                         is_group,
                                         &m,
                                         &name,
+                                        uid,
                                     );
                                     self.acct.dialogs.mention_profile_sheet = Some(sheet);
                                 }
@@ -9558,6 +9568,7 @@ impl ZaloGuiApp {
                         }
                         if cancel_edit || (mention_candidates.is_empty() && ui.input(|i| i.key_pressed(Key::Escape))) {
                             if let Some(em) = self.acct.composer.editing_message.take() {
+                                self.acct.composer.confirmed_mentions.restore(&em.draft, em.draft_tags);
                                 self.acct.composer.input_message = em.draft;
                                 self.composer_focus_pending = true;
                             }
@@ -10281,7 +10292,7 @@ impl ZaloGuiApp {
                                             });
                                         }
                                     } else if (send_clicked || enter_pressed) && can_send {
-                                        let mut mentions = self.composer_mentions(&thread_id);
+                                        let mentions = self.composer_mentions(&thread_id);
                                         let typed = std::mem::take(&mut self.acct.composer.input_message);
                                         let text = typed.trim().to_string();
                                         self.dismissed_sticker_suggest_for.clear();
@@ -10296,6 +10307,7 @@ impl ZaloGuiApp {
                                             self.acct.composer.replying_to = quoted;
                                             if em.thread_id == thread_id && (text.is_empty() || text == em.old_text.trim()) {
                                                 // Nothing changed: end the edit and give the draft back, send nothing.
+                                                self.acct.composer.confirmed_mentions.restore(&em.draft, em.draft_tags);
                                                 self.acct.composer.input_message = em.draft;
                                             } else if em.thread_id == thread_id {
                                                 let old_msg = self
@@ -10315,11 +10327,6 @@ impl ZaloGuiApp {
                                                         is_outgoing: true,
                                                         ..Default::default()
                                                     });
-                                                for old in crate::outgoing_mentions::of_message(&old_msg) {
-                                                    if !mentions.contains(&old) {
-                                                        mentions.push(old);
-                                                    }
-                                                }
                                                 let origin = self.stamp();
                                                 let queued = WORKER_TX.get().is_some_and(|tx| {
                                                     tx.send(WorkerCmd::EditMessageCommit {
@@ -10333,6 +10340,7 @@ impl ZaloGuiApp {
                                                     .is_ok()
                                                 });
                                                 if queued {
+                                                    self.acct.composer.confirmed_mentions.restore(&em.draft, em.draft_tags);
                                                     self.acct.composer.input_message = em.draft;
                                                     self.show_toast("⏳ Đang lưu sửa đổi… (bên kia thấy thu hồi + tin mới)");
                                                 } else {
@@ -12824,9 +12832,10 @@ impl ZaloGuiApp {
         is_group: bool,
         msg: &ChatMessage,
         mention_name: &str,
+        known_uid: Option<String>,
     ) -> MentionProfileSheet {
         let clean_name = mention_name.trim().trim_start_matches('@').trim();
-        let mut uid = String::new();
+        let mut uid = known_uid.unwrap_or_default();
         let mut name = clean_name.to_string();
         let mut avatar: Option<String> = None;
         let mut role_kind = String::new();
@@ -12836,7 +12845,7 @@ impl ZaloGuiApp {
                 .as_ref()
                 .and_then(|s| s.pointer("/meta/mentionsList"))
         });
-        if let Some(raw) = raw_mentions {
+        if let Some(raw) = raw_mentions.filter(|_| uid.is_empty()) {
             let parsed_vec: Option<Vec<serde_json::Value>> = match raw {
                 serde_json::Value::Array(a) => Some(a.clone()),
                 serde_json::Value::String(s) => serde_json::from_str(s).ok(),

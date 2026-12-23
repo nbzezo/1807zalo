@@ -8,6 +8,8 @@
 
 use anyhow::Result;
 
+use crate::outgoing_mentions::OutgoingMention;
+use crate::scheduler::ScheduledText;
 use crate::store::MessageStore;
 
 /// What to write.
@@ -19,11 +21,13 @@ pub enum StoreWriteKind {
         thread_name: String,
         is_group: bool,
         text: String,
+        /// Members tagged in `text`.
+        mentions: Vec<OutgoingMention>,
         deliver_at: i64,
         now_ts: i64,
     },
     /// Change the text and time of a scheduled message still waiting.
-    ScheduleUpdate { id: i64, text: String, deliver_at: i64 },
+    ScheduleUpdate { id: i64, text: String, mentions: Vec<OutgoingMention>, deliver_at: i64 },
     /// Cancel a scheduled message still waiting.
     ScheduleCancel { id: i64 },
     /// Remind the user about one message at `due_at`.
@@ -50,20 +54,25 @@ pub enum StoreWritten {
 /// Returns the validation or SQLite error of the write.
 pub fn run(kind: &StoreWriteKind, store: &mut MessageStore) -> Result<StoreWritten> {
     Ok(match kind {
-        StoreWriteKind::ScheduleAdd { thread_id, thread_name, is_group, text, deliver_at, now_ts } => {
+        StoreWriteKind::ScheduleAdd { thread_id, thread_name, is_group, text, mentions, deliver_at, now_ts } => {
             crate::scheduler::schedule_message_on(
                 &store.conn,
                 thread_id,
                 thread_name,
                 *is_group,
-                text,
+                ScheduledText { text, mentions },
                 *deliver_at,
                 *now_ts,
             )?;
             StoreWritten::ScheduleAdded
         }
-        StoreWriteKind::ScheduleUpdate { id, text, deliver_at } => StoreWritten::ScheduleUpdated(
-            crate::scheduler::update_scheduled_message_on(&store.conn, *id, text, *deliver_at)?,
+        StoreWriteKind::ScheduleUpdate { id, text, mentions, deliver_at } => StoreWritten::ScheduleUpdated(
+            crate::scheduler::update_scheduled_message_on(
+                &store.conn,
+                *id,
+                ScheduledText { text, mentions },
+                *deliver_at,
+            )?,
         ),
         StoreWriteKind::ScheduleCancel { id } => StoreWritten::ScheduleCancelled(
             crate::scheduler::cancel_scheduled_message_on(&store.conn, *id)?,

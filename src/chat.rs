@@ -2691,6 +2691,20 @@ pub(crate) fn next_client_message_id() -> u64 {
 /// line-prefix styles (`## `, `- `, `1. `) into Zalo PC's native `(clean_text, Option<textProperties>)`
 /// format (`{"styles":[{"start":N,"len":M,"st":"b,i,u,s,f_18,lst_1,lst_2"}],"ver":0}` in `compact-app-pc.js`).
 pub fn extract_zalo_rtf_text_properties(raw: &str) -> (String, Option<String>) {
+    let (text, properties, _) = extract_tagged_rtf_text(raw, &[]);
+    (text, properties)
+}
+
+/// [`extract_zalo_rtf_text_properties`] for a text with tagged members; also returns its
+/// `mentionInfo`. A tagged name is copied as it is, and its position is taken while the markers
+/// around it are removed.
+pub fn extract_tagged_rtf_text(
+    raw: &str,
+    mentions: &[crate::outgoing_mentions::OutgoingMention],
+) -> (String, Option<String>, Option<String>) {
+    let tags = crate::outgoing_mentions::locate(raw, mentions);
+    let mut placed: Vec<Value> = Vec::new();
+    let offset_in_raw = |part: &str| part.as_ptr() as usize - raw.as_ptr() as usize;
     let mut out_text = String::with_capacity(raw.len());
     let mut styles: Vec<Value> = Vec::new();
 
@@ -2724,15 +2738,42 @@ pub fn extract_zalo_rtf_text_properties(raw: &str) -> (String, Option<String>) {
         let line_start_u16 = out_text.encode_utf16().count();
         let mut rest = line;
         while !rest.is_empty() {
+            let at = offset_in_raw(rest);
+            if let Some((_, label, uid)) = tags.iter().find(|(start, ..)| *start == at) {
+                let pos = out_text.encode_utf16().count();
+                placed.push(crate::outgoing_mentions::wire_mention(pos, label, uid));
+                out_text.push_str(label);
+                rest = &rest[label.len()..];
+                continue;
+            }
             let mut matched_span = false;
             for (delim, st_tag) in [("`", ""), ("**", "b"), ("__", "u"), ("~~", "s"), ("*", "i")] {
                 if rest.starts_with(delim) {
                     let dlen = delim.len();
                     let after = &rest[dlen..];
-                    if let Some(end_pos) = after.find(delim) {
+                    let after_at = at + dlen;
+                    let closing = after.char_indices().map(|(end, _)| end).find(|&end| {
+                        let at = after_at + end;
+                        after[end..].starts_with(delim)
+                            && !tags.iter().any(|(start, label, _)| {
+                                *start < at + dlen && at < start + label.len()
+                            })
+                    });
+                    if let Some(end_pos) = closing {
                         let inner = &after[..end_pos];
                         if !inner.is_empty() && !inner.contains('\n') {
                             let span_start = out_text.encode_utf16().count();
+                            let inside = after_at..after_at + end_pos;
+                            for (start, label, uid) in
+                                tags.iter().filter(|(start, ..)| inside.contains(start))
+                            {
+                                let before = inner[..start - after_at].encode_utf16().count();
+                                placed.push(crate::outgoing_mentions::wire_mention(
+                                    span_start + before,
+                                    label,
+                                    uid,
+                                ));
+                            }
                             let span_len = inner.encode_utf16().count();
                             out_text.push_str(inner);
                             if !st_tag.is_empty() && span_len > 0 {
@@ -2774,14 +2815,16 @@ pub fn extract_zalo_rtf_text_properties(raw: &str) -> (String, Option<String>) {
     }
 
     if styles.is_empty() {
-        (raw.to_string(), None)
+        let info = crate::outgoing_mentions::mention_info(raw, mentions);
+        (raw.to_string(), None, info)
     } else {
+        let info = (!placed.is_empty()).then(|| Value::Array(placed).to_string());
         let prop_str = json!({
             "styles": styles,
             "ver": 0,
         })
         .to_string();
-        (out_text, Some(prop_str))
+        (out_text, Some(prop_str), info)
     }
 }
 
@@ -2920,7 +2963,7 @@ pub(crate) async fn send_group_message_with_client_id(
         .trim_start_matches("group_")
         .trim_start_matches('g')
         .trim_start_matches('G');
-    let (clean_text, text_props_opt) = extract_zalo_rtf_text_properties(text);
+    let (clean_text, text_props_opt, mention_info) = extract_tagged_rtf_text(text, mentions);
     let mut body = obj(&[
         ("grid", json!(clean_grid)),
         ("message", json!(clean_text)),
@@ -2932,9 +2975,7 @@ pub(crate) async fn send_group_message_with_client_id(
         map.insert("textProperties".into(), json!(tp));
     }
     let mut path = "/api/group/sendmsg";
-    if let (Some(info), Some(map)) =
-        (crate::outgoing_mentions::mention_info(&clean_text, mentions), body.as_object_mut())
-    {
+    if let (Some(info), Some(map)) = (mention_info, body.as_object_mut()) {
         path = "/api/group/mention";
         map.insert("mentionInfo".into(), json!(info));
         map.insert("language".into(), json!("vi"));
@@ -4948,19 +4989,19 @@ pub async fn send_link_message_with_client_id(
     is_group: bool,
     now: u64,
 ) -> Result<Value> {
-    send_link_message_guarded(s, to_id, text, meta, is_group, &[], now, || async { true }).await
+    send_link_message_guarded(s, to_id, text, meta, is_group.then_some(&[]), now, || async { true }).await
 }
 
 /// [`send_link_message_with_client_id`] that asks `may_fall_back` right before the plain text
 /// fallback request; when it answers false (for instance the account changed while the link
 /// request ran) no text is sent and the link refusal is returned.
+/// `group_mentions` is the tagged members for a group, `None` for a 1-1 chat.
 pub async fn send_link_message_guarded<F, Fut>(
     s: &Session,
     to_id: &str,
     text: &str,
     meta: &LinkMetadata,
-    is_group: bool,
-    mentions: &[crate::outgoing_mentions::OutgoingMention],
+    group_mentions: Option<&[crate::outgoing_mentions::OutgoingMention]>,
     now: u64,
     may_fall_back: F,
 ) -> Result<Value>
@@ -4968,6 +5009,8 @@ where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = bool>,
 {
+    let is_group = group_mentions.is_some();
+    let mentions = group_mentions.unwrap_or_default();
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
@@ -6677,7 +6720,7 @@ pub(crate) async fn send_quote_message_with_client_id(
                 .trim_start_matches("group_")
                 .trim_start_matches('g')
                 .trim_start_matches('G');
-            let (clean_text, text_props_opt) = extract_zalo_rtf_text_properties(text);
+            let (clean_text, text_props_opt, mention_info) = extract_tagged_rtf_text(text, mentions);
             let mut body = obj(&[
                 ("grid", json!(clean_grid)),
                 ("message", json!(clean_text)),
@@ -6697,9 +6740,7 @@ pub(crate) async fn send_quote_message_with_client_id(
             if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
                 map.insert("textProperties".into(), json!(tp));
             }
-            if let (Some(info), Some(map)) =
-                (crate::outgoing_mentions::mention_info(&clean_text, mentions), body.as_object_mut())
-            {
+            if let (Some(info), Some(map)) = (mention_info, body.as_object_mut()) {
                 map.insert("mentionInfo".into(), json!(info));
             }
             let resp = s.call_post_sent(&s.domains.group, "/api/group/quote", &body).await?;

@@ -22,7 +22,7 @@ use anyhow::{Context, Result};
 use rusqlite::Connection;
 
 /// Newest `user_version` this build writes. A database above it is refused.
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 16;
 
 /// Whether the database of `conn` has been through the whole ladder.
 ///
@@ -49,7 +49,8 @@ pub struct Step {
 /// Step 11 adds the task list, section and event tables the same way; step 12 adds the note
 /// block and parent columns; step 13 the saved task views table; step 14 the sender name
 /// table, its triggers and the `(sender_name, ts)` index behind `from:` search; step 15 the
-/// Cloud folder tables and the trigger that follows a message id change.
+/// Cloud folder tables and the trigger that follows a message id change; step 16 the tagged
+/// members of scheduled sends.
 pub const STEPS: &[Step] = &[
     Step { version: 1, rewrites_data: true, name: "drop_send_bubble_rows" },
     Step { version: 2, rewrites_data: true, name: "heal_sync_v2_rows" },
@@ -64,6 +65,7 @@ pub const STEPS: &[Step] = &[
     Step { version: 13, rewrites_data: false, name: "task_saved_views" },
     Step { version: 14, rewrites_data: false, name: "sender_names_index" },
     Step { version: 15, rewrites_data: false, name: "cloud_folders" },
+    Step { version: 16, rewrites_data: false, name: "scheduled_mentions" },
 ];
 
 /// Whether step `step` runs for a database found at `user_version` `from`.

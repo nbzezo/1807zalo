@@ -457,7 +457,7 @@ async fn the_link_fallback_asks_again_before_sending_text() {
     for (allow, expected_asks) in [(false, 1), (true, 1)] {
         let asks = Arc::new(Mutex::new(0));
         let a = asks.clone();
-        let result = zalo_rust::chat::send_link_message_guarded(&s, "123", "xem https://example.com/a", &meta, false, &[], 42, || async move {
+        let result = zalo_rust::chat::send_link_message_guarded(&s, "123", "xem https://example.com/a", &meta, None, 42, || async move {
             *a.lock().unwrap() += 1;
             allow
         })

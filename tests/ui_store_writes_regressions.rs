@@ -13,6 +13,7 @@ fn add(text: &str) -> StoreWriteKind {
         thread_name: "An".into(),
         is_group: false,
         text: text.into(),
+        mentions: Vec::new(),
         deliver_at: 2_000,
         now_ts: 1_000,
     }
@@ -27,7 +28,7 @@ fn schedule_add_update_and_cancel_report_their_outcome() {
     assert_eq!(rows[0].text, "hẹn");
     let id = rows[0].id;
 
-    let update = StoreWriteKind::ScheduleUpdate { id, text: "mới".into(), deliver_at: 3_000 };
+    let update = StoreWriteKind::ScheduleUpdate { id, text: "mới".into(), mentions: Vec::new(), deliver_at: 3_000 };
     assert_eq!(run(&update, &mut store).unwrap(), StoreWritten::ScheduleUpdated(true));
     let rows = list_pending_scheduled_on(&store.conn, None).unwrap();
     assert_eq!((rows[0].text.as_str(), rows[0].deliver_at), ("mới", 3_000));
@@ -49,6 +50,7 @@ fn invalid_schedules_are_refused_with_the_old_messages() {
         thread_name: "An".into(),
         is_group: false,
         text: "x".into(),
+        mentions: Vec::new(),
         deliver_at: 1_000,
         now_ts: 1_000,
     };
@@ -179,7 +181,7 @@ fn send_now_takes_the_stored_row_so_a_queued_edit_is_what_goes_out() {
     let mut store = MessageStore::open(":memory:").unwrap();
     run(&add("cũ"), &mut store).unwrap();
     let id = list_pending_scheduled_on(&store.conn, None).unwrap()[0].id;
-    let update = StoreWriteKind::ScheduleUpdate { id, text: "mới".into(), deliver_at: 3_000 };
+    let update = StoreWriteKind::ScheduleUpdate { id, text: "mới".into(), mentions: Vec::new(), deliver_at: 3_000 };
     run(&update, &mut store).unwrap();
     let taken = take_scheduled_for_send_on(&store.conn, id).unwrap().unwrap();
     assert_eq!((taken.text.as_str(), taken.thread_id.as_str()), ("mới", "t1"));

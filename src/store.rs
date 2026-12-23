@@ -1488,7 +1488,7 @@ impl MessageStore {
             14 => {
                 conn.execute_batch(SENDER_NAMES_SCHEMA)?;
             }
-            15 => {}
+            15 | 16 => {}
             other => anyhow::bail!("unknown schema step {other} (from v{from})"),
         }
         Ok(())

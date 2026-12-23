@@ -193,7 +193,7 @@ fn unchanged_edit_sends_nothing_and_keeps_composer_state() {
     assert!(flow.contains("(text.is_empty() || text == em.old_text.trim())"));
     assert!(flow.contains("self.acct.composer.input_message = typed;"), "channel failure restores the untrimmed text");
     let gui = src("src/gui.rs");
-    let ev = gui.find("GuiEvent::EditFailed { origin, thread_id, old_msg_id, new_text, stage, reason } => {").unwrap();
+    let ev = gui.find("GuiEvent::EditFailed { origin, thread_id, old_msg_id, new_text, mentions, stage, reason } => {").unwrap();
     assert!(window(&gui, ev, 700).contains("self.status_msg = crate::message_edit::fail_toast(stage).to_string();"));
 }
 

@@ -1777,12 +1777,13 @@ fn dropped_send_failure(cmd: &WorkerCmd) -> Option<GuiEvent> {
                 result: Err("Tài khoản đã đổi.".into()),
             });
         }
-        WorkerCmd::EditMessageCommit { origin, to_id, old_msg, new_text, .. } => {
+        WorkerCmd::EditMessageCommit { origin, to_id, old_msg, new_text, mentions, .. } => {
             return Some(GuiEvent::EditFailed {
                 origin: origin.clone(),
                 thread_id: to_id.clone(),
                 old_msg_id: old_msg.id.clone(),
                 new_text: new_text.clone(),
+                mentions: mentions.clone(),
                 stage: crate::message_edit::EditFailStage::RecallFailed,
                 reason: "account changed before the edit started".into(),
             });
@@ -3492,7 +3493,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                                 let client_id = crate::chat::next_client_message_id();
                                 let send_res = if item.is_group {
-                                    crate::chat::send_group_message_with_client_id(&s, &item.thread_id, &item.text, &[], client_id)
+                                    crate::chat::send_group_message_with_client_id(&s, &item.thread_id, &item.text, &item.mentions, client_id)
                                         .await
                                 } else {
                                     crate::chat::send_message_with_client_id(&s, &item.thread_id, &item.text, client_id).await
@@ -3516,6 +3517,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 thread_id: item.thread_id.clone(),
                                                 text: item.text.clone(),
                                                 msg_id,
+                                                mentions: item.mentions.clone(),
                                             });
                                         }
                                     }
@@ -6530,7 +6532,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         session_for_send(&session_clone, &origin, &gen).await.is_some()
                     };
                     match crate::chat::send_link_message_guarded(
-                        &s, &to_id, &text, &meta, is_group, &mentions, client_id, may_fall_back)
+                        &s, &to_id, &text, &meta, is_group.then_some(mentions.as_slice()), client_id, may_fall_back)
                     .await
                     {
                         Ok(resp) => {
@@ -6616,6 +6618,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                             thread_id: to_id,
                             text,
                             msg_id,
+                            mentions,
                         });
                         ctx_clone.request_repaint();
                     }
@@ -6706,6 +6709,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                             thread_id: to_id,
                             text,
                             msg_id: extract_msg_id(&resp),
+                            mentions: Vec::new(),
                         });
                         ctx_clone.request_repaint();
                     }
@@ -6835,6 +6839,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                                 thread_id: target_id.clone(),
                                 text: clean_text.to_string(),
                                 msg_id,
+                                mentions: Vec::new(),
                             });
                         }
                         let _ = gui_tx_clone.send(GuiEvent::ForwardFinished {
@@ -7042,6 +7047,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     thread_id: to_id.clone(),
                     old_msg_id: old_id.clone(),
                     new_text: new_text.clone(),
+                    mentions: mentions.clone(),
                     stage,
                     reason,
                 };
@@ -7110,6 +7116,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                                 new_text: new_text.clone(),
                                 new_msg_id: final_id,
                                 new_ts: (crate::login::unix_now() * 1000),
+                                mentions: mentions.clone(),
                             });
                             None
                         }
@@ -8096,6 +8103,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 // Sequential on purpose: concurrent uploads reorder the
                 // resulting messages in the conversation.
                 let mut stopped = false;
+                let mut failed = 0usize;
                 for (idx, path) in paths.into_iter().enumerate() {
                     let fname = path
                         .file_name()
@@ -8141,6 +8149,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                             });
                         }
                         Err(e) => {
+                            failed += 1;
                             let err_s = e.to_string();
                             crate::logger::log_error("gui::send_attachment", &err_s);
                             let _ = gui_tx_clone.send(GuiEvent::SendFailed {
@@ -8180,7 +8189,14 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                                 thread_id: to_id,
                                 text: caption,
                                 msg_id: extract_msg_id(&resp),
+                                mentions,
                             });
+                            if failed > 0 {
+                                let _ = gui_tx_clone.send(GuiEvent::SendProgress {
+                                    origin: origin.clone(),
+                                    text: format!("Đã gửi chú thích, nhưng {failed}/{total} tập tin gửi lỗi."),
+                                });
+                            }
                         }
                         Err(e) => {
                             let err_s = e.to_string();

@@ -1081,6 +1081,7 @@ pub enum GuiEvent {
         thread_id: String,
         text: String,
         msg_id: String,
+        mentions: Vec<crate::outgoing_mentions::OutgoingMention>,
     },
     StickerSent {
         origin: crate::account_manager::AccountStamp,
@@ -1254,6 +1255,7 @@ pub enum GuiEvent {
         new_text: String,
         new_msg_id: String,
         new_ts: i64,
+        mentions: Vec<crate::outgoing_mentions::OutgoingMention>,
     },
     /// An edit stopped at `stage`; `new_text` must be given back to the user.
     EditFailed {
@@ -1261,6 +1263,7 @@ pub enum GuiEvent {
         thread_id: String,
         old_msg_id: String,
         new_text: String,
+        mentions: Vec<crate::outgoing_mentions::OutgoingMention>,
         stage: crate::message_edit::EditFailStage,
         reason: String,
     },
@@ -2233,6 +2236,8 @@ pub(crate) struct EditingMessage {
     pub msg_ts: i64,
     pub old_text: String,
     pub draft: String,
+    /// Tags of `draft`, put back with it.
+    pub draft_tags: Vec<mention_draft::Tag>,
 }
 /// Display mode for the floating notification bubble near the system tray.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -5152,6 +5157,7 @@ impl ZaloGuiApp {
         thread_id: String,
         old_msg_id: &str,
         new_text: &str,
+        mentions: &[crate::outgoing_mentions::OutgoingMention],
         stage: crate::message_edit::EditFailStage,
     ) {
         use crate::message_edit::{append, recover, Place, Recovery};
@@ -5164,12 +5170,26 @@ impl ZaloGuiApp {
         } else {
             Place::Active { composer: &self.acct.composer.input_message }
         };
+        let returned_tags = |text: &str| -> Vec<mention_draft::Tag> {
+            let Some(before) = text.strip_suffix(new_text) else {
+                return Vec::new();
+            };
+            let at = before.chars().count();
+            crate::outgoing_mentions::draft_tags(new_text, mentions)
+                .into_iter()
+                .map(|(range, uid)| (range.start + at..range.end + at, uid))
+                .collect()
+        };
         match recover(stage, place, new_text) {
             Recovery::ReEnterEdit { composer, stash } => {
                 let original = self.acct.thread_data.threads.iter().find(|t| t.id == thread_id).and_then(|t| {
                     t.messages.iter().find(|m| m.id == old_msg_id).map(|m| (t.is_group, m.clone()))
                 });
                 if let Some((is_group, m)) = original {
+                    let marks = &mut self.acct.composer.confirmed_mentions;
+                    marks.sync(&self.user_uin, &thread_id, &stash);
+                    let draft_tags = marks.snapshot();
+                    marks.restore(&composer, returned_tags(&composer));
                     self.acct.composer.input_message = composer;
                     self.acct.composer.editing_message = Some(EditingMessage {
                         thread_id,
@@ -5178,6 +5198,7 @@ impl ZaloGuiApp {
                         msg_ts: m.ts,
                         old_text: m.text,
                         draft: stash,
+                        draft_tags,
                     });
                 } else {
                     self.acct.composer.input_message = append(&stash, &composer);
@@ -5185,11 +5206,16 @@ impl ZaloGuiApp {
                 self.composer_focus_pending = true;
             }
             Recovery::Composer(text) => {
+                let marks = &mut self.acct.composer.confirmed_mentions;
+                marks.sync(&self.user_uin, &thread_id, &self.acct.composer.input_message);
+                let tags = marks.snapshot().into_iter().chain(returned_tags(&text)).collect();
+                marks.restore(&text, tags);
                 self.acct.composer.input_message = text;
                 self.composer_focus_pending = true;
             }
             Recovery::EditStash(text) => {
                 if let Some(em) = self.acct.composer.editing_message.as_mut() {
+                    em.draft_tags.extend(returned_tags(&text));
                     em.draft = text;
                 }
             }
@@ -5882,7 +5908,9 @@ impl ZaloGuiApp {
             }
             Some(crate::thread_draft::SwitchPlan::Switch { index, composer, reply_ref, persist }) => {
                 self.acct.thread_data.local_history_request = None;
-                self.acct.composer.editing_message = None;
+                if let Some(em) = self.acct.composer.editing_message.take() {
+                    self.acct.composer.confirmed_mentions.restore(&em.draft, em.draft_tags);
+                }
                 if let Some(row) = persist {
                     if self.outbox_recovery.pending_for(old_tid) {
                         self.merge_persist_draft(row);
@@ -7784,12 +7812,14 @@ impl ZaloGuiApp {
                 thread_id,
                 text,
                 msg_id,
+                mentions,
             } => {
                 self.clear_sent_draft(&thread_id, &text);
                 self.clear_held_sent_draft(&thread_id, &text);
                 if let Some((t, held)) = self.send_result_owner(&thread_id, &client_message_id) {
-                    let sent =
+                    let mut sent =
                         crate::outgoing::sent_message(&client_message_id, &msg_id, text, None);
+                    crate::outgoing_mentions::record(&mut sent, &mentions);
                     t.preview = sent.text.clone();
                     t.time = sent.time.clone();
                     let tid = t.id.clone();
@@ -8011,10 +8041,10 @@ impl ZaloGuiApp {
                     self.status_msg = "Có tin nhắn vừa bị thu hồi (đã lưu lại)".into();
                 }
             }
-            GuiEvent::EditFailed { origin, thread_id, old_msg_id, new_text, stage, reason } => {
+            GuiEvent::EditFailed { origin, thread_id, old_msg_id, new_text, mentions, stage, reason } => {
                 crate::logger::log_error("gui::edit", &format!("edit stopped at {stage:?}: {reason}"));
                 if origin.matches(&self.user_uin, self.active_account_epoch) {
-                    self.recover_failed_edit(thread_id, &old_msg_id, &new_text, stage);
+                    self.recover_failed_edit(thread_id, &old_msg_id, &new_text, &mentions, stage);
                     self.status_msg = crate::message_edit::fail_toast(stage).to_string();
                     self.show_error_toast(crate::message_edit::fail_toast(stage), None);
                 }
@@ -8029,6 +8059,7 @@ impl ZaloGuiApp {
                 new_text,
                 new_msg_id,
                 new_ts,
+                mentions,
             } => {
                 // Sửa tin xong (WaveA3): thay text ngay tại chỗ, gắn cờ edited,
                 // lưu bản cũ vào SQLite. Hạn chế đã nói rõ: bên kia thấy
@@ -8040,6 +8071,7 @@ impl ZaloGuiApp {
                     }) {
                         m.text = new_text.clone();
                         m.edited = true;
+                        crate::outgoing_mentions::record(m, &mentions);
                         m.id = new_msg_id.clone();
                         m.ts = new_ts;
                     }

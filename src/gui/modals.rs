@@ -8208,8 +8208,9 @@ impl ZaloGuiApp {
             if text.is_empty() {
                 self.show_toast("Vui lòng nhập nội dung tin nhắn trước khi hẹn giờ");
             } else if let Some((tid, tname, is_group)) = cur_thread {
+                let mentions = self.composer_mentions(&tid);
                 if let Some(edit_id) = self.acct.dialogs.schedule_editing_id {
-                    let kind = crate::store_writes::StoreWriteKind::ScheduleUpdate { id: edit_id, text, deliver_at: target_ts };
+                    let kind = crate::store_writes::StoreWriteKind::ScheduleUpdate { id: edit_id, text, mentions, deliver_at: target_ts };
                     if self.queue_dialog_write(kind) {
                         self.acct.dialogs.schedule_editing_id = None;
                     }
@@ -8219,6 +8220,7 @@ impl ZaloGuiApp {
                         thread_name: tname,
                         is_group,
                         text,
+                        mentions,
                         deliver_at: target_ts,
                         now_ts,
                     });
@@ -8229,6 +8231,10 @@ impl ZaloGuiApp {
             self.queue_dialog_write(crate::store_writes::StoreWriteKind::ScheduleCancel { id });
         }
         if let Some(item) = action_edit {
+            self.acct.composer.confirmed_mentions.restore(
+                &item.text,
+                crate::outgoing_mentions::draft_tags(&item.text, &item.mentions),
+            );
             self.acct.composer.input_message = item.text;
             self.acct.dialogs.schedule_editing_id = Some(item.id);
             self.schedule_custom_input = crate::scheduler::format_schedule_time(item.deliver_at);
@@ -8255,7 +8261,7 @@ impl ZaloGuiApp {
                     to_id: item.thread_id,
                     text: item.text,
                     is_group: item.is_group,
-                    mentions: Vec::new(),
+                    mentions: item.mentions,
                 });
             }
             self.show_toast("Đang gửi ngay tin nhắn hẹn giờ…");
@@ -12362,7 +12368,7 @@ impl ZaloGuiApp {
         let is_self_account = !sheet.uid.is_empty() && sheet.uid == self.user_uin;
         let can_view_profile = self.feed_enabled() && !sheet.uid.is_empty();
         let can_dm_or_call = !sheet.uid.is_empty() && !is_self_account;
-        let can_tag = sheet.is_group_context && !sheet.name.is_empty();
+        let can_tag = sheet.is_group_context && !sheet.name.is_empty() && !sheet.uid.is_empty();
 
         let sheet_shadow = egui::epaint::Shadow {
             offset: [0, 12],
@@ -12537,21 +12543,8 @@ impl ZaloGuiApp {
             );
             close_sheet = true;
         } else if action_insert_mention {
-            let tag = format!("@{} ", sheet.name);
-            if !self.acct.composer.input_message.contains(&format!("@{}", sheet.name)) {
-                if !self.acct.composer.input_message.is_empty() && !self.acct.composer.input_message.ends_with(' ') {
-                    self.acct.composer.input_message.push(' ');
-                }
-                let start = self.acct.composer.input_message.chars().count();
-                self.acct.composer.input_message.push_str(&tag);
-                let end = start + 1 + sheet.name.chars().count();
-                self.acct.composer.confirmed_mentions.confirm(
-                    &self.acct.composer.input_message,
-                    start,
-                    end,
-                    &sheet.uid,
-                );
-            }
+            let composer = &mut self.acct.composer;
+            composer.confirmed_mentions.tag_member(&mut composer.input_message, &sheet.name, &sheet.uid);
             self.composer_focus_pending = true;
             close_sheet = true;
         }

@@ -7,13 +7,14 @@
 //! A tag is kept as its label and which occurrence of that label it is, not as an offset: the
 //! text is trimmed and its Markdown markers are removed before it is sent, which moves offsets.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// User ID that stands for the whole group (`@All`).
 pub const MENTION_ALL_UID: &str = "-1";
 
 /// One tagged member of an outgoing message.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutgoingMention {
     uid: String,
     /// Visible text, with the leading `@`.
@@ -51,31 +52,43 @@ impl OutgoingMention {
     }
 }
 
-/// The tags still present in `text`, as the server reads them: UTF-16 `pos`/`len`, in text order
-/// and without overlaps.
-pub fn wire_mentions(text: &str, mentions: &[OutgoingMention]) -> Vec<Value> {
-    let mut found: Vec<(usize, usize, &str)> = mentions
+/// The tags still present in `text`: byte position, label and user ID, in text order and without
+/// overlaps.
+pub(crate) fn locate<'a>(text: &str, mentions: &'a [OutgoingMention]) -> Vec<(usize, &'a str, &'a str)> {
+    let mut found: Vec<(usize, &str, &str)> = mentions
         .iter()
         .filter_map(|m| {
             let (byte, _) = text.match_indices(m.label.as_str()).nth(m.nth)?;
-            let pos = text[..byte].encode_utf16().count();
-            Some((pos, m.label.encode_utf16().count(), m.uid.as_str()))
+            Some((byte, m.label.as_str(), m.uid.as_str()))
         })
         .collect();
-    found.sort_unstable();
+    found.sort_by_key(|(byte, ..)| *byte);
     let mut end = 0;
-    found.retain(|(pos, len, _)| {
-        let free = *pos >= end;
+    found.retain(|(byte, label, _)| {
+        let free = *byte >= end;
         if free {
-            end = pos + len;
+            end = byte + label.len();
         }
         free
     });
     found
+}
+
+/// One entry of `mentionInfo`; `pos` and `len` count UTF-16 units.
+pub(crate) fn wire_mention(pos: usize, label: &str, uid: &str) -> Value {
+    json!({
+        "pos": pos,
+        "len": label.encode_utf16().count(),
+        "uid": uid,
+        "type": i32::from(uid == MENTION_ALL_UID),
+    })
+}
+
+/// The tags still present in `text`, as the server reads them.
+pub fn wire_mentions(text: &str, mentions: &[OutgoingMention]) -> Vec<Value> {
+    locate(text, mentions)
         .into_iter()
-        .map(|(pos, len, uid)| {
-            json!({ "pos": pos, "len": len, "uid": uid, "type": i32::from(uid == MENTION_ALL_UID) })
-        })
+        .map(|(byte, label, uid)| wire_mention(text[..byte].encode_utf16().count(), label, uid))
         .collect()
 }
 
@@ -83,6 +96,26 @@ pub fn wire_mentions(text: &str, mentions: &[OutgoingMention]) -> Vec<Value> {
 pub fn mention_info(text: &str, mentions: &[OutgoingMention]) -> Option<String> {
     let items = wire_mentions(text, mentions);
     (!items.is_empty()).then(|| Value::Array(items).to_string())
+}
+
+/// The tags still present in `text`, as character ranges of the composer draft.
+pub fn draft_tags(text: &str, mentions: &[OutgoingMention]) -> Vec<(std::ops::Range<usize>, String)> {
+    locate(text, mentions)
+        .into_iter()
+        .map(|(byte, label, uid)| {
+            let start = text[..byte].chars().count();
+            (start..start + label.chars().count(), uid.to_owned())
+        })
+        .collect()
+}
+
+/// Keep the tags of a sent text on its local message, so it can be edited before the server's
+/// copy arrives. An edit that removed every tag replaces the old list with an empty one.
+pub fn record(message: &mut crate::chat::ChatMessage, mentions: &[OutgoingMention]) {
+    let items = wire_mentions(&message.text, mentions);
+    if !items.is_empty() || message.edited {
+        message.wire_ref.fields.insert("mentions".into(), Value::Array(items));
+    }
 }
 
 /// The tags recorded on a message, for sending its text again (a retry or an edit). A tag stays while

@@ -5,6 +5,11 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- **Gắn tên thành viên (@) trong nhóm**: Người được gắn tên nhận được thông báo và mọi người thấy tên nổi bật, thay vì chỉ thấy chữ `@Tên` thường. Áp dụng cho tin văn bản, trả lời, liên kết, chú thích ảnh, tin hẹn giờ và tin sửa lại. Chú thích có gắn tên được gửi thành tin riêng sau ảnh.
+- **Nhắc tên từ thẻ thành viên**: Nhắc đúng người khi trong nhóm có hai người trùng tên, và vẫn gắn tên khi ô soạn đã có sẵn chữ `@Tên`.
+
 ## [0.22.0] - 2026-12-23
 
 ### Thay đổi

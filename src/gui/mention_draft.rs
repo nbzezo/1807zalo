@@ -10,10 +10,20 @@ pub(crate) struct MentionDraft {
 }
 
 /// Character range of `@Name` and the user ID it stands for.
-type Tag = (std::ops::Range<usize>, String);
+pub(crate) type Tag = (std::ops::Range<usize>, String);
 
 impl MentionDraft {
+    /// [`Self::sync_at`] when the place of the edit is not known.
     pub(crate) fn sync(&mut self, account: &str, thread: &str, text: &str) {
+        self.sync_at(account, thread, text, None);
+    }
+
+    /// Follow the draft to `text`; another account or conversation switches to its own tags.
+    ///
+    /// Repeated text can hide where the edit was: `@An @An ` becomes `@An ` whichever name is
+    /// deleted. `cursor`, the character position after the edit, settles it; without it a tag
+    /// is kept only when the first and the last place the edit can start agree on it.
+    pub(crate) fn sync_at(&mut self, account: &str, thread: &str, text: &str, cursor: Option<usize>) {
         if self.owner.0 != account || self.owner.1 != thread {
             let owner = (account.to_owned(), thread.to_owned());
             let (parked_text, parked_ranges) = self.parked.remove(&owner).unwrap_or_default();
@@ -29,33 +39,85 @@ impl MentionDraft {
         }
         let old: Vec<char> = self.text.chars().collect();
         let new: Vec<char> = text.chars().collect();
+        let shorter = old.len().min(new.len());
         let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
-        let suffix = old[prefix..]
-            .iter()
-            .rev()
-            .zip(new[prefix..].iter().rev())
-            .take_while(|(a, b)| a == b)
-            .count();
-        let old_end = old.len() - suffix;
-        let new_end = new.len() - suffix;
-        self.ranges.retain_mut(|(range, _)| {
-            if range.end <= prefix {
-                true
-            } else if range.start >= old_end {
-                range.start = range.start - old_end + new_end;
-                range.end = range.end - old_end + new_end;
-                true
-            } else {
-                false
-            }
-        });
+        let suffix = old.iter().rev().zip(new.iter().rev()).take_while(|(a, b)| a == b).count();
+        let kept = shorter.min(prefix + suffix);
+        let (removed, added) = (old.len() - kept, new.len() - kept);
+        let first = kept - suffix.min(kept);
+        let at_cursor = cursor
+            .and_then(|at| at.checked_sub(added))
+            .filter(|start| (first..=prefix).contains(start));
+        let after = |start: usize| -> Vec<Tag> {
+            self.ranges
+                .iter()
+                .filter_map(|(range, uid)| {
+                    let moved = if range.end <= start {
+                        range.clone()
+                    } else if range.start >= start + removed {
+                        range.start - removed + added..range.end - removed + added
+                    } else {
+                        return None;
+                    };
+                    Some((moved, uid.clone()))
+                })
+                .collect()
+        };
+        let mut ranges = after(at_cursor.unwrap_or(prefix));
+        if at_cursor.is_none() && first < prefix {
+            let earliest = after(first);
+            ranges.retain(|tag| earliest.contains(tag));
+        }
+        self.ranges = ranges;
         self.text = text.to_owned();
+    }
+
+    /// Replace the draft with `text` and its known `tags`.
+    pub(crate) fn restore(&mut self, text: &str, tags: Vec<Tag>) {
+        self.text = text.to_owned();
+        self.ranges = tags;
+    }
+
+    /// Tag member `uid` from outside the composer: keep their tag, else use an `@name` already
+    /// typed, else append one.
+    pub(crate) fn tag_member(&mut self, text: &mut String, name: &str, uid: &str) {
+        let (account, thread) = self.owner.clone();
+        self.sync(&account, &thread, text);
+        if self.ranges.iter().any(|(_, tagged)| tagged == uid) {
+            return;
+        }
+        let label: Vec<char> = format!("@{name}").chars().collect();
+        let chars: Vec<char> = text.chars().collect();
+        let typed = (0..chars.len()).find(|&start| {
+            let end = start + label.len();
+            let in_word = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric());
+            chars[start..].starts_with(&label)
+                && !in_word(chars.get(end))
+                && !in_word(start.checked_sub(1).and_then(|before| chars.get(before)))
+                && self.ranges.iter().all(|(r, _)| r.end <= start || end <= r.start)
+        });
+        let start = typed.unwrap_or_else(|| {
+            if chars.last().is_some_and(|c| !c.is_whitespace()) {
+                text.push(' ');
+            }
+            let start = text.chars().count();
+            text.push_str(&format!("@{name} "));
+            self.sync_at(&account, &thread, text, Some(text.chars().count()));
+            start
+        });
+        self.confirm(text, start, start + label.len(), uid);
     }
 
     pub(crate) fn confirm(&mut self, text: &str, start: usize, end: usize, uid: &str) {
         let (account, thread) = self.owner.clone();
         self.sync(&account, &thread, text);
+        self.ranges.retain(|(range, _)| range.start != start);
         self.ranges.push((start..end, uid.to_owned()));
+    }
+
+    /// Copy of the tags, for [`Self::restore`].
+    pub(crate) fn snapshot(&self) -> Vec<Tag> {
+        self.ranges.clone()
     }
 
     /// Confirmed tags of the current draft: character range and user ID.

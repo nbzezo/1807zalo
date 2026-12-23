@@ -143,3 +143,44 @@ fn tags_keep_their_user_and_survive_a_visit_to_another_conversation() {
     draft.sync("a", "g", "");
     assert!(tags(&draft).is_empty());
 }
+
+#[test]
+fn deleting_one_of_two_equal_names_keeps_the_other_member() {
+    let start = || {
+        let mut d = MentionDraft::default();
+        d.restore("@An @An ", vec![(0..3, "100".into()), (4..7, "200".into())]);
+        d
+    };
+    let left = |d: &MentionDraft| d.snapshot().into_iter().map(|(_, uid)| uid).collect::<Vec<_>>();
+    let mut draft = start();
+    draft.sync_at("", "", "@An ", Some(0));
+    assert_eq!(draft.snapshot(), [(0..3, "200".to_string())]);
+    let mut draft = start();
+    draft.sync_at("", "", "@An ", Some(4));
+    assert_eq!(draft.snapshot(), [(0..3, "100".to_string())]);
+    let mut draft = start();
+    draft.sync("", "", "@An ");
+    assert!(left(&draft).is_empty(), "an unclear edit tags nobody rather than the wrong member");
+    // The same member twice: either way one tag is left.
+    let mut draft = MentionDraft::default();
+    draft.restore("@An @An ", vec![(0..3, "100".into()), (4..7, "100".into())]);
+    draft.sync("", "", "@An ");
+    assert_eq!(left(&draft), ["100"]);
+}
+
+#[test]
+fn tagging_from_the_profile_card_uses_the_right_text() {
+    let run = |text: &str, tags| {
+        let (mut draft, mut text) = (MentionDraft::default(), text.to_string());
+        draft.restore(&text, tags);
+        draft.tag_member(&mut text, "An", "200");
+        (text, draft.snapshot())
+    };
+    let an = |range| (range, "200".to_string());
+    assert_eq!(run("", vec![]), ("@An ".into(), vec![an(0..3)]));
+    assert_eq!(run("ơi @An nhé", vec![]), ("ơi @An nhé".into(), vec![an(3..6)]));
+    assert_eq!(run("@Anna", vec![]), ("@Anna @An ".into(), vec![an(6..9)]));
+    assert_eq!(run("@An ", vec![an(0..3)]), ("@An ".into(), vec![an(0..3)]));
+    let other = (0..3, "100".to_string());
+    assert_eq!(run("@An ", vec![other.clone()]), ("@An @An ".into(), vec![other, an(4..7)]));
+}
