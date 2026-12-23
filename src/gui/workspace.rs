@@ -6058,14 +6058,21 @@ impl ZaloGuiApp {
                                         ui.add_space(8.0);
                                         // Row 1: Tin nhắn tự xóa
                                         let vanish_sub = match d_vanish {
-                                            Some(v) if v.duration_sec > 0 => format!(
-                                                "Đang bật ({} giây)",
-                                                v.duration_sec
-                                            ),
-                                            _ if d_is_group => {
-                                                "Chỉ dành cho trưởng nhóm".to_string()
+                                            Some(v) if v.duration_sec > 0 => {
+                                                match crate::chat::VANISH_DURATIONS
+                                                    .iter()
+                                                    .find(|(dur, _)| *dur == v.duration_sec)
+                                                {
+                                                    Some((_, label)) => {
+                                                        format!("Đang bật ({label}) · Chỉ ẩn phía bạn")
+                                                    }
+                                                    None => format!(
+                                                        "Đang bật ({} giây) · Chỉ ẩn phía bạn",
+                                                        v.duration_sec
+                                                    ),
+                                                }
                                             }
-                                            _ => "Không tự xóa".to_string(),
+                                            _ => "Đang tắt · Chỉ ẩn phía bạn".to_string(),
                                         };
                                         let v_resp = clickable_full_row(ui, pal, |ui| {
                                             ui.label(
@@ -7254,9 +7261,10 @@ impl ZaloGuiApp {
                                     } else {
                                         pal.text_secondary
                                     };
-                                    draw_icon_hourglass(
+                                    draw_lucide_icon(
                                         ui.painter(),
                                         vanish_rect.center(),
+                                        lucide::TIMER,
                                         16.5,
                                         vanish_col,
                                     );
@@ -7350,9 +7358,9 @@ impl ZaloGuiApp {
                                                         }
                                                         super::responsive::HeaderAction::Vanish => {
                                                             let lbl = if vanish_on {
-                                                                format!("{}  Tin nhắn tự xoá: Đang bật", lucide::CLOCK)
+                                                                format!("{}  Tin nhắn tự xoá: Đang bật", lucide::TIMER)
                                                             } else {
-                                                                format!("{}  Tin nhắn tự xoá", lucide::CLOCK)
+                                                                format!("{}  Tin nhắn tự xoá", lucide::TIMER)
                                                             };
                                                             if ui.button(lbl).clicked() {
                                                                 self.vanish_picker_open = !self.vanish_picker_open;

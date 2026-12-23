@@ -1616,20 +1616,6 @@ pub(super) fn draw_icon_feed(painter: &egui::Painter, center: Pos2, size: f32, c
     );
 }
 
-pub(super) fn draw_icon_hourglass(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
-    let hw = (size * 0.32).max(4.0);
-    let hh = (size * 0.42).max(5.5);
-    let sw = (size * 0.095).clamp(1.3, 1.8);
-    let top_l = Pos2::new(center.x - hw, center.y - hh);
-    let top_r = Pos2::new(center.x + hw, center.y - hh);
-    let bot_l = Pos2::new(center.x - hw, center.y + hh);
-    let bot_r = Pos2::new(center.x + hw, center.y + hh);
-    painter.line_segment([top_l, top_r], Stroke::new(sw, color));
-    painter.line_segment([bot_l, bot_r], Stroke::new(sw, color));
-    painter.line_segment([top_l, bot_r], Stroke::new(sw, color));
-    painter.line_segment([top_r, bot_l], Stroke::new(sw, color));
-}
-
 pub(super) fn draw_icon_drawer(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
     // Icon ⓘ to rõ thay vì PANEL_RIGHT mờ khó thấy.
     draw_lucide_icon(painter, center, lucide::INFO, size * 1.15, color);
