@@ -5,9 +5,12 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-23
+
 ### Thay đổi
 
 - **Menu chuột phải của tin nhắn gọn và rõ hơn**: Các mục được xếp lại theo nhóm: trả lời và sao chép, thao tác với ảnh/tệp, ghim và lưu, tạo ghi chú/công việc/lịch hẹn, cuối cùng là thu hồi và xóa. Công việc và lịch hẹn có biểu tượng riêng. Mục "Hẹn giờ / Nhắc hẹn" đổi tên thành **Hẹn giờ gửi tin nhắc…** vì mục này gửi tin vào hội thoại; muốn nhắc riêng mình, dùng **Nhắc tôi về tin này**.
+- **Thêm thành viên nhóm**: Nút **Thêm thành viên** trong thông tin nhóm mở thẳng hộp mời, thay vì chỉ mở danh sách thành viên. Số thành viên hiện ngay ở tiêu đề mục.
 
 ### Sửa lỗi
 
