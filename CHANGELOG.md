@@ -9,6 +9,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 - **Bấm vào tên được gắn (@)**: Mở đúng hồ sơ của người được gắn khi trong tin có hai người trùng tên, và trong tin có liên kết.
 - **Gắn tên khi xóa bớt rồi gửi ngay**: Xóa một trong hai tên giống nhau rồi gửi liền vẫn giữ đúng người còn lại.
+- **Đồng bộ từ điện thoại không còn bỏ sót tin ở giữa**: Trước đây, nếu ứng dụng vừa mở lại đã nhận vài tin mới thì lần đồng bộ sau bỏ qua các tin đến trong lúc tắt máy. Nay mỗi hội thoại được lấy tiếp từ lần đồng bộ hoàn tất gần nhất; hội thoại chưa từng đồng bộ được lấy từ đầu.
 
 ## [0.24.0] - 2026-12-23
 

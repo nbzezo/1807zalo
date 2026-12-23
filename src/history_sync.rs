@@ -1797,6 +1797,24 @@ async fn resolve_discovered_conversations(
     targets
 }
 
+/// Store the marks of a completely delivered query chunk. A failure is only logged: the next
+/// phone sync then asks for the same messages again.
+///
+/// Call only for the full stage with no batch still importing: the preview stage fetches just
+/// the newest messages, and a pending import may yet fail.
+async fn save_phone_sync_marks(uin: &str, marks: Vec<(String, Option<i64>)>) {
+    let uin = uin.to_string();
+    let saved = tokio::task::spawn_blocking(move || {
+        chat::with_account_storage_lock(|| {
+            MessageStore::open(&store::db_path_for_account(&uin))?.advance_phone_sync_marks(&marks)
+        })
+    })
+    .await;
+    if let Err(e) = saved.map_err(anyhow::Error::from).and_then(|r| r) {
+        crate::logger::log_error("history_sync::save_phone_sync_marks", &e.to_string());
+    }
+}
+
 /// Synchronize messages and retain non-fatal endpoint failures for the completion event.
 ///
 /// # Errors
@@ -2083,25 +2101,40 @@ where
             }
 
             let db_for_bounds = store::db_path_for_account(&uin);
-            let local_bounds = tokio::task::spawn_blocking(move || {
-                MessageStore::open(&db_for_bounds)
-                    .and_then(|st| st.thread_ts_bounds())
-                    .unwrap_or_default()
+            let (local_bounds, sync_marks) = tokio::task::spawn_blocking(move || {
+                let Ok(st) = MessageStore::open(&db_for_bounds) else {
+                    return Default::default();
+                };
+                let bounds = st.thread_ts_bounds().unwrap_or_default();
+                let marks = st.phone_sync_marks().unwrap_or_else(|e| {
+                    crate::logger::log_error("history_sync::phone_sync_marks", &e.to_string());
+                    bounds.iter().map(|(id, &(_, max_ts))| (id.clone(), max_ts)).collect()
+                });
+                (bounds, marks)
             })
             .await
             .unwrap_or_default();
 
             let mut preview_queries = Vec::new();
             let mut full_queries = Vec::new();
+            let mut completed_marks = std::collections::HashMap::new();
             for target in &targets {
-                let (from_ts, is_incremental) = local_bounds
-                    .get(&target.thread_id)
-                    .copied()
-                    .filter(|&(_, max_ts)| max_ts > 0)
-                    .map_or((0_i64, false), |(_, max_ts)| (max_ts.saturating_add(1), true));
-                if is_incremental && target.remote_last_ts > 0 && from_ts > target.remote_last_ts {
+                let newest_stored = local_bounds.get(&target.thread_id).map(|&(_, max_ts)| max_ts);
+                let from_ts = crate::phone_sync_marks::sync_from_ts(
+                    newest_stored,
+                    sync_marks.get(&target.thread_id).copied(),
+                );
+                if crate::phone_sync_marks::nothing_newer_on_phone(from_ts, target.remote_last_ts) {
                     continue;
                 }
+                completed_marks.insert(
+                    target.partition.clone(),
+                    crate::phone_sync_marks::completed_mark(
+                        &target.thread_id,
+                        newest_stored,
+                        target.remote_last_ts,
+                    ),
+                );
                 preview_queries.push(Sync2QuerySpec {
                     partition: target.partition.clone(),
                     from: from_ts,
@@ -2179,6 +2212,16 @@ where
                                     V2SessionWaitOutcome::Fulfilled => {
                                         protocol = PhoneSyncProtocol::V2;
                                         fulfilled_message_chunks += 1;
+                                        if stage_idx == 1 && sync_v2_inflight_count() == 0 {
+                                            save_phone_sync_marks(
+                                                &uin,
+                                                crate::phone_sync_marks::marks_for_chunk(
+                                                    chunk,
+                                                    &completed_marks,
+                                                ),
+                                            )
+                                            .await;
+                                        }
                                         consecutive_chunk_timeouts = 0;
                                         consecutive_ws_recoveries = 0;
                                         break;

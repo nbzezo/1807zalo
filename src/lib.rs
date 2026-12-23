@@ -41,6 +41,7 @@ pub mod local_backup;
 pub mod location;
 pub mod logger;
 pub mod labels;
+pub mod phone_sync_marks;
 pub mod personal_notes;
 pub mod note_blocks;
 pub mod note_filter;

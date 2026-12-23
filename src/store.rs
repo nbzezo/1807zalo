@@ -912,6 +912,7 @@ impl MessageStore {
         };
         Self::ensure_fts_schema(conn);
         Self::ensure_tombstone_schema_logged(conn);
+        Self::ensure_phone_sync_marks_logged(conn);
         Ok(report)
     }
 
@@ -1049,6 +1050,32 @@ impl MessageStore {
     fn ensure_tombstone_schema_logged(conn: &Connection) {
         if let Err(e) = Self::ensure_tombstone_schema(conn) {
             crate::logger::log_error("store::tombstones", &format!("schema not created: {e}"));
+        }
+    }
+
+    /// Create and seed [`crate::phone_sync_marks`] when absent; `user_version` is not bumped, so
+    /// older versions still open the database. A failure is logged and retried on the next open.
+    /// The table is checked again under the write lock: another connection may have created it.
+    fn ensure_phone_sync_marks_logged(conn: &Connection) {
+        let run = || -> Result<()> {
+            if Self::table_exists(conn, "phone_sync_marks")? {
+                return Ok(());
+            }
+            conn.execute_batch("BEGIN IMMEDIATE")?;
+            let created = (|| -> Result<()> {
+                if !Self::table_exists(conn, "phone_sync_marks")? {
+                    conn.execute_batch(crate::phone_sync_marks::CREATE_AND_SEED_SQL)?;
+                }
+                conn.execute_batch("COMMIT")?;
+                Ok(())
+            })();
+            if created.is_err() {
+                let _ = conn.execute_batch("ROLLBACK");
+            }
+            created
+        };
+        if let Err(e) = run() {
+            crate::logger::log_error("store::phone_sync_marks", &format!("schema not created: {e}"));
         }
     }
 
@@ -4418,6 +4445,39 @@ impl MessageStore {
             out.insert(row.0, (row.1, row.2));
         }
         Ok(out)
+    }
+
+    /// Per `thread_id`, the time up to which a phone sync delivered everything
+    /// (see [`crate::phone_sync_marks`]).
+    ///
+    /// # Errors
+    /// Returns an error if the SQLite query fails.
+    pub fn phone_sync_marks(&self) -> Result<std::collections::HashMap<String, i64>> {
+        let mut stmt = self.conn.prepare("SELECT thread_id, synced_to_ts FROM phone_sync_marks")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
+    }
+
+    /// Move the phone sync marks of completely delivered threads forward, never back. `None`
+    /// uses the newest stored message; a thread with none stays unmarked.
+    ///
+    /// # Errors
+    /// Returns the SQLite error; no mark is changed then.
+    pub fn advance_phone_sync_marks(&mut self, marks: &[(String, Option<i64>)]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for (thread_id, to) in marks {
+            tx.execute(
+                "INSERT INTO phone_sync_marks (thread_id, synced_to_ts)
+                 SELECT ?1, v FROM (SELECT COALESCE(?2,
+                     (SELECT MAX(ts) FROM messages WHERE thread_id = ?1 AND ts > 0)) AS v)
+                 WHERE v > 0
+                 ON CONFLICT(thread_id) DO UPDATE SET
+                     synced_to_ts = max(synced_to_ts, excluded.synced_to_ts)",
+                params![thread_id, to],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Id of the oldest stored server message in a thread, where a history sync resumes from.
