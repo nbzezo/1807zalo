@@ -97,6 +97,7 @@ Trên macOS và Linux, mở app từ menu ứng dụng hay từ terminal ở b�
     - Đổi riêng từng cuộc trò chuyện trong **Thông tin hội thoại → Lưu tệp lên Drive**. **Luôn lưu** lấy cả các tệp cũ còn tải được từ Zalo.
     - Tệp lớn hơn 100 MB được hỏi trước; đổi ngưỡng và cách xử lý trong Cài đặt.
     - Thẻ tài liệu luôn cho biết tệp đã lên Drive hay chưa. Tệp chưa lưu có nút **Lưu lên Drive** trên thẻ; với ảnh, video và tin thoại, nút hiện khi rê chuột. Nếu chưa bật tính năng, nút này dẫn tới phần thiết lập và tệp được lưu sau khi bật xong.
+    - Tài liệu và video bạn đã gửi, mở hoặc lưu về máy được đưa lên từ chính tệp trên máy, nếu tệp chưa bị sửa. Nếu máy chưa có, ứng dụng tải từ Zalo về trước. Nếu vẫn không lưu được, bấm **Mở** hoặc **Lưu về máy** rồi **Thử lại**.
     - **Thông tin hội thoại** cho biết bao nhiêu tệp đang chờ. Bấm **Tải lên ngay** để không phải đợi lịch; tệp lớn vẫn được hỏi trước.
     - Tệp đã lên Drive có dòng **Trên Drive**. Bấm mở, phát hoặc lưu như bình thường: ứng dụng dùng bản trên máy trước, rồi tới Drive, sau cùng là Zalo. Không cần nhập lại mật khẩu. Bấm **Dừng** để hủy tải.
     - Ảnh cũ không còn trên Zalo hiện ô **Ảnh nằm trên Google Drive**; nhấn vào để tải về. Ứng dụng không tự tải các ảnh này khi bạn cuộn qua.

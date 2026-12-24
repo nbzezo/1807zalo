@@ -1724,9 +1724,12 @@ impl Session {
         )
     }
 
-    /// [`Self::download_client`] for files fetched without the user asking: it only follows
-    /// redirects to hosts of Zalo.
-    pub fn media_store_client(&self) -> Result<Client> {
+    /// Client for a file that goes to Drive. One the user `asked` for is fetched as "Mở" does;
+    /// otherwise only redirects to hosts of Zalo are followed.
+    pub fn media_store_client(&self, asked: bool) -> Result<Client> {
+        if asked {
+            return self.download_client();
+        }
         build_http_client_inner(
             &self.jar,
             self.proxy_url.as_deref(),

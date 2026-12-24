@@ -8457,6 +8457,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     .await
                     {
                         Ok((_resp, cm)) => {
+                            super::drive_files::remember_sent_file(&origin.uin, &cm, &path).await;
                             let _ = gui_tx_clone.send(GuiEvent::AttachmentSent {
                                 origin: origin.clone(),
                                 thread_id: to_id.clone(),
@@ -11958,6 +11959,8 @@ impl DownloadReporter {
 struct HttpFetch {
     client: reqwest::Client,
     url: String,
+    /// Host of a redirect the client may not follow.
+    refused: Option<String>,
 }
 
 impl crate::download::Fetch for HttpFetch {
@@ -11969,7 +11972,10 @@ impl crate::download::Fetch for HttpFetch {
                 .header(reqwest::header::IF_RANGE, r.etag);
         }
         Box::pin(async move {
-            let resp = req.send().await.map_err(|e| e.without_url().to_string())?;
+            let resp = req.send().await.map_err(|e| {
+                self.refused = crate::endpoints::refused_redirect_host(&e);
+                e.without_url().to_string()
+            })?;
             let header = |name: reqwest::header::HeaderName| {
                 resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned)
             };
@@ -12029,6 +12035,11 @@ async fn download_client_for(
     })
 }
 
+/// Why a file on a server that is not known as one of Zalo was not fetched unasked.
+pub(super) fn other_host(host: &str) -> String {
+    format!("Tệp nằm ở máy chủ khác ({host}), bấm Thử lại để vẫn lưu")
+}
+
 /// Fetch one file of the Drive store into `dir`, stopping as soon as it turns out larger than
 /// `limit`.
 pub(super) async fn fetch_for_store(
@@ -12048,8 +12059,12 @@ pub(super) async fn fetch_for_store(
             let _ = stop.send(true);
         }
     };
-    let mut fetch = HttpFetch { client, url };
+    let mut fetch = HttpFetch { client, url, refused: None };
     let done = crate::download::download(&mut fetch, dir, "original".into(), &mut cancel, &mut watch_size).await;
+    if let Some(host) = fetch.refused {
+        crate::logger::log_error("drive_files::fetch", &format!("redirect to {host} not followed"));
+        return Err(FetchError::Other(other_host(&host)));
+    }
     match (done, too_large) {
         (_, Some(size)) => Err(FetchError::TooLarge(size)),
         (Ok((_, path)), None) => Ok(path),
@@ -12091,7 +12106,7 @@ async fn download_attachment_with_original_name(
     .map_err(|e| format!("Lỗi tác vụ kiểm tra thư mục tải về: {e}"))??;
 
     let clean_name = crate::chat::resolve_attachment_file_name(Some(file_name), file_name, url);
-    let mut fetch = HttpFetch { client, url: url.to_owned() };
+    let mut fetch = HttpFetch { client, url: url.to_owned(), refused: None };
     let mut on_progress = |n: u64, total: Option<u64>| reporter.report(n, total);
     crate::download::download(&mut fetch, target_dir, clean_name, &mut cancel, &mut on_progress)
         .await

@@ -6669,6 +6669,7 @@ impl ZaloGuiApp {
         match res {
             Ok((_, path)) => {
                 self.downloaded_files.record(url, path.as_str());
+                self.remember_saved_file(url, path);
                 if self.downloaded_files.take_reveal(url) {
                     reveal_in_file_manager(path);
                 }

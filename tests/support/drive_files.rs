@@ -561,6 +561,73 @@ fn an_upgrade_lists_the_live_files_that_were_missed() {
     assert_eq!(kinds(&db.conn).len(), 6, "the new trigger replaced the old one");
 }
 
+/// A file the user sent or saved goes up from there; one that was changed since does not.
+#[test]
+fn the_users_own_copy_comes_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("nginx-audio.log");
+    std::fs::write(&own, "gốc").unwrap();
+    let mut photo = message("3", "an", "chat.photo", 3);
+    photo.raw_json = r#"{"link_url":"https://file.zdn.vn/1"}"#.into();
+    let db = memory(&[message("1", "an", "share.file", 1), message("2", "an", "share.file", 2), photo]);
+    let local = |id| drive_store::origin(&db.conn, id).unwrap().local;
+    assert!(local("1").is_none());
+    drive_store::record_failure(&db.conn, "1", "lỗi", 1_000, true).unwrap();
+    drive_store::remember_source(&db.conn, &["https://file.zdn.vn/1", ""], &own).unwrap();
+    let next: i64 = db.conn.query_row("SELECT next_try FROM drive_items WHERE msg_id = '1'", [], |r| r.get(0)).unwrap();
+    assert_eq!(next, 0, "a file that failed is tried again at once");
+    let found = local("1").unwrap();
+    assert_eq!((found.path.clone(), found.bytes), (own.clone(), 5));
+    let copy = dir.path().join("bản sao");
+    assert!(found.copy_to(&copy));
+    assert_eq!(std::fs::read(&copy).unwrap(), "gốc".as_bytes());
+    assert!(local("2").is_none(), "another message");
+    assert!(local("3").is_none(), "a saved photo may be a smaller one");
+    drive_store::remember_source(&db.conn, &["2"], &own).unwrap();
+    assert!(local("2").is_some(), "a sent file is known by its message id");
+    std::fs::write(&own, "đã sửa").unwrap();
+    assert!(local("1").is_none() && local("2").is_none());
+    let late = dir.path().join("muộn");
+    assert!(!found.copy_to(&late) && !late.exists());
+}
+
+/// A server that sends every request on to `/tep`, on the same machine, which is not a Zalo host.
+fn redirecting_server() -> String {
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut request = [0u8; 4096];
+            let read = stream.read(&mut request).unwrap();
+            let answer = if request[..read].starts_with(b"GET /tep ") {
+                "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nlog"
+            } else {
+                "HTTP/1.1 302 Found\r\nLocation: /tep\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            };
+            stream.write_all(answer.as_bytes()).unwrap();
+        }
+    });
+    address
+}
+
+/// A refused redirect is told apart from a missing connection; asking for the file follows it, as
+/// opening the file does.
+#[test]
+fn another_host_is_only_followed_when_the_user_asked() {
+    let session = zalo_rust::session::Session::new(false, false, false).unwrap();
+    let address = redirecting_server();
+    runtime().block_on(async {
+        let refused = session.media_store_client(false).unwrap().get(&address).send().await.unwrap_err();
+        assert_eq!(zalo_rust::endpoints::refused_redirect_host(&refused).as_deref(), Some("127.0.0.1"));
+        let found = session.media_store_client(true).unwrap().get(&address).send().await.unwrap();
+        assert_eq!(found.text().await.unwrap(), "log");
+        let offline = session.media_store_client(true).unwrap().get("http://127.0.0.1:1/").send().await.unwrap_err();
+        assert!(zalo_rust::endpoints::refused_redirect_host(&offline).is_none());
+    });
+}
+
 #[test]
 fn only_links_of_zalo_are_fetched_unasked() {
     let mut own = message("1", "an", "chat.photo", 1);
@@ -575,6 +642,8 @@ fn only_links_of_zalo_are_fetched_unasked() {
     let urls = |id| drive_store::origin(&db.conn, id).unwrap().urls;
     assert_eq!(urls("1"), ["https://photo.zdn.vn/goc.jpg", "https://photo.zdn.vn/nho.jpg"]);
     assert!(urls("2").is_empty() && urls("3").is_empty());
+    let link = |id| drive_store::origin(&db.conn, id).unwrap().link;
+    assert_eq!(link("2").as_deref(), Some("https://zdn.vn.example.com/a"), "known, for when the user asks");
     assert_eq!(urls("4").len(), 1);
 }
 

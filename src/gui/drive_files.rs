@@ -278,7 +278,7 @@ async fn open_document(
     if reason == crate::local_backup::CANCELLED || !crate::endpoints::is_zalo_media_url(url) {
         return Err(reason);
     }
-    let client = session.lock().await.media_store_client().map_err(|_| reason.clone())?;
+    let client = session.lock().await.media_store_client(true).map_err(|_| reason.clone())?;
     tokio::fs::create_dir_all(&dir).await.map_err(|_| reason.clone())?;
     let path = worker::fetch_for_store(client, url.to_owned(), dir, u64::MAX).await.map_err(|_| reason.clone())?;
     tokio::fs::rename(&path, &target).await.map_err(|_| reason)?;
@@ -567,10 +567,7 @@ async fn download_playback(url: &str, target: &Path, max: u64) -> Result<(), Str
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return Err("Tin nhắn chưa có liên kết tệp".into());
     }
-    let proxy = tokio::task::spawn_blocking(applied_proxy_blocking).await.ok().flatten().ok_or(FAILED)?;
-    let client = crate::session::proxied_client_builder(proxy.as_deref())
-        .and_then(|b| Ok(b.connect_timeout(Duration::from_secs(20)).read_timeout(Duration::from_secs(30)).build()?))
-        .map_err(|_| FAILED)?;
+    let client = playback_client(true).await.ok_or(FAILED)?;
     let dir = target.parent().ok_or(FAILED)?.join(format!(".tai_{}", crate::crypto::md5_hex(url)));
     let _ = tokio::fs::remove_dir_all(&dir).await;
     tokio::fs::create_dir_all(&dir).await.map_err(|_| "Không ghi được tệp vào máy")?;
@@ -594,7 +591,26 @@ pub(super) async fn open_stored(session: Arc<tokio::sync::Mutex<Session>>, tx: G
     repaint();
 }
 
-/// Read the original of a message again: from a restored Zalo backup, else from Zalo.
+/// Note which file on this machine was sent as `message`, so that it goes to Drive from there.
+/// Photos are left out: Zalo re-encodes them.
+pub(super) async fn remember_sent_file(uin: &str, message: &ChatMessage, path: &Path) {
+    use crate::message_model::MessageKind;
+    if !matches!(message.kind, MessageKind::File | MessageKind::Video) || !crate::account_manager::is_safe_uin(uin) {
+        return;
+    }
+    let db = crate::store::db_path_for_account(uin);
+    let link = message.link_url.clone().unwrap_or_default();
+    let (id, client, path) = (message.id.clone(), message.client_message_id.clone(), path.to_owned());
+    let noted = tokio::task::spawn_blocking(move || {
+        drive_store::remember_source(&drive_store::connect(Path::new(&db))?, &[&id, &client, &link], &path)
+    });
+    if let Ok(Err(error)) = noted.await {
+        crate::logger::log_error("drive_files::sent", &error.to_string());
+    }
+}
+
+/// Read the original of a message again: from a restored Zalo backup, else from the user's own
+/// copy, else from Zalo.
 async fn fetch(
     session: &tokio::sync::Mutex<Session>,
     origin: &AccountStamp,
@@ -606,27 +622,69 @@ async fn fetch(
     if from.restored {
         return restored_file(&origin.uin, &item.msg_id, &dir, limit);
     }
-    if from.urls.is_empty() {
+    let video = item.kind == drive_store::Kind::Video;
+    let played = from.link.as_deref().filter(|_| video).map(|link| {
+        crate::storage_manager::media_account_dir(&origin.uin).join("videos").join(drive_local::video_name(link))
+    });
+    let target = dir.join("local");
+    let copy = target.clone();
+    let copied = tokio::task::spawn_blocking(move || {
+        let played = played.and_then(|path| drive_store::LocalSource::read(&path)).filter(|file| file.bytes > 0);
+        let sources = from.local.into_iter().chain(played);
+        sources.map(|source| (source.bytes, source.bytes > limit || source.copy_to(&copy))).find(|(_, usable)| *usable)
+    });
+    match copied.await.ok().flatten() {
+        Some((bytes, _)) if bytes > limit => return Err(FetchError::TooLarge(bytes)),
+        Some(_) if !is_error_page(&target, item.kind) => return Ok(target),
+        _ => {}
+    }
+    let mut urls = from.urls;
+    if let Some(link) = from.link.filter(|link| !urls.contains(link)) {
+        if item.forced {
+            urls.push(link);
+        } else if urls.is_empty() {
+            let host = reqwest::Url::parse(&link).ok().and_then(|url| url.host_str().map(str::to_owned));
+            return Err(FetchError::Other(worker::other_host(&host.unwrap_or_default())));
+        }
+    }
+    if urls.is_empty() {
         return Err(FetchError::Other("Tin nhắn chưa có liên kết tệp".into()));
     }
-    let client = {
+    let mut clients = Vec::new();
+    if video {
+        clients.extend(playback_client(item.forced).await);
+    }
+    {
         let session = session.lock().await;
         if session.login.as_ref().is_none_or(|login| login.uin != origin.uin) {
             return Err(FetchError::Offline);
         }
-        session.media_store_client().map_err(|_| FetchError::Offline)?
-    };
+        clients.push(session.media_store_client(item.forced).map_err(|_| FetchError::Offline)?);
+    }
     let mut failure = FetchError::Gone;
-    for url in from.urls {
-        match worker::fetch_for_store(client.clone(), url, dir.clone(), limit).await {
-            Ok(path) if is_error_page(&path, item.kind) => {}
-            Err(FetchError::Gone) => {}
-            Err(FetchError::TooLarge(bytes)) => return Err(FetchError::TooLarge(bytes)),
-            Err(other) => failure = other,
-            Ok(path) => return Ok(path),
+    for url in urls {
+        for client in &clients {
+            match worker::fetch_for_store(client.clone(), url.clone(), dir.clone(), limit).await {
+                Ok(path) if is_error_page(&path, item.kind) => {}
+                Err(FetchError::Gone) => {}
+                Err(FetchError::TooLarge(bytes)) => return Err(FetchError::TooLarge(bytes)),
+                Err(other) => failure = other,
+                Ok(path) => return Ok(path),
+            }
         }
     }
     Err(failure)
+}
+
+/// Client that plays videos: the proxy of the account, without its cookies. The video servers
+/// answer it where they may refuse the one of the session.
+async fn playback_client(asked: bool) -> Option<reqwest::Client> {
+    let proxy = tokio::task::spawn_blocking(applied_proxy_blocking).await.ok().flatten()?;
+    let mut client = crate::session::proxied_client_builder(proxy.as_deref()).ok()?;
+    if !asked {
+        client = client.redirect(crate::endpoints::zalo_media_redirect_policy());
+    }
+    client.connect_timeout(Duration::from_secs(20)).read_timeout(Duration::from_secs(30)).build().ok()
 }
 
 /// Whether a server sent a web page in place of a photo, video or voice message.
@@ -1080,6 +1138,18 @@ impl ZaloGuiApp {
             ctx.request_repaint();
             Ok(())
         });
+    }
+
+    /// Note where the attachment at `url` was saved, so that it goes to Drive from there.
+    pub(super) fn remember_saved_file(&self, url: &str, path: &str) {
+        if url.starts_with("http") {
+            let (url, path) = (url.to_owned(), PathBuf::from(path));
+            self.drive_store_job("gui::drive_files_source", move |conn| {
+                drive_store::remember_source(conn, &[&url], &path)?;
+                wake(false);
+                Ok(DriveFilesEvent::Local)
+            });
+        }
     }
 
     /// Change the catalogue, then let the uploader look again.

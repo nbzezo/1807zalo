@@ -195,4 +195,4 @@ impl Sync<'_> {
 }
 
 /// A chat file could not be fetched because there is no connection.
-pub const NO_CONNECTION: &str = "Chưa có kết nối, sẽ thử lại sau";
+pub const NO_CONNECTION: &str = "Chưa kết nối được tới Zalo, sẽ thử lại sau";

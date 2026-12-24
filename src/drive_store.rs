@@ -101,6 +101,12 @@ pub(crate) const SCHEMA: &str = concat!(
         thread_id TEXT PRIMARY KEY,
         choice TEXT NOT NULL
     ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS drive_sources (
+        key TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
+        bytes INTEGER NOT NULL,
+        modified INTEGER NOT NULL
+    ) WITHOUT ROWID;
     CREATE TRIGGER IF NOT EXISTS drive_items_added AFTER INSERT ON messages
     BEGIN
         "#, list_new_file!(), r#"
@@ -682,8 +688,89 @@ pub fn unused(conn: &Connection) -> Result<Vec<(String, String)>> {
 pub struct Origin {
     /// Links, best quality first; only hosts of Zalo.
     pub urls: Vec<String>,
+    /// The link that opening or playing the message uses, whatever its host.
+    pub link: Option<String>,
     /// The content is in this database, from a restored Zalo backup.
     pub restored: bool,
+    /// The user's own copy on this machine, unchanged since it was sent or saved.
+    pub local: Option<LocalSource>,
+}
+
+/// A file outside the app's folders that a message came from or was saved to. Size and time tell
+/// whether it is still the same content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalSource {
+    pub path: std::path::PathBuf,
+    pub bytes: u64,
+    modified: i64,
+}
+
+impl LocalSource {
+    /// The file at `path` as it is now; `None` when there is none.
+    #[must_use]
+    pub fn read(path: &Path) -> Option<Self> {
+        let meta = fs::metadata(path).ok().filter(fs::Metadata::is_file)?;
+        let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some(Self { path: path.to_owned(), bytes: meta.len(), modified: i64::try_from(modified.as_micros()).ok()? })
+    }
+
+    /// Copy the content to `target`; `false` when the file changed meanwhile or cannot be read.
+    #[must_use]
+    pub fn copy_to(&self, target: &Path) -> bool {
+        let unchanged = || Self::read(&self.path).as_ref() == Some(self);
+        let copy = || -> io::Result<u64> {
+            let mut to = new_archive_file(target).map_err(io::Error::other)?;
+            let copied = io::copy(&mut File::open(&self.path)?, &mut to)?;
+            to.flush()?;
+            Ok(copied)
+        };
+        if unchanged() && copy().is_ok_and(|copied| copied == self.bytes) && unchanged() {
+            return true;
+        }
+        let _ = fs::remove_file(target);
+        false
+    }
+}
+
+/// Note that the file at `path` is the content of a message. `key` is its link, its id or its
+/// client id. Files that could not be stored before are tried again soon.
+///
+/// # Errors
+/// Returns the SQLite error.
+pub fn remember_source(conn: &Connection, keys: &[&str], path: &Path) -> Result<()> {
+    let Some(source) = LocalSource::read(path) else { return Ok(()) };
+    let Some(path) = path.to_str() else { return Ok(()) };
+    for key in keys.iter().filter(|key| !key.trim().is_empty() && **key != "0") {
+        conn.execute(
+            "INSERT OR REPLACE INTO drive_sources(key, path, bytes, modified) VALUES (?1, ?2, ?3, ?4)",
+            params![key, path, i64::try_from(source.bytes)?, source.modified],
+        )?;
+        conn.execute(
+            "UPDATE drive_items SET next_try = 0 WHERE state = 0 AND error != '' AND msg_id IN (
+                 SELECT i.msg_id FROM drive_items i JOIN messages m ON m.msg_id = i.msg_id
+                 WHERE i.state = 0 AND i.error != '' AND json_valid(m.raw_json)
+                   AND json_extract(m.raw_json, '$.link_url') = ?1)",
+            [key],
+        )?;
+    }
+    Ok(())
+}
+
+/// The user's copy of the file of a message, when it is still what was sent or saved.
+fn local_source(conn: &Connection, msg_id: &str) -> Result<Option<LocalSource>> {
+    let mut found = conn.prepare(
+        "SELECT s.path, s.bytes, s.modified FROM messages m
+         JOIN drive_items i ON i.msg_id = m.msg_id AND i.kind IN ('document', 'video')
+         JOIN drive_sources s ON s.key IN (m.msg_id, m.cli_msg_id,
+             CASE WHEN json_valid(m.raw_json) THEN json_extract(m.raw_json, '$.link_url') END)
+         WHERE m.msg_id = ?1",
+    )?;
+    let rows = found.query_map([msg_id], |r| {
+        let bytes = u64::try_from(r.get::<_, i64>(1)?).unwrap_or(0);
+        Ok(LocalSource { path: r.get::<_, String>(0)?.into(), bytes, modified: r.get(2)? })
+    })?;
+    let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows.into_iter().find(|source| LocalSource::read(&source.path).as_ref() == Some(source)))
 }
 
 /// Origin of the file of a message. A voice message gives the copy the app plays first.
@@ -711,7 +798,9 @@ pub fn origin(conn: &Connection, msg_id: &str) -> Result<Origin> {
             urls.push(url.to_owned());
         }
     }
-    Ok(Origin { urls, restored })
+    let link = playable.as_deref().or(raw["link_url"].as_str()).map(str::trim);
+    let link = link.filter(|url| url.starts_with("https://") || url.starts_with("http://")).map(str::to_owned);
+    Ok(Origin { urls, link, restored, local: local_source(conn, msg_id)? })
 }
 
 /// State of one file, for the chat.

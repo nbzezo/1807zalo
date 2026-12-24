@@ -148,6 +148,30 @@ fn is_zalo_media_parsed_url(parsed: &reqwest::Url) -> bool {
             }))
 }
 
+/// A redirect that [`zalo_media_redirect_policy`] did not follow; holds the host it led to.
+#[derive(Debug)]
+struct RefusedHost(String);
+
+impl std::fmt::Display for RefusedHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("redirect to untrusted host blocked")
+    }
+}
+
+impl std::error::Error for RefusedHost {}
+
+/// Host that [`zalo_media_redirect_policy`] refused to go to, when that is why a request failed.
+pub fn refused_redirect_host(error: &reqwest::Error) -> Option<String> {
+    let mut cause = std::error::Error::source(error);
+    while let Some(error) = cause {
+        if let Some(RefusedHost(host)) = error.downcast_ref() {
+            return Some(host.clone());
+        }
+        cause = error.source();
+    }
+    None
+}
+
 /// Redirect policy of the file store: only to hosts of [`is_zalo_media_url`].
 pub fn zalo_media_redirect_policy() -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(|attempt| {
@@ -156,7 +180,8 @@ pub fn zalo_media_redirect_policy() -> reqwest::redirect::Policy {
         } else if is_zalo_media_parsed_url(attempt.url()) {
             attempt.follow()
         } else {
-            attempt.error("redirect to untrusted host blocked")
+            let host = attempt.url().host_str().unwrap_or_default().to_owned();
+            attempt.error(RefusedHost(host))
         }
     })
 }

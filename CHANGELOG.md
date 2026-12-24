@@ -5,6 +5,14 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Lưu lên Google Drive từ tệp có sẵn trên máy**: Tài liệu và video bạn gửi đi, hoặc đã mở hay lưu về máy, được đưa lên Drive từ chính tệp đó, không tải lại từ Zalo. Nếu tệp đã bị sửa hoặc không còn trên máy, ứng dụng tải bản gốc về máy trước rồi mới đưa lên.
+
+### Sửa lỗi
+
+- **Một số tệp báo "Chưa có kết nối" khi lưu lên Google Drive dù mạng vẫn tốt**: Khi Zalo chuyển tệp sang máy chủ khác, ứng dụng chặn lại và báo nhầm là mất kết nối. Nay bấm **Lưu lên Drive** hoặc **Thử lại** thì tệp được tải giống như khi bấm **Mở**. Video được tải giống như khi bấm phát, và video đã phát trong ứng dụng được đưa lên từ bản có sẵn trên máy. Với tệp tự lưu, ứng dụng vẫn không tự tải từ máy chủ lạ và ghi rõ tên máy chủ.
+
 ## [0.27.1] - 2026-12-24
 
 ### Sửa lỗi

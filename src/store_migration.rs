@@ -22,7 +22,7 @@ use anyhow::{Context, Result};
 use rusqlite::Connection;
 
 /// Newest `user_version` this build writes. A database above it is refused.
-pub const SCHEMA_VERSION: i64 = 20;
+pub const SCHEMA_VERSION: i64 = 21;
 
 /// Whether the database of `conn` has been through the whole ladder.
 ///
@@ -53,7 +53,8 @@ pub struct Step {
 /// members of scheduled sends; step 17 the trigger that keeps edit history, saved items and
 /// reminders with a message whose id changes; step 18 the catalogue of files on Google Drive,
 /// filled with the messages already stored; step 19 its mark for files that stay on this machine;
-/// step 20 lists the files of the messages stored as `chat.text`.
+/// step 20 lists the files of the messages stored as `chat.text`;
+/// step 21 adds the table of the user's own copies of chat files.
 pub const STEPS: &[Step] = &[
     Step { version: 1, rewrites_data: true, name: "drop_send_bubble_rows" },
     Step { version: 2, rewrites_data: true, name: "heal_sync_v2_rows" },
@@ -73,6 +74,7 @@ pub const STEPS: &[Step] = &[
     Step { version: 18, rewrites_data: false, name: "drive_files" },
     Step { version: 19, rewrites_data: false, name: "drive_pinned" },
     Step { version: 20, rewrites_data: false, name: "drive_live_files" },
+    Step { version: 21, rewrites_data: false, name: "drive_sources" },
 ];
 
 /// Whether step `step` runs for a database found at `user_version` `from`.

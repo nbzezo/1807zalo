@@ -236,15 +236,19 @@ fn temporary_account_clients_use_the_proxy() {
     for (path, start) in [
         ("src/chat.rs", "pub async fn scrape_opengraph_metadata("),
         ("src/gui/worker.rs", "async fn fetch_and_parse_zinstant_card("),
-        ("src/gui/drive_files.rs", "async fn download_playback("),
+        ("src/gui/drive_files.rs", "async fn playback_client("),
     ] {
         let f = body(path, start);
         assert!(f.contains("crate::session::proxied_client_builder("), "{path}: {start}");
         assert!(!f.contains("reqwest::Client::builder()"), "{path}: {start}");
     }
-    let playback = body("src/gui/drive_files.rs", "async fn download_playback(");
+    let download = body("src/gui/drive_files.rs", "async fn download_playback(");
+    assert!(download.contains("playback_client(true).await.ok_or(FAILED)?"), "{download}");
+    assert!(!download.contains("reqwest::Client") && !download.contains("client_builder("), "{download}");
+    let playback = body("src/gui/drive_files.rs", "async fn playback_client(");
     assert!(playback.contains("applied_proxy_blocking"), "{playback}");
     assert!(playback.contains("proxied_client_builder(proxy.as_deref())"), "{playback}");
+    assert!(playback.contains(".ok().flatten()?"), "no answer about the proxy means no client: {playback}");
     assert!(!playback.contains("settings.proxy_url"), "never the editable settings field: {playback}");
     for start in ["    pub(super) fn fetch_video(", "    fn play_voice_attachment("] {
         let ws = std::fs::read_to_string("src/gui/workspace.rs").expect("workspace").replace("\r\n", "\n");
