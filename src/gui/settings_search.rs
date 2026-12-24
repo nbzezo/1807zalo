@@ -127,6 +127,7 @@ pub const SETTINGS_INDEX: &[SettingsEntry] = &[
     entry(T::Messages, "Nhấp đúp chuột vào tin nhắn để trả lời nhanh", "double click"),
     entry(T::Messages, "Hiển thị khi người khác đang soạn tin nhắn", "typing"),
     entry(T::Messages, "Tốc độ cuộn chuột", "scroll"),
+    entry(T::Messages, "Tốc độ cuộn trackpad", "scroll touchpad bàn di chuột"),
     entry(T::Utilities, "Gợi ý nhãn dán", "sticker"),
     entry(T::Utilities, "Gợi ý nhãn dán phù hợp khi soạn tin nhắn", "sticker"),
     entry(T::Utilities, "Gợi ý khi soạn tin nhắn", ""),

@@ -18,6 +18,7 @@ Mọi thay đổi trước khi merge phải pass các kiểm tra tự động v�
 ## 3. Nhắn tin, Album, Media & Bộ gõ / Cuộn chuột
 - [ ] Bộ gõ tiếng Việt trên Windows (`EVKey` / `UniKey`): nhấn `Enter` 1 lần gửi ngay (không nuốt Enter như CJK IME, không bôi đen khó chịu)
 - [ ] Tốc độ cuộn chuột mượt, chỉnh được trong Cài đặt (`scroll_speed`: `0.5x`–`4.0x`) và lưu xuống đĩa
+- [ ] Cuộn bằng trackpad bám theo ngón tay, không trôi thêm khi dừng; tốc độ chỉnh riêng (`trackpad_scroll_speed`: `0.5x`–`4.0x`)
 - [ ] Gửi nhiều ảnh đồng thời hoặc cùng `media_group` gộp đúng dạng Album grid (kể cả khi `sender` display name lệch ở tin outgoing)
 - [ ] Dán ảnh clipboard `Ctrl+V` / `Cmd+V` (`NSImage` trên macOS `#273`), xem trước 40+ định dạng (`hayro` PDF, `resvg` SVG, Office/nén/code) & lưu tệp đúng thư mục `download_dir` (`#275`)
 - [ ] Thẻ OA `ZInstant` / Business Box hiển thị đầy đủ banner, CTA và mở luồng OA; tắt thông báo đồng bộ 2 chiều theo Zalo PC (`#269`)
