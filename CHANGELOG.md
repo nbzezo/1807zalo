@@ -5,6 +5,11 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- **Tệp tự lưu lên Google Drive bị dừng với dòng "Tệp nằm ở máy chủ khác"**: Ứng dụng nay nhận ra đủ các máy chủ chứa tệp của Zalo, trong đó có `flchat.vn`, và tự lưu các tệp này. Tệp từng bị dừng vì lý do đó được tự thử lại.
+- **Dòng trạng thái Drive hiện hai khung chú thích chồng nhau** khi rê chuột vào dòng bị cắt ngắn.
+
 ## [0.27.3] - 2026-12-24
 
 ### Thay đổi

@@ -645,6 +645,44 @@ fn only_links_of_zalo_are_fetched_unasked() {
     let link = |id| drive_store::origin(&db.conn, id).unwrap().link;
     assert_eq!(link("2").as_deref(), Some("https://zdn.vn.example.com/a"), "known, for when the user asks");
     assert_eq!(urls("4").len(), 1);
+    let known = zalo_rust::endpoints::is_zalo_media_url;
+    for host in ["flchat.vn", "pchat.vn", "mdchat.me", "dlfl.info"] {
+        assert!(known(&format!("https://file-stal-11.{host}/a")), "{host}");
+    }
+    for url in ["http://file-stal-11.flchat.vn/a", "https://flchat.vn.example.com/a", "https://xflchat.vn/a"] {
+        assert!(!known(url), "{url}");
+    }
+    let cookies = zalo_rust::endpoints::is_trusted_zalo_cookie_host;
+    assert!(!cookies("https://file-stal-11.flchat.vn/a"), "never gets the session");
+}
+
+/// Files refused because of a host that is known now wait again; others keep their state.
+#[test]
+fn an_upgrade_retries_files_of_a_host_known_since() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cũ.db");
+    let mut db = MessageStore::open(path.to_str().unwrap()).unwrap();
+    let files: Vec<_> = (1..=4).map(|n| message(&n.to_string(), "an", "share.file", n)).collect();
+    receive(&mut db, &files);
+    db.conn
+        .execute_batch(
+            "UPDATE drive_items SET state = 2, attempts = 6, next_try = 99, error = 'Tệp nằm ở máy chủ khác (file-stal-11.flchat.vn), bấm Thử lại để vẫn lưu' WHERE msg_id = '1';
+             UPDATE drive_items SET state = 2, attempts = 6, next_try = 99, error = 'Tệp nằm ở máy chủ khác (a.example.com), bấm Thử lại để vẫn lưu' WHERE msg_id = '2';
+             UPDATE drive_items SET state = 2 WHERE msg_id = '3';
+             UPDATE drive_items SET state = 1 WHERE msg_id = '4';
+             PRAGMA user_version = 21;",
+        )
+        .unwrap();
+    drop(db);
+    let db = MessageStore::open(path.to_str().unwrap()).unwrap();
+    let rows: Vec<(i64, i64, i64)> = db.conn
+        .prepare("SELECT state, attempts, next_try FROM drive_items ORDER BY msg_id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(rows, [(0, 0, 0), (2, 6, 99), (2, 0, 0), (1, 0, 0)]);
 }
 
 #[test]

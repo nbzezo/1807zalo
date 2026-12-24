@@ -1538,6 +1538,7 @@ impl MessageStore {
                 conn.execute_batch(crate::drive_store::LIST_EXISTING)?;
             }
             21 => {}
+            22 => conn.execute_batch(crate::drive_store::RETRY_KNOWN_HOST)?,
             other => anyhow::bail!("unknown schema step {other} (from v{from})"),
         }
         Ok(())

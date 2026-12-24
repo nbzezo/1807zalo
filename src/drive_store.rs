@@ -149,6 +149,11 @@ pub(crate) const LIST_EXISTING: &str = concat!(
      WHERE kind IS NOT NULL;"
 );
 
+/// Schema step 22. Files refused because of a host that has since been recognised wait again.
+pub(crate) const RETRY_KNOWN_HOST: &str = "UPDATE drive_items SET state = 0, attempts = 0, next_try = 0, error = ''
+     WHERE state IN (0, 2) AND (error LIKE '%.flchat.vn)%' OR error LIKE '%.pchat.vn)%'
+         OR error LIKE '%.mdchat.me)%' OR error LIKE '%.dlfl.info)%');";
+
 /// Kind of a stored file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {

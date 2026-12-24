@@ -130,8 +130,12 @@ pub fn is_trusted_zalo_download_url(url: &str) -> bool {
     is_trusted_zalo_parsed_url(&parsed)
 }
 
+/// Other hosts that Zalo keeps chat files on: the media hosts in the settings of its own web client.
+const ZALO_FILE_SUFFIXES: [&str; 7] =
+    [".dlfl.me", ".dlmd.me", ".mdchat.me", ".dlfl.vn", ".dlfl.info", ".flchat.vn", ".pchat.vn"];
+
 /// Whether chat files may be fetched from `url` without the user asking: a trusted Zalo host, or
-/// the video host of Zalo, which never gets a cookie.
+/// one of the file hosts that Zalo sends downloads to, which never get a cookie.
 pub fn is_zalo_media_url(url: &str) -> bool {
     is_trusted_zalo_download_url(url)
         || reqwest::Url::parse(url.trim()).is_ok_and(|parsed| is_zalo_media_parsed_url(&parsed))
@@ -144,7 +148,7 @@ fn is_zalo_media_parsed_url(parsed: &reqwest::Url) -> bool {
             && parsed.password().is_none()
             && matches!(parsed.port(), None | Some(443))
             && parsed.domain().is_some_and(|host| {
-                host.ends_with(".dlmd.me") || host.ends_with(".dlfl.me") || host.ends_with(".dlfl.vn")
+                ZALO_FILE_SUFFIXES.iter().any(|suffix| host.ends_with(suffix))
             }))
 }
 

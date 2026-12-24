@@ -836,7 +836,7 @@ pub(super) fn card_line(ui: &mut egui::Ui, pal: &ThemePalette, msg_id: &str) -> 
             }
         }
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            let label = ui.add(egui::Label::new(status.text()).truncate());
+            let label = ui.add(egui::Label::new(status.text()).truncate().show_tooltip_when_elided(false));
             label.on_hover_text(if status.offer == Some(Offer::Large) { LARGE_HINT } else { &status.line });
         });
     });
