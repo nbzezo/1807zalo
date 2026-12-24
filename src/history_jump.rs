@@ -371,6 +371,11 @@ pub fn highlight_deadline(secs: u64) -> std::time::Instant {
     std::time::Instant::now() + std::time::Duration::from_secs(secs)
 }
 
+/// Seconds until `deadline`, zero once it passed.
+pub fn seconds_left(deadline: std::time::Instant) -> f32 {
+    deadline.saturating_duration_since(std::time::Instant::now()).as_secs_f32()
+}
+
 /// Toast for a target too far to load: "dd/mm/yyyy" of the target's stored time.
 pub fn too_far_message(target_ts: i64) -> String {
     match crate::clock::local_datetime(target_ts) {

@@ -51,6 +51,12 @@ impl TypingState {
         })
     }
 
+    /// Who is typing in a conversation, for the bubble below its newest message.
+    pub fn peer(&self, thread_id: &str, now: Instant) -> Option<crate::chat_motion::TypingPeer> {
+        let peer = self.peers.get(thread_id).filter(|peer| peer.until > now)?;
+        Some(crate::chat_motion::TypingPeer { uid: peer.uid.clone(), name: peer.name.clone() })
+    }
+
     pub fn is_typing(&self, thread_id: &str, now: Instant) -> bool {
         self.peers.get(thread_id).is_some_and(|peer| peer.until > now)
     }

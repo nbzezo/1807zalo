@@ -5458,13 +5458,7 @@ impl ZaloGuiApp {
                                     self.filter_starred_only = false;
                                     self.acct.dialogs.in_chat_search_open = false;
                                     self.acct.dialogs.in_chat_search_query.clear();
-                                    self.acct.thread_data.quote_jump = Some(QuoteJump {
-                                        thread_id: tid,
-                                        reference,
-                                        highlight_until: std::time::Instant::now()
-                                            + std::time::Duration::from_secs(3),
-                                        scroll_pending: true,
-                                    });
+                                    self.acct.thread_data.quote_jump = Some(QuoteJump::new(&tid, reference, 3));
                                     ctx.request_repaint();
                                 } else {
                                     self.show_toast("Chưa tải tin nhắn gốc — hãy tải thêm lịch sử rồi thử lại.");
@@ -8210,10 +8204,6 @@ impl ZaloGuiApp {
                     // The sticker strip is a true floating overlay (`egui::Area`) above the composer bar
                     // (matching Zalo PC's `PopoverIdentitiesDefine.STICKER_SUGGESTION`), so the message scroll
                     // area and composer input box never shift or lose IME focus while typing.
-                    let has_typing_banner = self.settings.show_typing_indicator
-                        && self
-                            .acct.thread_data.typing
-                            .is_typing(&thread_id, std::time::Instant::now());
                     let has_sched_banner = self
                         .acct.saved.scheduled_items
                         .iter()
@@ -8224,7 +8214,6 @@ impl ZaloGuiApp {
                         (if self.acct.composer.replying_to.is_some() { 52.0 } else { 0.0 })
                             + (if self.acct.composer.editing_message.is_some() { 52.0 } else { 0.0 })
                             + (if self.acct.composer.voice_recorder.is_some() { 46.0 } else { 0.0 })
-                            + (if has_typing_banner { 36.0 } else { 0.0 })
                             + (if self.acct.composer.pending_attachments.is_empty() {
                                 0.0
                             } else {
@@ -8270,6 +8259,10 @@ impl ZaloGuiApp {
                         .map(|jump| jump.scroll_pending)
                         .unwrap_or(false);
                     let mut jump_scrolled = false;
+                    let jump_highlight = self
+                        .acct.thread_data.quote_jump
+                        .as_ref()
+                        .map_or((0.0, 0.0), |jump| jump.highlight(self.chat_motion()));
                     if let Some(index) = jump_index {
                         let count = self
                             .acct.thread_data.threads
@@ -8330,6 +8323,7 @@ impl ZaloGuiApp {
                     let scroll_id = super::chat_culling::scroll_area_id(&chat_host_ui, ("chat_scroll", &thread_id));
                     let cull_setting = self.settings.cull_chat_rows;
                     self.chat_cull.open(&self.user_uin, &thread_id);
+                    self.begin_chat_motion(ctx, &thread_id);
                     self.refresh_chat_rows(ctx, &thread_id, data_version, render_limit, is_group, chat_host_w);
                     let jump_request = jump_index
                         .and_then(|i| self.chat_cull.layout.row_of_message(i))
@@ -8352,7 +8346,18 @@ impl ZaloGuiApp {
                     if jump_index.is_some() {
                         self.force_scroll_to_bottom = false;
                     }
+                    let reading_row = cull_setting
+                        .then(|| self.chat_cull.scroll.reading_row(&self.chat_cull.layout))
+                        .flatten();
+                    let following = self.chat_cull.scroll.following();
+                    if following {
+                        self.force_scroll_to_bottom = false;
+                    }
                     let force_snap = self.force_scroll_to_bottom && jump_index.is_none();
+                    let motion = self.chat_motion();
+                    let motion_time = ctx.input(|i| i.time);
+                    let follow_gap = self.chat_cull.scroll.follow_gap();
+                    let chat_clip = chat_host_ui.clip_rect();
                     let mut list_perf = ChatListPerf::default();
                     let chat_scroll_area = egui::ScrollArea::vertical()
                         .id_salt(("chat_scroll", &thread_id))
@@ -8363,7 +8368,7 @@ impl ZaloGuiApp {
                             egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
                         )
                         .animated(!force_snap)
-                        .stick_to_bottom(jump_index.is_none());
+                        .stick_to_bottom(jump_index.is_none() && !following);
                     let chat_scroll_out =
                         super::chat_culling::apply_stored_offset(ctx, scroll_id, chat_scroll_area)
                         .show_viewport(&mut chat_host_ui, |ui, viewport| {
@@ -8406,11 +8411,14 @@ impl ZaloGuiApp {
                                                         ui.add_space(8.0);
                                                     });
                                                 } else {
+                                                    let loading = !has_more_in_memory
+                                                        && self.acct.thread_data.hydrating_threads.contains(&thread_id);
                                                     ui.vertical_centered(|ui| {
                                                         let hist_btn = egui::Button::new(
                                                             RichText::new(format!(
-                                                                "{} Tải thêm tin nhắn cũ",
-                                                                lucide::REFRESH
+                                                                "{} {}",
+                                                                lucide::REFRESH,
+                                                                if loading { "Đang tải tin nhắn cũ…" } else { "Tải thêm tin nhắn cũ" },
                                                             ))
                                                             .role(TextRole::Label)
                                                             .color(pal.text_secondary),
@@ -8587,6 +8595,7 @@ impl ZaloGuiApp {
                                                 cull: cull_rows,
                                                 overscan: crate::row_layout::OVERSCAN_PT,
                                                 pinned: &pinned_rows,
+                                                measure_above: reading_row,
                                             };
                                             let report = super::chat_culling::draw_rows(ui, &mut self.chat_cull.layout, &draw, |ui, _row, pos| {
                                                 let Some(idx) = visible_indices.get(pos) else {
@@ -8607,6 +8616,15 @@ impl ZaloGuiApp {
                                                 if msg.is_blank_placeholder() {
                                                     return;
                                                 }
+                                                let row_key = crate::row_layout::stable_row_key(&msg.client_message_id, &msg.id);
+                                                let entering = self
+                                                    .chat_cull
+                                                    .appear
+                                                    .row(row_key, motion_time, motion, follow_gap)
+                                                    .map(|look| {
+                                                        ui.multiply_opacity(look.opacity);
+                                                        (look.rise, super::chat_culling::next_shape(ui))
+                                                    });
                                                 let prev_msg = pos
                                                     .checked_sub(1)
                                                     .and_then(|p| visible_indices.get(p))
@@ -8773,11 +8791,44 @@ impl ZaloGuiApp {
                                                         row.response.rect,
                                                         jump_scroll_pending && (!cull_setting || jump_request.is_none()),
                                                         pal.primary,
+                                                        jump_highlight,
                                                     );
                                                     jump_scrolled |= jump_scroll_pending;
                                                 }
+                                                if let Some((rise, first_shape)) = entering {
+                                                    super::chat_culling::shift_shapes(ui, first_shape, rise, chat_clip);
+                                                }
                                             });
                                             chat_report = Some(report);
+                                            let tail_h = self.chat_cull.typing.height();
+                                            if tail_h > 0.0 {
+                                                let (tail_rect, tail_resp) = ui.allocate_exact_size(
+                                                    Vec2::new(ui.available_width(), tail_h),
+                                                    Sense::hover(),
+                                                );
+                                                if let Some((peer, opacity)) = self.chat_cull.typing.shown() {
+                                                    let known_name = peer.name.as_deref().or_else(|| member_lookup.name(&peer.uid));
+                                                    messages::paint_typing_bubble(
+                                                        ui,
+                                                        &tail_resp,
+                                                        messages::TypingBubble {
+                                                            rect: tail_rect,
+                                                            name: if is_group { known_name } else { Some(&thread_name) },
+                                                            show_name: is_group,
+                                                            avatar: if is_group {
+                                                                member_lookup.avatar(&peer.uid)
+                                                            } else {
+                                                                thread_avatar.as_deref()
+                                                            },
+                                                            opacity,
+                                                            motion,
+                                                        },
+                                                        pal,
+                                                        &self.sticker_textures,
+                                                        &mut self.loading_stickers,
+                                                    );
+                                                }
+                                            }
                                             list_perf.chat_list = Some(list_started.elapsed());
                                             let _ = ui.allocate_exact_size(Vec2::new(1.0, 1.0), Sense::hover());
                                         }
@@ -8791,7 +8842,7 @@ impl ZaloGuiApp {
                     .max(0.0);
                     let resync_y = compute_chat_scroll_resync(
                         force_snap,
-                        jump_index.is_some(),
+                        jump_index.is_some() || following,
                         rendered_offset_y,
                         chat_scroll_out.state.unclamped_offset().y,
                         chat_scroll_out.content_size.y,
@@ -8803,6 +8854,8 @@ impl ZaloGuiApp {
                     if let Some(target_y) = resync_y {
                         super::chat_culling::snap_to_bottom(ctx, chat_scroll_out.id, target_y);
                     }
+                    let mut at_end = false;
+                    let mut content_h = chat_scroll_out.content_size.y;
                     let mut effective_offset_y = resync_y.unwrap_or(chat_scroll_out.state.unclamped_offset().y);
                     if let (true, Some(report)) = (cull_setting, chat_report.as_ref()) {
                         let after = self.chat_cull.scroll.after_show(
@@ -8818,6 +8871,8 @@ impl ZaloGuiApp {
                             resync_y,
                         );
                         effective_offset_y = after.offset_y;
+                        at_end = after.following;
+                        content_h = after.content_h;
                         if after.tripped && self.chat_cull.disable() {
                             crate::logger::log_error(
                                 "gui::chat_culling",
@@ -8825,20 +8880,40 @@ impl ZaloGuiApp {
                             );
                         }
                     }
-                    let dist_from_bottom = (chat_scroll_out.content_size.y
-                        - (effective_offset_y + chat_scroll_out.inner_rect.height()))
-                        .max(0.0);
+                    let dist_from_bottom = if at_end {
+                        0.0
+                    } else {
+                        (content_h - (effective_offset_y + chat_scroll_out.inner_rect.height())).max(0.0)
+                    };
                     let new_below = self.count_new_below(dist_from_bottom <= 1.0);
-                    if dist_from_bottom > 180.0 {
+                    let list_shown = chat_report.is_some() && jump_index.is_none() && !self.chat_is_filtered();
+                    match self.older_step(
+                        &thread_id,
+                        effective_offset_y,
+                        chat_scroll_out.inner_rect.height(),
+                        list_shown && dist_from_bottom > 1.0,
+                    ) {
+                        crate::history_sync::OlderStep::Nothing => {}
+                        crate::history_sync::OlderStep::Widen => widen_window = true,
+                        crate::history_sync::OlderStep::Load => self.load_older_page(&thread_id, is_group),
+                    }
+                    let btn_wanted = dist_from_bottom > 180.0;
+                    let btn_id = Id::unique(("auto_scroll_btn", &thread_id));
+                    let btn_shown =
+                        self.anim_bool(ctx, btn_id.with("shown"), btn_wanted, crate::chat_motion::JUMP_BUTTON_SECS);
+                    if btn_shown > 0.0 {
                         let btn_size = 36.0;
                         let btn_pos = Pos2::new(
                             chat_scroll_out.inner_rect.right() - btn_size - 22.0,
                             chat_scroll_out.inner_rect.bottom() - btn_size - 16.0,
                         );
-                        egui::Area::new(Id::unique(("auto_scroll_btn", &thread_id)))
+                        egui::Area::new(btn_id)
                             .order(egui::Order::Middle)
                             .fixed_pos(btn_pos)
+                            .fade_in(false)
+                            .interactable(btn_wanted)
                             .show(ctx, |ui| {
+                                ui.multiply_opacity(btn_shown);
                                 egui::Frame::new()
                                     .fill(pal.bg_elevated)
                                     .stroke(Stroke::new(1.0_f32, pal.border))
@@ -8891,13 +8966,20 @@ impl ZaloGuiApp {
                                             })
                                             .clicked()
                                         {
-                                            self.force_scroll_to_bottom = true;
-                                            super::chat_culling::write_offset(
-                                                ctx,
-                                                chat_scroll_out.id,
-                                                max_scroll_offset,
-                                                true,
-                                            );
+                                            self.acct.thread_data.quote_jump = None;
+                                            if cull_setting && motion.enabled() {
+                                                self.chat_cull
+                                                    .scroll
+                                                    .follow_end(motion.secs(crate::chat_motion::FOLLOW_SECS), true);
+                                            } else {
+                                                self.force_scroll_to_bottom = true;
+                                                super::chat_culling::write_offset(
+                                                    ctx,
+                                                    chat_scroll_out.id,
+                                                    max_scroll_offset,
+                                                    true,
+                                                );
+                                            }
                                             ui.ctx().request_repaint();
                                         }
                                     });
@@ -9665,29 +9747,6 @@ impl ZaloGuiApp {
                         ui.ctx().request_repaint_after(
                             std::time::Duration::from_millis(200),
                         );
-                    }
-                    // 3b-2. Live Typing Indicator Banner
-                    if self.settings.show_typing_indicator {
-                        if let Some(label) = self.acct.thread_data.typing.label(&thread_id, std::time::Instant::now()) {
-                            egui::Frame::new()
-                                .fill(pal.bg_elevated)
-                                .inner_margin(Margin::symmetric(14, 5))
-                                .corner_radius(CornerRadius::same(8))
-                                .stroke(Stroke::new(1.0_f32, pal.primary.linear_multiply(0.4)))
-                                .stroke_inside()
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.label(
-                                            RichText::new(label)
-                                                .role(TextRole::Label)
-                                                .italics()
-                                                .color(pal.primary_text),
-                                        );
-                                    });
-                                });
-                            ui.add_space(3.0);
-                            ctx.request_repaint_after(std::time::Duration::from_millis(500));
-                        }
                     }
                     // 3c. Attachments pasted with `Ctrl+V` / `Shift+Insert`; the strip is drawn inside the composer box
                     if is_clipboard_paste_triggered(ctx) && self.paste_clipboard_attachments(ctx) {
@@ -11535,6 +11594,72 @@ impl ZaloGuiApp {
         self.chat_cull.build_key = Some(key);
     }
 
+    /// The open conversation shows only the messages of a search or the starred ones.
+    fn chat_is_filtered(&self) -> bool {
+        let query = if self.acct.dialogs.in_chat_search_open {
+            self.acct.dialogs.in_chat_search_query.as_str()
+        } else {
+            ""
+        };
+        crate::in_chat_filter::is_filtering(query, self.filter_starred_only)
+    }
+
+    /// What to do about older messages now that the list was drawn at offset `above`.
+    fn older_step(&mut self, thread_id: &str, above: f32, viewport_h: f32, reading: bool) -> crate::history_sync::OlderStep {
+        let data = &self.acct.thread_data;
+        let have = data.threads.get(data.selected_thread_index).map_or(0, |t| t.messages.len());
+        self.chat_cull.older.step(crate::history_sync::OlderView {
+            thread_id,
+            above,
+            viewport_h,
+            reading,
+            more_in_memory: have > self.chat_render_window.1,
+            reached_start: data.history_reached_start.contains(thread_id),
+            loading: data.hydrating_threads.contains(thread_id),
+            have,
+        })
+    }
+
+    /// Asks the worker for an older page of the open conversation, as "Tải thêm" does.
+    fn load_older_page(&mut self, thread_id: &str, is_group: bool) {
+        let data = &mut self.acct.thread_data;
+        let have = data.threads.get(data.selected_thread_index).map_or(0, |t| t.messages.len());
+        let queued = WORKER_TX.get().is_some_and(|tx| {
+            tx.send(WorkerCmd::LoadGroupHistory {
+                group_id: thread_id.to_owned(),
+                is_group,
+                have,
+                user_initiated: true,
+            })
+            .is_ok()
+        });
+        if queued {
+            data.hydrating_threads.insert(thread_id.to_owned());
+        }
+    }
+
+    /// Advances the entering messages and the typing bubble of the open conversation for this
+    /// pass, and asks the list to glide to its end when a message was added.
+    fn begin_chat_motion(&mut self, ctx: &egui::Context, thread_id: &str) {
+        let motion = self.chat_motion();
+        let time = ctx.input(|i| i.time);
+        let filtering = self.chat_is_filtered();
+        let peer = (self.settings.show_typing_indicator && !filtering)
+            .then(|| self.acct.thread_data.typing.peer(thread_id, std::time::Instant::now()))
+            .flatten();
+        let view = &mut self.chat_cull;
+        let started = view.appear.begin_frame(time, motion);
+        view.typing.update(peer, started.received, time, motion);
+        view.scroll.set_tail(view.typing.height());
+        if started.any() && !filtering {
+            view.scroll
+                .follow_end(motion.secs(crate::chat_motion::FOLLOW_SECS), started.sent);
+        }
+        if view.appear.active() || view.typing.moving() {
+            ctx.request_repaint();
+        }
+    }
+
     /// Rows drawn even off screen: the jump target (with its album), the row whose context
     /// menu or hover reaction bar is open, and rows with a translation in flight.
     fn pinned_chat_rows(
@@ -11810,18 +11935,26 @@ fn render_multi_select_bar(ui: &mut egui::Ui, count: usize, pal: &ThemePalette) 
 }
 
 /// Highlight the exact resolved row and optionally center it in the message viewport.
-fn render_quote_target(ui: &egui::Ui, rect: egui::Rect, scroll_pending: bool, color: Color32) {
-    ui.painter().rect_stroke(
+/// `strength` fades the highlight; it changes again in `next_secs`.
+fn render_quote_target(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    scroll_pending: bool,
+    color: Color32,
+    (strength, next_secs): (f32, f32),
+) {
+    ui.painter().rect(
         rect.expand(2.0),
         CornerRadius::same(8),
-        Stroke::new(2.0_f32, color),
+        color.gamma_multiply(0.12 * strength),
+        Stroke::new(2.0_f32, color.gamma_multiply(strength)),
         egui::StrokeKind::Middle,
     );
     if scroll_pending {
         ui.scroll_to_rect(rect, Some(Align::Center));
     }
     ui.ctx()
-        .request_repaint_after(std::time::Duration::from_millis(100));
+        .request_repaint_after(std::time::Duration::from_secs_f32(next_secs.max(0.0)));
 }
 
 /// Download a voice/audio attachment to the OS temp dir and open it with the default

@@ -2738,6 +2738,8 @@ struct QuoteJump {
     thread_id: String,
     reference: String,
     highlight_until: std::time::Instant,
+    /// Length of the highlight in seconds.
+    highlight_secs: f32,
     scroll_pending: bool,
 }
 
@@ -2748,6 +2750,7 @@ impl QuoteJump {
             thread_id: thread_id.to_string(),
             reference,
             highlight_until: crate::history_jump::highlight_deadline(secs),
+            highlight_secs: secs as f32,
             scroll_pending: true,
         }
     }
@@ -2757,6 +2760,15 @@ impl QuoteJump {
             return None;
         }
         crate::message_navigation::unique_reference_index(messages, &self.reference)
+    }
+
+    /// Strength of the highlight now, and in how many seconds it changes next.
+    fn highlight(&self, motion: crate::chat_motion::Motion) -> (f32, f32) {
+        use crate::chat_motion::{HIGHLIGHT_IN_SECS, HIGHLIGHT_OUT_SECS, highlight_strength};
+        let left = crate::history_jump::seconds_left(self.highlight_until);
+        let fade_out = motion.secs(HIGHLIGHT_OUT_SECS);
+        let strength = highlight_strength(left, self.highlight_secs, motion.secs(HIGHLIGHT_IN_SECS), fade_out);
+        (strength, if strength < 1.0 { 0.0 } else { left - fade_out })
     }
 }
 
@@ -5481,6 +5493,7 @@ impl ZaloGuiApp {
         if is_group && !tagged.is_empty() {
             echo.wire_ref.fields.insert("mentions".into(), serde_json::Value::Array(tagged));
         }
+        self.announce_message(thread_id, &echo, crate::chat_motion::Appear::Sent);
         if let Some(t) = self.acct.thread_data.threads.iter_mut().find(|t| t.id == thread_id) {
             crate::outgoing::insert_echo(t, echo);
         }
@@ -5503,6 +5516,27 @@ impl ZaloGuiApp {
                 crate::outgoing::mark_unsent(t, &key, failed);
             }
         }
+    }
+
+    /// Lets `message` enter with motion if the open conversation is about to show it for the
+    /// first time. Call it before the message is added.
+    fn announce_message(&mut self, thread_id: &str, message: &ChatMessage, kind: crate::chat_motion::Appear) {
+        let data = &self.acct.thread_data;
+        let Some(open) = data.threads.get(data.selected_thread_index).filter(|t| t.id == thread_id) else {
+            return;
+        };
+        if crate::chat_motion::is_new(&open.messages, message) {
+            let key = crate::row_layout::stable_row_key(&message.client_message_id, &message.id);
+            self.chat_cull.appear.announce(key, kind);
+        }
+    }
+
+    /// The user's animation settings, for the motion of the chat list.
+    pub(super) fn chat_motion(&self) -> crate::chat_motion::Motion {
+        crate::chat_motion::Motion::new(
+            self.settings.animations_enabled,
+            self.settings.normalized_animation_speed(),
+        )
     }
 
     /// Send a failed message again, as a new message at the end of the conversation.
@@ -7607,6 +7641,11 @@ impl ZaloGuiApp {
                         let known = data.threads.iter().find(|t| t.id == update.id);
                         data.typing.message_arrived(update, known.map_or(&[], |t| &t.messages));
                     }
+                    for update in &updates {
+                        for message in &update.messages {
+                            self.announce_message(&update.id, message, crate::chat_motion::Appear::Received);
+                        }
+                    }
                 }
                 self.merge_thread_batch(ctx, updates, delivery);
             }
@@ -7809,31 +7848,30 @@ impl ZaloGuiApp {
                 cate_id,
                 sticker_type,
             } => {
-                if let Some((t, held)) = self.send_result_owner(&thread_id, &client_message_id) {
+                let now = crate::ui::clock();
+                let final_id = if msg_id.is_empty() {
+                    format!("out_{client_message_id}")
+                } else {
+                    msg_id
+                };
+                let sent = ChatMessage {
+                    id: final_id,
+                    client_message_id,
+                    sender: "Tôi".into(),
+                    text: "[Nhãn dán]".into(),
+                    time: now.clone(),
+                    is_outgoing: true,
+                    ts: (crate::login::unix_now() * 1000),
+                    sticker_id: Some(sticker_id),
+                    sticker_cate_id: Some(cate_id),
+                    sticker_type: Some(sticker_type),
+                    ..Default::default()
+                };
+                self.announce_message(&thread_id, &sent, crate::chat_motion::Appear::Sent);
+                if let Some((t, held)) = self.send_result_owner(&thread_id, &sent.client_message_id) {
                     t.preview = "[Nhãn dán]".into();
-                    let now = crate::ui::clock();
-                    t.time = now.clone();
-                    let final_id = if msg_id.is_empty() {
-                        format!("out_{client_message_id}")
-                    } else {
-                        msg_id
-                    };
-                    merge_sent_message(
-                        t,
-                        ChatMessage {
-                            id: final_id,
-                            client_message_id,
-                            sender: "Tôi".into(),
-                            text: "[Nhãn dán]".into(),
-                            time: now,
-                            is_outgoing: true,
-                            ts: (crate::login::unix_now() * 1000),
-                            sticker_id: Some(sticker_id),
-                            sticker_cate_id: Some(cate_id),
-                            sticker_type: Some(sticker_type),
-                            ..Default::default()
-                        },
-                    );
+                    t.time = now;
+                    merge_sent_message(t, sent);
                     let tid = t.id.clone();
                     if !held {
                         self.persist_thread(tid);
@@ -7843,6 +7881,7 @@ impl ZaloGuiApp {
             }
             GuiEvent::AttachmentSent { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
             GuiEvent::AttachmentSent { origin: _, thread_id, msg } => {
+                self.announce_message(&thread_id, &msg, crate::chat_motion::Appear::Sent);
                 if let Some((t, held)) = self.send_result_owner(&thread_id, &msg.client_message_id) {
                     t.preview = msg.text.clone();
                     t.time = msg.time.clone();
@@ -10662,10 +10701,14 @@ fn file_uri(path: &str) -> String {
 const HIDDEN_HEARTBEAT: Duration = Duration::from_millis(400);
 
 impl eframe::App for ZaloGuiApp {
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         let time = raw_input.time.unwrap_or(self.ui_clock_secs);
-        self.scroll_input
+        let scrolling = self
+            .scroll_input
             .process(&mut raw_input.events, time, self.settings.scroll_speeds());
+        if scrolling {
+            ctx.request_repaint();
+        }
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {

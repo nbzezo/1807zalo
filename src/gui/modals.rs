@@ -8487,12 +8487,8 @@ impl ZaloGuiApp {
             self.filter_starred_only = false;
             self.acct.dialogs.in_chat_search_open = false;
             self.acct.dialogs.in_chat_search_query.clear();
-            self.acct.thread_data.quote_jump = Some(crate::gui::QuoteJump {
-                thread_id: self.acct.thread_data.threads.get(idx).map(|t| t.id.clone()).unwrap_or_default(),
-                reference: mid,
-                highlight_until: std::time::Instant::now() + std::time::Duration::from_secs(3),
-                scroll_pending: true,
-            });
+            let thread_id = self.acct.thread_data.threads.get(idx).map(|t| t.id.clone()).unwrap_or_default();
+            self.acct.thread_data.quote_jump = Some(crate::gui::QuoteJump::new(&thread_id, mid, 3));
             self.saved_modal_open = false;
             ctx.request_repaint();
         }

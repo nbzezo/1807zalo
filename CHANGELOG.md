@@ -5,8 +5,17 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Tính năng mới
+
+- **Hiệu ứng khi nhắn tin**: Tin bạn gửi trượt lên từ ô soạn tin, tin mới đến hiện dần, khung chat trôi nhẹ thay vì nhảy. Chỉ tin mới có hiệu ứng; mở hội thoại, tải tin cũ hay đồng bộ thì không.
+- **Bong bóng "đang soạn tin"**: Khi người khác đang gõ, dưới tin cuối hiện ảnh đại diện và ba chấm nhấp nháy, thay cho dòng chữ phía trên ô soạn tin. Trong nhóm có kèm tên.
+- **Tự tải tin nhắn cũ khi cuộn lên**: Gần tới đầu danh sách, ứng dụng tự tải thêm. Nút **Tải thêm tin nhắn cũ** vẫn còn để bấm khi cần.
+
 ### Thay đổi
 
+- **Cuộn chuột phản hồi nhanh hơn**: Mỗi nấc lăn hoàn tất nhanh gấp đôi. Trên Windows, độ dài mỗi nấc theo mục "số dòng mỗi lần cuộn" trong cài đặt chuột của máy.
+- **Cuộn lên tin cũ mượt hơn**: Ứng dụng đo trước các tin sắp hiện ra nên không phải vẽ lại khung chat trong lúc cuộn.
+- **Hiệu ứng nhỏ**: "Đã xem" sáng dần, tin được nhảy tới sáng lên rồi mờ dần, menu chuột phải và các biểu tượng cảm xúc trượt vào, nút cuộn xuống tin mới nhất hiện và ẩn dần. Tất cả theo mục **Cài đặt → Giao diện → Hiệu ứng chuyển động**.
 - **Cuộn bằng trackpad bám theo ngón tay**: Kéo đến đâu nội dung đi đến đó, không còn đi sau ngón tay hay trôi thêm khi dừng. Tốc độ trackpad chỉnh riêng tại **Cài đặt → Tin nhắn**, mặc định 1.3x.
 - **Tốc độ cuộn chuột** mặc định là 1.8x (trước đây 2.2x). Máy đã lưu cài đặt giữ nguyên tốc độ cũ.
 

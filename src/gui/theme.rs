@@ -336,7 +336,7 @@ impl ThemePalette {
         style.spacing.scroll.kinetic.rubber_band = false;
         style.spacing.scroll.fade.strength = 0.0;
         style.animation_time = if animations_enabled {
-            (0.12 / animation_speed.clamp(0.5, 2.0)).clamp(0.03, 0.35)
+            (STYLE_ANIMATION_SECS / animation_speed.clamp(0.5, 2.0)).clamp(0.03, 0.35)
         } else {
             0.0
         };
@@ -571,6 +571,15 @@ impl ThemePalette {
             }
         }
     }
+}
+
+/// Animation time of the style at normal speed.
+const STYLE_ANIMATION_SECS: f32 = 0.12;
+
+/// Factor from a base duration to the user's animation speed, zero when animations are off. For
+/// widgets drawn without access to the settings.
+pub(super) fn animation_scale(ui: &egui::Ui) -> f32 {
+    ui.style().animation_time / STYLE_ANIMATION_SECS
 }
 
 /// Animate a scalar `0.0..=1.0` smoothly when animations are enabled, or jump immediately when disabled.

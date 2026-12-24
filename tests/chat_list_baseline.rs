@@ -331,6 +331,7 @@ fn culled_list_frame(
                         cull,
                         overscan: zalo_rust::row_layout::OVERSCAN_PT,
                         pinned: &[],
+                        measure_above: None,
                     };
                     draw_rows(ui, layout, &opts, |ui, _row, pos| {
                         let m = &t.messages[pos];
