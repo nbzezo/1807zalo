@@ -7757,7 +7757,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                             .await
                         {
                             Ok(resp) if resp.status().is_success() => {
-                                crate::external_media::read_limited(resp, crate::external_media::MAX_IMAGE_BYTES).await
+                                crate::external_media::read_image(resp).await
                             }
                             Ok(resp) => {
                                 log_response(resp.status());
@@ -7789,7 +7789,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                             {
                                 Ok(resp) if resp.status().is_success() => {
                                     permanent = false;
-                                    crate::external_media::read_limited(resp, crate::external_media::MAX_IMAGE_BYTES).await
+                                    crate::external_media::read_image(resp).await
                                 }
                                 Ok(resp) => {
                                     log_response(resp.status());

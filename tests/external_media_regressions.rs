@@ -3,8 +3,8 @@
 
 use std::io::{Read, Write};
 use zalo_rust::external_media::{
-    auto_load_external, is_public_http_url, may_auto_fetch_with, read_limited, read_prefix, redirect_policy,
-    set_auto_load_external,
+    auto_load_external, is_public_http_url, max_image_bytes, may_auto_fetch_with, read_limited, read_prefix,
+    redirect_policy, set_auto_load_external, MAX_IMAGE_BYTES, MAX_ZALO_IMAGE_BYTES,
 };
 
 #[test]
@@ -97,6 +97,17 @@ async fn bodies_are_limited_with_and_without_a_declared_length() {
         assert_eq!(read_limited(fetch().await, 9).await, None);
         assert_eq!(read_limited(fetch().await, 10).await.as_deref(), Some(&b"0123456789"[..]));
         assert_eq!(read_prefix(fetch().await, 4).await.as_deref(), Some(&b"0123"[..]));
+    }
+}
+
+#[test]
+fn original_photos_on_zalo_may_be_larger_than_previews_of_other_sites() {
+    let limit = |url: &str| max_image_bytes(&url.parse().unwrap());
+    for url in ["https://photo-stal-1.zdn.vn/jpg/a.jpg", "https://f1-photo.zadn.vn/a.png"] {
+        assert_eq!(limit(url), MAX_ZALO_IMAGE_BYTES, "{url}");
+    }
+    for url in ["https://example.com/a.jpg", "https://evilzdn.vn/a.jpg", "http://8.8.8.8/a.jpg"] {
+        assert_eq!(limit(url), MAX_IMAGE_BYTES, "{url}");
     }
 }
 

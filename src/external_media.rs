@@ -8,8 +8,10 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Largest image fetched automatically.
+/// Largest image fetched automatically from a site outside Zalo.
 pub const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+/// Largest image fetched from Zalo, where people send photos in their original size.
+pub const MAX_ZALO_IMAGE_BYTES: usize = 100 * 1024 * 1024;
 /// How much of a page is read to find its preview metadata.
 pub const MAX_PAGE_BYTES: usize = 128 * 1024;
 const MAX_REDIRECTS: usize = 5;
@@ -109,6 +111,21 @@ pub fn redirect_policy() -> reqwest::redirect::Policy {
             attempt.error("redirect to a refused host blocked")
         }
     })
+}
+
+/// Size limit of an image served by `url`, the address after any redirect.
+pub fn max_image_bytes(url: &reqwest::Url) -> usize {
+    if url.domain().is_some_and(crate::endpoints::is_zalo_media_host) {
+        MAX_ZALO_IMAGE_BYTES
+    } else {
+        MAX_IMAGE_BYTES
+    }
+}
+
+/// Read an image body within [`max_image_bytes`] of the address it came from.
+pub async fn read_image(resp: reqwest::Response) -> Option<Vec<u8>> {
+    let max = max_image_bytes(resp.url());
+    read_limited(resp, max).await
 }
 
 /// Read the body, or `None` when it is larger than `max` or the transfer fails.
