@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.27.2] - 2026-12-24
+
 ### Thay đổi
 
 - **Lưu lên Google Drive từ tệp có sẵn trên máy**: Tài liệu và video bạn gửi đi, hoặc đã mở hay lưu về máy, được đưa lên Drive từ chính tệp đó, không tải lại từ Zalo. Nếu tệp đã bị sửa hoặc không còn trên máy, ứng dụng tải bản gốc về máy trước rồi mới đưa lên.
