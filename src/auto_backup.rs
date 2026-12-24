@@ -120,6 +120,8 @@ pub struct AutoBackup {
     pub last_success: i64,
     pub last_attempt: i64,
     pub last_error: String,
+    /// Chat files kept on Google Drive.
+    pub files: crate::drive_store::FileStore,
 }
 
 /// The settings without their secrets, for the UI.
@@ -133,6 +135,17 @@ pub struct AutoBackupView {
     pub drive_email: Option<String>,
     pub last_success: i64,
     pub last_error: String,
+    /// Without the keys.
+    pub files: crate::drive_store::FileStore,
+}
+
+impl AutoBackupView {
+    /// Whether chat files go to Drive: the store is on, its Google account is connected, and
+    /// backups run that carry its key and catalogue.
+    #[must_use]
+    pub fn keeps_files(&self) -> bool {
+        self.enabled && self.files.enabled && self.drive_email.as_ref() == Some(&self.files.account)
+    }
 }
 
 impl AutoBackup {
@@ -148,6 +161,7 @@ impl AutoBackup {
             drive_email: self.drive.as_ref().map(|grant| grant.email.clone()),
             last_success: self.last_success,
             last_error: self.last_error.clone(),
+            files: self.files.without_keys(),
         }
     }
 
@@ -225,6 +239,24 @@ pub fn update(
     crate::data_dir::write_private_atomic(&path, &crate::session_vault::seal_session_json(&plain)?)
         .context("Không lưu được cài đặt tự động sao lưu")?;
     Ok(config)
+}
+
+/// Keep backing up daily to the Drive a backup was just restored from, with its password. An
+/// installation that already backs up keeps its own settings.
+///
+/// # Errors
+/// Returns the errors of [`update`].
+pub fn continue_on_drive(accounts_root: &Path, uin: &str, password: Zeroizing<String>) -> Result<()> {
+    update(accounts_root, uin, |c| {
+        if !c.enabled && c.drive.is_some() {
+            c.enabled = true;
+            c.period = Period::Daily;
+            c.destination = Destination::Drive;
+            c.password = password;
+            c.last_error.clear();
+        }
+    })?;
+    Ok(())
 }
 
 /// Delete the settings of `uin`, for a local data wipe: a scheduled backup of the emptied account

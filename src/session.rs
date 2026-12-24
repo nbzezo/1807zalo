@@ -1724,6 +1724,17 @@ impl Session {
         )
     }
 
+    /// [`Self::download_client`] for files fetched without the user asking: it only follows
+    /// redirects to hosts of Zalo.
+    pub fn media_store_client(&self) -> Result<Client> {
+        build_http_client_inner(
+            &self.jar,
+            self.proxy_url.as_deref(),
+            crate::endpoints::zalo_media_redirect_policy(),
+            None,
+        )
+    }
+
     /// Build a `GET` request for a trusted Zalo download URL (`msgUrl`, `BackupReady.url`, etc.)
     /// using the redirect-safe download client and an explicit request `timeout`.
     ///

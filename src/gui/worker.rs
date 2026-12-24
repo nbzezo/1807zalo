@@ -696,6 +696,11 @@ pub enum WorkerCmd {
         folder: Option<std::path::PathBuf>,
         operation: std::sync::Arc<BackupOperation>,
     },
+    /// Turn the file store on, then back its key up; `start_over` leaves older files behind.
+    KeepFiles {
+        start_over: bool,
+        operation: std::sync::Arc<BackupOperation>,
+    },
     /// Make one backup with the saved settings; `quiet` when the timer asked for it.
     RunAutoBackup {
         quiet: bool,
@@ -705,6 +710,8 @@ pub enum WorkerCmd {
     RestoreBackup {
         source: crate::auto_backup::BackupSource,
         password: zeroize::Zeroizing<String>,
+        /// Go on backing up to the same Drive with the same password, unless a backup is set up.
+        set_up: bool,
         operation: std::sync::Arc<BackupOperation>,
     },
     /// Read OS authorization without prompting.
@@ -1335,7 +1342,7 @@ fn open_drive(grant: &crate::drive_backup::Grant) -> anyhow::Result<crate::drive
 }
 
 /// The Drive connected for account `uin`.
-fn connected_drive(uin: &str) -> anyhow::Result<crate::drive_backup::Drive> {
+pub(super) fn connected_drive(uin: &str) -> anyhow::Result<crate::drive_backup::Drive> {
     let config = crate::auto_backup::load(&crate::account_manager::accounts_dir(), uin)?;
     let grant = config.drive.ok_or_else(|| anyhow::anyhow!("Chưa kết nối Google Drive"))?;
     open_drive(&grant)
@@ -1372,6 +1379,11 @@ fn spawn_drive_task(
     spawn_local_backup(gui_tx, egui_ctx, operation, move |task, progress| {
         run(task, &runtime, progress).map_err(|e| crate::local_backup::user_message(&e))
     });
+}
+
+/// Whether a backup, restore or import holds the one-at-a-time slot.
+pub(super) fn backup_running() -> bool {
+    BACKUP_RUNNING.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 static BACKUP_RUNNING: std::sync::atomic::AtomicBool =
@@ -1455,7 +1467,8 @@ fn persist_poll_result_if_current(gen: &PollGen, uin: &str, epoch: u64, list: &[
 /// Publish an authenticated session if `ticket` is still the newest login attempt. In one
 /// session-lock section it installs the session, saves it, replaces both poll generations,
 /// activates the account, resets the per-account caches, records the account snapshot and
-/// sends `LoginSuccess`, so a newer login always publishes after an older one. Nothing in the
+/// sends `LoginSuccess`, so a newer login always publishes after an older one. Whether the account
+/// is new here is asked first, before anything creates its database. Nothing in the
 /// section awaits. Returns the account, its activation epoch and the new poll generation, or
 /// `None` when the attempt was superseded (nothing changed, nothing sent).
 async fn install_login(
@@ -1470,6 +1483,7 @@ async fn install_login(
         replace_poll_generation();
         let gen = POLL_STATE.current();
         let uin = active_session_uin(s);
+        let new_here = crate::local_backup::is_new_here(std::path::Path::new("."), &uin);
         crate::account_manager::set_active_uin(&uin);
         reset_archived_chat_version();
         bump_mute_sync_epoch();
@@ -1494,6 +1508,9 @@ async fn install_login(
             attempt: ticket,
             event: Box::new(GuiEvent::LoginSuccess { name, uin: uin.clone(), avatar }),
         });
+        if new_here {
+            let _ = gui_tx.send(GuiEvent::OfferRestore { uin: uin.clone() });
+        }
         ctx.request_repaint();
         (uin, crate::account_manager::account_epoch(), gen)
     })
@@ -4528,9 +4545,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let due = tokio::task::spawn_blocking(|| {
                                 let uin = crate::account_manager::active_uin();
                                 let root = crate::account_manager::accounts_dir();
-                                crate::auto_backup::load(&root, &uin)
-                                    .is_ok_and(|c| c.is_due(crate::login::unix_now()))
-                                    .then_some(uin)
+                                let due = crate::auto_backup::load(&root, &uin)
+                                    .is_ok_and(|c| c.is_due(crate::login::unix_now()));
+                                let paths = crate::local_backup::AccountPaths::current(&uin);
+                                (due && !crate::local_backup::is_pending(&paths, &uin)).then_some(uin)
                             })
                             .await;
                             if let Ok(Some(uin)) = due {
@@ -4540,6 +4558,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         }
                     });
                 }
+
+                tokio::spawn(super::drive_files::run(session.clone(), gui_tx.clone(), egui_ctx.clone()));
 
                 // Inactive accounts keep a passive socket so they still notify (multi-account).
                 {
@@ -5007,6 +5027,29 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 run_auto_backup(task, runtime, progress).map(LocalBackupDone::Created)
             });
         }
+        WorkerCmd::KeepFiles { start_over, operation } => {
+            *backup_operation = Some(operation.clone());
+            spawn_drive_task(gui_tx, egui_ctx, operation, move |task, runtime, progress| {
+                let uin = &task.account_id;
+                let root = crate::account_manager::accounts_dir();
+                let mut config = crate::auto_backup::load(&root, uin)?;
+                let account = config.drive.as_ref().map(|grant| grant.email.clone());
+                let account = account.ok_or_else(|| anyhow::anyhow!("Chưa kết nối Google Drive"))?;
+                let used = !start_over
+                    && runtime.block_on(crate::drive_backup::until_cancelled(
+                        &task.cancelled,
+                        connected_drive(uin)?.has_stored(uin),
+                    ))?;
+                if start_over {
+                    let db = std::path::PathBuf::from(crate::store::db_path_for_account(uin));
+                    crate::drive_store::forget_stored(&crate::drive_store::connect(&db)?)?;
+                    config.files.start_over();
+                }
+                config.files.enable(&account, used, crate::login::unix_now().saturating_mul(1000))?;
+                crate::auto_backup::update(&root, uin, |c| c.files = config.files)?;
+                run_auto_backup(task, runtime, progress).map(LocalBackupDone::Created)
+            });
+        }
         WorkerCmd::RunAutoBackup { quiet, operation } => {
             *backup_operation = Some(operation.clone());
             spawn_drive_task(gui_tx, egui_ctx, operation, move |task, runtime, progress| {
@@ -5023,12 +5066,13 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 }
             });
         }
-        WorkerCmd::RestoreBackup { source, password, operation } => {
+        WorkerCmd::RestoreBackup { source, password, set_up, operation } => {
             *backup_operation = Some(operation.clone());
             spawn_drive_task(gui_tx, egui_ctx, operation, move |task, runtime, progress| {
                 use crate::auto_backup::BackupSource;
                 let paths = crate::local_backup::AccountPaths::current(&task.account_id);
                 let work = crate::local_backup::WorkDir::transfer(&paths, &task.account_id)?;
+                let from_drive = matches!(source, BackupSource::Drive(_));
                 let file = match source {
                     BackupSource::File(path) => path,
                     BackupSource::Drive(id) => {
@@ -5045,15 +5089,20 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     }
                 };
                 crate::store_jobs::shared().flush(std::time::Duration::from_secs(5));
-                crate::local_backup::restore(
+                let done = crate::local_backup::restore(
                     &paths,
                     &task.account_id,
                     &file,
                     &password,
                     &task.cancelled,
                     progress,
-                )
-                .map(LocalBackupDone::Staged)
+                )?;
+                if set_up && from_drive {
+                    if let Err(e) = crate::auto_backup::continue_on_drive(&paths.accounts_root, &task.account_id, password) {
+                        crate::logger::log_error("worker::restore", &format!("backup not set up: {e:#}"));
+                    }
+                }
+                Ok(LocalBackupDone::Staged(done))
             });
         }
         WorkerCmd::ReadNotificationAuthorization { request_id }
@@ -11946,6 +11995,36 @@ async fn download_client_for(
         crate::logger::log_error("worker::download", "download client could not be built");
         "Không tạo được kết nối tải tập tin.".to_string()
     })
+}
+
+/// Fetch one file of the Drive store into `dir`, stopping as soon as it turns out larger than
+/// `limit`.
+pub(super) async fn fetch_for_store(
+    client: reqwest::Client,
+    url: String,
+    dir: std::path::PathBuf,
+    limit: u64,
+) -> Result<std::path::PathBuf, crate::drive_sync::FetchError> {
+    use crate::download::DownloadError;
+    use crate::drive_sync::FetchError;
+    let (stop, mut cancel) = tokio::sync::watch::channel(false);
+    let mut too_large = None;
+    let mut watch_size = |received: u64, total: Option<u64>| {
+        let size = received.max(total.unwrap_or(0));
+        if size > limit && too_large.is_none() {
+            too_large = Some(size);
+            let _ = stop.send(true);
+        }
+    };
+    let mut fetch = HttpFetch { client, url };
+    let done = crate::download::download(&mut fetch, dir, "original".into(), &mut cancel, &mut watch_size).await;
+    match (done, too_large) {
+        (_, Some(size)) => Err(FetchError::TooLarge(size)),
+        (Ok((_, path)), None) => Ok(path),
+        (Err(DownloadError::Http(403 | 404 | 410)), None) => Err(FetchError::Gone),
+        (Err(DownloadError::Stream(_) | DownloadError::Idle | DownloadError::Cancelled), None) => Err(FetchError::Offline),
+        (Err(error), None) => Err(FetchError::Other(error.to_string())),
+    }
 }
 
 /// Move a finished download, given as `(file_name, full_path)`, onto the picked `target`.

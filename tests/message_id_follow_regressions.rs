@@ -170,7 +170,7 @@ fn a_v16_database_gets_the_trigger_and_keeps_its_rows() {
     link_everything(&mut st, "out_1760000000000");
     st.conn.execute_batch("DROP TRIGGER message_links_follow_id; PRAGMA user_version = 16;").unwrap();
     let report = st.migrate().unwrap();
-    assert_eq!((report.from, report.to, report.backup), (16, 17, None));
+    assert_eq!((report.from, report.to, report.backup), (16, zalo_rust::store_migration::SCHEMA_VERSION, None));
     st.upsert_message(&stored("7123456789012", "xin chào", TS + 500)).unwrap();
     assert_all_follow(&st, "7123456789012");
 }

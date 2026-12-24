@@ -7477,6 +7477,8 @@ pub(super) enum BubbleAction {
     ShowEditHistory,
     /// WaveA1: nhắc về tin này (modal chọn giờ). Xử lý ở workspace.
     RemindMessage,
+    /// Put the file on Google Drive now.
+    UploadToDrive,
     DeleteForMe,
     /// Turn on multi-select with this message picked.
     StartMultiSelect,
@@ -7897,7 +7899,11 @@ pub(super) fn bubble_context_menu(
         .ctx()
         .data(|d| d.get_temp::<bool>(Id::unique(super::personal_notes::NOTE_OPEN_FLAG)))
         .unwrap_or(false);
-    let metrics = compute_context_menu_metrics(msg, now_ms, note_open);
+    let can_upload = msg.text.trim() != crate::chat::VANISH_EXPIRED_TEXT
+        && crate::gui::drive_files::is_uploadable(ui.ctx(), &msg.id);
+    let mut metrics = compute_context_menu_metrics(msg, now_ms, note_open);
+    metrics.rows.content += usize::from(can_upload);
+    metrics.outer_h = metrics.rows.outer_height();
     let rows = metrics.rows;
     let screen = ui.ctx().content_rect();
     let menu_w = metrics.inner_w;
@@ -8256,6 +8262,13 @@ pub(super) fn bubble_context_menu(
                                 close_menu = true;
                             }
                         }
+                    }
+
+                    if can_upload
+                        && menu_item(ui, lucide::CLOUD, "Tải lên Drive ngay", pal.text_primary).clicked()
+                    {
+                        action = Some(BubbleAction::UploadToDrive);
+                        close_menu = true;
                     }
 
                     if rows.divider_before(MenuGroup::Keep) {

@@ -16,6 +16,17 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Cuộn chuột phản hồi nhanh hơn**: Mỗi nấc lăn hoàn tất nhanh gấp đôi. Trên Windows, độ dài mỗi nấc theo mục "số dòng mỗi lần cuộn" trong cài đặt chuột của máy.
 - **Cuộn lên tin cũ mượt hơn**: Ứng dụng đo trước các tin sắp hiện ra nên không phải vẽ lại khung chat trong lúc cuộn.
 - **Hiệu ứng nhỏ**: "Đã xem" sáng dần, tin được nhảy tới sáng lên rồi mờ dần, menu chuột phải và các biểu tượng cảm xúc trượt vào, nút cuộn xuống tin mới nhất hiện và ẩn dần. Tất cả theo mục **Cài đặt → Giao diện → Hiệu ứng chuyển động**.
+
+## [0.25.0] - 2026-12-24
+
+### Tính năng mới
+
+- **Chuyển sang máy mới giữ nguyên cài đặt và danh bạ**: Bản sao lưu nay có thêm cài đặt, danh bạ, hội thoại ghim, ẩn và tắt thông báo, mã PIN chat ẩn, trả lời nhanh, quy tắc trả lời tự động, sticker và bảng màu tùy chỉnh. Bản sao lưu mới cần phiên bản này trở lên để khôi phục; các bản cũ vẫn dùng được.
+- **Hỏi khôi phục ngay lần đăng nhập đầu**: Trên máy chưa có dữ liệu, ứng dụng hỏi có lấy lại dữ liệu từ Google Drive hoặc tệp không. Khôi phục từ Drive xong, máy mới tự sao lưu hằng ngày với cùng mật khẩu.
+- **Lưu ảnh, video và tệp lên Google Drive**: Bật tại **Cài đặt → Sao lưu**. Tệp được mã hóa trên máy rồi tải lên Drive của bạn; tệp giống nhau chỉ lưu một lần. Chat cá nhân và nhóm trong mục **Ưu tiên** tự lưu; mục **Khác** được hỏi một lần cho mỗi cuộc trò chuyện. Chọn được thời điểm tải lên, loại tệp và cách xử lý tệp lớn. Muốn lưu ngay một tệp, bấm chuột phải vào tin rồi chọn **Tải lên Drive ngay**. Bản này mới tải lên; mở lại tệp từ Drive sẽ có ở bản sau.
+
+### Thay đổi
+
 - **Cuộn bằng trackpad bám theo ngón tay**: Kéo đến đâu nội dung đi đến đó, không còn đi sau ngón tay hay trôi thêm khi dừng. Tốc độ trackpad chỉnh riêng tại **Cài đặt → Tin nhắn**, mặc định 1.3x.
 - **Tốc độ cuộn chuột** mặc định là 1.8x (trước đây 2.2x). Máy đã lưu cài đặt giữ nguyên tốc độ cũ.
 

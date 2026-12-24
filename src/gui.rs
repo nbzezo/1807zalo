@@ -38,6 +38,7 @@ pub mod tokens;
 pub mod type_scale;
 mod app_lock_ui;
 mod backup_page;
+mod drive_files;
 pub(crate) mod attachments;
 mod color_emoji;
 pub(crate) mod messages;
@@ -988,6 +989,13 @@ pub enum GuiEvent {
     /// The scheduled backup of this account should run now; ignored while another task runs, as the
     /// timer asks again a few minutes later.
     AutoBackupDue(String),
+    /// News about chat files on Google Drive of account `uin`.
+    DriveFiles {
+        uin: String,
+        event: drive_files::DriveFilesEvent,
+    },
+    /// The account that just signed in has no history on this machine.
+    OfferRestore { uin: String },
     LocalBackupProgress {
         operation: std::sync::Arc<BackupOperation>,
         phase: String,
@@ -2570,11 +2578,31 @@ impl AppSettings {
         crate::unread::normalize_muted_threads(&mut self.muted_threads, now_unix);
     }
 
+    /// Read settings written by any version. A value this version does not know, as in settings
+    /// restored from a newer app, falls back to its default alone instead of losing the rest.
+    fn parse(raw: &str) -> serde_json::Result<Self> {
+        let error = match serde_json::from_str(raw) {
+            Ok(settings) => return Ok(settings),
+            Err(error) => error,
+        };
+        let Ok(saved) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw) else {
+            return Err(error);
+        };
+        let mut known = serde_json::Map::new();
+        for (key, value) in saved {
+            let one = serde_json::Map::from_iter([(key.clone(), value.clone())]);
+            if serde_json::from_value::<Self>(one.into()).is_ok() {
+                known.insert(key, value);
+            }
+        }
+        serde_json::from_value(known.into())
+    }
+
     fn load() -> Self {
         let raw = std::fs::read_to_string("app_settings.json").ok();
         let first_run = raw.is_none();
         let mut settings = raw
-            .and_then(|s| serde_json::from_str::<Self>(&s).ok())
+            .and_then(|s| Self::parse(&s).ok())
             .unwrap_or_default();
         if first_run {
             settings.animations_enabled = crate::system_motion::default_animations_enabled(
@@ -2716,7 +2744,7 @@ impl AppSettings {
             #[cfg(windows)]
             worker::save_app_settings(json);
             #[cfg(not(windows))]
-            let _ = std::fs::write("app_settings.json", json);
+            let _ = crate::data_dir::write_private_atomic(std::path::Path::new("app_settings.json"), json.as_bytes());
         }
     }
 }
@@ -2728,7 +2756,7 @@ pub fn switch_account_settings_json(
     next_uin: &str,
     now_unix: i64,
 ) -> serde_json::Result<String> {
-    let mut settings: AppSettings = serde_json::from_str(settings_json)?;
+    let mut settings = AppSettings::parse(settings_json)?;
     settings.switch_account_preferences(prev_uin, next_uin, now_unix);
     serde_json::to_string(&settings)
 }
@@ -3454,6 +3482,7 @@ pub struct ZaloGuiApp {
     backup_operation: Option<std::sync::Arc<BackupOperation>>,
     backup_status: String,
     local_backup: backup_page::BackupPage,
+    drive_files: drive_files::DriveFiles,
     settings_tab: SettingsTab,
     /// Text of the "Tìm trong Cài đặt…" box in the settings sidebar.
     settings_search_query: String,
@@ -3907,6 +3936,7 @@ impl ZaloGuiApp {
             backup_operation: None,
             backup_status: String::new(),
             local_backup: backup_page::BackupPage::default(),
+            drive_files: Default::default(),
             relaunch_on_exit: false,
             settings_tab: SettingsTab::General,
             settings_search_query: String::new(),
@@ -6346,6 +6376,7 @@ impl ZaloGuiApp {
 
     pub(super) fn reset_archived_chat_state(&mut self, next_uin: Option<&str>) {
         self.archived_state.reset();
+        self.drive_inbox_known(false);
         self.split_priority_state.reset();
         self.settings.split_priority_inbox = crate::chat::resolve_split_priority_inbox_for_uin(
             next_uin,
@@ -6563,6 +6594,7 @@ impl ZaloGuiApp {
         self.backup_file = None;
         self.backup_status.clear();
         self.local_backup = backup_page::BackupPage::default();
+        self.reset_drive_files();
     }
 
     /// Reset UI session state shared across normal logout and forgot-passcode sign-out.
@@ -7376,6 +7408,8 @@ impl ZaloGuiApp {
                     self.run_backup(true);
                 }
             }
+            GuiEvent::OfferRestore { uin } => self.offer_restore(&uin),
+            GuiEvent::DriveFiles { uin, event } => self.on_drive_files_event(&uin, event),
             GuiEvent::LocalBackupProgress { operation, phase } => {
                 if self.matches_backup_operation(&operation) && !operation.is_cancelled() {
                     self.local_backup.status = phase;
@@ -9276,6 +9310,7 @@ impl ZaloGuiApp {
                 ) {
                     return EventFlow::Next;
                 }
+                self.drive_inbox_known(true);
                 if self.archived_state.apply_synced_list(items, version) {
                     self.archived_ui_rev = self.archived_ui_rev.wrapping_add(1);
                     self.acct.thread_data.thread_list_cache = None;
@@ -10747,6 +10782,7 @@ impl eframe::App for ZaloGuiApp {
         }
         note_input_modality(ctx);
         self.ui_clock_secs = ctx.input(|i| i.time);
+        self.publish_drive_inbox();
         self.update_frame(root, frame);
         paint_keyboard_focus_ring(ctx, &self.cached_palette);
         if !ctx.will_discard() && !self.is_parked_in_windows_tray() {
@@ -11210,6 +11246,7 @@ impl ZaloGuiApp {
             self.render_quick_switch(ctx, &pal);
             self.render_task_capture(ctx, &pal);
             self.render_shortcut_sheet(ctx, &pal);
+            self.render_restore_welcome(ctx, &pal);
             self.pending_thread_step = None;
         }
         self.flush_settings_if_due(ctx);

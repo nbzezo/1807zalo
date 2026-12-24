@@ -27,8 +27,12 @@ pub const API_DISABLED: &str = "Google Drive API chưa được bật cho ứng 
 /// Google does not accept the client id and secret built into the app.
 pub const WRONG_CLIENT: &str = "Google không nhận mã kết nối của ứng dụng này. Người phát hành cần kiểm tra lại Client ID và Client secret";
 
+/// The Google account has no room left.
+pub const DRIVE_FULL: &str = "Google Drive đã hết dung lượng";
+
 const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 const FOLDER_NAME: &str = "1807zalo Backup";
+const STORE_NAME: &str = "Kho file";
 const FOLDER_MIME: &str = "application/vnd.google-apps.folder";
 /// Upload chunk; Google requires a multiple of 256 KiB.
 const CHUNK: usize = 4 * 1024 * 1024;
@@ -167,7 +171,7 @@ async fn check(response: Response) -> Result<Response> {
         .unwrap_or_default();
     match reason {
         "invalid_grant" => bail!(RECONNECT),
-        "storageQuotaExceeded" => bail!("Google Drive đã hết dung lượng"),
+        "storageQuotaExceeded" => bail!(DRIVE_FULL),
         "accessNotConfigured" => bail!(API_DISABLED),
         "invalid_client" | "unauthorized_client" => bail!(WRONG_CLIENT),
         _ if status == StatusCode::UNAUTHORIZED => bail!(RECONNECT),
@@ -313,6 +317,8 @@ pub struct Drive {
     endpoints: Endpoints,
     refresh_token: Zeroizing<String>,
     access: tokio::sync::Mutex<Option<(Zeroizing<String>, Instant)>>,
+    /// Folders already found or made, by role.
+    folders: tokio::sync::Mutex<std::collections::HashMap<String, String>>,
 }
 
 impl Drive {
@@ -323,7 +329,7 @@ impl Drive {
         endpoints: Endpoints,
         refresh_token: Zeroizing<String>,
     ) -> Self {
-        Self { client, credentials, endpoints, refresh_token, access: Default::default() }
+        Self { client, credentials, endpoints, refresh_token, access: Default::default(), folders: Default::default() }
     }
 
     async fn access_token(&self) -> Result<Zeroizing<String>> {
@@ -371,8 +377,32 @@ impl Drive {
 
     /// The app's folder, created when it is missing or was moved to the trash.
     async fn folder(&self) -> Result<String> {
+        self.named_folder("folder", FOLDER_NAME, None).await
+    }
+
+    /// Folder of the stored files of `uin` from `month`, below the app's folder.
+    async fn store_folder(&self, uin: &str, month: &str) -> Result<String> {
+        let mark = account_mark(uin);
+        let steps = [
+            ("store".to_owned(), STORE_NAME),
+            (format!("store-{mark}"), mark.as_str()),
+            (format!("store-{mark}-{month}"), month),
+        ];
+        let mut folders = self.folders.lock().await;
+        if let Some(id) = folders.get(&steps[2].0) {
+            return Ok(id.clone());
+        }
+        let mut parent = self.folder().await?;
+        for (role, name) in steps {
+            parent = self.named_folder(&role, name, Some(&parent)).await?;
+            folders.insert(role, parent.clone());
+        }
+        Ok(parent)
+    }
+
+    async fn named_folder(&self, role: &str, name: &str, parent: Option<&str>) -> Result<String> {
         let query = format!(
-            "trashed = false and mimeType = '{FOLDER_MIME}' and appProperties has {{ key='role1807' and value='folder' }}"
+            "trashed = false and mimeType = '{FOLDER_MIME}' and appProperties has {{ key='role1807' and value='{role}' }}"
         );
         let found = self.get("files", &[("q", &query), ("fields", "files(id)")]).await?;
         if let Some(id) = found.pointer("/files/0/id").and_then(Value::as_str) {
@@ -385,9 +415,10 @@ impl Drive {
                 .query(&[("fields", "id")])
                 .bearer_auth(token.as_str())
                 .json(&json!({
-                    "name": FOLDER_NAME,
+                    "name": name,
                     "mimeType": FOLDER_MIME,
-                    "appProperties": { "role1807": "folder" },
+                    "parents": [parent.unwrap_or("root")],
+                    "appProperties": { "role1807": role },
                 })),
         )
         .await?;
@@ -407,13 +438,58 @@ impl Drive {
         device: &str,
         progress: &dyn Fn(u64, u64),
     ) -> Result<()> {
-        let mut file = std::fs::File::open(path).context("Không đọc được bản sao lưu")?;
+        let folder = self.folder().await?;
+        let tags = json!({ "account1807": account_mark(uin), "device1807": device });
+        self.upload_checked(path, &folder, &tags, progress).await?;
+        Ok(())
+    }
+
+    /// Upload the sealed chat file `path` of `uin` and return its id. Its tag differs from the
+    /// backups', so the removal of old backups never sees it.
+    ///
+    /// # Errors
+    /// As [`Self::upload`].
+    pub async fn upload_stored(
+        &self,
+        path: &Path,
+        uin: &str,
+        month: &str,
+        progress: &dyn Fn(u64, u64),
+    ) -> Result<String> {
+        let folder = self.store_folder(uin, month).await?;
+        let sent = self.upload_checked(path, &folder, &json!({ "store1807": account_mark(uin) }), progress).await;
+        if sent.is_err() {
+            self.folders.lock().await.clear();
+        }
+        sent
+    }
+
+    /// Whether Drive holds chat files of `uin`, uploaded by any machine.
+    ///
+    /// # Errors
+    /// Returns an error when Google cannot be reached or refuses.
+    pub async fn has_stored(&self, uin: &str) -> Result<bool> {
+        let query = format!(
+            "trashed = false and appProperties has {{ key='store1807' and value='{}' }}",
+            account_mark(uin)
+        );
+        let found = self.get("files", &[("q", query.as_str()), ("pageSize", "1"), ("fields", "files(id)")]).await?;
+        Ok(found.pointer("/files/0/id").is_some())
+    }
+
+    async fn upload_checked(
+        &self,
+        path: &Path,
+        folder: &str,
+        tags: &Value,
+        progress: &dyn Fn(u64, u64),
+    ) -> Result<String> {
+        let mut file = std::fs::File::open(path).context("Không đọc được tệp cần tải lên")?;
         let total = file.metadata()?.len();
         let mut hash = Sha256::new();
         std::io::copy(&mut file, &mut hash)?;
         let digest = hex_prefix(&hash.finalize(), 64);
         let name = path.file_name().and_then(|n| n.to_str()).context("Tên tệp không hợp lệ")?;
-        let folder = self.folder().await?;
         let token = self.access_token().await?;
         let started = send(
             self.client
@@ -425,7 +501,7 @@ impl Drive {
                 .json(&json!({
                     "name": name,
                     "parents": [folder],
-                    "appProperties": { "account1807": account_mark(uin), "device1807": device },
+                    "appProperties": tags,
                 })),
         )
         .await?;
@@ -442,9 +518,9 @@ impl Drive {
             if let Some(id) = stored["id"].as_str() {
                 let _ = self.delete(id).await;
             }
-            bail!("Bản sao lưu trên Google Drive không khớp với bản gốc, hãy thử lại");
+            bail!("Tệp trên Google Drive không khớp với bản gốc, hãy thử lại");
         }
-        Ok(())
+        Ok(stored["id"].as_str().context("Google Drive không nhận tệp tải lên")?.to_owned())
     }
 
     async fn send_chunks(
@@ -583,13 +659,17 @@ impl Drive {
         Ok(())
     }
 
-    /// Delete the file `id` for good.
+    /// Delete the file `id` for good; one that is already gone counts as deleted.
     ///
     /// # Errors
     /// Returns an error when Google cannot be reached or refuses.
     pub async fn delete(&self, id: &str) -> Result<()> {
         let token = self.access_token().await?;
-        send(self.client.delete(self.file_url(id)?).bearer_auth(token.as_str())).await?;
+        let answer = self.client.delete(self.file_url(id)?).bearer_auth(token.as_str()).send().await;
+        let answer = answer.map_err(network_error)?;
+        if answer.status() != StatusCode::NOT_FOUND {
+            check(answer).await?;
+        }
         Ok(())
     }
 }
