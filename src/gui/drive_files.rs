@@ -1,10 +1,10 @@
 //! Chat files on Google Drive in the interface: the background uploader, the line under a file,
 //! the question for a conversation in "Khác", its choice in the info panel and the settings card.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use super::modals::{
@@ -15,23 +15,295 @@ use super::modals::{
 use super::*;
 use crate::account_manager::AccountStamp;
 use crate::auto_backup::{AutoBackupView, Destination};
-use crate::drive_store::{self, Choice, FileState, FileStore, Inbox, Item, Large, Origin, Rule, Scope, ThreadFiles, Totals, When};
+use crate::drive_backup::RECONNECT;
+use crate::drive_fetch::{self, Found, Wanted};
+use crate::drive_local::{self, Swept};
+use crate::drive_store::{self, Choice, FileState, FileStore, Inbox, Item, Keep, Large, Origin, Rule, Scope, ThreadFiles, Totals, When};
 use crate::drive_sync::{FetchError, Sync, Uploading};
 use crate::session::Session;
 use crate::storage_manager::format_bytes;
 
 /// Egui data slot with the messages of the open chat whose file can be asked onto Drive.
 const UPLOADABLE: &str = "drive_uploadable_messages";
+/// Egui data slot with the messages of the open chat whose stored file is also here, and whether
+/// it always stays.
+const KEPT_HERE: &str = "drive_files_kept_here";
+/// Egui data slot with the messages of the open chat whose file is on Drive.
+const ON_DRIVE: &str = "drive_stored_messages";
+const OFFLINE: &str = "Không có mạng. Tệp này nằm trên Drive, hãy thử lại khi có mạng";
 /// Pause between two looks at the waiting files.
 const TICK: Duration = Duration::from_secs(30);
+/// Seconds between two looks for copies kept long enough.
+const SWEEP_SECS: i64 = 30 * 60;
 /// Pause after Drive refused or could not be reached; the user's own actions end it.
 const PAUSE: Duration = Duration::from_secs(600);
 
 static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 static CANCEL: AtomicBool = AtomicBool::new(false);
 static RUN_ALL: AtomicBool = AtomicBool::new(false);
+static SWEEP_NOW: AtomicBool = AtomicBool::new(false);
 static INBOX: Mutex<Option<Inbox>> = Mutex::new(None);
 static UPLOADING: Mutex<Option<Uploading>> = Mutex::new(None);
+static FETCHING: Mutex<Vec<Fetching>> = Mutex::new(Vec::new());
+static REPAINT: OnceLock<egui::Context> = OnceLock::new();
+
+/// A file on its way back from Drive.
+struct Fetching {
+    msg_id: String,
+    done: u64,
+    total: u64,
+    cancelled: Arc<AtomicBool>,
+}
+
+/// Lists a [`Fetching`] for as long as it lives.
+struct Listed(String);
+
+impl Listed {
+    /// Wait until no other fetch of this message runs, then list this one.
+    fn wait(msg_id: &str, total: u64, cancelled: &Arc<AtomicBool>, runtime: &tokio::runtime::Handle) -> anyhow::Result<Self> {
+        loop {
+            anyhow::ensure!(!cancelled.load(Ordering::SeqCst), crate::local_backup::CANCELLED);
+            {
+                let mut list = locked(&FETCHING);
+                if list.iter().all(|f| f.msg_id != msg_id) {
+                    list.push(Fetching { msg_id: msg_id.to_owned(), done: 0, total, cancelled: cancelled.clone() });
+                    return Ok(Self(msg_id.to_owned()));
+                }
+            }
+            runtime.block_on(tokio::time::sleep(Duration::from_millis(100)));
+        }
+    }
+
+    fn progress(&self, done: u64, total: u64) {
+        let changed = locked(&FETCHING).iter_mut().find(|f| f.msg_id == self.0).is_some_and(|f| {
+            let before = share(f.done, f.total);
+            (f.done, f.total) = (done, total.max(f.total));
+            share(f.done, f.total) != before
+        });
+        if changed {
+            repaint();
+        }
+    }
+}
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        locked(&FETCHING).retain(|f| f.msg_id != self.0);
+        repaint();
+    }
+}
+
+fn repaint() {
+    if let Some(ctx) = REPAINT.get() {
+        ctx.request_repaint();
+    }
+}
+
+/// How a file is asked back from Drive.
+pub(super) struct Ask {
+    pub wanted: Wanted,
+    /// Only a picture is of use.
+    pub picture: bool,
+    /// Largest useful size.
+    pub limit: u64,
+    pub cancelled: Arc<AtomicBool>,
+    pub progress: Box<dyn Fn(u64, u64) + Send>,
+}
+
+impl Ask {
+    pub(super) fn link(url: &str) -> Self {
+        Self {
+            wanted: Wanted { url: url.to_owned(), msg_id: None },
+            picture: false,
+            limit: u64::MAX,
+            cancelled: Arc::default(),
+            progress: Box::new(|_, _| {}),
+        }
+    }
+
+    pub(super) fn message(url: &str, msg_id: &str) -> Self {
+        let mut ask = Self::link(url);
+        ask.wanted.msg_id = Some(msg_id.to_owned());
+        ask
+    }
+
+    pub(super) fn picture(url: &str) -> Self {
+        Self { picture: true, ..Self::link(url) }
+    }
+
+    /// Put the file at `target`; `None` when it is not on Drive.
+    pub(super) async fn save(self, target: PathBuf) -> Result<Option<Found>, String> {
+        let runtime = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || self.save_blocking(&target, &runtime))
+            .await
+            .map_err(|_| "Tác vụ tải tệp từ Drive kết thúc ngoài dự kiến".to_owned())?
+            .map_err(|e| {
+                let reason = format!("{e:#}");
+                if reason.contains(crate::drive_backup::UNREACHABLE) {
+                    return OFFLINE.to_owned();
+                }
+                crate::local_backup::user_message(&e)
+            })
+    }
+
+    /// The content of the file; `None` when it is not on Drive.
+    pub(super) async fn read(self) -> Result<Option<Vec<u8>>, String> {
+        let dir = crate::account_manager::ensure_media_cache_dir();
+        let mut raw = [0u8; 8];
+        getrandom::fill(&mut raw).map_err(|_| "Không tạo được số ngẫu nhiên")?;
+        let path = dir.join(format!(".{:016x}.read", u64::from_be_bytes(raw)));
+        if self.save(path.clone()).await?.is_none() {
+            return Ok(None);
+        }
+        let bytes = tokio::fs::read(&path).await.map_err(|e| format!("Không đọc được tệp: {e}"));
+        let _ = tokio::fs::remove_file(&path).await;
+        bytes.map(Some)
+    }
+
+    fn save_blocking(self, target: &Path, runtime: &tokio::runtime::Handle) -> anyhow::Result<Option<Found>> {
+        let origin = crate::account_manager::active_stamp();
+        if !crate::account_manager::is_safe_uin(&origin.uin) {
+            return Ok(None);
+        }
+        let store = crate::auto_backup::load(&crate::account_manager::accounts_dir(), &origin.uin)?.files;
+        if !store.has_key() {
+            return Ok(None);
+        }
+        let db = PathBuf::from(crate::store::db_path_for_account(&origin.uin));
+        let Some(found) = drive_fetch::find(&drive_store::connect(&db)?, &self.wanted)? else { return Ok(None) };
+        if self.picture && !matches!(found.kind, drive_store::Kind::Photo | drive_store::Kind::Document) {
+            return Ok(None);
+        }
+        anyhow::ensure!(found.stored.bytes <= self.limit, "Tệp quá lớn để xem trong ứng dụng, hãy lưu về máy");
+        let listed = Listed::wait(&found.msg_id, found.stored.bytes, &self.cancelled, runtime)?;
+        if let Some(copy) = opened_copy(&origin.uin, &found) {
+            if copy != target {
+                std::fs::copy(&copy, target)?;
+            }
+        } else {
+            let drive = worker::connected_drive(&origin.uin)?;
+            let progress = |done, total| {
+                listed.progress(done, total);
+                (self.progress)(done, total);
+            };
+            runtime.block_on(drive_fetch::fetch(&drive, &store, &found.stored, target, &self.cancelled, &progress))?;
+        }
+        if crate::account_manager::active_stamp() != origin {
+            let _ = std::fs::remove_file(target);
+            anyhow::bail!("Tài khoản đã thay đổi");
+        }
+        if let Some(thumb) = found.thumb.as_deref().filter(|_| self.picture) {
+            let key = super::thumb_cache_key(thumb);
+            let path = crate::account_manager::ensure_owner_image_cache_path(&origin.uin, &key);
+            if let Some(path) = path.filter(|path| !path.exists()) {
+                let _ = std::fs::copy(target, path);
+            }
+        }
+        Ok(Some(found))
+    }
+}
+
+/// Folder of the copy that "Mở" makes of a document.
+fn opened_dir(uin: &str, found: &Found) -> PathBuf {
+    drive_local::copy_dir(&crate::storage_manager::ensure_media_account_dir(uin), &found.stored.hash)
+}
+
+fn opened_copy(uin: &str, found: &Found) -> Option<PathBuf> {
+    let files = std::fs::read_dir(opened_dir(uin, found)).ok()?;
+    files.flatten().map(|file| file.path()).find(|path| {
+        path.metadata().is_ok_and(|meta| meta.is_file() && meta.len() == found.stored.bytes)
+    })
+}
+
+/// Save the file in `dir` under a free name made by `name` from the first bytes of the content;
+/// `None` when it is not on Drive.
+pub(super) async fn save_in_folder(
+    ask: Ask,
+    dir: PathBuf,
+    name: impl FnOnce(&[u8], &Found) -> String + Send + 'static,
+) -> Result<Option<(String, String)>, String> {
+    let mut raw = [0u8; 8];
+    getrandom::fill(&mut raw).map_err(|_| "Không tạo được số ngẫu nhiên")?;
+    let part = dir.join(format!(".{:016x}.part", u64::from_be_bytes(raw)));
+    let Some(found) = ask.save(part.clone()).await? else { return Ok(None) };
+    let saved = tokio::task::spawn_blocking(move || {
+        use std::io::Read as _;
+        let mut head = Vec::new();
+        let _ = std::fs::File::open(&part).and_then(|file| file.take(64).read_to_end(&mut head));
+        let placed = crate::storage_manager::create_unique_file_atomic(&dir, &name(&head, &found)).and_then(
+            |(file, name, path)| {
+                drop(file);
+                std::fs::rename(&part, &path).map_err(|e| format!("Không ghi được tệp: {e}"))?;
+                Ok((name, path.display().to_string()))
+            },
+        );
+        if placed.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        placed
+    });
+    saved.await.map_err(|_| "Tác vụ lưu tệp kết thúc ngoài dự kiến".to_owned())?.map(Some)
+}
+
+/// Open a document that is on Drive in its own program: from the copy of an earlier time, from
+/// Drive, else from Zalo.
+async fn open_document(
+    session: &tokio::sync::Mutex<Session>,
+    url: &str,
+    msg_id: &str,
+    file_name: &str,
+) -> Result<PathBuf, String> {
+    let origin = crate::account_manager::active_stamp();
+    let db = PathBuf::from(crate::store::db_path_for_account(&origin.uin));
+    let wanted = Wanted { url: url.to_owned(), msg_id: Some(msg_id.to_owned()) };
+    let uin = origin.uin.clone();
+    let found = tokio::task::spawn_blocking(move || {
+        let found = drive_fetch::find(&drive_store::connect(&db)?, &wanted)?;
+        anyhow::Ok(found.map(|found| (opened_copy(&uin, &found), opened_dir(&uin, &found))))
+    });
+    let found = found.await.map_err(|_| "Tác vụ mở tệp kết thúc ngoài dự kiến")?;
+    let (copy, dir) = found.map_err(|e| crate::local_backup::user_message(&e))?.ok_or("Tệp không còn trên Google Drive")?;
+    if let Some(copy) = copy {
+        drive_local::touch(&copy);
+        return Ok(copy);
+    }
+    let target = dir.join(crate::chat::resolve_attachment_file_name(Some(file_name), file_name, url));
+    let reason = match Ask::message(url, msg_id).save(target.clone()).await {
+        Ok(Some(_)) => return Ok(target),
+        Ok(None) => "Tệp không còn trên Google Drive".to_owned(),
+        Err(reason) => reason,
+    };
+    if reason == crate::local_backup::CANCELLED || !crate::endpoints::is_zalo_media_url(url) {
+        return Err(reason);
+    }
+    let client = session.lock().await.media_store_client().map_err(|_| reason.clone())?;
+    tokio::fs::create_dir_all(&dir).await.map_err(|_| reason.clone())?;
+    let path = worker::fetch_for_store(client, url.to_owned(), dir, u64::MAX).await.map_err(|_| reason.clone())?;
+    tokio::fs::rename(&path, &target).await.map_err(|_| reason)?;
+    Ok(target)
+}
+
+/// Whether the file of this message in the open chat is on Drive.
+pub(super) fn is_on_drive(ctx: &egui::Context, msg_id: &str) -> bool {
+    ctx.data(|d| d.get_temp::<Arc<HashSet<String>>>(Id::unique(ON_DRIVE)))
+        .is_some_and(|ids| ids.contains(msg_id))
+}
+
+/// Whether the stored file of this message in the open chat always stays on this machine; `None`
+/// when it has no copy here.
+pub(super) fn kept_here(ctx: &egui::Context, msg_id: &str) -> Option<bool> {
+    ctx.data(|d| d.get_temp::<Arc<HashMap<String, bool>>>(Id::unique(KEPT_HERE)))
+        .and_then(|ids| ids.get(msg_id).copied())
+}
+
+/// Stop bringing back the files of these messages; every file when `ids` is `None`.
+fn stop_fetching(ids: Option<&[String]>) {
+    for file in locked(&FETCHING).iter() {
+        if ids.is_none_or(|ids| ids.contains(&file.msg_id)) {
+            file.cancelled.store(true, Ordering::SeqCst);
+        }
+    }
+}
 
 fn locked<T>(slot: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     slot.lock().unwrap_or_else(PoisonError::into_inner)
@@ -56,6 +328,16 @@ pub enum DriveFilesEvent {
     Changed(Option<String>),
     Thread { thread_id: String, files: ThreadFiles },
     Totals(Totals),
+    /// Copies on this machine came or went.
+    Local,
+    Swept(Swept),
+    Storage(super::drive_storage::StorageEvent),
+    /// A document is on this machine and can be opened.
+    Opened(Result<PathBuf, String>),
+    /// A picture was asked from Drive; look for it again.
+    Picture { key: String, url: String, error: Option<String> },
+    /// A video or voice message, by its link, could not be had from anywhere.
+    PlaybackFailed { url: String, error: String },
 }
 
 /// State of the signed-in account.
@@ -71,6 +353,9 @@ pub(super) struct DriveFiles {
     totals: Option<Totals>,
     totals_rev: Option<u64>,
     error: Option<String>,
+    /// Copies stay because no backup carries their key and catalogue.
+    needs_backup: bool,
+    pub(super) storage: super::drive_storage::Storage,
 }
 
 /// Settings of the store when files of `uin` may go up now.
@@ -93,7 +378,9 @@ pub(super) async fn run(
     tx: GuiTx,
     ctx: egui::Context,
 ) {
+    let _ = REPAINT.set(ctx.clone());
     let mut wait = TICK;
+    let mut swept = (String::new(), 0);
     loop {
         tokio::select! {
             () = WAKE.notified() => {}
@@ -109,7 +396,26 @@ pub(super) async fn run(
         let (session, events, repaint) = (session.clone(), tx.clone(), ctx.clone());
         let runtime = tokio::runtime::Handle::current();
         let account = origin.uin.clone();
-        let pass = tokio::task::spawn_blocking(move || upload_waiting(&origin, all, &runtime, &session, &events, &repaint));
+        let now = crate::login::unix_now();
+        let sweep = SWEEP_NOW.swap(false, Ordering::SeqCst) || swept.0 != account || swept.1 > now || now - swept.1 >= SWEEP_SECS;
+        if sweep {
+            swept = (account.clone(), now);
+        }
+        let pass = tokio::task::spawn_blocking(move || {
+            let sent = upload_waiting(&origin, all, &runtime, &session, &events, &repaint);
+            if sweep {
+                match sweep_copies(&origin, &runtime) {
+                    Ok(Some(done)) => {
+                        let event = DriveFilesEvent::Swept(done);
+                        let _ = events.send(GuiEvent::DriveFiles { uin: origin.uin.clone(), event });
+                        repaint.request_repaint();
+                    }
+                    Ok(None) => {}
+                    Err(e) => crate::logger::log_error("gui::drive_files", &format!("copies kept: {}", crate::local_backup::user_message(&e))),
+                }
+            }
+            sent
+        });
         let error = match pass.await {
             Ok(Ok(false)) => continue,
             Ok(Ok(true)) => None,
@@ -128,6 +434,27 @@ pub(super) async fn run(
         });
         ctx.request_repaint();
     }
+}
+
+/// Remove the copies that were kept long enough; `None` when the store is off.
+fn sweep_copies(origin: &AccountStamp, runtime: &tokio::runtime::Handle) -> anyhow::Result<Option<Swept>> {
+    let Some((store, _)) = ready(origin) else { return Ok(None) };
+    if store.keep.secs().is_none() {
+        return Ok(Some(Swept::default()));
+    }
+    let uin = origin.uin.as_str();
+    let config = crate::auto_backup::load(&crate::account_manager::accounts_dir(), uin)?;
+    let db = crate::store::db_path_for_account(uin);
+    let sweep = drive_local::Sweep {
+        drive: &worker::connected_drive(uin)?,
+        db: Path::new(&db),
+        media: &crate::storage_manager::media_account_dir(uin),
+        store: &store,
+        last_backup: config.last_success,
+        now: crate::login::unix_now(),
+        cancelled: &CANCEL,
+    };
+    runtime.block_on(sweep.run()).map(Some)
 }
 
 /// One pass; `false` when there was nothing to do.
@@ -181,7 +508,52 @@ fn upload_waiting(
 }
 
 fn percent(upload: &Uploading) -> u64 {
-    upload.done.saturating_mul(100).checked_div(upload.total).unwrap_or(0)
+    share(upload.done, upload.total)
+}
+
+fn share(done: u64, total: u64) -> u64 {
+    done.saturating_mul(100).checked_div(total).unwrap_or(0).min(100)
+}
+
+/// Run a task of the interface that waits for the network on a thread of its own.
+pub(super) fn in_background<F: std::future::Future<Output = ()>>(work: impl FnOnce() -> F + Send + 'static) {
+    std::thread::spawn(move || match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        Ok(runtime) => runtime.block_on(work()),
+        Err(e) => crate::logger::log_error("gui::drive_files", &format!("runtime: {e}")),
+    });
+}
+
+/// Download a video or voice message from Zalo to `target`.
+async fn download_playback(url: &str, target: &Path, max: u64) -> Result<(), String> {
+    const FAILED: &str = "Không tải được tệp từ Zalo, hãy thử lại";
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err("Tin nhắn chưa có liên kết tệp".into());
+    }
+    let proxy = tokio::task::spawn_blocking(applied_proxy_blocking).await.ok().flatten().ok_or(FAILED)?;
+    let client = crate::session::proxied_client_builder(proxy.as_deref())
+        .and_then(|b| Ok(b.connect_timeout(Duration::from_secs(20)).read_timeout(Duration::from_secs(30)).build()?))
+        .map_err(|_| FAILED)?;
+    let dir = target.parent().ok_or(FAILED)?.join(format!(".tai_{}", crate::crypto::md5_hex(url)));
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    tokio::fs::create_dir_all(&dir).await.map_err(|_| "Không ghi được tệp vào máy")?;
+    let done = worker::fetch_for_store(client, url.to_owned(), dir.clone(), max).await;
+    let done = match done {
+        Ok(path) if is_error_page(&path, drive_store::Kind::Video) => Err(crate::drive_sync::EXPIRED.to_owned()),
+        Ok(path) => tokio::fs::rename(&path, target).await.map_err(|_| "Không ghi được tệp vào máy".to_owned()),
+        Err(FetchError::Gone) => Err(crate::drive_sync::EXPIRED.to_owned()),
+        Err(FetchError::TooLarge(_)) => Err("Tệp quá lớn để phát trong ứng dụng".to_owned()),
+        Err(FetchError::Offline | FetchError::Other(_)) => Err(FAILED.to_owned()),
+    };
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    done
+}
+
+/// Handle [`WorkerCmd::OpenStoredFile`].
+pub(super) async fn open_stored(session: Arc<tokio::sync::Mutex<Session>>, tx: GuiTx, url: String, msg_id: String, file_name: String) {
+    let uin = crate::account_manager::active_uin();
+    let result = open_document(&session, &url, &msg_id, &file_name).await;
+    let _ = tx.send(GuiEvent::DriveFiles { uin, event: DriveFilesEvent::Opened(result) });
+    repaint();
 }
 
 /// Read the original of a message again: from a restored Zalo backup, else from Zalo.
@@ -253,6 +625,8 @@ type Change = Box<dyn FnOnce(&mut FileStore)>;
 pub(super) enum FileLineAction {
     Upload,
     Skip,
+    /// Stop bringing back the files of these messages.
+    Stop(Vec<String>),
 }
 
 /// What the chat needs to draw the line under each file.
@@ -263,18 +637,41 @@ pub(super) struct FileLines {
 }
 
 impl FileLines {
+    /// How long the copies of `ids` stay on this machine, once all of them are here.
+    fn kept(&self, ids: &[&str]) -> String {
+        let Some(copies) = ids.iter().map(|id| self.files.local.get(*id)).collect::<Option<Vec<_>>>() else {
+            return String::new();
+        };
+        if copies.iter().all(|copy| copy.pinned) {
+            return " · Luôn giữ trên máy".into();
+        }
+        let left = |copy: &&drive_local::LocalCopy| drive_local::days_left(&self.store, copy.opened, crate::login::unix_now());
+        match copies.iter().filter(|copy| !copy.pinned).map(left).min().flatten() {
+            Some(days) if self.store.keep != Keep::Now => format!(" · Giữ trên máy {days} ngày"),
+            _ => " · Có trên máy".into(),
+        }
+    }
+
     /// Draw the state of the file of `ids`, the messages of one row.
     pub(super) fn show(&self, ui: &mut egui::Ui, pal: &ThemePalette, ids: &[&str], outgoing: bool) -> Option<FileLineAction> {
         let states: Vec<&FileState> = ids.iter().filter_map(|id| self.files.files.get(*id)).collect();
         if states.is_empty() {
             return None;
         }
+        let fetching = {
+            let list = locked(&FETCHING);
+            let mine = list.iter().filter(|f| ids.contains(&f.msg_id.as_str()));
+            mine.map(|f| (f.done, f.total)).reduce(|a, b| (a.0 + b.0, a.1 + b.1))
+        };
         let uploading = self.uploading.as_ref().filter(|u| ids.contains(&u.msg_id.as_str()));
         let mut ask = false;
-        let (icon, line, color) = if let Some(upload) = uploading {
+        let (icon, line, color) = if let Some((done, total)) = fetching {
+            (lucide::CLOUD, format!("Đang tải từ Drive… {}%", share(done, total)), pal.link_text)
+        } else if let Some(upload) = uploading {
             (lucide::CLOUD, format!("Đang lưu lên Drive… {}%", percent(upload)), pal.link_text)
         } else if states.len() == ids.len() && states.iter().all(|s| matches!(s, FileState::Stored { .. })) {
-            (lucide::CLOUD, "Đã lưu trên Drive".to_owned(), pal.text_muted)
+            let bytes = states.iter().map(|s| if let FileState::Stored { bytes } = s { *bytes } else { 0 }).sum();
+            (lucide::CLOUD, format!("{} · Trên Drive{}", format_bytes(bytes), self.kept(ids)), pal.text_muted)
         } else if let [state] = states[..] {
             match state {
                 FileState::Waiting { bytes: Some(bytes), .. } if self.store.large == Large::Ask && self.store.is_large(*bytes) => {
@@ -299,7 +696,18 @@ impl FileLines {
             ui.set_max_width(ui.available_width() - 16.0);
             let margin = if outgoing { Margin::same(2) } else { Margin { left: 44, right: 2, top: 2, bottom: 2 } };
             egui::Frame::new().inner_margin(margin).show(ui, |ui| {
-                ui.label(RichText::new(format!("{icon} {line}")).role(TextRole::Caption).color(color));
+                let text = RichText::new(format!("{icon} {line}")).role(TextRole::Caption).color(color);
+                if fetching.is_some() {
+                    ui.horizontal(|ui| {
+                        ui.label(text);
+                        let stop = RichText::new("Dừng").role(TextRole::Caption).color(pal.link_text);
+                        if ui.add(egui::Label::new(stop).sense(Sense::click())).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                            action = Some(FileLineAction::Stop(ids.iter().map(|id| (*id).to_owned()).collect()));
+                        }
+                    });
+                } else {
+                    ui.label(text);
+                }
                 if ask {
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
@@ -328,6 +736,11 @@ impl ZaloGuiApp {
 
     pub(super) fn reset_drive_files(&mut self) {
         stop();
+        stop_fetching(None);
+        self.repaint_ctx.data_mut(|d| {
+            d.remove::<Arc<HashSet<String>>>(Id::unique(ON_DRIVE));
+            d.remove::<Arc<HashMap<String, bool>>>(Id::unique(KEPT_HERE));
+        });
         self.drive_files = DriveFiles::default();
         *locked(&INBOX) = None;
     }
@@ -372,15 +785,116 @@ impl ZaloGuiApp {
                 let can_ask = |state: &FileState| !matches!(state, FileState::Stored { .. });
                 let ids: HashSet<String> =
                     files.files.iter().filter(|(_, s)| can_ask(s)).map(|(id, _)| id.clone()).collect();
-                self.repaint_ctx.data_mut(|d| d.insert_temp(Id::unique(UPLOADABLE), Arc::new(ids)));
+                let stored: HashSet<String> =
+                    files.files.iter().filter(|(_, s)| !can_ask(s)).map(|(id, _)| id.clone()).collect();
+                let kept: HashMap<String, bool> = files.local.values().map(|copy| (copy.msg_id.clone(), copy.pinned)).collect();
+                self.repaint_ctx.data_mut(|d| {
+                    d.insert_temp(Id::unique(KEPT_HERE), Arc::new(kept));
+                    d.insert_temp(Id::unique(UPLOADABLE), Arc::new(ids));
+                    d.insert_temp(Id::unique(ON_DRIVE), Arc::new(stored));
+                });
                 self.drive_files.thread = Some((thread_id, Arc::new(files)));
             }
             DriveFilesEvent::Totals(totals) => self.drive_files.totals = Some(totals),
+            DriveFilesEvent::Local => self.drive_files.rev += 1,
+            DriveFilesEvent::Swept(done) => {
+                self.drive_files.needs_backup = done.needs_backup;
+                self.drive_files.rev += u64::from(done.removed > 0);
+            }
+            DriveFilesEvent::Storage(event) => self.on_drive_storage_event(event),
+            DriveFilesEvent::Opened(Ok(path)) => {
+                self.drive_files.rev += 1;
+                self.open_fetched(&path);
+            }
+            DriveFilesEvent::Opened(Err(error)) => self.report_fetch_error(error),
+            DriveFilesEvent::Picture { key, url, error } => {
+                if let Some(error) = error {
+                    self.report_fetch_error(error);
+                }
+                self.retry_picture(key, url);
+            }
+            DriveFilesEvent::PlaybackFailed { url, error } => {
+                if let Some(player) = self.acct.dialogs.video_player.as_mut().filter(|player| player.url == url) {
+                    player.is_downloading = false;
+                    player.play_on_download = false;
+                }
+                self.report_fetch_error(error);
+            }
         }
     }
 
+    pub(super) fn report_fetch_error(&mut self, error: String) {
+        if error == crate::local_backup::CANCELLED {
+            self.show_toast("Đã dừng tải tệp");
+        } else {
+            self.show_error_toast(error, None);
+        }
+    }
+
+    fn open_fetched(&mut self, path: &Path) {
+        let shown = path.display().to_string();
+        if drive_fetch::may_run(&shown) {
+            reveal_in_file_manager(&shown);
+            self.show_toast("Tệp này có thể chạy chương trình, nên ứng dụng chỉ mở thư mục chứa tệp");
+        } else if let Err(error) = open_external_url(&shown) {
+            self.show_error_toast(error, None);
+        }
+    }
+
+    pub(super) fn stop_message_files(&self, ids: &[String]) {
+        stop_fetching(Some(ids));
+    }
+
+    fn retry_picture(&mut self, key: String, url: String) {
+        self.failed_stickers.remove(&key);
+        self.loading_stickers.remove(&key);
+        self.request_sticker_image(key, url);
+        self.repaint_ctx.request_repaint();
+    }
+
+    /// The user asked for a picture that did not load: from Drive when it is there, else from
+    /// Zalo again.
+    pub(super) fn ask_picture_again(&mut self, key: String, url: String) {
+        let cache = crate::account_manager::ensure_owner_image_cache_path(&self.user_uin, &key);
+        let Some(target) = cache.filter(|_| key.starts_with("thumb_")) else {
+            self.retry_picture(key, url);
+            return;
+        };
+        let (uin, tx, ctx) = (self.user_uin.clone(), self.event_tx.clone(), self.repaint_ctx.clone());
+        in_background(move || async move {
+            let error = Ask::picture(&url).save(target).await.err();
+            let _ = tx.send(GuiEvent::DriveFiles { uin, event: DriveFilesEvent::Picture { key, url, error } });
+            ctx.request_repaint();
+        });
+    }
+
+    /// Get a video or voice message to `target`: from Drive, else from Zalo. `then` runs once it
+    /// is there.
+    pub(super) fn fetch_playback(&self, ask: Ask, target: PathBuf, max: u64, then: impl FnOnce(&Path) + Send + 'static) {
+        let (uin, tx, ctx) = (self.user_uin.clone(), self.event_tx.clone(), self.repaint_ctx.clone());
+        in_background(move || async move {
+            let url = ask.wanted.url.clone();
+            let done = match ask.save(target.clone()).await {
+                Ok(Some(_)) => Ok(()),
+                Err(error) if error == crate::local_backup::CANCELLED => Err(error),
+                from_drive => download_playback(&url, &target, max).await.map_err(|error| from_drive.err().unwrap_or(error)),
+            };
+            match done {
+                Ok(()) => {
+                    then(&target);
+                    let _ = tx.send(GuiEvent::DriveFiles { uin, event: DriveFilesEvent::Local });
+                }
+                Err(error) => {
+                    let event = DriveFilesEvent::PlaybackFailed { url, error };
+                    let _ = tx.send(GuiEvent::DriveFiles { uin, event });
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
     /// Queue `work` on the store writer and hand its answer back as an event.
-    fn drive_store_job(
+    pub(super) fn drive_store_job(
         &self,
         label: &'static str,
         work: impl FnOnce(&rusqlite::Connection) -> anyhow::Result<DriveFilesEvent> + Send + 'static,
@@ -411,7 +925,11 @@ impl ZaloGuiApp {
     pub(super) fn drive_file_lines(&mut self, ctx: &egui::Context, thread_id: &str, version: u64) -> Option<FileLines> {
         let Some(store) = self.active_store() else {
             if self.drive_files.asked.take().is_some() {
-                ctx.data_mut(|d| d.remove::<Arc<HashSet<String>>>(Id::unique(UPLOADABLE)));
+                ctx.data_mut(|d| {
+                    d.remove::<Arc<HashSet<String>>>(Id::unique(UPLOADABLE));
+                    d.remove::<Arc<HashSet<String>>>(Id::unique(ON_DRIVE));
+                    d.remove::<Arc<HashMap<String, bool>>>(Id::unique(KEPT_HERE));
+                });
             }
             return None;
         };
@@ -419,8 +937,11 @@ impl ZaloGuiApp {
         if self.drive_files.asked.as_ref() != Some(&key) {
             self.drive_files.asked = Some(key);
             let thread_id = thread_id.to_owned();
+            let media = crate::storage_manager::media_account_dir(&self.user_uin);
             self.drive_store_job("gui::drive_files_thread", move |conn| {
-                let files = drive_store::thread_files(conn, &thread_id)?;
+                let mut files = drive_store::thread_files(conn, &thread_id)?;
+                let copies = drive_local::copies(conn, &media, Some(&thread_id))?;
+                files.local = copies.into_iter().map(|copy| (copy.msg_id.clone(), copy)).collect();
                 Ok(DriveFilesEvent::Thread { thread_id, files })
             });
         }
@@ -444,7 +965,20 @@ impl ZaloGuiApp {
         self.change_drive_files(move |conn| drive_store::give_up(conn, &id, ""));
     }
 
-    fn choose_drive_files(&mut self, thread_id: &str, choice: Option<Choice>) {
+    /// Keep the copy of a message's file on this machine for good, or let it go in time.
+    pub(super) fn keep_message_file(&mut self, msg_id: &str, keep: bool) {
+        let id = msg_id.to_owned();
+        self.change_drive_files(move |conn| drive_local::set_pinned(conn, &id, keep));
+        self.show_toast(if keep { "Tệp sẽ luôn được giữ trên máy này" } else { "Tệp sẽ được dọn theo cài đặt chung" });
+    }
+
+    /// Drive can be used again: go on with everything that waits.
+    pub(super) fn retry_drive_files(&mut self) {
+        self.drive_files.error = None;
+        self.change_drive_files(drive_store::retry_now);
+    }
+
+    pub(super) fn choose_drive_files(&mut self, thread_id: &str, choice: Option<Choice>) {
         let id = thread_id.to_owned();
         if choice == Some(Choice::Never) {
             stop();
@@ -539,6 +1073,9 @@ impl ZaloGuiApp {
             let line = format!("Trên Drive: {} tệp · {}", stored.len(), format_bytes(stored.iter().sum()));
             ui.add_space(4.0);
             ui.label(RichText::new(line).role(TextRole::Caption).color(pal.text_muted));
+            let here: HashMap<&Path, u64> = files.local.values().map(|copy| (copy.path.as_path(), copy.bytes)).collect();
+            let line = format!("Trong đó có trên máy này: {} tệp · {}", here.len(), format_bytes(here.values().sum()));
+            ui.label(RichText::new(line).role(TextRole::Caption).color(pal.text_muted));
         });
         if let Some(choice) = picked {
             self.choose_drive_files(thread_id, choice);
@@ -627,6 +1164,26 @@ impl ZaloGuiApp {
                         ui.add_space(12.0);
                     }
                 });
+                settings_row_divider(ui, card_w, pal);
+                settings_scroll_anchor(ui, "Giữ bản trên máy sau khi đã lên Drive");
+                let detail = "Tính từ lần mở gần nhất. Tệp chưa lên Drive không bao giờ bị xóa.";
+                heading(ui, pal, "Giữ bản trên máy sau khi đã lên Drive", detail);
+                let options = [(Keep::Now, "Xóa ngay"), (Keep::Week, "7 ngày"), (Keep::Month, "30 ngày"), (Keep::Forever, "Không xóa")];
+                if let Some(keep) = pills(ui, pal, store.keep, &options) {
+                    SWEEP_NOW.store(true, Ordering::SeqCst);
+                    change = Some(Box::new(move |s| s.keep = keep));
+                }
+                ui.add_space(6.0);
+                let detail = format!("{} Không đụng tới thư mục tải về và tệp gốc bạn đã gửi.", lucide::INFO);
+                ui.label(RichText::new(detail).role(TextRole::Caption).color(pal.text_muted));
+                if self.drive_files.needs_backup && store.keep != Keep::Forever {
+                    ui.add_space(6.0);
+                    let title = "Chưa thể xóa bớt tệp trên máy";
+                    let detail = "Cần một bản sao lưu mới có danh sách và khóa mở tệp trước, để không mất tệp nếu máy hỏng.";
+                    if super::backup_page::button_row(ui, pal, card_w, title, detail, "Sao lưu ngay") {
+                        self.run_backup(false);
+                    }
+                }
             });
         });
         if let Some(change) = change {
@@ -657,14 +1214,39 @@ impl ZaloGuiApp {
             (None, 0) => "Không có tệp nào đang chờ tải lên".to_owned(),
             (None, waiting) => format!("Còn {waiting} tệp đang chờ tải lên"),
         };
-        let button = if self.drive_files.error.is_some() { "Thử lại" } else { "Tải lên ngay" };
-        ui.add_enabled_ui(view.keeps_files() && totals.waiting > 0, |ui| {
-            if super::backup_page::button_row(ui, pal, card_w, &title, &detail, button) {
-                self.change_drive_files(drive_store::retry_now);
-                wake(true);
-                self.show_toast("Đang tải các tệp đang chờ lên Google Drive");
-            }
+        let reconnect = self.drive_files.error.as_deref() == Some(RECONNECT);
+        let button = if reconnect {
+            "Kết nối lại"
+        } else if self.drive_files.error.is_some() {
+            "Thử lại"
+        } else {
+            "Tải lên ngay"
+        };
+        settings_scroll_anchor(ui, "Dung lượng trên Drive");
+        ui.label(RichText::new(title).role(TextRole::Body).color(pal.text_primary).strong());
+        ui.add_space(2.0);
+        ui.label(RichText::new(detail).role(TextRole::Caption).color(pal.text_muted));
+        ui.add_space(6.0);
+        let (mut send, mut manage) = (false, false);
+        ui.horizontal(|ui| {
+            ui.set_width(card_w);
+            ui.add_enabled_ui(view.keeps_files() && (totals.waiting > 0 || reconnect), |ui| {
+                send = settings_btn_secondary(ui, button, pal).clicked();
+            });
+            ui.add_enabled_ui(view.drive_email.is_some(), |ui| {
+                manage = settings_btn_secondary(ui, "Quản lý dung lượng…", pal).clicked();
+            });
         });
+        if send && reconnect {
+            self.connect_drive(false);
+        } else if send {
+            self.retry_drive_files();
+            wake(true);
+            self.show_toast("Đang tải các tệp đang chờ lên Google Drive");
+        }
+        if manage {
+            self.open_drive_storage();
+        }
     }
 
     fn start_keeping_files(&mut self, start_over: bool) {

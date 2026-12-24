@@ -154,8 +154,11 @@ fn random_token() -> Result<String> {
 }
 
 fn network_error(error: reqwest::Error) -> anyhow::Error {
-    anyhow!(error.without_url()).context("Không kết nối được Google Drive")
+    anyhow!(error.without_url()).context(UNREACHABLE)
 }
+
+/// Google could not be reached at all.
+pub const UNREACHABLE: &str = "Không kết nối được Google Drive";
 
 /// Turn a refused request into a Vietnamese reason, without quoting the answer.
 async fn check(response: Response) -> Result<Response> {
@@ -175,6 +178,7 @@ async fn check(response: Response) -> Result<Response> {
         "accessNotConfigured" => bail!(API_DISABLED),
         "invalid_client" | "unauthorized_client" => bail!(WRONG_CLIENT),
         _ if status == StatusCode::UNAUTHORIZED => bail!(RECONNECT),
+        _ if status == StatusCode::NOT_FOUND => bail!("Tệp không còn trên Google Drive"),
         _ => bail!("Google Drive từ chối yêu cầu (mã {})", status.as_u16()),
     }
 }
@@ -363,6 +367,32 @@ impl Drive {
             .map_err(|()| anyhow!("Địa chỉ Google Drive không hợp lệ"))?
             .push(id);
         Ok(url)
+    }
+
+    /// Size of the file `id`, `None` when it is gone or in the trash.
+    ///
+    /// # Errors
+    /// Returns an error when Google cannot be reached or refuses.
+    pub async fn size_of(&self, id: &str) -> Result<Option<u64>> {
+        let token = self.access_token().await?;
+        let request = self.client.get(self.file_url(id)?).query(&[("fields", "size,trashed")]);
+        let answer = request.bearer_auth(token.as_str()).send().await.map_err(network_error)?;
+        if answer.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let file: Value = check(answer).await?.json().await.map_err(network_error)?;
+        let size = file["size"].as_str().and_then(|size| size.parse().ok());
+        Ok(size.filter(|_| file["trashed"] != true))
+    }
+
+    /// Bytes used in this Google account and its limit, `None` for no limit.
+    ///
+    /// # Errors
+    /// Returns an error when Google cannot be reached or refuses.
+    pub async fn room(&self) -> Result<(u64, Option<u64>)> {
+        let about = self.get("about", &[("fields", "storageQuota(limit,usage)")]).await?;
+        let read = |name: &str| about["storageQuota"][name].as_str().and_then(|n| n.parse().ok());
+        Ok((read("usage").context("Google Drive không cho biết dung lượng")?, read("limit")))
     }
 
     /// Give up the permission on Google's side.

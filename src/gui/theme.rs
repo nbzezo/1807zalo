@@ -1416,6 +1416,7 @@ pub mod lucide {
     pub const CLOUD: &str = "\u{e088}";
     pub const SETTINGS: &str = "\u{e154}";
     pub const PANEL_RIGHT: &str = "\u{e431}";
+    pub const HARD_DRIVE: &str = "\u{e0ed}";
     pub const PIN: &str = "\u{e259}";
     pub const MAXIMIZE_2: &str = "\u{e113}";
     pub const MINIMIZE_2: &str = "\u{e11b}";

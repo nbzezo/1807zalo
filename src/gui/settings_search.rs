@@ -96,6 +96,8 @@ pub const SETTINGS_INDEX: &[SettingsEntry] = &[
     entry(T::Backup, "Chu kỳ sao lưu", "backup tự động hằng ngày hằng tuần hằng tháng lịch"),
     entry(T::Backup, "Nơi lưu bản sao lưu", "backup google drive onedrive thư mục usb cloud"),
     entry(T::Backup, "Mật khẩu sao lưu", "backup đổi mật khẩu mã hóa"),
+    entry(T::Backup, "Giữ bản trên máy sau khi đã lên Drive", "xóa tệp dọn dung lượng máy 7 ngày 30 ngày"),
+    entry(T::Backup, "Dung lượng trên Drive", "quản lý kho tệp đầy xóa theo tháng google drive"),
     entry(T::Backup, "Các bản sao lưu", "restore khôi phục backup chuyển máy tệp"),
     entry(T::DataStorage, "Tổng quan dung lượng", "bộ nhớ ổ đĩa storage"),
     entry(T::DataStorage, "Chi tiết dữ liệu lưu trên máy", "xoá dọn bộ nhớ"),

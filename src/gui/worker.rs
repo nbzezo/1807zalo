@@ -1209,6 +1209,12 @@ pub enum WorkerCmd {
     },
     /// Download an attachment for the account `origin` (checked against the live session
     /// before the transfer starts).
+    /// Open a document that is on Google Drive in its own program.
+    OpenStoredFile {
+        url: String,
+        msg_id: String,
+        file_name: String,
+    },
     DownloadFile {
         origin: crate::account_manager::AccountStamp,
         url: String,
@@ -7693,6 +7699,11 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     &key,
                 );
 
+                let mut drive_error = None;
+                if let Some(path) = cache_path.as_ref().filter(|path| key.starts_with("hd_") && !path.exists()) {
+                    drive_error = super::drive_files::Ask::picture(&url).save(path.clone()).await.err();
+                }
+
                 let (bytes_opt, from_network, permanent_fail, decode_hint) =
                     if let Some(Ok(disk_bytes)) =
                         cache_path.as_ref().map(std::fs::read)
@@ -7779,6 +7790,10 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         (body.map(|b| b.to_vec()), true, permanent, hint)
                     };
                 let Some(bytes) = bytes_opt else {
+                    if let Some(error) = drive_error {
+                        let event = super::drive_files::DriveFilesEvent::Opened(Err(error));
+                        let _ = gui_tx_clone.send(GuiEvent::DriveFiles { uin: scope.account_id.clone(), event });
+                    }
                     let _ = gui_tx_clone.send(GuiEvent::StickerImageFailed {
                         key,
                         permanent: permanent_fail,
@@ -9640,14 +9655,9 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
             if let Some(id) = url.strip_prefix("backup-media:").map(str::to_owned) {
                 let tx = gui_tx.clone();
                 let ctx = egui_ctx.clone();
-                tokio::task::spawn_blocking(move || {
-                    let result =
-                        crate::storage_manager::ensure_writable_download_dir(
-                            &download_dir,
-                        )
-                        .and_then(|dir| {
-                            save_backup_media(&backup_scope, &id, &file_name, &dir)
-                        })
+                tokio::spawn(async move {
+                    let result = save_restored_media(backup_scope, id, file_name, download_dir)
+                        .await
                         .map(|saved| settle_download(saved, target.as_ref()));
                     let _ = tx.send(GuiEvent::FileDownloaded { url, result });
                     ctx.request_repaint();
@@ -9658,6 +9668,21 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 DownloadTicket::start(origin.clone(), file_name.clone(), url.clone(), gui_tx.clone());
             let session_clone = session.clone();
             tokio::spawn(async move {
+                let from_drive =
+                    save_document_from_drive(&url, &file_name, &download_dir, cancel.clone(), ticket.reporter()).await;
+                let drive_error = match from_drive {
+                    Ok(Some(saved)) => {
+                        ticket.finish(Ok(settle_download(saved, target.as_ref())));
+                        return;
+                    }
+                    Ok(None) => None,
+                    Err(_) if *cancel.borrow() => {
+                        ticket.finish(Err(crate::download::DownloadError::Cancelled.to_string()));
+                        return;
+                    }
+                    Err(error) => Some(error),
+                };
+                let stopped = cancel.clone();
                 let res = match download_client_for(
                     &session_clone,
                     &ticket.origin,
@@ -9680,8 +9705,12 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     }
                     Err(e) => Err(e),
                 };
+                let res = res.map_err(|e| drive_error.filter(|_| !*stopped.borrow()).unwrap_or(e));
                 ticket.finish(res);
             });
+        }
+        WorkerCmd::OpenStoredFile { url, msg_id, file_name } => {
+            tokio::spawn(super::drive_files::open_stored(session.clone(), gui_tx.clone(), url, msg_id, file_name));
         }
         WorkerCmd::CancelDownload { id } => {
             DOWNLOADS.cancel(id);
@@ -9784,29 +9813,21 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 if let Some(id) =
                     url.strip_prefix("backup-media:").map(str::to_owned)
                 {
-                    let result = tokio::task::spawn_blocking(move || {
-                        crate::storage_manager::ensure_writable_download_dir(
-                            &download_dir,
-                        )
-                        .and_then(|dir| {
-                            save_backup_media(&backup_scope, &id, &file_name, &dir)
-                        })
-                    })
-                    .await
-                    .map_err(|e| format!("Lỗi tác vụ lưu tập tin: {e}"))
-                    .and_then(|r| r);
+                    let result = save_restored_media(backup_scope, id, file_name, download_dir).await;
                     let _ = gui_tx_clone.send(GuiEvent::MediaSaved { url, result });
                     ctx_clone.request_repaint();
                     return;
                 }
-                let client = session_clone.lock().await.http.clone();
-                let result = save_media_to_downloads(
-                    &client,
-                    &url,
-                    &file_name,
-                    &download_dir,
-                )
-                .await;
+                let result = match save_media_from_drive(&url, &file_name, &download_dir).await {
+                    Ok(Some(saved)) => Ok(saved),
+                    Err(e) if e == crate::local_backup::CANCELLED => Err(e),
+                    from_drive => {
+                        let client = session_clone.lock().await.http.clone();
+                        save_media_to_downloads(&client, &url, &file_name, &download_dir)
+                            .await
+                            .map_err(|e| from_drive.err().unwrap_or(e))
+                    }
+                };
                 let _ = gui_tx_clone.send(GuiEvent::MediaSaved { url, result });
                 ctx_clone.request_repaint();
             });
@@ -9934,8 +9955,16 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
             let gui_tx_clone = gui_tx.clone();
             let ctx_clone = egui_ctx.clone();
             tokio::spawn(async move {
-                let client = { session_clone.lock().await.clone().http };
-                let res = download_preview_bytes(&client, &url).await;
+                let mut ask = super::drive_files::Ask::message(&url, &msg_id);
+                ask.limit = crate::doc_preview::MAX_PREVIEW_BYTES as u64;
+                let res = match ask.read().await {
+                    Ok(Some(bytes)) => Ok(bytes),
+                    Err(e) if e == crate::local_backup::CANCELLED => Err(e),
+                    from_drive => {
+                        let client = { session_clone.lock().await.clone().http };
+                        download_preview_bytes(&client, &url).await.map_err(|e| from_drive.err().unwrap_or(e))
+                    }
+                };
                 match res {
                     Ok(bytes) => {
                         let ext = crate::chat::attachment_file_extension(&file_name);
@@ -12435,6 +12464,77 @@ fn save_backup_media(
     Ok((chosen, dest.to_string_lossy().into_owned()))
 }
 
+/// Save a file that came with a restored Zalo backup: from this machine, else from Drive.
+async fn save_restored_media(
+    scope: std::sync::Arc<BackupMediaScope>,
+    msg_id: String,
+    file_name: String,
+    download_dir: String,
+) -> Result<(String, String), String> {
+    let (id, name, folder) = (msg_id.clone(), file_name.clone(), download_dir.clone());
+    let saved = tokio::task::spawn_blocking(move || {
+        crate::storage_manager::ensure_writable_download_dir(&folder)
+            .and_then(|dir| save_backup_media(&scope, &id, &name, &dir))
+    })
+    .await
+    .map_err(|e| format!("Lỗi tác vụ lưu tập tin: {e}"))?;
+    let Err(missing) = saved else { return saved };
+    save_media_from_drive(&format!("backup-media:{msg_id}"), &file_name, &download_dir).await?.ok_or(missing)
+}
+
+pub(super) async fn download_folder(download_dir: &str) -> Result<std::path::PathBuf, String> {
+    let dir = download_dir.to_owned();
+    tokio::task::spawn_blocking(move || crate::storage_manager::ensure_writable_download_dir(&dir))
+        .await
+        .map_err(|e| format!("Lỗi tác vụ kiểm tra thư mục tải về: {e}"))?
+}
+
+/// Save a document that is on Drive under its own name; `None` when it is not there.
+async fn save_document_from_drive(
+    url: &str,
+    file_name: &str,
+    download_dir: &str,
+    mut cancel: tokio::sync::watch::Receiver<bool>,
+    reporter: DownloadReporter,
+) -> Result<Option<(String, String)>, String> {
+    let dir = download_folder(download_dir).await?;
+    let name = crate::chat::resolve_attachment_file_name(Some(file_name), file_name, url);
+    let mut ask = super::drive_files::Ask::link(url);
+    ask.progress = Box::new(move |done, total| reporter.report(done, Some(total)));
+    let stop = ask.cancelled.clone();
+    let mut saving = std::pin::pin!(super::drive_files::save_in_folder(ask, dir, move |_, _| name));
+    tokio::select! {
+        biased;
+        saved = &mut saving => return saved,
+        () = async { crate::download::cancelled(&mut cancel).await; } => stop.store(true, std::sync::atomic::Ordering::SeqCst),
+    }
+    saving.await
+}
+
+/// Save a photo or video that is on Drive, named like [`save_media_to_downloads`] does; `None`
+/// when it is not there.
+async fn save_media_from_drive(url: &str, hint: &str, download_dir: &str) -> Result<Option<(String, String)>, String> {
+    let dir = download_folder(download_dir).await?;
+    let (hint, link) = (hint.to_owned(), url.to_owned());
+    let name = move |head: &[u8], found: &crate::drive_fetch::Found| {
+        let link = if link.starts_with("http") { link.as_str() } else { "" };
+        stored_file_name(head, found.kind, &hint, link, crate::login::unix_now())
+    };
+    super::drive_files::save_in_folder(super::drive_files::Ask::link(url), dir, name).await
+}
+
+/// File name for a file from Drive that starts with `head`.
+pub(super) fn stored_file_name(head: &[u8], kind: crate::drive_store::Kind, hint: &str, link: &str, ts: i64) -> String {
+    use crate::drive_store::Kind;
+    let content_type = match (kind, image::guess_format(head)) {
+        (Kind::Photo | Kind::Video, Ok(format)) => format.to_mime_type(),
+        (Kind::Video, _) => "video/mp4",
+        (Kind::Voice, _) => return format!("thoai_{ts}.m4a"),
+        _ => return crate::chat::resolve_attachment_file_name(Some(hint), hint, ""),
+    };
+    crate::storage_manager::sanitize_media_file_name(hint, link, content_type, ts)
+}
+
 async fn download_print_image_bytes(
     client: &reqwest::Client,
     url: &str,
@@ -12512,7 +12612,14 @@ async fn load_single_print_source(
             .map_err(|e| format!("Lỗi đọc ảnh sao lưu: {e}"))?;
     }
     if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        return download_print_image_bytes(client, trimmed).await;
+        let failed = match download_print_image_bytes(client, trimmed).await {
+            Ok(bytes) => return Ok(bytes),
+            Err(failed) => failed,
+        };
+        let mut ask = super::drive_files::Ask::link(trimmed);
+        ask.picture = true;
+        ask.limit = crate::image_print::MAX_PRINT_IMAGE_BYTES as u64;
+        return ask.read().await?.ok_or(failed);
     }
     let path = std::path::PathBuf::from(trimmed);
     tokio::task::spawn_blocking(move || {

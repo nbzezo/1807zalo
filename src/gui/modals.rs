@@ -13864,12 +13864,7 @@ impl ZaloGuiApp {
         // Check if video file has finished downloading to media/videos dir
         if !viewer.is_downloaded {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
-            let hash = crate::crypto::md5_hex(&viewer.url);
-            let temp_file = crate::storage_manager::ensure_media_category_dir(
-                &self.user_uin,
-                crate::storage_manager::MediaCategory::Videos,
-            )
-            .join(format!("zlite_video_{hash}.mp4"));
+            let temp_file = self.video_file(&viewer.url);
             if temp_file.exists()
                 && std::fs::metadata(&temp_file).map(|m| m.len() > 0).unwrap_or(false)
             {
@@ -13878,8 +13873,7 @@ impl ZaloGuiApp {
                 viewer.is_downloading = false;
                 if viewer.play_on_download {
                     viewer.play_on_download = false;
-                    let _ = open_external_url(temp_file.to_str().unwrap_or(&viewer.url));
-                    self.show_toast("🎬 Đang phát video bằng Windows Media Player…");
+                    self.play_video_file(&temp_file);
                 }
             }
         }
@@ -14101,25 +14095,22 @@ impl ZaloGuiApp {
 
         // Handle Play request (from click, space, enter, dock)
         if trigger_play {
-            if let Some(ref cp) = viewer.cached_path {
-                let _ = open_external_url(cp.to_str().unwrap_or(&viewer.url));
-                self.show_toast("🎬 Đang phát video bằng Windows Media Player…");
+            if let Some(cp) = viewer.cached_path.as_deref().filter(|cp| cp.exists()) {
+                self.play_video_file(cp);
             } else {
-                let hash = crate::crypto::md5_hex(&viewer.url);
-                let temp_path = crate::storage_manager::ensure_media_category_dir(
-                    &self.user_uin,
-                    crate::storage_manager::MediaCategory::Videos,
-                )
-                .join(format!("zlite_video_{hash}.mp4"));
+                let temp_path = self.video_file(&viewer.url);
                 if temp_path.exists()
                     && std::fs::metadata(&temp_path).map(|m| m.len() > 0).unwrap_or(false)
                 {
                     viewer.cached_path = Some(temp_path.clone());
                     viewer.is_downloaded = true;
                     viewer.is_downloading = false;
-                    let _ = open_external_url(temp_path.to_str().unwrap_or(&viewer.url));
-                    self.show_toast("🎬 Đang phát video bằng Windows Media Player…");
+                    self.play_video_file(&temp_path);
                 } else {
+                    if !viewer.is_downloading {
+                        viewer.is_downloading = true;
+                        self.fetch_video(&viewer.url, temp_path);
+                    }
                     viewer.play_on_download = true;
                     self.show_toast("⏳ Đang tải video để phát… Vui lòng đợi trong giây lát");
                 }

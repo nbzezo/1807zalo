@@ -5,6 +5,21 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Tính năng mới
+
+- **Bấm vào tin để mở lại tệp từ Google Drive**: Tệp đã lên Drive có dòng "Trên Drive" dưới tin. Mở ảnh, video, ghi âm hoặc tài liệu thì ứng dụng lấy bản có sẵn trên máy, rồi tới Drive, sau cùng mới tới Zalo. Tệp đã hết hạn trên Zalo vẫn mở được, kể cả trên máy mới sau khi khôi phục. Có phần trăm tải và nút **Dừng**.
+- **Tự dọn tệp trên máy sau khi đã lên Drive**: Video, tin thoại và tài liệu đã lên Drive được giữ trên máy 30 ngày kể từ lần mở gần nhất, rồi mở lại từ Drive khi cần. Đổi thành 7 ngày, xóa ngay hoặc không xóa tại **Cài đặt → Sao lưu**. Tệp chưa lên Drive, thư mục tải về và tệp gốc bạn đã gửi không bị đụng tới. Bấm chuột phải vào tin rồi chọn **Luôn giữ trên máy** để giữ hẳn một tệp.
+- **Quản lý dung lượng trên Drive**: Xem kho tệp chiếm bao nhiêu theo loại, cuộc trò chuyện và tháng gửi, và chỗ còn trống trên Drive. Xóa được từng tháng, có thể tải về máy trước.
+
+### Thay đổi
+
+- **Mở tài liệu đã lưu trên Drive**: Nút **Mở** mở tệp bằng ứng dụng trên máy. Tệp có thể chạy chương trình (như `.exe`) chỉ được hiện trong thư mục.
+
+### Sửa lỗi
+
+- **Báo lỗi khi không tải được video hoặc ghi âm**: Trước đây ứng dụng im lặng hoặc hiện "Đang tải" mãi. Nay báo lý do, như tệp đã hết hạn, và bấm phát lại sẽ tải lại.
+- **Nghe lại tin thoại**: Dùng bản đã tải thay vì tải lại mỗi lần bấm.
+
 ## [0.25.0] - 2026-12-24
 
 ### Tính năng mới

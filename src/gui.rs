@@ -39,6 +39,7 @@ pub mod type_scale;
 mod app_lock_ui;
 mod backup_page;
 mod drive_files;
+mod drive_storage;
 pub(crate) mod attachments;
 mod color_emoji;
 pub(crate) mod messages;

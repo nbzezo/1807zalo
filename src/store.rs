@@ -1531,6 +1531,7 @@ impl MessageStore {
             }
             15..=17 => {}
             18 => conn.execute_batch(crate::drive_store::LIST_EXISTING)?,
+            19 => crate::drive_local::add_pinned_column(conn)?,
             other => anyhow::bail!("unknown schema step {other} (from v{from})"),
         }
         Ok(())
@@ -5766,12 +5767,16 @@ impl MessageStore {
                         || cm.text.trim() == "[Tin nhắn đã thu hồi]");
                 if outgoing_recalled {
                     crate::chat::apply_recall_merge(&mut cm, "[Tin nhắn đã thu hồi]");
-                } else if self.conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM backup_media WHERE msg_id = ?1)",
-                    [&cm.id],
-                    |r| r.get::<_, bool>(0),
-                )? {
-                    cm.backup_media_ref = Some(format!("backup-media:{}", cm.id));
+                } else {
+                    let here = self.conn.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM backup_media WHERE msg_id = ?1)",
+                        [&cm.id],
+                        |r| r.get::<_, bool>(0),
+                    )?;
+                    let without_link = cm.link_url.as_deref().is_none_or(str::is_empty);
+                    if here || (without_link && crate::drive_store::find(&self.conn, &cm.id)?.is_some()) {
+                        cm.backup_media_ref = Some(format!("backup-media:{}", cm.id));
+                    }
                 }
                 let found = match_index
                     .first_match(&t.messages, &cm, |existing| hydrate_row_matches(existing, &cm));

@@ -120,7 +120,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn parse(name: &str) -> Self {
+    pub(crate) fn parse(name: &str) -> Self {
         match name {
             "photo" => Self::Photo,
             "video" => Self::Video,
@@ -159,6 +159,31 @@ pub enum Large {
     Skip,
 }
 
+/// How long a copy stays on this machine after it was last opened, once the file is on Drive.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Keep {
+    /// Only long enough to be used.
+    Now,
+    Week,
+    #[default]
+    Month,
+    Forever,
+}
+
+impl Keep {
+    /// Seconds, `None` for no end.
+    #[must_use]
+    pub fn secs(self) -> Option<i64> {
+        const DAY: i64 = 24 * 60 * 60;
+        match self {
+            Self::Now => Some(60 * 60),
+            Self::Week => Some(7 * DAY),
+            Self::Month => Some(30 * DAY),
+            Self::Forever => None,
+        }
+    }
+}
+
 /// Settings of the file store of one account, kept sealed with the backup settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -173,6 +198,7 @@ pub struct FileStore {
     pub large_mb: u32,
     pub priority: Rule,
     pub other: Rule,
+    pub keep: Keep,
     /// Google account the files are in.
     pub account: String,
     /// Unix seconds of the last complete daily run.
@@ -206,6 +232,7 @@ impl Default for FileStore {
             large_mb: 100,
             priority: Rule::Auto,
             other: Rule::Ask,
+            keep: Keep::Month,
             account: String::new(),
             last_run: 0,
             since_ms: 0,
@@ -577,7 +604,7 @@ pub struct Origin {
     pub restored: bool,
 }
 
-/// Origin of the file of a message.
+/// Origin of the file of a message. A voice message gives the copy the app plays first.
 ///
 /// # Errors
 /// Returns the SQLite error.
@@ -588,8 +615,16 @@ pub fn origin(conn: &Connection, msg_id: &str) -> Result<Origin> {
     let restored = conn.query_row("SELECT EXISTS(SELECT 1 FROM backup_media WHERE msg_id = ?1)", [msg_id], |r| r.get(0))?;
     let raw: serde_json::Value = raw.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default();
     let mut urls: Vec<String> = Vec::new();
-    for key in ["photo_original_url", "link_url"] {
-        let Some(url) = raw[key].as_str().map(str::trim) else { continue };
+    let is_voice: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM drive_items WHERE msg_id = ?1 AND kind = 'voice')",
+        [msg_id],
+        |r| r.get(0),
+    )?;
+    let playable = is_voice
+        .then(|| crate::chat::voice_playback_url_from(raw["link_url"].as_str(), raw.get("history_source")))
+        .flatten();
+    let links = [playable.as_deref(), raw["photo_original_url"].as_str(), raw["link_url"].as_str()];
+    for url in links.into_iter().flatten().map(str::trim) {
         if crate::endpoints::is_zalo_media_url(url) && !urls.iter().any(|known| known == url) {
             urls.push(url.to_owned());
         }
@@ -610,6 +645,8 @@ pub enum FileState {
 pub struct ThreadFiles {
     pub choice: Option<Choice>,
     pub files: std::collections::HashMap<String, FileState>,
+    /// Copies on this machine by message; [`thread_files`] leaves them out.
+    pub local: std::collections::HashMap<String, crate::drive_local::LocalCopy>,
 }
 
 /// Every file of a conversation and the choice made for it.
@@ -628,7 +665,7 @@ pub fn thread_files(conn: &Connection, thread_id: &str) -> Result<ThreadFiles> {
         };
         Ok((r.get(0)?, state))
     })?;
-    Ok(ThreadFiles { choice, files: rows.collect::<rusqlite::Result<_>>()? })
+    Ok(ThreadFiles { choice, files: rows.collect::<rusqlite::Result<_>>()?, local: Default::default() })
 }
 
 /// Totals for the settings page.
@@ -725,8 +762,24 @@ pub(crate) fn merge_from(restored: &Connection, current: &Path) -> Result<()> {
                 "INSERT OR IGNORE INTO main.drive_files SELECT * FROM live.drive_files;
                  INSERT OR REPLACE INTO main.drive_threads SELECT * FROM live.drive_threads;
                  UPDATE main.drive_items AS i SET state = 1, hash = l.hash, bytes = l.bytes, error = ''
-                     FROM live.drive_items AS l WHERE l.msg_id = i.msg_id AND l.state = 1 AND i.state != 1;",
+                     FROM live.drive_items AS l WHERE l.msg_id = i.msg_id AND l.state = 1 AND i.state != 1;
+                 UPDATE main.drive_items AS i SET state = 2, hash = NULL, error = '' FROM live.drive_items AS l
+                     WHERE l.msg_id = i.msg_id AND l.state = 2 AND i.state = 1
+                       AND NOT EXISTS(SELECT 1 FROM live.drive_files f WHERE f.hash = i.hash);
+                 DELETE FROM main.drive_files WHERE hash NOT IN (SELECT hash FROM live.drive_files)
+                     AND NOT EXISTS(SELECT 1 FROM main.drive_items i WHERE i.hash = main.drive_files.hash);",
             )?;
+            let pins: bool = restored.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('drive_items', 'live') WHERE name = 'pinned')
+                    AND EXISTS(SELECT 1 FROM pragma_table_info('drive_items', 'main') WHERE name = 'pinned')",
+                [],
+                |r| r.get(0),
+            )?;
+            if pins {
+                restored.execute_batch(
+                    "UPDATE main.drive_items AS i SET pinned = l.pinned FROM live.drive_items AS l WHERE l.msg_id = i.msg_id;",
+                )?;
+            }
         }
         Ok(())
     })();

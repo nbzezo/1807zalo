@@ -112,7 +112,10 @@ fn every_indexed_label_exists_in_the_settings_source() {
     let backup = std::fs::read_to_string("src/gui/backup_page.rs")
         .expect("read backup_page.rs")
         .replace("\r\n", "\n");
-    let src = format!("{modals}{lock}{backup}");
+    let files = std::fs::read_to_string("src/gui/drive_files.rs")
+        .expect("read drive_files.rs")
+        .replace("\r\n", "\n");
+    let src = format!("{modals}{lock}{backup}{files}");
     for e in SETTINGS_INDEX {
         assert!(
             src.contains(&format!("\"{}\"", e.label)),
@@ -211,7 +214,10 @@ fn every_indexed_label_has_a_scroll_anchor() {
     let backup = std::fs::read_to_string("src/gui/backup_page.rs")
         .expect("read backup_page.rs")
         .replace("\r\n", "\n");
-    let src = format!("{modals}{lock}{backup}");
+    let files = std::fs::read_to_string("src/gui/drive_files.rs")
+        .expect("read drive_files.rs")
+        .replace("\r\n", "\n");
+    let src = format!("{modals}{lock}{backup}{files}");
     let helpers = [
         "settings_section_header(",
         "settings_toggle_row(",

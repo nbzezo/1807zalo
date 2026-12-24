@@ -133,6 +133,9 @@ fn answer(state: &Mutex<Google>, base: &str, request: &Request) -> Reply {
     }
     assert_eq!(request.headers["authorization"], "Bearer access");
     match (request.method.as_str(), path.as_str()) {
+        ("GET", "/drive/about") if request.url.query().unwrap().contains("storageQuota") => {
+            json_reply(200, &json!({"storageQuota": {"limit": "15000", "usage": "9800"}}))
+        }
         ("GET", "/drive/about") => json_reply(200, &json!({"user": {"emailAddress": "an@example.com"}})),
         ("GET", "/drive/files") => {
             let query = request.url.query_pairs().find(|(k, _)| k == "q").unwrap().1.into_owned();
@@ -172,7 +175,14 @@ fn answer(state: &Mutex<Google>, base: &str, request: &Request) -> Reply {
         }
         ("GET", path) => {
             let id = path.rsplit('/').next().unwrap();
-            (200, Vec::new(), google.files.iter().find(|f| f.id == id).unwrap().data.clone())
+            match google.files.iter().find(|f| f.id == id) {
+                Some(file) if request.url.query().is_some_and(|q| q.contains("fields=")) => {
+                    let trashed = file.meta["trashed"] == true;
+                    json_reply(200, &json!({"size": file.data.len().to_string(), "trashed": trashed}))
+                }
+                Some(file) => (200, Vec::new(), file.data.clone()),
+                None => json_reply(404, &json!({"error": {"errors": [{"reason": "notFound"}]}})),
+            }
         }
         ("DELETE", path) => {
             let id = path.rsplit('/').next().unwrap().to_owned();

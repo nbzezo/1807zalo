@@ -6512,12 +6512,7 @@ impl ZaloGuiApp {
         time: String,
         thumb_key: Option<String>,
     ) {
-        let hash = crate::crypto::md5_hex(&url);
-        let temp_path = crate::storage_manager::ensure_media_category_dir(
-            &self.user_uin,
-            crate::storage_manager::MediaCategory::Videos,
-        )
-        .join(format!("zlite_video_{hash}.mp4"));
+        let temp_path = self.video_file(&url);
         let is_cached = temp_path.exists()
             && std::fs::metadata(&temp_path).map(|m| m.len() > 0).unwrap_or(false);
         let cached_path = if is_cached { Some(temp_path.clone()) } else { None };
@@ -6535,44 +6530,50 @@ impl ZaloGuiApp {
         });
 
         if is_cached {
-            let _ = open_external_url(temp_path.to_str().unwrap_or(&url));
-            self.show_toast("🎬 Đang phát video bằng Windows Media Player…");
+            self.play_video_file(&temp_path);
         } else if !url.is_empty()
             && (url.starts_with("http://") || url.starts_with("https://"))
         {
             self.show_toast("⏳ Đang tải video để phát…");
-            let url_clone = url.clone();
-            let target_path = temp_path;
-            std::thread::spawn(move || {
-                let Some(proxy) = applied_proxy_blocking() else {
-                    crate::logger::log_sync("video download: applied proxy unknown, not connecting");
-                    return;
-                };
-                let rt = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build();
-                if let Ok(rt) = rt {
-                    rt.block_on(async {
-                        let client = crate::session::proxied_client_builder(proxy.as_deref())
-                            .and_then(|b| Ok(b.timeout(std::time::Duration::from_secs(60)).build()?));
-                        if client.is_err() {
-                            crate::logger::log_sync("video download: proxy_config");
-                        }
-                        if let Ok(client) = client {
-                            if let Ok(resp) = client.get(&url_clone).send().await {
-                                if resp.status().is_success() {
-                                    if let Ok(bytes) = resp.bytes().await {
-                                        if !bytes.is_empty() {
-                                            let _ = std::fs::write(&target_path, &bytes);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    });
-                }
-            });
+            self.fetch_video(&url, temp_path);
         }
+    }
+
+    /// Where the local copy of a chat video is kept.
+    pub(super) fn video_file(&self, url: &str) -> std::path::PathBuf {
+        let videos = crate::storage_manager::MediaCategory::Videos;
+        crate::storage_manager::ensure_media_category_dir(&self.user_uin, videos).join(crate::drive_local::video_name(url))
+    }
+
+    pub(super) fn play_video_file(&mut self, path: &std::path::Path) {
+        crate::drive_local::touch(path);
+        let _ = open_external_url(&path.display().to_string());
+        self.show_toast("🎬 Đang phát video bằng Windows Media Player…");
+    }
+
+    pub(super) fn fetch_video(&self, url: &str, target: std::path::PathBuf) {
+        self.fetch_playback(drive_files::Ask::link(url), target, u64::MAX, |_| {});
+    }
+
+    /// Play a voice message in the default player: from this machine, else once it is downloaded.
+    fn play_voice_attachment(&mut self, url: String, file_name: &str, msg_id: &str) {
+        let target = crate::storage_manager::ensure_media_category_dir(
+            &self.user_uin,
+            crate::storage_manager::MediaCategory::Voices,
+        )
+        .join(crate::chat::voice_playback_file_name(msg_id, file_name, &url));
+        let play = |path: &std::path::Path| {
+            crate::drive_local::touch(path);
+            if let Err(e) = open_external_url(&path.display().to_string()) {
+                crate::logger::log_error("gui::voice", &e);
+            }
+        };
+        if std::fs::metadata(&target).is_ok_and(|m| m.len() > 0) {
+            play(&target);
+            return;
+        }
+        self.show_toast(format!("⏳ Đang tải thoại \"{file_name}\"…"));
+        self.fetch_playback(drive_files::Ask::message(&url, msg_id), target, 16 * 1024 * 1024, play);
     }
 
     /// Download a chat attachment into the download folder.
@@ -8803,6 +8804,7 @@ impl ZaloGuiApp {
                     match drive_line_action {
                         Some((id, drive_files::FileLineAction::Upload)) => self.upload_message_file(&id),
                         Some((id, drive_files::FileLineAction::Skip)) => self.skip_message_file(&id),
+                        Some((_, drive_files::FileLineAction::Stop(ids))) => self.stop_message_files(&ids),
                         None => {}
                     }
                     self.record_chat_list_perf(&list_perf);
@@ -9135,6 +9137,7 @@ impl ZaloGuiApp {
                                     self.acct.dialogs.edit_history_open = Some((m.id.clone(), m.text.clone()));
                                 }
                                 BubbleAction::UploadToDrive => self.upload_message_file(&m.id),
+                                BubbleAction::KeepOnMachine(keep) => self.keep_message_file(&m.id, keep),
                                 BubbleAction::RemindMessage => {
                                     self.open_remind_picker(&thread_id, &m);
                                 }
@@ -9280,18 +9283,7 @@ impl ZaloGuiApp {
                                 } => {
                                     self.open_image_print_modal(url, fallback_url, title);
                                 }
-                                BubbleAction::RetryMediaFetch { key, url } => {
-                                    self.failed_stickers.remove(&key);
-                                    self.loading_stickers.remove(&key);
-                                    crate::gui::queue_sticker_fetch(
-                                        &self.sticker_textures,
-                                        &mut self.loading_stickers,
-                                        &self.failed_stickers,
-                                        key,
-                                        url,
-                                    );
-                                    ctx.request_repaint();
-                                }
+                                BubbleAction::RetryMediaFetch { key, url } => self.ask_picture_again(key, url),
                                 BubbleAction::OpenMentionProfile { name, uid } => {
                                     let sheet = self.resolve_mention_profile(
                                         &thread_id,
@@ -9327,17 +9319,13 @@ impl ZaloGuiApp {
                                     }
                                 }
                                 BubbleAction::PlayVoice { url, file_name, msg_id } => {
-                                    self.show_toast(format!(
-                                        "⏳ Đang tải thoại \"{file_name}\"…"
-                                    ));
-                                    let download_dir = self.settings.download_dir.clone();
-                                    std::thread::spawn(move || {
-                                        let Some(proxy) = applied_proxy_blocking() else {
-                                            crate::logger::log_sync("voice download: applied proxy unknown, not connecting");
-                                            return;
-                                        };
-                                        play_voice_attachment(&url, &file_name, &msg_id, &download_dir, proxy.as_deref());
-                                    });
+                                    self.play_voice_attachment(url, &file_name, &msg_id);
+                                }
+                                BubbleAction::OpenStoredFile { url, file_name, msg_id } => {
+                                    self.show_toast(format!("Đang mở \"{file_name}\"…"));
+                                    if let Some(tx) = WORKER_TX.get() {
+                                        let _ = tx.send(WorkerCmd::OpenStoredFile { url, msg_id, file_name });
+                                    }
                                 }
                                 BubbleAction::Translate => {
                                     // Đã dịch rồi → ẩn bản dịch.
@@ -11844,92 +11832,6 @@ fn render_quote_target(ui: &egui::Ui, rect: egui::Rect, scroll_pending: bool, co
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_millis(100));
 }
-
-/// Download a voice/audio attachment to the OS temp dir and open it with the default
-/// player. Runs on a plain thread (called from the `PlayVoice` dispatch): never blocks
-/// the UI, never panics on network/OS errors — worst case the file is cached for "Lưu về máy".
-fn play_voice_attachment(url: &str, file_name: &str, msg_id: &str, download_dir: &str, proxy: Option<&str>) {
-    let bytes = std::thread::scope(|s| {
-        s.spawn(|| {
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .ok()
-                .and_then(|rt| {
-                    rt.block_on(async {
-                        let client = crate::session::proxied_client_builder(proxy)
-                            .map_err(|_| crate::logger::log_sync("voice download: proxy_config"))
-                            .ok()?
-                            .timeout(std::time::Duration::from_secs(25))
-                            .build()
-                            .ok()?;
-                        let resp = client.get(url).send().await.ok()?;
-                        if !resp.status().is_success() {
-                            return None;
-                        }
-                        resp.bytes().await.ok().map(|b| b.to_vec())
-                    })
-                })
-        })
-        .join()
-        .ok()
-        .flatten()
-    });
-    let Some(bytes) = bytes else { return };
-    if bytes.is_empty() || bytes.len() > 16 * 1024 * 1024 {
-        return;
-    }
-    let _ = download_dir;
-    let uin = crate::account_manager::active_uin();
-    let mut path = crate::storage_manager::ensure_media_category_dir(
-        &uin,
-        crate::storage_manager::MediaCategory::Voices,
-    );
-    path.push(crate::chat::voice_playback_file_name(msg_id, file_name, url));
-    if std::fs::write(&path, &bytes).is_err() {
-        return;
-    }
-    #[cfg(target_os = "windows")]
-    {
-        // Không dùng `cmd /C start`: cmd diễn giải `&` trong tên file thành
-        // toán tử shell (`a&calc&b.mp3` → chạy `calc`). ShellExecuteW mở file
-        // trực tiếp, coi path là target chứ không parse shell syntax.
-        #[link(name = "shell32")]
-        extern "system" {
-            fn ShellExecuteW(
-                hwnd: *mut std::ffi::c_void,
-                lp_operation: *const u16,
-                lp_file: *const u16,
-                lp_parameters: *const u16,
-                lp_directory: *const u16,
-                n_show_cmd: i32,
-            ) -> isize;
-        }
-        let op: Vec<u16> = "open\0".encode_utf16().collect();
-        let path_s = path.display().to_string();
-        let mut file: Vec<u16> = path_s.encode_utf16().collect();
-        file.push(0);
-        unsafe {
-            ShellExecuteW(
-                std::ptr::null_mut(),
-                op.as_ptr(),
-                file.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                5, // SW_SHOW
-            );
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open").arg(&path).spawn();
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
-    }
-}
-
 
 #[derive(Debug, Clone)]
 pub(crate) struct MentionCandidate {

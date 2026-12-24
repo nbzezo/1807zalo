@@ -236,22 +236,23 @@ fn temporary_account_clients_use_the_proxy() {
     for (path, start) in [
         ("src/chat.rs", "pub async fn scrape_opengraph_metadata("),
         ("src/gui/worker.rs", "async fn fetch_and_parse_zinstant_card("),
-        ("src/gui/workspace.rs", "fn play_voice_attachment("),
+        ("src/gui/drive_files.rs", "async fn download_playback("),
     ] {
         let f = body(path, start);
         assert!(f.contains("crate::session::proxied_client_builder("), "{path}: {start}");
         assert!(!f.contains("reqwest::Client::builder()"), "{path}: {start}");
     }
-    let ws = std::fs::read_to_string("src/gui/workspace.rs").expect("workspace").replace("\r\n", "\n");
-    let video = ws.split("let target_path = temp_path;").nth(1).expect("video download");
-    let video = &video[..video.find("std::fs::write(&target_path").expect("write")];
-    assert!(video.contains("applied_proxy_blocking()"), "{video}");
-    assert!(video.contains("proxied_client_builder(proxy.as_deref())"), "{video}");
-    assert!(!video.contains("settings.proxy_url"), "never the editable settings field: {video}");
-    let voice = ws.split("BubbleAction::PlayVoice").nth(1).expect("voice dispatch");
-    let voice = &voice[..voice.find("play_voice_attachment(").expect("call")];
-    assert!(voice.contains("applied_proxy_blocking()"), "{voice}");
-    assert!(!voice.contains("settings.proxy_url"), "{voice}");
+    let playback = body("src/gui/drive_files.rs", "async fn download_playback(");
+    assert!(playback.contains("applied_proxy_blocking"), "{playback}");
+    assert!(playback.contains("proxied_client_builder(proxy.as_deref())"), "{playback}");
+    assert!(!playback.contains("settings.proxy_url"), "never the editable settings field: {playback}");
+    for start in ["    pub(super) fn fetch_video(", "    fn play_voice_attachment("] {
+        let ws = std::fs::read_to_string("src/gui/workspace.rs").expect("workspace").replace("\r\n", "\n");
+        let caller = ws.split(start).nth(1).unwrap_or_else(|| panic!("missing {start}"));
+        let caller = caller.split("\n    }\n").next().unwrap_or_default();
+        assert!(caller.contains("self.fetch_playback("), "{start}: {caller}");
+        assert!(!caller.contains("reqwest"), "{start}: {caller}");
+    }
     let w = std::fs::read_to_string("src/gui/worker.rs").expect("worker").replace("\r\n", "\n");
     let query = w.split("WorkerCmd::QueryAppliedProxy { reply } => {").nth(1).expect("query handler");
     let query = &query[..query.find("WorkerCmd::SetProxy").expect("next arm")];

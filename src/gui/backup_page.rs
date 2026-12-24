@@ -24,6 +24,8 @@ enum Step {
     /// Where to keep backups, or where the old ones are.
     Place,
     Password,
+    /// What the file store takes on Drive.
+    Storage,
     /// Backups found on Drive on a machine that has none set up.
     Found,
 }
@@ -242,7 +244,7 @@ impl ZaloGuiApp {
         });
     }
 
-    fn connect_drive(&mut self, then_backup: bool) {
+    pub(super) fn connect_drive(&mut self, then_backup: bool) {
         self.start_backup_task(Task::Other, "Đang mở trình duyệt…", |operation| {
             WorkerCmd::ConnectDrive { then_backup, operation }
         });
@@ -312,6 +314,7 @@ impl ZaloGuiApp {
                 self.local_backup.status = status;
             }
             Ok(LocalBackupDone::DriveConnected) => {
+                self.retry_drive_files();
                 self.local_backup.destination = Some(Destination::Drive);
                 if self.local_backup.step == Step::Place {
                     self.backup_place_chosen(Destination::Drive, None);
@@ -420,6 +423,10 @@ impl ZaloGuiApp {
                 Step::Home => self.backup_home(ctx, ui, pal, card_w, &view),
                 Step::Place => self.backup_place(ui, pal, card_w, &view),
                 Step::Password => self.backup_password(ui, pal, card_w, &view),
+                Step::Storage => {
+                    self.backup_step_title(ui, pal, "Dung lượng trên Drive", Step::Home);
+                    self.drive_storage_page(ctx, ui, pal, card_w, &view);
+                }
                 Step::Found => {
                     self.backup_step_title(ui, pal, "Khôi phục dữ liệu cũ", Step::Place);
                     self.backup_status_line(ui, pal);
@@ -752,6 +759,11 @@ impl ZaloGuiApp {
         self.start_backup_task(Task::Other, "Đang chọn tệp…", |operation| {
             WorkerCmd::PickBackupFile { operation }
         });
+    }
+
+    pub(super) fn open_drive_storage(&mut self) {
+        self.local_backup.open(Step::Storage);
+        self.reset_drive_storage();
     }
 
     fn backup_step_title(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, title: &str, back: Step) {

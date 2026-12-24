@@ -3048,23 +3048,33 @@ pub(super) fn render_message_body(
                         });
                     }
                 } else if exhausted {
+                    let on_drive = super::drive_files::is_on_drive(ui.ctx(), &msg.id);
+                    let (state, hint, tip) = if on_drive {
+                        ("Ảnh nằm trên Google Drive", "Nhấn để tải về", "Tải ảnh từ Google Drive")
+                    } else {
+                        (
+                            "Ảnh không khả dụng hoặc đã hết hạn",
+                            "↻ Nhấn để thử tải lại",
+                            "Ảnh lỗi hoặc đã hết hạn trên Zalo · Nhấn để thử tải lại",
+                        )
+                    };
                     clipped.text(
                         rect.center() + Vec2::new(0.0, 10.0),
                         egui::Align2::CENTER_CENTER,
-                        "Ảnh không khả dụng hoặc đã hết hạn",
+                        state,
                         role_font(TextRole::Label),
                         text_col.linear_multiply(0.75),
                     );
                     clipped.text(
                         rect.center() + Vec2::new(0.0, 29.0),
                         egui::Align2::CENTER_CENTER,
-                        "↻ Nhấn để thử tải lại",
+                        hint,
                         role_font(TextRole::Caption),
                         pal.link_text,
                     );
                     if resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text_named("Ảnh lỗi hoặc đã hết hạn trên Zalo · Nhấn để thử tải lại")
+                        .on_hover_text_named(tip)
                         .clicked()
                     {
                         body_action = Some(BubbleAction::RetryMediaFetch {
@@ -5446,7 +5456,13 @@ fn render_doc_card(
         ui.spacing_mut().item_spacing = Vec2::splat(DOC_BUTTON_GAP);
         ui.spacing_mut().button_padding.x = DOC_BUTTON_PAD_X;
         if doc_button(ui, DOC_OPEN, true, "Mở bằng ứng dụng mặc định / trình duyệt", pal) {
-            if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
+            if super::drive_files::is_on_drive(ui.ctx(), &msg.id) {
+                action = Some(BubbleAction::OpenStoredFile {
+                    url: msg.link_url.clone().unwrap_or_default(),
+                    file_name: file_name.to_string(),
+                    msg_id: msg.id.clone(),
+                });
+            } else if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
                 if !url.to_ascii_lowercase().contains("/renewmedia") {
                     let _ = open_external_url(url);
                 } else {
@@ -6190,6 +6206,7 @@ fn render_photo_album_grid(
                 );
                 let open_target = photo_open_target(m, thumb_url);
                 let size = Vec2::splat(tile);
+                let on_drive = super::drive_files::is_on_drive(ui.ctx(), &m.id);
                 let is_exhausted = !sticker_textures.contains_key(&key)
                     && crate::gui::is_sticker_fetch_exhausted(failed_stickers, &key);
                 let resp = match sticker_textures.get(&key) {
@@ -6230,7 +6247,7 @@ fn render_photo_album_grid(
                             ui.painter().text(
                                 rect.center() + Vec2::new(0.0, 14.0),
                                 egui::Align2::CENTER_CENTER,
-                                "Lỗi ảnh",
+                                if on_drive { "Trên Drive" } else { "Lỗi ảnh" },
                                 role_font(TextRole::Caption),
                                 text_col.linear_multiply(0.65),
                             );
@@ -6266,7 +6283,9 @@ fn render_photo_album_grid(
                 }
                 let open_clicked = resp
                     .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text_named(if is_exhausted {
+                    .on_hover_text_named(if is_exhausted && on_drive {
+                        "Tải ảnh từ Google Drive"
+                    } else if is_exhausted {
                         "Ảnh không khả dụng · Nhấn để thử tải lại"
                     } else {
                         "Bấm để xem ảnh phóng to trong ứng dụng"
@@ -7373,6 +7392,8 @@ pub(super) enum BubbleAction {
     RemindMessage,
     /// Put the file on Google Drive now.
     UploadToDrive,
+    /// "Luôn giữ trên máy", or its end.
+    KeepOnMachine(bool),
     DeleteForMe,
     /// Turn on multi-select with this message picked.
     StartMultiSelect,
@@ -7405,6 +7426,12 @@ pub(super) enum BubbleAction {
     DownloadFile {
         url: String,
         file_name: String,
+    },
+    /// Open a document that is on Google Drive in its own program.
+    OpenStoredFile {
+        url: String,
+        file_name: String,
+        msg_id: String,
     },
     /// Ask where to save the file, download it there, then show it in the file manager.
     SaveFileAs {
@@ -7796,7 +7823,8 @@ pub(super) fn bubble_context_menu(
     let can_upload = msg.text.trim() != crate::chat::VANISH_EXPIRED_TEXT
         && crate::gui::drive_files::is_uploadable(ui.ctx(), &msg.id);
     let mut metrics = compute_context_menu_metrics(msg, now_ms, note_open);
-    metrics.rows.content += usize::from(can_upload);
+    let kept = crate::gui::drive_files::kept_here(ui.ctx(), &msg.id);
+    metrics.rows.content += usize::from(can_upload) + usize::from(kept.is_some());
     metrics.outer_h = metrics.rows.outer_height();
     let rows = metrics.rows;
     let screen = ui.ctx().content_rect();
@@ -8153,6 +8181,13 @@ pub(super) fn bubble_context_menu(
                     {
                         action = Some(BubbleAction::UploadToDrive);
                         close_menu = true;
+                    }
+                    if let Some(kept) = kept {
+                        let label = if kept { "Bỏ luôn giữ trên máy" } else { "Luôn giữ trên máy" };
+                        if menu_item(ui, lucide::HARD_DRIVE, label, pal.text_primary).clicked() {
+                            action = Some(BubbleAction::KeepOnMachine(!kept));
+                            close_menu = true;
+                        }
                     }
 
                     if rows.divider_before(MenuGroup::Keep) {

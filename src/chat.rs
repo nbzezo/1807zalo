@@ -9183,7 +9183,7 @@ fn voice_source_url(source: &Value, keys: &[&str]) -> Option<String> {
 }
 
 /// See [`ChatMessage::voice_playback_url`].
-fn voice_playback_url_from(link_url: Option<&str>, source: Option<&Value>) -> Option<String> {
+pub(crate) fn voice_playback_url_from(link_url: Option<&str>, source: Option<&Value>) -> Option<String> {
     let current = link_url.map(str::trim).filter(|u| !u.is_empty());
     let needs_copy = current.is_none_or(|u| voice_url_audio_extension(u) == Some("amr"));
     if needs_copy {
