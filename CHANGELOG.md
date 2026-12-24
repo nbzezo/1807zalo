@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- **Tệp trong tin nhắn không có trạng thái Google Drive và không được tự lưu**: Phần lớn tệp, ảnh, video và tin thoại gửi hoặc nhận trực tiếp trong ứng dụng không được đưa vào danh sách lưu lên Drive. Nay các tệp này được nhận đúng, kể cả tệp cũ, và tệp của tin từ lúc bật tính năng sẽ tự được lưu bù.
+
 ## [0.27.0] - 2026-12-24
 
 ### Tính năng mới

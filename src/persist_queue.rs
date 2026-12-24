@@ -41,6 +41,11 @@ pub fn note_settled(n: u64) {
     cvar.notify_all();
 }
 
+/// Submissions done with so far; a change means stored messages may have changed.
+pub fn settled() -> u64 {
+    *SETTLED.0.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Wait until every submission made before this call is settled, then write the staged thread
 /// list, both within one `timeout` (the exit and the account switch only go on with a bounded
 /// wait). The list write starts even when the batches ran out of time and then finishes in the

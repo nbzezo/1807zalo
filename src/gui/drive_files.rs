@@ -381,7 +381,9 @@ pub(super) struct DriveFiles {
     /// Bumped when stored files or choices change.
     rev: u64,
     thread: Option<(String, Arc<ThreadFiles>)>,
-    asked: Option<(String, u64, u64, Option<InboxRev>)>,
+    /// What `thread` was read for: conversation, messages, [`Self::rev`], writes, tabs. A message
+    /// is on screen before it is stored, so its file is known only after a write.
+    asked: Option<(String, u64, u64, u64, Option<InboxRev>)>,
     /// Files whose upload waits for the store to be set up.
     setup: Option<Vec<String>>,
     /// Turn the store on as soon as backups run on Drive.
@@ -1118,7 +1120,8 @@ impl ZaloGuiApp {
         version: u64,
     ) -> Option<Arc<FileLines>> {
         self.publish_drive_inbox();
-        let key = (thread_id.to_owned(), version, self.drive_files.rev, self.drive_files.inbox_rev);
+        let written = crate::persist_queue::settled();
+        let key = (thread_id.to_owned(), version, self.drive_files.rev, written, self.drive_files.inbox_rev);
         if self.drive_files.asked.as_ref() != Some(&key) {
             self.drive_files.asked = Some(key);
             let thread_id = thread_id.to_owned();

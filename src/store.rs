@@ -1532,6 +1532,11 @@ impl MessageStore {
             15..=17 => {}
             18 => conn.execute_batch(crate::drive_store::LIST_EXISTING)?,
             19 => crate::drive_local::add_pinned_column(conn)?,
+            20 => {
+                conn.execute_batch(crate::drive_store::DROP_LISTING_TRIGGERS)?;
+                conn.execute_batch(crate::drive_store::SCHEMA)?;
+                conn.execute_batch(crate::drive_store::LIST_EXISTING)?;
+            }
             other => anyhow::bail!("unknown schema step {other} (from v{from})"),
         }
         Ok(())

@@ -33,12 +33,48 @@ const ZSTD: u8 = 1;
 /// Tries before a file that cannot be read any more is given up.
 const MAX_ATTEMPTS: i64 = 6;
 
+/// SQL for the kind of file a message carries, `NULL` when it has none; the argument is the prefix
+/// of its columns. The type says it for a message from a Zalo backup. One that came in or went out
+/// live is stored as `chat.text`, and is known by the label of its link, as in the chat.
+macro_rules! file_kind {
+    ($row:literal) => {
+        concat!(
+            "CASE WHEN ", $row, "msg_type IN ('chat.undo', 'undo', 'chat.delete', 'chat.sticker') THEN NULL
+                WHEN ", $row, "msg_type IN ('chat.photo', 'photo') THEN 'photo'
+                WHEN ", $row, "msg_type IN ('chat.video', 'chat.video.msg', 'chat.video.live.msg', 'video') THEN 'video'
+                WHEN ", $row, "msg_type IN ('chat.voice', 'voice') THEN 'voice'
+                WHEN ", $row, "msg_type IN ('chat.file', 'share.file', 'file') THEN 'document'
+                WHEN json_valid(", $row, "raw_json) THEN CASE json_extract(", $row, "raw_json, '$.link_src')
+                    WHEN 'Hình ảnh Zalo' THEN 'photo' WHEN 'Video Zalo' THEN 'video'
+                    WHEN 'Thoại Zalo' THEN 'voice' WHEN 'Tập tin Zalo' THEN 'document'
+                    ELSE CASE WHEN COALESCE(json_extract(", $row, "raw_json, '$.link_url'), '') = '' THEN NULL
+                        WHEN ", $row, "text LIKE '[Hình ảnh]%' THEN 'photo' WHEN ", $row, "text LIKE '[Video]%' THEN 'video'
+                        WHEN ", $row, "text LIKE '[Tin nhắn thoại]%' THEN 'voice'
+                        WHEN ", $row, "text LIKE '[Tập tin]%' THEN 'document' END END END"
+        )
+    };
+}
+
+/// List the file of the message `NEW`, unless it is listed already. The condition is not left to
+/// `OR IGNORE` alone: the conflict clause of the statement that fired the trigger goes first.
+macro_rules! list_new_file {
+    () => {
+        concat!(
+            "INSERT OR IGNORE INTO drive_items(msg_id, thread_id, kind, ts)
+             SELECT NEW.msg_id, NEW.thread_id, ", file_kind!("NEW."), ", COALESCE(NEW.ts, 0)
+             WHERE ", file_kind!("NEW."), " IS NOT NULL
+               AND NOT EXISTS(SELECT 1 FROM drive_items WHERE msg_id = NEW.msg_id);"
+        )
+    };
+}
+
 /// Schema step 18. Messages that carry a file are listed by trigger, so a file is known from the
 /// moment its message is stored. `forced` is 1 when the user asked for the file and 2 when they asked
 /// for its conversation, which still leaves large files out. `state` is 0 waiting, 1 stored, 2 given up, 3 recalled or
 /// vanished. A stored file stays listed when its message row goes, so a history that is loaded
 /// again finds it.
-pub(crate) const SCHEMA: &str = r#"
+pub(crate) const SCHEMA: &str = concat!(
+    r#"
     CREATE TABLE IF NOT EXISTS drive_files (
         hash TEXT PRIMARY KEY,
         drive_id TEXT NOT NULL,
@@ -66,20 +102,12 @@ pub(crate) const SCHEMA: &str = r#"
         choice TEXT NOT NULL
     ) WITHOUT ROWID;
     CREATE TRIGGER IF NOT EXISTS drive_items_added AFTER INSERT ON messages
-    WHEN NEW.msg_type IN ('chat.photo', 'photo', 'chat.video', 'chat.video.msg', 'chat.video.live.msg',
-        'video', 'chat.voice', 'voice', 'chat.file', 'share.file', 'file')
     BEGIN
-        INSERT OR IGNORE INTO drive_items(msg_id, thread_id, kind, ts) VALUES (NEW.msg_id, NEW.thread_id,
-            CASE WHEN NEW.msg_type LIKE '%photo' THEN 'photo' WHEN NEW.msg_type LIKE '%video%' THEN 'video'
-                 WHEN NEW.msg_type LIKE '%voice' THEN 'voice' ELSE 'document' END, COALESCE(NEW.ts, 0));
+        "#, list_new_file!(), r#"
     END;
-    CREATE TRIGGER IF NOT EXISTS drive_items_typed AFTER UPDATE OF msg_type ON messages
-    WHEN NEW.msg_type IS NOT OLD.msg_type AND NEW.msg_type IN ('chat.photo', 'photo', 'chat.video',
-        'chat.video.msg', 'chat.video.live.msg', 'video', 'chat.voice', 'voice', 'chat.file', 'share.file', 'file')
+    CREATE TRIGGER IF NOT EXISTS drive_items_typed AFTER UPDATE OF msg_type, raw_json, text ON messages
     BEGIN
-        INSERT OR IGNORE INTO drive_items(msg_id, thread_id, kind, ts) VALUES (NEW.msg_id, NEW.thread_id,
-            CASE WHEN NEW.msg_type LIKE '%photo' THEN 'photo' WHEN NEW.msg_type LIKE '%video%' THEN 'video'
-                 WHEN NEW.msg_type LIKE '%voice' THEN 'voice' ELSE 'document' END, COALESCE(NEW.ts, 0));
+        "#, list_new_file!(), r#"
     END;
     CREATE TRIGGER IF NOT EXISTS drive_items_follow_id
     AFTER UPDATE OF msg_id ON messages WHEN OLD.msg_id != NEW.msg_id
@@ -98,19 +126,22 @@ pub(crate) const SCHEMA: &str = r#"
     BEGIN
         UPDATE drive_items SET state = 3 WHERE msg_id = NEW.msg_id;
     END;
-"#;
+"#
+);
+
+/// Schema step 20: the triggers of step 18 knew a file by the message type alone, but a message
+/// that is sent or received live is stored as `chat.text`.
+pub(crate) const DROP_LISTING_TRIGGERS: &str =
+    "DROP TRIGGER IF EXISTS drive_items_added; DROP TRIGGER IF EXISTS drive_items_typed;";
 
 /// List the files of the messages stored before the triggers existed.
-pub(crate) const LIST_EXISTING: &str = r#"
-    INSERT OR IGNORE INTO drive_items(msg_id, thread_id, kind, ts)
-    SELECT msg_id, thread_id,
-        CASE WHEN msg_type LIKE '%photo' THEN 'photo' WHEN msg_type LIKE '%video%' THEN 'video'
-             WHEN msg_type LIKE '%voice' THEN 'voice' ELSE 'document' END, COALESCE(ts, 0)
-    FROM messages
-    WHERE msg_type IN ('chat.photo', 'photo', 'chat.video', 'chat.video.msg', 'chat.video.live.msg',
-        'video', 'chat.voice', 'voice', 'chat.file', 'share.file', 'file')
-      AND COALESCE(raw_json, '') != '{"vanished":true}';
-"#;
+pub(crate) const LIST_EXISTING: &str = concat!(
+    "INSERT OR IGNORE INTO drive_items(msg_id, thread_id, kind, ts)
+     SELECT msg_id, thread_id, kind, ts FROM (
+         SELECT msg_id, thread_id, ", file_kind!(""), " AS kind, COALESCE(ts, 0) AS ts FROM messages
+         WHERE COALESCE(raw_json, '') != '{\"vanished\":true}')
+     WHERE kind IS NOT NULL;"
+);
 
 /// Kind of a stored file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

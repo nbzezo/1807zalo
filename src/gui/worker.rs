@@ -4670,6 +4670,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         }
                                     }
                                     crate::persist_queue::note_settled(tickets);
+                                    ctx_persist.request_repaint();
                                 }
                                 crate::persist_queue::PersistJob::Clear(job) => {
                                     retry.forget_thread(&job.thread_id);

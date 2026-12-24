@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 
 use rusqlite::Connection;
+use serde_json::json;
 use zalo_rust::drive_fetch::{self, Wanted};
 use zalo_rust::drive_local::{self, Sweep, Swept};
 use zalo_rust::drive_store::{self, Choice, FileState, FileStore, Inbox, Item, Keep, Kind, Large, Origin, Row, RowState, Rule, Scope, When};
@@ -463,6 +464,101 @@ fn an_older_database_lists_its_files_once() {
     drop(db);
     let db = MessageStore::open(path.to_str().unwrap()).unwrap();
     assert_eq!(states(&db.conn, "an").into_keys().collect::<Vec<_>>(), ["1"]);
+}
+
+/// What the server sends for a file, photo, video and voice message, and for a text and a link.
+fn live_messages() -> serde_json::Value {
+    let msg = |id: &str, from: &str, to: &str, kind: &str, content: serde_json::Value| {
+        json!({"msgId": id, "cliMsgId": format!("c{id}"), "uidFrom": from, "idTo": to, "dName": "An",
+               "msgType": kind, "ts": format!("{}", TS + id.parse::<i64>().unwrap()), "content": content})
+    };
+    json!({"error_code": 0, "data": {"msgs": [
+        msg("9001", "11", "0", "share.file", json!({"title": "Hợp đồng.docx", "href": "https://file-1.dlfl.vn/a"})),
+        msg("9002", "0", "11", "share.file", json!({"title": "Báo giá.pdf", "href": "https://file-1.dlfl.vn/b"})),
+        msg("9003", "11", "0", "chat.photo", json!({"title": "Nhà mới", "description": "Nhà mới", "href": "https://photo-stal-1.zdn.vn/c.jpg", "thumb": "https://photo-stal-1.zdn.vn/t.jpg"})),
+        msg("9004", "11", "0", "chat.video.msg", json!({"href": "https://video-1.dlmd.me/d.mp4", "thumb": "https://photo-stal-1.zdn.vn/v.jpg"})),
+        msg("9005", "11", "0", "chat.voice", json!({"href": "https://voice-1.dlfl.vn/e.m4a"})),
+        msg("9006", "11", "0", "webchat", json!("[Tập tin] chỉ là chữ")),
+        msg("9007", "11", "0", "chat.recommended", json!({"title": "Tin mới", "description": "x", "href": "https://example.com/tin"})),
+    ]}})
+}
+
+fn kinds(conn: &Connection) -> Vec<(String, String)> {
+    let mut found = conn.prepare("SELECT msg_id, kind FROM drive_items ORDER BY msg_id").unwrap();
+    let rows = found.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    rows.map(Result::unwrap).collect()
+}
+
+/// Files, photos, videos and voice messages of a conversation as the app itself stores them.
+const LIVE_KINDS: [(&str, &str); 5] =
+    [("9001", "document"), ("9002", "document"), ("9003", "photo"), ("9004", "video"), ("9005", "voice")];
+
+fn listed() -> Vec<(String, String)> {
+    LIVE_KINDS.iter().map(|(id, kind)| ((*id).into(), (*kind).into())).collect()
+}
+
+/// Messages that come in or go out live are stored without their type, unlike those of a backup.
+#[test]
+fn files_of_live_messages_are_listed() {
+    let mut threads = Vec::new();
+    zalo_rust::chat::merge_previews_for_account(&mut threads, &live_messages(), Some("22"));
+    let mut db = MessageStore::open(":memory:").unwrap();
+    zalo_rust::store::persist_threads(&mut db, &threads).unwrap();
+    assert_eq!(kinds(&db.conn), listed());
+    let files = drive_store::thread_files(&db.conn, &threads[0].id).unwrap();
+    for message in &threads[0].messages {
+        let known = files.row(None, &[&message.id]).is_some();
+        assert_eq!(known, LIVE_KINDS.iter().any(|(id, _)| *id == message.id), "{}", message.text);
+    }
+    assert_eq!(drive_store::origin(&db.conn, "9001").unwrap().urls, ["https://file-1.dlfl.vn/a"]);
+    zalo_rust::store::persist_threads(&mut db, &threads).unwrap();
+    assert_eq!(kinds(&db.conn), listed(), "saving again changes nothing");
+}
+
+/// The label of a file may only arrive with the server's copy of the message.
+#[test]
+fn a_file_is_listed_once_its_link_is_known_and_keeps_its_state() {
+    let mut own = message("1", "an", "chat.text", 5);
+    own.raw_json = String::new();
+    let mut broken = message("2", "an", "chat.text", 6);
+    broken.raw_json = "{".into();
+    let db = memory(&[own, broken]);
+    assert!(kinds(&db.conn).is_empty());
+    let label = r#"{"link_src":"Tập tin Zalo","link_url":"https://file.zdn.vn/1"}"#;
+    db.conn.execute("UPDATE messages SET raw_json = ?1 WHERE msg_id = '1'", [label]).unwrap();
+    assert_eq!(kinds(&db.conn), [("1".to_owned(), "document".to_owned())]);
+    db.conn.execute("UPDATE drive_items SET state = 1", []).unwrap();
+    db.conn.execute("UPDATE OR REPLACE messages SET text = 'x' WHERE msg_id = '1'", []).unwrap();
+    let state: i64 = db.conn.query_row("SELECT state FROM drive_items", [], |r| r.get(0)).unwrap();
+    assert_eq!(state, 1);
+}
+
+/// Version 0.27.0 and before listed files by the message type alone.
+#[test]
+fn an_upgrade_lists_the_live_files_that_were_missed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cũ.db");
+    let mut threads = Vec::new();
+    zalo_rust::chat::merge_previews_for_account(&mut threads, &live_messages(), Some("22"));
+    let mut db = MessageStore::open(path.to_str().unwrap()).unwrap();
+    zalo_rust::store::persist_threads(&mut db, &threads).unwrap();
+    db.conn
+        .execute_batch(
+            "DROP TRIGGER drive_items_added; DROP TRIGGER drive_items_typed;
+             CREATE TRIGGER drive_items_added AFTER INSERT ON messages WHEN NEW.msg_type = 'chat.file' BEGIN SELECT 1; END;
+             DELETE FROM drive_items WHERE msg_id != '9001'; UPDATE drive_items SET state = 1; PRAGMA user_version = 19;",
+        )
+        .unwrap();
+    drop(db);
+    let db = MessageStore::open(path.to_str().unwrap()).unwrap();
+    assert_eq!(kinds(&db.conn), listed());
+    let files = drive_store::thread_files(&db.conn, "11").unwrap().files;
+    assert!(matches!(files["9001"], FileState::Stored { .. }), "what is on Drive stays so");
+    db.conn
+        .execute("INSERT INTO messages(msg_id, thread_id, msg_type, raw_json) VALUES ('9100', '11', 'chat.text', ?1)",
+            [r#"{"link_src":"Tập tin Zalo"}"#])
+        .unwrap();
+    assert_eq!(kinds(&db.conn).len(), 6, "the new trigger replaced the old one");
 }
 
 #[test]
