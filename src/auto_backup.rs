@@ -120,6 +120,8 @@ pub struct AutoBackup {
     pub last_success: i64,
     pub last_attempt: i64,
     pub last_error: String,
+    /// Chat files kept on Google Drive.
+    pub files: crate::drive_store::FileStore,
 }
 
 /// The settings without their secrets, for the UI.
@@ -133,6 +135,17 @@ pub struct AutoBackupView {
     pub drive_email: Option<String>,
     pub last_success: i64,
     pub last_error: String,
+    /// Without the keys.
+    pub files: crate::drive_store::FileStore,
+}
+
+impl AutoBackupView {
+    /// Whether chat files go to Drive: the store is on, its Google account is connected, and
+    /// backups run that carry its key and catalogue.
+    #[must_use]
+    pub fn keeps_files(&self) -> bool {
+        self.enabled && self.files.enabled && self.drive_email.as_ref() == Some(&self.files.account)
+    }
 }
 
 impl AutoBackup {
@@ -148,6 +161,7 @@ impl AutoBackup {
             drive_email: self.drive.as_ref().map(|grant| grant.email.clone()),
             last_success: self.last_success,
             last_error: self.last_error.clone(),
+            files: self.files.without_keys(),
         }
     }
 

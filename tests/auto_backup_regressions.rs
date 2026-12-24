@@ -19,6 +19,9 @@ use zalo_rust::local_backup::{restore, AccountPaths, BackupSummary};
 use zalo_rust::store::MessageStore;
 use zeroize::Zeroizing;
 
+#[path = "support/drive_files.rs"]
+mod drive_files;
+
 const UIN: &str = "100200300";
 const PASSWORD: &str = "mật khẩu đủ dài";
 const REFRESH: &str = "refresh-secret";

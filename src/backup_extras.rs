@@ -132,6 +132,8 @@ pub(crate) struct Extras {
     theme: Option<Map<String, Value>>,
     /// Conversation list without messages, contacts included.
     threads: Vec<Map<String, Value>>,
+    /// Settings and keys of the files on Google Drive.
+    file_store: Option<crate::drive_store::FileStore>,
 }
 
 fn data_dir(accounts_root: &Path) -> &Path {
@@ -183,6 +185,7 @@ impl Extras {
             stickers: read_json(&data.join(STICKERS))?.unwrap_or_default(),
             theme: read_json(&data.join(THEME))?,
             threads: read_json(&threads_path(accounts_root, uin))?.unwrap_or_default(),
+            file_store: crate::auto_backup::load(accounts_root, uin).ok().map(|c| c.files).filter(|f| f.has_key()),
             ..Self::default()
         };
         for thread in &mut extras.threads {
@@ -205,6 +208,11 @@ impl Extras {
             }
         }
         Ok(extras)
+    }
+
+    /// The file store, removed from what is staged in the clear.
+    pub(crate) fn take_file_store(&mut self) -> Option<crate::drive_store::FileStore> {
+        self.file_store.take()
     }
 
     /// Friends in the conversation list.

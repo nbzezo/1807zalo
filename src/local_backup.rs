@@ -167,6 +167,8 @@ pub fn user_message(error: &anyhow::Error) -> String {
         WRONG_PASSWORD,
         DAMAGED,
         crate::drive_backup::RECONNECT,
+        crate::drive_backup::DRIVE_FULL,
+        crate::drive_sync::NO_CONNECTION,
         crate::drive_backup::API_DISABLED,
         crate::drive_backup::WRONG_CLIENT,
     ]
@@ -242,7 +244,7 @@ fn check_cancelled(cancelled: &AtomicBool) -> io::Result<()> {
     Ok(())
 }
 
-struct SealWriter<'a, W: Write> {
+pub(crate) struct SealWriter<'a, W: Write> {
     out: W,
     cipher: ChunkCipher,
     buffer: Vec<u8>,
@@ -250,7 +252,7 @@ struct SealWriter<'a, W: Write> {
 }
 
 impl<'a, W: Write> SealWriter<'a, W> {
-    fn create(mut out: W, password: &str, iterations: u32, cancelled: &'a AtomicBool) -> Result<Self> {
+    pub(crate) fn create(mut out: W, password: &str, iterations: u32, cancelled: &'a AtomicBool) -> Result<Self> {
         let mut header = [0u8; HEADER_LEN];
         header[..8].copy_from_slice(MAGIC);
         header[8..12].copy_from_slice(&iterations.to_be_bytes());
@@ -261,7 +263,7 @@ impl<'a, W: Write> SealWriter<'a, W> {
         Ok(Self { out, cipher, buffer: Vec::with_capacity(CHUNK_LEN), cancelled })
     }
 
-    fn finish(mut self) -> io::Result<W> {
+    pub(crate) fn finish(mut self) -> io::Result<W> {
         let sealed = self.cipher.seal(&self.buffer, true)?;
         self.out.write_all(&sealed)?;
         self.out.flush()?;
@@ -287,7 +289,7 @@ impl<W: Write> Write for SealWriter<'_, W> {
     }
 }
 
-struct OpenReader<'a, R: Read> {
+pub(crate) struct OpenReader<'a, R: Read> {
     input: R,
     cipher: ChunkCipher,
     /// Sealed chunk read ahead, needed to know whether the one before it is the last.
@@ -305,7 +307,7 @@ fn read_sealed_chunk(input: &mut impl Read) -> io::Result<Vec<u8>> {
 }
 
 impl<'a, R: Read> OpenReader<'a, R> {
-    fn open(mut input: R, password: &str, cancelled: &'a AtomicBool) -> Result<Self> {
+    pub(crate) fn open(mut input: R, password: &str, cancelled: &'a AtomicBool) -> Result<Self> {
         let mut header = [0u8; HEADER_LEN];
         input
             .read_exact(&mut header)
@@ -427,6 +429,15 @@ fn read_extras(path: &Path) -> Result<Option<Extras>> {
     }
 }
 
+fn append_bytes<W: Write>(tar: &mut tar::Builder<W>, name: &str, content: &[u8]) -> Result<()> {
+    let mut header = tar::Header::new_gnu();
+    header.set_entry_type(tar::EntryType::Regular);
+    header.set_mode(0o600);
+    header.set_size(content.len() as u64);
+    tar.append_data(&mut header, name, content)?;
+    Ok(())
+}
+
 fn append_file<W: Write>(tar: &mut tar::Builder<W>, name: &str, path: &Path) -> Result<()> {
     let file = File::open(path).with_context(|| format!("Không đọc được tệp {}", path.display()))?;
     let size = file.metadata()?.len();
@@ -503,8 +514,7 @@ pub fn create(
     crate::store_migration::snapshot_database(&live, &snapshot)
         .context("Không chụp được dữ liệu tin nhắn")?;
     let messages = count_messages(&snapshot)?;
-    let extras = work.0.join(EXTRAS);
-    write_json(&extras, &Extras::collect(&paths.accounts_root, uin)?)?;
+    let extras = Zeroizing::new(serde_json::to_vec(&Extras::collect(&paths.accounts_root, uin)?)?);
 
     let mut part = target.as_os_str().to_owned();
     part.push(".part");
@@ -523,13 +533,9 @@ pub fn create(
             app_version: env!("CARGO_PKG_VERSION").to_owned(),
             includes_media: options.include_media,
         })?;
-        let mut header = tar::Header::new_gnu();
-        header.set_entry_type(tar::EntryType::Regular);
-        header.set_mode(0o600);
-        header.set_size(manifest.len() as u64);
-        tar.append_data(&mut header, MANIFEST, manifest.as_slice())?;
+        append_bytes(&mut tar, MANIFEST, &manifest)?;
         append_file(&mut tar, DATABASE, &snapshot)?;
-        append_file(&mut tar, EXTRAS, &extras)?;
+        append_bytes(&mut tar, EXTRAS, &extras)?;
         for (name, path) in plain_files(&account_dir.join(NOTE_FILES_DIR))? {
             append_file(&mut tar, &format!("notes/{name}"), &path)?;
         }
@@ -650,6 +656,7 @@ fn prepare_database(staged: &Path, live: &Path, uin: &str, work: &Path) -> Resul
         crate::store_migration::snapshot_database(live, &current)
             .context("Không đọc được dữ liệu hiện có trên máy")?;
         crate::store::import_history_from_path_with_scratch(&current, staged_str, work)?;
+        crate::drive_store::merge_from(&Connection::open(staged)?, &current)?;
         remove_file_if_exists(&current)?;
     }
     let conn = Connection::open(staged)?;
@@ -692,7 +699,8 @@ fn add_files(from: &Path, to: &Path) -> Result<usize> {
 }
 
 /// Verify the backup `source` of account `uin` and stage it for the next start. The database in
-/// use is only read. The staged folder is assembled aside and moved in as a whole. Blocking.
+/// use is only read. The staged folder is assembled aside and moved in as a whole. The key of the file
+/// store never waits there: it goes straight into the sealed backup settings. Blocking.
 ///
 /// # Errors
 /// Returns a Vietnamese error for a wrong password, a damaged file, another account's backup, a
@@ -723,6 +731,9 @@ pub fn restore(
     let paused_rules = extras.pause_auto_reply(&paths.accounts_root, uin)?;
     check_cancelled(cancelled)?;
 
+    if let Some(store) = extras.take_file_store() {
+        crate::auto_backup::update(&paths.accounts_root, uin, |c| c.files.adopt(store))?;
+    }
     let mut files_added = add_files(&work.0.join("notes"), &account_dir.join(NOTE_FILES_DIR))?;
     for kind in ["photos", "videos", "files", "voices", "calls"] {
         files_added += add_files(&work.0.join("media").join(kind), &paths.media_dir.join(kind))?;

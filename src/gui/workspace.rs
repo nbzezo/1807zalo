@@ -5471,6 +5471,8 @@ impl ZaloGuiApp {
                                 }
                             }
 
+                        self.drive_files_section(ui, pal, d_id, d_is_group);
+
                         // ── SECTION 3: Ảnh/Video (4-column grid + "Xem tất cả" like native Zalo) ──
                         {
                             let sec_media_id = Id::unique(("drw_sec_media", d_id.as_str()));
@@ -7889,6 +7891,9 @@ impl ZaloGuiApp {
                     let db_search_ctx = ui.ctx().clone();
                     let stored_only_hits =
                         self.in_chat_db_search_frame(&db_search_ctx, &thread_id, data_version);
+                    let drive_lines = self.drive_file_lines(&db_search_ctx, &thread_id, data_version);
+                    let mut drive_line_action = None;
+                    self.drive_question_strip(ui, pal, &thread_id, is_group);
                     let mut ram_match_cnt = 0;
                     // 1d. In-Conversation Message Search Bar (`self.acct.dialogs.in_chat_search_open`)
                     if self.acct.dialogs.in_chat_search_open {
@@ -8748,6 +8753,16 @@ impl ZaloGuiApp {
                                                         || msg.oa_card.is_some()
                                                         || crate::gui::messages::is_zalo_photo_message(msg)
                                                         || crate::gui::messages::is_zalo_file_or_video_message(msg);
+                                                    if let Some(lines) = &drive_lines {
+                                                        let ids: Vec<&str> = if album.is_empty() {
+                                                            vec![&msg.id]
+                                                        } else {
+                                                            album.iter().map(|(_, m)| m.id.as_str()).collect()
+                                                        };
+                                                        if let Some(action) = lines.show(ui, pal, &ids, msg.is_outgoing) {
+                                                            drive_line_action = Some((msg.id.clone(), action));
+                                                        }
+                                                    }
                                                     let space = density.message_gap(next_same_sender, is_card);
                                                     ui.add_space(space);
                                                         });
@@ -8785,6 +8800,11 @@ impl ZaloGuiApp {
                                 });
                         });
 
+                    match drive_line_action {
+                        Some((id, drive_files::FileLineAction::Upload)) => self.upload_message_file(&id),
+                        Some((id, drive_files::FileLineAction::Skip)) => self.skip_message_file(&id),
+                        None => {}
+                    }
                     self.record_chat_list_perf(&list_perf);
                     let max_scroll_offset = (chat_scroll_out.content_size.y
                         - chat_scroll_out.inner_rect.height())
@@ -9114,6 +9134,7 @@ impl ZaloGuiApp {
                                     });
                                     self.acct.dialogs.edit_history_open = Some((m.id.clone(), m.text.clone()));
                                 }
+                                BubbleAction::UploadToDrive => self.upload_message_file(&m.id),
                                 BubbleAction::RemindMessage => {
                                     self.open_remind_picker(&thread_id, &m);
                                 }

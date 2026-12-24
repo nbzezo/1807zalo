@@ -11,6 +11,7 @@ use super::modals::{
 use super::*;
 use crate::auto_backup::{self, AutoBackupView, BackupCopy, BackupSource, Destination, Period};
 use crate::drive_backup::{Credentials, RECONNECT};
+use crate::drive_store;
 use crate::local_backup::{self, AccountPaths, RestoreSummary};
 
 mod welcome;
@@ -28,10 +29,12 @@ enum Step {
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
-enum Task {
+pub(super) enum Task {
     #[default]
     Other,
     Backup,
+    /// Turns the file store on, then backs its key up.
+    Files,
     Restore,
     /// Loads the list by itself, so its failure is shown in place only.
     List,
@@ -70,6 +73,8 @@ pub(super) struct BackupPage {
     /// Restore dialog of the first sign-in, and its step to return to after a failure.
     welcome: Option<Welcome>,
     welcome_choice: Option<Welcome>,
+    /// Why the files already on Drive cannot be used from this machine.
+    pub(super) files_refused: Option<String>,
 }
 
 impl BackupPage {
@@ -175,7 +180,7 @@ fn state_card(
 }
 
 /// One setting with its button at the right edge; true when pressed.
-fn button_row(
+pub(super) fn button_row(
     ui: &mut egui::Ui,
     pal: &ThemePalette,
     card_w: f32,
@@ -214,7 +219,7 @@ fn period_pills(ui: &mut egui::Ui, pal: &ThemePalette, current: Period) -> Optio
 
 impl ZaloGuiApp {
     /// Start a backup task; it shares the one-at-a-time slot of the Desktop import.
-    fn start_backup_task(
+    pub(super) fn start_backup_task(
         &mut self,
         task: Task,
         status: &str,
@@ -251,7 +256,7 @@ impl ZaloGuiApp {
     }
 
     /// Change the saved settings; false when they could not be written.
-    fn change_backup(&mut self, change: impl FnOnce(&mut auto_backup::AutoBackup)) -> bool {
+    pub(super) fn change_backup(&mut self, change: impl FnOnce(&mut auto_backup::AutoBackup)) -> bool {
         let root = crate::account_manager::accounts_dir();
         let saved = auto_backup::update(&root, &self.user_uin, change);
         let written = saved.is_ok();
@@ -260,6 +265,16 @@ impl ZaloGuiApp {
             Err(e) => self.local_backup.fail(format!("Chưa lưu được thay đổi: {e:#}")),
         }
         written
+    }
+
+    /// Saved settings of the signed-in account, read once until something changes them.
+    pub(super) fn saved_backup(&mut self) -> Result<AutoBackupView, String> {
+        let uin = &self.user_uin;
+        let load = || {
+            let root = crate::account_manager::accounts_dir();
+            auto_backup::load(&root, uin).map(|c| c.view()).map_err(|e| format!("{e:#}"))
+        };
+        self.local_backup.saved.get_or_insert_with(load).clone()
     }
 
     pub(super) fn finish_local_backup(&mut self, result: Result<LocalBackupDone, String>) {
@@ -274,7 +289,10 @@ impl ZaloGuiApp {
                 self.local_backup.forget_copies();
                 let size = crate::storage_manager::format_bytes(done.bytes);
                 let mut toast = format!("Đã sao lưu {} tin nhắn ({size})", done.messages);
-                if task != Task::Backup {
+                if task == Task::Files {
+                    self.local_backup.files_refused = None;
+                    toast = "Đã bật lưu tệp lên Google Drive".into();
+                } else if task != Task::Backup {
                     toast.push_str(&format!(" vào {}", done.path.display()));
                 }
                 self.show_toast(toast);
@@ -321,6 +339,9 @@ impl ZaloGuiApp {
                 if first {
                     self.show_error_toast(format!("Tự động sao lưu chưa chạy được: {error}"), None);
                 }
+            }
+            Err(error) if task == Task::Files && drive_store::is_refusal(&error) => {
+                self.local_backup.files_refused = Some(error);
             }
             Err(error) => {
                 if task != Task::Backup {
@@ -377,14 +398,7 @@ impl ZaloGuiApp {
             return;
         }
         let root = crate::account_manager::accounts_dir();
-        let saved = self
-            .local_backup
-            .saved
-            .get_or_insert_with(|| {
-                auto_backup::load(&root, &uin).map(|c| c.view()).map_err(|e| format!("{e:#}"))
-            })
-            .clone();
-        let view = match saved {
+        let view = match self.saved_backup() {
             Ok(view) => view,
             Err(reason) => {
                 let detail = format!("{reason}. Các bản sao lưu đã tạo vẫn còn.");
@@ -461,7 +475,7 @@ impl ZaloGuiApp {
         let pending =
             *self.local_backup.pending.get_or_insert_with(|| local_backup::is_pending(&paths, &uin));
         let idle = self.backup_idle();
-        let working = !idle && matches!(self.local_backup.task, Task::Backup | Task::Restore);
+        let working = !idle && matches!(self.local_backup.task, Task::Backup | Task::Files | Task::Restore);
         if working {
             self.backup_progress(ui, pal, card_w);
         } else {
@@ -498,6 +512,7 @@ impl ZaloGuiApp {
         }
         self.backup_settings_card(ui, pal, card_w, view, idle);
         ui.add_space(10.0);
+        self.drive_files_card(ui, pal, card_w, view, idle);
         if idle && !self.local_backup.copies_asked {
             self.list_backups(view.destination);
         }
@@ -648,12 +663,14 @@ impl ZaloGuiApp {
                     self.local_backup.finding = false;
                     self.local_backup.destination = Some(view.destination);
                 }
-                settings_row_divider(ui, card_w, pal);
-                let mut media = view.include_media;
-                let title = "Kèm ảnh, video, tệp và ghi âm";
-                let detail = Some("Bản sao lưu sẽ lớn hơn nhiều");
-                if settings_toggle_row(ui, card_w, title, detail, &mut media, pal).changed() {
-                    self.change_backup(|c| c.include_media = media);
+                if view.destination == Destination::Folder || view.include_media {
+                    settings_row_divider(ui, card_w, pal);
+                    let mut media = view.include_media;
+                    let title = "Kèm ảnh, video, tệp và ghi âm";
+                    let detail = Some("Bản sao lưu sẽ lớn hơn nhiều");
+                    if settings_toggle_row(ui, card_w, title, detail, &mut media, pal).changed() {
+                        self.change_backup(|c| c.include_media = media);
+                    }
                 }
                 settings_row_divider(ui, card_w, pal);
                 let detail = "Đã lưu trên máy này. Máy khác sẽ hỏi mật khẩu.";
@@ -914,7 +931,8 @@ impl ZaloGuiApp {
                     if changing {
                         if self.change_backup(|c| c.password = password) {
                             self.local_backup.open(Step::Home);
-                            self.show_toast("Đã đổi mật khẩu cho các bản sao lưu mới.");
+                            self.run_backup(false);
+                            self.show_toast("Đã đổi mật khẩu. Đang tạo một bản sao lưu với mật khẩu mới.");
                         }
                     } else {
                         self.enable_backup(password);

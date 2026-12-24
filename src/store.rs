@@ -1038,6 +1038,7 @@ impl MessageStore {
         crate::personal_tasks::apply_schema(conn)?;
         crate::scheduler::init_scheduler_schema(conn)?;
         conn.execute_batch(MESSAGE_LINKS_FOLLOW_ID_SQL)?;
+        conn.execute_batch(crate::drive_store::SCHEMA)?;
         Ok(())
     }
 
@@ -1529,6 +1530,7 @@ impl MessageStore {
                 conn.execute_batch(SENDER_NAMES_SCHEMA)?;
             }
             15..=17 => {}
+            18 => conn.execute_batch(crate::drive_store::LIST_EXISTING)?,
             other => anyhow::bail!("unknown schema step {other} (from v{from})"),
         }
         Ok(())

@@ -20,6 +20,8 @@ pub mod clock;
 pub mod crypto;
 pub mod doc_preview;
 pub mod drive_backup;
+pub mod drive_store;
+pub mod drive_sync;
 pub mod echo_cancel;
 pub mod endpoints;
 pub mod event_budget;

@@ -9,6 +9,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 - **Chuyển sang máy mới giữ nguyên cài đặt và danh bạ**: Bản sao lưu nay có thêm cài đặt, danh bạ, hội thoại ghim, ẩn và tắt thông báo, mã PIN chat ẩn, trả lời nhanh, quy tắc trả lời tự động, sticker và bảng màu tùy chỉnh. Bản sao lưu mới cần phiên bản này trở lên để khôi phục; các bản cũ vẫn dùng được.
 - **Hỏi khôi phục ngay lần đăng nhập đầu**: Trên máy chưa có dữ liệu, ứng dụng hỏi có lấy lại dữ liệu từ Google Drive hoặc tệp không. Khôi phục từ Drive xong, máy mới tự sao lưu hằng ngày với cùng mật khẩu.
+- **Lưu ảnh, video và tệp lên Google Drive**: Bật tại **Cài đặt → Sao lưu**. Tệp được mã hóa trên máy rồi tải lên Drive của bạn; tệp giống nhau chỉ lưu một lần. Chat cá nhân và nhóm trong mục **Ưu tiên** tự lưu; mục **Khác** được hỏi một lần cho mỗi cuộc trò chuyện. Chọn được thời điểm tải lên, loại tệp và cách xử lý tệp lớn. Muốn lưu ngay một tệp, bấm chuột phải vào tin rồi chọn **Tải lên Drive ngay**.
 
 ### Thay đổi
 

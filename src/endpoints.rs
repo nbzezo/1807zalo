@@ -130,6 +130,37 @@ pub fn is_trusted_zalo_download_url(url: &str) -> bool {
     is_trusted_zalo_parsed_url(&parsed)
 }
 
+/// Whether chat files may be fetched from `url` without the user asking: a trusted Zalo host, or
+/// the video host of Zalo, which never gets a cookie.
+pub fn is_zalo_media_url(url: &str) -> bool {
+    is_trusted_zalo_download_url(url)
+        || reqwest::Url::parse(url.trim()).is_ok_and(|parsed| is_zalo_media_parsed_url(&parsed))
+}
+
+fn is_zalo_media_parsed_url(parsed: &reqwest::Url) -> bool {
+    is_trusted_zalo_parsed_url(parsed)
+        || (parsed.scheme() == "https"
+            && parsed.username().is_empty()
+            && parsed.password().is_none()
+            && matches!(parsed.port(), None | Some(443))
+            && parsed.domain().is_some_and(|host| {
+                host.ends_with(".dlmd.me") || host.ends_with(".dlfl.me") || host.ends_with(".dlfl.vn")
+            }))
+}
+
+/// Redirect policy of the file store: only to hosts of [`is_zalo_media_url`].
+pub fn zalo_media_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= MAX_TRUSTED_REDIRECTS {
+            attempt.error("too many redirects")
+        } else if is_zalo_media_parsed_url(attempt.url()) {
+            attempt.follow()
+        } else {
+            attempt.error("redirect to untrusted host blocked")
+        }
+    })
+}
+
 /// Return whether `url` points to a trusted HTTPS Zalo host eligible to receive session cookies
 /// (`zpw_sek` / `zpw_uin`).
 pub fn is_trusted_zalo_cookie_host(url: &str) -> bool {
