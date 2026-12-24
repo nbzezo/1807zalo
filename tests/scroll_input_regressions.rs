@@ -1,8 +1,8 @@
-//! Touchpad scrolling follows the fingers at once; a mouse wheel keeps its easing.
+//! Touchpad scrolling follows the fingers at once; a mouse wheel is eased over a few frames.
 
 use egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, RawInput, TouchPhase, Vec2, vec2};
 use zalo_rust::scroll_input::{
-    DEFAULT_TRACKPAD_SPEED, DEFAULT_WHEEL_SPEED, ScrollInput, ScrollSpeeds, normalized_speed,
+    DEFAULT_TRACKPAD_SPEED, DEFAULT_WHEEL_SPEED, ScrollInput, ScrollSpeeds, normalized_speed, notch_scale,
 };
 
 const SPEEDS: ScrollSpeeds = ScrollSpeeds { wheel: 1.8, trackpad: 1.3 };
@@ -109,6 +109,61 @@ fn mouse_notch_keeps_its_easing_and_full_distance() {
     near(first + rig.drift(0.0, 60), total);
 }
 
+#[test]
+fn mouse_notch_starts_at_once_and_is_over_within_a_tenth_of_a_second() {
+    let mut rig = Rig::new();
+    let total = LINE * SPEEDS.wheel;
+    let mut done = rig.frame(20.0, vec![units(-120)]).0.y;
+    assert!(-done > total * 0.5, "moved {done} of {total} in the first frame");
+    for i in 1..=6 {
+        let step = rig.frame(20.0 + i as f64 * DT, vec![]).0.y;
+        assert!(step <= 0.0, "turned back by {step}");
+        done += step;
+    }
+    near(done, -total);
+}
+
+#[test]
+fn wheel_steps_ask_for_the_next_frame_until_the_notch_is_over() {
+    let mut input = ScrollInput::default();
+    let mut frames = 0;
+    let mut events = vec![units(120)];
+    let mut moved = 0.0;
+    while input.process(&mut events, frames as f64 * DT, SPEEDS) {
+        frames += 1;
+        assert!(frames < 20, "never ends");
+        moved += events.drain(..).map(step_y).sum::<f32>();
+    }
+    moved += events.drain(..).map(step_y).sum::<f32>();
+    assert!(frames >= 3, "eased over {frames} frames");
+    assert!((moved - SPEEDS.wheel).abs() < 1e-4, "moved {moved}");
+    assert!(!input.process(&mut events, 9.0, SPEEDS) && events.is_empty());
+}
+
+fn step_y(event: Event) -> f32 {
+    match event {
+        Event::MouseWheel { delta, .. } => delta.y,
+        _ => 0.0,
+    }
+}
+
+#[test]
+fn turning_the_wheel_back_undoes_what_is_left_of_the_last_notch() {
+    let mut rig = Rig::new();
+    let mut done = rig.frame(0.0, vec![units(120)]).0.y;
+    done += rig.frame(DT, vec![units(-120)]).0.y;
+    near(done + rig.drift(DT, 60), 0.0);
+}
+
+#[test]
+fn system_lines_per_notch_change_the_length_of_a_notch() {
+    assert_eq!(notch_scale(None), 1.0);
+    assert_eq!(notch_scale(Some(3)), 1.0, "the Windows default changes nothing");
+    assert_eq!(notch_scale(Some(6)), 2.0);
+    assert_eq!(notch_scale(Some(0)), 1.0);
+    assert_eq!(notch_scale(Some(u32::MAX)), notch_scale(Some(20)), "one screen at a time");
+}
+
 /// The wheel keeps turning without a pause, so egui never ends the touch gesture by itself.
 /// Only the last notch, at 0.16 s, is past the touchpad hold time.
 #[test]
@@ -150,7 +205,12 @@ fn known_source_wins_over_the_step_size() {
             other => panic!("unexpected {other:?}"),
         }
     };
-    near(scaled(MouseWheelUnit::Line, MouseWheelSource::Wheel), 0.9);
+    let mut rig = Rig::new();
+    let step = wheel_with(vec2(0.0, 0.5), MouseWheelUnit::Line, MouseWheelSource::Wheel, Modifiers::NONE);
+    let first = rig.frame(0.0, vec![step]).0.y;
+    let total = 0.5 * LINE * SPEEDS.wheel;
+    assert!(first < total * 0.7, "not eased: {first}");
+    near(first + rig.drift(0.0, 60), total);
     near(scaled(MouseWheelUnit::Point, MouseWheelSource::Trackpad), 0.65);
     near(scaled(MouseWheelUnit::Point, MouseWheelSource::Momentum), 0.65);
 }

@@ -8,15 +8,22 @@
 //! 1. [`ChatScroll::before_show`], before the scroll area: an active jump writes the target
 //!    offset; otherwise, away from the bottom, the anchor row's shift caused by the rebuilt
 //!    layout is added to the stored offset, so the pass is drawn in the right place.
-//! 2. [`ChatScroll::after_show`]: rows measured in this pass may have moved the anchor (or
-//!    the jump target); the shift is added to the offset and the pass is discarded.
+//! 2. [`draw_rows`] first measures, unseen, the rows above the anchor that come near the viewport
+//!    for the first time, and places everything so that the anchor stays where it is.
+//! 3. [`ChatScroll::after_show`]: the shift found in step 2 is added to the offset for the next
+//!    pass. A row that changed height while it was drawn (or a jump target that moved) means the
+//!    pass was drawn in the wrong place: the offset is corrected and the pass is discarded.
 //!
 //! Only the shift caused by layout changes is applied, never a stored absolute offset, so
 //! wheel input, kinetic scrolling and scrollbar drags made in the same pass are kept.
 //! Priority, one mechanism per pass: jump, then stick-to-bottom, then the anchor.
+//!
+//! [`ChatScroll::follow_end`] replaces one jump to the bottom by a short glide. While it runs the
+//! view counts as being at the bottom; a user scroll ends it.
 
-use eframe::egui::{self, Context, Id, Rect, Ui, Vec2};
+use eframe::egui::{self, layers::ShapeIdx, Context, Id, Rect, Ui, Vec2};
 
+use crate::chat_motion::{AppearTracker, Follow, TypingTail};
 use crate::row_layout::{Anchor, AnchorGuard, RowLayout, ANCHOR_EPSILON};
 
 /// Passes a jump keeps re-centering its target while estimated heights above it settle.
@@ -40,6 +47,11 @@ pub struct DrawReport {
     pub remeasured: bool,
     /// Rows measured for the first time.
     pub first_measures: usize,
+    /// Rows measured before placing anything, see [`DrawRows::measure_above`].
+    pub measured_ahead: usize,
+    /// Height those rows gained. The rows were placed this much higher, so the reading position
+    /// already is where it belongs and only the stored offset is behind.
+    pub shift: f32,
 }
 
 /// Inputs of [`draw_rows`].
@@ -54,7 +66,13 @@ pub struct DrawRows<'a> {
     pub overscan: f32,
     /// Rows always drawn: jump target, open menu, translation in flight.
     pub pinned: &'a [usize],
+    /// The row at the reading position ([`ChatScroll::reading_row`]). Rows above it that were
+    /// never drawn get their real height before anything is placed.
+    pub measure_above: Option<usize>,
 }
+
+/// Rounds of [`measure_ahead`]: rows shorter than estimated bring further rows near the viewport.
+const MEASURE_ROUNDS: usize = 8;
 
 /// Draws the rows of `layout` near the viewport, then stores their measured heights.
 ///
@@ -75,14 +93,22 @@ pub fn draw_rows(
     let mut pins: Vec<usize> = opts.pinned.iter().copied().filter(|&r| r < n).collect();
     pins.sort_unstable();
     pins.dedup();
+    let (measured_ahead, shift) = match opts.measure_above {
+        Some(limit) if opts.cull => measure_ahead(ui, layout, opts, rows_origin, limit, &mut draw_row),
+        _ => (0, 0.0),
+    };
+    if shift != 0.0 {
+        ui.add_space(-shift);
+    }
+    let rows_top = rows_origin - shift;
     let start = if opts.cull {
         layout
-            .row_at(opts.viewport.top() - rows_origin - opts.overscan)
+            .row_at(opts.viewport.top() - rows_top - opts.overscan)
             .unwrap_or(0)
     } else {
         0
     };
-    let band_bottom = opts.viewport.bottom() - rows_origin + opts.overscan;
+    let band_bottom = opts.viewport.bottom() - rows_top + opts.overscan;
     let mut next = 0usize;
     let mut measured: Vec<(usize, f32, f32)> = Vec::new();
 
@@ -92,7 +118,7 @@ pub fn draw_rows(
     let mut row = start.max(next);
     while row < n {
         if opts.cull && row > start {
-            let y = ui.cursor().top() - opts.content_top - rows_origin;
+            let y = ui.cursor().top() - opts.content_top - rows_top;
             if y >= band_bottom {
                 break;
             }
@@ -111,6 +137,8 @@ pub fn draw_rows(
 
     let mut report = DrawReport {
         rows_origin,
+        measured_ahead,
+        shift,
         ..DrawReport::default()
     };
     for (row, top, height) in measured {
@@ -124,6 +152,64 @@ pub fn draw_rows(
         report.drawn.push(DrawnRow { row, top, height });
     }
     report
+}
+
+/// Gives the never drawn rows between the top of the band and row `limit` their real height.
+/// Returns how many were measured and how far `limit` moved.
+fn measure_ahead(
+    ui: &mut Ui,
+    layout: &mut RowLayout,
+    opts: &DrawRows<'_>,
+    rows_origin: f32,
+    limit: usize,
+    draw_row: &mut impl FnMut(&mut Ui, usize, usize),
+) -> (usize, f32) {
+    let old_top = layout.y_of(limit);
+    let mut count = 0;
+    for _ in 0..MEASURE_ROUNDS {
+        let shift = layout.y_of(limit) - old_top;
+        let band_top = opts.viewport.top() - rows_origin + shift - opts.overscan;
+        let first = layout.row_at(band_top).unwrap_or(limit);
+        let unknown: Vec<usize> = (first..limit).filter(|&row| !layout.is_measured(row)).collect();
+        if unknown.is_empty() {
+            break;
+        }
+        count += unknown.len();
+        for row in unknown {
+            let height = measure_row(ui, layout, row, draw_row);
+            layout.record(row, height);
+        }
+    }
+    (count, layout.y_of(limit) - old_top)
+}
+
+/// Height of `row`, drawn invisibly outside the window. Its widget ids differ from those of the
+/// real row, and the parent's id counter is restored as in [`place_row`].
+fn measure_row(
+    ui: &mut Ui,
+    layout: &RowLayout,
+    row: usize,
+    draw_row: &mut impl FnMut(&mut Ui, usize, usize),
+) -> f32 {
+    const FAR_ABOVE: f32 = 10_000.0;
+    let place = ui.available_rect_before_wrap();
+    let rect = Rect::from_min_size(
+        egui::pos2(place.left(), ui.clip_rect().top().max(0.0) - FAR_ABOVE),
+        Vec2::new(place.width(), FAR_ABOVE / 2.0),
+    );
+    let key = layout.key(row).unwrap_or_default();
+    let mut hidden = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(("chat_row_measure", key))
+            .max_rect(rect)
+            .layout(*ui.layout())
+            .invisible(),
+    );
+    ui.skip_ahead_auto_ids(usize::MAX);
+    hidden.set_clip_rect(Rect::NOTHING);
+    let top = hidden.cursor().top();
+    draw_row(&mut hidden, row, layout.pos(row));
+    hidden.cursor().top() - top
 }
 
 /// Draws one row at its place and records its height.
@@ -181,7 +267,22 @@ pub struct AfterShow {
     pub corrected: bool,
     /// The anchor guard tripped on this pass.
     pub tripped: bool,
+    /// The list is gliding to its end: the view counts as being at the bottom.
+    pub following: bool,
+    /// Height of the content that `offset_y` refers to.
+    pub content_h: f32,
 }
+
+/// A requested glide to the end of the list.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct FollowRequest {
+    secs: f32,
+    /// Also when the view is scrolled up.
+    from_anywhere: bool,
+}
+
+/// Part of the viewport height that one glide travels at most.
+const FOLLOW_REACH: f32 = 0.5;
 
 #[derive(Debug, Clone)]
 struct Jump {
@@ -203,6 +304,13 @@ pub struct ChatScroll {
     restore_once: bool,
     /// Offset at the end of the last pass; a different stored offset was written by someone else.
     last_offset: Option<f32>,
+    follow_request: Option<FollowRequest>,
+    follow: Option<Follow>,
+    /// Offset the running glide asked for in this pass.
+    follow_drawn: f32,
+    /// Height the caller adds below the last row (the typing bubble), part of `tail_pad`.
+    tail_h: f32,
+    tail_changed: bool,
     /// Anchor corrections made so far (both phases), for tests and counters.
     pub corrections: u32,
 }
@@ -219,6 +327,11 @@ impl Default for ChatScroll {
             guard: AnchorGuard::default(),
             restore_once: false,
             last_offset: None,
+            follow_request: None,
+            follow: None,
+            follow_drawn: 0.0,
+            tail_h: 0.0,
+            tail_changed: false,
             corrections: 0,
         }
     }
@@ -242,6 +355,66 @@ impl ChatScroll {
 
     pub fn anchor(&self) -> Option<&Anchor> {
         self.anchor.as_ref()
+    }
+
+    /// The row at the reading position, for [`DrawRows::measure_above`]. `None` while something
+    /// else decides the offset: the bottom, a jump, or a conversation whose anchor oscillated.
+    pub fn reading_row(&self, layout: &RowLayout) -> Option<usize> {
+        if self.at_bottom || self.jump.is_some() || self.follow.is_some() || self.guard.tripped() {
+            return None;
+        }
+        layout.row_of_key(self.anchor.as_ref()?.key()?)
+    }
+
+    /// Glide to the end of the list in the next pass, over `secs` seconds. Without
+    /// `from_anywhere` it is ignored when the view is not at the bottom.
+    pub fn follow_end(&mut self, secs: f32, from_anywhere: bool) {
+        if secs > 0.0 {
+            self.follow_request = Some(FollowRequest { secs, from_anywhere });
+        }
+    }
+
+    /// The list is gliding to its end.
+    pub fn following(&self) -> bool {
+        self.follow.is_some()
+    }
+
+    /// Distance the running glide travels in total; zero without one.
+    pub fn follow_gap(&self) -> f32 {
+        self.follow.as_ref().map_or(0.0, Follow::gap)
+    }
+
+    /// Height the caller draws below the last row in this pass.
+    pub fn set_tail(&mut self, height: f32) {
+        let change = height - self.tail_h;
+        self.tail_changed = change != 0.0;
+        self.tail_h = height;
+        self.tail_pad = (self.tail_pad + change).max(0.0);
+    }
+
+    /// Offset of the end of the list, from the heights known so far.
+    fn end_offset(&self, layout: &mut RowLayout) -> f32 {
+        (self.rows_origin + layout.total() + self.tail_pad - self.viewport_h).max(0.0)
+    }
+
+    /// Runs the requested or current glide. Returns `true` when it owns this pass.
+    fn drive_follow(&mut self, ctx: &Context, scroll_id: Id, layout: &mut RowLayout) -> bool {
+        let now = ctx.input(|i| i.time);
+        if let Some(req) = self.follow_request.take() {
+            if (self.at_bottom || req.from_anywhere) && self.last_offset.is_some() {
+                let from = stored_offset(ctx, scroll_id).y;
+                self.follow = Some(Follow::start(from, now, req.secs));
+            }
+        }
+        let end = self.end_offset(layout);
+        let reach = self.viewport_h * FOLLOW_REACH;
+        let Some(follow) = self.follow.as_mut() else {
+            return false;
+        };
+        let target = follow.offset(end, now, reach);
+        write_offset(ctx, scroll_id, target, false);
+        self.follow_drawn = target;
+        true
     }
 
     /// Phase 1, before `ScrollArea::show_viewport`: starts or continues a jump, or applies the
@@ -272,12 +445,7 @@ impl ChatScroll {
             Some(_) => {}
             None => self.jump = None,
         }
-        let user_scrolls = ctx.input(|i| {
-            i.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { .. }))
-                || i.smooth_scroll_delta() != Vec2::ZERO
-                || i.pointer.is_decidedly_dragging()
-        });
-        if user_scrolls && jump.is_some_and(|j| !j.fresh) {
+        if user_scrolls(ctx) && jump.is_some_and(|j| !j.fresh) {
             self.jump = None;
         }
         if let Some(target) = self.jump_target(layout) {
@@ -287,10 +455,22 @@ impl ChatScroll {
             if (target - stored_offset(ctx, scroll_id).y).abs() > 1.0 {
                 write_offset(ctx, scroll_id, target, true);
             }
+            self.follow_request = None;
+            self.follow = None;
             return;
         }
         self.jump = None;
-        if self.at_bottom || (self.guard.tripped() && !self.restore_once) {
+        if self.drive_follow(ctx, scroll_id, layout) {
+            return;
+        }
+        if self.at_bottom {
+            if self.tail_changed {
+                let end = self.end_offset(layout);
+                write_offset(ctx, scroll_id, end, false);
+            }
+            return;
+        }
+        if self.guard.tripped() && !self.restore_once {
             return;
         }
         self.restore_once = false;
@@ -323,13 +503,15 @@ impl ChatScroll {
     ) -> AfterShow {
         let origin_shift = report.rows_origin - self.rows_origin;
         self.rows_origin = report.rows_origin;
-        self.tail_pad = (shown.content_h - (report.rows_origin + layout.total())).max(0.0);
+        let content_h = shown.content_h + report.shift;
+        self.tail_pad = (content_h - (report.rows_origin + layout.total())).max(0.0);
         if shown.inner_h > 0.0 {
             self.viewport_h = shown.inner_h;
         }
-        let max_offset = (shown.content_h - shown.inner_h).max(0.0);
+        let max_offset = (content_h - shown.inner_h).max(0.0);
         let mut out = AfterShow {
             offset_y: bottom_resync.unwrap_or(shown.offset_y),
+            content_h,
             ..AfterShow::default()
         };
         let mut correction = 0.0;
@@ -346,6 +528,8 @@ impl ChatScroll {
                     self.jump = None;
                 }
             }
+        } else if self.follow.is_some() {
+            self.settle_follow(ctx, shown, max_offset, &mut out);
         } else if bottom_resync.is_none() && !self.at_bottom && !self.guard.tripped() {
             if let Some(anchor) = self.anchor.as_mut() {
                 if let Some(shift) = layout.anchor_shift(anchor) {
@@ -353,12 +537,14 @@ impl ChatScroll {
                     if drift.abs() > ANCHOR_EPSILON {
                         let target = (shown.offset_y + drift).max(0.0);
                         write_offset(ctx, shown.id, target, false);
-                        request_pass(ctx, "chat_anchor");
                         anchor.shift(shift);
                         out.offset_y = target;
-                        out.corrected = true;
-                        correction = drift;
-                        self.corrections += 1;
+                        if (drift - report.shift).abs() > ANCHOR_EPSILON {
+                            request_pass(ctx, "chat_anchor");
+                            out.corrected = true;
+                            correction = drift;
+                            self.corrections += 1;
+                        }
                     }
                 }
             }
@@ -367,10 +553,37 @@ impl ChatScroll {
             out.tripped = true;
             self.restore_once = true;
         }
-        self.at_bottom = self.jump.is_none() && out.offset_y >= max_offset - 1.0;
+        self.at_bottom = self.jump.is_none() && (out.following || out.offset_y >= max_offset - 1.0);
         self.anchor = layout.capture_anchor(out.offset_y - self.rows_origin);
         self.last_offset = Some(out.offset_y);
         out
+    }
+
+    /// Checks the glide against the heights measured in this pass and redoes the pass when it was
+    /// drawn in the wrong place. Scrolling this list up ends the glide where the user put it.
+    fn settle_follow(&mut self, ctx: &Context, shown: ShownArea, max_offset: f32, out: &mut AfterShow) {
+        if user_scrolls(ctx) && shown.offset_y < self.follow_drawn - ANCHOR_EPSILON {
+            self.follow = None;
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        let reach = self.viewport_h * FOLLOW_REACH;
+        let Some(follow) = self.follow.as_mut() else {
+            return;
+        };
+        let target = follow.offset(max_offset, now, reach);
+        let done = follow.done(now);
+        out.offset_y = target;
+        out.following = true;
+        if (target - shown.offset_y).abs() > ANCHOR_EPSILON {
+            write_offset(ctx, shown.id, target, false);
+            request_pass(ctx, "chat_follow");
+        } else if done {
+            self.follow = None;
+        }
+        if !done {
+            ctx.request_repaint();
+        }
     }
 
     /// Offset that centers the jump target, clamped to the content.
@@ -382,9 +595,17 @@ impl ChatScroll {
         };
         let top = self.rows_origin + layout.y_of(row);
         let want = top + layout.height(row) * 0.5 - self.viewport_h * 0.5;
-        let max = (self.rows_origin + layout.total() + self.tail_pad - self.viewport_h).max(0.0);
-        Some(want.min(max).max(0.0))
+        Some(want.min(self.end_offset(layout)).max(0.0))
     }
+}
+
+/// The user may be scrolling something in this pass: wheel, trackpad or a drag.
+fn user_scrolls(ctx: &Context) -> bool {
+    ctx.input(|i| {
+        i.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { .. }))
+            || i.smooth_scroll_delta() != Vec2::ZERO
+            || i.pointer.is_decidedly_dragging()
+    })
 }
 
 /// Id of the scroll area that `ui` shows with `.id_salt(salt)`. egui salts with an `IdSalt`, whose
@@ -428,6 +649,30 @@ pub fn apply_stored_offset(
         Some(offset) => area.scroll_offset(offset),
         None => area,
     }
+}
+
+/// Index of the next shape painted in `ui`'s layer.
+pub fn next_shape(ui: &Ui) -> ShapeIdx {
+    ui.ctx()
+        .graphics(|g| g.get(ui.layer_id()).map_or(ShapeIdx(0), |list| list.next_idx()))
+}
+
+/// Moves everything painted in `ui`'s layer since `start` down by `dy`, still clipped to `clip`.
+/// Widgets keep their place for the pointer.
+pub fn shift_shapes(ui: &Ui, start: ShapeIdx, dy: f32, clip: Rect) {
+    if dy == 0.0 {
+        return;
+    }
+    let shift = egui::emath::TSTransform::from_translation(Vec2::new(0.0, dy));
+    ui.ctx().graphics_mut(|g| {
+        let list = g.entry(ui.layer_id());
+        for i in start.0..list.next_idx().0 {
+            list.mutate_shape(ShapeIdx(i), |shape| {
+                shape.transform(shift);
+                shape.clip_rect = shape.clip_rect.intersect(clip);
+            });
+        }
+    });
 }
 
 /// Asks egui to redo this frame, or to paint another frame when no pass is left.
@@ -519,6 +764,12 @@ pub struct ChatCullView {
     disabled: std::collections::HashSet<(String, String)>,
     /// Stable key of the newest message while the view was last at the bottom.
     pub seen_newest: Option<String>,
+    /// Messages entering the open conversation.
+    pub appear: AppearTracker,
+    /// Typing bubble below the newest message.
+    pub typing: TypingTail,
+    /// Loads older messages near the top; it tells conversations apart itself.
+    pub older: crate::history_sync::AutoOlder,
 }
 
 impl ChatCullView {
@@ -533,6 +784,8 @@ impl ChatCullView {
         self.scroll = ChatScroll::default();
         self.build_key = None;
         self.seen_newest = None;
+        self.appear.clear();
+        self.typing = TypingTail::default();
     }
 
     /// Culling was turned off for the open conversation.

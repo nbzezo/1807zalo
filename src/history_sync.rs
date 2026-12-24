@@ -658,6 +658,64 @@ pub struct HistoryCursorState {
     pub coverage: u64,
 }
 
+/// What the chat view does when the reader nears the oldest message it draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OlderStep {
+    Nothing,
+    /// Draw more of the messages already in memory.
+    Widen,
+    /// Ask the worker for an older page.
+    Load,
+}
+
+/// The chat view after a frame, for [`AutoOlder::step`].
+#[derive(Debug, Clone, Copy)]
+pub struct OlderView<'a> {
+    pub thread_id: &'a str,
+    /// Points between the top of the viewport and the top of the list.
+    pub above: f32,
+    pub viewport_h: f32,
+    /// The reader left the newest message.
+    pub reading: bool,
+    pub more_in_memory: bool,
+    pub reached_start: bool,
+    pub loading: bool,
+    /// Messages in memory.
+    pub have: usize,
+}
+
+/// Older messages load by themselves within this many viewport heights of the top.
+pub const OLDER_REACH: f32 = 2.0;
+
+/// Loads older messages before the reader gets to the top of the list.
+///
+/// A page is asked for once per message count: when a load brings nothing (no network, or only
+/// the phone has more) it is not repeated until the "Tải thêm" button is used or messages come.
+#[derive(Debug, Default)]
+pub struct AutoOlder {
+    asked: Option<(String, usize)>,
+}
+
+impl AutoOlder {
+    pub fn step(&mut self, view: OlderView<'_>) -> OlderStep {
+        if !view.reading || view.above > view.viewport_h * OLDER_REACH {
+            return OlderStep::Nothing;
+        }
+        if view.more_in_memory {
+            return OlderStep::Widen;
+        }
+        let asked = self
+            .asked
+            .as_ref()
+            .is_some_and(|(thread, have)| thread == view.thread_id && *have == view.have);
+        if view.reached_start || view.loading || asked {
+            return OlderStep::Nothing;
+        }
+        self.asked = Some((view.thread_id.to_owned(), view.have));
+        OlderStep::Load
+    }
+}
+
 /// How a `LoadGroupHistory` request reads SQLite.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HistoryDbRead {

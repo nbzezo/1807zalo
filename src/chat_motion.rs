@@ -1,0 +1,369 @@
+//! Motion of the chat list: when a row, the typing bubble or the list itself moves, and by how
+//! much at a given time. Pure logic, no egui; `gui::chat_culling` and the chat view apply it.
+//!
+//! Only messages the app announces ([`AppearTracker::announce`]) are animated: a message just
+//! sent here, or one that arrived live. Opening a chat, older history, a sync and the server's
+//! answer to a send never announce anything, so they never move.
+//!
+//! The list ([`Follow`]), the typing bubble ([`TypingTail`]) and the incoming fade share one
+//! duration and one easing curve. A message that takes the place of the typing bubble then moves
+//! the list one way only.
+//!
+//! Times are egui's `InputState::time`, in seconds.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+/// How long the list takes to follow new content, and the typing bubble to open or close.
+pub const FOLLOW_SECS: f32 = 0.26;
+/// How long a message sent here takes to rise into place.
+pub const SENT_SECS: f32 = 0.32;
+/// How far a message sent here travels, in points.
+pub const SENT_RISE: f32 = 56.0;
+/// Height of the typing bubble with the gaps around it.
+pub const TYPING_ROW_H: f32 = 44.0;
+/// Time one typing dot takes to light up and fade.
+pub const DOT_PERIOD_SECS: f64 = 1.2;
+/// Redraws per second while the typing dots pulse.
+pub const DOT_FPS: f32 = 12.0;
+/// How long "Đã xem" takes to light up when the other side reads the message.
+pub const READ_SECS: f32 = 0.6;
+/// How long the jump-to-latest button takes to appear or go away.
+pub const JUMP_BUTTON_SECS: f32 = 0.2;
+/// The highlight of a message jumped to appears and goes away over these times.
+pub const HIGHLIGHT_IN_SECS: f32 = 0.2;
+pub const HIGHLIGHT_OUT_SECS: f32 = 0.9;
+/// The context menu slides down into place over this time, from this far above.
+pub const MENU_SECS: f32 = 0.16;
+pub const MENU_SLIDE: f32 = 6.0;
+/// Each reaction of the menu rises into place over this time, this long after the previous one.
+pub const REACTION_SECS: f32 = 0.14;
+pub const REACTION_DELAY_SECS: f32 = 0.035;
+pub const REACTION_RISE: f32 = 8.0;
+/// More messages than this announced at once are a catch-up, not a conversation.
+pub const MAX_LIVE_BATCH: usize = 4;
+/// An announcement not drawn within this time is dropped (hidden window, other page).
+const ANNOUNCE_TTL: Duration = Duration::from_millis(500);
+
+pub fn ease_out_cubic(p: f32) -> f32 {
+    1.0 - (1.0 - p.clamp(0.0, 1.0)).powi(3)
+}
+
+pub fn ease_out_quart(p: f32) -> f32 {
+    1.0 - (1.0 - p.clamp(0.0, 1.0)).powi(4)
+}
+
+/// Progress `0.0..=1.0` of a motion of `secs` seconds; `1.0` when it has no duration.
+pub fn progress(started: f64, now: f64, secs: f32) -> f32 {
+    if !secs.is_finite() || secs <= 0.0 {
+        return 1.0;
+    }
+    (((now - started) / f64::from(secs)) as f32).clamp(0.0, 1.0)
+}
+
+/// Strength `0.0..=1.0` of the highlight of a message jumped to, `left` seconds before it ends
+/// out of `total`. A fade of zero seconds is skipped.
+pub fn highlight_strength(left: f32, total: f32, fade_in: f32, fade_out: f32) -> f32 {
+    let share = |secs: f32, of: f32| if of > 0.0 { (secs / of).clamp(0.0, 1.0) } else { 1.0 };
+    if left <= 0.0 {
+        return 0.0;
+    }
+    share(total - left, fade_in).min(share(left, fade_out))
+}
+
+/// Offset of the context menu from its place, `age` seconds after it opened. `scale` stretches
+/// the times to the user's animation speed; zero turns the motion off.
+pub fn menu_slide(age: f64, scale: f32) -> f32 {
+    -MENU_SLIDE * (1.0 - ease_out_cubic(progress(0.0, age, MENU_SECS * scale)))
+}
+
+/// Opacity and offset of the menu's reaction number `index`, see [`menu_slide`].
+pub fn reaction_motion(index: usize, age: f64, scale: f32) -> RowMotion {
+    let start = f64::from(REACTION_DELAY_SECS * scale) * index as f64;
+    let shown = ease_out_cubic(progress(start, age, REACTION_SECS * scale));
+    RowMotion { opacity: shown, rise: REACTION_RISE * (1.0 - shown) }
+}
+
+/// The menu and its `reactions` still move `age` seconds after it opened.
+pub fn menu_moving(reactions: usize, age: f64, scale: f32) -> bool {
+    let last = REACTION_DELAY_SECS * reactions.saturating_sub(1) as f32 + REACTION_SECS;
+    age < f64::from(last.max(MENU_SECS) * scale)
+}
+
+/// The user's animation settings.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Motion {
+    enabled: bool,
+    speed: f32,
+}
+
+impl Motion {
+    pub fn new(enabled: bool, speed: f32) -> Self {
+        let speed = if speed.is_finite() { speed.clamp(0.5, 2.0) } else { 1.0 };
+        Self { enabled, speed }
+    }
+
+    pub fn enabled(self) -> bool {
+        self.enabled
+    }
+
+    /// `base` seconds at the chosen speed, or zero when animations are off.
+    pub fn secs(self, base: f32) -> f32 {
+        if self.enabled {
+            base / self.speed
+        } else {
+            0.0
+        }
+    }
+}
+
+/// How a new message enters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Appear {
+    /// Sent from this window: rises from the composer.
+    Sent,
+    /// Arrived live, from the peer or from another device of the account: fades in.
+    Received,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Entrance {
+    kind: Appear,
+    announced: Instant,
+    started: Option<f64>,
+}
+
+/// Look of an entering row in one frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RowMotion {
+    pub opacity: f32,
+    /// Distance below the row's place, in points.
+    pub rise: f32,
+}
+
+/// Which announced messages started moving in this frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Started {
+    pub sent: bool,
+    pub received: bool,
+}
+
+impl Started {
+    pub fn any(self) -> bool {
+        self.sent || self.received
+    }
+}
+
+/// Messages entering the open conversation, by [`crate::row_layout::stable_row_key`].
+#[derive(Debug, Default)]
+pub struct AppearTracker {
+    entries: HashMap<String, Entrance>,
+}
+
+impl AppearTracker {
+    /// `key` was just sent here or arrived live, and the list does not show it yet.
+    pub fn announce(&mut self, key: &str, kind: Appear) {
+        self.announce_at(key, kind, Instant::now());
+    }
+
+    pub fn announce_at(&mut self, key: &str, kind: Appear, now: Instant) {
+        if key.is_empty() {
+            return;
+        }
+        self.entries
+            .retain(|_, e| e.started.is_some() || now.saturating_duration_since(e.announced) <= ANNOUNCE_TTL);
+        self.entries.entry(key.to_owned()).or_insert(Entrance {
+            kind,
+            announced: now,
+            started: None,
+        });
+    }
+
+    /// Starts what was announced since the last frame and forgets what has finished.
+    pub fn begin_frame(&mut self, time: f64, motion: Motion) -> Started {
+        self.begin_frame_at(time, motion, Instant::now())
+    }
+
+    pub fn begin_frame_at(&mut self, time: f64, motion: Motion, now: Instant) -> Started {
+        if self.entries.is_empty() {
+            return Started::default();
+        }
+        if !motion.enabled() {
+            self.entries.clear();
+            return Started::default();
+        }
+        self.entries.retain(|_, e| match e.started {
+            Some(started) => progress(started, time, duration(e.kind, motion)) < 1.0,
+            None => now.saturating_duration_since(e.announced) <= ANNOUNCE_TTL,
+        });
+        let arrived = self
+            .entries
+            .values()
+            .filter(|e| e.started.is_none() && e.kind == Appear::Received)
+            .count();
+        if arrived > MAX_LIVE_BATCH {
+            self.entries.retain(|_, e| e.started.is_some() || e.kind == Appear::Sent);
+        }
+        let mut out = Started::default();
+        for entry in self.entries.values_mut().filter(|e| e.started.is_none()) {
+            entry.started = Some(time);
+            match entry.kind {
+                Appear::Sent => out.sent = true,
+                Appear::Received => out.received = true,
+            }
+        }
+        out
+    }
+
+    /// Look of row `key`, or `None` when it is not entering. `covered` is the distance the whole
+    /// list already travels for it, which the row does not repeat.
+    pub fn row(&self, key: &str, time: f64, motion: Motion, covered: f32) -> Option<RowMotion> {
+        let entry = self.entries.get(key)?;
+        let p = progress(entry.started?, time, duration(entry.kind, motion));
+        if p >= 1.0 {
+            return None;
+        }
+        Some(match entry.kind {
+            Appear::Sent => RowMotion {
+                opacity: 0.5 + 0.5 * ease_out_cubic(p / 0.4),
+                rise: (SENT_RISE - covered.max(0.0)).max(0.0) * (1.0 - ease_out_quart(p)),
+            },
+            Appear::Received => RowMotion {
+                opacity: ease_out_cubic(p),
+                rise: 0.0,
+            },
+        })
+    }
+
+    /// A row is still entering, so the next frame must be drawn.
+    pub fn active(&self) -> bool {
+        !self.entries.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
+/// `message` is not among `shown` yet, by server id or by client id.
+pub fn is_new(shown: &[crate::chat::ChatMessage], message: &crate::chat::ChatMessage) -> bool {
+    let client_id = message.client_message_id.trim();
+    !shown.iter().rev().any(|m| {
+        (!message.id.is_empty() && m.id == message.id)
+            || (!client_id.is_empty() && m.client_message_id.trim() == client_id)
+    })
+}
+
+fn duration(kind: Appear, motion: Motion) -> f32 {
+    motion.secs(match kind {
+        Appear::Sent => SENT_SECS,
+        Appear::Received => FOLLOW_SECS,
+    })
+}
+
+/// The list scrolling to its new end instead of jumping there.
+///
+/// The distance to cover is fixed in the frame it starts, once the new row has been measured;
+/// later changes of the content height keep the remaining distance.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Follow {
+    started: f64,
+    secs: f32,
+    from: f32,
+    gap: f32,
+}
+
+impl Follow {
+    /// Starts at scroll offset `from`.
+    pub fn start(from: f32, now: f64, secs: f32) -> Self {
+        Self { started: now, secs, from, gap: 0.0 }
+    }
+
+    /// Offset to show at `now` when the end of the list is at offset `end`. At most `limit`
+    /// points are travelled; anything further is skipped.
+    pub fn offset(&mut self, end: f32, now: f64, limit: f32) -> f32 {
+        if now <= self.started {
+            self.gap = (end - self.from).min(limit).max(0.0);
+        }
+        let p = progress(self.started, now, self.secs);
+        (end - self.gap * (1.0 - ease_out_cubic(p))).max(0.0)
+    }
+
+    /// Distance the list travels in total.
+    pub fn gap(&self) -> f32 {
+        self.gap
+    }
+
+    pub fn done(&self, now: f64) -> bool {
+        progress(self.started, now, self.secs) >= 1.0
+    }
+}
+
+/// Who the typing bubble shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypingPeer {
+    pub uid: String,
+    pub name: Option<String>,
+}
+
+/// The typing bubble below the newest message. It opens and closes gradually, so the messages
+/// above it slide instead of jumping.
+#[derive(Debug, Default, Clone)]
+pub struct TypingTail {
+    /// Kept while the bubble closes.
+    peer: Option<TypingPeer>,
+    open: bool,
+    /// The peer's message took the bubble's place: only the gap closes.
+    replaced: bool,
+    from: f32,
+    height: f32,
+    started: f64,
+}
+
+impl TypingTail {
+    /// `peer` is who types now; `replaced` says a message arrived in this frame.
+    pub fn update(&mut self, peer: Option<TypingPeer>, replaced: bool, time: f64, motion: Motion) {
+        let open = peer.is_some();
+        if open != self.open {
+            self.open = open;
+            self.from = self.height;
+            self.started = time;
+            self.replaced = replaced && !open;
+        }
+        if open {
+            self.peer = peer;
+        }
+        let to = if self.open { TYPING_ROW_H } else { 0.0 };
+        let p = ease_out_cubic(progress(self.started, time, motion.secs(FOLLOW_SECS)));
+        self.height = self.from + (to - self.from) * p;
+        if !self.open && self.height <= 0.0 {
+            self.peer = None;
+        }
+    }
+
+    pub fn height(&self) -> f32 {
+        self.height
+    }
+
+    /// Who to draw, and how opaque.
+    pub fn shown(&self) -> Option<(&TypingPeer, f32)> {
+        let peer = self.peer.as_ref()?;
+        let opacity = self.height / TYPING_ROW_H;
+        (!self.replaced && opacity > 0.0).then_some((peer, opacity))
+    }
+
+    /// The bubble is opening or closing.
+    pub fn moving(&self) -> bool {
+        let to = if self.open { TYPING_ROW_H } else { 0.0 };
+        self.height != to
+    }
+}
+
+/// Opacity of typing dot `index` (0, 1 or 2) at `time`; a fixed one when animations are off.
+pub fn dot_opacity(index: usize, time: f64, motion: Motion) -> f32 {
+    if !motion.enabled() {
+        return 0.7;
+    }
+    let phase = (time / DOT_PERIOD_SECS - index as f64 / 3.0).rem_euclid(1.0) as f32;
+    0.3 + 0.7 * (1.0 - (phase * 2.0 - 1.0).abs())
+}

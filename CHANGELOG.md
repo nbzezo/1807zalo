@@ -10,10 +10,16 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Bấm vào tin để mở lại tệp từ Google Drive**: Tệp đã lên Drive có dòng "Trên Drive" dưới tin. Mở ảnh, video, ghi âm hoặc tài liệu thì ứng dụng lấy bản có sẵn trên máy, rồi tới Drive, sau cùng mới tới Zalo. Tệp đã hết hạn trên Zalo vẫn mở được, kể cả trên máy mới sau khi khôi phục. Có phần trăm tải và nút **Dừng**.
 - **Tự dọn tệp trên máy sau khi đã lên Drive**: Video, tin thoại và tài liệu đã lên Drive được giữ trên máy 30 ngày kể từ lần mở gần nhất, rồi mở lại từ Drive khi cần. Đổi thành 7 ngày, xóa ngay hoặc không xóa tại **Cài đặt → Sao lưu**. Tệp chưa lên Drive, thư mục tải về và tệp gốc bạn đã gửi không bị đụng tới. Bấm chuột phải vào tin rồi chọn **Luôn giữ trên máy** để giữ hẳn một tệp.
 - **Quản lý dung lượng trên Drive**: Xem kho tệp chiếm bao nhiêu theo loại, cuộc trò chuyện và tháng gửi, và chỗ còn trống trên Drive. Xóa được từng tháng, có thể tải về máy trước.
+- **Hiệu ứng khi nhắn tin**: Tin bạn gửi trượt lên từ ô soạn tin, tin mới đến hiện dần, khung chat trôi nhẹ thay vì nhảy. Chỉ tin mới có hiệu ứng; mở hội thoại, tải tin cũ hay đồng bộ thì không.
+- **Bong bóng "đang soạn tin"**: Khi người khác đang gõ, dưới tin cuối hiện ảnh đại diện và ba chấm nhấp nháy, thay cho dòng chữ phía trên ô soạn tin. Trong nhóm có kèm tên.
+- **Tự tải tin nhắn cũ khi cuộn lên**: Gần tới đầu danh sách, ứng dụng tự tải thêm. Nút **Tải thêm tin nhắn cũ** vẫn còn để bấm khi cần.
 
 ### Thay đổi
 
 - **Mở tài liệu đã lưu trên Drive**: Nút **Mở** mở tệp bằng ứng dụng trên máy. Tệp có thể chạy chương trình (như `.exe`) chỉ được hiện trong thư mục.
+- **Cuộn chuột phản hồi nhanh hơn**: Mỗi nấc lăn hoàn tất nhanh gấp đôi. Trên Windows, độ dài mỗi nấc theo mục "số dòng mỗi lần cuộn" trong cài đặt chuột của máy.
+- **Cuộn lên tin cũ mượt hơn**: Ứng dụng đo trước các tin sắp hiện ra nên không phải vẽ lại khung chat trong lúc cuộn.
+- **Hiệu ứng nhỏ**: "Đã xem" sáng dần, tin được nhảy tới sáng lên rồi mờ dần, menu chuột phải và các biểu tượng cảm xúc trượt vào, nút cuộn xuống tin mới nhất hiện và ẩn dần. Tất cả theo mục **Cài đặt → Giao diện → Hiệu ứng chuyển động**.
 
 ### Sửa lỗi
 

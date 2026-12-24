@@ -16,6 +16,7 @@ pub mod call;
 pub mod call_card;
 pub mod call_recording;
 pub mod chat;
+pub mod chat_motion;
 pub mod clock;
 pub mod crypto;
 pub mod doc_preview;

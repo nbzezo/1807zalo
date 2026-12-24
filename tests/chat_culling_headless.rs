@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use eframe::egui::{self, Context, Event, Id, Pos2, RawInput, Rect, Sense, Vec2};
 use zalo_rust::gui::chat_culling::{
-    apply_stored_offset, bottom_resync, context_menu_message, draw_rows, scroll_area_id, should_cull, snap_to_bottom, stored_offset, write_offset, ChatScroll,
+    apply_stored_offset, bottom_resync, context_menu_message, draw_rows, next_shape, scroll_area_id, shift_shapes, should_cull, snap_to_bottom, stored_offset, write_offset, ChatScroll,
     DrawRows, JumpRequest, ShownArea, CONTEXT_MENU_KEY,
 };
 use zalo_rust::row_layout::{LayoutEpoch, RowLayout, RowShape, RowSpec, OVERSCAN_PT};
@@ -42,6 +42,9 @@ struct Harness {
     passes: usize,
     jump_flag_consumed: usize,
     copied: String,
+    /// Space below the last row, as the typing bubble takes it.
+    tail: f32,
+    at_end: bool,
 }
 
 fn heights(n: usize, seed: u64) -> Vec<f32> {
@@ -92,6 +95,8 @@ impl Harness {
             passes: 0,
             jump_flag_consumed: 0,
             copied: String::new(),
+            tail: 0.0,
+            at_end: false,
         };
         // The app theme turns rubber-banding off as well (`apply_to_ctx_with_anim`).
         h.ctx.all_styles_mut(|style| style.spacing.scroll.kinetic.rubber_band = false);
@@ -169,10 +174,17 @@ impl Harness {
                 }
                 let cull = should_cull(ctx, self.cull_setting, self.scroll.tripped());
                 if self.cull_setting {
+                    self.scroll.set_tail(self.tail);
                     self.scroll
                         .before_show(ctx, scroll_id, &mut self.layout, VIEW_H, jump);
                 }
                 let rendered = stored_offset(ctx, scroll_id).y;
+                let measure_above = self
+                    .cull_setting
+                    .then(|| self.scroll.reading_row(&self.layout))
+                    .flatten();
+                let following = self.scroll.following();
+                let tail = self.tail;
                 let rows = &self.rows;
                 let labels = self.labels;
                 let layout = &mut self.layout;
@@ -182,13 +194,13 @@ impl Harness {
                     .id_salt("list")
                     .auto_shrink([false, false])
                     .animated(false)
-                    .stick_to_bottom(jump.is_none());
+                    .stick_to_bottom(jump.is_none() && !following);
                 let out = apply_stored_offset(ctx, scroll_id, area)
                     .show_viewport(ui, |ui, viewport| {
                         ui.spacing_mut().item_spacing = Vec2::ZERO;
                         let content_top = ui.max_rect().top();
                         ui.add_space(HEADER);
-                        draw_rows(
+                        let report = draw_rows(
                             ui,
                             layout,
                             &DrawRows {
@@ -197,6 +209,7 @@ impl Harness {
                                 cull,
                                 overscan: OVERSCAN_PT,
                                 pinned: &pinned,
+                                measure_above,
                             },
                             |ui, _row, pos| {
                                 let r = &rows[pos];
@@ -213,7 +226,9 @@ impl Harness {
                                 drawn.push(r.key.clone());
                                 rects.insert(r.key.clone(), rect);
                             },
-                        )
+                        );
+                        ui.add_space(tail);
+                        report
                     });
                 if self.jump_fresh {
                     self.jump_fresh = false;
@@ -221,7 +236,7 @@ impl Harness {
                 }
                 let resync = bottom_resync(
                     false,
-                    jump.is_some(),
+                    jump.is_some() || following,
                     rendered,
                     out.state.unclamped_offset().y,
                     out.content_size.y,
@@ -245,6 +260,7 @@ impl Harness {
                         resync,
                     );
                     offset = after.offset_y;
+                    self.at_end = after.following || self.scroll.at_bottom();
                 }
                 self.viewport = out.inner_rect;
                 self.offset = offset;
@@ -731,4 +747,190 @@ fn single_pass_budget_still_converges() {
     h.frames(2);
     let after = h.rects[&key].top();
     assert!((after - y).abs() <= 1.0, "anchor moved {}", after - y);
+}
+
+fn push_row(h: &mut Harness, key: &str, height: f32) {
+    h.rows.push(TestRow { key: key.into(), height, sig: 1 });
+    h.dirty = true;
+}
+
+#[test]
+fn follow_end_glides_to_a_new_message_in_single_passes() {
+    let mut h = Harness::new(300, true);
+    h.frames(3);
+    let old = h.rows.last().expect("rows").key.clone();
+    let start = h.rects[&old].bottom();
+    push_row(&mut h, "new", 180.0);
+    h.scroll.follow_end(0.25, false);
+    h.frames(1);
+    assert_eq!(h.rects[&old].bottom(), start, "nothing jumps in the first frame");
+    assert!(h.at_end, "the view counts as being at the bottom");
+    let mut last = start;
+    let mut moving = 0;
+    for _ in 0..20 {
+        h.frames(1);
+        assert_eq!(h.passes, 1, "no frame of the glide is drawn twice");
+        let y = h.rects[&old].bottom();
+        assert!(y <= last, "moves one way");
+        moving += usize::from(y < last);
+        last = y;
+    }
+    assert!(moving >= 10, "moved in {moving} frames");
+    assert!((start - last - 180.0).abs() <= 1.0, "moved {}", start - last);
+    assert!(!h.scroll.following() && h.scroll.at_bottom());
+    push_row(&mut h, "later", 60.0);
+    h.frames(1);
+    assert!((h.offset - (h.content_h - h.viewport.height())).abs() <= 1.0, "still sticks to the bottom");
+}
+
+#[test]
+fn follow_end_leaves_a_reader_of_older_messages_alone() {
+    let mut h = Harness::new(300, true);
+    h.settle_in_middle();
+    let (key, y) = h.top_visible();
+    push_row(&mut h, "new", 180.0);
+    h.scroll.follow_end(0.25, false);
+    h.frames(5);
+    assert!(!h.scroll.following());
+    assert!((h.rects[&key].top() - y).abs() <= 1.0);
+}
+
+#[test]
+fn follow_end_from_anywhere_brings_a_scrolled_up_view_to_the_end() {
+    let mut h = Harness::new(300, true);
+    h.settle_in_middle();
+    push_row(&mut h, "mine", 60.0);
+    h.scroll.follow_end(0.25, true);
+    h.frames(1);
+    let max = h.content_h - h.viewport.height();
+    assert!(max - h.offset <= VIEW_H * 0.5 + 1.0, "skips the long way");
+    h.frames(20);
+    let max = h.content_h - h.viewport.height();
+    assert!((h.offset - max).abs() <= 1.0, "offset {} max {max}", h.offset);
+    assert!(h.scroll.at_bottom());
+}
+
+#[test]
+fn scrolling_up_ends_the_glide_and_scrolling_elsewhere_does_not() {
+    let mut h = Harness::new(300, true);
+    h.frames(3);
+    push_row(&mut h, "new", 180.0);
+    h.scroll.follow_end(0.25, false);
+    h.frames(3);
+    h.frame_with(wheel(60.0));
+    h.frames(20);
+    assert!(!h.scroll.following() && !h.scroll.at_bottom(), "the user has the list");
+
+    let mut h = Harness::new(300, true);
+    h.frames(3);
+    push_row(&mut h, "new", 180.0);
+    h.scroll.follow_end(0.25, false);
+    h.frames(3);
+    let mut outside = wheel(60.0);
+    outside[0] = Event::PointerMoved(Pos2::new(-50.0, -50.0));
+    h.frame_with(outside);
+    h.frames(20);
+    assert!(h.scroll.at_bottom(), "the wheel moved something else");
+}
+
+#[test]
+fn the_space_of_the_typing_bubble_moves_the_list_without_extra_passes() {
+    let mut h = Harness::new(300, true);
+    h.frames(3);
+    let last = h.rows.last().expect("rows").key.clone();
+    let start = h.rects[&last].bottom();
+    for step in 1..=10 {
+        h.tail = 4.4 * step as f32;
+        h.frames(1);
+        assert_eq!(h.passes, 1, "step {step}");
+        assert!((start - h.rects[&last].bottom() - h.tail).abs() <= 1.0, "step {step}");
+        assert!(h.scroll.at_bottom());
+    }
+    for step in (0..10).rev() {
+        h.tail = 4.4 * step as f32;
+        h.frames(1);
+        assert_eq!(h.passes, 1, "closing step {step}");
+        assert!((start - h.rects[&last].bottom() - h.tail).abs() <= 1.0, "closing step {step}");
+    }
+}
+
+#[test]
+fn shifted_shapes_stay_inside_the_list() {
+    let ctx = Context::default();
+    let clip = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(200.0, 100.0));
+    let mut clips = Vec::new();
+    let mut out = ctx.run_ui(RawInput::default(), |ui| {
+        ui.set_clip_rect(clip);
+        let first = next_shape(ui);
+        ui.painter().rect_filled(
+            Rect::from_min_size(Pos2::new(10.0, 60.0), Vec2::splat(30.0)),
+            0.0,
+            egui::Color32::WHITE,
+        );
+        shift_shapes(ui, first, 25.0, clip);
+        let layer = ui.layer_id();
+        ui.ctx().graphics(|g| {
+            let list = g.get(layer).expect("painted");
+            clips = list
+                .all_entries()
+                .skip(first.0)
+                .map(|s| (s.clip_rect, s.shape.visual_bounding_rect()))
+                .collect();
+        });
+    });
+    out.textures_delta.clear();
+    assert_eq!(clips.len(), 1);
+    let (moved_clip, bounds) = clips[0];
+    assert!((bounds.top() - 85.0).abs() < 0.01, "moved to {}", bounds.top());
+    assert!(clip.contains_rect(moved_clip), "never painted over the composer");
+}
+
+#[test]
+fn scrolling_up_into_new_rows_draws_every_frame_once_and_moves_evenly() {
+    let mut h = Harness::new(300, true);
+    h.frames(3);
+    h.frame_with(swipe(70.0));
+    for step in 0..120 {
+        let before = h.rects.clone();
+        let measured = (0..h.layout.len()).filter(|&r| h.layout.is_measured(r)).count();
+        h.frame_with(swipe(70.0));
+        assert_eq!(h.passes, 1, "step {step} was drawn twice with {measured} rows measured");
+        let (key, y) = h
+            .rects
+            .iter()
+            .filter(|(k, r)| before.contains_key(*k) && r.intersects(h.viewport))
+            .map(|(k, r)| (k.clone(), r.top()))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .expect("a row that was there before");
+        let moved = y - before[&key].top();
+        assert!((moved - 70.0).abs() <= 1.0, "step {step}: row {key} moved {moved}");
+        let covered = h.rects.values().any(|r| r.top() <= h.viewport.top() && r.bottom() >= h.viewport.top());
+        assert!(covered, "step {step}: nothing at the top of the view");
+    }
+    assert_eq!(h.scroll.corrections, 0);
+    h.frames(2);
+    let real = h.real_view_top() + unmeasured_error(&mut h);
+    assert!((h.offset - real).abs() <= 1.0, "offset {} is not {real}", h.offset);
+}
+
+/// A touchpad step: egui applies it whole, without easing.
+fn swipe(dy: f32) -> Vec<Event> {
+    let mut events = wheel(dy);
+    let mut start = events[1].clone();
+    if let Event::MouseWheel { delta, phase, .. } = &mut start {
+        *delta = Vec2::ZERO;
+        *phase = egui::TouchPhase::Start;
+    }
+    events.insert(1, start);
+    events
+}
+
+/// Estimated minus real height of the rows never drawn above the top visible row.
+fn unmeasured_error(h: &mut Harness) -> f32 {
+    let (key, _) = h.top_visible();
+    let top = h.index_of(&key);
+    (0..top)
+        .filter(|&r| !h.layout.is_measured(r))
+        .map(|r| h.layout.height(r) - h.rows[r].height)
+        .sum()
 }

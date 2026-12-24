@@ -2620,16 +2620,24 @@ pub(super) struct TimeNote {
     text: String,
     color: Color32,
     hover: &'static str,
+    /// Below one while "Đã xem" lights up, see [`read_receipt_opacity`].
+    opacity: f32,
     placed: std::cell::Cell<bool>,
 }
 
 impl TimeNote {
     fn new(text: String, color: Color32, hover: &'static str) -> Self {
-        Self { text, color, hover, placed: std::cell::Cell::new(false) }
+        Self { text, color, hover, opacity: 1.0, placed: std::cell::Cell::new(false) }
+    }
+
+    fn with_opacity(mut self, opacity: f32) -> Self {
+        self.opacity = opacity;
+        self
     }
 
     fn show(&self, ui: &mut egui::Ui, role: TextRole) {
-        let text = RichText::new(&self.text).role(role).color(self.color);
+        let color = self.color.gamma_multiply(self.opacity);
+        let text = RichText::new(&self.text).role(role).color(color);
         let label = ui.add(egui::Label::new(text).extend());
         if !self.hover.is_empty() {
             label.on_hover_text_named(self.hover);
@@ -2682,6 +2690,23 @@ fn outgoing_status(
         _ => (msg.time.clone(), pal.bubble_out_meta),
     };
     (with_edited_mark(msg, text), color)
+}
+
+/// Opacity of the status of the latest outgoing message. It lights up when the message is read
+/// while on screen; a message already read when it is first drawn does not animate.
+fn read_receipt_opacity(ui: &egui::Ui, msg: &ChatMessage) -> f32 {
+    let read = msg.delivery == crate::message_model::DeliveryState::Read;
+    let secs = crate::chat_motion::READ_SECS * super::theme::animation_scale(ui);
+    let shown = ui.ctx().animate_value_with_time(
+        Id::unique(("read_receipt", &msg.id)),
+        if read { 1.0 } else { 0.0 },
+        secs,
+    );
+    if read {
+        0.25 + 0.75 * egui::emath::easing::quadratic_in_out(shown)
+    } else {
+        1.0
+    }
 }
 
 fn with_edited_mark(msg: &ChatMessage, text: String) -> String {
@@ -6532,6 +6557,86 @@ fn bubble_a11y_label(msg: &ChatMessage, is_group: bool, thread_name: &str, is_la
     super::a11y::accessible_bubble_label(sender, msg.is_outgoing, &msg.time, &text, status)
 }
 
+/// What [`paint_typing_bubble`] shows.
+pub(super) struct TypingBubble<'a> {
+    /// Space given to the bubble; shorter than the bubble while it opens or closes.
+    pub(super) rect: Rect,
+    /// `None` for a group member that is not known yet.
+    pub(super) name: Option<&'a str>,
+    /// Write the name beside the bubble (groups).
+    pub(super) show_name: bool,
+    pub(super) avatar: Option<&'a str>,
+    pub(super) opacity: f32,
+    pub(super) motion: crate::chat_motion::Motion,
+}
+
+/// Three pulsing dots in an incoming bubble, next to the avatar of whoever is typing.
+pub(super) fn paint_typing_bubble(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    bubble: TypingBubble<'_>,
+    pal: &ThemePalette,
+    sticker_textures: &HashMap<String, TextureHandle>,
+    loading_stickers: &mut HashSet<String>,
+) {
+    const AVATAR: f32 = 30.0;
+    const BUBBLE_H: f32 = 32.0;
+    const PAD: f32 = 13.0;
+    const DOT: f32 = 6.0;
+    const DOT_GAP: f32 = 5.0;
+    let who = bubble.name.filter(|n| !n.trim().is_empty()).unwrap_or("Có người");
+    let label = format!("{who} đang soạn thảo…");
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
+    if !ui.is_rect_visible(bubble.rect) {
+        return;
+    }
+    let mut painter = ui.painter().clone();
+    painter.multiply_opacity(bubble.opacity);
+    let top_left = bubble.rect.left_top();
+    paint_user_avatar(
+        &painter,
+        (top_left + Vec2::splat(AVATAR / 2.0), AVATAR / 2.0),
+        who,
+        false,
+        bubble.avatar,
+        sticker_textures,
+        loading_stickers,
+    );
+    let body = Rect::from_min_size(
+        top_left + Vec2::new(AVATAR + ui.spacing().item_spacing.x, 0.0),
+        Vec2::new(PAD * 2.0 + DOT * 3.0 + DOT_GAP * 2.0, BUBBLE_H),
+    );
+    let rounding = bubble_cluster_rounding(false, false);
+    painter.add(pal.bubble_shadow(false).as_shape(body, rounding));
+    let stroke = if pal.bubble_in_border == pal.bubble_in_bg {
+        Stroke::NONE
+    } else {
+        Stroke::new(1.0_f32, pal.bubble_in_border)
+    };
+    painter.rect(body, rounding, pal.bubble_in_bg, stroke, egui::StrokeKind::Inside);
+    let time = ui.input(|i| i.time);
+    for index in 0..3 {
+        let x = body.left() + PAD + DOT / 2.0 + index as f32 * (DOT + DOT_GAP);
+        let glow = crate::chat_motion::dot_opacity(index, time, bubble.motion);
+        painter.circle_filled(
+            Pos2::new(x, body.center().y),
+            DOT / 2.0,
+            pal.bubble_in_meta.gamma_multiply(glow),
+        );
+    }
+    if bubble.show_name {
+        painter.text(
+            body.right_center() + Vec2::new(8.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            truncate_chars(&label, 48),
+            role_font(TextRole::Caption),
+            pal.text_muted,
+        );
+    }
+    let next = if bubble.motion.enabled() { 1.0 / crate::chat_motion::DOT_FPS } else { 0.5 };
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f32(next));
+}
+
 pub(super) struct ChatBubble<'a, 'cache> {
     pub(super) msg: &'a ChatMessage,
     pub(super) prev_same_sender: bool,
@@ -7024,7 +7129,8 @@ pub(super) fn render_chat_bubble(
                                 } else {
                                     ""
                                 };
-                                TimeNote::new(status_str, status_col, hover)
+                                let opacity = if is_latest_outgoing { read_receipt_opacity(ui, msg) } else { 1.0 };
+                                TimeNote::new(status_str, status_col, hover).with_opacity(opacity)
                             });
                             if let Some(card) = &call_card_opt {
                                 card_action = render_call_card_widget(ui, card, &msg.time, pal, content_width);
@@ -7830,12 +7936,17 @@ pub(super) fn bubble_context_menu(
     let screen = ui.ctx().content_rect();
     let menu_w = metrics.inner_w;
     let pos = clamp_context_menu_pos(menu_pos, screen, metrics.outer_w, metrics.outer_h);
+    let open_time: f64 = ui.ctx().data(|d| d.get_temp(open_time_key)).unwrap_or(0.0);
+    let (age, scale) = (current_time - open_time, super::theme::animation_scale(ui));
+    if crate::chat_motion::menu_moving(REACTION_LIST.len(), age, scale) {
+        ui.ctx().request_repaint();
+    }
 
     let mut translate_row: Option<Rect> = None;
     let mut translate_hovered = false;
     let area_resp = egui::Area::new(Id::unique(("active_ctx_menu_area", idx, msg.ts, &msg.id)))
         .order(egui::Order::Foreground)
-        .fixed_pos(pos)
+        .fixed_pos(pos + Vec2::new(0.0, crate::chat_motion::menu_slide(age, scale)))
         .show(ui.ctx(), |ui| {
             let frame_resp = egui::Frame::new()
                 .fill(pal.bg_popover)
@@ -7866,7 +7977,10 @@ pub(super) fn bubble_context_menu(
                         msg.text.trim() == crate::chat::VANISH_EXPIRED_TEXT;
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(4.0, 0.0);
-                        for &(code, key, tooltip) in &REACTION_LIST {
+                        for (i, &(code, key, tooltip)) in REACTION_LIST.iter().enumerate() {
+                            let entering = crate::chat_motion::reaction_motion(i, age, scale);
+                            let (full_opacity, first_shape) = (ui.opacity(), super::chat_culling::next_shape(ui));
+                            ui.multiply_opacity(entering.opacity);
                             let btn_resp = if let Some(tex) = emoji_textures.get(key) {
                                 let img =
                                     egui::Image::new(tex).fit_to_exact_size(Vec2::splat(18.0));
@@ -7878,6 +7992,8 @@ pub(super) fn bubble_context_menu(
                                         .corner_radius(CornerRadius::same(4)),
                                 )
                             };
+                            ui.set_opacity(full_opacity);
+                            super::chat_culling::shift_shapes(ui, first_shape, entering.rise, ui.clip_rect());
                             let clicked = btn_resp.clicked();
                             btn_resp.on_hover_text_named(tooltip);
                             if clicked {
@@ -8318,14 +8434,12 @@ pub(super) fn bubble_context_menu(
                 i.time,
             )
         });
-    let (prev_sub_open, prev_flyout_rect, open_time): (bool, Option<Rect>, f64) =
-        ui.ctx().data(|d| {
-            (
-                d.get_temp(translate_sub_key).unwrap_or(false),
-                d.get_temp(flyout_rect_key),
-                d.get_temp(open_time_key).unwrap_or(0.0),
-            )
-        });
+    let (prev_sub_open, prev_flyout_rect): (bool, Option<Rect>) = ui.ctx().data(|d| {
+        (
+            d.get_temp(translate_sub_key).unwrap_or(false),
+            d.get_temp(flyout_rect_key),
+        )
+    });
 
     let next_sub_open = if close_menu {
         false

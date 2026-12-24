@@ -19,6 +19,9 @@ Mọi thay đổi trước khi merge phải pass các kiểm tra tự động v�
 - [ ] Bộ gõ tiếng Việt trên Windows (`EVKey` / `UniKey`): nhấn `Enter` 1 lần gửi ngay (không nuốt Enter như CJK IME, không bôi đen khó chịu)
 - [ ] Tốc độ cuộn chuột mượt, chỉnh được trong Cài đặt (`scroll_speed`: `0.5x`–`4.0x`) và lưu xuống đĩa
 - [ ] Cuộn bằng trackpad bám theo ngón tay, không trôi thêm khi dừng; tốc độ chỉnh riêng (`trackpad_scroll_speed`: `0.5x`–`4.0x`)
+- [ ] Cuộn lên gần đầu danh sách tự tải tin cũ, vị trí đang đọc không nhảy; mất mạng thì không tải lặp, nút **Tải thêm tin nhắn cũ** vẫn bấm được
+- [ ] Trên Windows, đổi "số dòng mỗi lần cuộn" trong cài đặt chuột thì mỗi nấc lăn trong khung chat dài ngắn theo
+- [ ] Gửi tin, nhận tin và "đang soạn tin" chạy mượt, khung chat chỉ trôi một chiều; tắt **Hiệu ứng chuyển động** thì mọi thứ hiện ngay
 - [ ] Gửi nhiều ảnh đồng thời hoặc cùng `media_group` gộp đúng dạng Album grid (kể cả khi `sender` display name lệch ở tin outgoing)
 - [ ] Dán ảnh clipboard `Ctrl+V` / `Cmd+V` (`NSImage` trên macOS `#273`), xem trước 40+ định dạng (`hayro` PDF, `resvg` SVG, Office/nén/code) & lưu tệp đúng thư mục `download_dir` (`#275`)
 - [ ] Thẻ OA `ZInstant` / Business Box hiển thị đầy đủ banner, CTA và mở luồng OA; tắt thông báo đồng bộ 2 chiều theo Zalo PC (`#269`)
