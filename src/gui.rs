@@ -83,8 +83,8 @@ pub use messages::{
     classify_oa_banner_state, compute_oa_banner_size, compute_oa_card_width,
     compute_video_thumb_size, cover_uv_for, extract_oa_card_view, image_file_preview_size,
     media_source_size, normalize_oa_card_copy, oa_card_has_banner, parse_inline_md_runs,
-    parse_inline_md_runs_for_message, photo_display_size, resolve_oa_card_header,
-    resolve_oa_card_primary_url, InlineMdRun, OaBannerState,
+    parse_inline_md_runs_for_message, photo_display_size, photo_frame_size,
+    resolve_oa_card_header, resolve_oa_card_primary_url, sharper_photo_url, InlineMdRun, OaBannerState,
 };
 use messages::*;
 use poll_card::*;

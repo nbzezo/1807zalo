@@ -92,7 +92,7 @@ pub fn estimate_height(spec: &RowSpec, wrap_width: f32) -> f32 {
         }
         RowShape::Image { size } => {
             let (w, h) = size.map_or((240.0, 180.0), |[w, h]| (w.max(1) as f32, h.max(1) as f32));
-            let scale = (240.0 / w).min(320.0 / h).min(1.0);
+            let scale = (420.0 / w).min(320.0 / h).min(1.0);
             (h * scale).max(48.0) + 8.0
         }
         RowShape::Album { count } => {

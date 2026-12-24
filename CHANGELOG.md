@@ -15,6 +15,9 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Xem lịch sử sửa**: Hiện lại các bản cũ của tin đã sửa, kể cả khi sửa nhiều lần. Trước đây danh sách này có thể trống.
 - **Tin đã lưu và nhắc hẹn**: Vẫn gắn đúng tin sau khi tin được sửa hoặc nhận mã từ máy chủ.
 - **Hiện "đang soạn thảo" khi người khác gõ tin**: Ứng dụng đọc được tín hiệu Zalo gửi về cho cả chat riêng và nhóm. Dòng này tắt ngay khi tin nhắn tới; trong nhóm, nếu chưa biết tên thì ghi "Có người đang soạn thảo…".
+- **Ảnh trong tin nhắn không còn bị co, giãn**: Ảnh luôn giữ đúng tỉ lệ. Ảnh quá dọc hoặc quá nhỏ nằm giữa một khung nền trung tính thay vì bị kéo cho vừa.
+- **Ảnh trong tin nhắn nét hơn**: Khi ảnh thu nhỏ của Zalo không đủ nét, ứng dụng hiện ảnh thu nhỏ trước rồi tự thay bằng bản nét. Việc này tốn thêm một ít dung lượng mạng.
+- **Ảnh kèm chữ gọn hơn**: Ảnh tràn sát viền bong bóng, chữ xuống dòng theo bề rộng ảnh nên không còn khoảng trống bên cạnh. Ảnh ngang được hiển thị lớn hơn, và giờ gửi của ảnh thấp nằm dưới ảnh thay vì che nội dung.
 
 ## [0.24.0] - 2026-12-23
 

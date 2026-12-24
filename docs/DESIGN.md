@@ -240,6 +240,7 @@ Bố cục desktop ba cột (chế độ rộng >= 880px): **sidebar nguồn** (
 - **Chuyển động (Animations):** Tích hợp chuyển động mượt cho trượt tab, hover reaction bar, Info Overlay, Sticker Picker và Toast; có nút **Bật/Tắt** và thanh chỉnh tốc độ **50%–200%** trong **Cài đặt → Giao diện** (`animations_enabled`, `animation_speed`). Khi tắt, mọi chuyển trạng thái diễn ra tức thì (0ms). **Lần chạy đầu** (chưa có `app_settings.json`), giá trị mặc định theo thiết lập giảm chuyển động của hệ điều hành (`src/system_motion.rs`: Windows `SPI_GETCLIENTAREAANIMATION`, GNOME `enable-animations`, macOS `reduceMotion`); không đọc được thì giữ bật. Sau đó luôn theo lựa chọn của người dùng.
 - **Nhịp khoảng cách:** khoảng cách giữa các phần tử 8×6px, đệm nút 10×6px (cấu hình trong `apply_to_ctx`).
 - **Bong bóng:** rộng tối đa 72% vùng chat, kẹp trong 140–520px. Đệm trong 12px ngang, 8.5px dọc. Sticker và ảnh không khung dùng đệm 2px và rộng cố định (sticker 116px).
+- **Ảnh đơn:** tối đa 420×340px, luôn giữ tỉ lệ và không phóng to quá cỡ gốc. Ảnh hẹp hoặc nhỏ nằm giữa khung `bg-app` rộng ít nhất 140px. Ảnh có chú thích hoặc trích dẫn tràn qua đệm tới mép bong bóng; bong bóng rộng theo ảnh (280–420px) và chữ xuống dòng theo bề rộng đó. Khung cao từ 120px thì giờ nằm trong ảnh, thấp hơn thì nằm dưới ảnh.
 - **Nhóm tin liền nhau:** cùng người gửi thì cách 2.5px; đổi người cách 9px. Avatar 30px chỉ hiện ở tin đầu của cụm.
 - **Cuộn:** thanh cuộn đặc rộng 6px.
 

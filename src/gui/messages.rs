@@ -1933,15 +1933,6 @@ fn render_markdown_inline_rich_opts(
     clicked_mention
 }
 
-pub(super) fn render_chat_markdown_block(
-    ui: &mut egui::Ui,
-    raw: &str,
-    text_col: Color32,
-    pal: &ThemePalette,
-) -> Option<String> {
-    render_chat_markdown_block_opts(ui, raw, text_col, pal, MdOptions { enabled: true, zalo_bold: true }, None)
-}
-
 /// Bản có toggle: `enabled=false` → plaintext nguyên văn (không parse gì);
 /// `zalo_bold` điều khiển `*đậm*` kiểu Zalo (xem consume_zalo_bold).
 pub(super) fn render_chat_markdown_block_opts(
@@ -2619,6 +2610,7 @@ pub(super) struct MessageBodyOpts<'a> {
     pub preview_error: Option<&'a str>,
     pub saved_path: Option<&'a std::path::Path>,
     pub time_note: Option<&'a TimeNote>,
+    pub photo_bleed: Option<PhotoBleed>,
     pub md: MdOptions,
 }
 
@@ -2726,6 +2718,7 @@ pub(super) fn render_message_body(
         preview_error,
         saved_path,
         time_note,
+        photo_bleed,
         md,
     } = *opts;
     let sticker_textures = media.sticker_textures;
@@ -2808,6 +2801,7 @@ pub(super) fn render_message_body(
 
     // Dedicated inline Photo Card when the message is an uploaded/received Zalo photo (#72)
     let is_zalo_photo = is_zalo_photo_message(msg);
+    let photo_bleed = photo_bleed.map(|b| PhotoBleed { top: b.top && !is_e2ee, ..b });
     if is_zalo_photo && album.len() >= 2 {
         return render_photo_album_grid(
             ui,
@@ -2820,6 +2814,9 @@ pub(super) fn render_message_body(
             loading_stickers,
             failed_stickers,
             emoji_textures,
+            photo_bleed,
+            time_note,
+            md,
         );
     }
     if is_zalo_photo {
@@ -2851,6 +2848,15 @@ pub(super) fn render_message_body(
                 })
                 .unwrap_or("Hình ảnh")
                 .to_string();
+
+            let (min_w, max_w) = match photo_bleed {
+                Some(bleed) => {
+                    let outer = max_text_width + bleed.pad.x * 2.0;
+                    (outer, outer)
+                }
+                None => (PHOTO_MIN_FRAME_WIDTH, max_text_width),
+            };
+            let mut time_below = false;
 
             if let Some(tex) = sticker_textures.get(&key) {
                 crate::gui::mark_texture_used(&key);
@@ -2897,19 +2903,26 @@ pub(super) fn render_message_body(
                     }
                 } else {
                     let src = media_source_size(msg, Some([tw, th])).unwrap_or(Vec2::splat(1.0));
-                    let disp = photo_display_size(src, max_text_width);
-                    let img = egui::Image::new(tex)
-                        .fit_to_exact_size(disp)
-                        .maintain_aspect_ratio(false)
-                        .corner_radius(CornerRadius::same(12))
-                        .sense(Sense::click());
-                    let resp = ui
-                        .add(img)
+                    let image = photo_display_size(src, max_w);
+                    let frame = photo_frame_size(image, min_w, max_w);
+                    let need = image * ui.ctx().pixels_per_point();
+                    let shown = sharpest_photo_texture(
+                        msg,
+                        (thumb_url, &key, tex),
+                        need,
+                        sticker_textures,
+                        loading_stickers,
+                        failed_stickers,
+                    );
+                    let (rect, resp) = allocate_photo_frame(ui, frame, photo_bleed);
+                    let corners = photo_corners(photo_bleed);
+                    paint_photo(ui, shown.texture, rect, image, corners, pal);
+                    let resp = resp
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text_named("Bấm để xem ảnh phóng to trong ứng dụng");
                     ui.painter().rect_stroke(
                         resp.rect,
-                        CornerRadius::same(12),
+                        corners,
                         Stroke::new(
                             if resp.hovered() { 1.6_f32 } else { 1.0_f32 },
                             if resp.hovered() {
@@ -2925,15 +2938,15 @@ pub(super) fn render_message_body(
                     if ui.rect_contains_pointer(resp.rect) {
                         ui.painter().rect_filled(
                             resp.rect,
-                            CornerRadius::same(12),
+                            corners,
                             Color32::from_black_alpha(88),
                         );
                     }
-                    if extract_photo_user_caption(msg).is_none()
-                        && !msg.time.is_empty()
-                        && resp.rect.width() >= 84.0
-                        && resp.rect.height() >= 48.0
-                    {
+                    if shown.sharper_loading && (tw as f32) < need.x * 0.5 {
+                        photo_corner_label(ui, resp.rect, "Đang tải ảnh nét…");
+                    }
+                    time_below = !photo_time_fits_inside(frame);
+                    if photo_bleed.is_none() && !msg.time.is_empty() && !time_below {
                         let ts_text = if msg.edited {
                             format!("{} · đã sửa", msg.time)
                         } else {
@@ -2976,7 +2989,7 @@ pub(super) fn render_message_body(
                         });
                     } else if resp.clicked() {
                         body_action = Some(BubbleAction::OpenImagePopup {
-                            tex_key: key,
+                            tex_key: shown.key,
                             full_url: open_target,
                             title: title_label,
                             sender: sender_label,
@@ -2987,10 +3000,16 @@ pub(super) fn render_message_body(
             } else {
                 let exhausted = crate::gui::is_sticker_fetch_exhausted(failed_stickers, &key);
                 let retrying = !exhausted && failed_stickers.contains_key(&key);
-                let disp = media_source_size(msg, None)
-                    .map(|src| photo_display_size(src, max_text_width))
-                    .unwrap_or_else(|| Vec2::new(photo_placeholder_width(max_text_width), 150.0));
-                let (rect, resp) = ui.allocate_exact_size(disp, Sense::click());
+                let disp = match media_source_size(msg, None) {
+                    Some(src) => {
+                        let frame = photo_frame_size(photo_display_size(src, max_w), min_w, max_w);
+                        time_below = !photo_time_fits_inside(frame);
+                        frame
+                    }
+                    None => Vec2::new(photo_placeholder_width(max_w).max(min_w).min(max_w), 150.0),
+                };
+                let (rect, resp) = allocate_photo_frame(ui, disp, photo_bleed);
+                let corners = photo_corners(photo_bleed);
                 let is_hover = resp.hovered();
                 let bg_col = if is_hover {
                     text_col.linear_multiply(0.09)
@@ -2998,10 +3017,10 @@ pub(super) fn render_message_body(
                     text_col.linear_multiply(0.05)
                 };
                 let stroke_col = if is_hover { pal.primary } else { pal.border };
-                ui.painter().rect_filled(rect, CornerRadius::same(12), bg_col);
+                ui.painter().rect_filled(rect, corners, bg_col);
                 ui.painter().rect_stroke(
                     rect,
-                    CornerRadius::same(12),
+                    corners,
                     Stroke::new(1.0_f32, stroke_col),
                     egui::StrokeKind::Inside,
                 );
@@ -3094,11 +3113,14 @@ pub(super) fn render_message_body(
                     }
                 }
             }
+            if time_below && photo_bleed.is_none() && !msg.time.is_empty() {
+                photo_time_below(ui, msg, outgoing, max_text_width, pal);
+            }
             if let Some(cap) = extract_photo_user_caption(msg) {
                 ui.add_space(5.0);
                 let cap = crate::chat::text_emoticons_to_emoji(cap);
                 if let Some(name) =
-                    render_chat_markdown_block_opts(ui, &cap, text_col, pal, md, None)
+                    render_chat_markdown_block_opts(ui, &cap, text_col, pal, md, time_note)
                 {
                     if body_action.is_none() {
                         body_action = Some(BubbleAction::OpenMentionProfile { name, uid: None });
@@ -5819,20 +5841,214 @@ pub(crate) fn album_run_lengths(msgs: &[&ChatMessage]) -> Vec<usize> {
     out
 }
 
-/// On-screen size of a single photo whose source is `src` pixels: at most 360 pt wide (never
-/// past the text area) and 340 pt tall, never upscaled, with floors so small images stay easy
-/// to click.
-pub fn photo_display_size(src: Vec2, max_text_width: f32) -> Vec2 {
-    let max_w = max_text_width
-        .min(360.0)
-        .max(110.0_f32.min(max_text_width.max(1.0)));
-    let max_h = 340.0_f32;
+/// Widest a single photo is drawn.
+const PHOTO_MAX_WIDTH: f32 = 420.0;
+/// Tallest a single photo is drawn.
+const PHOTO_MAX_HEIGHT: f32 = 340.0;
+/// Narrowest frame around a photo sent on its own, so it stays easy to click.
+const PHOTO_MIN_FRAME_WIDTH: f32 = 140.0;
+/// Narrowest bubble around a photo with a caption, so the caption stays readable.
+const PHOTO_MIN_BUBBLE_WIDTH: f32 = 280.0;
+/// Below this height the time label would hide too much of the photo, so it goes underneath.
+const PHOTO_TIME_INSIDE_MIN_HEIGHT: f32 = 120.0;
+
+/// On-screen size of a single photo whose source is `src` pixels: at most 420 pt wide (never
+/// past `max_width`) and 340 pt tall, never upscaled and always in the source's own shape.
+/// [`photo_frame_size`] gives small or very narrow photos a box that is easy to click.
+pub fn photo_display_size(src: Vec2, max_width: f32) -> Vec2 {
+    let max_w = max_width.clamp(1.0, PHOTO_MAX_WIDTH.max(1.0));
     let (w, h) = (src.x.max(1.0), src.y.max(1.0));
-    let scale = (max_w / w).min(max_h / h).min(1.0);
+    let scale = (max_w / w).min(PHOTO_MAX_HEIGHT / h).min(1.0);
     Vec2::new(
-        (w * scale).clamp(max_w.min(140.0), max_w).ceil(),
-        (h * scale).clamp(90.0_f32.min(max_h), max_h).ceil(),
+        (w * scale).ceil().min(max_w),
+        (h * scale).ceil().min(PHOTO_MAX_HEIGHT),
     )
+}
+
+/// Box a photo drawn at `image` size is centred in. It is larger than the photo only when the
+/// photo is narrower than `min_width` or too short to click; the photo is never stretched.
+pub fn photo_frame_size(image: Vec2, min_width: f32, max_width: f32) -> Vec2 {
+    let min_h = if image.x >= PHOTO_MIN_FRAME_WIDTH { 48.0 } else { 90.0 };
+    Vec2::new(image.x.max(min_width.min(max_width)), image.y.max(min_h))
+}
+
+fn photo_time_fits_inside(frame: Vec2) -> bool {
+    frame.y >= PHOTO_TIME_INSIDE_MIN_HEIGHT && frame.x >= 84.0
+}
+
+/// How a photo extends over the padding of the bubble around it, to touch the bubble's sides.
+/// Such a bubble is exactly as wide as its photo and the caption wraps to that width.
+#[derive(Clone, Copy)]
+pub(super) struct PhotoBleed {
+    /// Padding of the bubble.
+    pad: Vec2,
+    /// Nothing is drawn above the photo, so it also touches the bubble's top.
+    top: bool,
+    /// Corners of the bubble.
+    rounding: CornerRadius,
+}
+
+impl PhotoBleed {
+    fn top_pad(self) -> f32 {
+        if self.top { self.pad.y } else { 0.0 }
+    }
+}
+
+/// Corners of a photo: those of the bubble edge it touches, or its own when it has no bubble.
+fn photo_corners(bleed: Option<PhotoBleed>) -> CornerRadius {
+    match bleed {
+        Some(b) if b.top => CornerRadius { nw: b.rounding.nw, ne: b.rounding.ne, sw: 0, se: 0 },
+        Some(_) => CornerRadius::ZERO,
+        None => CornerRadius::same(12),
+    }
+}
+
+/// Reserve the space of a photo. With `bleed` the returned area reaches over the bubble's
+/// padding while the layout only counts the part inside it, so the bubble does not grow.
+fn allocate_photo_frame(
+    ui: &mut egui::Ui,
+    frame: Vec2,
+    bleed: Option<PhotoBleed>,
+) -> (Rect, egui::Response) {
+    let Some(b) = bleed else {
+        return ui.allocate_exact_size(frame, Sense::click());
+    };
+    let inside = Vec2::new(frame.x - b.pad.x * 2.0, frame.y - b.top_pad()).max(Vec2::ZERO);
+    let (id, slot) = ui.allocate_space(inside);
+    let rect = Rect::from_min_size(slot.min - Vec2::new(b.pad.x, b.top_pad()), frame);
+    (rect, ui.interact(rect, id, Sense::click()))
+}
+
+/// Draw `texture` at `image` size in the middle of `frame`, over a neutral backing when it does
+/// not fill the frame. An inset photo gets less rounding, just enough to stay in the frame.
+fn paint_photo(
+    ui: &egui::Ui,
+    texture: &TextureHandle,
+    frame: Rect,
+    image: Vec2,
+    corners: CornerRadius,
+    pal: &ThemePalette,
+) {
+    let gap = ((frame.size() - image) * 0.5).max(Vec2::ZERO).round();
+    if gap != Vec2::ZERO {
+        ui.painter().rect_filled(frame, corners, pal.bg_app);
+    }
+    let inset = gap.x.max(gap.y).min(255.0) as u8;
+    let area = Rect::from_min_size(frame.min + gap, image.min(frame.size()));
+    egui::Image::new(texture)
+        .maintain_aspect_ratio(false)
+        .corner_radius(CornerRadius {
+            nw: corners.nw.saturating_sub(inset),
+            ne: corners.ne.saturating_sub(inset),
+            sw: corners.sw.saturating_sub(inset),
+            se: corners.se.saturating_sub(inset),
+        })
+        .paint_at(ui, area);
+}
+
+/// Short status text over the top-left corner of a photo.
+fn photo_corner_label(ui: &egui::Ui, photo: Rect, text: &str) {
+    let galley =
+        ui.painter().layout_no_wrap(text.to_string(), role_font(TextRole::Caption), Color32::WHITE);
+    let pill = Rect::from_min_size(
+        photo.min + Vec2::splat(10.0),
+        galley.size() + Vec2::new(16.0, 6.0),
+    );
+    if !photo.contains_rect(pill) {
+        return;
+    }
+    ui.painter().rect_filled(pill, CornerRadius::same(8), Color32::from_black_alpha(180));
+    ui.painter().galley(pill.min + Vec2::new(8.0, 3.0), galley, Color32::WHITE);
+}
+
+/// Time of a photo too short to carry it, on the conversation background under the photo.
+fn photo_time_below(
+    ui: &mut egui::Ui,
+    msg: &ChatMessage,
+    outgoing: bool,
+    width: f32,
+    pal: &ThemePalette,
+) {
+    let galley = ui.painter().layout_no_wrap(
+        with_edited_mark(msg, msg.time.clone()),
+        role_font(TextRole::Caption),
+        pal.text_muted,
+    );
+    let size = galley.size();
+    let (slot, _) = ui.allocate_exact_size(Vec2::new(width.max(size.x), size.y), Sense::hover());
+    let x = if outgoing { slot.right() - size.x } else { slot.left() };
+    ui.painter().galley(Pos2::new(x, slot.top()), galley, pal.text_muted);
+}
+
+/// Larger version of a photo to download when the `have` pixels on screen are fewer than the
+/// `need` pixels it covers. `None` when `have` is enough, or nothing larger is known. `need` is
+/// capped at the size previews are decoded to, which no download could exceed.
+pub fn sharper_photo_url<'a>(
+    msg: &'a ChatMessage,
+    shown_url: &str,
+    have: [usize; 2],
+    need: Vec2,
+    exhausted: impl Fn(&str) -> bool,
+) -> Option<&'a str> {
+    let decode_cap = crate::gui::worker::target_decode_max_dim("thumb_") as f32;
+    let need = need * (decode_cap / need.max_elem().max(1.0)).min(1.0);
+    let enough = have[0] as f32 >= need.x * 0.95 && have[1] as f32 >= need.y * 0.95;
+    let nothing_larger = msg
+        .media_size
+        .is_some_and(|[w, h]| w > 0 && h > 0 && w as usize <= have[0] && h as usize <= have[1]);
+    if enough || nothing_larger || msg.backup_media_ref.is_some() {
+        return None;
+    }
+    let shown_key = crate::gui::thumb_cache_key(shown_url);
+    [msg.link_url.as_deref(), msg.photo_original_url.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter(|url| crate::chat::is_safe_external_image_url(url))
+        .find(|url| {
+            let key = crate::gui::thumb_cache_key(url);
+            key != shown_key && !exhausted(&key)
+        })
+}
+
+struct ShownPhoto<'a> {
+    texture: &'a TextureHandle,
+    key: String,
+    /// A sharper version is on its way.
+    sharper_loading: bool,
+}
+
+/// Texture to draw a photo with: the thumbnail, or a larger version once it is downloaded.
+/// Starts that download when the thumbnail has too few pixels for the `need` it covers. A
+/// download that is no larger or has another shape (an expired link) is ignored.
+fn sharpest_photo_texture<'a>(
+    msg: &ChatMessage,
+    (thumb_url, thumb_key, thumb): (&str, &str, &'a TextureHandle),
+    need: Vec2,
+    textures: &'a HashMap<String, TextureHandle>,
+    loading: &mut HashSet<String>,
+    failed: &HashMap<String, (u8, std::time::Instant)>,
+) -> ShownPhoto<'a> {
+    let have = thumb.resolution();
+    let mut shown =
+        ShownPhoto { texture: thumb, key: thumb_key.to_string(), sharper_loading: false };
+    let exhausted = |key: &str| crate::gui::is_sticker_fetch_exhausted(failed, key);
+    let Some(url) = sharper_photo_url(msg, thumb_url, have, need, exhausted) else {
+        return shown;
+    };
+    let key = crate::gui::thumb_cache_key(url);
+    crate::gui::queue_sticker_fetch(textures, loading, failed, key.clone(), url.to_string());
+    match textures.get(&key) {
+        Some(larger) => {
+            let [w, h] = larger.resolution().map(|v| v as f32);
+            let [tw, th] = have.map(|v| v as f32);
+            if w > tw && h > th && ((w * th) / (h * tw) - 1.0).abs() <= 0.03 {
+                shown.texture = larger;
+                shown.key = key;
+            }
+        }
+        None => shown.sharper_loading = loading.contains(&key),
+    }
+    shown
 }
 
 /// Source size to lay out a single photo or video with. The sender's declared size wins, so the
@@ -5925,19 +6141,42 @@ fn render_photo_album_grid(
     loading_stickers: &mut HashSet<String>,
     failed_stickers: &HashMap<String, (u8, std::time::Instant)>,
     emoji_textures: &HashMap<String, TextureHandle>,
+    bleed: Option<PhotoBleed>,
+    time_note: Option<&TimeNote>,
+    md: MdOptions,
 ) -> Option<BubbleAction> {
     let mut action = None;
     let mut members: Vec<(usize, &ChatMessage)> = album.to_vec();
     members.sort_by_key(|(_, m)| m.media_group.as_ref().map(|g| g.index).unwrap_or(0));
     let cols = album_columns(members.len());
     let gap = 3.0_f32;
-    let grid_w = album_grid_width(max_text_width);
+    let grid_w = album_grid_width(max_text_width + bleed.map_or(0.0, |b| b.pad.x * 2.0));
     let tile = ((grid_w - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+    let need = Vec2::splat(tile * ui.ctx().pixels_per_point());
 
-    ui.spacing_mut().item_spacing = Vec2::splat(gap);
-    for row in members.chunks(cols) {
-        ui.horizontal(|ui| {
-            for &(member_idx, m) in row {
+    let mut over_padding = bleed.map(|b| {
+        let rows = members.len().div_ceil(cols) as f32;
+        let size = Vec2::new(grid_w, rows * tile + (rows - 1.0) * gap);
+        let (rect, _) = allocate_photo_frame(ui, size, Some(b));
+        ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Min)))
+    });
+    let grid_ui = over_padding.as_mut().unwrap_or(&mut *ui);
+    grid_ui.spacing_mut().item_spacing = Vec2::splat(gap);
+    for (row_idx, row) in members.chunks(cols).enumerate() {
+        grid_ui.horizontal(|ui| {
+            for (col_idx, &(member_idx, m)) in row.iter().enumerate() {
+                let corners = match bleed {
+                    Some(b) => {
+                        let outer = photo_corners(Some(b));
+                        CornerRadius {
+                            nw: if row_idx == 0 && col_idx == 0 { outer.nw } else { 0 },
+                            ne: if row_idx == 0 && col_idx + 1 == cols { outer.ne } else { 0 },
+                            sw: 0,
+                            se: 0,
+                        }
+                    }
+                    None => CornerRadius::same(6),
+                };
                 let Some(thumb_url) = photo_effective_url(m, failed_stickers) else {
                     continue;
                 };
@@ -5957,12 +6196,20 @@ fn render_photo_album_grid(
                     Some(tex) => {
                         crate::gui::mark_texture_used(&key);
                         let [tw, th] = tex.resolution();
+                        let shown = sharpest_photo_texture(
+                            m,
+                            (thumb_url, &key, tex),
+                            need,
+                            sticker_textures,
+                            loading_stickers,
+                            failed_stickers,
+                        );
                         ui.add(
-                            egui::Image::new(tex)
+                            egui::Image::new(shown.texture)
                                 .uv(cover_uv(tw as f32, th as f32))
                                 .fit_to_exact_size(size)
                                 .maintain_aspect_ratio(false)
-                                .corner_radius(CornerRadius::same(6))
+                                .corner_radius(corners)
                                 .sense(Sense::click()),
                         )
                     }
@@ -5970,7 +6217,7 @@ fn render_photo_album_grid(
                         let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
                         ui.painter().rect_filled(
                             rect,
-                            CornerRadius::same(6),
+                            corners,
                             text_col.linear_multiply(0.06),
                         );
                         draw_icon_image(
@@ -5994,7 +6241,7 @@ fn render_photo_album_grid(
                 if resp.hovered() {
                     ui.painter().rect_stroke(
                         resp.rect,
-                        CornerRadius::same(6),
+                        corners,
                         Stroke::new(1.6_f32, pal.primary),
                         egui::StrokeKind::Middle,
                     );
@@ -6051,7 +6298,10 @@ fn render_photo_album_grid(
     }
     if let Some(cap) = members.iter().find_map(|(_, m)| extract_photo_user_caption(m)) {
         ui.add_space(5.0);
-        if let Some(name) = render_chat_markdown_block(ui, cap, text_col, pal) {
+        let cap = crate::chat::text_emoticons_to_emoji(cap);
+        if let Some(name) =
+            render_chat_markdown_block_opts(ui, &cap, text_col, pal, md, time_note)
+        {
             if action.is_none() {
                 action = Some(BubbleAction::OpenMentionProfile { name, uid: None });
             }
@@ -6403,6 +6653,7 @@ pub(super) fn render_chat_bubble(
 
     let photo_caption = if is_photo_card {
         extract_photo_user_caption(msg)
+            .or_else(|| album.iter().find_map(|(_, m)| extract_photo_user_caption(m)))
     } else {
         None
     };
@@ -6416,6 +6667,14 @@ pub(super) fn render_chat_bubble(
         && msg.sender != "0"
         && !msg.sender.chars().all(|c| c.is_ascii_digit());
     let show_group_sender = !msg.is_outgoing && !prev_same_sender && is_group && sender_is_name;
+
+    let (text_pad_h, text_pad_v) = crate::gui::ConversationDensity::current(ui.ctx()).bubble_padding();
+    let photo_bleed = (is_photo_card && !is_frameless_photo).then(|| PhotoBleed {
+        pad: Vec2::new(text_pad_h, text_pad_v),
+        top: !show_group_sender && quote_view.is_none() && !is_anti_recalled_msg,
+        rounding: bubble_cluster_rounding(msg.is_outgoing, prev_same_sender),
+    });
+    let photo_over_pad = photo_bleed.map_or(0.0, |b| b.pad.x * 2.0);
 
     // Pre-measure exact content width for both outgoing and incoming bubbles so every bubble,
     // photo, and call card hugs its content tightly without horizontal overflow or inner/outer frame mismatch.
@@ -6439,39 +6698,27 @@ pub(super) fn render_chat_bubble(
     } else if is_location_card {
         max_text_width.min(280.0).max(220.0_f32.min(max_text_width))
     } else if is_photo_card && album.len() >= 2 {
-        album_rendered_width(album.len(), max_text_width)
+        album_rendered_width(album.len(), max_text_width + photo_over_pad) - photo_over_pad
     } else if is_photo_card {
         let thumb_u = photo_effective_url(msg, failed_stickers).unwrap_or("");
         let tkey = crate::gui::thumb_cache_key(thumb_u);
+        let max_w = max_text_width + photo_over_pad;
+        let min_w = if photo_bleed.is_some() { PHOTO_MIN_BUBBLE_WIDTH } else { PHOTO_MIN_FRAME_WIDTH };
+        let framed = |src| photo_frame_size(photo_display_size(src, max_w), min_w, max_w).x;
         let photo_w = if let Some(tex) = sticker_textures.get(&tkey) {
             crate::gui::mark_texture_used(&tkey);
             let [tw, th] = tex.resolution();
             if tw <= 2 || th <= 2 {
-                max_text_width.min(260.0).max(110.0_f32.min(max_text_width))
+                max_text_width.min(260.0).max(110.0_f32.min(max_text_width)) + photo_over_pad
             } else {
-                let src = media_source_size(msg, Some([tw, th])).unwrap_or(Vec2::splat(1.0));
-                photo_display_size(src, max_text_width).x
+                framed(media_source_size(msg, Some([tw, th])).unwrap_or(Vec2::splat(1.0)))
             }
         } else if let Some(src) = media_source_size(msg, None) {
-            photo_display_size(src, max_text_width).x
+            framed(src)
         } else {
-            photo_placeholder_width(max_text_width)
+            photo_placeholder_width(max_w).max(min_w).min(max_w)
         };
-        if let Some(cap_str) = photo_caption {
-            let cap_w = ui.fonts_mut(|f| {
-                f.layout(
-                    cap_str.to_string(),
-                    role_font(TextRole::Body),
-                    Color32::WHITE,
-                    max_text_width,
-                )
-                .size()
-                .x
-            });
-            photo_w.max(cap_w + 4.0).min(max_text_width).ceil()
-        } else {
-            photo_w
-        }
+        photo_w - photo_over_pad
     } else if is_file_card || has_link_card {
         let att_kind = classify_attachment(msg);
         let is_visual_att = matches!(
@@ -6663,10 +6910,9 @@ pub(super) fn render_chat_bubble(
             + 4.0
     })
     .max(anti_recall_min_w)
-    .max(quote_w)
+    .max(if is_photo_card { 0.0 } else { quote_w })
     .min(max_text_width);
 
-    let (text_pad_h, text_pad_v) = crate::gui::ConversationDensity::current(ui.ctx()).bubble_padding();
     let h_margin = if is_frameless_photo {
         0.0_f32
     } else if has_sticker {
@@ -6781,6 +7027,7 @@ pub(super) fn render_chat_bubble(
                                     preview_error,
                                     saved_path,
                                     time_note: time_note.as_ref(),
+                                    photo_bleed,
                                     md,
                                 };
                                 let mut body_media = MessageBodyMedia {
@@ -7006,6 +7253,7 @@ pub(super) fn render_chat_bubble(
                                     preview_error,
                                     saved_path,
                                     time_note: time_note.as_ref(),
+                                    photo_bleed,
                                     md,
                                 };
                                 let mut body_media = MessageBodyMedia {
