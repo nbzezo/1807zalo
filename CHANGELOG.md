@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-24
+
 ### Tính năng mới
 
 - **Thấy ngay tệp đã lên Google Drive hay chưa**: Thẻ tài liệu luôn có một dòng trạng thái: chưa lưu, đang chờ, đang lưu, đã trên Drive, lỗi hoặc đã hết hạn trên Zalo. Tệp chưa lưu có nút **Lưu lên Drive** ngay trên thẻ. Với ảnh, video và tin thoại, nút hiện khi rê chuột. Danh sách **File** trong Thông tin hội thoại cũng có trạng thái và nút lưu.
