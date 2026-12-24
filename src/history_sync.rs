@@ -2662,7 +2662,7 @@ where
                     break;
                 }
             };
-            chat::merge_previews(threads, &lp_resp);
+            chat::merge_previews_for_account(threads, &lp_resp, Some(&uin));
             if let Some(data_node) = lp_resp.get("data") {
                 crate::unread::merge_read_points(threads, data_node);
             }
@@ -2691,7 +2691,7 @@ where
         "🔄 Đang đồng bộ tin nhắn các cuộc trò chuyện 1-1 & nhóm…".to_string(),
     );
     match chat::get_last_msgs(s, &[]).await {
-        Ok(response) => chat::merge_previews(threads, &response),
+        Ok(response) => chat::merge_previews_for_account(threads, &response, Some(&uin)),
         Err(error) => warnings.push(format!(
             "Tải danh sách hội thoại: {}",
             sync_error_summary(&error)
@@ -2717,7 +2717,7 @@ where
             break;
         }
         match chat::get_last_msgs(s, chunk).await {
-            Ok(response) => chat::merge_previews(threads, &response),
+            Ok(response) => chat::merge_previews_for_account(threads, &response, Some(&uin)),
             Err(error) => warnings.push(format!(
                 "Tải tin nhắn xem trước lô {}: {}",
                 idx + 1,
