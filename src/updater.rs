@@ -416,6 +416,17 @@ pub fn install_release(
     prepare_install(bytes, destination, portable)?.finish(launch)
 }
 
+/// Where the Windows updater keeps the replaced executable `program`.
+pub fn previous_portable_path(program: &Path) -> PathBuf {
+    program.with_extension("exe.old")
+}
+
+/// Put the replaced executable back after the new one at `program` could not be started.
+/// Returns false when no previous executable was kept or it cannot be moved back.
+pub fn restore_previous_portable(program: &Path) -> bool {
+    fs::rename(previous_portable_path(program), program).is_ok()
+}
+
 /// Metadata parsed from GitHub Releases REST API (`/repos/{owner}/{repo}/releases/latest`)
 /// or the static `latest.json` release manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]

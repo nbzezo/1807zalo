@@ -37,7 +37,8 @@ fn on_exit_checks_both_queues_and_warns() {
     assert!(exit.contains("crate::logger::log_error(\"gui::exit\", line);"));
     assert!(exit.contains("warn_unsaved_on_exit(crate::store_jobs::EXIT_UNSAVED_TEXT);"));
     assert!(!exit.contains("crate::store_jobs::shared().flush(std::time::Duration::from_secs(2));"), "the flush result is no longer dropped");
-    let warn = &gui[gui.find("fn warn_unsaved_on_exit(").unwrap()..];
+    assert!(gui.contains("warn_on_exit(crate::store_jobs::EXIT_UNSAVED_TITLE, text);"));
+    let warn = &gui[gui.find("fn warn_on_exit(").unwrap()..];
     let warn = &warn[..warn.find("\n}\n").unwrap()];
     assert!(warn.contains("MessageBoxW(") && warn.contains("MB_ICONWARNING") && warn.contains("eprintln!(\"{text}\")"));
 }

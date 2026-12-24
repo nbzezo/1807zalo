@@ -9012,11 +9012,12 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 )
                 .await
                 {
-                    Ok(restarting) => {
-                        if restarting {
-                            let _ = gui_tx_clone.send(
-                                GuiEvent::UpdateAppliedAndRestarting(target_version),
-                            );
+                    Ok(installed) => {
+                        if let Some(program) = installed {
+                            let _ = gui_tx_clone.send(GuiEvent::UpdateAppliedAndRestarting {
+                                version: target_version,
+                                program,
+                            });
                         } else {
                             let _ = gui_tx_clone.send(
                                 GuiEvent::UpdateDownloadStatus {
@@ -11578,6 +11579,10 @@ pub(crate) async fn fetch_github_latest_release(
 /// Stream-download the release asset from GitHub Releases with real-time progress reporting,
 /// verify binary integrity (PE/ELF magic + SHA-256 checksum when provided) via [`crate::updater`],
 /// and atomically replace the running executable in-place with automatic rollback on failure.
+///
+/// Returns the replaced executable, or `None` when an installer was opened instead. The new
+/// executable is not started here: this process still holds the instance lock, so the new one
+/// would see a running app and exit. The GUI starts it at the end of `on_exit`.
 async fn apply_github_release_update(
     download_url: &str,
     asset_name: &str,
@@ -11585,7 +11590,7 @@ async fn apply_github_release_update(
     expected_sha256: Option<&str>,
     gui_tx: &GuiTx,
     ctx: &egui::Context,
-) -> Result<bool, String> {
+) -> Result<Option<std::path::PathBuf>, String> {
     let client = reqwest::Client::builder()
         .user_agent(format!("1807zalo/{target_version}"))
         .timeout(Duration::from_secs(240))
@@ -11629,44 +11634,28 @@ async fn apply_github_release_update(
                 // On Windows a running .exe cannot be overwritten directly, so rename current exe
                 // to `.exe.old` and atomically place the new portable binary at `exe_path`.
                 let new_path = exe_path.with_extension("exe.new");
-                let old_path = exe_path.with_extension("exe.old");
+                let old_path = crate::updater::previous_portable_path(&exe_path);
                 if std::fs::write(&new_path, &bytes).is_ok() {
                     let _ = std::fs::remove_file(&old_path);
                     if std::fs::rename(&exe_path, &old_path).is_ok() {
                         if std::fs::rename(&new_path, &exe_path).is_ok() {
-                            let args: Vec<String> = std::env::args().skip(1).collect();
-                            if std::process::Command::new(&exe_path)
-                                .args(&args)
-                                .spawn()
-                                .is_ok()
-                            {
-                                return Ok(true);
-                            }
-                            let _ = std::fs::rename(&old_path, &exe_path);
-                        } else {
-                            let _ = std::fs::rename(&old_path, &exe_path);
+                            return Ok(Some(exe_path));
                         }
+                        let _ = std::fs::rename(&old_path, &exe_path);
                     }
                     let _ = std::fs::remove_file(&new_path);
                 }
             }
             #[cfg(not(target_os = "windows"))]
             {
-                let args: Vec<String> = std::env::args().skip(1).collect();
                 if crate::updater::install_release(
                     &bytes,
-                    &crate::updater::InstallTarget::Portable(exe_path),
-                    |installed_path| {
-                        std::process::Command::new(installed_path)
-                            .args(&args)
-                            .spawn()
-                            .map(|_| ())
-                            .map_err(|e| e.to_string())
-                    },
+                    &crate::updater::InstallTarget::Portable(exe_path.clone()),
+                    |_| Ok(()),
                 )
                 .is_ok()
                 {
-                    return Ok(true);
+                    return Ok(Some(exe_path));
                 }
             }
         }
@@ -11714,7 +11703,7 @@ async fn apply_github_release_update(
             }
         },
     )?;
-    Ok(false)
+    Ok(None)
 }
 
 /// Stream an HTTP response body chunk-by-chunk directly into a newly created unique file on disk,
