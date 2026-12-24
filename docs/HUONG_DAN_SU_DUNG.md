@@ -96,6 +96,7 @@ Trên macOS và Linux, mở app từ menu ứng dụng hay từ terminal ở b�
     - Mặc định chỉ tự lưu tệp của tin đến hoặc gửi **từ lúc bật**. Chat cá nhân và nhóm trong mục **Ưu tiên** tự lưu; mục **Khác** hỏi một lần. Nếu không chia hai mục, chat cá nhân tự lưu còn nhóm thì hỏi.
     - Đổi riêng từng cuộc trò chuyện trong **Thông tin hội thoại → Lưu tệp lên Drive**. **Luôn lưu** lấy cả các tệp cũ còn tải được từ Zalo.
     - Tệp lớn hơn 100 MB được hỏi trước; đổi ngưỡng và cách xử lý trong Cài đặt.
+    - Bản này mới tải lên; bấm vào tin để tải lại tệp từ Drive sẽ có ở bản sau.
     - Tệp trên máy không bị xóa. Khi bạn thu hồi tin đã gửi, hoặc tin tự xóa, tệp trên Drive cũng bị xóa nếu không còn tin nào dùng.
     - Máy thứ hai cần khôi phục bản sao lưu trước khi bật, để dùng chung khóa.
   - **Khôi phục:** ở mục **Các bản sao lưu**, bấm **Khôi phục…** cạnh bản cần lấy (hoặc **Khôi phục từ tệp…**), nhập mật khẩu, rồi bấm **Mở lại ngay**. Tin nhắn được gộp với dữ liệu trên máy; ghi chú, công việc, nhãn và cài đặt được thay bằng bản đã chọn. Mã PIN và hội thoại đang ẩn trên máy vẫn giữ nguyên. Dữ liệu trước khi khôi phục được giữ ở `accounts/<uin>/before_restore/` tới lần khôi phục sau hoặc khi xoá dữ liệu cục bộ.
