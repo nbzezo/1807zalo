@@ -3997,6 +3997,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         let (retry_tx, mut retry_rx) = tokio::sync::mpsc::channel(4);
                         let _ = WS_RETRY_TX.set(retry_tx);
                         let mut shown: Option<crate::connection_state::Snapshot> = None;
+                        let mut logged_action = String::new();
                         loop {
                             let (s_snap, wanted, wanted_gen, spawn_owner) = {
                                 let g = s_ws.lock().await;
@@ -4138,6 +4139,17 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             }
                                             let (typing_evs, seen_evs) =
                                                 crate::chat::extract_typing_and_seen_controls(data_node);
+                                            if ev.cmd == crate::socket::CMD_CTRL_ACTION {
+                                                let shape = crate::typing_state::signal_shape(
+                                                    data_node,
+                                                    typing_evs.len(),
+                                                );
+                                                // Repeated signals of one shape fill the log once.
+                                                if shape != logged_action {
+                                                    crate::logger::log_sync(&format!("WS 602: {shape}"));
+                                                    logged_action = shape;
+                                                }
+                                            }
                                             if !typing_evs.is_empty() {
                                                 let _ = gui_tx_ws.send(GuiEvent::TypingEventsReceived {
                                                     origin: crate::account_manager::AccountStamp::new(ws_uin.clone(), ws_gen),

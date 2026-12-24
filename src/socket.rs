@@ -1085,6 +1085,19 @@ pub fn decrypt_payload(cipher_key: Option<&[u8]>, encrypt: u8, data: &str) -> Re
     }
 }
 
+/// Body of a frame: the JSON object inside the envelope's `data` string, or the envelope itself
+/// when there is none (`data` is not a string, or cannot be opened). Scheme 0 is opened like the
+/// others, because its `data` is a JSON string too.
+fn open_envelope(cipher_key: Option<&[u8]>, encrypt: u8, envelope: &Value) -> Value {
+    envelope
+        .get("data")
+        .and_then(Value::as_str)
+        .and_then(|data| decrypt_payload(cipher_key, encrypt, data).ok())
+        .and_then(|body| serde_json::from_slice::<Value>(&body).ok())
+        .filter(|body| encrypt != 0 || body.is_object())
+        .unwrap_or_else(|| envelope.clone())
+}
+
 // -- client --------------------------------------------------------------------
 
 /// One decrypted socket event.
@@ -1855,17 +1868,7 @@ where
                     continue;
                 }
 
-                let payload = if encrypt == 0 {
-                    envelope.clone()
-                } else {
-                    match envelope.get("data").and_then(|v| v.as_str()) {
-                        Some(d) => decrypt_payload(cipher_key.as_deref(), encrypt, d)
-                            .ok()
-                            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-                            .unwrap_or_else(|| envelope.clone()),
-                        None => envelope.clone(),
-                    }
-                };
+                let payload = open_envelope(cipher_key.as_deref(), encrypt, &envelope);
                 if let Some(cursor) = extract_queue_cursor(cmd, sub_cmd, &payload) {
                     queue_cursors.insert((cmd, sub_cmd), cursor);
                 }
@@ -1911,8 +1914,10 @@ where
                     || cmd == CMD_SYNC_ACK_DELETE
                     || cmd == CMD_SYNC_MOBILE_WAKE_UP
                 {
-                    complete_sync_ack_from_payload(cmd, &payload);
-                    crate::logger::log_sync(&format!("WS về cmd={cmd}: {}", redacted_envelope_summary(&payload)));
+                    // A plain ACK carries its `reqId` next to `data`, not inside it.
+                    let ack = if encrypt == 0 { &envelope } else { &payload };
+                    complete_sync_ack_from_payload(cmd, ack);
+                    crate::logger::log_sync(&format!("WS về cmd={cmd}: {}", redacted_envelope_summary(ack)));
                 }
                 if tx.send(WsEvent { cmd, sub_cmd, version, payload }).is_err() {
                     return SocketExit::Closed(RECEIVER_DROPPED.into());
