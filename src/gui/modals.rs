@@ -4237,6 +4237,27 @@ impl ZaloGuiApp {
                 );
                 self.save_settings_soon(ui.ctx());
             }
+            settings_row_divider(ui, card_w, pal);
+            if settings_toggle_row(
+                ui,
+                card_w,
+                "Tự tải ảnh xem trước từ trang ngoài",
+                Some("Tắt để trang web ngoài Zalo không biết địa chỉ IP của bạn; liên kết có thể không hiện ảnh"),
+                &mut self.settings.auto_load_external_previews,
+                pal,
+            )
+            .changed()
+            {
+                let on = self.settings.auto_load_external_previews;
+                crate::external_media::set_auto_load_external(on);
+                if on {
+                    // Previews refused while the setting was off may load now.
+                    let failed = std::mem::take(&mut self.failed_stickers);
+                    self.loading_stickers
+                        .retain(|key| !failed.contains_key(key) && !key.starts_with("linkmeta_"));
+                }
+                self.save_settings_soon(ui.ctx());
+            }
         });
 
         ui.add_space(16.0);

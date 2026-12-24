@@ -28,6 +28,7 @@ pub mod drive_sync;
 pub mod echo_cancel;
 pub mod endpoints;
 pub mod event_budget;
+pub mod external_media;
 pub mod feed;
 pub mod generation_cell;
 /// Group membership notices built from `act_type: "group"` control events.

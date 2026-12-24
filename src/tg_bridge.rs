@@ -12,7 +12,7 @@
 //!   is refused up front.
 //!
 //! Auth: `TELEGRAM_BOT_TOKEN` env (or `zlite --auth` Keychain in later step);
-//! only `TELEGRAM_OWNER_ID` may control the bridge.
+//! only the user given by `--tg-owner` may control the bridge.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -930,6 +930,34 @@ impl TgProgress {
     }
 }
 
+/// Read `--tg-owner` (`None` when the option is absent). A dry run may leave it out and gets `0`.
+///
+/// # Errors
+/// Returns a user-facing reason when the owner is missing or is not a positive user ID.
+pub fn parse_owner(raw: Option<&str>, dry_run: bool) -> Result<i64> {
+    match raw {
+        None if dry_run => Ok(0),
+        None => anyhow::bail!("--tg-bridge yêu cầu --tg-owner <telegram_user_id>, để người khác không gửi được tin Zalo thay bạn"),
+        Some(raw) => raw
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id > 0)
+            .with_context(|| format!("--tg-owner phải là ID người dùng Telegram (số dương), không phải \"{raw}\"")),
+    }
+}
+
+/// Whether the bridge handles a Telegram message from `sender`. Without an owner nobody may
+/// control it, except in a dry run, which sends nothing.
+#[must_use]
+pub fn owner_allows(owner_id: i64, sender: Option<i64>, dry_run: bool) -> bool {
+    if owner_id > 0 {
+        sender == Some(owner_id)
+    } else {
+        dry_run
+    }
+}
+
 /// Bridge runtime: poll Zalo (reuse agent primitives) + Telegram long-poll.
 /// Runs until Ctrl-C. `--dry-run` logs without sending either way.
 pub async fn run_bridge_loop(
@@ -972,6 +1000,9 @@ async fn run_bridge_loop_inner(
     dry_run: bool,
     media: bool,
 ) -> Result<()> {
+    if owner_id <= 0 && !dry_run {
+        anyhow::bail!("cầu Telegram cần ID chủ hợp lệ (--tg-owner)");
+    }
     let data_dir = std::fs::canonicalize(&data_dir).unwrap_or(data_dir);
     let account_root = account_bridge_root(&data_dir, session.login.as_ref().map_or("", |l| l.uin.as_str()));
     let media = media && account_root.is_some();
@@ -1142,9 +1173,7 @@ async fn run_bridge_loop_inner(
                     let (key, outcome) = 'one: {
                     let Some(msg) = u.message else { break 'one (String::new(), TgOutcome::Skipped) };
                     // owner gate
-                    if owner_id != 0
-                        && msg.from.as_ref().map(|f| f.id).unwrap_or(0) != owner_id
-                    {
+                    if !owner_allows(owner_id, msg.from.as_ref().map(|f| f.id), dry_run) {
                         break 'one (String::new(), TgOutcome::Skipped);
                     }
                     // echo guard: our own forwarded messages start with sender line? We tag via caption; skip text starting with our marker is fragile — instead track sent ids in KV.

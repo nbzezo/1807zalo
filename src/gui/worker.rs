@@ -7717,11 +7717,13 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     {
                         let file_path = url.strip_prefix("local://").unwrap_or(&url);
                         (std::fs::read(file_path).ok(), false, false, url.clone())
+                    } else if !crate::external_media::may_auto_fetch(&url) {
+                        (None, false, true, url.clone())
                     } else {
                         let Ok(_fetch_permit) = fetch_sem.acquire_owned().await else {
                             return;
                         };
-                        let client = { session_clone.lock().await.clone().http };
+                        let client = { session_clone.lock().await.image_client().clone() };
                         let fetch_url = crate::store::jxl_to_jpg_url(&url);
                         let photo_preview = key.starts_with("thumb_");
                         let log_response = |status: reqwest::StatusCode| {
@@ -7743,7 +7745,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                             .await
                         {
                             Ok(resp) if resp.status().is_success() => {
-                                resp.bytes().await.ok()
+                                crate::external_media::read_limited(resp, crate::external_media::MAX_IMAGE_BYTES).await
                             }
                             Ok(resp) => {
                                 log_response(resp.status());
@@ -7775,7 +7777,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                             {
                                 Ok(resp) if resp.status().is_success() => {
                                     permanent = false;
-                                    resp.bytes().await.ok()
+                                    crate::external_media::read_limited(resp, crate::external_media::MAX_IMAGE_BYTES).await
                                 }
                                 Ok(resp) => {
                                     log_response(resp.status());
@@ -7790,7 +7792,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                                 }
                             };
                         }
-                        (body.map(|b| b.to_vec()), true, permanent, hint)
+                        (body, true, permanent, hint)
                     };
                 let Some(bytes) = bytes_opt else {
                     if let Some(error) = drive_error {
@@ -10068,6 +10070,14 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         let _ = std::fs::remove_file(path);
                     }
                 }
+                if !crate::external_media::may_auto_fetch(&url) {
+                    let _ = gui_tx_clone.send(GuiEvent::StickerImageFailed {
+                        key,
+                        permanent: true,
+                    });
+                    ctx_clone.request_repaint();
+                    return;
+                }
                 if !crate::media::is_ffmpeg_available() {
                     let _ = gui_tx_clone.send(GuiEvent::StickerImageFailed {
                         key,
@@ -10101,7 +10111,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 let temp_guard = TempVideoGuard(temp_path.clone());
                 let mut permanent_fail = false;
                 let download_ok = {
-                    let client = { session_clone.lock().await.clone().http };
+                    let client = { session_clone.lock().await.image_client().clone() };
                     match client
                         .get(&url)
                         .timeout(std::time::Duration::from_secs(15))

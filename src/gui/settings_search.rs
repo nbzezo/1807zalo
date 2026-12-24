@@ -78,6 +78,7 @@ pub const SETTINGS_INDEX: &[SettingsEntry] = &[
     entry(T::Privacy, "Cá nhân", ""),
     entry(T::Privacy, "Hiển thị trạng thái truy cập", "online"),
     entry(T::Privacy, "Quyền riêng tư nâng cao", "privacy"),
+    entry(T::Privacy, "Tự tải ảnh xem trước từ trang ngoài", "link liên kết preview ip"),
     entry(T::Privacy, "Tin nhắn & Cuộc gọi", "đã xem"),
     entry(T::Privacy, "Nguồn tìm kiếm & Kết bạn", "kết bạn"),
     entry(T::Privacy, "Cho phép tìm thấy qua số điện thoại", ""),

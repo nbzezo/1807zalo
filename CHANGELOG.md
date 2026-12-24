@@ -5,6 +5,20 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Tính năng mới
+
+- **Tắt tự tải ảnh xem trước từ trang ngoài**: Mục mới trong **Cài đặt → Quyền riêng tư**, mặc định bật. Khi tắt, ứng dụng chỉ tự tải ảnh và thông tin liên kết từ máy chủ Zalo, nên trang ngoài không biết địa chỉ IP của bạn.
+
+### Thay đổi
+
+- **Cầu Telegram bắt buộc có chủ**: `--tg-bridge` cần `--tg-owner` hợp lệ mới chạy. Trước đây thiếu hoặc gõ sai thì ai trong nhóm Telegram cũng gửi được tin Zalo bằng tài khoản của bạn.
+
+### Bảo mật
+
+- **Ảnh xem trước của liên kết không còn gọi được vào mạng nội bộ**: Ứng dụng từ chối địa chỉ nội bộ ghi trong liên kết hoặc khi bị chuyển hướng tới, và bỏ ảnh lớn hơn 20 MB.
+- **Kết nối thời gian thực chỉ dùng `wss://` tới máy chủ Zalo**: Địa chỉ không mã hóa hoặc lạ bị bỏ qua, mã phiên không được gửi tới đó.
+- **Cập nhật thư viện có lỗ hổng đã công bố**: `calamine`, `serde_json`, `tokio`, `url`, `cookie`.
+
 ## [0.27.2] - 2026-12-24
 
 ### Thay đổi

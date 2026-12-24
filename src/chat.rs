@@ -4749,11 +4749,15 @@ fn extract_meta_attr(tag: &str, attr_name: &str) -> Option<String> {
 }
 
 /// Scrape OpenGraph / Twitter Card / HTML `<meta>` tags directly from a webpage URL.
+/// `None` without any request when [`crate::external_media::may_auto_fetch`] refuses `url`.
 pub async fn scrape_opengraph_metadata(url: &str, proxy_url: Option<&str>) -> Option<LinkMetadata> {
+    if !crate::external_media::may_auto_fetch(url) {
+        return None;
+    }
     let client = crate::session::proxied_client_builder(proxy_url)
         .ok()?
         .timeout(std::time::Duration::from_millis(3800))
-        .redirect(reqwest::redirect::Policy::limited(5))
+        .redirect(crate::external_media::redirect_policy())
         .build()
         .ok()?;
     let resp = client
@@ -4769,9 +4773,8 @@ pub async fn scrape_opengraph_metadata(url: &str, proxy_url: Option<&str>) -> Op
     if !resp.status().is_success() {
         return None;
     }
-    let bytes = resp.bytes().await.ok()?;
-    let take_len = bytes.len().min(131_072);
-    let html = String::from_utf8_lossy(&bytes[..take_len]);
+    let bytes = crate::external_media::read_prefix(resp, crate::external_media::MAX_PAGE_BYTES).await?;
+    let html = String::from_utf8_lossy(&bytes);
 
     let mut og_title = String::new();
     let mut og_desc = String::new();
@@ -8982,37 +8985,7 @@ pub fn is_zalo_photo_cdn_url(url: &str) -> bool {
 
 /// Check that a remote URL does not target loopback, private RFC1918, or link-local destinations.
 pub fn is_safe_external_image_url(url: &str) -> bool {
-    let lower = url.trim().to_ascii_lowercase();
-    let without_scheme = if let Some(rest) = lower.strip_prefix("https://") {
-        rest
-    } else if let Some(rest) = lower.strip_prefix("http://") {
-        rest
-    } else {
-        return false;
-    };
-    let host = without_scheme
-        .split(&['/', '?', ':', '#'][..])
-        .next()
-        .unwrap_or("")
-        .trim();
-    !(host.is_empty()
-        || host == "localhost"
-        || host.ends_with(".localhost")
-        || host.ends_with(".local")
-        || host == "127.0.0.1"
-        || host == "[::1]"
-        || host == "::1"
-        || host.starts_with("127.")
-        || host.starts_with("10.")
-        || host.starts_with("192.168.")
-        || host.starts_with("169.254.") || (host.starts_with("172.") && {
-            let parts: Vec<&str> = host.split('.').collect();
-            parts
-                .get(1)
-                .and_then(|p| p.parse::<u8>().ok())
-                .map(|b| (16..=31).contains(&b))
-                .unwrap_or(false)
-        }))
+    crate::external_media::is_public_http_url(url)
 }
 
 /// Strip a trailing formatted file-size suffix such as `" (183.1 KB)"` or `" (1.4 MB)"`,
