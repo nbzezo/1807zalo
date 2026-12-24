@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-24
+
 ### Tính năng mới
 
 - **Bấm vào tin để mở lại tệp từ Google Drive**: Tệp đã lên Drive có dòng "Trên Drive" dưới tin. Mở ảnh, video, ghi âm hoặc tài liệu thì ứng dụng lấy bản có sẵn trên máy, rồi tới Drive, sau cùng mới tới Zalo. Tệp đã hết hạn trên Zalo vẫn mở được, kể cả trên máy mới sau khi khôi phục. Có phần trăm tải và nút **Dừng**.
