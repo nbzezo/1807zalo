@@ -1,10 +1,10 @@
-# `ctdozlite` verification map
+# `1807zalo` verification map
 
-This directory is the maintained feature verification source for `ctdozlite`. Read this index before driving the application, then follow the matching feature recipe.
+This directory is the maintained feature verification source for `1807zalo`. Read this index before driving the application, then follow the matching feature recipe.
 
 ## Baseline preconditions
 
-- Build `ctdozlite` cleanly (`cargo build --locked --bin ctdozlite`).
+- Build `1807zalo` cleanly (`cargo build --locked --bin 1807zalo`).
 - Every run uses a fresh disposable `--data-dir` and a fresh loopback port chosen by `verify_ctdozlite.py`.
 - Never reuse a user session folder or share `--data-dir` across concurrent runs.
 - Always run `verify_ctdozlite.py doctor --evidence-dir <proof-dir>` before driving an already-launched instance.
@@ -12,7 +12,7 @@ This directory is the maintained feature verification source for `ctdozlite`. Re
 
 ## Driving conventions
 
-- Drive all features through [verify_ctdozlite.py](../scripts/verify_ctdozlite.py) against the real `ctdozlite` binary.
+- Drive all features through [verify_ctdozlite.py](../scripts/verify_ctdozlite.py) against the real `1807zalo` binary.
 - Treat CLI flags, JSON payloads, and header names literally (`Authorization: Bearer <CTDOZLITE_API_TOKEN>`).
 - Verify side effects on disk (`autoreply_rules.json`) or read-only second HTTP views in addition to write responses.
 - Keep proof artifacts outside `--data-dir` in `--evidence-dir`.

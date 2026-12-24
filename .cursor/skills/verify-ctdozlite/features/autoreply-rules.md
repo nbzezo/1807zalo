@@ -26,5 +26,5 @@ Preconditions:
 
 ## Gotchas
 
-- `AUTOREPLY_FILE` resolves relative to the process working directory (`data_dir`), so `launch` must start `ctdozlite` with `cwd=data_dir` in addition to `--data-dir`.
+- `AUTOREPLY_FILE` resolves relative to the process working directory (`data_dir`), so `launch` must start `1807zalo` with `cwd=data_dir` in addition to `--data-dir`.
 - Passing `{ "keyword": ..., "reply": ... }` without a `rules` array takes the `zalo_configure_autoreply` MCP tool branch rather than overwriting the full rule list.
