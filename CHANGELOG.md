@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-24
+
 ### Sửa lỗi
 
 - **Bấm vào tên được gắn (@)**: Mở đúng hồ sơ của người được gắn khi trong tin có hai người trùng tên, và trong tin có liên kết.
