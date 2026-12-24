@@ -5,7 +5,7 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
-pub(super) struct ThemePalette {
+pub struct ThemePalette {
     pub(super) is_dark: bool,
     pub(super) bg_app: Color32,
     pub(super) bg_sidebar: Color32,
@@ -122,11 +122,11 @@ impl ThemePalette {
         }
     }
 
-    pub(super) fn dark() -> Self {
+    pub fn dark() -> Self {
         Self::from_tokens(true, &super::tokens::DARK)
     }
 
-    pub(super) fn light() -> Self {
+    pub fn light() -> Self {
         Self::from_tokens(false, &super::tokens::LIGHT)
     }
 
@@ -261,7 +261,7 @@ impl ThemePalette {
         }
     }
 
-    pub(super) fn apply_to_ctx_with_anim(
+    pub fn apply_to_ctx_with_anim(
         &self,
         ctx: &egui::Context,
         animations_enabled: bool,
@@ -2074,7 +2074,7 @@ fn icon_safe_font_data(bytes: Vec<u8>, index: u32) -> egui::FontData {
     }
 }
 
-pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool) {
+pub fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool) {
     let mut fonts = egui::FontDefinitions::default();
 
     /// 1. Embed official Lucide Icon Font (vector glyphs for all UI icons)

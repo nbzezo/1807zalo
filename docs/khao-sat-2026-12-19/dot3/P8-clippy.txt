@@ -1,4 +1,0 @@
-P8 chặng 1 – cargo clippy --all-targets -- -D warnings
-Kết quả: đạt, 0 cảnh báo, 0 lỗi (mốc ban đầu: 0).
-Không thêm #[allow]. too_many_arguments được tránh bằng struct gom tham số
-(WorkspaceFrame, ChatSelection, InfoDrawerFrame, SettingsActions).

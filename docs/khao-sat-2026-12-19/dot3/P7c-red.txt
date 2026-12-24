@@ -1,2 +1,0 @@
-      1 error: could not compile `zalo1807` (test "api_call_conversation_regressions") due to 1 previous error
-      1 error[E0432]: unresolved imports `zalo_rust::api_call::encoded_get_path`, `zalo_rust::api_call::encoded_post_path`

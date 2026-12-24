@@ -1,8 +1,0 @@
-# P2 – cargo test --locked --no-fail-fast (CMAKE_POLICY_VERSION_MINIMUM=3.5), nhánh perf/dot3-p2
-Tổng: 1712 đạt, 0 lỗi, 11 bỏ qua (ignored), 194 bộ test
-Mã thoát: 0
-
-## Các bộ test mới / đổi của P2
-tests/persist_dirty_messages.rs: test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
-tests/persist_retry_writer.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
-tests/thread_persist_batches.rs: test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

@@ -1,9 +1,0 @@
-# Đỏ trước khi sửa (L1b)
-error[E0599]: no method named `unread_thread` found for struct `MessageStore` in the current scope
-error[E0599]: no method named `unread_thread` found for struct `MessageStore` in the current scope
-error: could not compile `zalo1807` (test "unread_thread_lookup") due to 2 previous errors
-thread 'mcp_list_unread_bound_thread_survives_more_than_500_newer_unread_threads' (24087) panicked at tests/api_auth_and_scheduled_tools_regressions.rs:363:5:
-assertion `left == right` failed: {"ok":true,"threads":[],"total_unread":0}
-  left: 0
- right: 1
-test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.03s

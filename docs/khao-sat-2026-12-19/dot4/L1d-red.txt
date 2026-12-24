@@ -1,6 +1,0 @@
-# Đỏ trước khi sửa (L1d): tests/storage_stats_regressions.rs, trường mới chưa có
-error[E0609]: no field `numeric_msg_id_max_len` on type `StorageStats`
-error[E0609]: no field `numeric_msg_ids_over_18` on type `StorageStats`
-error[E0609]: no field `numeric_msg_id_max_len` on type `StorageStats`
-error[E0609]: no field `numeric_msg_ids_over_18` on type `StorageStats`
-error: could not compile `zalo1807` (test "storage_stats_regressions") due to 4 previous errors

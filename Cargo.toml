@@ -115,10 +115,6 @@ name = "test_fetch"
 path = "src/bin/test_fetch.rs"
 
 [[bin]]
-name = "test_qr_tag"
-path = "src/bin/test_qr_tag.rs"
-
-[[bin]]
 name = "call_probe"
 path = "src/bin/call_probe.rs"
 

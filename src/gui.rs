@@ -89,6 +89,24 @@ pub use messages::{
     resolve_oa_card_header, resolve_oa_card_primary_url, sharper_photo_url, InlineMdRun, OaBannerState,
 };
 use messages::*;
+
+/// Internal items the suites under `tests/` drive directly. Not a stable interface.
+#[doc(hidden)]
+pub mod test_api {
+    pub use super::messages::{
+        classify_attachment, egui_paste_event_triggered, previewable_ext, render_chat_bubble,
+        render_doc_card, sanitize_message_markers, AttachmentKind, BubbleAction, ChatBubble,
+        ClipboardPasteGate, DocumentPreview, MapCacheState, MdOptions, ReactionPicker,
+    };
+    pub use super::stickers::compute_sticker_popover_layout;
+    pub use super::theme::{build_fonts, ThemePalette};
+    pub use super::worker::stream_response_to_unique_file;
+    pub use super::workspace::{compute_composer_layout, COMPOSER_BASE_HEIGHT};
+    pub use super::{
+        format_simple_tray_notification, push_thread_chat_notification, AppSettings,
+        TrayBubbleMode,
+    };
+}
 use poll_card::*;
 use stickers::*;
 use theme::*;
@@ -2251,7 +2269,7 @@ pub(crate) struct EditingMessage {
 /// Display mode for the floating notification bubble near the system tray.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum TrayBubbleMode {
+pub enum TrayBubbleMode {
     /// Rich corner chat bubble with sender name, message preview, and quick reply.
     #[default]
     Full,
@@ -2288,17 +2306,17 @@ impl TrayBubbleMode {
 }
 
 /// Format the simple count-only tray notification text ("Có n tin nhắn mới").
-pub(crate) fn format_simple_tray_notification(unread_total: usize) -> String {
+pub fn format_simple_tray_notification(unread_total: usize) -> String {
     let count = unread_total.max(1);
     format!("Có {count} tin nhắn mới")
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
-pub(crate) struct AppSettings {
+pub struct AppSettings {
     show_all_contacts: bool,
     language: String,
-    close_to_tray: bool,
+    pub close_to_tray: bool,
     remember_login: bool,
     download_dir: String,
     /// Folder last picked in the "save as" dialog of a received file.
@@ -2346,7 +2364,7 @@ pub(crate) struct AppSettings {
     #[serde(default = "settings_default_true")]
     auto_load_external_previews: bool,
     #[serde(default)]
-    pub(crate) tray_bubble_mode: TrayBubbleMode,
+    pub tray_bubble_mode: TrayBubbleMode,
     quick_messages_enabled: bool,
     quick_reply_enabled: bool,
     quick_reply_items: Vec<String>,
@@ -4567,7 +4585,8 @@ pub(crate) fn queue_zinstant_fetch(
 
 /// Emit a masked or unmasked corner popup and OS banner without borrowing `self.acct.thread_data.threads`.
 #[allow(clippy::too_many_arguments)]
-fn push_thread_chat_notification(
+#[doc(hidden)]
+pub fn push_thread_chat_notification(
     thread: &Thread,
     sender_raw: &str,
     text_raw: &str,
@@ -14199,124 +14218,5 @@ pub fn windows_close_action(quit: bool, close_to_tray: bool, active_call: bool) 
         WindowsCloseAction::Minimize
     } else {
         WindowsCloseAction::Park
-    }
-}
-
-#[cfg(test)]
-mod tray_bubble_tests {
-    use super::*;
-
-    #[test]
-    fn tray_bubble_mode_serde_roundtrip() {
-        for (mode, expected) in [
-            (TrayBubbleMode::Full, "\"full\""),
-            (TrayBubbleMode::Simple, "\"simple\""),
-            (TrayBubbleMode::Off, "\"off\""),
-        ] {
-            let json = serde_json::to_string(&mode).unwrap();
-            assert_eq!(json, expected);
-            let parsed: TrayBubbleMode = serde_json::from_str(&json).unwrap();
-            assert_eq!(parsed, mode);
-        }
-    }
-
-    #[test]
-    fn simple_tray_notification_formats_unread_count() {
-        assert_eq!(format_simple_tray_notification(0), "Có 1 tin nhắn mới");
-        assert_eq!(format_simple_tray_notification(1), "Có 1 tin nhắn mới");
-        assert_eq!(format_simple_tray_notification(5), "Có 5 tin nhắn mới");
-    }
-
-    #[test]
-    fn app_settings_tray_defaults_and_roundtrip() {
-        let legacy: AppSettings = serde_json::from_str("{}").unwrap();
-        assert!(legacy.close_to_tray);
-        assert_eq!(legacy.tray_bubble_mode, TrayBubbleMode::Full);
-
-        let custom = AppSettings {
-            close_to_tray: false,
-            tray_bubble_mode: TrayBubbleMode::Simple,
-            ..AppSettings::default()
-        };
-        let raw = serde_json::to_string(&custom).unwrap();
-        let parsed: AppSettings = serde_json::from_str(&raw).unwrap();
-        assert!(!parsed.close_to_tray);
-        assert_eq!(parsed.tray_bubble_mode, TrayBubbleMode::Simple);
-    }
-
-    #[test]
-    fn push_thread_chat_notification_respects_tray_bubble_mode() {
-        let thread = Thread {
-            id: "thread-1".into(),
-            name: "Alice".into(),
-            ..Default::default()
-        };
-        let textures = HashMap::new();
-        let mut loading = HashSet::new();
-        let failed = HashMap::new();
-
-        // Off mode suppresses popup and banner.
-        let mut popup = None;
-        let mut banners = Vec::new();
-        push_thread_chat_notification(
-            &thread,
-            "Alice",
-            "Secret text",
-            3,
-            false,
-            TrayBubbleMode::Off,
-            &textures,
-            &mut loading,
-            &failed,
-            &mut popup,
-            &mut banners,
-        );
-        assert!(popup.is_none());
-        assert!(banners.is_empty());
-
-        // Simple mode hides sender/content and reports only the count.
-        let mut popup = None;
-        let mut banners = Vec::new();
-        push_thread_chat_notification(
-            &thread,
-            "Alice",
-            "Secret text",
-            3,
-            false,
-            TrayBubbleMode::Simple,
-            &textures,
-            &mut loading,
-            &failed,
-            &mut popup,
-            &mut banners,
-        );
-        let p = popup.expect("simple mode should populate popup");
-        assert_eq!(p.title, "1807zalo");
-        assert_eq!(p.text, "Có 3 tin nhắn mới");
-        assert_eq!(
-            banners,
-            vec![("1807zalo".to_string(), "Có 3 tin nhắn mới".to_string())]
-        );
-
-        // Full mode preserves sender and preview text.
-        let mut popup = None;
-        let mut banners = Vec::new();
-        push_thread_chat_notification(
-            &thread,
-            "Alice",
-            "Xin chào",
-            2,
-            false,
-            TrayBubbleMode::Full,
-            &textures,
-            &mut loading,
-            &failed,
-            &mut popup,
-            &mut banners,
-        );
-        let p = popup.expect("full mode should populate popup");
-        assert_eq!(p.title, "Alice");
-        assert!(p.text.contains("Xin chào"));
-        assert_eq!(banners.len(), 1);
     }
 }

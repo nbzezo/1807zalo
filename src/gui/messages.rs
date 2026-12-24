@@ -468,14 +468,14 @@ const CLIPBOARD_PASTE_DEDUP_SECS: f64 = 0.25;
 /// Stateful gate unifying `egui` paste events and Windows `GetAsyncKeyState` edge polling without
 /// triggering duplicate pastes for one keypress.
 #[derive(Default)]
-pub(crate) struct ClipboardPasteGate {
+pub struct ClipboardPasteGate {
     was_win32_down: bool,
     last_trigger_secs: Option<f64>,
 }
 
 impl ClipboardPasteGate {
     /// Evaluate one frame's paste inputs using `egui`'s monotonic `now_secs` clock.
-    pub(crate) fn poll(
+    pub fn poll(
         &mut self,
         focused: bool,
         now_secs: f64,
@@ -507,7 +507,7 @@ impl ClipboardPasteGate {
 }
 
 /// Check whether `egui`'s current frame input contains a non-repeat paste shortcut or `Event::Paste`.
-pub(crate) fn egui_paste_event_triggered(i: &egui::InputState) -> bool {
+pub fn egui_paste_event_triggered(i: &egui::InputState) -> bool {
     i.events.iter().any(|e| match e {
         egui::Event::Key {
             key: Key::V,
@@ -2125,7 +2125,7 @@ pub(super) fn same_message_cluster(a: &ChatMessage, b: &ChatMessage, is_group: b
 
 /// Cách render markdown của một bubble (truyền từ settings → ít đổi callsite nhất).
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct MdOptions {
+pub struct MdOptions {
     pub enabled: bool,
     pub zalo_bold: bool,
 }
@@ -2148,7 +2148,7 @@ fn photo_placeholder_status_label() -> &'static str {
     "Đang tải hình ảnh..."
 }
 
-pub(super) struct MapCacheState<'a> {
+pub struct MapCacheState<'a> {
     pub textures: &'a HashMap<String, TextureHandle>,
     pub loading: &'a mut HashSet<String>,
     pub failed: &'a mut HashMap<String, String>,
@@ -2486,7 +2486,7 @@ fn render_location_card(
 ///
 /// Whitespace between tokens is kept verbatim so multi-line messages keep their line
 /// breaks and blank lines; only the leading and trailing whitespace is trimmed.
-fn sanitize_message_markers(text: &str) -> String {
+pub fn sanitize_message_markers(text: &str) -> String {
     let replaced = crate::text_norm::nfc(text)
         .replace("[Hình ảnh]", "Hình ảnh")
         .replace("[Tập tin]", "Tập tin");
@@ -2616,7 +2616,7 @@ pub(super) struct MessageBodyOpts<'a> {
 
 /// Send time and delivery state of a bubble. A file card draws it in its own header and marks it
 /// `placed`; every other body leaves it to the bubble foot.
-pub(super) struct TimeNote {
+pub struct TimeNote {
     text: String,
     color: Color32,
     hover: &'static str,
@@ -4612,7 +4612,7 @@ fn render_oa_action_button(
 /// Classified attachment kind for the file/video/voice/doc bubble (#74 follow-up).
 /// Pure filename + `link_src`/text-prefix heuristics; unknown extensions stay `GenericFile`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum AttachmentKind {
+pub enum AttachmentKind {
     Image,
     Video,
     Voice,
@@ -4626,7 +4626,7 @@ pub(super) enum AttachmentKind {
     GenericFile,
 }
 
-pub(super) fn classify_attachment(msg: &crate::chat::ChatMessage) -> Option<AttachmentKind> {
+pub fn classify_attachment(msg: &crate::chat::ChatMessage) -> Option<AttachmentKind> {
     if !is_zalo_file_or_video_message(msg) {
         return None;
     }
@@ -5309,18 +5309,18 @@ fn render_voice_card(
 }
 
 /// Extensions supported by the in-app universal previewer (`doc_preview::is_previewable_ext`).
-pub(super) fn previewable_ext(file_name: &str) -> bool {
+pub fn previewable_ext(file_name: &str) -> bool {
     let ext = crate::chat::attachment_file_extension(file_name);
     crate::doc_preview::is_previewable_ext(&ext)
 }
 
-struct DocumentPreview<'a> {
-    preview: Option<&'a str>,
-    preview_page: Option<(&'a TextureHandle, usize)>,
-    preview_loading: bool,
-    preview_error: Option<&'a str>,
-    saved_path: Option<&'a std::path::Path>,
-    time_note: Option<&'a TimeNote>,
+pub struct DocumentPreview<'a> {
+    pub preview: Option<&'a str>,
+    pub preview_page: Option<(&'a TextureHandle, usize)>,
+    pub preview_loading: bool,
+    pub preview_error: Option<&'a str>,
+    pub saved_path: Option<&'a std::path::Path>,
+    pub time_note: Option<&'a TimeNote>,
 }
 
 /// File card buttons in display order: icon and label.
@@ -5380,7 +5380,7 @@ fn doc_button(
     .clicked()
 }
 
-fn render_doc_card(
+pub fn render_doc_card(
     ui: &mut egui::Ui,
     msg: &ChatMessage,
     kind: AttachmentKind,
@@ -6636,35 +6636,35 @@ pub(super) fn paint_typing_bubble(
     ui.ctx().request_repaint_after(std::time::Duration::from_secs_f32(next));
 }
 
-pub(super) struct ChatBubble<'a, 'cache> {
-    pub(super) msg: &'a ChatMessage,
-    pub(super) prev_same_sender: bool,
-    pub(super) next_same_sender: bool,
-    pub(super) is_latest_outgoing: bool,
-    pub(super) is_group: bool,
-    pub(super) thread_name: &'a str,
-    pub(super) sender_avatar: Option<&'a str>,
-    pub(super) pal: &'a ThemePalette,
-    pub(super) sticker_textures: &'a HashMap<String, TextureHandle>,
-    pub(super) loading_stickers: &'a mut HashSet<String>,
-    pub(super) failed_stickers: &'a HashMap<String, (u8, std::time::Instant)>,
-    pub(super) map_cache: &'a mut MapCacheState<'cache>,
-    pub(super) emoji_textures: &'a HashMap<String, TextureHandle>,
-    pub(super) idx: usize,
-    pub(super) album: &'a [(usize, &'a ChatMessage)],
-    pub(super) quoted_target: Option<&'a ChatMessage>,
-    pub(super) vanish_remain: Option<i64>,
-    pub(super) pending_translate: bool,
-    pub(super) preview: Option<&'a str>,
-    pub(super) preview_page: Option<(&'a TextureHandle, usize)>,
-    pub(super) preview_loading: bool,
-    pub(super) preview_error: Option<&'a str>,
+pub struct ChatBubble<'a, 'cache> {
+    pub msg: &'a ChatMessage,
+    pub prev_same_sender: bool,
+    pub next_same_sender: bool,
+    pub is_latest_outgoing: bool,
+    pub is_group: bool,
+    pub thread_name: &'a str,
+    pub sender_avatar: Option<&'a str>,
+    pub pal: &'a ThemePalette,
+    pub sticker_textures: &'a HashMap<String, TextureHandle>,
+    pub loading_stickers: &'a mut HashSet<String>,
+    pub failed_stickers: &'a HashMap<String, (u8, std::time::Instant)>,
+    pub map_cache: &'a mut MapCacheState<'cache>,
+    pub emoji_textures: &'a HashMap<String, TextureHandle>,
+    pub idx: usize,
+    pub album: &'a [(usize, &'a ChatMessage)],
+    pub quoted_target: Option<&'a ChatMessage>,
+    pub vanish_remain: Option<i64>,
+    pub pending_translate: bool,
+    pub preview: Option<&'a str>,
+    pub preview_page: Option<(&'a TextureHandle, usize)>,
+    pub preview_loading: bool,
+    pub preview_error: Option<&'a str>,
     /// Where this attachment was saved this session.
-    pub(super) saved_path: Option<&'a std::path::Path>,
-    pub(super) md: MdOptions,
+    pub saved_path: Option<&'a std::path::Path>,
+    pub md: MdOptions,
 }
 
-pub(super) fn render_chat_bubble(
+pub fn render_chat_bubble(
     ui: &mut egui::Ui,
     params: ChatBubble<'_, '_>,
 ) -> Option<BubbleAction> {
@@ -7471,7 +7471,7 @@ pub(super) fn render_chat_bubble(
 }
 
 #[derive(Clone, PartialEq)]
-pub(super) enum BubbleAction {
+pub enum BubbleAction {
     Reply,
     /// Send a failed message again.
     ResendUnsent,
@@ -9180,8 +9180,8 @@ enum PickerClick {
 }
 
 /// Reactions offered while the pointer rests on the heart: the quick row, plus more after "+".
-struct ReactionPicker {
-    rect: Rect,
+pub struct ReactionPicker {
+    pub rect: Rect,
     quick_top: f32,
     more_top: f32,
     expanded: bool,
@@ -9190,7 +9190,7 @@ struct ReactionPicker {
 impl ReactionPicker {
     /// The quick row always touches the bar and the rest opens away from it, so "+" stays under
     /// the pointer. The side is picked for the expanded height so it never flips.
-    fn place(bar: Rect, bounds: Rect, expanded: bool) -> Self {
+    pub fn place(bar: Rect, bounds: Rect, expanded: bool) -> Self {
         let columns = REACTION_LIST.len() as f32 + 1.0;
         let width = columns * PICKER_CELL + (columns - 1.0) * PICKER_CELL_GAP + PICKER_PAD.x * 2.0;
         let quick_h = PICKER_CELL + PICKER_PAD.y * 2.0;
@@ -9213,12 +9213,12 @@ impl ReactionPicker {
         Self { rect, quick_top, more_top, expanded }
     }
 
-    fn quick_cell(&self, column: usize) -> Rect {
+    pub fn quick_cell(&self, column: usize) -> Rect {
         let x = self.rect.left() + PICKER_PAD.x + column as f32 * (PICKER_CELL + PICKER_CELL_GAP);
         Rect::from_min_size(Pos2::new(x, self.quick_top), Vec2::splat(PICKER_CELL))
     }
 
-    fn more_cell(&self, i: usize) -> Rect {
+    pub fn more_cell(&self, i: usize) -> Rect {
         let size = Vec2::new(
             (self.rect.width() - PICKER_PAD.x * 2.0) / PICKER_MORE_COLUMNS as f32,
             PICKER_MORE_CELL_H,
@@ -9514,585 +9514,6 @@ impl ReactionStrip {
             });
         });
         action
-    }
-}
-
-#[cfg(test)]
-mod sanitize_marker_tests {
-    use super::sanitize_message_markers;
-
-    #[test]
-    fn keeps_line_breaks_and_blank_lines() {
-        let pasted = "Dòng 1\nDòng 2\n\nĐoạn mới\r\n  thụt lề";
-        assert_eq!(sanitize_message_markers(pasted), "Dòng 1\nDòng 2\n\nĐoạn mới\r\n  thụt lề");
-    }
-
-    #[test]
-    fn rewrites_markers_without_touching_separators() {
-        let raw = "  [Hình ảnh]\nxem #ami_01ab nhé\n[^12^]\t[Tập tin]  ";
-        assert_eq!(
-            sanitize_message_markers(raw),
-            "Hình ảnh\nxem Nhãn dán nhé\nNhãn dán\tTập tin"
-        );
-    }
-}
-
-#[cfg(test)]
-mod preview_tests {
-    use super::*;
-
-    #[test]
-    fn doc_preview_card_shows_limit_error_and_opens_next_document() {
-        let ctx = egui::Context::default();
-        let palette = ThemePalette::dark();
-        let msg = ChatMessage {
-            id: "preview-message".to_string(),
-            ..Default::default()
-        };
-
-        let render = |events, preview, error| {
-            let mut action = None;
-            let mut output = ctx.run_pass(
-                egui::RawInput {
-                    events,
-                    ..Default::default()
-                },
-                |ctx| {
-                    ctx.root_ui(|root| egui::CentralPanel::default().show(root, |ui| {
-                        action = render_doc_card(
-                            ui,
-                            &msg,
-                            AttachmentKind::Word,
-                            "example.docx",
-                            Color32::WHITE,
-                            &palette,
-                            DocumentPreview {
-                                preview,
-                                preview_page: None,
-                                preview_loading: false,
-                                preview_error: error,
-                                saved_path: None,
-                                time_note: None,
-                            },
-                        );
-                    }));
-                },
-            );
-            output.textures_delta.clear();
-            (output, action)
-        };
-        let find_text = |output: &egui::FullOutput, text: &str| {
-            output.shapes.iter().find_map(|clip| match &clip.shape {
-                egui::Shape::Text(shape) if shape.galley.text() == text => {
-                    Some(shape.pos + shape.galley.rect.center().to_vec2())
-                }
-                _ => None,
-            })
-        };
-
-        let (failed, _) = render(vec![], None, Some("File quá lớn để xem trước"));
-        assert!(find_text(&failed, "Lỗi: File quá lớn để xem trước").is_some());
-
-        let (ready, _) = render(vec![], Some("Hello"), None);
-        assert!(find_text(&ready, "Hello").is_some());
-        let button = find_text(&ready, "Xem đầy đủ").unwrap();
-        let click = |pressed| egui::Event::PointerButton {
-            pos: button,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        let (_, action) = render(
-            vec![egui::Event::PointerMoved(button), click(true), click(false)],
-            Some("Hello"),
-            None,
-        );
-        assert!(matches!(
-            action,
-            Some(BubbleAction::OpenDocViewer { msg_id, file_name })
-                if msg_id == "preview-message" && file_name == "example.docx"
-        ));
-    }
-
-    /// Draw a whole bubble for `msg`, returning its texts with their centres and the action.
-    fn draw_bubble(
-        ctx: &egui::Context,
-        msg: &ChatMessage,
-        width: f32,
-        saved_path: Option<&std::path::Path>,
-        events: Vec<egui::Event>,
-    ) -> (egui::FullOutput, Vec<(String, Pos2)>, Option<BubbleAction>) {
-        let pal = ThemePalette::light();
-        let (textures, failed) = (HashMap::new(), HashMap::new());
-        let (mut loading, mut loading_maps, mut failed_maps) = Default::default();
-        let mut action = None;
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 200.0))),
-            events,
-            ..Default::default()
-        };
-        let mut output = ctx.run_pass(input, |ctx| {
-            ctx.root_ui(|root| egui::CentralPanel::default().show(root, |ui| {
-                action = render_chat_bubble(
-                    ui,
-                    ChatBubble {
-                        msg,
-                        prev_same_sender: false,
-                        next_same_sender: false,
-                        is_latest_outgoing: msg.is_outgoing,
-                        is_group: false,
-                        thread_name: "Lan",
-                        sender_avatar: None,
-                        pal: &pal,
-                        sticker_textures: &textures,
-                        loading_stickers: &mut loading,
-                        failed_stickers: &failed,
-                        map_cache: &mut MapCacheState {
-                            textures: &textures,
-                            loading: &mut loading_maps,
-                            failed: &mut failed_maps,
-                        },
-                        emoji_textures: &textures,
-                        idx: 0,
-                        album: &[],
-                        quoted_target: None,
-                        vanish_remain: None,
-                        pending_translate: false,
-                        preview: None,
-                        preview_page: None,
-                        preview_loading: false,
-                        preview_error: None,
-                        saved_path,
-                        md: MdOptions { enabled: true, zalo_bold: true },
-                    },
-                );
-            }));
-        });
-        output.textures_delta.clear();
-        let texts = output
-            .shapes
-            .iter()
-            .filter_map(|clip| match &clip.shape {
-                egui::Shape::Text(t) => {
-                    Some((t.galley.text().to_string(), t.pos + t.galley.rect.center().to_vec2()))
-                }
-                _ => None,
-            })
-            .collect();
-        (output, texts, action)
-    }
-
-    fn word_message(is_outgoing: bool) -> ChatMessage {
-        ChatMessage {
-            id: "word-1".to_string(),
-            text: "[Tập tin] PLHĐ 02_1800_VCLASS.docx".to_string(),
-            kind: crate::message_model::MessageKind::File,
-            link_url: Some("https://cdn.example.com/plhd.docx".to_string()),
-            link_title: Some("PLHĐ 02_1800_VCLASS.docx".to_string()),
-            link_src: Some("Tập tin Zalo".to_string()),
-            time: "14:03".to_string(),
-            is_outgoing,
-            ..Default::default()
-        }
-    }
-
-    fn centre_of(texts: &[(String, Pos2)], suffix: &str) -> Pos2 {
-        let found: Vec<Pos2> =
-            texts.iter().filter(|(t, _)| t.ends_with(suffix)).map(|(_, p)| *p).collect();
-        assert_eq!(found.len(), 1, "{suffix:?} drawn once, got {texts:?}");
-        found[0]
-    }
-
-    fn text_message(text: &str, is_outgoing: bool, reactions: &[&str]) -> ChatMessage {
-        ChatMessage {
-            id: "text-1".to_string(),
-            text: text.to_string(),
-            time: "16:30".to_string(),
-            is_outgoing,
-            reactions: reactions.iter().map(|r| r.to_string()).collect(),
-            ..Default::default()
-        }
-    }
-
-    fn text_rect(output: &egui::FullOutput, wanted: &str) -> Rect {
-        let found: Vec<Rect> = output
-            .shapes
-            .iter()
-            .filter_map(|clip| match &clip.shape {
-                egui::Shape::Text(t) if t.galley.text() == wanted => {
-                    Some(t.galley.rect.translate(t.pos.to_vec2()))
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(found.len(), 1, "{wanted:?} drawn once");
-        found[0]
-    }
-
-    #[test]
-    fn time_shares_the_last_text_row_when_it_fits() {
-        let ctx = egui::Context::default();
-        crate::gui::theme::build_fonts(&ctx, "", false);
-        for outgoing in [false, true] {
-            let time = if outgoing { "16:30 · Đã nhận" } else { "16:30" };
-            for text in ["ok", "chạy reactive nhé", "Dòng một\nDòng hai"] {
-                let msg = text_message(text, outgoing, &[]);
-                let _ = draw_bubble(&ctx, &msg, 700.0, None, vec![]);
-                let (output, _, _) = draw_bubble(&ctx, &msg, 700.0, None, vec![]);
-                let last = text_rect(&output, text.lines().last().unwrap());
-                let note = text_rect(&output, time);
-                assert!((last.center().y - note.center().y).abs() < 4.0, "{text:?}: {last:?} {note:?}");
-                assert!(note.left() >= last.right(), "{text:?}: {last:?} {note:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn time_moves_below_a_full_last_row() {
-        let ctx = egui::Context::default();
-        crate::gui::theme::build_fonts(&ctx, "", false);
-        let mut below = 0;
-        for words in 8..40 {
-            let text = vec!["chạy"; words].join(" ");
-            let msg = text_message(&text, false, &[]);
-            let _ = draw_bubble(&ctx, &msg, 420.0, None, vec![]);
-            let (output, _, _) = draw_bubble(&ctx, &msg, 420.0, None, vec![]);
-            let note = text_rect(&output, "16:30");
-            let body = output.shapes.iter().find_map(|clip| match &clip.shape {
-                egui::Shape::Text(t) if t.galley.text() == text => Some(t),
-                _ => None,
-            });
-            let body = body.expect("body drawn");
-            let row = body.galley.rows.last().unwrap().rect().translate(body.pos.to_vec2());
-            assert!(!row.shrink(1.0).intersects(note), "{words} words: {row:?} {note:?}");
-            below += usize::from(note.top() >= row.bottom() - 1.0);
-        }
-        assert!(below > 0, "some last rows leave no room for the time");
-    }
-
-    #[test]
-    fn reactions_sit_on_the_bubble_edge_clear_of_the_time() {
-        let ctx = egui::Context::default();
-        crate::gui::theme::build_fonts(&ctx, "", false);
-        for outgoing in [false, true] {
-            let time = if outgoing { "16:30 · Đã nhận" } else { "16:30" };
-            let msg = text_message("chạy reactive nhé", outgoing, &["❤️", "👌"]);
-            let _ = draw_bubble(&ctx, &msg, 700.0, None, vec![]);
-            let (output, _, _) = draw_bubble(&ctx, &msg, 700.0, None, vec![]);
-            let (note, total) = (text_rect(&output, time), text_rect(&output, "2"));
-            assert!(total.top() >= note.bottom(), "{note:?} {total:?}");
-            assert!(total.center().y - note.center().y < 28.0, "{note:?} {total:?}");
-            let click = |pressed| egui::Event::PointerButton {
-                pos: total.center(),
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            };
-            let events = vec![egui::Event::PointerMoved(total.center()), click(true), click(false)];
-            let (_, _, action) = draw_bubble(&ctx, &msg, 700.0, None, events);
-            assert!(matches!(action, Some(BubbleAction::ShowReactions)));
-        }
-    }
-
-    #[test]
-    fn hovering_the_heart_opens_a_picker_that_sends_the_chosen_reaction() {
-        let ctx = egui::Context::default();
-        crate::gui::theme::build_fonts(&ctx, "", false);
-        let msg = text_message("chạy reactive nhé", false, &[]);
-        let frame = |events| draw_bubble(&ctx, &msg, 700.0, None, events);
-        let move_to = |pos| {
-            for _ in 0..3 {
-                frame(vec![egui::Event::PointerMoved(pos)]);
-            }
-            frame(vec![])
-        };
-        let click = |pos| {
-            let button = |pressed| egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            };
-            frame(vec![egui::Event::PointerMoved(pos), button(true), button(false)]).2
-        };
-        frame(vec![]);
-        let (output, _, _) = frame(vec![]);
-        let (output, texts, _) = move_to(text_rect(&output, "chạy reactive nhé").center());
-        assert!(!texts.iter().any(|(t, _)| t == "👍"), "closed until the heart is hovered");
-
-        let (output, texts, _) = move_to(text_rect(&output, "❤").center());
-        assert!(texts.iter().any(|(t, _)| t == "👍"), "{texts:?}");
-        assert!(!texts.iter().any(|(t, _)| t == "👌"), "{texts:?}");
-        let plus = text_rect(&output, lucide::PLUS).center();
-        let (_, texts, _) = move_to(plus);
-        assert!(texts.iter().any(|(t, _)| t == "👍"), "stays open under the pointer");
-        assert!(click(plus).is_none());
-        let (output, texts, _) = move_to(plus);
-        for (emoji, _) in MORE_REACTIONS {
-            assert!(texts.iter().any(|(t, _)| t == emoji), "{emoji} missing");
-        }
-        let ok = text_rect(&output, "👌").center();
-        move_to(ok);
-        assert!(matches!(click(ok), Some(BubbleAction::React("👌"))));
-
-        let (_, texts, _) = move_to(Pos2::new(690.0, 195.0));
-        assert!(!texts.iter().any(|(t, _)| t == "👍"), "closed after choosing");
-    }
-
-    #[test]
-    fn picker_stays_on_screen_and_keeps_its_plus_button_in_place() {
-        let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(420.0, 400.0));
-        for y in [10.0, 100.0, 190.0, 300.0, 360.0] {
-            for x in [8.0, 150.0, 290.0] {
-                let bar = Rect::from_min_size(Pos2::new(x, y), Vec2::new(119.0, 28.0));
-                let [closed, open] = [false, true].map(|e| ReactionPicker::place(bar, bounds, e));
-                assert!(bounds.contains_rect(open.rect), "{bar:?} {:?}", open.rect);
-                assert!(!open.rect.intersects(bar));
-                assert_eq!(closed.quick_cell(6), open.quick_cell(6));
-                assert!(open.rect.contains_rect(open.more_cell(MORE_REACTIONS.len() - 1)));
-            }
-        }
-    }
-
-    #[test]
-    fn file_card_keeps_four_buttons_and_time_on_their_rows() {
-        let ctx = egui::Context::default();
-        ThemePalette::light().apply_to_ctx_with_anim(&ctx, false, 1.0);
-        crate::gui::theme::build_fonts(&ctx, "", false);
-        for outgoing in [false, true] {
-            let msg = word_message(outgoing);
-            let _ = draw_bubble(&ctx, &msg, 700.0, None, vec![]);
-            let (_, texts, _) = draw_bubble(&ctx, &msg, 700.0, None, vec![]);
-            let row = [" Mở", "Lưu về máy", "Xem trước", "Mở thư mục"].map(|b| centre_of(&texts, b));
-            for pair in row.windows(2) {
-                assert!((pair[0].y - pair[1].y).abs() < 1.0, "one button row: {texts:?}");
-                assert!(pair[0].x < pair[1].x, "button order: {texts:?}");
-            }
-            let time = if outgoing { "14:03 · Đã nhận" } else { "14:03" };
-            let kind = centre_of(&texts, "Tài liệu Word · DOCX");
-            assert!((centre_of(&texts, time).y - kind.y).abs() < 2.0, "time beside the type: {texts:?}");
-        }
-    }
-
-    #[test]
-    fn file_card_buttons_ask_where_to_save_and_reveal() {
-        let ctx = egui::Context::default();
-        crate::gui::theme::build_fonts(&ctx, "", false);
-        let msg = word_message(false);
-        let saved = std::path::Path::new("D:/Hợp đồng/PLHĐ.docx");
-        let _ = draw_bubble(&ctx, &msg, 700.0, Some(saved), vec![]);
-        let (_, texts, _) = draw_bubble(&ctx, &msg, 700.0, Some(saved), vec![]);
-        centre_of(&texts, "Đã lưu · D:/Hợp đồng");
-        let click = |label: &str| {
-            let pos = centre_of(&texts, label);
-            let button = |pressed| egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            };
-            let events = vec![egui::Event::PointerMoved(pos), button(true), button(false)];
-            draw_bubble(&ctx, &msg, 700.0, Some(saved), events).2
-        };
-        assert!(matches!(
-            click("Lưu về máy"),
-            Some(BubbleAction::SaveFileAs { url, file_name })
-                if url.ends_with("plhd.docx") && file_name == "PLHĐ 02_1800_VCLASS.docx"
-        ));
-        assert!(matches!(
-            click("Mở thư mục"),
-            Some(BubbleAction::RevealFile { is_media: false, .. })
-        ));
-    }
-
-    #[test]
-    fn clipboard_paste_gate_deduplicates_win32_edge_then_egui_paste() {
-        let mut gate = ClipboardPasteGate::default();
-        assert!(gate.poll(true, 10.000, false, Some(true)));
-        assert!(!gate.poll(true, 10.016, true, Some(true)));
-        assert!(!gate.poll(true, 10.032, true, Some(false)));
-    }
-
-    #[test]
-    fn clipboard_paste_gate_deduplicates_egui_paste_then_win32_edge() {
-        let mut gate = ClipboardPasteGate::default();
-        assert!(gate.poll(true, 20.000, true, Some(false)));
-        assert!(!gate.poll(true, 20.016, false, Some(true)));
-        assert!(!gate.poll(true, 20.050, false, Some(true)));
-    }
-
-    #[test]
-    fn clipboard_paste_gate_allows_second_deliberate_paste_after_window() {
-        let mut gate = ClipboardPasteGate::default();
-        assert!(gate.poll(true, 30.000, false, Some(true)));
-        assert!(!gate.poll(true, 30.016, true, Some(true)));
-        assert!(!gate.poll(true, 30.100, false, Some(false)));
-        assert!(gate.poll(true, 30.300, false, Some(true)));
-    }
-
-    #[test]
-    fn clipboard_paste_gate_resets_win32_edge_when_unfocused() {
-        let mut gate = ClipboardPasteGate::default();
-        assert!(gate.poll(true, 40.000, false, Some(true)));
-        assert!(!gate.poll(false, 40.100, false, None));
-        assert!(gate.poll(true, 40.400, false, Some(true)));
-    }
-
-    #[test]
-    fn clipboard_paste_ignores_key_repeat_events() {
-        let ctx = egui::Context::default();
-        let ctrl_v = |repeat| egui::Event::Key {
-            key: Key::V,
-            physical_key: Some(Key::V),
-            pressed: true,
-            repeat,
-            modifiers: egui::Modifiers {
-                ctrl: true,
-                ..Default::default()
-            },
-        };
-        let mut first = false;
-        ctx.run_pass(
-            egui::RawInput {
-                focused: true,
-                time: Some(50.0),
-                events: vec![ctrl_v(false)],
-                ..Default::default()
-            },
-            |ctx| {
-                first = ctx.input(egui_paste_event_triggered);
-            },
-        )
-            .drop_without_applying_deltas();
-        assert!(first, "initial Ctrl+V press must trigger");
-
-        let mut repeated = true;
-        ctx.run_pass(
-            egui::RawInput {
-                focused: true,
-                time: Some(50.4),
-                events: vec![ctrl_v(true)],
-                ..Default::default()
-            },
-            |ctx| {
-                repeated = ctx.input(egui_paste_event_triggered);
-            },
-        )
-            .drop_without_applying_deltas();
-        assert!(!repeated, "OS key-repeat Ctrl+V must not re-trigger paste");
-    }
-
-    #[test]
-    fn clipboard_paste_triggers_on_macos_cmd_v() {
-        let ctx = egui::Context::default();
-        let cmd_v = egui::Event::Key {
-            key: Key::V,
-            physical_key: Some(Key::V),
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers {
-                command: true,
-                mac_cmd: true,
-                ctrl: false,
-                ..Default::default()
-            },
-        };
-        let mut triggered = false;
-        ctx.run_pass(
-            egui::RawInput {
-                focused: true,
-                time: Some(60.0),
-                events: vec![cmd_v],
-                ..Default::default()
-            },
-            |ctx| {
-                triggered = ctx.input(egui_paste_event_triggered);
-            },
-        )
-            .drop_without_applying_deltas();
-        assert!(triggered, "macOS Cmd+V press must trigger clipboard paste");
-    }
-
-    #[test]
-    fn classify_and_preview_doc_handles_size_suffixed_outgoing_titles() {
-        let pdf_msg = ChatMessage {
-            id: "pdf-1".to_string(),
-            text: "[Tập tin] Flight Booking CTA Preference Test Report.pdf".to_string(),
-            kind: crate::message_model::MessageKind::File,
-            link_url: Some("https://cdn.example.com/flight.pdf".to_string()),
-            link_title: Some("Flight Booking CTA Preference Test Report.pdf (183.1 KB)".to_string()),
-            link_src: Some("Tập tin Zalo".to_string()),
-            ..Default::default()
-        };
-        assert!(matches!(classify_attachment(&pdf_msg), Some(AttachmentKind::Pdf)));
-
-        let ppt_msg = ChatMessage {
-            id: "ppt-1".to_string(),
-            text: "[Tập tin] 4B-Trees2.ppt".to_string(),
-            kind: crate::message_model::MessageKind::File,
-            link_url: Some("https://cdn.example.com/trees.ppt".to_string()),
-            link_title: Some("4B-Trees2.ppt (1.4 MB)".to_string()),
-            link_src: Some("Tập tin Zalo".to_string()),
-            ..Default::default()
-        };
-        assert!(matches!(classify_attachment(&ppt_msg), Some(AttachmentKind::PowerPoint)));
-
-        assert!(previewable_ext("Flight Booking CTA Preference Test Report.pdf"));
-        assert!(previewable_ext("Flight Booking CTA Preference Test Report.pdf (183.1 KB)"));
-        assert!(previewable_ext("4B-Trees2.ppt"));
-        assert!(previewable_ext("4B-Trees2.ppt (1.4 MB)"));
-        assert!(!previewable_ext("pdf"));
-
-        let resolved_ppt = crate::chat::resolve_attachment_file_name(
-            ppt_msg.link_title.as_deref(),
-            &ppt_msg.text,
-            ppt_msg.link_url.as_deref().unwrap_or_default(),
-        );
-        assert_eq!(resolved_ppt, "4B-Trees2.ppt");
-
-        let ctx = egui::Context::default();
-        let palette = ThemePalette::dark();
-        let mut output = ctx.run_pass(egui::RawInput::default(), |ctx| {
-            ctx.root_ui(|root| egui::CentralPanel::default().show(root, |ui| {
-                let _ = render_doc_card(
-                    ui,
-                    &ppt_msg,
-                    classify_attachment(&ppt_msg).expect("classified ppt"),
-                    &resolved_ppt,
-                    Color32::WHITE,
-                    &palette,
-                    DocumentPreview {
-                        preview: None,
-                        preview_page: None,
-                        preview_loading: false,
-                        preview_error: None,
-                        saved_path: None,
-                        time_note: None,
-                    },
-                );
-            }));
-        });
-        output.textures_delta.clear();
-        let texts: Vec<String> = output
-            .shapes
-            .iter()
-            .filter_map(|clip| match &clip.shape {
-                egui::Shape::Text(shape) => Some(shape.galley.text().to_string()),
-                _ => None,
-            })
-            .collect();
-        assert!(
-            texts.iter().any(|t| t == "Bài thuyết trình PPT"),
-            "expected PowerPoint subtitle, got {texts:?}"
-        );
-        assert!(
-            texts.iter().any(|t| t.ends_with("Xem trước")),
-            "expected Xem trước button, got {texts:?}"
-        );
-        assert!(
-            !texts.iter().any(|t| t.contains("4 MB)")),
-            "must not leak truncated size as extension, got {texts:?}"
-        );
     }
 }
 

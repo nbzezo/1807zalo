@@ -2548,7 +2548,7 @@ impl ZaloGuiApp {
 
 /// Geometry calculated for [`ZaloGuiApp::render_sticker_picker_popover`].
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct StickerPopoverLayout {
+pub struct StickerPopoverLayout {
     pub rect: Rect,
     pub cols: usize,
     pub cell_size: f32,
@@ -2556,7 +2556,7 @@ pub(super) struct StickerPopoverLayout {
 }
 
 /// Compute non-clipping popover bounds anchored above `composer_rect` within `screen_rect`.
-pub(super) fn compute_sticker_popover_layout(
+pub fn compute_sticker_popover_layout(
     screen_rect: Rect,
     composer_rect: Rect,
     expanded: bool,
@@ -2828,46 +2828,3 @@ const EMOJI_CATEGORIES: &[(&str, &[&str])] = &[
         ],
     ),
 ];
-
-#[cfg(test)]
-mod sticker_popover_layout_tests {
-    use super::compute_sticker_popover_layout;
-    use eframe::egui::{Pos2, Rect, Vec2};
-
-    #[test]
-    fn compact_layout_uses_4_cols_inside_standard_window() {
-        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1020.0, 700.0));
-        let composer = Rect::from_min_size(Pos2::new(362.0, 616.0), Vec2::new(658.0, 84.0));
-        let layout = compute_sticker_popover_layout(screen, composer, false);
-        assert_eq!(layout.cols, 4);
-        assert!(layout.rect.bottom() <= composer.top());
-        assert!(layout.rect.left() >= screen.left() + 8.0);
-        assert!(layout.rect.right() <= screen.right() - 8.0);
-        assert!(layout.rect.top() >= screen.top() + 44.0);
-    }
-
-    #[test]
-    fn expanded_layout_uses_6_cols_and_grows_within_screen() {
-        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1020.0, 700.0));
-        let composer = Rect::from_min_size(Pos2::new(362.0, 616.0), Vec2::new(658.0, 84.0));
-        let compact = compute_sticker_popover_layout(screen, composer, false);
-        let expanded = compute_sticker_popover_layout(screen, composer, true);
-        assert_eq!(expanded.cols, 6);
-        assert!(expanded.rect.width() > compact.rect.width());
-        assert!(expanded.rect.height() >= compact.rect.height());
-        assert!(expanded.rect.right() <= screen.right() - 8.0);
-        assert!(expanded.rect.top() >= screen.top() + 44.0);
-    }
-
-    #[test]
-    fn narrow_pane_layout_never_clips_or_overflows() {
-        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(480.0, 360.0));
-        let composer = Rect::from_min_size(Pos2::new(68.0, 286.0), Vec2::new(412.0, 74.0));
-        let layout = compute_sticker_popover_layout(screen, composer, false);
-        assert!(layout.rect.left() >= screen.left() + 8.0);
-        assert!(layout.rect.right() <= screen.right() - 8.0);
-        assert!(layout.rect.top() >= screen.top() + 44.0);
-        assert!(layout.cols >= 3);
-        assert!(layout.cell_size >= 52.0);
-    }
-}

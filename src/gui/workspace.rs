@@ -24,22 +24,22 @@ fn composer_text_lines(ui: &egui::Ui, text: &str, input_w: f32) -> usize {
 
 /// Base height reserved below the message stream for the composer
 /// (outer margins + input row + gap + tool row + frame padding + stroke clearance).
-pub(crate) const COMPOSER_BASE_HEIGHT: f32 = 118.0;
+pub const COMPOSER_BASE_HEIGHT: f32 = 118.0;
 
 /// Exact horizontal width budgets for the message composer so its box never overflows `central_rect`.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct ComposerLayoutMetrics {
-    pub(crate) outer_w: f32,
-    pub(crate) frame_pad_x: f32,
-    pub(crate) comp_inner_w: f32,
-    pub(crate) row_pad_x: f32,
-    pub(crate) row_inner_w: f32,
-    pub(crate) input_w: f32,
-    pub(crate) text_desired_w: f32,
+pub struct ComposerLayoutMetrics {
+    pub outer_w: f32,
+    pub frame_pad_x: f32,
+    pub comp_inner_w: f32,
+    pub row_pad_x: f32,
+    pub row_inner_w: f32,
+    pub input_w: f32,
+    pub text_desired_w: f32,
 }
 
 /// Computes bounded horizontal widths for the composer frame, the box inside it, and the input field.
-pub(crate) fn compute_composer_layout(central_w: f32) -> ComposerLayoutMetrics {
+pub fn compute_composer_layout(central_w: f32) -> ComposerLayoutMetrics {
     let outer_w = if central_w.is_finite() && central_w > 0.0 {
         central_w
     } else {
@@ -14475,41 +14475,3 @@ const DOWNLOAD_NOTICES_MAX_HEIGHT: f32 = 132.0;
 
 /// Height of one download notice row, so a single notice never fills the whole stack.
 const DOWNLOAD_NOTICE_ROW_HEIGHT: f32 = 44.0;
-
-#[cfg(test)]
-mod composer_layout_tests {
-    use super::*;
-
-    #[test]
-    fn composer_layout_stays_within_central_bounds_across_widths() {
-        let cases = [652.5_f32, 1100.0, 320.0, 220.0, 100.0, 0.0, f32::NAN];
-
-        for central_w in cases {
-            let m = compute_composer_layout(central_w);
-            assert!(m.outer_w > 0.0 && m.outer_w.is_finite());
-            assert!(
-                m.comp_inner_w + 2.0 * m.frame_pad_x <= m.outer_w + 1e-3,
-                "comp_inner_w overflows outer_w for central_w={central_w}"
-            );
-            assert!(
-                m.row_inner_w + 2.0 * m.row_pad_x <= m.comp_inner_w + 1e-3,
-                "row_inner_w overflows comp_inner_w for central_w={central_w}"
-            );
-            assert!(
-                m.input_w <= m.row_inner_w + 1e-3,
-                "input_w overflows row_inner_w for central_w={central_w}"
-            );
-            if m.input_w >= 8.0 {
-                assert!(
-                    m.text_desired_w + 8.0 <= m.input_w + 1e-3,
-                    "text_desired_w overflows input_w for central_w={central_w}"
-                );
-            }
-        }
-
-        let standard = compute_composer_layout(652.5);
-        assert!((standard.comp_inner_w - 624.5).abs() < 1e-3);
-        assert!((standard.row_inner_w - 608.5).abs() < 1e-3);
-        const { assert!(COMPOSER_BASE_HEIGHT >= 116.0) };
-    }
-}
