@@ -96,12 +96,14 @@ Trên macOS và Linux, mở app từ menu ứng dụng hay từ terminal ở b�
     - Mặc định chỉ tự lưu tệp của tin đến hoặc gửi **từ lúc bật**. Chat cá nhân và nhóm trong mục **Ưu tiên** tự lưu; mục **Khác** hỏi một lần. Nếu không chia hai mục, chat cá nhân tự lưu còn nhóm thì hỏi.
     - Đổi riêng từng cuộc trò chuyện trong **Thông tin hội thoại → Lưu tệp lên Drive**. **Luôn lưu** lấy cả các tệp cũ còn tải được từ Zalo.
     - Tệp lớn hơn 100 MB được hỏi trước; đổi ngưỡng và cách xử lý trong Cài đặt.
-    - Tệp đã lên Drive có dòng **Trên Drive** dưới tin. Bấm mở, phát hoặc lưu như bình thường: ứng dụng dùng bản trên máy trước, rồi tới Drive, sau cùng là Zalo. Không cần nhập lại mật khẩu. Bấm **Dừng** để hủy tải.
+    - Thẻ tài liệu luôn cho biết tệp đã lên Drive hay chưa. Tệp chưa lưu có nút **Lưu lên Drive** trên thẻ; với ảnh, video và tin thoại, nút hiện khi rê chuột. Nếu chưa bật tính năng, nút này dẫn tới phần thiết lập và tệp được lưu sau khi bật xong.
+    - **Thông tin hội thoại** cho biết bao nhiêu tệp đang chờ. Bấm **Tải lên ngay** để không phải đợi lịch; tệp lớn vẫn được hỏi trước.
+    - Tệp đã lên Drive có dòng **Trên Drive**. Bấm mở, phát hoặc lưu như bình thường: ứng dụng dùng bản trên máy trước, rồi tới Drive, sau cùng là Zalo. Không cần nhập lại mật khẩu. Bấm **Dừng** để hủy tải.
     - Ảnh cũ không còn trên Zalo hiện ô **Ảnh nằm trên Google Drive**; nhấn vào để tải về. Ứng dụng không tự tải các ảnh này khi bạn cuộn qua.
     - Tệp có thể chạy chương trình (như `.exe`, `.bat`) không được mở thẳng; ứng dụng chỉ mở thư mục chứa tệp.
     - **Giữ bản trên máy sau khi đã lên Drive:** 30 ngày (mặc định), 7 ngày, xóa ngay hoặc không xóa, tính từ lần mở gần nhất; mở lại là tính lại từ đầu. **Xóa ngay** nghĩa là khoảng một giờ sau khi mở. Áp dụng cho video, tin thoại và tài liệu mà ứng dụng tải về để mở. Ứng dụng chỉ xóa khi Drive còn đúng tệp đó và đã có bản sao lưu chứa khóa mở tệp. Tệp chưa lên Drive, thư mục tải về và tệp gốc bạn đã gửi không bị đụng tới.
-    - Muốn giữ hẳn một tệp trên máy, mở tệp một lần, rồi bấm chuột phải vào tin và chọn **Luôn giữ trên máy**.
-    - **Quản lý dung lượng…** cho biết kho tệp chiếm bao nhiêu theo loại, cuộc trò chuyện và tháng gửi, và chỗ còn trống trên Drive. Bấm **Xóa…** ở một tháng để lấy lại chỗ. Ứng dụng nói rõ bao nhiêu tệp không còn trên máy, và có nút **Tải về máy trước**. Tệp đã xóa không tự tải lên lại.
+    - Muốn giữ hẳn một tệp trên máy, bấm chuột phải vào tin và chọn **Luôn giữ trên máy**, hoặc **Tải về và luôn giữ trên máy** nếu tệp chỉ còn trên Drive.
+    - **Quản lý dung lượng…** cho biết kho tệp chiếm bao nhiêu theo loại, cuộc trò chuyện và tháng gửi, và chỗ còn trống trên Drive. Bấm **Xóa…** ở một tháng để lấy lại chỗ. Ứng dụng nói rõ bao nhiêu tệp không còn trên máy, và có nút **Tải về máy trước**. Tệp đã xóa không tự tải lên lại. Ô chọn bên cạnh mỗi cuộc trò chuyện đổi cách lưu của riêng cuộc trò chuyện đó.
     - Khi Drive đầy, ứng dụng ngừng tải lên và báo trong Cài đặt; không tệp đang chờ nào bị xóa.
     - Khi bạn thu hồi tin đã gửi, hoặc tin tự xóa, tệp trên Drive cũng bị xóa nếu không còn tin nào dùng.
     - Máy thứ hai cần khôi phục bản sao lưu trước khi bật, để dùng chung khóa.

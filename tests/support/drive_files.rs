@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use rusqlite::Connection;
 use zalo_rust::drive_fetch::{self, Wanted};
 use zalo_rust::drive_local::{self, Sweep, Swept};
-use zalo_rust::drive_store::{self, Choice, FileState, FileStore, Inbox, Item, Keep, Kind, Large, Origin, Rule, Scope, When};
+use zalo_rust::drive_store::{self, Choice, FileState, FileStore, Inbox, Item, Keep, Kind, Large, Origin, Row, RowState, Rule, Scope, When};
 use zalo_rust::drive_sync::{is_due, FetchError, Sync, EXPIRED};
 use zalo_rust::local_backup::{apply_pending_in, restore};
 use zalo_rust::store::{MessageStore, StoredMessage};
@@ -207,7 +207,8 @@ fn a_new_machine_opens_the_files_after_a_restore_only() {
     let backup = runtime().block_on(google.drive(REFRESH).list(UIN, None)).unwrap().remove(0);
     let file = new.root.path().join("tải.1807backup");
     runtime().block_on(google.drive(REFRESH).download(&backup.id, &file, &|_, _| {})).unwrap();
-    restore(&new.paths(), UIN, &file, PASSWORD, &AtomicBool::new(false), &|_| {}).unwrap();
+    let done = restore(&new.paths(), UIN, &file, PASSWORD, &AtomicBool::new(false), &|_| {}).unwrap();
+    assert!(done.threads > 0 && done.drive_files > 0, "{done:?}");
     let key = serde_json::to_value(load(&old.accounts(), UIN).unwrap().files).unwrap()["keys"][0].to_string();
     for entry in walk(new.root.path()) {
         let raw = std::fs::read(&entry).unwrap();
@@ -827,4 +828,88 @@ fn days_left_count_down_to_the_cleanup() {
     assert_eq!(drive_local::days_left(&store, 1000, 1000 + 29 * DAY + 5), Some(1));
     assert_eq!(drive_local::days_left(&store, 1000, 1000 + 90 * DAY), Some(1));
     assert_eq!(drive_local::days_left(&store_with(|s| s.keep = Keep::Forever), 0, 0), None);
+}
+
+#[test]
+fn the_files_of_one_conversation_go_up_without_waiting_for_the_schedule() {
+    let (google, machine) = (FakeGoogle::start(), Machine::new());
+    machine.keep_files();
+    update(&machine.accounts(), UIN, |c| (c.files.when, c.files.large_mb) = (When::Manual, 1)).unwrap();
+    machine.receive(&[
+        message("1", "an", "share.file", TS),
+        message("2", "an", "chat.photo", TS + 1),
+        message("lớn", "an", "chat.video", TS + 2),
+        message("4", "bình", "share.file", TS + 3),
+    ]);
+    let big = vec![7u8; 2 * 1024 * 1024];
+    let zalo = Zalo::with(&[("1", b"mot"), ("2", b"hai"), ("lớn", &big), ("4", b"bon")]);
+    let (conn, store) = (machine.conn(), load(&machine.accounts(), UIN).unwrap().files);
+    let waiting = drive_store::queued(&conn, &store, "an", Scope::New).unwrap();
+    assert_eq!(waiting.len(), 3);
+    assert!(waiting.values().all(|asked| !asked), "nobody asked for them");
+    assert!(drive_store::queued(&conn, &store, "an", Scope::Ask).unwrap().is_empty());
+
+    drive_store::request_queued(&conn, &store, "an", Scope::New).unwrap();
+    assert_eq!(machine.sync(&google, &zalo, false).unwrap(), 2);
+    let seen = states(&conn, "an");
+    assert_eq!(seen["lớn"], FileState::Waiting { bytes: Some(big.len() as u64), error: String::new() });
+    assert!(drive_store::queued(&conn, &store, "an", Scope::New).unwrap().is_empty(), "a large file asks first");
+    assert!(matches!(states(&conn, "bình")["4"], FileState::Waiting { .. }), "other conversations wait");
+    let scope = |_: &str, _| Scope::Ask;
+    assert_eq!(drive_store::totals(&conn, &store, &scope).unwrap().waiting, 0);
+
+    drive_store::request(&conn, "lớn").unwrap();
+    assert_eq!(drive_store::queued(&conn, &store, "an", Scope::Never).unwrap(), HashMap::from([("lớn".into(), true)]));
+}
+
+#[test]
+fn refusing_a_conversation_drops_what_was_asked_for_it() {
+    let db = memory(&[message("1", "an", "share.file", TS), message("2", "an", "share.file", TS + 1)]);
+    let store = store();
+    drive_store::request(&db.conn, "1").unwrap();
+    drive_store::request_queued(&db.conn, &store, "an", Scope::New).unwrap();
+    assert_eq!(drive_store::queued(&db.conn, &store, "an", Scope::Never).unwrap().len(), 2);
+    drive_store::set_choice(&db.conn, "an", Some(Choice::Never)).unwrap();
+    let left = drive_store::queued(&db.conn, &store, "an", Scope::Never).unwrap();
+    assert_eq!(left, HashMap::from([("1".into(), true)]), "a file asked for by itself still goes up");
+}
+
+#[test]
+fn every_file_says_where_it_is() {
+    let waiting = |bytes, error: &str| FileState::Waiting { bytes, error: error.into() };
+    let skipped = |error: &str| FileState::Skipped { error: error.into() };
+    let files = drive_store::ThreadFiles {
+        files: HashMap::from([
+            ("trên Drive".to_owned(), FileState::Stored { bytes: 5 }),
+            ("mới".to_owned(), waiting(Some(7), "")),
+            ("chờ".to_owned(), waiting(None, "")),
+            ("đã hỏi".to_owned(), waiting(None, "")),
+            ("lỗi".to_owned(), waiting(None, "mất kết nối")),
+            ("bỏ qua".to_owned(), skipped("")),
+            ("hết hạn".to_owned(), skipped(EXPIRED)),
+            ("lớn".to_owned(), waiting(Some(200 * 1024 * 1024), "")),
+        ]),
+        queued: HashMap::from([("chờ".to_owned(), false), ("đã hỏi".to_owned(), true)]),
+        ..Default::default()
+    };
+    let daily = store_with(|s| s.when = When::Daily);
+    let state = |store: &FileStore, ids: &[&str]| files.row(Some(store), ids).map(|row| row.state);
+    assert_eq!(state(&daily, &["trên Drive"]), Some(RowState::Stored));
+    assert_eq!(state(&daily, &["mới"]), Some(RowState::Missing));
+    assert_eq!(state(&daily, &["bỏ qua"]), Some(RowState::Missing));
+    assert_eq!(state(&daily, &["chờ"]), Some(RowState::Queued { soon: false }));
+    assert_eq!(state(&store(), &["chờ"]), Some(RowState::Queued { soon: true }));
+    assert_eq!(state(&daily, &["đã hỏi"]), Some(RowState::Queued { soon: true }));
+    assert_eq!(state(&daily, &["lỗi"]), Some(RowState::Failed("mất kết nối".into())));
+    assert_eq!(state(&daily, &["hết hạn"]), Some(RowState::Expired));
+    assert_eq!(state(&daily, &["lớn"]), Some(RowState::Large));
+    assert_eq!(state(&daily, &["chữ"]), None, "a message without a file has no line");
+
+    let album = files.row(Some(&daily), &["trên Drive", "mới", "hết hạn"]).unwrap();
+    let wanted = Row { state: RowState::Missing, ids: vec!["mới".into()], stored: 1, total: 3, bytes: Some(7) };
+    assert_eq!(album, wanted, "only what can still be stored is offered");
+    assert_eq!(state(&daily, &["trên Drive", "hết hạn"]), Some(RowState::Expired));
+    let off = files.row(None, &["lỗi"]).unwrap();
+    assert_eq!((off.state, off.ids), (RowState::Missing, vec!["lỗi".to_owned()]), "the store is off");
+    assert_eq!(files.row(None, &["trên Drive"]).unwrap().state, RowState::Stored);
 }

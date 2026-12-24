@@ -18,7 +18,7 @@ use crate::auto_backup::{AutoBackupView, Destination};
 use crate::drive_backup::RECONNECT;
 use crate::drive_fetch::{self, Found, Wanted};
 use crate::drive_local::{self, Swept};
-use crate::drive_store::{self, Choice, FileState, FileStore, Inbox, Item, Keep, Large, Origin, Rule, Scope, ThreadFiles, Totals, When};
+use crate::drive_store::{self, Choice, FileState, FileStore, Inbox, Item, Keep, Large, Origin, RowState, Rule, Scope, ThreadFiles, Totals, When};
 use crate::drive_sync::{FetchError, Sync, Uploading};
 use crate::session::Session;
 use crate::storage_manager::format_bytes;
@@ -31,6 +31,8 @@ const KEPT_HERE: &str = "drive_files_kept_here";
 /// Egui data slot with the messages of the open chat whose file is on Drive.
 const ON_DRIVE: &str = "drive_stored_messages";
 const OFFLINE: &str = "Không có mạng. Tệp này nằm trên Drive, hãy thử lại khi có mạng";
+const KEPT: &str = "Tệp sẽ luôn được giữ trên máy này";
+const LARGE_HINT: &str = "Đổi cách xử lý tệp lớn trong Cài đặt → Sao lưu.";
 /// Pause between two looks at the waiting files.
 const TICK: Duration = Duration::from_secs(30);
 /// Seconds between two looks for copies kept long enough.
@@ -283,6 +285,31 @@ async fn open_document(
     Ok(target)
 }
 
+/// Fetch the file of a message from Drive into the folder of its copies, marked to stay there.
+async fn keep_here(uin: &str, msg_id: &str, title: String, ts: i64) -> Result<(), String> {
+    const GONE: &str = "Tệp không còn trên Google Drive";
+    let db = PathBuf::from(crate::store::db_path_for_account(uin));
+    let pin = |on: bool| drive_local::set_pinned(&drive_store::connect(&db)?, msg_id, on);
+    let explain = |e: anyhow::Error| crate::local_backup::user_message(&e);
+    let ask = Ask::message("", msg_id);
+    let found = drive_store::connect(&db).and_then(|conn| drive_fetch::find(&conn, &ask.wanted)).map_err(explain)?.ok_or(GONE)?;
+    let dir = opened_dir(uin, &found);
+    tokio::fs::create_dir_all(&dir).await.map_err(|e| format!("Không tạo được thư mục: {e}"))?;
+    pin(true).map_err(explain)?;
+    let kind = found.kind;
+    let saved = match opened_copy(uin, &found) {
+        Some(_) => Ok(()),
+        None => {
+            let name = move |head: &[u8], _: &_| worker::stored_file_name(head, kind, &title, "", ts);
+            save_in_folder(ask, dir, name).await.and_then(|saved| saved.map(|_| ()).ok_or_else(|| GONE.to_owned()))
+        }
+    };
+    if saved.is_err() {
+        let _ = pin(false);
+    }
+    saved
+}
+
 /// Whether the file of this message in the open chat is on Drive.
 pub(super) fn is_on_drive(ctx: &egui::Context, msg_id: &str) -> bool {
     ctx.data(|d| d.get_temp::<Arc<HashSet<String>>>(Id::unique(ON_DRIVE)))
@@ -338,18 +365,27 @@ pub enum DriveFilesEvent {
     Picture { key: String, url: String, error: Option<String> },
     /// A video or voice message, by its link, could not be had from anywhere.
     PlaybackFailed { url: String, error: String },
+    /// A file was fetched to stay on this machine.
+    Kept(Result<(), String>),
 }
+
+/// What the tabs were read from: their revision, whether there are two, whether they are known.
+type InboxRev = (u64, bool, bool);
 
 /// State of the signed-in account.
 #[derive(Default)]
 pub(super) struct DriveFiles {
     inbox_known: bool,
     /// What [`INBOX`] was last made from.
-    inbox_rev: Option<(u64, bool, bool)>,
+    inbox_rev: Option<InboxRev>,
     /// Bumped when stored files or choices change.
     rev: u64,
     thread: Option<(String, Arc<ThreadFiles>)>,
-    asked: Option<(String, u64, u64)>,
+    asked: Option<(String, u64, u64, Option<InboxRev>)>,
+    /// Files whose upload waits for the store to be set up.
+    setup: Option<Vec<String>>,
+    /// Turn the store on as soon as backups run on Drive.
+    turn_on: bool,
     totals: Option<Totals>,
     totals_rev: Option<u64>,
     error: Option<String>,
@@ -621,19 +657,130 @@ pub(super) fn is_uploadable(ctx: &egui::Context, msg_id: &str) -> bool {
 /// A change of the settings picked on the card.
 type Change = Box<dyn FnOnce(&mut FileStore)>;
 
-/// What the line under a file asks for.
-pub(super) enum FileLineAction {
-    Upload,
-    Skip,
+/// What the line of a file asks for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FileLineAction {
+    /// Put the files of these messages on Drive.
+    Upload(Vec<String>),
+    /// Leave the files of these messages out, also while one goes up.
+    Skip(Vec<String>),
     /// Stop bringing back the files of these messages.
     Stop(Vec<String>),
 }
 
-/// What the chat needs to draw the line under each file.
+/// The button that goes with a [`Status`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Offer {
+    Upload,
+    /// Upload or leave out a large file.
+    Large,
+    Retry,
+    StopUpload,
+    StopFetch,
+}
+
+impl Offer {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Upload | Self::Large => "Lưu lên Drive",
+            Self::Retry => "Thử lại",
+            Self::StopUpload | Self::StopFetch => "Dừng",
+        }
+    }
+
+    fn action(self, ids: Vec<String>) -> FileLineAction {
+        match self {
+            Self::Upload | Self::Large | Self::Retry => FileLineAction::Upload(ids),
+            Self::StopUpload => FileLineAction::Skip(ids),
+            Self::StopFetch => FileLineAction::Stop(ids),
+        }
+    }
+}
+
+/// Where the files of one message or album are.
+pub(super) struct Status {
+    icon: &'static str,
+    pub(super) line: String,
+    color: Color32,
+    offer: Option<Offer>,
+    /// Messages the button works on.
+    ids: Vec<String>,
+}
+
+impl Status {
+    /// Icon and line, for a row that has no room for the button's label.
+    pub(super) fn text(&self) -> RichText {
+        RichText::new(format!("{} {}", self.icon, self.line)).role(TextRole::Caption).color(self.color)
+    }
+
+    /// The upload of the file, when it is the thing to do.
+    pub(super) fn upload(&self) -> Option<FileLineAction> {
+        let offer = self.offer.filter(|offer| matches!(offer, Offer::Upload | Offer::Large | Offer::Retry))?;
+        Some(offer.action(self.ids.clone()))
+    }
+}
+
+/// Egui data slot with the [`FileLines`] of the open chat, for the document cards.
+const LINES: &str = "drive_file_lines";
+
+/// What the chat needs to draw the line of each file.
 pub(super) struct FileLines {
-    store: FileStore,
+    /// `None` while the store is off.
+    store: Option<FileStore>,
     files: Arc<ThreadFiles>,
     uploading: Option<Uploading>,
+    /// Messages whose card already shows the line.
+    in_card: Mutex<HashSet<String>>,
+}
+
+/// Lines of the open chat.
+pub(super) fn lines(ctx: &egui::Context) -> Option<Arc<FileLines>> {
+    ctx.data(|d| d.get_temp::<Arc<FileLines>>(Id::unique(LINES)))
+}
+
+/// Last row of a document card: where the file is and what can be done about it.
+pub(super) fn card_line(ui: &mut egui::Ui, pal: &ThemePalette, msg_id: &str) -> Option<FileLineAction> {
+    let lines = lines(ui.ctx())?;
+    let status = lines.status(pal, &[msg_id])?;
+    locked(&lines.in_card).insert(msg_id.to_owned());
+    let mut action = None;
+    ui.add_space(6.0);
+    let (line, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(line, CornerRadius::ZERO, pal.border);
+    ui.add_space(4.0);
+    let row = Vec2::new(ui.available_width(), 28.0);
+    ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if let Some(offer) = status.offer {
+            let (ink, fill) = if matches!(offer, Offer::StopUpload | Offer::StopFetch) {
+                (pal.text_primary, pal.bg_elevated)
+            } else {
+                (pal.primary_hover, pal.soft_tint(pal.primary))
+            };
+            let label = match offer {
+                Offer::Upload | Offer::Large => format!("{} {}", lucide::CLOUD_UPLOAD, offer.label()),
+                _ => offer.label().to_owned(),
+            };
+            let button = egui::Button::new(RichText::new(label).role(TextRole::Label).color(ink).strong())
+                .fill(fill)
+                .corner_radius(CornerRadius::same(8))
+                .min_size(Vec2::new(0.0, 28.0));
+            if ui.add(button).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                action = Some(offer.action(status.ids.clone()));
+            }
+            if offer == Offer::Large {
+                let skip = RichText::new("Bỏ qua").role(TextRole::Label).color(pal.text_secondary);
+                if ui.add(egui::Button::new(skip).frame(false)).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    action = Some(FileLineAction::Skip(status.ids.clone()));
+                }
+            }
+        }
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            let label = ui.add(egui::Label::new(status.text()).truncate());
+            label.on_hover_text(if status.offer == Some(Offer::Large) { LARGE_HINT } else { &status.line });
+        });
+    });
+    action
 }
 
 impl FileLines {
@@ -645,80 +792,98 @@ impl FileLines {
         if copies.iter().all(|copy| copy.pinned) {
             return " · Luôn giữ trên máy".into();
         }
-        let left = |copy: &&drive_local::LocalCopy| drive_local::days_left(&self.store, copy.opened, crate::login::unix_now());
+        let left = |copy: &&drive_local::LocalCopy| {
+            let store = self.store.as_ref()?;
+            drive_local::days_left(store, copy.opened, crate::login::unix_now()).filter(|_| store.keep != Keep::Now)
+        };
         match copies.iter().filter(|copy| !copy.pinned).map(left).min().flatten() {
-            Some(days) if self.store.keep != Keep::Now => format!(" · Giữ trên máy {days} ngày"),
+            Some(days) => format!(" · Giữ trên máy {days} ngày"),
             _ => " · Có trên máy".into(),
         }
     }
 
-    /// Draw the state of the file of `ids`, the messages of one row.
-    pub(super) fn show(&self, ui: &mut egui::Ui, pal: &ThemePalette, ids: &[&str], outgoing: bool) -> Option<FileLineAction> {
-        let states: Vec<&FileState> = ids.iter().filter_map(|id| self.files.files.get(*id)).collect();
-        if states.is_empty() {
-            return None;
-        }
+    /// Where the files of `ids` are, the messages of one row; `None` when none of them has a file.
+    pub(super) fn status(&self, pal: &ThemePalette, ids: &[&str]) -> Option<Status> {
+        let row = self.files.row(self.store.as_ref(), ids)?;
+        let every = || ids.iter().map(|id| (*id).to_owned()).collect();
+        let status = |icon, line, color, offer, ids| Some(Status { icon, line, color, offer, ids });
         let fetching = {
             let list = locked(&FETCHING);
             let mine = list.iter().filter(|f| ids.contains(&f.msg_id.as_str()));
             mine.map(|f| (f.done, f.total)).reduce(|a, b| (a.0 + b.0, a.1 + b.1))
         };
-        let uploading = self.uploading.as_ref().filter(|u| ids.contains(&u.msg_id.as_str()));
-        let mut ask = false;
-        let (icon, line, color) = if let Some((done, total)) = fetching {
-            (lucide::CLOUD, format!("Đang tải từ Drive… {}%", share(done, total)), pal.link_text)
-        } else if let Some(upload) = uploading {
-            (lucide::CLOUD, format!("Đang lưu lên Drive… {}%", percent(upload)), pal.link_text)
-        } else if states.len() == ids.len() && states.iter().all(|s| matches!(s, FileState::Stored { .. })) {
-            let bytes = states.iter().map(|s| if let FileState::Stored { bytes } = s { *bytes } else { 0 }).sum();
-            (lucide::CLOUD, format!("{} · Trên Drive{}", format_bytes(bytes), self.kept(ids)), pal.text_muted)
-        } else if let [state] = states[..] {
-            match state {
-                FileState::Waiting { bytes: Some(bytes), .. } if self.store.large == Large::Ask && self.store.is_large(*bytes) => {
-                    ask = true;
-                    let line = format!("{} · Tệp lớn, chưa lưu lên Drive", format_bytes(*bytes));
-                    (lucide::ALERT_TRIANGLE, line, pal.warning_fg)
-                }
-                FileState::Waiting { error, .. } if !error.is_empty() => {
-                    (lucide::ALERT_TRIANGLE, format!("Chưa lưu được lên Drive: {error}"), pal.text_muted)
-                }
-                FileState::Skipped { error } if !error.is_empty() => {
-                    (lucide::ALERT_TRIANGLE, format!("Chưa lưu lên Drive: {error}"), pal.text_muted)
-                }
-                _ => return None,
-            }
-        } else {
-            return None;
+        if let Some((done, total)) = fetching {
+            let line = format!("Đang tải từ Drive… {}%", share(done, total));
+            return status(lucide::CLOUD, line, pal.link_text, Some(Offer::StopFetch), every());
+        }
+        if let Some(upload) = self.uploading.as_ref().filter(|u| ids.contains(&u.msg_id.as_str())) {
+            let line = format!("Đang lưu lên Drive… {}%", percent(upload));
+            return status(lucide::CLOUD, line, pal.link_text, Some(Offer::StopUpload), vec![upload.msg_id.clone()]);
+        }
+        let part = match row.bytes {
+            _ if row.stored > 0 && row.stored < row.total => format!("{}/{} tệp trên Drive · ", row.stored, row.total),
+            Some(bytes) => format!("{} · ", format_bytes(bytes)),
+            None => String::new(),
         };
+        let warn = (lucide::ALERT_TRIANGLE, pal.warning_fg);
+        let ((icon, color), line, offer) = match row.state {
+            RowState::Stored => {
+                let kept = if self.store.is_some() { self.kept(ids) } else { String::new() };
+                ((lucide::CLOUD, pal.text_muted), format!("{part}Trên Drive{kept}"), None)
+            }
+            RowState::Expired if row.total == 1 => (warn, "Đã hết hạn trên Zalo, không lưu được nữa".to_owned(), None),
+            RowState::Expired => {
+                (warn, format!("{part}{} tệp đã hết hạn trên Zalo", row.total - row.stored), None)
+            }
+            RowState::Large => (warn, format!("{part}Tệp lớn, chưa lưu lên Drive"), Some(Offer::Large)),
+            RowState::Failed(error) => (warn, format!("Chưa lưu được: {error}"), Some(Offer::Retry)),
+            RowState::Queued { soon } => {
+                ((lucide::CLOCK, pal.text_muted), format!("{part}Đang chờ tải lên"), (!soon).then_some(Offer::Upload))
+            }
+            RowState::Missing => {
+                ((lucide::CLOUD_OFF, pal.text_muted), format!("{part}Chưa lưu lên Drive"), Some(Offer::Upload))
+            }
+        };
+        status(icon, line, color, offer, row.ids)
+    }
+
+    /// Draw the state of the files of `ids`, the messages of one row, below them. Their buttons to
+    /// upload only show under the pointer: a chat can be full of pictures.
+    pub(super) fn show(&self, ui: &mut egui::Ui, pal: &ThemePalette, ids: &[&str], outgoing: bool) -> Option<FileLineAction> {
+        if ids.iter().any(|id| locked(&self.in_card).contains(*id)) {
+            return None;
+        }
+        let status = self.status(pal, ids).filter(|status| self.store.is_some() || status.offer.is_none())?;
+        let hovered = ui.rect_contains_pointer(ui.min_rect().expand2(Vec2::new(0.0, 24.0)));
         let mut action = None;
         let align = if outgoing { Align::Max } else { Align::Min };
         ui.with_layout(Layout::top_down(align), |ui| {
             ui.set_max_width(ui.available_width() - 16.0);
             let margin = if outgoing { Margin::same(2) } else { Margin { left: 44, right: 2, top: 2, bottom: 2 } };
             egui::Frame::new().inner_margin(margin).show(ui, |ui| {
-                let text = RichText::new(format!("{icon} {line}")).role(TextRole::Caption).color(color);
-                if fetching.is_some() {
-                    ui.horizontal(|ui| {
-                        ui.label(text);
-                        let stop = RichText::new("Dừng").role(TextRole::Caption).color(pal.link_text);
-                        if ui.add(egui::Label::new(stop).sense(Sense::click())).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                            action = Some(FileLineAction::Stop(ids.iter().map(|id| (*id).to_owned()).collect()));
-                        }
-                    });
-                } else {
-                    ui.label(text);
-                }
-                if ask {
+                if status.offer == Some(Offer::Large) {
+                    ui.label(status.text());
+                    ui.label(RichText::new(LARGE_HINT).role(TextRole::Caption).color(pal.text_muted));
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         if settings_btn_primary(ui, "Lưu lên Drive", pal).clicked() {
-                            action = Some(FileLineAction::Upload);
+                            action = Some(FileLineAction::Upload(status.ids.clone()));
                         }
                         if settings_btn_secondary(ui, "Bỏ qua", pal).clicked() {
-                            action = Some(FileLineAction::Skip);
+                            action = Some(FileLineAction::Skip(status.ids.clone()));
                         }
                     });
+                    return;
                 }
+                ui.horizontal(|ui| {
+                    ui.label(status.text());
+                    let Some(offer) = status.offer.filter(|offer| hovered || *offer != Offer::Upload) else { return };
+                    let label = RichText::new(offer.label()).role(TextRole::Caption).color(pal.link_text).strong();
+                    let link = ui.add(egui::Label::new(label).sense(Sense::click()));
+                    if link.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        action = Some(offer.action(status.ids.clone()));
+                    }
+                });
             });
         });
         action
@@ -785,8 +950,9 @@ impl ZaloGuiApp {
                 let can_ask = |state: &FileState| !matches!(state, FileState::Stored { .. });
                 let ids: HashSet<String> =
                     files.files.iter().filter(|(_, s)| can_ask(s)).map(|(id, _)| id.clone()).collect();
+                let on = self.active_store().is_some();
                 let stored: HashSet<String> =
-                    files.files.iter().filter(|(_, s)| !can_ask(s)).map(|(id, _)| id.clone()).collect();
+                    files.files.iter().filter(|(_, s)| on && !can_ask(s)).map(|(id, _)| id.clone()).collect();
                 let kept: HashMap<String, bool> = files.local.values().map(|copy| (copy.msg_id.clone(), copy.pinned)).collect();
                 self.repaint_ctx.data_mut(|d| {
                     d.insert_temp(Id::unique(KEPT_HERE), Arc::new(kept));
@@ -812,6 +978,13 @@ impl ZaloGuiApp {
                     self.report_fetch_error(error);
                 }
                 self.retry_picture(key, url);
+            }
+            DriveFilesEvent::Kept(done) => {
+                self.drive_files.rev += 1;
+                match done {
+                    Ok(()) => self.show_toast(KEPT),
+                    Err(error) => self.report_fetch_error(error),
+                }
             }
             DriveFilesEvent::PlaybackFailed { url, error } => {
                 if let Some(player) = self.acct.dialogs.video_player.as_mut().filter(|player| player.url == url) {
@@ -839,10 +1012,6 @@ impl ZaloGuiApp {
         } else if let Err(error) = open_external_url(&shown) {
             self.show_error_toast(error, None);
         }
-    }
-
-    pub(super) fn stop_message_files(&self, ids: &[String]) {
-        stop_fetching(Some(ids));
     }
 
     fn retry_picture(&mut self, key: String, url: String) {
@@ -920,56 +1089,159 @@ impl ZaloGuiApp {
         });
     }
 
-    /// Lines for the files of the open conversation, read again when something changed. `None`
-    /// while the store is off.
-    pub(super) fn drive_file_lines(&mut self, ctx: &egui::Context, thread_id: &str, version: u64) -> Option<FileLines> {
-        let Some(store) = self.active_store() else {
-            if self.drive_files.asked.take().is_some() {
-                ctx.data_mut(|d| {
-                    d.remove::<Arc<HashSet<String>>>(Id::unique(UPLOADABLE));
-                    d.remove::<Arc<HashSet<String>>>(Id::unique(ON_DRIVE));
-                    d.remove::<Arc<HashMap<String, bool>>>(Id::unique(KEPT_HERE));
-                });
+    /// Lines for the files of the open conversation, read again when something changed. `None` in
+    /// an app without Google Drive.
+    pub(super) fn drive_file_lines(
+        &mut self,
+        ctx: &egui::Context,
+        thread_id: &str,
+        is_group: bool,
+        version: u64,
+    ) -> Option<Arc<FileLines>> {
+        let store = self.active_store();
+        let usable = store.is_some() || (self.is_logged_in && crate::drive_backup::Credentials::built_in().is_some());
+        let lines = usable.then(|| self.read_file_lines(store, thread_id, is_group, version)).flatten();
+        ctx.data_mut(|d| match &lines {
+            Some(lines) => {
+                d.insert_temp(Id::unique(LINES), lines.clone());
             }
-            return None;
-        };
-        let key = (thread_id.to_owned(), version, self.drive_files.rev);
+            None => d.remove::<Arc<FileLines>>(Id::unique(LINES)),
+        });
+        lines
+    }
+
+    fn read_file_lines(
+        &mut self,
+        store: Option<FileStore>,
+        thread_id: &str,
+        is_group: bool,
+        version: u64,
+    ) -> Option<Arc<FileLines>> {
+        self.publish_drive_inbox();
+        let key = (thread_id.to_owned(), version, self.drive_files.rev, self.drive_files.inbox_rev);
         if self.drive_files.asked.as_ref() != Some(&key) {
             self.drive_files.asked = Some(key);
             let thread_id = thread_id.to_owned();
             let media = crate::storage_manager::media_account_dir(&self.user_uin);
+            let (inbox, store) = (locked(&INBOX).clone(), store.clone());
             self.drive_store_job("gui::drive_files_thread", move |conn| {
                 let mut files = drive_store::thread_files(conn, &thread_id)?;
-                let copies = drive_local::copies(conn, &media, Some(&thread_id))?;
-                files.local = copies.into_iter().map(|copy| (copy.msg_id.clone(), copy)).collect();
+                if let Some(store) = store {
+                    let copies = drive_local::copies(conn, &media, Some(&thread_id))?;
+                    files.local = copies.into_iter().map(|copy| (copy.msg_id.clone(), copy)).collect();
+                    let scope = inbox.map_or(Scope::Ask, |inbox| inbox.scope(&store, files.choice, &thread_id, is_group));
+                    files.queued = drive_store::queued(conn, &store, &thread_id, scope)?;
+                }
                 Ok(DriveFilesEvent::Thread { thread_id, files })
             });
         }
         let files = self.open_thread_files(thread_id)?;
-        Some(FileLines { store, files, uploading: locked(&UPLOADING).clone() })
+        let uploading = store.as_ref().and_then(|_| locked(&UPLOADING).clone());
+        Some(Arc::new(FileLines { store, files, uploading, in_card: Mutex::default() }))
     }
 
     fn open_thread_files(&self, thread_id: &str) -> Option<Arc<ThreadFiles>> {
         self.drive_files.thread.as_ref().filter(|(id, _)| id == thread_id).map(|(_, files)| files.clone())
     }
 
-    /// Upload the file of a message now, whatever the settings say.
-    pub(super) fn upload_message_file(&mut self, msg_id: &str) {
-        let id = msg_id.to_owned();
-        self.change_drive_files(move |conn| drive_store::request(conn, &id).map(|_| ()));
+    pub(super) fn on_file_line(&mut self, action: FileLineAction) {
+        match action {
+            FileLineAction::Upload(ids) => self.upload_files(ids),
+            FileLineAction::Skip(ids) => self.skip_files(ids),
+            FileLineAction::Stop(ids) => stop_fetching(Some(&ids)),
+        }
+    }
+
+    /// Upload the files of these messages now, whatever the settings say. While the store is off,
+    /// ask to set it up first.
+    pub(super) fn upload_files(&mut self, ids: Vec<String>) {
+        if self.active_store().is_none() {
+            self.drive_files.setup = Some(ids);
+            return;
+        }
+        self.drive_files.error = None;
+        self.request_files(ids);
         self.show_toast("Tệp sẽ được lưu lên Google Drive");
     }
 
-    pub(super) fn skip_message_file(&mut self, msg_id: &str) {
-        let id = msg_id.to_owned();
-        self.change_drive_files(move |conn| drive_store::give_up(conn, &id, ""));
+    fn request_files(&self, ids: Vec<String>) {
+        self.change_drive_files(move |conn| ids.iter().try_for_each(|id| drive_store::request(conn, id).map(|_| ())));
+    }
+
+    fn skip_files(&mut self, ids: Vec<String>) {
+        if locked(&UPLOADING).as_ref().is_some_and(|upload| ids.contains(&upload.msg_id)) {
+            stop();
+        }
+        self.change_drive_files(move |conn| ids.iter().try_for_each(|id| drive_store::give_up(conn, id, "")));
+    }
+
+    /// The question after "Lưu lên Drive" while the store is off.
+    pub(super) fn drive_setup_dialog(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        if self.drive_files.setup.is_none() {
+            return;
+        }
+        let view = self.saved_backup().unwrap_or_default();
+        let auto = if view.files.priority != Rule::Auto {
+            ""
+        } else if self.settings.split_priority_inbox {
+            " Từ lúc bật, ảnh và tệp mới của cá nhân và nhóm trong mục Ưu tiên cũng được tự lưu."
+        } else {
+            " Từ lúc bật, ảnh và tệp mới của các cuộc trò chuyện cá nhân cũng được tự lưu."
+        };
+        let ready = view.enabled && view.destination == Destination::Drive && view.drive_email.is_some();
+        let need = if ready { "" } else { "\n\nCần kết nối Google Drive và đặt mật khẩu sao lưu trước." };
+        let body = format!(
+            "Tệp được mã hóa trên máy rồi lưu vào Drive của bạn, để vẫn mở được khi Zalo hết hạn hoặc khi đổi máy.\n\nTệp bạn vừa chọn được lưu ngay sau khi bật.{auto}{need}"
+        );
+        let spec = super::controls::Confirm {
+            title: "Bật lưu tệp lên Google Drive?",
+            body: &body,
+            confirm: if ready { "Bật" } else { "Thiết lập…" },
+            cancel: "Để sau",
+            danger: false,
+            enabled: true,
+            alternate: None,
+        };
+        let Some(yes) = super::controls::confirm_dialog(ctx, pal, Id::unique("drive_setup_dialog"), &spec) else { return };
+        let ids = self.drive_files.setup.take().unwrap_or_default();
+        if yes {
+            self.request_files(ids);
+            self.drive_files.turn_on = true;
+            self.open_backup_settings(ready);
+        }
+    }
+
+    /// Go on with what [`Self::drive_setup_dialog`] began once a backup is on Drive.
+    pub(super) fn finish_drive_setup(&mut self) {
+        if !self.drive_files.turn_on || self.backup_operation.is_some() || !self.is_logged_in {
+            return;
+        }
+        let Ok(view) = self.saved_backup() else { return };
+        if view.files.enabled {
+            self.drive_files.turn_on = false;
+        } else if view.enabled && view.destination == Destination::Drive && view.drive_email.is_some() && view.last_success > 0 {
+            self.drive_files.turn_on = false;
+            self.start_keeping_files(false);
+        }
+    }
+
+    /// Bring the file of a message back from Drive to stay on this machine.
+    pub(super) fn fetch_and_keep(&mut self, msg_id: &str, title: &str, ts: i64) {
+        let (uin, tx, ctx) = (self.user_uin.clone(), self.event_tx.clone(), self.repaint_ctx.clone());
+        let (msg_id, title) = (msg_id.to_owned(), title.to_owned());
+        self.show_toast("Đang tải tệp từ Google Drive về máy");
+        in_background(move || async move {
+            let done = keep_here(&uin, &msg_id, title, ts).await;
+            let _ = tx.send(GuiEvent::DriveFiles { uin, event: DriveFilesEvent::Kept(done) });
+            ctx.request_repaint();
+        });
     }
 
     /// Keep the copy of a message's file on this machine for good, or let it go in time.
     pub(super) fn keep_message_file(&mut self, msg_id: &str, keep: bool) {
         let id = msg_id.to_owned();
         self.change_drive_files(move |conn| drive_local::set_pinned(conn, &id, keep));
-        self.show_toast(if keep { "Tệp sẽ luôn được giữ trên máy này" } else { "Tệp sẽ được dọn theo cài đặt chung" });
+        self.show_toast(if keep { KEPT } else { "Tệp sẽ được dọn theo cài đặt chung" });
     }
 
     /// Drive can be used again: go on with everything that waits.
@@ -1046,7 +1318,8 @@ impl ZaloGuiApp {
             None => "Đang chờ danh sách hội thoại",
         };
         let choice = files.choice.filter(|choice| *choice != Choice::Later);
-        let mut picked = None;
+        let scope = self.drive_scope(&store, choice, thread_id, is_group);
+        let (mut picked, mut send) = (None, false);
         egui::Frame::new().inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
             let width = ui.available_width();
             ui.label(
@@ -1070,13 +1343,33 @@ impl ZaloGuiApp {
                 .values()
                 .filter_map(|s| if let FileState::Stored { bytes } = s { Some(*bytes) } else { None })
                 .collect();
-            let line = format!("Trên Drive: {} tệp · {}", stored.len(), format_bytes(stored.iter().sum()));
-            ui.add_space(4.0);
-            ui.label(RichText::new(line).role(TextRole::Caption).color(pal.text_muted));
             let here: HashMap<&Path, u64> = files.local.values().map(|copy| (copy.path.as_path(), copy.bytes)).collect();
-            let line = format!("Trong đó có trên máy này: {} tệp · {}", here.len(), format_bytes(here.values().sum()));
-            ui.label(RichText::new(line).role(TextRole::Caption).color(pal.text_muted));
+            let waiting = files.queued.len();
+            ui.add_space(6.0);
+            for (label, value) in [
+                ("Trên Drive", format!("{} tệp · {}", stored.len(), format_bytes(stored.iter().sum()))),
+                ("Trên máy này", format!("{} tệp · {}", here.len(), format_bytes(here.values().sum()))),
+                ("Đang chờ tải lên", format!("{waiting} tệp")),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.set_width(width);
+                    ui.label(RichText::new(label).role(TextRole::Label).color(pal.text_secondary));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(value).role(TextRole::Label).color(pal.text_primary).strong());
+                    });
+                });
+            }
+            if waiting > 0 {
+                ui.add_space(6.0);
+                send = settings_btn_primary(ui, format!("Tải lên ngay {waiting} tệp"), pal).clicked();
+            }
         });
+        if send {
+            let (id, scope) = (thread_id.to_owned(), scope.unwrap_or(Scope::Ask));
+            self.drive_files.error = None;
+            self.change_drive_files(move |conn| drive_store::request_queued(conn, &store, &id, scope));
+            self.show_toast("Đang tải các tệp đang chờ lên Google Drive");
+        }
         if let Some(choice) = picked {
             self.choose_drive_files(thread_id, choice);
         }
@@ -1259,12 +1552,13 @@ impl ZaloGuiApp {
     fn drive_start_over(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, card_w: f32) {
         let Some(reason) = self.local_backup.files_refused.clone() else { return };
         settings_row_divider(ui, card_w, pal);
-        ui.label(RichText::new(reason).role(TextRole::Body).color(pal.warning_fg));
+        ui.label(RichText::new(&reason).role(TextRole::Body).color(pal.warning_fg));
         ui.add_space(4.0);
         let detail = "Kho mới bắt đầu trống. Các tệp đã lưu trước đó vẫn nằm trên Drive nhưng máy này sẽ không mở được.";
         ui.label(RichText::new(detail).role(TextRole::Caption).color(pal.text_muted));
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            self.enter_other_password(ui, pal, &reason);
             if settings_btn_danger(ui, "Bắt đầu kho mới", pal).clicked() {
                 self.start_keeping_files(true);
             }

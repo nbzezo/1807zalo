@@ -121,6 +121,9 @@ pub struct RestoreSummary {
     pub created_at: i64,
     /// Messages in the restored database, those already on this machine included.
     pub messages: u64,
+    pub threads: u64,
+    /// Messages whose file is on Drive and comes back when it is opened.
+    pub drive_files: u64,
     /// Note attachments and media files added to this machine.
     pub files_added: usize,
     /// Scheduled messages parked instead of being sent.
@@ -398,8 +401,11 @@ fn companion(db: &Path, suffix: &str) -> PathBuf {
 }
 
 fn count_messages(db: &Path) -> Result<u64> {
-    let conn = Connection::open(db)?;
-    let count: i64 = conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))?;
+    count(&Connection::open(db)?, "messages")
+}
+
+fn count(conn: &Connection, rows: &str) -> Result<u64> {
+    let count: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {rows}"), [], |r| r.get(0))?;
     Ok(u64::try_from(count).unwrap_or(0))
 }
 
@@ -726,6 +732,11 @@ pub fn restore(
     let staged = work.0.join(DATABASE);
     let parked_schedules = prepare_database(&staged, &paths.database(uin), uin, &work.0)?;
     let messages = count_messages(&staged)?;
+    let (threads, drive_files) = {
+        let conn = Connection::open(&staged)?;
+        let used = "(SELECT DISTINCT thread_id FROM messages)";
+        (count(&conn, used)?, count(&conn, "drive_items WHERE state = 1")?)
+    };
     progress(PHASE_SETTINGS);
     let mut extras = read_extras(&work.0.join(EXTRAS))?.unwrap_or_default();
     let paused_rules = extras.pause_auto_reply(&paths.accounts_root, uin)?;
@@ -748,6 +759,8 @@ pub fn restore(
     Ok(RestoreSummary {
         created_at: manifest.created_at,
         messages,
+        threads,
+        drive_files,
         files_added,
         parked_schedules,
         paused_rules,

@@ -4993,7 +4993,9 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     &task.cancelled,
                     connected_drive(uin)?.list(uin, None),
                 ))?;
+                let device = crate::auto_backup::load(&crate::account_manager::accounts_dir(), uin)?.device;
                 let copies = found.into_iter().map(|file| crate::auto_backup::BackupCopy {
+                    own: file.device == device,
                     source: crate::auto_backup::BackupSource::Drive(file.id),
                     created_at: file.created_at,
                     bytes: file.bytes,

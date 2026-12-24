@@ -5677,6 +5677,9 @@ fn render_doc_card(
                 .color(pal.danger_text),
         );
     }
+    if let Some(asked) = super::drive_files::card_line(ui, pal, &msg.id) {
+        action = Some(BubbleAction::DriveFile(asked));
+    }
     ui.add_space(4.0);
     action
 }
@@ -7498,6 +7501,10 @@ pub(super) enum BubbleAction {
     RemindMessage,
     /// Put the file on Google Drive now.
     UploadToDrive,
+    /// The button of a file card's Drive line.
+    DriveFile(super::drive_files::FileLineAction),
+    /// Bring the file back from Drive to stay on this machine.
+    FetchAndKeep,
     /// "Luôn giữ trên máy", or its end.
     KeepOnMachine(bool),
     DeleteForMe,
@@ -7930,7 +7937,8 @@ pub(super) fn bubble_context_menu(
         && crate::gui::drive_files::is_uploadable(ui.ctx(), &msg.id);
     let mut metrics = compute_context_menu_metrics(msg, now_ms, note_open);
     let kept = crate::gui::drive_files::kept_here(ui.ctx(), &msg.id);
-    metrics.rows.content += usize::from(can_upload) + usize::from(kept.is_some());
+    let fetch_and_keep = kept.is_none() && crate::gui::drive_files::is_on_drive(ui.ctx(), &msg.id);
+    metrics.rows.content += usize::from(can_upload) + usize::from(kept.is_some() || fetch_and_keep);
     metrics.outer_h = metrics.rows.outer_height();
     let rows = metrics.rows;
     let screen = ui.ctx().content_rect();
@@ -8296,6 +8304,12 @@ pub(super) fn bubble_context_menu(
                         && menu_item(ui, lucide::CLOUD, "Tải lên Drive ngay", pal.text_primary).clicked()
                     {
                         action = Some(BubbleAction::UploadToDrive);
+                        close_menu = true;
+                    }
+                    if fetch_and_keep
+                        && menu_item(ui, lucide::HARD_DRIVE, "Tải về và luôn giữ trên máy", pal.text_primary).clicked()
+                    {
+                        action = Some(BubbleAction::FetchAndKeep);
                         close_menu = true;
                     }
                     if let Some(kept) = kept {

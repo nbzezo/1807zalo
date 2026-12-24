@@ -10784,6 +10784,7 @@ impl eframe::App for ZaloGuiApp {
         note_input_modality(ctx);
         self.ui_clock_secs = ctx.input(|i| i.time);
         self.publish_drive_inbox();
+        self.finish_drive_setup();
         self.update_frame(root, frame);
         paint_keyboard_focus_ring(ctx, &self.cached_palette);
         if !ctx.will_discard() && !self.is_parked_in_windows_tray() {

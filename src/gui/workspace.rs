@@ -5706,9 +5706,14 @@ impl ZaloGuiApp {
                                             );
                                         } else {
                                             let limit = if show_all_files { 30 } else { 3 };
-                                            for (_fmid, fname, furl, badge, bcol, sub_lbl, ftime) in
+                                            let drive_lines = drive_files::lines(ui.ctx());
+                                            for (fmid, fname, furl, badge, bcol, sub_lbl, ftime) in
                                                 shared_files.iter().take(limit)
                                             {
+                                                let status = drive_lines.as_ref().and_then(|lines| lines.status(pal, &[fmid]));
+                                                let upload = status.as_ref().and_then(|status| status.upload());
+                                                let button_w = if upload.is_some() { 40.0 } else { 0.0 };
+                                                let mut upload_rect = Rect::NOTHING;
                                                 let row_resp = clickable_full_row(ui, pal, |ui| {
                                                         let (icon_r, _) = ui.allocate_exact_size(
                                                             Vec2::new(36.0, 36.0),
@@ -5737,7 +5742,7 @@ impl ZaloGuiApp {
                                                         }
                                                         ui.add_space(8.0);
                                                         let text_col_w =
-                                                            (drawer_w - 32.0 - 46.0).max(100.0);
+                                                            (drawer_w - 32.0 - 46.0 - button_w).max(100.0);
                                                         ui.allocate_ui_with_layout(
                                                             Vec2::new(text_col_w, 36.0),
                                                             Layout::top_down(Align::Min),
@@ -5755,6 +5760,11 @@ impl ZaloGuiApp {
                                                                     .truncate(),
                                                                 );
                                                                 ui.horizontal(|ui| {
+                                                                    if let Some(status) = &status {
+                                                                        ui.add(egui::Label::new(status.text()).truncate())
+                                                                            .on_hover_text(&status.line);
+                                                                        return;
+                                                                    }
                                                                     ui.label(
                                                                         RichText::new(sub_lbl)
                                                                             .role(TextRole::Caption)
@@ -5787,9 +5797,26 @@ impl ZaloGuiApp {
                                                                 });
                                                             },
                                                         );
+                                                        if upload.is_some() {
+                                                            let icon = RichText::new(lucide::CLOUD_UPLOAD)
+                                                                .role(TextRole::Body)
+                                                                .color(pal.link_text);
+                                                            let button = egui::Button::new(icon)
+                                                                .fill(pal.soft_tint(pal.primary))
+                                                                .corner_radius(CornerRadius::same(8))
+                                                                .min_size(Vec2::splat(32.0));
+                                                            upload_rect = ui
+                                                                .add(button)
+                                                                .on_hover_text_named(format!("Lưu {fname} lên Drive"))
+                                                                .rect;
+                                                        }
                                                 })
                                                 .on_hover_text_named(format!("Tải tập tin: {fname}"));
-                                                if row_resp.clicked() && !furl.is_empty() {
+                                                let on_upload = ui.rect_contains_pointer(upload_rect)
+                                                    && ui.input(|i| i.pointer.primary_clicked());
+                                                if let Some(action) = upload.filter(|_| on_upload) {
+                                                    self.on_file_line(action);
+                                                } else if row_resp.clicked() && !furl.is_empty() {
                                                     self.show_toast(format!(
                                                         "⏳ Đang tải tập tin \"{fname}\"…"
                                                     ));
@@ -7886,7 +7913,7 @@ impl ZaloGuiApp {
                     let db_search_ctx = ui.ctx().clone();
                     let stored_only_hits =
                         self.in_chat_db_search_frame(&db_search_ctx, &thread_id, data_version);
-                    let drive_lines = self.drive_file_lines(&db_search_ctx, &thread_id, data_version);
+                    let drive_lines = self.drive_file_lines(&db_search_ctx, &thread_id, is_group, data_version);
                     let mut drive_line_action = None;
                     self.drive_question_strip(ui, pal, &thread_id, is_group);
                     let mut ram_match_cnt = 0;
@@ -8779,7 +8806,7 @@ impl ZaloGuiApp {
                                                             album.iter().map(|(_, m)| m.id.as_str()).collect()
                                                         };
                                                         if let Some(action) = lines.show(ui, pal, &ids, msg.is_outgoing) {
-                                                            drive_line_action = Some((msg.id.clone(), action));
+                                                            drive_line_action = Some(action);
                                                         }
                                                     }
                                                     let space = density.message_gap(next_same_sender, is_card);
@@ -8852,12 +8879,10 @@ impl ZaloGuiApp {
                                 });
                         });
 
-                    match drive_line_action {
-                        Some((id, drive_files::FileLineAction::Upload)) => self.upload_message_file(&id),
-                        Some((id, drive_files::FileLineAction::Skip)) => self.skip_message_file(&id),
-                        Some((_, drive_files::FileLineAction::Stop(ids))) => self.stop_message_files(&ids),
-                        None => {}
+                    if let Some(action) = drive_line_action {
+                        self.on_file_line(action);
                     }
+                    self.drive_setup_dialog(&db_search_ctx, pal);
                     self.record_chat_list_perf(&list_perf);
                     let max_scroll_offset = (chat_scroll_out.content_size.y
                         - chat_scroll_out.inner_rect.height())
@@ -9218,7 +9243,12 @@ impl ZaloGuiApp {
                                     });
                                     self.acct.dialogs.edit_history_open = Some((m.id.clone(), m.text.clone()));
                                 }
-                                BubbleAction::UploadToDrive => self.upload_message_file(&m.id),
+                                BubbleAction::UploadToDrive => self.upload_files(vec![m.id.clone()]),
+                                BubbleAction::DriveFile(action) => self.on_file_line(action),
+                                BubbleAction::FetchAndKeep => {
+                                    let title = m.link_title.as_deref().unwrap_or(&m.text);
+                                    self.fetch_and_keep(&m.id, title, m.ts);
+                                }
                                 BubbleAction::KeepOnMachine(keep) => self.keep_message_file(&m.id, keep),
                                 BubbleAction::RemindMessage => {
                                     self.open_remind_picker(&thread_id, &m);

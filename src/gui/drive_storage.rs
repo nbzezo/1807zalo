@@ -1,6 +1,7 @@
 //! Page "Dung lượng trên Drive": what the file store takes by kind, conversation and month, and
 //! the removal of a month from Drive.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use super::modals::{settings_btn_danger, settings_btn_secondary, settings_card_f
 use super::*;
 use crate::auto_backup::AutoBackupView;
 use crate::drive_local::{self, Month, MonthFile, Usage};
-use crate::drive_store::Kind;
+use crate::drive_store::{self, Choice, Kind};
 use crate::storage_manager::format_bytes;
 
 /// Conversations listed by name.
@@ -20,7 +21,7 @@ const LARGEST: usize = 5;
 /// What the work behind the page reports.
 #[derive(Debug)]
 pub enum StorageEvent {
-    Usage(Usage),
+    Usage(Usage, HashMap<String, Choice>),
     /// Bytes used in the Google account and its limit.
     Room(Result<(u64, Option<u64>), String>),
     /// The files of the month the user wants to remove.
@@ -36,6 +37,7 @@ pub enum StorageEvent {
 pub(super) struct Storage {
     asked: bool,
     usage: Option<Usage>,
+    choices: HashMap<String, Choice>,
     room: Option<Result<(u64, Option<u64>), String>>,
     /// The month whose removal waits for an answer.
     asking: Option<(Month, Arc<Vec<MonthFile>>)>,
@@ -115,7 +117,7 @@ impl ZaloGuiApp {
     fn load_drive_storage(&mut self) {
         self.drive_files.storage.asked = true;
         self.drive_store_job("gui::drive_storage", |conn| {
-            Ok(DriveFilesEvent::Storage(StorageEvent::Usage(drive_local::usage(conn)?)))
+            Ok(DriveFilesEvent::Storage(StorageEvent::Usage(drive_local::usage(conn)?, drive_store::choices(conn)?)))
         });
         self.drive_storage_work(|uin, _, _| async move {
             let room = match worker::connected_drive(&uin) {
@@ -150,7 +152,7 @@ impl ZaloGuiApp {
     pub(super) fn on_drive_storage_event(&mut self, event: StorageEvent) {
         let storage = &mut self.drive_files.storage;
         match event {
-            StorageEvent::Usage(usage) => storage.usage = Some(usage),
+            StorageEvent::Usage(usage, choices) => (storage.usage, storage.choices) = (Some(usage), choices),
             StorageEvent::Room(room) => storage.room = Some(room),
             StorageEvent::Month(month, files) => storage.asking = Some((month, Arc::new(files))),
             StorageEvent::Progress(line) => {
@@ -314,11 +316,14 @@ impl ZaloGuiApp {
         self.drive_month_dialog(ctx, pal);
     }
 
-    fn drive_largest_threads(&self, ui: &mut egui::Ui, pal: &ThemePalette, card_w: f32, usage: &Usage) {
+    fn drive_largest_threads(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, card_w: f32, usage: &Usage) {
+        let mut picked = None;
         let most = usage.threads.first().map_or(0, |thread| thread.bytes);
         settings_card_frame(pal).show(ui, |ui| {
             ui.set_width(card_w);
             ui.label(RichText::new("Tốn nhiều nhất").role(TextRole::Body).color(pal.text_primary).strong());
+            let detail = "Chọn Không lưu để dừng tải tệp mới. Tệp đã lên Drive vẫn giữ.";
+            ui.label(RichText::new(detail).role(TextRole::Caption).color(pal.text_muted));
             for thread in usage.threads.iter().take(LARGEST) {
                 let known = self.acct.thread_data.threads.iter().find(|known| known.id == thread.thread_id);
                 let hidden = known.is_some_and(|known| known.presentation.hidden);
@@ -332,12 +337,42 @@ impl ZaloGuiApp {
                 ui.horizontal(|ui| {
                     ui.set_width(card_w);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let saved = self.drive_files.storage.choices.get(&thread.thread_id).copied();
+                        let saved = saved.filter(|choice| *choice != Choice::Later);
+                        let mut choice = saved;
+                        let options =
+                            [(None, "Theo cài đặt chung"), (Some(Choice::Always), "Luôn lưu"), (Some(Choice::Never), "Không lưu")];
+                        let shown = options.iter().find(|(value, _)| *value == saved).map_or("", |(_, label)| *label);
+                        egui::ComboBox::from_id_salt(("drive_choice", &thread.thread_id))
+                            .width(176.0)
+                            .truncate()
+                            .selected_text(shown)
+                            .show_ui(ui, |ui| {
+                                for (value, label) in options {
+                                    ui.selectable_value(&mut choice, value, label);
+                                }
+                            });
+                        if choice != saved {
+                            picked = Some((thread.thread_id.clone(), choice));
+                        }
+                        ui.add_space(8.0);
                         let size = RichText::new(format_bytes(thread.bytes)).role(TextRole::Body).color(pal.text_primary);
                         ui.label(size.strong());
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                             let kind = if thread.is_group { "Nhóm" } else { "Cá nhân" };
-                            let name = RichText::new(name).role(TextRole::Body).color(pal.text_primary);
-                            ui.add(egui::Label::new(name).truncate()).on_hover_text(kind);
+                            let other = &self.archived_state.archived_threads;
+                            let tab = match crate::chat::is_thread_archived_in_set(&thread.thread_id, thread.is_group, other) {
+                                _ if !self.settings.split_priority_inbox => "",
+                                true => " · Khác",
+                                false => " · Ưu tiên",
+                            };
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 1.0;
+                                let name = RichText::new(name).role(TextRole::Body).color(pal.text_primary);
+                                ui.add(egui::Label::new(name).truncate());
+                                let detail = RichText::new(format!("{kind}{tab}")).role(TextRole::Caption);
+                                ui.label(detail.color(pal.text_muted));
+                            });
                         });
                     });
                 });
@@ -354,6 +389,13 @@ impl ZaloGuiApp {
                 ui.label(RichText::new(line).role(TextRole::Caption).color(pal.text_muted));
             }
         });
+        if let Some((thread_id, choice)) = picked {
+            self.choose_drive_files(&thread_id, choice);
+            match choice {
+                Some(choice) => self.drive_files.storage.choices.insert(thread_id, choice),
+                None => self.drive_files.storage.choices.remove(&thread_id),
+            };
+        }
     }
 
     /// The question before a month is removed from Drive.

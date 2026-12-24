@@ -7,6 +7,7 @@
 //! asks for a password. Lookups go by the Drive file id in this catalogue, which is part of the
 //! message database and therefore of every backup.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
@@ -33,7 +34,8 @@ const ZSTD: u8 = 1;
 const MAX_ATTEMPTS: i64 = 6;
 
 /// Schema step 18. Messages that carry a file are listed by trigger, so a file is known from the
-/// moment its message is stored. `state` is 0 waiting, 1 stored, 2 given up, 3 recalled or
+/// moment its message is stored. `forced` is 1 when the user asked for the file and 2 when they asked
+/// for its conversation, which still leaves large files out. `state` is 0 waiting, 1 stored, 2 given up, 3 recalled or
 /// vanished. A stored file stays listed when its message row goes, so a history that is loaded
 /// again finds it.
 pub(crate) const SCHEMA: &str = r#"
@@ -417,6 +419,9 @@ pub fn set_choice(conn: &Connection, thread_id: &str, choice: Option<Choice>) ->
             }],
         )?,
     };
+    if choice == Some(Choice::Never) {
+        conn.execute("UPDATE drive_items SET forced = 0 WHERE thread_id = ?1 AND state = 0 AND forced = 2", [thread_id])?;
+    }
     Ok(())
 }
 
@@ -470,20 +475,24 @@ pub fn next_item(
             kind: Kind::parse(&r.get::<_, String>(2)?),
             ts: r.get(3)?,
             bytes: r.get::<_, Option<i64>>(4)?.and_then(|n| u64::try_from(n).ok()),
-            forced: r.get::<_, i64>(5)? != 0,
+            forced: r.get::<_, i64>(5)? == 1,
         })
     };
+    let largest = i64::try_from(store.limit()).unwrap_or(i64::MAX);
     let asked = conn
         .query_row(
-            &format!("SELECT {COLUMNS} FROM drive_items WHERE state = 0 AND forced = 1 AND next_try <= ?1 ORDER BY ts DESC LIMIT 1"),
-            [now],
+            &format!(
+                "SELECT {COLUMNS} FROM drive_items
+                 WHERE state = 0 AND (forced = 1 OR (forced = 2 AND COALESCE(bytes, 0) <= ?2)) AND next_try <= ?1
+                 ORDER BY ts DESC LIMIT 1"
+            ),
+            [now, largest],
             read,
         )
         .optional()?;
     if asked.is_some() {
         return Ok(asked);
     }
-    let largest = i64::try_from(store.limit()).unwrap_or(i64::MAX);
     let mut newest = conn.prepare(&format!(
         "SELECT {COLUMNS} FROM drive_items
          WHERE state = 0 AND thread_id = ?1 AND ts >= ?2 AND next_try <= ?3 AND COALESCE(bytes, 0) <= ?4
@@ -528,6 +537,48 @@ pub fn request(conn: &Connection, msg_id: &str) -> Result<bool> {
         [msg_id],
     )?;
     Ok(changed > 0)
+}
+
+/// Waiting files of conversation ?1 that go up without a further question: asked for, or new
+/// enough (?2), small enough (?3) and of a wanted kind (?4 to ?7).
+const QUEUED: &str = "state = 0 AND thread_id = ?1 AND (forced = 1 OR (COALESCE(bytes, 0) <= ?3 AND (forced = 2 OR
+    (ts >= ?2 AND ((kind = 'photo' AND ?4) OR (kind = 'video' AND ?5) OR (kind = 'document' AND ?6) OR (kind = 'voice' AND ?7))))))";
+
+fn queued_since(store: &FileStore, scope: Scope) -> i64 {
+    match scope {
+        Scope::All => 0,
+        Scope::New => store.since_ms,
+        Scope::Ask | Scope::Never => i64::MAX,
+    }
+}
+
+/// Messages of a conversation whose file goes up without a further question, and whether the user
+/// asked for it.
+///
+/// # Errors
+/// Returns the SQLite error.
+pub fn queued(conn: &Connection, store: &FileStore, thread_id: &str, scope: Scope) -> Result<HashMap<String, bool>> {
+    let largest = i64::try_from(store.limit()).unwrap_or(i64::MAX);
+    let mut found = conn.prepare(&format!("SELECT msg_id, forced != 0 FROM drive_items WHERE {QUEUED}"))?;
+    let since = queued_since(store, scope);
+    let wanted = params![thread_id, since, largest, store.photos, store.videos, store.documents, store.voices];
+    let rows = found.query_map(wanted, |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Upload what [`queued`] lists at the next pass, whatever the schedule says. A file that turns
+/// out to be large still waits for the user.
+///
+/// # Errors
+/// Returns the SQLite error.
+pub fn request_queued(conn: &Connection, store: &FileStore, thread_id: &str, scope: Scope) -> Result<()> {
+    let largest = i64::try_from(store.limit()).unwrap_or(i64::MAX);
+    let since = queued_since(store, scope);
+    conn.execute(
+        &format!("UPDATE drive_items SET forced = CASE forced WHEN 1 THEN 1 ELSE 2 END, next_try = 0 WHERE {QUEUED}"),
+        params![thread_id, since, largest, store.photos, store.videos, store.documents, store.voices],
+    )?;
+    Ok(())
 }
 
 /// Try every waiting file again without its pause.
@@ -647,6 +698,82 @@ pub struct ThreadFiles {
     pub files: std::collections::HashMap<String, FileState>,
     /// Copies on this machine by message; [`thread_files`] leaves them out.
     pub local: std::collections::HashMap<String, crate::drive_local::LocalCopy>,
+    /// What [`queued`] found; [`thread_files`] leaves it out.
+    pub queued: HashMap<String, bool>,
+}
+
+/// Where the files of one row of the chat stand: a message, or an album.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowState {
+    Stored,
+    /// What is missing on Drive can no longer be had.
+    Expired,
+    /// Large files wait for the user's answer.
+    Large,
+    Failed(String),
+    /// Goes up without a further question; `soon` when it does not wait for the schedule.
+    Queued { soon: bool },
+    /// Not on Drive, and nothing will put it there by itself.
+    Missing,
+}
+
+/// The files of one row of the chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub state: RowState,
+    /// Messages whose file can still be stored.
+    pub ids: Vec<String>,
+    pub stored: usize,
+    pub total: usize,
+    /// Size of what `state` is about, once it is known.
+    pub bytes: Option<u64>,
+}
+
+impl ThreadFiles {
+    /// Sum up the files of the messages `ids`; `None` when none of them has one. Without `store`,
+    /// while it is off, a file is on Drive or it is not.
+    #[must_use]
+    pub fn row(&self, store: Option<&FileStore>, ids: &[&str]) -> Option<Row> {
+        let all: Vec<(&str, &FileState)> = ids.iter().filter_map(|id| Some((*id, self.files.get(*id)?))).collect();
+        let stored: Vec<u64> =
+            all.iter().filter_map(|(_, s)| if let FileState::Stored { bytes } = s { Some(*bytes) } else { None }).collect();
+        let error = |state: &FileState| match state {
+            FileState::Waiting { error, .. } | FileState::Skipped { error } => error.clone(),
+            FileState::Stored { .. } => String::new(),
+        };
+        let expired = |state: &FileState| error(state) == crate::drive_sync::EXPIRED;
+        let open: Vec<(&str, &FileState)> =
+            all.iter().filter(|(_, s)| !matches!(s, FileState::Stored { .. }) && !expired(s)).copied().collect();
+        let size = |state: &FileState| if let FileState::Waiting { bytes, .. } = state { *bytes } else { None };
+        let asked = |id: &str| self.queued.get(id).copied();
+        let row = |state, bytes| {
+            let ids = open.iter().map(|(id, _)| (*id).to_owned()).collect();
+            Some(Row { state, ids, stored: stored.len(), total: all.len(), bytes })
+        };
+        if all.is_empty() {
+            return None;
+        }
+        if stored.len() == all.len() {
+            return row(RowState::Stored, Some(stored.iter().sum()));
+        }
+        if open.is_empty() {
+            return row(RowState::Expired, None);
+        }
+        let bytes = open.iter().map(|(_, s)| size(s)).sum();
+        let Some(store) = store else { return row(RowState::Missing, bytes) };
+        let large = |state: &FileState| size(state).is_some_and(|bytes| store.is_large(bytes));
+        if store.large == Large::Ask && open.iter().all(|(id, s)| large(s) && asked(id).is_none()) {
+            return row(RowState::Large, bytes);
+        }
+        if let Some(error) = open.iter().map(|(_, s)| error(s)).find(|error| !error.is_empty()) {
+            return row(RowState::Failed(error), bytes);
+        }
+        if open.iter().all(|(id, _)| asked(id).is_some()) {
+            let soon = store.when == When::Now || open.iter().all(|(id, _)| asked(id) == Some(true));
+            return row(RowState::Queued { soon }, bytes);
+        }
+        row(RowState::Missing, bytes)
+    }
 }
 
 /// Every file of a conversation and the choice made for it.
@@ -665,7 +792,7 @@ pub fn thread_files(conn: &Connection, thread_id: &str) -> Result<ThreadFiles> {
         };
         Ok((r.get(0)?, state))
     })?;
-    Ok(ThreadFiles { choice, files: rows.collect::<rusqlite::Result<_>>()?, local: Default::default() })
+    Ok(ThreadFiles { choice, files: rows.collect::<rusqlite::Result<_>>()?, ..Default::default() })
 }
 
 /// Totals for the settings page.
@@ -684,14 +811,15 @@ pub struct Totals {
 /// Returns the SQLite error.
 pub fn totals(conn: &Connection, store: &FileStore, scope_of: &dyn Fn(&str, bool) -> Scope) -> Result<Totals> {
     let positive = |n: i64| u64::try_from(n).unwrap_or(0);
+    let largest = i64::try_from(store.limit()).unwrap_or(i64::MAX);
     let (stored, bytes, mut waiting) = conn.query_row(
         "SELECT (SELECT COUNT(*) FROM drive_items WHERE state = 1),
                 (SELECT COALESCE(SUM(stored_bytes), 0) FROM drive_files),
-                (SELECT COUNT(*) FROM drive_items WHERE state = 0 AND forced = 1)",
-        [],
+                (SELECT COUNT(*) FROM drive_items
+                 WHERE state = 0 AND (forced = 1 OR (forced = 2 AND COALESCE(bytes, 0) <= ?1)))",
+        [largest],
         |r| Ok((positive(r.get(0)?), positive(r.get(1)?), positive(r.get(2)?))),
     )?;
-    let largest = i64::try_from(store.limit()).unwrap_or(i64::MAX);
     let mut count = conn.prepare(
         "SELECT COUNT(*) FROM drive_items
          WHERE state = 0 AND forced = 0 AND thread_id = ?1 AND ts >= ?2 AND COALESCE(bytes, 0) <= ?3

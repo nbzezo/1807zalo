@@ -5,8 +5,18 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Tính năng mới
+
+- **Thấy ngay tệp đã lên Google Drive hay chưa**: Thẻ tài liệu luôn có một dòng trạng thái: chưa lưu, đang chờ, đang lưu, đã trên Drive, lỗi hoặc đã hết hạn trên Zalo. Tệp chưa lưu có nút **Lưu lên Drive** ngay trên thẻ. Với ảnh, video và tin thoại, nút hiện khi rê chuột. Danh sách **File** trong Thông tin hội thoại cũng có trạng thái và nút lưu.
+- **Bật lưu tệp từ khung chat**: Bấm **Lưu lên Drive** khi chưa bật tính năng thì ứng dụng dẫn tới phần thiết lập, bật xong sẽ lưu luôn tệp vừa chọn.
+- **Tải lên ngay cho một cuộc trò chuyện**: Thông tin hội thoại cho biết số tệp đang chờ và có nút tải lên ngay, không phải đợi lịch.
+- **Giữ trên máy một tệp chỉ còn trên Drive**: Bấm chuột phải rồi chọn **Tải về và luôn giữ trên máy**, không cần mở tệp trước.
+- **Đổi cách lưu ngay trong trang Dung lượng trên Drive**: Mỗi cuộc trò chuyện tốn nhiều nhất có ô chọn **Theo cài đặt chung**, **Luôn lưu** hoặc **Không lưu**.
+- **Dùng chung kho tệp với máy khác**: Khi tài khoản đã có kho tệp từ máy khác, bấm **Nhập mật khẩu…** để khôi phục bản sao lưu mới nhất của máy đó.
+
 ### Thay đổi
 
+- **Khôi phục trên máy mới rõ ràng hơn**: Màn kết quả có thêm số cuộc trò chuyện và số tệp đang nằm trên Drive. Danh sách bản sao lưu ghi rõ bản nào do máy khác tạo.
 - **Enter trong ghi chú chỉ xuống dòng**: Trước đây mỗi lần Enter là một khối mới. Nay khối mới được tạo khi bấm **Thêm khối**, nút **+** cạnh khối hoặc Ctrl+Enter. Trong danh sách, Enter vẫn thêm mục; sau tiêu đề, Enter chuyển sang phần văn bản. Dán nhiều dòng chữ thường cũng nằm trong một khối. Phần mô tả công việc dùng chung cách gõ này.
 
 ## [0.26.0] - 2026-12-24

@@ -132,6 +132,10 @@ impl ZaloGuiApp {
         ] {
             mark_line(ui, (lucide::CHECK, pal.accent_online), line, pal.text_primary);
         }
+        if with_drive {
+            let line = "Ảnh, video và tệp đã lưu trên Drive, bấm xem mới tải";
+            mark_line(ui, (lucide::CLOUD, pal.link_text), line, pal.text_primary);
+        }
         let need = "Cần mật khẩu bạn đã đặt khi bật sao lưu";
         mark_line(ui, (lucide::LOCK, pal.text_muted), need, pal.text_primary);
         self.backup_status_line(ui, pal);
@@ -211,6 +215,8 @@ impl ZaloGuiApp {
             start = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let hint = "Chỉ nhập một lần trên máy này. Đây là mật khẩu bạn đặt khi bật sao lưu.";
             ui.label(text(hint, TextRole::Caption, pal.text_muted));
+            let hint = "Sau đó tệp đã lưu trên Drive tự mở, không hỏi lại.";
+            ui.label(text(hint, TextRole::Caption, pal.text_muted));
         }
         self.backup_status_line(ui, pal);
         let idle = self.backup_idle();
@@ -283,6 +289,8 @@ impl ZaloGuiApp {
             });
         }
         ui.add_space(4.0);
+        let note = "Ảnh, video và tệp trên Drive không tải về lúc này nên máy không bị đầy.";
+        ui.label(text(note, TextRole::Caption, pal.text_muted));
         self.backup_stop_button(ui, pal);
     }
 
@@ -293,7 +301,12 @@ impl ZaloGuiApp {
         ui.add_space(4.0);
         let good = (lucide::CHECK, pal.accent_online);
         let warn = (lucide::ALERT_TRIANGLE, pal.warning);
-        mark_line(ui, good, format!("{} tin nhắn", count(done.messages)), pal.text_primary);
+        let messages = format!("{} tin nhắn, {} cuộc trò chuyện", count(done.messages), count(done.threads));
+        mark_line(ui, good, messages, pal.text_primary);
+        if done.drive_files > 0 {
+            let line = format!("{} tệp trên Drive, bấm xem mới tải", count(done.drive_files));
+            mark_line(ui, (lucide::CLOUD, pal.link_text), line, pal.text_primary);
+        }
         if done.contacts > 0 {
             mark_line(ui, good, format!("{} bạn bè", count(done.contacts as u64)), pal.text_primary);
         }

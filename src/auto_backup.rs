@@ -92,6 +92,8 @@ pub struct BackupCopy {
     /// Unix seconds.
     pub created_at: i64,
     pub bytes: u64,
+    /// Whether this installation made it.
+    pub own: bool,
 }
 
 /// Where a backup is read from.
@@ -297,6 +299,7 @@ pub fn list_folder(folder: &Path, device: &str) -> Result<Vec<BackupCopy>> {
                 source: BackupSource::File(entry.path()),
                 created_at: i64::try_from(modified.as_secs()).unwrap_or(i64::MAX),
                 bytes: meta.len(),
+                own: true,
             });
         }
     }

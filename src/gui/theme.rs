@@ -254,6 +254,7 @@ impl ThemePalette {
             link_text: fg,
             danger_text: Color32::from_rgb(255, 214, 214),
             warning: Color32::from_rgb(255, 230, 160),
+            warning_fg: Color32::from_rgb(255, 230, 160),
             reaction_star: Color32::from_rgb(255, 230, 160),
             code_bg: Color32::from_black_alpha(46),
             ..*self
@@ -1423,6 +1424,8 @@ pub mod lucide {
     pub const USERS: &str = "\u{e1a4}";
     pub const USER_PLUS: &str = "\u{e1a2}";
     pub const CLOUD: &str = "\u{e088}";
+    pub const CLOUD_OFF: &str = "\u{e08d}";
+    pub const CLOUD_UPLOAD: &str = "\u{e091}";
     pub const SETTINGS: &str = "\u{e154}";
     pub const PANEL_RIGHT: &str = "\u{e431}";
     pub const HARD_DRIVE: &str = "\u{e0ed}";

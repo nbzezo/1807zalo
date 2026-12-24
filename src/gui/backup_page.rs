@@ -615,7 +615,8 @@ impl ZaloGuiApp {
         let reconnect = view.destination == Destination::Drive
             && (view.drive_email.is_none() || view.last_error == RECONNECT);
         let (mark, title, detail, button) = if reconnect {
-            let detail = format!("{last} Kết nối xong, ứng dụng sẽ sao lưu tiếp.");
+            let files = if view.files.enabled { " Tệp trên Drive tạm thời chưa mở được." } else { "" };
+            let detail = format!("{last}{files} Kết nối xong, ứng dụng sẽ sao lưu tiếp, không cần nhập lại mật khẩu sao lưu.");
             (warn, "Google Drive cần kết nối lại", detail, "Kết nối lại")
         } else if !view.last_error.is_empty() {
             let detail = format!("{}. {last}", view.last_error.trim_end_matches('.'));
@@ -624,7 +625,11 @@ impl ZaloGuiApp {
             (warn, "Chưa có bản sao lưu", last, "Sao lưu ngay")
         } else {
             let title = if view.period == Period::Manual { "Đã có bản sao lưu" } else { "Dữ liệu đang được bảo vệ" };
-            let detail = format!("{last} {}", next_run(view, crate::login::unix_now()));
+            let key = if view.files.enabled { ", nhãn và khóa mở tệp trên Drive" } else { " và nhãn" };
+            let detail = format!(
+                "{last} {}\nGồm tin nhắn, cài đặt, danh bạ, ghi chú, công việc{key}.",
+                next_run(view, crate::login::unix_now())
+            );
             ((lucide::SHIELD_CHECK, pal.accent_online), title, detail, "Sao lưu ngay")
         };
         state_card(ui, pal, card_w, mark, title, &detail, |ui| {
@@ -680,7 +685,7 @@ impl ZaloGuiApp {
                     }
                 }
                 settings_row_divider(ui, card_w, pal);
-                let detail = "Đã lưu trên máy này. Máy khác sẽ hỏi mật khẩu.";
+                let detail = "Đã lưu trên máy này. Máy khác sẽ hỏi mật khẩu một lần.";
                 if button_row(ui, pal, card_w, "Mật khẩu sao lưu", detail, "Đổi…") {
                     self.local_backup.open(Step::Password);
                 }
@@ -707,6 +712,7 @@ impl ZaloGuiApp {
                         let made = local_time(copy.created_at, "%d/%m/%Y %H:%M");
                         let size = crate::storage_manager::format_bytes(copy.bytes);
                         ui.label(text(made.clone(), TextRole::Body, pal.text_primary));
+                        let size = if copy.own { size } else { format!("{size} · Máy khác") };
                         ui.label(text(size, TextRole::Label, pal.text_secondary));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.add_enabled_ui(idle, |ui| {
@@ -759,6 +765,28 @@ impl ZaloGuiApp {
         self.start_backup_task(Task::Other, "Đang chọn tệp…", |operation| {
             WorkerCmd::PickBackupFile { operation }
         });
+    }
+
+    /// Show the page for the file store to be turned on; at the choice of the place unless backups
+    /// already go to Drive.
+    pub(super) fn open_backup_settings(&mut self, ready: bool) {
+        self.settings_modal_open = true;
+        self.settings_tab = SettingsTab::Backup;
+        self.local_backup.open(if ready { Step::Home } else { Step::Place });
+        self.local_backup.finding = false;
+        self.local_backup.destination = Some(Destination::Drive);
+    }
+
+    /// Button that takes over the store of another machine by restoring its newest backup.
+    pub(super) fn enter_other_password(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, reason: &str) {
+        let copy = self.local_backup.copies.iter().flatten().find(|copy| !copy.own).cloned();
+        let Some(copy) = copy.filter(|_| reason.contains(drive_store::OTHER_MACHINE)) else { return };
+        if settings_btn_primary(ui, "Nhập mật khẩu…", pal).clicked() {
+            self.local_backup.failed = false;
+            self.local_backup.status.clear();
+            let title = format!("bản {}", local_time(copy.created_at, "%d/%m/%Y %H:%M"));
+            self.local_backup.restore = Some(RestoreChoice { source: copy.source, title });
+        }
     }
 
     pub(super) fn open_drive_storage(&mut self) {

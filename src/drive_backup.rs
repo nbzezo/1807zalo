@@ -103,6 +103,8 @@ pub struct RemoteBackup {
     pub bytes: u64,
     /// Unix seconds.
     pub created_at: i64,
+    /// Installation that made it.
+    pub device: String,
 }
 
 /// HTTP client for Google that goes through the account's proxy.
@@ -639,7 +641,7 @@ impl Drive {
                     ("q", query.as_str()),
                     ("orderBy", "createdTime desc"),
                     ("pageSize", "100"),
-                    ("fields", "files(id,name,size,createdTime)"),
+                    ("fields", "files(id,name,size,createdTime,appProperties)"),
                 ],
             )
             .await?;
@@ -651,6 +653,7 @@ impl Drive {
                     id: file["id"].as_str()?.to_owned(),
                     name: file["name"].as_str()?.to_owned(),
                     bytes: file["size"].as_str()?.parse().ok()?,
+                    device: file["appProperties"]["device1807"].as_str().unwrap_or_default().to_owned(),
                     created_at: chrono::DateTime::parse_from_rfc3339(file["createdTime"].as_str()?)
                         .ok()?
                         .timestamp(),
