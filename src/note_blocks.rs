@@ -113,6 +113,12 @@ impl BlockKind {
         self != BlockKind::Divider
     }
 
+    /// Whether plain Enter starts a new block: the next list item, or the text under a
+    /// heading. In every other kind Enter is a line break inside the block.
+    pub fn enter_splits(self) -> bool {
+        self.continues() || matches!(self, BlockKind::Heading1 | BlockKind::Heading2 | BlockKind::Heading3)
+    }
+
     /// Whether Enter at the end of this block continues with the same kind.
     pub fn continues(self) -> bool {
         matches!(self, BlockKind::Bullet | BlockKind::Numbered | BlockKind::Todo)
@@ -220,7 +226,7 @@ pub fn checklist(blocks: &[NoteBlock]) -> Vec<ChecklistItem> {
 }
 
 /// Blocks read from a plain body and checklist: Markdown line prefixes become their kinds,
-/// other lines text blocks, and checklist items to-dos after them.
+/// each run of other lines one text block, and checklist items to-dos after them.
 pub fn from_legacy(body: &str, items: &[ChecklistItem]) -> Vec<NoteBlock> {
     let mut blocks = Vec::new();
     if !body.is_empty() {
@@ -239,23 +245,36 @@ pub fn from_legacy(body: &str, items: &[ChecklistItem]) -> Vec<NoteBlock> {
                 if closed {
                     blocks.push(NoteBlock::new(BlockKind::Code, code.join("\n")));
                 } else {
-                    blocks.push(NoteBlock::new(BlockKind::Text, line));
-                    blocks.extend(code.into_iter().map(|inner| NoteBlock::new(BlockKind::Text, inner)));
+                    push_text_line(&mut blocks, line);
+                    for inner in code {
+                        push_text_line(&mut blocks, inner);
+                    }
                 }
                 continue;
             }
-            blocks.push(match shortcut(line) {
+            match shortcut(line) {
                 Some(found) if found.kind != BlockKind::Code => {
                     let mut block = NoteBlock::new(found.kind, &line[found.len..]);
                     block.checked = found.checked;
-                    block
+                    blocks.push(block);
                 }
-                _ => NoteBlock::new(BlockKind::Text, line),
-            });
+                _ => push_text_line(&mut blocks, line),
+            }
         }
     }
     blocks.extend(items.iter().map(|item| NoteBlock { checked: item.checked, ..NoteBlock::new(BlockKind::Todo, item.text.clone()) }));
     blocks
+}
+
+/// Add a plain line to the text block at the end of `blocks`, or start one.
+fn push_text_line(blocks: &mut Vec<NoteBlock>, line: &str) {
+    match blocks.last_mut() {
+        Some(last) if last.kind == BlockKind::Text => {
+            last.text.push('\n');
+            last.text.push_str(line);
+        }
+        _ => blocks.push(NoteBlock::new(BlockKind::Text, line)),
+    }
 }
 
 /// Image blocks for `paths`, put after block `after` (in place of it when it is an empty text
@@ -278,11 +297,17 @@ pub fn insert_images(blocks: &mut Vec<NoteBlock>, after: Option<usize>, paths: V
     Some(at + count - 1)
 }
 
-/// Blocks for text pasted into the editor: one block per non-blank line, Markdown prefixes
-/// (`# `, `- `, `[ ] `, ``` fences...) recognized the same way as typed shortcuts.
+/// Blocks for text pasted into the editor: plain lines stay together in one text block,
+/// Markdown prefixes (`# `, `- `, `[ ] `, ``` fences...) are recognized the same way as typed
+/// shortcuts, and blank lines around those are dropped.
 pub fn paste_blocks(text: &str) -> Vec<NoteBlock> {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
-    from_legacy(text.trim_matches('\n'), &[]).into_iter().filter(|block| block.kind != BlockKind::Text || !block.text.trim().is_empty()).collect()
+    let mut blocks = from_legacy(text.trim_matches('\n'), &[]);
+    blocks.retain(|block| block.kind != BlockKind::Text || !block.text.trim().is_empty());
+    for block in blocks.iter_mut().filter(|block| block.kind == BlockKind::Text) {
+        block.text = block.text.trim_matches('\n').to_owned();
+    }
+    blocks
 }
 
 /// Blocks that agree with `body` and `checklist`. Kept as they are when they still produce

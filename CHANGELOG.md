@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Thay đổi
+
+- **Enter trong ghi chú chỉ xuống dòng**: Trước đây mỗi lần Enter là một khối mới. Nay khối mới được tạo khi bấm **Thêm khối**, nút **+** cạnh khối hoặc Ctrl+Enter. Trong danh sách, Enter vẫn thêm mục; sau tiêu đề, Enter chuyển sang phần văn bản. Dán nhiều dòng chữ thường cũng nằm trong một khối. Phần mô tả công việc dùng chung cách gõ này.
+
 ## [0.26.0] - 2026-12-24
 
 ### Tính năng mới

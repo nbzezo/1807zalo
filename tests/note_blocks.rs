@@ -40,8 +40,9 @@ fn legacy_notes_read_as_blocks_and_round_trip() {
     let items = vec![ChecklistItem { text: "Mua sữa".into(), checked: true }];
     let blocks = note_blocks::from_legacy("Dòng một\n\n- gạch đầu dòng\n## Mục", &items);
     let kinds: Vec<BlockKind> = blocks.iter().map(|b| b.kind).collect();
-    assert_eq!(kinds, [BlockKind::Text, BlockKind::Text, BlockKind::Bullet, BlockKind::Heading2, BlockKind::Todo]);
-    assert!(blocks[4].checked);
+    assert_eq!(kinds, [BlockKind::Text, BlockKind::Bullet, BlockKind::Heading2, BlockKind::Todo]);
+    assert_eq!(blocks[0].text, "Dòng một\n", "plain lines stay in one block");
+    assert!(blocks[3].checked);
     assert_eq!(note_blocks::to_body(&blocks), "Dòng một\n\n- gạch đầu dòng\n## Mục");
     let back = note_blocks::from_legacy(&note_blocks::to_body(&sample()), &[]);
     let without_todo: Vec<NoteBlock> = sample().into_iter().filter(|b| b.kind != BlockKind::Todo).collect();
@@ -220,6 +221,23 @@ fn zalo_message_blocks_keep_their_source() {
     let loaded = notes.load(saved.id.expect("id")).expect("load").expect("note");
     assert_eq!(loaded.blocks[1], quoted);
     assert!(!note_blocks::slash_matches("tin").contains(&BlockKind::Message), "needs a message, not offered in the / menu");
+}
+
+#[test]
+fn enter_starts_a_block_only_in_lists_and_headings() {
+    let splits = [BlockKind::Heading1, BlockKind::Heading2, BlockKind::Heading3, BlockKind::Todo, BlockKind::Bullet, BlockKind::Numbered];
+    for kind in BlockKind::ALL.into_iter().chain([BlockKind::Message, BlockKind::Image]) {
+        assert_eq!(kind.enter_splits(), splits.contains(&kind), "{kind:?}");
+    }
+}
+
+#[test]
+fn multi_line_text_stays_one_block() {
+    let blocks = vec![block(BlockKind::Text, "Dòng một\n\nDòng ba"), block(BlockKind::Bullet, "Mục")];
+    assert_eq!(note_blocks::from_legacy(&note_blocks::to_markdown(&blocks), &[]), blocks, "a task description reopens the same");
+    assert_eq!(note_blocks::paste_blocks("Một\r\nHai\r\n\r\nBa\r\n\r\n- Mục"), vec![block(BlockKind::Text, "Một\nHai\n\nBa"), block(BlockKind::Bullet, "Mục")]);
+    let unclosed = note_blocks::from_legacy("a\n```\nb", &[]);
+    assert_eq!(unclosed, vec![block(BlockKind::Text, "a\n```\nb")]);
 }
 
 #[test]

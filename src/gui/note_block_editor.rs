@@ -1,7 +1,9 @@
 //! Notion-style block editor for personal notes, and the block preview on board cards.
 //!
-//! Each block is one borderless text field. Enter splits the block, Backspace at its start
-//! turns it back into text or joins it to the block above, "/" opens the block menu and
+//! Each block is one borderless text field. Enter is a line break inside the block (in lists
+//! and headings it starts the next one); new blocks come from the "+" and "Thêm khối" buttons
+//! or Ctrl+Enter. Backspace at a block's start turns it back into text or joins it to the
+//! block above, "/" opens the block menu and
 //! Markdown prefixes (`# `, `- `, `[] `, `> `, ...) change the block kind as they are typed.
 
 use std::sync::Arc;
@@ -304,10 +306,12 @@ pub(super) fn block_editor(ui: &mut egui::Ui, pal: &ThemePalette, blocks: &mut V
             });
         }
     }
-    let (rest, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::click());
-    if response.on_hover_cursor(CursorIcon::Text).clicked() && rest.is_positive() {
-        op = Some(Op::Append);
-    }
+    ui.horizontal(|ui| {
+        ui.add_space(GUTTER);
+        if controls::text_button(ui, pal, Some(lucide::PLUS), "Thêm khối", true).on_hover_text("Tạo khối mới ở cuối (Ctrl+Enter: khối mới ngay tại con trỏ)").clicked() {
+            op = Some(Op::Append);
+        }
+    });
     if !focused_any && state.slash.is_some() && ui.input(|input| input.pointer.any_click()) && !pointer_over_floating_layer(&ctx) {
         state.slash = None;
     }
@@ -412,11 +416,10 @@ fn block_keys(ui: &mut egui::Ui, ctx: &egui::Context, id: Id, index: usize, bloc
     if let Some(step) = moved {
         return Some(Op::Move(index, step));
     }
-    let split = if block.kind == BlockKind::Code {
-        ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::Enter))
-    } else {
-        !shift && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter))
-    };
+    let enter_splits = block.kind.enter_splits() && !shift;
+    let split = ui.input_mut(|input| {
+        input.consume_key(Modifiers::COMMAND, Key::Enter) || (enter_splits && input.consume_key(Modifiers::NONE, Key::Enter))
+    });
     if split {
         return Some(Op::Split { index, from, to });
     }
@@ -455,6 +458,7 @@ fn block_body(ui: &mut egui::Ui, pal: &ThemePalette, block: &mut NoteBlock, id: 
     let (role, weight) = kind_font(block.kind);
     let line = type_scale::line_height(role);
     let mut toggled = false;
+    let mut quote_bar = None;
     match block.kind {
         BlockKind::Divider => {
             let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::hover());
@@ -477,7 +481,7 @@ fn block_body(ui: &mut egui::Ui, pal: &ThemePalette, block: &mut NoteBlock, id: 
         }
         BlockKind::Quote => {
             let (rect, _) = ui.allocate_exact_size(Vec2::new(10.0, line + FIELD_MARGIN.topf() * 2.0), Sense::hover());
-            ui.painter().rect_filled(Rect::from_min_size(rect.left_top() + Vec2::new(2.0, 2.0), Vec2::new(3.0, rect.height() - 4.0)), CornerRadius::same(2), pal.text_muted);
+            quote_bar = Some((ui.painter().add(egui::Shape::Noop), rect));
         }
         _ => {}
     }
@@ -546,6 +550,12 @@ fn block_body(ui: &mut egui::Ui, pal: &ThemePalette, block: &mut NoteBlock, id: 
         }
         _ => field(ui, &mut block.text, &mut layouter),
     };
+    if let Some((shape, rect)) = quote_bar {
+        // The bar runs along every line of the quote, so it is drawn once the text is laid out.
+        let height = response.rect.height().max(rect.height()) - 4.0;
+        let bar = Rect::from_min_size(rect.left_top() + Vec2::new(2.0, 2.0), Vec2::new(3.0, height));
+        ui.painter().set(shape, egui::Shape::rect_filled(bar, CornerRadius::same(2), pal.text_muted));
+    }
     (Some(response), toggled, open)
 }
 
@@ -807,7 +817,8 @@ pub(super) fn block_preview(ui: &mut egui::Ui, blocks: &[NoteBlock], colors: Pre
         let job = |wrap: f32| {
             let mut job = mark_job(&text, MarkStyle { role, weight, color: colors.ink, faint: colors.faint, code_bg: colors.code_bg, show_markers: false, done });
             job.wrap.max_width = wrap;
-            job.wrap.max_rows = 4;
+            // One text block can hold the whole note, so it may use the card's full height.
+            job.wrap.max_rows = if block.kind == BlockKind::Text { max_blocks } else { 4 };
             job
         };
         ui.horizontal_top(|ui| {
