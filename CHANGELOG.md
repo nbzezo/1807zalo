@@ -19,6 +19,16 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Kết nối thời gian thực chỉ dùng `wss://` tới máy chủ Zalo**: Địa chỉ không mã hóa hoặc lạ bị bỏ qua, mã phiên không được gửi tới đó.
 - **Cập nhật thư viện có lỗ hổng đã công bố**: `calamine`, `serde_json`, `tokio`, `url`, `cookie`.
 
+## [0.27.3] - 2026-12-24
+
+### Thay đổi
+
+- **Bong bóng "đang soạn tin" dễ thấy hơn**: Ba chấm to hơn, nhún lên xuống và chuyển sang xanh, có tên người đang gõ bên cạnh ở cả chat riêng và nhóm.
+
+### Sửa lỗi
+
+- **Không hiện "đang soạn tin"**: Ứng dụng bỏ qua tín hiệu khi Zalo gửi ở dạng không mã hóa. Nay dạng này được đọc như các dạng còn lại.
+
 ## [0.27.2] - 2026-12-24
 
 ### Thay đổi

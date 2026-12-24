@@ -2865,6 +2865,12 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Let previews refused while "load from other sites" was off be fetched again.
+    fn retry_refused_previews(&mut self) {
+        let failed = std::mem::take(&mut self.failed_stickers);
+        self.loading_stickers.retain(|key| !failed.contains_key(key) && !key.starts_with("linkmeta_"));
+    }
+
     /// Mark settings dirty; the file is written once changes stay quiet for 300 ms (at most 1 s
     /// after the first change), see `settings_search::SaveDebouncer`.
     fn save_settings_soon(&mut self, ctx: &egui::Context) {
@@ -4251,10 +4257,7 @@ impl ZaloGuiApp {
                 let on = self.settings.auto_load_external_previews;
                 crate::external_media::set_auto_load_external(on);
                 if on {
-                    // Previews refused while the setting was off may load now.
-                    let failed = std::mem::take(&mut self.failed_stickers);
-                    self.loading_stickers
-                        .retain(|key| !failed.contains_key(key) && !key.starts_with("linkmeta_"));
+                    self.retry_refused_previews();
                 }
                 self.save_settings_soon(ui.ctx());
             }

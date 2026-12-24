@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use zalo_rust::chat::{ChatMessage, TypingEvent};
 use zalo_rust::chat_motion::{
-    dot_opacity, highlight_strength, is_new, menu_moving, menu_slide, reaction_motion, Appear, AppearTracker, Follow,
+    dot_lift, dot_offset, highlight_strength, is_new, menu_moving, menu_slide, reaction_motion, Appear, AppearTracker, Follow,
     Motion, TypingPeer, TypingTail, FOLLOW_SECS, MAX_LIVE_BATCH, MENU_SLIDE, REACTION_RISE, SENT_RISE, SENT_SECS,
     TYPING_ROW_H,
 };
@@ -75,7 +75,8 @@ fn nothing_moves_with_animations_off() {
     tail.update(peer("1"), false, 0.0, OFF());
     assert_eq!(tail.height(), TYPING_ROW_H);
     assert!(!tail.moving());
-    assert_eq!(dot_opacity(0, 0.1, OFF()), dot_opacity(2, 0.7, OFF()));
+    assert_eq!([dot_lift(0, 0.1, OFF()), dot_lift(2, 0.7, OFF())], [0.0; 2], "the dots rest");
+    assert_eq!(dot_offset(0.0, OFF()), 0.0, "in the middle of the bubble");
 }
 
 #[test]
@@ -188,16 +189,17 @@ fn the_message_takes_the_place_of_the_typing_bubble() {
 }
 
 #[test]
-fn typing_dots_light_up_one_after_another() {
-    let brightest = |t: f64| {
+fn typing_dots_hop_one_after_another() {
+    let highest = |t: f64| {
         (0..3)
-            .max_by(|&a, &b| dot_opacity(a, t, ON()).total_cmp(&dot_opacity(b, t, ON())))
+            .max_by(|&a, &b| dot_lift(a, t, ON()).total_cmp(&dot_lift(b, t, ON())))
             .expect("three dots")
     };
-    assert_eq!([brightest(0.6), brightest(1.0), brightest(1.4)], [0, 1, 2]);
+    assert_eq!([highest(0.6), highest(1.0), highest(1.4)], [0, 1, 2]);
     for step in 0..60 {
-        let opacity = dot_opacity(1, f64::from(step) / 12.0, ON());
-        assert!((0.3..=1.0).contains(&opacity));
+        let lift = dot_lift(1, f64::from(step) / 12.0, ON());
+        assert!((0.0..=1.0).contains(&lift));
+        assert!(dot_offset(lift, ON()).abs() <= 3.0, "the dot stays inside the bubble");
     }
 }
 

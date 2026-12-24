@@ -4,10 +4,25 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use serde_json::Value;
+
 use crate::chat::{ChatMessage, Thread, TypingEvent};
 
 /// How long one signal keeps the indicator on screen.
 pub const TYPING_TTL: Duration = Duration::from_secs(6);
+
+/// Shape of one `cmd 602` body for the log: how many actions it holds and how many were read as
+/// typing. It never contains an id or any other value from the packet.
+pub fn signal_shape(data: &Value, read: usize) -> String {
+    let kind = match data {
+        Value::Object(_) => "object",
+        Value::Array(_) => "array",
+        Value::String(_) => "string",
+        _ => "other",
+    };
+    let count = |key: &str| data.get(key).and_then(Value::as_array).map_or(0, Vec::len);
+    format!("data={kind} actions={} controls={} typing={read}", count("actions"), count("controls"))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TypingPeer {

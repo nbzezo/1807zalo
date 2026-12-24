@@ -6566,14 +6566,12 @@ pub(super) struct TypingBubble<'a> {
     pub(super) rect: Rect,
     /// `None` for a group member that is not known yet.
     pub(super) name: Option<&'a str>,
-    /// Write the name beside the bubble (groups).
-    pub(super) show_name: bool,
     pub(super) avatar: Option<&'a str>,
     pub(super) opacity: f32,
     pub(super) motion: crate::chat_motion::Motion,
 }
 
-/// Three pulsing dots in an incoming bubble, next to the avatar of whoever is typing.
+/// Three hopping dots in an incoming bubble, between the avatar and the name of whoever is typing.
 pub(super) fn paint_typing_bubble(
     ui: &egui::Ui,
     response: &egui::Response,
@@ -6583,12 +6581,13 @@ pub(super) fn paint_typing_bubble(
     loading_stickers: &mut HashSet<String>,
 ) {
     const AVATAR: f32 = 30.0;
-    const BUBBLE_H: f32 = 32.0;
-    const PAD: f32 = 13.0;
-    const DOT: f32 = 6.0;
+    const BUBBLE_H: f32 = 36.0;
+    const PAD: f32 = 15.0;
+    const DOT: f32 = 8.0;
     const DOT_GAP: f32 = 5.0;
+    const LABEL_GAP: f32 = 10.0;
     let who = bubble.name.filter(|n| !n.trim().is_empty()).unwrap_or("Có người");
-    let label = format!("{who} đang soạn thảo…");
+    let label = format!("{who} đang soạn tin…");
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
     if !ui.is_rect_visible(bubble.rect) {
         return;
@@ -6620,22 +6619,19 @@ pub(super) fn paint_typing_bubble(
     let time = ui.input(|i| i.time);
     for index in 0..3 {
         let x = body.left() + PAD + DOT / 2.0 + index as f32 * (DOT + DOT_GAP);
-        let glow = crate::chat_motion::dot_opacity(index, time, bubble.motion);
+        let lift = crate::chat_motion::dot_lift(index, time, bubble.motion);
+        let y = body.center().y + crate::chat_motion::dot_offset(lift, bubble.motion);
         painter.circle_filled(
-            Pos2::new(x, body.center().y),
+            Pos2::new(x, y),
             DOT / 2.0,
-            pal.bubble_in_meta.gamma_multiply(glow),
+            pal.bubble_in_meta.lerp_to_gamma(pal.primary_text, lift),
         );
     }
-    if bubble.show_name {
-        painter.text(
-            body.right_center() + Vec2::new(8.0, 0.0),
-            egui::Align2::LEFT_CENTER,
-            truncate_chars(&label, 48),
-            role_font(TextRole::Caption),
-            pal.text_muted,
-        );
-    }
+    let left = body.right() + LABEL_GAP;
+    let room = bubble.rect.right() - left;
+    let text = controls::one_line(ui, &label, role_font(TextRole::Label), pal.text_secondary, room);
+    let top = body.center().y - text.size().y / 2.0;
+    painter.galley(Pos2::new(left, top), text, pal.text_secondary);
     let next = if bubble.motion.enabled() { 1.0 / crate::chat_motion::DOT_FPS } else { 0.5 };
     ui.ctx().request_repaint_after(std::time::Duration::from_secs_f32(next));
 }

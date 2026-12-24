@@ -8857,7 +8857,6 @@ impl ZaloGuiApp {
                                                         messages::TypingBubble {
                                                             rect: tail_rect,
                                                             name: if is_group { known_name } else { Some(&thread_name) },
-                                                            show_name: is_group,
                                                             avatar: if is_group {
                                                                 member_lookup.avatar(&peer.uid)
                                                             } else {

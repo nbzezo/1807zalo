@@ -22,10 +22,12 @@ pub const SENT_SECS: f32 = 0.32;
 pub const SENT_RISE: f32 = 56.0;
 /// Height of the typing bubble with the gaps around it.
 pub const TYPING_ROW_H: f32 = 44.0;
-/// Time one typing dot takes to light up and fade.
+/// Time one typing dot takes to hop up and come back down.
 pub const DOT_PERIOD_SECS: f64 = 1.2;
-/// Redraws per second while the typing dots pulse.
-pub const DOT_FPS: f32 = 12.0;
+/// How high a typing dot hops, in points.
+pub const DOT_HOP: f32 = 5.0;
+/// Redraws per second while the typing dots hop.
+pub const DOT_FPS: f32 = 30.0;
 /// How long "Đã xem" takes to light up when the other side reads the message.
 pub const READ_SECS: f32 = 0.6;
 /// How long the jump-to-latest button takes to appear or go away.
@@ -359,11 +361,18 @@ impl TypingTail {
     }
 }
 
-/// Opacity of typing dot `index` (0, 1 or 2) at `time`; a fixed one when animations are off.
-pub fn dot_opacity(index: usize, time: f64, motion: Motion) -> f32 {
+/// How far typing dot `index` (0, 1 or 2) is into its hop at `time`: 0 at rest, 1 at the top.
+/// The dots rest when animations are off.
+pub fn dot_lift(index: usize, time: f64, motion: Motion) -> f32 {
     if !motion.enabled() {
-        return 0.7;
+        return 0.0;
     }
     let phase = (time / DOT_PERIOD_SECS - index as f64 / 3.0).rem_euclid(1.0) as f32;
-    0.3 + 0.7 * (1.0 - (phase * 2.0 - 1.0).abs())
+    1.0 - (phase * 2.0 - 1.0).abs()
+}
+
+/// Vertical offset of a dot from the middle of the bubble, up being negative. The hop swings
+/// around the middle; dots that rest because animations are off sit on it.
+pub fn dot_offset(lift: f32, motion: Motion) -> f32 {
+    if motion.enabled() { DOT_HOP * (0.4 - lift) } else { 0.0 }
 }
