@@ -1020,7 +1020,10 @@ impl<'a> TuiApp<'a> {
                 let mut list = chat::get_friends(&session).await?;
                 let ids: Vec<String> = list.iter().map(|t| t.id.clone()).collect();
                 match chat::get_last_msgs(&session, &ids).await {
-                    Ok(resp) => chat::merge_previews(&mut list, &resp),
+                    Ok(resp) => {
+                        let uin = session.login.as_ref().map(|l| l.uin.as_str());
+                        chat::merge_previews_for_account(&mut list, &resp, uin);
+                    }
                     Err(e) => logger::log_error("tui::refresh::get_last_msgs", &e.to_string()),
                 }
                 if let Ok(mute_resp) = chat::get_mute_conversations(&session).await {

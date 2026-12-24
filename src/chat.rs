@@ -11060,6 +11060,10 @@ pub fn prune_invalid_placeholder_threads(threads: &mut Vec<Thread>) {
 }
 
 /// Fold a `get-last-msgs` or `getChatFromPolling` response into thread previews and conversation messages.
+///
+/// Without the signed-in account, a received 1:1 message whose `idTo` is that account's own uid
+/// lands in a thread keyed by it, not in the sender's. Session code must call
+/// [`merge_previews_for_account`].
 pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
     merge_previews_for_account(threads, resp, None);
 }
