@@ -21,7 +21,7 @@ zlite --tg-bridge \
 Bot không tự bật được — `--tg-map` tới group thường sẽ báo lỗi rõ ràng
 thay vì im lặng mất tin. Pair chưa có `/topic` sẽ được auto-tạo topic
 theo tên thread Zalo (rate-limit: tạo dần + retry).
-- `--tg-owner`: chỉ user ID này mới điều khiển được bridge (mặc định 0 = ai cũng được, chỉ dùng test local).
+- `--tg-owner`: **bắt buộc**, chỉ user ID này mới điều khiển được bridge. Thiếu hoặc sai thì bridge không chạy; riêng `--dry-run` được bỏ qua.
 - `--dry-run`: log 2 chiều, không gửi gì.
 - `--bridge-quota-gb`: quota bộ đệm `data_dir/bridge/` (mặc định 10, min 1).
 

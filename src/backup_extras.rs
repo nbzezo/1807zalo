@@ -55,6 +55,7 @@ pub const SHARED_KEYS: &[&str] = &[
     "custom_bubble_in_bg",
     "enable_notifications",
     "play_notification_sound",
+    "auto_load_external_previews",
     "tray_bubble_mode",
     "quick_messages_enabled",
     "quick_reply_enabled",

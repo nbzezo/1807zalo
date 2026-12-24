@@ -100,7 +100,16 @@ fn host_matches_trusted_zalo_suffix(host: &str) -> bool {
 /// requires `https`, `Host::Domain(_)` (rejects IPv4/IPv6 literals), empty userinfo,
 /// default or explicit port 443, and a trusted Zalo host suffix.
 fn is_trusted_zalo_parsed_url(parsed: &reqwest::Url) -> bool {
-    if parsed.scheme() != "https"
+    is_trusted_zalo_url_with_scheme(parsed, "https")
+}
+
+/// Whether `url` is a `wss://` address on a trusted Zalo host, so `zpw_sek` may be sent to it.
+pub fn is_trusted_zalo_ws_url(url: &str) -> bool {
+    reqwest::Url::parse(url.trim()).is_ok_and(|parsed| is_trusted_zalo_url_with_scheme(&parsed, "wss"))
+}
+
+fn is_trusted_zalo_url_with_scheme(parsed: &reqwest::Url, scheme: &str) -> bool {
+    if parsed.scheme() != scheme
         || !parsed.username().is_empty()
         || parsed.password().is_some()
         || !matches!(parsed.port(), None | Some(443))
@@ -147,9 +156,16 @@ fn is_zalo_media_parsed_url(parsed: &reqwest::Url) -> bool {
             && parsed.username().is_empty()
             && parsed.password().is_none()
             && matches!(parsed.port(), None | Some(443))
-            && parsed.domain().is_some_and(|host| {
-                ZALO_FILE_SUFFIXES.iter().any(|suffix| host.ends_with(suffix))
-            }))
+            && parsed.domain().is_some_and(is_zalo_file_host))
+}
+
+fn is_zalo_file_host(host: &str) -> bool {
+    ZALO_FILE_SUFFIXES.iter().any(|suffix| host.ends_with(suffix))
+}
+
+/// Whether the lower-case DNS name `host` serves Zalo media, whatever the scheme.
+pub fn is_zalo_media_host(host: &str) -> bool {
+    host_matches_trusted_zalo_suffix(host) || is_zalo_file_host(host)
 }
 
 /// A redirect that [`zalo_media_redirect_policy`] did not follow; holds the host it led to.

@@ -2342,6 +2342,9 @@ pub(crate) struct AppSettings {
     pub(crate) custom_bubble_in_bg: Option<String>,
     enable_notifications: bool,
     play_notification_sound: bool,
+    /// Load link previews from sites outside Zalo without a click.
+    #[serde(default = "settings_default_true")]
+    auto_load_external_previews: bool,
     #[serde(default)]
     pub(crate) tray_bubble_mode: TrayBubbleMode,
     quick_messages_enabled: bool,
@@ -2484,6 +2487,7 @@ impl Default for AppSettings {
             custom_bubble_in_bg: None,
             enable_notifications: true,
             play_notification_sound: true,
+            auto_load_external_previews: true,
             tray_bubble_mode: TrayBubbleMode::Full,
             quick_messages_enabled: true,
             quick_reply_enabled: true,
@@ -2620,6 +2624,7 @@ impl AppSettings {
         settings.font_family = font_family;
         settings.font_default_migrated = migrated;
         crate::storage_manager::set_storage_root(&settings.storage_root);
+        crate::external_media::set_auto_load_external(settings.auto_load_external_previews);
         if let Ok(Some(release)) = crate::release_notes::load_installed(std::path::Path::new("."), env!("CARGO_PKG_VERSION")) {
             settings.release_notes_cache.retain(|cached| cached.version != release.version);
             settings.release_notes_cache.push(release);

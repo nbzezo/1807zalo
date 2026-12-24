@@ -2865,6 +2865,12 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Let previews refused while "load from other sites" was off be fetched again.
+    fn retry_refused_previews(&mut self) {
+        let failed = std::mem::take(&mut self.failed_stickers);
+        self.loading_stickers.retain(|key| !failed.contains_key(key) && !key.starts_with("linkmeta_"));
+    }
+
     /// Mark settings dirty; the file is written once changes stay quiet for 300 ms (at most 1 s
     /// after the first change), see `settings_search::SaveDebouncer`.
     fn save_settings_soon(&mut self, ctx: &egui::Context) {
@@ -4235,6 +4241,24 @@ impl ZaloGuiApp {
                     self.settings.block_delivered,
                     self.settings.block_seen,
                 );
+                self.save_settings_soon(ui.ctx());
+            }
+            settings_row_divider(ui, card_w, pal);
+            if settings_toggle_row(
+                ui,
+                card_w,
+                "Tự tải ảnh xem trước từ trang ngoài",
+                Some("Tắt để trang web ngoài Zalo không biết địa chỉ IP của bạn; liên kết có thể không hiện ảnh"),
+                &mut self.settings.auto_load_external_previews,
+                pal,
+            )
+            .changed()
+            {
+                let on = self.settings.auto_load_external_previews;
+                crate::external_media::set_auto_load_external(on);
+                if on {
+                    self.retry_refused_previews();
+                }
                 self.save_settings_soon(ui.ctx());
             }
         });

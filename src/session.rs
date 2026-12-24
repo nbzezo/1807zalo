@@ -680,6 +680,7 @@ impl RetryScope {
 pub struct Session {
     pub http: Client,
     download_http: Client,
+    image_http: Client,
     pub jar: Arc<Jar>,
     pub domains: Domains,
     pub imei: String,
@@ -1001,9 +1002,12 @@ impl Session {
             env_proxy.as_deref(),
             crate::endpoints::trusted_zalo_redirect_policy(),
         )?;
+        let image_http =
+            build_http_client_with_redirect(&jar, env_proxy.as_deref(), crate::external_media::redirect_policy())?;
         Ok(Self {
             http,
             download_http,
+            image_http,
             jar,
             domains: Domains::default(),
             imei: random_imei(),
@@ -1033,6 +1037,8 @@ impl Session {
             norm.as_deref(),
             crate::endpoints::trusted_zalo_redirect_policy(),
         )?;
+        self.image_http =
+            build_http_client_with_redirect(&self.jar, norm.as_deref(), crate::external_media::redirect_policy())?;
         self.proxy_url = norm.clone();
         if let Some(sek) = self.effective_zpw_sek() {
             self.set_zpw_sek(sek);
@@ -1057,6 +1063,8 @@ impl Session {
             Some(&raw),
             crate::endpoints::trusted_zalo_redirect_policy(),
         )?;
+        self.image_http =
+            build_http_client_with_redirect(&self.jar, Some(&raw), crate::external_media::redirect_policy())?;
         self.proxy_url = Some(raw);
         if let Some(sek) = self.effective_zpw_sek() {
             self.set_zpw_sek(sek);
@@ -1365,6 +1373,13 @@ impl Session {
         ) {
             self.download_http = c;
         }
+        if let Ok(c) = build_http_client_with_redirect(
+            &self.jar,
+            self.proxy_url.as_deref(),
+            crate::external_media::redirect_policy(),
+        ) {
+            self.image_http = c;
+        }
     }
 
     /// Save the authenticated session to disk so subsequent runs can restore it without re-authenticating.
@@ -1467,6 +1482,7 @@ impl Session {
         if self.domains.lp_control.is_empty() {
             self.domains.lp_control = default_lp_control();
         }
+        self.domains.ws.retain(|url| crate::endpoints::is_trusted_zalo_ws_url(url));
         if self.domains.ws.is_empty() {
             self.domains.ws = default_ws();
         }
@@ -1586,7 +1602,7 @@ impl Session {
                 .iter()
                 .filter_map(|x| x.as_str())
                 .map(|s| s.trim_end_matches('/').to_string())
-                .filter(|s| s.starts_with("wss://") || s.starts_with("ws://"))
+                .filter(|s| crate::endpoints::is_trusted_zalo_ws_url(s))
                 .collect();
             if !list.is_empty() {
                 self.domains.ws = list;
@@ -1711,6 +1727,12 @@ impl Session {
     /// so 30x redirects cannot leak `zpw_sek` / `zpw_uin` cookies to non-Zalo hosts.
     pub fn trusted_download_client(&self) -> &Client {
         &self.download_http
+    }
+
+    /// Client for images the app loads by itself; redirects follow
+    /// [`crate::external_media::redirect_policy`].
+    pub fn image_client(&self) -> &Client {
+        &self.image_http
     }
 
     /// Client for attachment downloads: the session's cookies and proxy, a connect timeout,

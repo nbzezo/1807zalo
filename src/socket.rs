@@ -1142,7 +1142,7 @@ fn build_url(sess: &Session, endpoint_idx: usize) -> String {
     let endpoints = &sess.domains.ws;
     let base = std::env::var("ZCALL_WS")
         .ok()
-        .filter(|s| !s.is_empty())
+        .filter(|s| crate::endpoints::is_trusted_zalo_ws_url(s))
         .or_else(|| {
             if endpoints.is_empty() {
                 None
@@ -1496,10 +1496,17 @@ async fn connect_ws(
     }
 }
 
-fn build_ws_request(
+/// Build the WebSocket upgrade request, which carries the session's `zpw_sek`.
+///
+/// # Errors
+/// Refuses any `url` that is not `wss://` on a trusted Zalo host.
+pub fn build_ws_request(
     sess: &Session,
     url: &str,
 ) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request> {
+    if !crate::endpoints::is_trusted_zalo_ws_url(url) {
+        anyhow::bail!("untrusted websocket url refused");
+    }
     let mut req = url.into_client_request()?;
     {
         let h = req.headers_mut();

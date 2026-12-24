@@ -167,12 +167,10 @@ fn main() -> Result<()> {
         .and_then(|i| args.get(i + 1))
         .cloned()
         .unwrap_or_default();
-    let tg_owner: i64 = args
+    let tg_owner: Option<&str> = args
         .iter()
         .position(|a| a == "--tg-owner")
-        .and_then(|i| args.get(i + 1))
-        .and_then(|v| v.parse::<i64>().ok())
-        .unwrap_or(0);
+        .map(|i| args.get(i + 1).map_or("", String::as_str));
     let tg_quota_gb: u64 = args
         .iter()
         .position(|a| a == "--bridge-quota-gb")
@@ -318,6 +316,7 @@ fn main() -> Result<()> {
         if map.is_empty() {
             anyhow::bail!("--tg-bridge yêu cầu --tg-map \"<tg_chat>[/topic]:<zalo_tid>[,...]\"");
         }
+        let tg_owner = tg_bridge::parse_owner(tg_owner, tg_dry)?;
         let db = store::db_path_for_account(s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or(""));
         return run_async(tg_bridge::run_bridge_loop_full(
             s,
