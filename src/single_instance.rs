@@ -35,22 +35,48 @@ const RELAUNCH_ENV: &str = "CTDOZLITE_RELAUNCH";
 const RELAUNCH_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// Start this app again on the current data folder. Call right before the process ends.
+/// `program` is the executable an update just installed; `None` runs the current one.
 ///
 /// # Errors
 /// Returns an error when the program cannot be found or started.
-pub fn relaunch() -> std::io::Result<()> {
-    let program = crate::updater::portable_install_path(
-        std::env::current_exe()?,
-        std::env::var_os("APPIMAGE"),
-        std::env::var_os("APPDIR"),
-    );
-    std::process::Command::new(program)
-        .arg("--gui")
-        .arg("--data-dir")
-        .arg(std::env::current_dir()?)
-        .env(RELAUNCH_ENV, "1")
+pub fn relaunch(program: Option<&Path>) -> std::io::Result<()> {
+    let program = match program {
+        Some(program) => program.to_path_buf(),
+        None => crate::updater::portable_install_path(
+            std::env::current_exe()?,
+            std::env::var_os("APPIMAGE"),
+            std::env::var_os("APPDIR"),
+        ),
+    };
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    relaunch_command(&program, &args, &std::env::current_dir()?)
         .spawn()
         .map(|_| ())
+}
+
+/// Command that [`relaunch`] starts. Of the current `args` only the proxy and dev flags are
+/// kept: one-time flags such as `--logout` must not run again, and a relative `--data-dir`
+/// would no longer resolve.
+pub fn relaunch_command(program: &Path, args: &[String], dir: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    command
+        .arg("--gui")
+        .arg("--data-dir")
+        .arg(dir)
+        .env(RELAUNCH_ENV, "1");
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if arg == "--proxy" {
+            if let Some(url) = args.next() {
+                command.arg(arg).arg(url);
+            }
+        } else if arg.starts_with("--proxy=")
+            || matches!(arg.as_str(), "--dev" | "-v" | "--verbose")
+        {
+            command.arg(arg);
+        }
+    }
+    command
 }
 
 /// [`acquire`] for a GUI launch: a process started by [`relaunch`] gives the old one time to end.

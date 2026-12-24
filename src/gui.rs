@@ -1397,7 +1397,11 @@ pub enum GuiEvent {
         downloaded: u64,
         total: u64,
     },
-    UpdateAppliedAndRestarting(String),
+    UpdateAppliedAndRestarting {
+        version: String,
+        /// Executable the update replaced, started once this process ends.
+        program: std::path::PathBuf,
+    },
     SocialProfileLoaded(feed_lifecycle::FeedPermit, Result<crate::feed::SocialUserProfile, String>),
     SocialAvatarsLoaded(feed_lifecycle::FeedPermit, Result<Vec<crate::feed::FeedMedia>, String>),
     SocialTimelineLoaded(
@@ -3471,8 +3475,10 @@ pub struct ZaloGuiApp {
     /// A "save as" dialog is showing, so another click does not open a second one.
     save_dialog_open: bool,
     allow_quit: bool,
-    /// Start the app again once this process ends, to finish a staged restore.
+    /// Start the app again once this process ends, to finish a staged restore or an update.
     relaunch_on_exit: bool,
+    /// Executable an update installed over the running one. `current_exe` can no longer name it.
+    updated_program: Option<std::path::PathBuf>,
     #[cfg(windows)]
     windows_tray: Option<windows_tray::Tray>,
     #[cfg(windows)]
@@ -3944,6 +3950,7 @@ impl ZaloGuiApp {
             local_backup: backup_page::BackupPage::default(),
             drive_files: Default::default(),
             relaunch_on_exit: false,
+            updated_program: None,
             settings_tab: SettingsTab::General,
             settings_search_query: String::new(),
             settings_save_debounce: Default::default(),
@@ -9147,9 +9154,11 @@ impl ZaloGuiApp {
                 self.update_downloading = true;
                 self.update_progress = Some((downloaded, total));
             }
-            GuiEvent::UpdateAppliedAndRestarting(ver) => {
+            GuiEvent::UpdateAppliedAndRestarting { version, program } => {
                 self.update_downloading = false;
-                self.show_toast(format!("✅ Đã cập nhật lên v{ver} — Đang khởi động lại…"));
+                self.show_toast(format!("✅ Đã cập nhật lên v{version} — Đang khởi động lại…"));
+                self.updated_program = Some(program);
+                self.relaunch_on_exit = true;
                 self.allow_quit = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -10842,29 +10851,41 @@ impl eframe::App for ZaloGuiApp {
             warn_unsaved_on_exit(crate::store_jobs::EXIT_UNSAVED_TEXT);
         }
         if self.relaunch_on_exit {
-            if let Err(e) = crate::single_instance::relaunch() {
+            let program = self.updated_program.as_deref();
+            if let Err(e) = crate::single_instance::relaunch(program) {
                 crate::logger::log_error("gui::relaunch", &e.to_string());
+                let restored = program.is_some_and(crate::updater::restore_previous_portable);
+                if !(restored && crate::single_instance::relaunch(program).is_ok()) {
+                    warn_on_exit("Chưa mở lại được", "Chưa tự mở lại được 1807zalo. Hãy mở lại ứng dụng.");
+                }
             }
         }
         std::process::exit(0);
     }
 }
 
-/// Tell the user, once the window is gone, that some writes did not land before exit. On
-/// Windows a modal message box (both UTF-16 buffers are NUL terminated and outlive the call);
-/// elsewhere a line on stderr.
+/// Tell the user, once the window is gone, that some writes did not land before exit.
 fn warn_unsaved_on_exit(text: &str) {
+    warn_on_exit(crate::store_jobs::EXIT_UNSAVED_TITLE, text);
+}
+
+/// Show `text` after the window is gone. On Windows a modal message box (both UTF-16 buffers
+/// are NUL terminated and outlive the call); elsewhere a line on stderr.
+fn warn_on_exit(title: &str, text: &str) {
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING};
         let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-        let (message, title) = (wide(text), wide(crate::store_jobs::EXIT_UNSAVED_TITLE));
+        let (message, title) = (wide(text), wide(title));
         unsafe {
             MessageBoxW(std::ptr::null_mut(), message.as_ptr(), title.as_ptr(), MB_ICONWARNING);
         }
     }
     #[cfg(not(windows))]
-    eprintln!("{text}");
+    {
+        eprintln!("{title}");
+        eprintln!("{text}");
+    }
 }
 
 /// Hand a thread write to the worker with its ticket (E7/W5); a batch that never reaches the
@@ -10937,6 +10958,7 @@ impl ZaloGuiApp {
             } else if quit_now || close_requested {
                 if !self.flush_all_personal_notes() {
                     self.allow_quit = false;
+                    self.relaunch_on_exit = false;
                     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                     return;
                 }
@@ -14117,7 +14139,11 @@ impl ZaloGuiApp {
     /// Begin Windows app shutdown with best-effort call cleanup and bounded settings flush.
     #[cfg(windows)]
     fn begin_windows_quit(&mut self, ctx: &egui::Context) {
-        if !self.flush_all_personal_notes() { self.allow_quit = false; return; }
+        if !self.flush_all_personal_notes() {
+            self.allow_quit = false;
+            self.relaunch_on_exit = false;
+            return;
+        }
         if self.windows_quit_deadline_secs.is_some() {
             return;
         }
