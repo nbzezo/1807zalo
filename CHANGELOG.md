@@ -19,6 +19,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Khôi phục trên máy mới rõ ràng hơn**: Màn kết quả có thêm số cuộc trò chuyện và số tệp đang nằm trên Drive. Danh sách bản sao lưu ghi rõ bản nào do máy khác tạo.
 - **Enter trong ghi chú chỉ xuống dòng**: Trước đây mỗi lần Enter là một khối mới. Nay khối mới được tạo khi bấm **Thêm khối**, nút **+** cạnh khối hoặc Ctrl+Enter. Trong danh sách, Enter vẫn thêm mục; sau tiêu đề, Enter chuyển sang phần văn bản. Dán nhiều dòng chữ thường cũng nằm trong một khối. Phần mô tả công việc dùng chung cách gõ này.
 
+### Sửa lỗi
+
+- **Tin nhận được bị xếp nhầm cuộc trò chuyện**: Khi đồng bộ từ điện thoại, một số tin 1-1 gửi tới bạn có thể nằm ở một cuộc trò chuyện khác thay vì của người gửi. Nay tin luôn vào đúng chỗ.
+
 ## [0.26.0] - 2026-12-24
 
 ### Tính năng mới
