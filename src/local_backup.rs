@@ -4,13 +4,14 @@
 //! AES-256-GCM chunks of [`CHUNK_LEN`] plaintext bytes. The chunk nonce is the chunk counter plus
 //! a "last chunk" flag and the header is the associated data, so a reordered, truncated or
 //! extended file never decrypts. Every file has a fresh salt, hence a fresh key. The plaintext is
-//! a zstd-compressed tar: `manifest.json`, `history.db`, `notes/*` and optionally `media/<kind>/*`.
-//! Sign-in sessions, sync keys, the app lock and app-wide settings are never included.
+//! a zstd-compressed tar: `manifest.json`, `history.db`, `extras.json` (settings and contacts, see
+//! [`crate::backup_extras`]), `notes/*` and optionally `media/<kind>/*`. Sign-in sessions, sync
+//! keys, the app lock and anything tied to one machine are never included.
 //!
 //! A restore never touches the open database. [`restore`] verifies the whole file, merges the
 //! messages already on this machine into the restored copy and leaves it in `restore_ready/`;
 //! [`apply_pending_in`] swaps it in at the next start, before anything opens the database. The
-//! replaced database is kept in `before_restore/` until the next restore.
+//! replaced database and settings are kept in `before_restore/` until the next restore.
 
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
@@ -24,6 +25,8 @@ use anyhow::{bail, Context, Result};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
+
+use crate::backup_extras::Extras;
 
 /// Extension of the backup file.
 pub const FILE_EXTENSION: &str = "1807backup";
@@ -41,11 +44,13 @@ const SALT_LEN: usize = 16;
 const CHUNK_LEN: usize = 1024 * 1024;
 const TAG_LEN: usize = 16;
 const KDF_RANGE: std::ops::RangeInclusive<u32> = 10_000..=10_000_000;
-const FORMAT_VERSION: u32 = 1;
+/// Version 2 added `extras.json`; older apps refuse it with a hint to update.
+const FORMAT_VERSION: u32 = 2;
 const MAX_MANIFEST_LEN: u64 = 64 * 1024;
 
 const MANIFEST: &str = "manifest.json";
 const DATABASE: &str = "history.db";
+const EXTRAS: &str = "extras.json";
 const NOTE_FILES_DIR: &str = "note_files";
 const WORK_DIR: &str = "local_backup_work";
 const READY_DIR: &str = "restore_ready";
@@ -56,6 +61,11 @@ const TRANSFER_DIR: &str = "drive_transfer";
 const DAMAGED: &str = "Tệp sao lưu bị hỏng hoặc bị cắt ngắn";
 pub(crate) const WRONG_PASSWORD: &str = "Sai mật khẩu hoặc tệp sao lưu bị hỏng";
 pub(crate) const CANCELLED: &str = "Đã dừng tác vụ";
+
+/// Steps of a restore as reported to its `progress`, in order. The download comes before.
+pub const PHASE_CHECK: &str = "Đang giải mã và kiểm tra bản sao lưu…";
+pub const PHASE_MESSAGES: &str = "Đang gộp tin nhắn hiện có…";
+pub const PHASE_SETTINGS: &str = "Đang chuẩn bị cài đặt và danh bạ…";
 
 static STARTUP_NOTICE: Mutex<Option<String>> = Mutex::new(None);
 
@@ -115,6 +125,12 @@ pub struct RestoreSummary {
     pub files_added: usize,
     /// Scheduled messages parked instead of being sent.
     pub parked_schedules: usize,
+    /// Auto-reply rules turned off until the user turns them on here.
+    pub paused_rules: usize,
+    /// Friends in the restored contact list.
+    pub contacts: usize,
+    /// Whether the backup held the app's settings; those of older apps do not.
+    pub settings: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -396,6 +412,21 @@ pub(crate) fn new_archive_file(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
+fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
+    let mut out = BufWriter::new(new_archive_file(path)?);
+    serde_json::to_writer(&mut out, value)?;
+    out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+    Ok(())
+}
+
+fn read_extras(path: &Path) -> Result<Option<Extras>> {
+    match fs::read(path) {
+        Ok(raw) => Ok(Some(serde_json::from_slice(&raw).context(DAMAGED)?)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
 fn append_file<W: Write>(tar: &mut tar::Builder<W>, name: &str, path: &Path) -> Result<()> {
     let file = File::open(path).with_context(|| format!("Không đọc được tệp {}", path.display()))?;
     let size = file.metadata()?.len();
@@ -472,6 +503,8 @@ pub fn create(
     crate::store_migration::snapshot_database(&live, &snapshot)
         .context("Không chụp được dữ liệu tin nhắn")?;
     let messages = count_messages(&snapshot)?;
+    let extras = work.0.join(EXTRAS);
+    write_json(&extras, &Extras::collect(&paths.accounts_root, uin)?)?;
 
     let mut part = target.as_os_str().to_owned();
     part.push(".part");
@@ -496,6 +529,7 @@ pub fn create(
         header.set_size(manifest.len() as u64);
         tar.append_data(&mut header, MANIFEST, manifest.as_slice())?;
         append_file(&mut tar, DATABASE, &snapshot)?;
+        append_file(&mut tar, EXTRAS, &extras)?;
         for (name, path) in plain_files(&account_dir.join(NOTE_FILES_DIR))? {
             append_file(&mut tar, &format!("notes/{name}"), &path)?;
         }
@@ -555,7 +589,7 @@ fn unpack(archive: impl Read, dir: &Path, uin: &str) -> Result<Manifest> {
                 let mut raw = Vec::new();
                 (&mut entry).take(MAX_MANIFEST_LEN).read_to_end(&mut raw)?;
                 let parsed: Manifest = serde_json::from_slice(&raw).context(DAMAGED)?;
-                if parsed.format != FORMAT_VERSION {
+                if !(1..=FORMAT_VERSION).contains(&parsed.format) {
                     bail!("Bản sao lưu được tạo bởi phiên bản mới hơn; hãy cập nhật ứng dụng");
                 }
                 if parsed.uin != uin {
@@ -570,6 +604,7 @@ fn unpack(archive: impl Read, dir: &Path, uin: &str) -> Result<Manifest> {
                     has_database = true;
                     dir.join(DATABASE)
                 }
+                [EXTRAS] => dir.join(EXTRAS),
                 ["notes", file] if is_safe_name(file) => dir.join("notes").join(file),
                 ["media", kind, file] if is_media_kind(kind) && is_safe_name(file) => {
                     dir.join("media").join(kind).join(file)
@@ -657,7 +692,7 @@ fn add_files(from: &Path, to: &Path) -> Result<usize> {
 }
 
 /// Verify the backup `source` of account `uin` and stage it for the next start. The database in
-/// use is only read. Blocking.
+/// use is only read. The staged folder is assembled aside and moved in as a whole. Blocking.
 ///
 /// # Errors
 /// Returns a Vietnamese error for a wrong password, a damaged file, another account's backup, a
@@ -676,29 +711,47 @@ pub fn restore(
     let file = File::open(source).context("Không mở được tệp sao lưu")?;
     let account_dir = paths.account_dir(uin);
     let work = WorkDir::create(&account_dir)?;
-    progress("Đang giải mã và kiểm tra bản sao lưu…");
+    progress(PHASE_CHECK);
     let archive = OpenReader::open(BufReader::new(file), password, cancelled)?;
     let manifest = unpack(archive, &work.0, uin)?;
-    progress("Đang gộp tin nhắn hiện có…");
+    progress(PHASE_MESSAGES);
     let staged = work.0.join(DATABASE);
     let parked_schedules = prepare_database(&staged, &paths.database(uin), uin, &work.0)?;
     let messages = count_messages(&staged)?;
+    progress(PHASE_SETTINGS);
+    let mut extras = read_extras(&work.0.join(EXTRAS))?.unwrap_or_default();
+    let paused_rules = extras.pause_auto_reply(&paths.accounts_root, uin)?;
     check_cancelled(cancelled)?;
 
-    progress("Đang chép tệp đính kèm…");
     let mut files_added = add_files(&work.0.join("notes"), &account_dir.join(NOTE_FILES_DIR))?;
     for kind in ["photos", "videos", "files", "voices", "calls"] {
         files_added += add_files(&work.0.join("media").join(kind), &paths.media_dir.join(kind))?;
     }
     let ready = account_dir.join(READY_DIR);
-    fs::create_dir_all(&ready)?;
-    fs::rename(&staged, ready.join(DATABASE)).context("Không chuẩn bị được dữ liệu khôi phục")?;
+    let complete = work.0.join(READY_DIR);
+    fs::create_dir_all(&complete)?;
+    write_json(&complete.join(EXTRAS), &extras)?;
+    fs::rename(&staged, complete.join(DATABASE)).context("Không chuẩn bị được dữ liệu khôi phục")?;
+    remove_dir_if_exists(&ready)?;
+    fs::rename(&complete, &ready).context("Không chuẩn bị được dữ liệu khôi phục")?;
     Ok(RestoreSummary {
         created_at: manifest.created_at,
         messages,
         files_added,
         parked_schedules,
+        paused_rules,
+        contacts: extras.contacts(),
+        settings: extras.has_settings(),
     })
+}
+
+/// Whether `uin` has no history under `data_dir`, as on a new machine. A database from before the
+/// per-account ones counts as history.
+#[must_use]
+pub fn is_new_here(data_dir: &Path, uin: &str) -> bool {
+    crate::account_manager::is_safe_uin(uin)
+        && !data_dir.join("accounts").join(format!("{uin}_history.db")).exists()
+        && !data_dir.join("zalo_history.db").exists()
 }
 
 /// Whether a restore of `uin` waits for the next start.
@@ -732,11 +785,19 @@ pub fn remove_copies(paths: &AccountPaths, uin: &str) -> Result<()> {
     Ok(first?)
 }
 
-/// Swap the staged database of one account in. Every step leaves a state the next start can
-/// finish: the live file moves away in one rename and the staged one moves in with another.
+/// Swap the staged data of one account in. Every step leaves a state the next start can finish:
+/// the settings go first, then the live database moves away in one rename and the staged one moves
+/// in with another. Copies of the replaced settings are filed last, because the swap empties their
+/// folder each time it is tried.
 fn apply_account(accounts_root: &Path, uin: &str) -> Result<()> {
     let dir = accounts_root.join(uin);
-    let ready = dir.join(READY_DIR).join(DATABASE);
+    let staged = dir.join(READY_DIR);
+    let ready = staged.join(DATABASE);
+    let replaced = staged.join(PREVIOUS_DIR);
+    if let Some(extras) = read_extras(&staged.join(EXTRAS))? {
+        extras.apply(accounts_root, uin, &replaced)?;
+        remove_file_if_exists(&staged.join(EXTRAS))?;
+    }
     let live = accounts_root.join(format!("{uin}_history.db"));
     if live.is_file() {
         let previous = dir.join(PREVIOUS_DIR);
@@ -759,7 +820,10 @@ fn apply_account(accounts_root: &Path, uin: &str) -> Result<()> {
         remove_file_if_exists(&companion(&live, suffix))?;
     }
     fs::rename(&ready, &live)?;
-    let _ = fs::remove_dir_all(dir.join(READY_DIR));
+    if let Err(e) = add_files(&replaced, &dir.join(PREVIOUS_DIR)) {
+        crate::logger::log_error("local_backup::apply", &format!("old settings not kept: {e:#}"));
+    }
+    let _ = fs::remove_dir_all(staged);
     Ok(())
 }
 

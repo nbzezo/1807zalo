@@ -8,6 +8,7 @@ pub mod auto_backup;
 pub mod background_accounts;
 /// Compatibility helpers for Zalo Desktop backup files.
 pub mod backup;
+pub mod backup_extras;
 /// Temporary local recovery of an authorized Desktop backup key.
 pub mod backup_recovery;
 pub mod cloud_library;

@@ -988,6 +988,8 @@ pub enum GuiEvent {
     /// The scheduled backup of this account should run now; ignored while another task runs, as the
     /// timer asks again a few minutes later.
     AutoBackupDue(String),
+    /// The account that just signed in has no history on this machine.
+    OfferRestore { uin: String },
     LocalBackupProgress {
         operation: std::sync::Arc<BackupOperation>,
         phase: String,
@@ -2570,11 +2572,31 @@ impl AppSettings {
         crate::unread::normalize_muted_threads(&mut self.muted_threads, now_unix);
     }
 
+    /// Read settings written by any version. A value this version does not know, as in settings
+    /// restored from a newer app, falls back to its default alone instead of losing the rest.
+    fn parse(raw: &str) -> serde_json::Result<Self> {
+        let error = match serde_json::from_str(raw) {
+            Ok(settings) => return Ok(settings),
+            Err(error) => error,
+        };
+        let Ok(saved) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw) else {
+            return Err(error);
+        };
+        let mut known = serde_json::Map::new();
+        for (key, value) in saved {
+            let one = serde_json::Map::from_iter([(key.clone(), value.clone())]);
+            if serde_json::from_value::<Self>(one.into()).is_ok() {
+                known.insert(key, value);
+            }
+        }
+        serde_json::from_value(known.into())
+    }
+
     fn load() -> Self {
         let raw = std::fs::read_to_string("app_settings.json").ok();
         let first_run = raw.is_none();
         let mut settings = raw
-            .and_then(|s| serde_json::from_str::<Self>(&s).ok())
+            .and_then(|s| Self::parse(&s).ok())
             .unwrap_or_default();
         if first_run {
             settings.animations_enabled = crate::system_motion::default_animations_enabled(
@@ -2716,7 +2738,7 @@ impl AppSettings {
             #[cfg(windows)]
             worker::save_app_settings(json);
             #[cfg(not(windows))]
-            let _ = std::fs::write("app_settings.json", json);
+            let _ = crate::data_dir::write_private_atomic(std::path::Path::new("app_settings.json"), json.as_bytes());
         }
     }
 }
@@ -2728,7 +2750,7 @@ pub fn switch_account_settings_json(
     next_uin: &str,
     now_unix: i64,
 ) -> serde_json::Result<String> {
-    let mut settings: AppSettings = serde_json::from_str(settings_json)?;
+    let mut settings = AppSettings::parse(settings_json)?;
     settings.switch_account_preferences(prev_uin, next_uin, now_unix);
     serde_json::to_string(&settings)
 }
@@ -7342,6 +7364,7 @@ impl ZaloGuiApp {
                     self.run_backup(true);
                 }
             }
+            GuiEvent::OfferRestore { uin } => self.offer_restore(&uin),
             GuiEvent::LocalBackupProgress { operation, phase } => {
                 if self.matches_backup_operation(&operation) && !operation.is_cancelled() {
                     self.local_backup.status = phase;
@@ -11167,6 +11190,7 @@ impl ZaloGuiApp {
             self.render_quick_switch(ctx, &pal);
             self.render_task_capture(ctx, &pal);
             self.render_shortcut_sheet(ctx, &pal);
+            self.render_restore_welcome(ctx, &pal);
             self.pending_thread_step = None;
         }
         self.flush_settings_if_due(ctx);

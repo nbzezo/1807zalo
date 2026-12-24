@@ -5,6 +5,11 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Tính năng mới
+
+- **Chuyển sang máy mới giữ nguyên cài đặt và danh bạ**: Bản sao lưu nay có thêm cài đặt, danh bạ, hội thoại ghim, ẩn và tắt thông báo, mã PIN chat ẩn, trả lời nhanh, quy tắc trả lời tự động, sticker và bảng màu tùy chỉnh. Bản sao lưu mới cần phiên bản này trở lên để khôi phục; các bản cũ vẫn dùng được.
+- **Hỏi khôi phục ngay lần đăng nhập đầu**: Trên máy chưa có dữ liệu, ứng dụng hỏi có lấy lại dữ liệu từ Google Drive hoặc tệp không. Khôi phục từ Drive xong, máy mới tự sao lưu hằng ngày với cùng mật khẩu.
+
 ### Thay đổi
 
 - **Cuộn bằng trackpad bám theo ngón tay**: Kéo đến đâu nội dung đi đến đó, không còn đi sau ngón tay hay trôi thêm khi dừng. Tốc độ trackpad chỉnh riêng tại **Cài đặt → Tin nhắn**, mặc định 1.3x.

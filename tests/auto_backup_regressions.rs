@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use zalo_rust::auto_backup::{
-    list_folder, load, percent_progress, progress_fraction, remove, update, AutoBackup,
+    continue_on_drive, list_folder, load, percent_progress, progress_fraction, remove, update, AutoBackup,
     BackupSource, Destination, Period, Run, KEEP,
 };
 use zalo_rust::drive_backup::{connect, Credentials, Drive, Endpoints, Grant, RECONNECT};
@@ -432,6 +432,22 @@ fn settings_are_sealed_and_removable() {
     assert!(!off.enabled && off.drive.is_none() && off.password.is_empty());
     remove(&machine.accounts(), UIN).unwrap();
     assert!(machine.config().device.is_empty());
+}
+
+#[test]
+fn a_restore_from_drive_goes_on_backing_up_there() {
+    let machine = Machine::new();
+    let root = machine.accounts();
+    continue_on_drive(&root, UIN, Zeroizing::new("mật khẩu khác".into())).unwrap();
+    assert!(!machine.config().enabled, "no Drive, no backup");
+    machine.enable(Destination::Drive);
+    update(&root, UIN, AutoBackup::disable).unwrap();
+    continue_on_drive(&root, UIN, Zeroizing::new("mật khẩu khác".into())).unwrap();
+    let on = machine.config();
+    assert!(on.enabled && on.destination == Destination::Drive && on.period == Period::Daily);
+    assert_eq!(*on.password, "mật khẩu khác");
+    continue_on_drive(&root, UIN, Zeroizing::new("mật khẩu thứ ba".into())).unwrap();
+    assert_eq!(*machine.config().password, "mật khẩu khác", "a running backup keeps its password");
 }
 
 #[test]

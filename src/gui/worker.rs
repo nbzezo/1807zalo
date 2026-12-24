@@ -705,6 +705,8 @@ pub enum WorkerCmd {
     RestoreBackup {
         source: crate::auto_backup::BackupSource,
         password: zeroize::Zeroizing<String>,
+        /// Go on backing up to the same Drive with the same password, unless a backup is set up.
+        set_up: bool,
         operation: std::sync::Arc<BackupOperation>,
     },
     /// Read OS authorization without prompting.
@@ -1455,7 +1457,8 @@ fn persist_poll_result_if_current(gen: &PollGen, uin: &str, epoch: u64, list: &[
 /// Publish an authenticated session if `ticket` is still the newest login attempt. In one
 /// session-lock section it installs the session, saves it, replaces both poll generations,
 /// activates the account, resets the per-account caches, records the account snapshot and
-/// sends `LoginSuccess`, so a newer login always publishes after an older one. Nothing in the
+/// sends `LoginSuccess`, so a newer login always publishes after an older one. Whether the account
+/// is new here is asked first, before anything creates its database. Nothing in the
 /// section awaits. Returns the account, its activation epoch and the new poll generation, or
 /// `None` when the attempt was superseded (nothing changed, nothing sent).
 async fn install_login(
@@ -1470,6 +1473,7 @@ async fn install_login(
         replace_poll_generation();
         let gen = POLL_STATE.current();
         let uin = active_session_uin(s);
+        let new_here = crate::local_backup::is_new_here(std::path::Path::new("."), &uin);
         crate::account_manager::set_active_uin(&uin);
         reset_archived_chat_version();
         bump_mute_sync_epoch();
@@ -1494,6 +1498,9 @@ async fn install_login(
             attempt: ticket,
             event: Box::new(GuiEvent::LoginSuccess { name, uin: uin.clone(), avatar }),
         });
+        if new_here {
+            let _ = gui_tx.send(GuiEvent::OfferRestore { uin: uin.clone() });
+        }
         ctx.request_repaint();
         (uin, crate::account_manager::account_epoch(), gen)
     })
@@ -4528,9 +4535,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let due = tokio::task::spawn_blocking(|| {
                                 let uin = crate::account_manager::active_uin();
                                 let root = crate::account_manager::accounts_dir();
-                                crate::auto_backup::load(&root, &uin)
-                                    .is_ok_and(|c| c.is_due(crate::login::unix_now()))
-                                    .then_some(uin)
+                                let due = crate::auto_backup::load(&root, &uin)
+                                    .is_ok_and(|c| c.is_due(crate::login::unix_now()));
+                                let paths = crate::local_backup::AccountPaths::current(&uin);
+                                (due && !crate::local_backup::is_pending(&paths, &uin)).then_some(uin)
                             })
                             .await;
                             if let Ok(Some(uin)) = due {
@@ -5023,12 +5031,13 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 }
             });
         }
-        WorkerCmd::RestoreBackup { source, password, operation } => {
+        WorkerCmd::RestoreBackup { source, password, set_up, operation } => {
             *backup_operation = Some(operation.clone());
             spawn_drive_task(gui_tx, egui_ctx, operation, move |task, runtime, progress| {
                 use crate::auto_backup::BackupSource;
                 let paths = crate::local_backup::AccountPaths::current(&task.account_id);
                 let work = crate::local_backup::WorkDir::transfer(&paths, &task.account_id)?;
+                let from_drive = matches!(source, BackupSource::Drive(_));
                 let file = match source {
                     BackupSource::File(path) => path,
                     BackupSource::Drive(id) => {
@@ -5045,15 +5054,20 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     }
                 };
                 crate::store_jobs::shared().flush(std::time::Duration::from_secs(5));
-                crate::local_backup::restore(
+                let done = crate::local_backup::restore(
                     &paths,
                     &task.account_id,
                     &file,
                     &password,
                     &task.cancelled,
                     progress,
-                )
-                .map(LocalBackupDone::Staged)
+                )?;
+                if set_up && from_drive {
+                    if let Err(e) = crate::auto_backup::continue_on_drive(&paths.accounts_root, &task.account_id, password) {
+                        crate::logger::log_error("worker::restore", &format!("backup not set up: {e:#}"));
+                    }
+                }
+                Ok(LocalBackupDone::Staged(done))
             });
         }
         WorkerCmd::ReadNotificationAuthorization { request_id }

@@ -227,6 +227,24 @@ pub fn update(
     Ok(config)
 }
 
+/// Keep backing up daily to the Drive a backup was just restored from, with its password. An
+/// installation that already backs up keeps its own settings.
+///
+/// # Errors
+/// Returns the errors of [`update`].
+pub fn continue_on_drive(accounts_root: &Path, uin: &str, password: Zeroizing<String>) -> Result<()> {
+    update(accounts_root, uin, |c| {
+        if !c.enabled && c.drive.is_some() {
+            c.enabled = true;
+            c.period = Period::Daily;
+            c.destination = Destination::Drive;
+            c.password = password;
+            c.last_error.clear();
+        }
+    })?;
+    Ok(())
+}
+
 /// Delete the settings of `uin`, for a local data wipe: a scheduled backup of the emptied account
 /// would push the good backups out.
 ///

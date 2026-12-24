@@ -11,7 +11,10 @@ use super::modals::{
 use super::*;
 use crate::auto_backup::{self, AutoBackupView, BackupCopy, BackupSource, Destination, Period};
 use crate::drive_backup::{Credentials, RECONNECT};
-use crate::local_backup::{self, AccountPaths};
+use crate::local_backup::{self, AccountPaths, RestoreSummary};
+
+mod welcome;
+use welcome::Welcome;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Step {
@@ -64,6 +67,9 @@ pub(super) struct BackupPage {
     restore_password: zeroize::Zeroizing<String>,
     /// Whether a restore waits for the next start, looked up once per account.
     pending: Option<bool>,
+    /// Restore dialog of the first sign-in, and its step to return to after a failure.
+    welcome: Option<Welcome>,
+    welcome_choice: Option<Welcome>,
 }
 
 impl BackupPage {
@@ -107,6 +113,21 @@ fn place_name(view: &AutoBackupView) -> String {
             view.folder.as_ref().map(|f| f.display().to_string()).unwrap_or_default()
         ),
     }
+}
+
+/// What a restore left switched off for the user to look at.
+fn paused_lines(done: &RestoreSummary) -> Vec<String> {
+    let mut lines = Vec::new();
+    if done.parked_schedules > 0 {
+        lines.push(format!("{} tin hẹn giờ đang tạm dừng, hãy xem rồi hẹn lại", done.parked_schedules));
+    }
+    if done.paused_rules > 0 {
+        lines.push(format!(
+            "{} quy tắc trả lời tự động đang tắt để hai máy không cùng trả lời, hãy bật lại nếu cần",
+            done.paused_rules
+        ));
+    }
+    lines
 }
 
 /// When the next backup runs, in words.
@@ -246,6 +267,7 @@ impl ZaloGuiApp {
         let restoring = self.local_backup.restoring.take();
         self.local_backup.saved = None;
         self.local_backup.status.clear();
+        let Some(result) = self.finish_welcome_task(task, result) else { return };
         match result {
             Ok(LocalBackupDone::Dismissed) => {}
             Ok(LocalBackupDone::Created(done)) => {
@@ -266,11 +288,8 @@ impl ZaloGuiApp {
                     done.messages,
                     done.files_added
                 );
-                if done.parked_schedules > 0 {
-                    status.push_str(&format!(
-                        " {} tin hẹn giờ được tạm dừng để tránh gửi trùng.",
-                        done.parked_schedules
-                    ));
+                for line in paused_lines(&done) {
+                    status.push_str(&format!(" {line}."));
                 }
                 self.local_backup.status = status;
             }
@@ -462,7 +481,7 @@ impl ZaloGuiApp {
                     ui.set_width(card_w);
                     let rows = [
                         ("Hai bước là xong", "Chọn nơi lưu và đặt mật khẩu. Sau đó ứng dụng tự chạy theo chu kỳ bạn chọn."),
-                        ("Gồm những gì", "Tin nhắn, ghi chú, công việc và nhãn. Ảnh, video và tệp là tùy chọn."),
+                        ("Gồm những gì", "Tin nhắn, ghi chú, công việc, nhãn, cài đặt và danh bạ. Ảnh, video và tệp là tùy chọn."),
                         ("Chỉ bạn mở được", "Dữ liệu được khóa bằng mật khẩu của bạn trước khi rời máy."),
                     ];
                     for (i, (title, detail)) in rows.into_iter().enumerate() {
@@ -519,13 +538,8 @@ impl ZaloGuiApp {
             if self.local_backup.failed { "" } else { self.local_backup.status.as_str() }
         );
         state_card(ui, pal, card_w, mark, "Còn một bước để khôi phục xong", detail.trim(), |ui| {
-            if settings_btn_primary(ui, "Mở lại ngay", pal).clicked() && self.flush_personal_note() {
-                self.relaunch_on_exit = true;
-                self.allow_quit = true;
-                if let Some(tx) = WORKER_TX.get() {
-                    let _ = tx.send(WorkerCmd::EndCall);
-                }
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            if settings_btn_primary(ui, "Mở lại ngay", pal).clicked() {
+                self.relaunch_to_restore(ctx);
             }
             if settings_btn_secondary(ui, "Hủy khôi phục", pal).clicked() {
                 self.local_backup.open(Step::Home);
@@ -539,6 +553,19 @@ impl ZaloGuiApp {
             ui.add_space(10.0);
             self.backup_status_line(ui, pal);
         }
+    }
+
+    /// Close and start again, so the staged restore is swapped in.
+    fn relaunch_to_restore(&mut self, ctx: &egui::Context) {
+        if !self.flush_personal_note() {
+            return;
+        }
+        self.relaunch_on_exit = true;
+        self.allow_quit = true;
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::EndCall);
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
     fn backup_state(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, card_w: f32, view: &AutoBackupView) {
@@ -926,7 +953,8 @@ impl ZaloGuiApp {
                 ui.add_space(8.0);
                 for line in [
                     "Tin nhắn được gộp: tin mới trên máy này vẫn còn.",
-                    "Ghi chú, công việc và nhãn được thay bằng bản đã chọn.",
+                    "Ghi chú, công việc, nhãn và cài đặt được thay bằng bản đã chọn.",
+                    "Mã PIN và hội thoại đang ẩn trên máy này vẫn giữ nguyên.",
                     "Dữ liệu hiện tại được giữ lại một bản trên máy.",
                 ] {
                     ui.label(text(format!("•  {line}"), TextRole::Body, pal.text_primary));
@@ -962,7 +990,7 @@ impl ZaloGuiApp {
             self.local_backup.open(Step::Home);
             let source = choice.source.clone();
             self.start_backup_task(Task::Restore, "Đang mở bản sao lưu…", |operation| {
-                WorkerCmd::RestoreBackup { source, password, operation }
+                WorkerCmd::RestoreBackup { source, password, set_up: false, operation }
             });
             self.local_backup.restoring = Some(choice);
         } else if keep {
