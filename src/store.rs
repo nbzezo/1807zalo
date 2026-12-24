@@ -5669,6 +5669,8 @@ impl MessageStore {
                 let parsed_kind = crate::message_model::MessageKind::from_wire_name(&sm.msg_type);
                 let mut final_kind = if is_tombstone {
                     crate::message_model::MessageKind::Text
+                } else if crate::group_events::is_notice_id(&sm.msg_id) {
+                    crate::message_model::MessageKind::System
                 } else if location.is_some() || crate::location::is_location_msg_type(&sm.msg_type)
                 {
                     crate::message_model::MessageKind::Location
@@ -5965,6 +5967,7 @@ impl From<&ChatMessage> for StoredMessage {
             match m.kind {
                 crate::message_model::MessageKind::Action => "chat.list.action".to_string(),
                 crate::message_model::MessageKind::WebContent => "chat.webcontent".to_string(),
+                crate::message_model::MessageKind::System => "chat.system".to_string(),
                 kind if m.is_restored() => {
                     use crate::message_model::MessageKind;
                     match kind {
@@ -5978,7 +5981,6 @@ impl From<&ChatMessage> for StoredMessage {
                         MessageKind::Contact => "chat.contact",
                         MessageKind::Gif => "chat.gif",
                         MessageKind::Recall => "chat.undo",
-                        MessageKind::System => "chat.system",
                         MessageKind::Delete => "chat.delete",
                         _ => "chat.text",
                     }.to_string()

@@ -5,9 +5,10 @@
 
 use serde_json::{json, Value};
 use zalo_rust::call::decode_polled_control_events;
-use zalo_rust::chat::{merge_thread_into, Thread};
+use zalo_rust::chat::{merge_thread_into, ChatMessage, Thread};
 use zalo_rust::group_events::{extract_group_member_controls, notice_threads, GroupMemberAct};
-use zalo_rust::message_model::MessageKind;
+use zalo_rust::message_model::{DeliveryState, MessageKind};
+use zalo_rust::store::{persist_threads, MessageStore, StoredMessage};
 
 const SELF_UIN: &str = "1000";
 
@@ -170,4 +171,82 @@ fn long_poll_decoding_skips_replayed_history_on_the_initial_cursor() {
     let payload = json!({ "controls": [control("join", member_data("2001", &[("2001", "An")]), true)] });
     assert!(decode_polled_control_events(&payload, true, 1_766_400_000).group_members.is_empty());
     assert_eq!(decode_polled_control_events(&payload, false, 1_766_400_000).group_members.len(), 1);
+}
+
+fn group_thread(messages: Vec<ChatMessage>) -> Thread {
+    Thread {
+        id: "5550001".into(),
+        name: "Nhóm thử".into(),
+        is_group: true,
+        messages,
+        ..Default::default()
+    }
+}
+
+fn row(id: &str, text: &str, ts: i64, is_outgoing: bool) -> ChatMessage {
+    ChatMessage {
+        id: id.into(),
+        text: text.into(),
+        ts,
+        is_outgoing,
+        kind: MessageKind::Text,
+        delivery: if is_outgoing { DeliveryState::ServerAccepted } else { DeliveryState::Unknown },
+        ..Default::default()
+    }
+}
+
+fn leave_notices() -> Vec<Thread> {
+    let payload = json!({ "controls": [control("leave", member_data("2001", &[("2001", "An")]), true)] });
+    notice_threads(&extract_group_member_controls(&payload), SELF_UIN, 1, no_names)
+}
+
+/// Reload the group from `store` into an empty thread and return the merged result.
+fn reload(store: &MessageStore) -> Thread {
+    let mut loaded = Vec::new();
+    store.hydrate_threads(&mut loaded, 20).expect("hydrate");
+    let mut target = group_thread(Vec::new());
+    merge_thread_into(&mut target, loaded.pop().expect("thread"), true);
+    target
+}
+
+fn assert_notice_kept_message_unread(thread: &Thread) {
+    let notice = thread.messages.iter().find(|m| m.id.starts_with("sys_grp_")).expect("notice");
+    assert_eq!(notice.kind, MessageKind::System);
+    let sent = thread.messages.iter().find(|m| m.is_outgoing).expect("outgoing");
+    assert_ne!(sent.delivery, DeliveryState::Read);
+}
+
+#[test]
+fn a_notice_does_not_mark_earlier_outgoing_messages_as_read() {
+    let mut target = group_thread(vec![row("9001", "Chào cả nhà", 1_000, true)]);
+    for t in leave_notices() {
+        merge_thread_into(&mut target, t, true);
+    }
+    assert_eq!(target.messages.len(), 2);
+    assert_eq!(target.messages[0].delivery, DeliveryState::ServerAccepted);
+
+    // A reply written by a person still implies the earlier message was read.
+    merge_thread_into(&mut target, group_thread(vec![row("9002", "Chào", 6_000, false)]), true);
+    assert_eq!(target.messages[0].delivery, DeliveryState::Read);
+}
+
+#[test]
+fn a_notice_reloaded_from_the_store_does_not_mark_messages_as_read() {
+    let mut store = MessageStore::open(":memory:").expect("in-memory store");
+    let mut saved = group_thread(vec![row("9001", "Chào cả nhà", 1_000, true)]);
+    saved.messages.extend(leave_notices().remove(0).messages);
+    persist_threads(&mut store, &[saved]).expect("persist");
+    assert_notice_kept_message_unread(&reload(&store));
+}
+
+#[test]
+fn a_notice_saved_as_text_by_an_older_version_reloads_as_a_system_row() {
+    let mut store = MessageStore::open(":memory:").expect("in-memory store");
+    persist_threads(&mut store, &[group_thread(vec![row("9001", "Chào cả nhà", 1_000, true)])])
+        .expect("persist");
+    let mut old = StoredMessage::from(&leave_notices()[0].messages[0]);
+    old.thread_id = "5550001".into();
+    old.msg_type = "chat.text".into();
+    store.upsert_message(&old).expect("upsert");
+    assert_notice_kept_message_unread(&reload(&store));
 }

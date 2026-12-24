@@ -1771,6 +1771,12 @@ pub fn adopt_thread_name(target: &mut Thread, name: String, is_contact_name: boo
     }
 }
 
+/// True when `m` shows that the other side has read the earlier outgoing messages. A system
+/// notice does not: nobody opened the chat to produce it.
+fn implies_earlier_read(m: &ChatMessage) -> bool {
+    !m.is_outgoing && m.kind != crate::message_model::MessageKind::System
+}
+
 /// Merge `incoming` thread into `target`. When `incoming_id_is_authoritative` is `true`,
 /// `target.id` is migrated to `incoming.id` so actions (chat/VoIP call) always target the active session's `userId`.
 pub fn merge_thread_into(
@@ -1935,7 +1941,7 @@ pub fn merge_thread_into(
 
     let mut latest_incoming_ts = 0i64;
     for m in target.messages.iter() {
-        if !m.is_outgoing && m.ts > latest_incoming_ts {
+        if implies_earlier_read(m) && m.ts > latest_incoming_ts {
             latest_incoming_ts = m.ts;
         }
     }
