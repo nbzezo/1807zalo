@@ -100,7 +100,7 @@ fn src(rel: &str) -> String {
 
 #[test]
 fn refresh_path_snapshots_before_polling_and_installs_conditionally() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     assert!(!worker.is_empty());
     assert!(!worker.contains("*ps = fresh_ps;"), "refresh must not overwrite the live cursor unconditionally");
     let snap = worker

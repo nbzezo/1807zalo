@@ -48,7 +48,7 @@ fn call_state_and_engine_commands_are_stamped_and_checked() {
 
 #[test]
 fn worker_drops_stale_call_commands() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     let gate = between(&worker, "WorkerCmd::StartCall { ref origin, .. }", "WorkerCmd::StartCall {\n            origin,");
     for v in ["AnswerCall { ref origin, accept: true, .. }", "SetCallMediaState { ref origin, .. }", "InviteGroupCallMembers { ref origin, .. }"] {
         assert!(gate.contains(v), "{v}");
@@ -87,7 +87,7 @@ fn control_events_carry_the_polled_account() {
     let arm = between(&call, "CallEngineCmd::ControlEvent { origin: event_origin, turn: event_turn, ev: voip_ctrl } => {", "let act =");
     assert!(arm.contains("event_origin != crate::account_manager::active_stamp()"));
     assert!(!call.contains("origin: crate::account_manager::active_stamp(),"), "incoming state uses the event's stamp");
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     assert!(worker.contains("crate::account_manager::AccountStamp::new(ws_uin.clone(), ws_gen),"));
     assert!(worker.contains("crate::account_manager::AccountStamp::new(cur_uin.clone(), poll_gen),"));
 }
@@ -159,7 +159,7 @@ fn answers_name_the_call_on_screen() {
 
 #[test]
 fn switching_clears_leftover_calls_and_defers_the_new_accounts_ring() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     let ok = between(&worker, "Ok((login, epoch)) => {", "remove_legacy_shared_caches");
     assert!(ok.contains("call_bridge.drop_stale_call();"));
     let call = src("src/call.rs");
@@ -181,7 +181,7 @@ fn round_three_guards() {
     assert!(call.contains("if crate::account_manager::active_stamp() != task_origin {"));
     assert!(call.contains("if is_vid_now && crate::account_manager::active_stamp() == origin_408 {"));
     assert!(call.contains("if !crate::account_bind::may_act(\n                            &event_origin,"), "control events check the session they use");
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     assert_eq!(worker.matches("call_bridge.drop_stale_call();").count(), 3, "switch, QR login and logout");
     let gui = src("src/gui.rs");
     assert!(gui.contains("if state == \"free\" {\n                    self.deferred_incoming_call = None;"));

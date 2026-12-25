@@ -1,6 +1,6 @@
 # Kiến trúc hệ thống 1807zalo
 
-Tài liệu mô tả cách phân tách luồng xử lý, 13 module giao diện `src/gui/`, cơ chế lưu trữ 3 tầng và các cổng chất lượng tự động của `1807zalo` (`v0.1.7`).
+Tài liệu mô tả cách phân tách luồng xử lý, các module giao diện `src/gui/`, lõi dùng chung `src/app_core/`, cơ chế lưu trữ 3 tầng và các cổng chất lượng tự động của `1807zalo` (`v0.1.7`).
 
 ---
 
@@ -11,7 +11,7 @@ Tài liệu mô tả cách phân tách luồng xử lý, 13 module giao diện `
 │                              TẦNG GIAO DIỆN (UI)                             │
 │                                                                              │
 │  ┌────────────────────────────────────┐  ┌────────────────────────────────┐  │
-│  │ GUI (src/gui.rs + 13 src/gui/*)    │  │ TUI (src/tui.rs)               │  │
+│  │ GUI (src/gui.rs + src/gui/*)       │  │ TUI (src/tui.rs)               │  │
 │  │ • eframe / egui + ResourceLru 64MB │  │ • ratatui / crossterm          │  │
 │  │ • App Lock PIN4 + Tray Win/Linux   │  │ • LLM Agent Loop (agent/llm)   │  │
 │  └──────────────────┬─────────────────┘  └───────────────┬────────────────┘  │
@@ -19,7 +19,7 @@ Tài liệu mô tả cách phân tách luồng xử lý, 13 module giao diện `
                       │ WorkerCmd (mpsc)                   │
                       ▼                                    ▼
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│                 LUỒNG NỀN DUY NHẤT (SHARED TOKIO RUNTIME)                    │
+│        LUỒNG NỀN DUY NHẤT (SHARED TOKIO RUNTIME, src/app_core/worker.rs)     │
 │                                                                              │
 │  • WebSocket (`zpw_ws` + pre-auth buffer) & HTTP Poller (`get_last_msgs`)    │
 │  • Dual History Sync: Pure-Rust iOS V2 (sync_v2_crypto) ⇄ Android V1 fallback│
@@ -41,22 +41,32 @@ Tài liệu mô tả cách phân tách luồng xử lý, 13 module giao diện `
 
 ## 2. Tổ chức module GUI (`src/gui/`)
 
-Phần giao diện đồ họa gồm `src/gui.rs` và **13 module con** phân tách rõ trách nhiệm:
+Phần giao diện đồ họa gồm `src/gui.rs` và các module con phân tách rõ trách nhiệm:
 
-- `src/gui.rs`: Khởi tạo `ZaloGuiApp`, vòng lặp sự kiện `GuiEvent`/`GuiTx`, thanh tiêu đề cửa sổ, đăng nhập và điều phối close-to-tray.
+- `src/gui.rs`: Khởi tạo `ZaloGuiApp`, vòng lặp xử lý `GuiEvent`, thanh tiêu đề cửa sổ, đăng nhập và điều phối close-to-tray.
 - `src/gui/workspace.rs`: Bố cục 3 cột gồm thanh điều hướng, danh sách hội thoại, vùng khung chat chính và ngăn thông tin chi tiết bên phải.
 - `src/gui/messages.rs`: Render bong bóng tin nhắn, kích thước media giữ tỷ lệ (`photo_display_size`, `media_source_size`), nút thả tim nhanh `❤️`, highlight `@mention` theo UTF-16 `pos`/`len`, trích dẫn, reaction và menu chuột phải.
 - `src/gui/modals.rs`: Các màn hình & modal phụ: Danh bạ, Nhật ký Social, Hẹn giờ, Cài đặt, Trình quản lý bộ nhớ 3 tầng, Quản lý tài khoản, Cuộc gọi, `ImageViewerModal` và Dev Inspector.
-- `src/gui/worker.rs`: Định nghĩa `WorkerCmd`, luồng nền Tokio thống nhất (`spawn_session_worker`), ghi `app_settings.json` bất đồng bộ trên Windows và tải trước sticker/thumbnail.
 - `src/gui/app_lock_ui.rs`: Màn hình khóa mã PIN 4 số, modal thiết lập nhanh PIN4, khóa nhanh `Ctrl+L` và theo dõi idle/sleep.
 - `src/gui/stickers.rs`: Bảng chọn nhãn dán (`StickerPicker`), gợi ý nhãn dán theo thời gian thực và bộ lọc sticker.
 - `src/gui/theme.rs`: Bảng màu `ThemePalette` (Dark/Light), bộ icon vector `lucide`, khử răng cưa avatar và nạp font tiếng Việt/CJK/`Open Sans`.
-- `src/gui/attachments.rs`: Xử lý đính kèm nhiều tệp, dán ảnh clipboard (`CF_DIB`, `NSImage` + `Cmd+V` trên macOS `#273`) và kéo thả tệp.
 - `src/gui/poll_card.rs`: Thẻ hiển thị và tương tác bình chọn nhóm (Group Polls).
 - `src/gui/windows_tray.rs`: Icon & menu khay hệ thống thuần Win32 (`windows-sys`), khôi phục `WINDOWPLACEMENT` khi ẩn/hiện cửa sổ.
 - `src/gui/color_emoji.rs`: Giải mã và render bộ emoji màu Twemoji (`twemoji72.pack`).
 - `src/gui/tray.rs`: Tích hợp khay hệ thống Linux qua giao thức D-Bus StatusNotifierItem (`ksni`).
 - `src/gui/reactions_dialog.rs`: Hộp thoại chi tiết danh sách người thả cảm xúc.
+
+### Lõi dùng chung (`src/app_core/`)
+
+Không nhắc tới egui hay `crate::gui`, để mọi giao diện dùng chung ([ADR 0005](adr/0005-gpui-frontend.md)). Ràng buộc này do `R3` và `tests/ui_waker_regressions.rs` kiểm tra.
+
+- `worker.rs`: Định nghĩa `WorkerCmd`, luồng nền Tokio thống nhất (`spawn_session_worker`), ghi `app_settings.json` bất đồng bộ trên Windows và tải trước sticker/thumbnail.
+- `events.rs`: `GuiEvent` (kết quả gửi về giao diện) và `GuiTx` (kênh gửi, tự đánh thức giao diện qua `UiWaker` trong `waker.rs`).
+- `desktop.rs`: Mở liên kết, hộp thoại chọn thư mục, đọc ảnh từ clipboard (`CF_DIB`, `NSImage` + `Cmd+V` trên macOS `#273`).
+- `attachments.rs`: Hộp thoại chọn nhiều tệp, danh sách tệp trong clipboard và ảnh xem trước của tệp chờ gửi.
+- `drive_files.rs`: Tải tệp chat lên Google Drive ở nền và lấy tệp về; phần vẽ ở `src/gui/drive_files.rs`.
+- `textures.rs`: Khoá cache của ảnh và cạnh ảnh lớn nhất mà giao diện hiển thị được.
+- `cloud_items.rs`, `feed_lifecycle.rs`, `ami_stickers.rs`: Mục của Kho, quyền áp kết quả Nhật ký theo tài khoản, bộ nhãn dán đi kèm.
 
 ---
 

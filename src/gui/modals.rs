@@ -13793,7 +13793,7 @@ impl ZaloGuiApp {
                                     .clicked()
                                 {
                                     let _ =
-                                        messages::open_external_url(&crate::location::osm_web_url(
+                                        crate::app_core::desktop::open_external_url(&crate::location::osm_web_url(
                                             viewer.lat,
                                             viewer.lon,
                                             viewer.zoom,
@@ -13803,7 +13803,7 @@ impl ZaloGuiApp {
                                     .button(format!("{} Google Maps", lucide::EXTERNAL_LINK))
                                     .clicked()
                                 {
-                                    let _ = messages::open_external_url(
+                                    let _ = crate::app_core::desktop::open_external_url(
                                         &crate::location::google_maps_url(viewer.lat, viewer.lon),
                                     );
                                 }

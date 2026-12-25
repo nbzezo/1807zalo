@@ -475,7 +475,7 @@ fn a_backlog_that_never_empties_does_not_hold_the_list_back() {
 
 #[test]
 fn the_worker_runs_the_tested_loop_and_the_wipe_drops_the_staged_list() {
-    let worker = include_str!("../src/gui/worker.rs");
+    let worker = include_str!("../src/app_core/worker.rs");
     assert!(worker.contains("crate::persist_queue::serve(&persist_rx,"), "the writer runs the tested loop");
     let wipe = worker.find("WorkerCmd::WipeLocalData =>").unwrap();
     let removal = worker[wipe..].find("threads_snapshot_path(&cur_uin)").unwrap() + wipe;

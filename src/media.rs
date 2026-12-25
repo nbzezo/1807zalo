@@ -612,7 +612,7 @@ impl MediaHandle {
         udp_rtcp_sock: Option<Arc<tokio::net::UdpSocket>>,
         local_port: u16,
         is_video: bool,
-        gui_tx: Option<crate::gui::GuiTx>,
+        gui_tx: Option<crate::app_core::events::GuiTx>,
     ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let mic_muted = Arc::new(AtomicBool::new(false));
@@ -1958,7 +1958,7 @@ fn spawn_camera_capture_thread(
     cam_enabled: Arc<AtomicBool>,
     want_keyframe: Arc<AtomicBool>,
     cam_au_tx: std::sync::mpsc::SyncSender<Vec<u8>>,
-    gui_tx: Option<crate::gui::GuiTx>,
+    gui_tx: Option<crate::app_core::events::GuiTx>,
 ) {
     thread::spawn(move || {
         use std::io::Read;
@@ -1999,7 +1999,7 @@ fn spawn_camera_capture_thread(
                         "ffmpeg not found in PATH or standard install dirs; camera capture unavailable",
                     );
                     if let Some(ref gtx) = gui_tx {
-                        let _ = gtx.send(crate::gui::GuiEvent::StatusUpdate(
+                        let _ = gtx.send(crate::app_core::events::GuiEvent::StatusUpdate(
                             "⚠️ Không tìm thấy ffmpeg trong PATH để bật Camera (cài bằng: winget install Gyan.FFmpeg)".into(),
                         ));
                     }
@@ -2022,7 +2022,7 @@ fn spawn_camera_capture_thread(
                     warned_missing = true;
                     crate::voip_log::line("VCAM", "no available camera device found");
                     if let Some(ref gtx) = gui_tx {
-                        let _ = gtx.send(crate::gui::GuiEvent::StatusUpdate(
+                        let _ = gtx.send(crate::app_core::events::GuiEvent::StatusUpdate(
                             "⚠️ Không tìm thấy thiết bị Camera khả dụng trên máy".into(),
                         ));
                     }
@@ -2351,19 +2351,19 @@ impl SrtpContext {
     }
 }
 
-pub(crate) type VideoFrameTx = crate::gui::GuiTx;
+pub(crate) type VideoFrameTx = crate::app_core::events::GuiTx;
 
 fn emit_sticker_image_ready(
     gui_tx: &VideoFrameTx,
     key: String,
     image: image::RgbaImage,
 ) {
-    let _ = gui_tx.send(crate::gui::GuiEvent::StickerImageReady { key, image });
+    let _ = gui_tx.send(crate::app_core::events::GuiEvent::StickerImageReady { key, image });
 }
 
 fn emit_sticker_image_failed(gui_tx: &Option<VideoFrameTx>, key: String) {
     if let Some(tx) = gui_tx {
-        let _ = tx.send(crate::gui::GuiEvent::StickerImageFailed {
+        let _ = tx.send(crate::app_core::events::GuiEvent::StickerImageFailed {
             key,
             permanent: false,
         });
@@ -2527,7 +2527,7 @@ fn run_media_loop(
     relay_token: u32,
     slot_idx: u16,
     is_video: bool,
-    gui_tx: Option<crate::gui::GuiTx>,
+    gui_tx: Option<crate::app_core::events::GuiTx>,
 ) {
     let primary_video_queue = Arc::new(ctdozlite_native_video_ingress::decode_queue::DecodeQueue::default());
     let video_synced = primary_video_queue.synced.clone();

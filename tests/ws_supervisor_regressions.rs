@@ -129,7 +129,7 @@ fn every_generation_replacement_gets_a_new_id() {
 }
 
 fn worker_src() -> String {
-    std::fs::read_to_string("src/gui/worker.rs")
+    std::fs::read_to_string("src/app_core/worker.rs")
         .expect("worker source")
         .replace("\r\n", "\n")
 }

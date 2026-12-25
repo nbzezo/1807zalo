@@ -6573,7 +6573,7 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn fetch_video(&self, url: &str, target: std::path::PathBuf) {
-        self.fetch_playback(drive_files::Ask::link(url), target, u64::MAX, |_| {});
+        self.fetch_playback(crate::app_core::drive_files::Ask::link(url), target, u64::MAX, |_| {});
     }
 
     /// Play a voice message in the default player: from this machine, else once it is downloaded.
@@ -6594,7 +6594,7 @@ impl ZaloGuiApp {
             return;
         }
         self.show_toast(format!("⏳ Đang tải thoại \"{file_name}\"…"));
-        self.fetch_playback(drive_files::Ask::message(&url, msg_id), target, 16 * 1024 * 1024, play);
+        self.fetch_playback(crate::app_core::drive_files::Ask::message(&url, msg_id), target, 16 * 1024 * 1024, play);
     }
 
     /// Download a chat attachment into the download folder.

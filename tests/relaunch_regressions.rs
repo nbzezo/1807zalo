@@ -95,7 +95,7 @@ fn failed_restart_puts_the_previous_executable_back() {
 
 #[test]
 fn update_starts_the_new_version_only_from_on_exit() {
-    let worker = include_str!("../src/gui/worker.rs").replace("\r\n", "\n");
+    let worker = include_str!("../src/app_core/worker.rs").replace("\r\n", "\n");
     let apply = worker
         .split("async fn apply_github_release_update(")
         .nth(1)

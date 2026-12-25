@@ -211,7 +211,7 @@ fn toggle_never_flips_before_the_write_lands() {
 fn wipe_waits_for_queued_writes_and_blocks_privacy_writes() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let read = |rel: &str| std::fs::read_to_string(root.join(rel)).unwrap().replace("\r\n", "\n");
-    let worker = read("src/gui/worker.rs");
+    let worker = read("src/app_core/worker.rs");
     let arm = worker.find("WorkerCmd::WipeLocalData => {").expect("wipe arm");
     let body = window(&worker, arm, 1200);
     let flush = body.find("store_jobs::shared().flush(").expect("wipe drains the store writer first");

@@ -420,7 +420,7 @@ fn gui_deletes_locally_first_and_never_by_stale_index() {
 
 #[test]
 fn worker_reports_local_and_server_results() {
-    let w = src("src/gui/worker.rs");
+    let w = src("src/app_core/worker.rs");
     assert!(w.contains("std::sync::mpsc::channel::<crate::persist_queue::PersistJob>()"));
     let writer = between(&w, ".name(\"persist-threads\".into())", "while let Some(cmd) = cmd_rx.recv().await");
     assert!(writer.contains("crate::persist_queue::PersistJob::Delete(job)"));

@@ -33,7 +33,7 @@ fn api_refuses_sends_while_switching_or_for_another_account() {
 
 #[test]
 fn every_send_command_carries_its_account() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     for v in SENDS {
         let def = between(&worker, &format!("\n    {v} {{\n"), "}");
         assert!(def.contains("origin: crate::account_manager::AccountStamp,"), "{v}");
@@ -48,7 +48,7 @@ fn every_send_command_carries_its_account() {
 
 #[test]
 fn send_tasks_recheck_the_account_after_taking_the_session() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     for label in ["sticker send", "quote send", "forward", "attachment send", "attachment caption", "voice send"] {
         assert!(worker.contains(&format!("stale_origin(&s, &origin, \"{label}\")")), "{label}");
     }
@@ -62,7 +62,8 @@ fn send_tasks_recheck_the_account_after_taking_the_session() {
 #[test]
 fn every_send_result_carries_and_is_filtered_by_its_account() {
     let gui = src("src/gui.rs");
-    let def = between(&gui, "pub enum GuiEvent {", "\n}\n");
+    let events = src("src/app_core/events.rs");
+    let def = between(&events, "pub enum GuiEvent {", "\n}\n");
     for v in RESULTS {
         let body = between(def, &format!("\n    {v} {{"), "}");
         assert!(body.contains("origin: crate::account_manager::AccountStamp,"), "{v}");
@@ -90,7 +91,7 @@ fn gui_and_background_producers_stamp_their_sends() {
     assert!(sites >= 15, "GUI send sites found: {sites}");
     let gui = src("src/gui.rs");
     assert!(gui.contains("Some(quoted) => WorkerCmd::SendQuote { origin, client_id"));
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     assert!(worker.contains("let _ = wtx.send(WorkerCmd::SendMessage {\n                                                        origin: origin.clone(),"));
 }
 
@@ -103,9 +104,9 @@ fn local_api_maps_refusals_to_409() {
 
 #[test]
 fn round_one_fixes() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     assert!(worker.contains("stale_origin(&s, &origin, \"ami sticker send\")"));
-    let so = between(&worker, "pub(super) fn stale_origin(", "\n}\n");
+    let so = between(&worker, "pub(crate) fn stale_origin(", "\n}\n");
     assert!(so.contains("SWITCH_IN_PROGRESS.load("), "no send starts while a switch runs");
     let df = between(&worker, "fn dropped_send_failure(cmd: &WorkerCmd)", "\n}\n");
     assert!(df.contains("Some(stale_send_failure(origin, client_id, thread_id, text))"));
@@ -125,7 +126,7 @@ fn round_one_fixes() {
 
 #[test]
 fn round_two_fixes() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     assert!(worker.contains("WorkerCmd::TriggerScreenshot { origin } => {"));
     assert!(worker.contains("WorkerCmd::ParseLinkPreview { origin, url } => {"));
     assert!(worker.contains("stale_origin(&s, &origin, \"link preview\")"));
@@ -153,7 +154,7 @@ fn round_two_fixes() {
 
 #[test]
 fn round_three_fixes() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     let ok = between(&worker, "let _ = gui_tx.send(GuiEvent::AccountSwitched {", "WorkerCmd::WipeLocalData");
     assert!(!ok.contains("finish_switch("), "the worker keeps the flag up after a successful switch");
     let gui = src("src/gui.rs");

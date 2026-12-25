@@ -7,9 +7,14 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S0.1, S0.2 | ADR, bản thử trên Linux và Windows | Xong 25/12/2026 |
 | S1.1 | `UiWaker` thay `egui::Context` trong worker, cuộc gọi, media, tray | Xong 25/12/2026 |
 | S1.2 | `image::RgbaImage` thay `egui::ColorImage` ngoài lớp vẽ | Xong 25/12/2026 |
-| S1.3 | Chuyển worker và sự kiện sang `src/app_core/` | Tiếp theo |
+| S1.3 | Chuyển worker và sự kiện sang `src/app_core/` | Xong 25/12/2026 |
+| S1.4 | Chuyển module giao diện không phụ thuộc egui sang `src/ui_core/`, bảng màu trung lập | Tiếp theo |
 
-Nợ tạm: không có.
+Nợ tạm:
+
+| Khoản tạm | Tạo ở | Phải xoá ở |
+| :--- | :--- | :--- |
+| `src/gui.rs` và `src/gui/cloud_library.rs` xuất lại (`pub use`) kiểu đã chuyển sang `src/app_core/` | S1.3 | S1.6 |
 
 # Tiến độ triển khai NOTES_PLAN
 

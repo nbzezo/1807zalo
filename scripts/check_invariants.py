@@ -17,8 +17,6 @@ from dataclasses import dataclass
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 LEGACY_GUI_RATCHET: dict[str, int] = {
-    "src/call.rs": 2,
-    "src/media.rs": 8,
     "src/tui.rs": 1,
 }
 
@@ -26,11 +24,16 @@ def discover_gui_files() -> list[pathlib.Path]:
     return [ROOT / "src/gui.rs", *sorted((ROOT / "src/gui").rglob("*.rs"))]
 
 
+def discover_frontend_files() -> list[pathlib.Path]:
+    """GUI code plus the framework-free core that the GUI calls into."""
+    return [*discover_gui_files(), *sorted((ROOT / "src/app_core").rglob("*.rs"))]
+
+
 def discover_ui_thread_files() -> list[pathlib.Path]:
     return [
         path
-        for path in discover_gui_files()
-        if path.relative_to(ROOT).as_posix() != "src/gui/worker.rs"
+        for path in discover_frontend_files()
+        if path.relative_to(ROOT).as_posix() != "src/app_core/worker.rs"
     ]
 
 
@@ -43,7 +46,7 @@ def discover_strict_non_gui_modules() -> list[pathlib.Path]:
     }
     return [
         path
-        for path in sorted((ROOT / "src").glob("*.rs"))
+        for path in [*sorted((ROOT / "src").glob("*.rs")), *sorted((ROOT / "src/app_core").rglob("*.rs"))]
         if path.relative_to(ROOT).as_posix() not in excluded
     ]
 
@@ -65,6 +68,7 @@ def discover_all_prod_rs_files() -> list[pathlib.Path]:
 
 
 GUI_FILES = discover_gui_files()
+FRONTEND_FILES = discover_frontend_files()
 UI_THREAD_FILES = discover_ui_thread_files()
 STRICT_NON_GUI_MODULES = discover_strict_non_gui_modules()
 ALL_PROD_RS_FILES = discover_all_prod_rs_files()
@@ -86,7 +90,7 @@ LEGACY_HARDCODED_HOST_RATCHET: dict[str, int] = {
     "src/chat.rs": 17,
     "src/gui/messages.rs": 1,
     "src/gui/stickers.rs": 2,
-    "src/gui/worker.rs": 4,
+    "src/app_core/worker.rs": 4,
     "src/login.rs": 2,
     "src/session.rs": 51,
     "src/socket.rs": 1,
@@ -192,7 +196,7 @@ def check_r1_no_gui_unwrap() -> list[Violation]:
         "`let ... else`, or `unwrap_or_else` so UI/worker threads cannot panic on "
         "unexpected network payloads, cache misses, or window states."
     )
-    for path in GUI_FILES:
+    for path in FRONTEND_FILES:
         for lineno, raw in split_prod_lines(path):
             code = strip_strings_and_comments(raw)
             if ".unwrap()" in code or ".expect(" in code:
@@ -262,7 +266,7 @@ def check_r2_safe_clamp() -> list[Violation]:
         "bounds can invert (`max < min`) and panic `f32::clamp`. Guard with "
         "`.clamp(MIN.min(max), max)` or `.clamp(min, max.max(min))`."
     )
-    for path in GUI_FILES:
+    for path in FRONTEND_FILES:
         prod_text = "\n".join(raw for _, raw in split_prod_lines(path))
         for lineno, arg1, arg2 in extract_clamp_calls(prod_text):
             lit1 = parse_literal(arg1)
@@ -299,7 +303,7 @@ def check_r3_architecture_boundaries() -> list[Violation]:
     fix = (
         "FIX ROOT CAUSE: Domain/protocol/storage modules under `src/` must not import "
         "`crate::gui`. Emit domain events, return `Result`, or accept a trait/sender "
-        "injected by `src/gui/worker.rs` instead."
+        "injected by `src/app_core/worker.rs` instead."
     )
     for path in STRICT_NON_GUI_MODULES:
         for lineno, raw in split_prod_lines(path):
@@ -336,7 +340,7 @@ def check_r4_fragile_patterns_and_workaround_comments() -> list[Violation]:
     violations: list[Violation] = []
     sleep_fix = (
         "FIX ROOT CAUSE: Never call `thread::sleep` on the immediate-mode egui UI thread; "
-        "it freezes IME input and scrolling. Move blocking waits into `src/gui/worker.rs` "
+        "it freezes IME input and scrolling. Move blocking waits into `src/app_core/worker.rs` "
         "or use non-blocking frame state transitions."
     )
     for path in UI_THREAD_FILES:
@@ -452,7 +456,7 @@ def check_r7_no_new_manual_timers() -> list[Violation]:
     violations: list[Violation] = []
     timer_count = 0
     last_hit = ""
-    for path in GUI_FILES:
+    for path in FRONTEND_FILES:
         for lineno, raw in split_prod_lines(path):
             code = strip_strings_and_comments(raw)
             if "Instant::now()" in code:
@@ -463,11 +467,11 @@ def check_r7_no_new_manual_timers() -> list[Violation]:
             Violation(
                 rule="R7:no-new-manual-timers",
                 location=f"{last_hit} (count={timer_count} > limit={MAX_GUI_MANUAL_TIMERS})",
-                snippet=f"{timer_count} Instant::now() calls in src/gui/",
+                snippet=f"{timer_count} Instant::now() calls in src/gui/ and src/app_core/",
                 fix_hint=(
                     f"FIX ROOT CAUSE: Do not add ad-hoc `Instant::now()` manual timers in GUI code; "
                     f"they introduce subtle polling/debounce bugs. Model transitions explicitly or drive "
-                    f"timed events from `src/gui/worker.rs` (limit <= {MAX_GUI_MANUAL_TIMERS})."
+                    f"timed events from `src/app_core/worker.rs` (limit <= {MAX_GUI_MANUAL_TIMERS})."
                 ),
             )
         )
@@ -544,7 +548,7 @@ def check_r8_no_windows_powershell_gui_notify() -> list[Violation]:
         "GUI files behind `#[cfg(not(target_os = \"windows\"))]`."
     )
     notify_re = re.compile(r"os_notify::(?:notify|notify_chat_batch|play_notification_sound)\s*\(")
-    for path in GUI_FILES:
+    for path in FRONTEND_FILES:
         lines = split_prod_lines(path)
         for idx, (lineno, raw) in enumerate(lines):
             code = strip_strings_and_comments(raw)
@@ -873,9 +877,9 @@ def check_r15_ui_thread_db_opens() -> list[Violation]:
             )
         ]
     sources = {
-        path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8") for path in GUI_FILES
+        path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8") for path in FRONTEND_FILES
     }
-    sites = ui_thread_db_opens(sources, {"src/gui/worker.rs"})
+    sites = ui_thread_db_opens(sources, {"src/app_core/worker.rs"})
     if len(sites) <= MAX_UI_THREAD_DB_OPENS:
         return []
     listing = ", ".join(f"{p}:{line}" for p, line, _ in sites)
@@ -896,9 +900,9 @@ def check_r15_ui_thread_db_opens() -> list[Violation]:
 def main() -> int:
     if "--list-ui-db-opens" in sys.argv:
         sources = {
-            path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8") for path in GUI_FILES
+            path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8") for path in FRONTEND_FILES
         }
-        for p, line, fn_name in ui_thread_db_opens(sources, {"src/gui/worker.rs"}):
+        for p, line, fn_name in ui_thread_db_opens(sources, {"src/app_core/worker.rs"}):
             print(f"{p}:{line} fn={fn_name}")
         return 0
     checks = [

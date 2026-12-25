@@ -134,7 +134,7 @@ impl ZaloGuiApp {
                 egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 180.0).max(48.0)).show(ui, |ui| {
                     if let Some(release) = &release {
                         render_notes(ui, &release.body, pal);
-                        if ui.button("Xem trên GitHub").clicked() && messages::open_external_url(&release.url).is_err() { self.show_toast("Chưa mở được trang phát hành. Hãy thử lại."); }
+                        if ui.button("Xem trên GitHub").clicked() && crate::app_core::desktop::open_external_url(&release.url).is_err() { self.show_toast("Chưa mở được trang phát hành. Hãy thử lại."); }
                     } else { ui.label("Chưa lưu ghi chú cho phiên bản đang dùng. Hãy kiểm tra cập nhật khi có kết nối mạng."); }
                 });
             });
@@ -220,7 +220,7 @@ impl ZaloGuiApp {
                         skip = true;
                     }
                     if ui.button("Xem trên GitHub").clicked()
-                        && messages::open_external_url(&info.html_url).is_err()
+                        && crate::app_core::desktop::open_external_url(&info.html_url).is_err()
                     {
                         self.show_toast("Chưa mở được trang phát hành. Hãy thử lại.");
                     }

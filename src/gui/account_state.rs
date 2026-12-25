@@ -37,7 +37,7 @@ pub(crate) struct ComposerState {
     pub(super) replying_to: Option<ChatMessage>,
     /// Composer attachment queue (paste, drop, pickers, screenshots), capped at
     /// [`attachments::MAX_PENDING_ATTACHMENTS`].
-    pub(super) pending_attachments: Vec<attachments::PendingAttachment>,
+    pub(super) pending_attachments: Vec<PendingAttachment>,
     /// Tin đang sửa (WaveA3): None = không sửa; Some = editor mở với text cũ.
     pub(crate) editing_message: Option<EditingMessage>,
     pub(super) confirmed_mentions: mention_draft::MentionDraft,
@@ -260,4 +260,12 @@ pub(crate) struct ThreadDataState {
     /// Lịch sử bản cũ đã nạp (msg_id → records) để vẽ modal (WaveA3).
     pub(crate) edit_history_cache: HashMap<String, Vec<crate::store::MessageEditRecord>>,
     pub(super) message_search: crate::message_search::MessageSearch,
+}
+
+/// A file waiting in the composer strip until the user presses Enter.
+pub(super) struct PendingAttachment {
+    pub(super) path: std::path::PathBuf,
+    /// Original pixel size for images.
+    pub(super) dims: Option<(u32, u32)>,
+    pub(super) thumb: Option<egui::TextureHandle>,
 }

@@ -206,7 +206,7 @@ fn gui_chooser_owns_input_and_uses_existing_draft_autosave() {
     assert!(receiver.contains("draft.changed(ui_now_ms(ctx))"));
     assert!(receiver.contains("history_work.accepts("));
     assert!(!receiver.contains("MessageStore::open"));
-    let worker = include_str!("../src/gui/worker.rs");
+    let worker = include_str!("../src/app_core/worker.rs");
     let history = worker
         .split("WorkerCmd::NoteHistory { request, job } =>")
         .nth(1)

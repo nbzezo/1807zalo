@@ -40,7 +40,7 @@ fn session_code_always_names_the_account() {
     for (file, source) in [
         ("history_sync.rs", include_str!("../src/history_sync.rs")),
         ("tui.rs", include_str!("../src/tui.rs")),
-        ("gui/worker.rs", include_str!("../src/gui/worker.rs")),
+        ("app_core/worker.rs", include_str!("../src/app_core/worker.rs")),
         ("background_accounts.rs", include_str!("../src/background_accounts.rs")),
     ] {
         assert!(!source.contains("merge_previews("), "{file} merges messages without the signed-in account");

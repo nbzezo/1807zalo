@@ -59,7 +59,7 @@ fn note_viewer_is_local_guarded_and_does_not_close_editor_on_escape() {
     assert!(accept.contains("gallery: vec![GalleryPhoto"));
     assert!(accept.contains("full_url: String::new()"));
     assert!(!accept.contains("request_hd_texture"));
-    let worker = include_str!("../src/gui/worker.rs");
+    let worker = include_str!("../src/app_core/worker.rs");
     let load = worker
         .split("WorkerCmd::LoadNoteImage { task, permit, account, nonce, relative } => {")
         .nth(1)

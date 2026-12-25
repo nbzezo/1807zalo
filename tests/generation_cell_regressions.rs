@@ -99,7 +99,7 @@ fn batch_applies_only_to_the_current_generation_of_the_active_account() {
 
 /// Worker source with the generation statics and helper.
 fn worker() -> String {
-    src("src/gui/worker.rs")
+    src("src/app_core/worker.rs")
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn generation_changes_never_await_a_poll_lock() {
     let bodies = [
         between(&w, "async fn reset_worker_session_state(", "\n}\n"),
         between(&w, "async fn forget_lock_and_sign_out_all_in(", "\n}\n"),
-        between(&w, "pub(super) async fn expire_if_current_gen(", "\n}\n"),
+        between(&w, "pub(crate) async fn expire_if_current_gen(", "\n}\n"),
         between(&w, "WorkerCmd::SwitchAccount { target_uin, seq } => {", "WorkerCmd::WipeLocalData => {"),
         between(&w, "WorkerCmd::Logout => {", "WorkerCmd::ForgetLockAndSignOutAll => {"),
         between(between(&w, "async fn request_qr_login(", "\n}\n"), "\n    let handle = tokio::spawn(async move {\n", "crate::qr::request_qr("),
@@ -173,7 +173,7 @@ fn every_generation_change_replaces_both_states_inside_the_session_lock() {
     let forget = between(&w, "async fn forget_lock_and_sign_out_all_in(", "\n}\n");
     let forget_block = between(forget, "let mut s = session.lock().await;", "}");
     assert!(forget_block.contains("s.logout();") && forget_block.contains("replace_poll_generation();") && !forget_block.contains("drop("), "forget");
-    let expire = between(&w, "pub(super) async fn expire_if_current_gen(", "\n}\n");
+    let expire = between(&w, "pub(crate) async fn expire_if_current_gen(", "\n}\n");
     assert_replaced_under_session_lock(expire, "let mut sl = session.lock().await;", "", "expiry");
     assert!(
         expire.contains("\n    let mut sl = session.lock().await;\n")

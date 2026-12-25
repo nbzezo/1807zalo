@@ -30,7 +30,7 @@ fn check(body: &str, what: &str) {
 
 #[test]
 fn qr_login_works_on_a_copy() {
-    let w = src("src/gui/worker.rs");
+    let w = src("src/app_core/worker.rs");
     let qr = arm(&w, "async fn request_qr_login(", "current_qr_task = Some(handle);");
     let ticket = qr.find("let ticket = LOGIN_ATTEMPTS.begin();").expect("QR starts an attempt");
     let spawn = qr.find("tokio::spawn(async move {").expect("spawn");
@@ -43,7 +43,7 @@ fn qr_login_works_on_a_copy() {
 
 #[test]
 fn password_login_works_on_a_copy() {
-    let w = src("src/gui/worker.rs");
+    let w = src("src/app_core/worker.rs");
     let pw = arm(&w, "WorkerCmd::LoginPassword { phone, pass } => {", "            }));");
     check(pw, "password");
     let ticket = pw.find("let ticket = LOGIN_ATTEMPTS.begin();").expect("password starts an attempt");
@@ -56,7 +56,7 @@ fn password_login_works_on_a_copy() {
 
 #[test]
 fn switch_logout_forget_and_wipe_supersede_pending_logins() {
-    let w = src("src/gui/worker.rs");
+    let w = src("src/app_core/worker.rs");
     let abort = arm(&w, "fn abort_pending_login_tasks(", "\n}\n");
     let invalidate = abort.find("LOGIN_ATTEMPTS.invalidate();").expect("aborting invalidates");
     assert!(invalidate < abort.find(".abort()").expect("abort"), "invalidated before the (asynchronous) abort");
@@ -72,7 +72,7 @@ fn switch_logout_forget_and_wipe_supersede_pending_logins() {
 
 #[test]
 fn password_login_without_login_info_reports_failure() {
-    let w = src("src/gui/worker.rs");
+    let w = src("src/app_core/worker.rs");
     let pw = arm(&w, "WorkerCmd::LoginPassword { phone, pass } => {", "            }));");
     let missing = pw.find("let Some(cfg) = cfg else {\n").expect("missing login info handled");
     let report = pw[missing..]
@@ -94,7 +94,7 @@ fn password_login_without_login_info_reports_failure() {
 
 #[test]
 fn stale_attempts_cannot_send_progress_or_failure() {
-    let w = src("src/gui/worker.rs");
+    let w = src("src/app_core/worker.rs");
     let qr = arm(&w, "async fn request_qr_login(", "current_qr_task = Some(handle);");
     let task = qr.split_once("tokio::spawn(async move {").expect("task").1;
     for ungated in [".send(GuiEvent::Qr", ".send(GuiEvent::StatusUpdate", ".send(GuiEvent::LoginSuccess"] {
@@ -118,7 +118,7 @@ fn stale_attempts_cannot_send_progress_or_failure() {
 
 #[test]
 fn login_events_carry_their_attempt_and_the_gui_checks_it_first() {
-    let w = src("src/gui/worker.rs");
+    let w = src("src/app_core/worker.rs");
     let send = arm(&w, "fn send_login_event(", "\n}\n");
     assert!(send.contains("GuiEvent::ForLoginAttempt { attempt: ticket, event: Box::new(event) }"), "progress and failures are tagged");
     let install = arm(&w, "async fn install_login(", "\n}\n");
@@ -149,7 +149,7 @@ fn login_events_carry_their_attempt_and_the_gui_checks_it_first() {
 
 #[test]
 fn every_session_clear_forgets_the_installed_attempt_under_the_lock() {
-    let w = src("src/gui/worker.rs");
+    let w = src("src/app_core/worker.rs");
     assert!(!w.contains("RetireInstalledLogin") && !w.contains("retire_if_installed"), "no retirement path");
     let abort = arm(&w, "fn abort_pending_login_tasks(", "\n}\n");
     assert!(!abort.contains("clear_installed"), "the marker changes only under the session lock");

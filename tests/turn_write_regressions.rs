@@ -38,7 +38,7 @@ fn the_check_runs_inside_the_storage_lock() {
 }
 
 fn worker() -> String {
-    std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui/worker.rs"))
+    std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app_core/worker.rs"))
         .unwrap_or_default()
         .replace("\r\n", "\n")
 }
@@ -116,7 +116,7 @@ fn call_engine_checks_the_turn_where_it_clones_the_session() {
 #[test]
 fn auto_reply_and_call_turns_come_from_the_poll_that_saw_them() {
     let w = worker();
-    let helper = body_of(&w, "pub(super) async fn session_for_turn(");
+    let helper = body_of(&w, "pub(crate) async fn session_for_turn(");
     assert!(helper.find("POLL_STATE.is_current(turn)").expect("check") < helper.find("sl.clone()").expect("clone"));
     let send = w.split("WorkerCmd::SendAutoReply { origin, turn, to_id, text, is_group } => {").nth(1).expect("handler");
     assert!(send[..400].contains("session_for_turn(&session_clone, &origin, &turn, \"auto-reply send\")"));
@@ -147,7 +147,7 @@ fn mute_and_archived_subtasks_use_the_callers_turn() {
 #[test]
 fn unreachable_reports_carry_their_account() {
     let g = src("src/gui.rs");
-    assert!(g.contains("SessionUnreachable { origin: crate::account_manager::AccountStamp, reason: String },"));
+    assert!(src("src/app_core/events.rs").contains("SessionUnreachable { origin: crate::account_manager::AccountStamp, reason: String },"));
     let guard = g.split("GuiEvent::SessionUnreachable { ref origin, .. }").nth(1).expect("guard");
     assert!(guard[..200].contains("!crate::account_bind::result_applies(origin"));
     assert_eq!(worker().matches("GuiEvent::SessionUnreachable {").count(), 2);

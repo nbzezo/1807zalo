@@ -278,7 +278,7 @@ fn src(path: &str) -> String {
 
 #[test]
 fn socket_and_poll_share_one_hook_that_queues_plain_text_auto_replies() {
-    let w = src("src/gui/worker.rs");
+    let w = src("src/app_core/worker.rs");
     assert_eq!(w.matches("auto_reply_incoming(\n").count(), 2, "socket and poll");
     assert!(!w.contains("match_autoreply_rule("), "no second matcher in the worker");
     let hook = w

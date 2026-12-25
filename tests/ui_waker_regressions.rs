@@ -3,8 +3,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 
+use zalo_rust::app_core::events::{GuiEvent, GuiTx};
 use zalo_rust::app_core::UiWaker;
-use zalo_rust::gui::{GuiEvent, GuiTx};
 
 #[test]
 fn every_send_wakes_the_frontend_once_after_queueing() {
@@ -52,19 +52,20 @@ fn decoders_follow_the_texture_limit_of_the_frontend() {
 #[test]
 fn background_code_does_not_depend_on_egui() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    for file in [
-        "src/app_core/mod.rs",
-        "src/app_core/waker.rs",
-        "src/call.rs",
-        "src/media.rs",
-        "src/single_instance.rs",
-        "src/gui/tray.rs",
-        "src/gui/windows_tray.rs",
-        "src/gui/worker.rs",
-    ] {
-        let Ok(text) = std::fs::read_to_string(root.join(file)) else {
-            panic!("missing {file}");
+    let mut files: Vec<_> = ["src/call.rs", "src/media.rs", "src/single_instance.rs", "src/gui/tray.rs", "src/gui/windows_tray.rs"]
+        .map(|file| root.join(file))
+        .into();
+    let Ok(core) = std::fs::read_dir(root.join("src/app_core")) else {
+        panic!("missing src/app_core");
+    };
+    files.extend(core.flatten().map(|entry| entry.path()));
+    assert!(files.iter().any(|file| file.ends_with("app_core/worker.rs")));
+    for file in files {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            panic!("cannot read {}", file.display());
         };
-        assert!(!text.contains("egui"), "{file} depends on egui");
+        assert!(!text.contains("egui"), "{} depends on egui", file.display());
+        let tray = file.starts_with(root.join("src/gui"));
+        assert!(tray || !text.contains("crate::gui"), "{} depends on the GUI", file.display());
     }
 }

@@ -78,7 +78,7 @@ fn history_readback_attaches_to_task_without_payload_and_vetoes_changed_source()
 fn task_file_viewer_history_and_resolver_are_scoped_and_off_ui() {
     let files = include_str!("../src/gui/personal_task_files.rs");
     let editor = include_str!("../src/gui/personal_task_editor.rs");
-    let worker = include_str!("../src/gui/worker.rs");
+    let worker = include_str!("../src/app_core/worker.rs");
     let gui = include_str!("../src/gui.rs");
     let notes = include_str!("../src/gui/personal_notes.rs");
     assert!(files.contains("MAX_PREVIEWS.saturating_sub"));
@@ -206,7 +206,7 @@ fn corrupt_task_metadata_blocks_cleanup_and_preserves_copy() -> Result<()> {
 fn task_file_ui_reuses_worker_and_freezes_pending_payload() {
     let files = include_str!("../src/gui/personal_task_files.rs");
     let editor = include_str!("../src/gui/personal_task_editor.rs");
-    let worker = include_str!("../src/gui/worker.rs");
+    let worker = include_str!("../src/app_core/worker.rs");
     assert!(files.contains("WorkerCmd::PickNoteAttachments"));
     assert!(files.contains(".remove(&(account.clone(), nonce))"));
     assert!(files.contains("editor.operation.is_none()"));

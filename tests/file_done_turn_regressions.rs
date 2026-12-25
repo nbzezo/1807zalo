@@ -112,7 +112,7 @@ fn src(rel: &str) -> String {
 
 #[test]
 fn every_dispatcher_passes_the_turn_that_received_the_batch() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     assert!(worker.contains("crate::chat::dispatch_file_done_controls(\n"));
     assert!(worker.contains("&crate::account_manager::AccountStamp::new(ws_uin.clone(), ws_gen),\n                                                data_node,"));
     assert!(worker.contains("let batch = raw.apply(&poll_stamp);"));

@@ -244,7 +244,7 @@ async fn result_completed_after_identity_change_is_not_accepted() -> Result<()> 
 #[test]
 fn ui_wiring_uses_bound_worker_snapshot_and_both_navigation_layouts() {
     let ui = include_str!("../src/gui/personal_tasks.rs");
-    let worker = include_str!("../src/gui/worker.rs");
+    let worker = include_str!("../src/app_core/worker.rs");
     let workspace = include_str!("../src/gui/workspace.rs");
     assert!(!ui.contains("MessageStore::"));
     assert!(ui.contains("note_board::page_range"));

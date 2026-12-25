@@ -372,7 +372,7 @@ fn gui_and_worker_wire_the_ledger_and_the_retry() {
     let del = ws.find("WorkerCmd::DeleteThreadLocal(job)").expect("delete send");
     assert!(ws[del.saturating_sub(1500)..del].contains("persist_ledger.forget_thread("));
 
-    let w = std::fs::read_to_string("src/gui/worker.rs").unwrap();
+    let w = std::fs::read_to_string("src/app_core/worker.rs").unwrap();
     let writer = w.split("crate::persist_queue::PersistJob::Write(batch) => {").nth(1).expect("writer");
     let writer = writer.split("crate::persist_queue::PersistJob::Clear(job) => {").next().expect("writer body");
     assert!(writer.contains("retry.merge(batch, generation)") && writer.contains("retry.keep(failed, generation)") && writer.contains("wipe_gen_persist.load("));

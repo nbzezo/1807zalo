@@ -24,7 +24,7 @@ const RESULTS: [&str; 5] = ["Reacted", "MessageDeleted", "MessageRecalled", "Mes
 
 #[test]
 fn every_message_op_carries_its_account_and_is_gated() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     let gate = between(&worker, "fn send_origin(cmd: &WorkerCmd)", "\n}\n");
     for (v, label) in OPS {
         let def = between(&worker, &format!("\n    {v} {{\n"), "}");
@@ -39,7 +39,7 @@ fn every_message_op_carries_its_account_and_is_gated() {
 
 #[test]
 fn optimistic_ops_are_rolled_back_when_dropped() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     let df = between(&worker, "fn dropped_send_failure(cmd: &WorkerCmd)", "\n}\n");
     for v in ["PinMessage", "VotePoll", "EditMessageCommit"] {
         assert!(df.contains(&format!("WorkerCmd::{v} {{")), "{v}");
@@ -48,7 +48,7 @@ fn optimistic_ops_are_rolled_back_when_dropped() {
 
 #[test]
 fn edit_checks_before_recall_and_before_resend() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     let edit = between(&worker, "WorkerCmd::EditMessageCommit {\n", "WorkerCmd::SendSticker {");
     let before = edit.find("stale_origin(&s, &origin, \"edit recall\")").unwrap();
     let recall = edit.find("crate::chat::recall_message(").unwrap();
@@ -62,7 +62,8 @@ fn edit_checks_before_recall_and_before_resend() {
 #[test]
 fn every_message_op_result_is_stamped_and_filtered() {
     let gui = src("src/gui.rs");
-    let def = between(&gui, "pub enum GuiEvent {", "\n}\n");
+    let events = src("src/app_core/events.rs");
+    let def = between(&events, "pub enum GuiEvent {", "\n}\n");
     for v in RESULTS {
         let body = between(def, &format!("\n    {v} {{"), "}");
         assert!(body.contains("origin: crate::account_manager::AccountStamp,"), "{v}");
@@ -71,7 +72,7 @@ fn every_message_op_result_is_stamped_and_filtered() {
             "{v} filtered"
         );
     }
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     assert!(worker.contains("async fn apply_recalled(origin: &crate::account_manager::AccountStamp,"));
 }
 
@@ -94,7 +95,7 @@ fn gui_stamps_every_message_op() {
 
 #[test]
 fn op_errors_are_shown_only_to_their_account() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     for v in ["React", "DeleteForMe", "RecallMessage"] {
         let arm = between(&worker, &format!("WorkerCmd::{v} {{\n"), "\n        WorkerCmd::");
         assert!(!arm.contains("GuiEvent::StatusUpdate("), "{v} status is stamped");
@@ -103,7 +104,7 @@ fn op_errors_are_shown_only_to_their_account() {
 
 #[test]
 fn round_one_fixes() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     assert_eq!(worker.matches("GuiEvent::PollDetailLoaded { origin, poll_id, result }").count(), 2);
     assert!(worker.contains("stale_origin(&s, &origin, \"poll detail\")"));
     let gui = src("src/gui.rs");
@@ -138,7 +139,7 @@ fn round_two_fixes() {
     assert!(pin.contains("self.pin_tracker.settle("), "a refused call settles to the confirmed state, topic kept (tests/pin_pending_regressions.rs)");
     let card = src("src/gui/poll_card.rs");
     assert_eq!(card.matches("WorkerCmd::FetchPoll { origin: crate::account_manager::AccountStamp::new(").count(), 2);
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     assert!(worker.contains("WorkerCmd::FetchPoll { origin, poll_id } => {"));
     let refused = between(&worker, "stale_origin(&s, &origin, \"poll detail\")", "return;");
     assert!(refused.contains("GuiEvent::PollDetailLoaded {"), "a refused fetch ends the loading state");
@@ -146,7 +147,7 @@ fn round_two_fixes() {
 
 #[test]
 fn round_three_fixes() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     assert!(worker.contains("if voted && !stale_origin(&s, &origin, \"poll refresh\") {"));
     let mut store = zalo_rust::store::MessageStore::open(":memory:").unwrap();
     store.set_draft("t5", "\n\t", "reply:2", 1).unwrap();

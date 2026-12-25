@@ -215,7 +215,7 @@ impl ZaloGuiApp {
         self.tasks_ui.files.file_loading = None;
         if !self.tasks_ui.editor.as_ref().is_some_and(|editor| editor.task.attachments.iter().any(|file| matches!(file, NoteAttachment::LocalCopy { relative_path, .. } if relative_path == &relative))) { return; }
         let result = result.and_then(|path| {
-            messages::open_external_url(&path.to_string_lossy())
+            crate::app_core::desktop::open_external_url(&path.to_string_lossy())
                 .map_err(|_| "Chưa mở được bản sao tệp. Hãy thử lại.".to_owned())
         });
         if let Err(error) = result {

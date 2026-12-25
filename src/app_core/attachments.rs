@@ -3,8 +3,6 @@
 
 use std::path::{Path, PathBuf};
 
-use eframe::egui;
-
 /// Upper bound on queued attachments, matching the official Zalo PC composer limit.
 pub const MAX_PENDING_ATTACHMENTS: usize = 50;
 
@@ -27,14 +25,6 @@ pub struct PreparedAttachment {
     pub path: PathBuf,
     /// `(width, height, thumbnail)` when the file decodes as an image.
     pub preview: Option<(u32, u32, image::RgbaImage)>,
-}
-
-/// A file waiting in the composer strip until the user presses Enter.
-pub struct PendingAttachment {
-    pub path: PathBuf,
-    /// Original pixel size for images.
-    pub dims: Option<(u32, u32)>,
-    pub thumb: Option<egui::TextureHandle>,
 }
 
 /// Result of resolving a pick or paste into queueable files.
@@ -307,8 +297,8 @@ pub fn pick_single_file() -> Option<PathBuf> {
 /// Native "save as" dialog opened on `start_dir` with `file_name` filled in. Asks before an
 /// existing file is replaced. Blocking: call from a worker thread. The AppleScript takes its
 /// values as arguments, never spliced into the script.
-pub(super) fn pick_save_path(start_dir: &Path, file_name: &str) -> super::messages::FolderPick {
-    use super::messages::FolderPick;
+pub(crate) fn pick_save_path(start_dir: &Path, file_name: &str) -> super::desktop::FolderPick {
+    use super::desktop::FolderPick;
     #[cfg(target_os = "windows")]
     {
         match win::save_file_dialog(start_dir, file_name) {
@@ -567,7 +557,7 @@ fn dialog_failed_to_open(code: Option<i32>, stderr: &str) -> bool {
 }
 
 #[cfg(target_os = "windows")]
-pub(super) mod win {
+pub(crate) mod win {
     use std::ffi::c_void;
     use std::path::PathBuf;
 
@@ -651,7 +641,7 @@ pub(super) mod win {
     }
 
     /// Show `GetOpenFileNameW` and return the chosen paths; logs dialog errors, empty on cancel.
-    pub(super) fn open_file_dialog(images_only: bool, multi: bool) -> Vec<PathBuf> {
+    pub(crate) fn open_file_dialog(images_only: bool, multi: bool) -> Vec<PathBuf> {
         let filter_raw = if images_only {
             "Image Files (*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp)\0*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp\0All Files (*.*)\0*.*\0"
         } else {
@@ -719,7 +709,7 @@ pub(super) mod win {
     /// common dialog error code when it could not open. The folder also travels with the
     /// name because Windows may prefer the last browsed one over a repeated initial folder. The
     /// extension of `name` is added when the user types a name without one.
-    pub(super) fn save_file_dialog(dir: &std::path::Path, name: &str) -> Result<Option<PathBuf>, u32> {
+    pub(crate) fn save_file_dialog(dir: &std::path::Path, name: &str) -> Result<Option<PathBuf>, u32> {
         use std::os::windows::ffi::{OsStrExt, OsStringExt};
         const OFN_OVERWRITEPROMPT: u32 = 0x0000_0002;
         const OFN_HIDEREADONLY: u32 = 0x0000_0004;
@@ -777,7 +767,7 @@ pub(super) mod win {
     }
 
     /// Show `SHBrowseForFolderW` with COM initialised for this thread; `None` on cancel.
-    pub(in crate::gui) fn browse_for_folder(title: &str) -> Option<PathBuf> {
+    pub(in crate::app_core) fn browse_for_folder(title: &str) -> Option<PathBuf> {
         const COINIT_APARTMENTTHREADED: u32 = 0x2;
         const BIF_RETURNONLYFSDIRS: u32 = 0x0001;
         const BIF_NEWDIALOGSTYLE: u32 = 0x0040;
@@ -823,7 +813,7 @@ pub(super) mod win {
     }
 
     /// Open the Windows clipboard without sleeping on the UI thread.
-    pub(in crate::gui) unsafe fn try_open_clipboard() -> bool {
+    pub(in crate::app_core) unsafe fn try_open_clipboard() -> bool {
         for _ in 0..32 {
             if OpenClipboard(std::ptr::null_mut()) != 0 {
                 return true;
@@ -834,7 +824,7 @@ pub(super) mod win {
     }
 
     /// Every path in the clipboard's `CF_HDROP` list, in order; empty when absent or locked.
-    pub(super) fn clipboard_hdrop_paths() -> Vec<PathBuf> {
+    pub(crate) fn clipboard_hdrop_paths() -> Vec<PathBuf> {
         const CF_HDROP: u32 = 15;
         const QUERY_COUNT: u32 = 0xFFFF_FFFF;
         // SAFETY: the clipboard is opened and closed on this thread; DragQueryFileW copies

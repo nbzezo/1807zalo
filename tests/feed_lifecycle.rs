@@ -1,4 +1,4 @@
-#[path = "../src/gui/feed_lifecycle.rs"]
+#[path = "../src/app_core/feed_lifecycle.rs"]
 mod feed_lifecycle;
 
 use feed_lifecycle::{request_permit, FeedPermit};

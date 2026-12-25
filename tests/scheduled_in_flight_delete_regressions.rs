@@ -131,7 +131,7 @@ fn a_database_without_the_scheduler_table_still_deletes() {
 
 #[test]
 fn the_scheduler_loop_checks_the_row_before_the_session_and_the_send() {
-    let src = std::fs::read_to_string("src/gui/worker.rs").unwrap().replace("\r\n", "\n");
+    let src = std::fs::read_to_string("src/app_core/worker.rs").unwrap().replace("\r\n", "\n");
     let start = src.find("for (index, item) in due.into_iter().enumerate()").expect("scheduler batch loop");
     let body = &src[start..];
     let begin = body.find("crate::scheduler::begin_send(").expect("begin_send in the batch loop");

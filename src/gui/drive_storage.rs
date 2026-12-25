@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use super::controls::{self, DialogChoice};
-use super::drive_files::{in_background, save_in_folder, Ask, DriveFilesEvent};
+use crate::app_core::drive_files::{in_background, save_in_folder, Ask, DriveFilesEvent, StorageEvent};
 use super::modals::{settings_btn_danger, settings_btn_secondary, settings_card_frame, settings_row_divider};
 use super::*;
 use crate::auto_backup::AutoBackupView;
@@ -17,20 +17,6 @@ use crate::storage_manager::format_bytes;
 
 /// Conversations listed by name.
 const LARGEST: usize = 5;
-
-/// What the work behind the page reports.
-#[derive(Debug)]
-pub enum StorageEvent {
-    Usage(Usage, HashMap<String, Choice>),
-    /// Bytes used in the Google account and its limit.
-    Room(Result<(u64, Option<u64>), String>),
-    /// The files of the month the user wants to remove.
-    Month(Month, Vec<MonthFile>),
-    Progress(String),
-    /// The month was saved to this folder.
-    Saved(Result<PathBuf, String>),
-    Deleted(Result<usize, String>),
-}
 
 /// State of the page.
 #[derive(Default)]

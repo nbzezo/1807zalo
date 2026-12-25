@@ -125,7 +125,7 @@ fn fake_github_stable_beta_missing_notes_and_offline_cache_match_actual_version(
 fn update_ui_reuses_checker_defers_input_and_caches_before_install() {
     let ui = include_str!("../src/gui/release_updates.rs");
     let gui = include_str!("../src/gui.rs");
-    let worker = include_str!("../src/gui/worker.rs").replace("\r\n", "\n");
+    let worker = include_str!("../src/app_core/worker.rs").replace("\r\n", "\n");
     assert!(ui
         .contains("self.update_modal_deferred && (self.ime_active || ctx.egui_wants_keyboard_input())"));
     assert!(ui.contains("release.is_installed(version)"));

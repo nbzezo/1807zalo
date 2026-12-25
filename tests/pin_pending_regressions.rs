@@ -169,7 +169,7 @@ fn the_pin_bar_unpin_with_nothing_running_tracks_nothing() {
 
 #[test]
 fn every_pin_answer_carries_the_call_number() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     assert_eq!(worker.matches("GuiEvent::MessagePinResult {").count(), 4, "dropped, refused, ok, error");
     for (i, _) in worker.match_indices("GuiEvent::MessagePinResult {") {
         let lit = &worker[i..i + worker[i..].find("})").expect("end of literal")];

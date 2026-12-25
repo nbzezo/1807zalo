@@ -138,7 +138,7 @@ fn the_app_wires_the_marker_into_startup_login_and_expiry() {
     assert!(load < apply && apply < restored, "the marker is applied right after loading");
     assert!(main.contains("account_manager::record_expiry_in("), "the TUI expiry records the marker");
     assert!(main.contains("account_manager::clear_expiry_after_login_in("), "a TUI login clears it");
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     let install = &worker[worker.find("async fn install_login(").unwrap()..];
     let clear = install.find("clear_expiry_after_login_in(").unwrap();
     let save = install.find("save_current_account_snapshot(&uin)").unwrap();

@@ -64,7 +64,7 @@ fn switching_a_to_b_to_a_invalidates_old_stamps() {
 #[test]
 fn worker_activation_check_goes_through_the_stamp() {
     let src = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui/worker.rs"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app_core/worker.rs"),
     )
     .unwrap();
     let start = src.find("fn session_matches_stamp(").expect("session_matches_stamp exists");

@@ -4,7 +4,7 @@
 //! credentials installed after the request started.
 
 fn worker() -> String {
-    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/gui/worker.rs"))
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app_core/worker.rs"))
         .unwrap_or_default()
 }
 

@@ -362,7 +362,7 @@ enum BgEvent {
         thread_id: String,
         text: String,
     },
-    UpdateAvailable(crate::gui::UpdateCheckResult),
+    UpdateAvailable(crate::app_core::events::UpdateCheckResult),
     SyncStatus(String),
     SyncFinished {
         added: usize,

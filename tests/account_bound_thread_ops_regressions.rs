@@ -26,7 +26,7 @@ const RECHECKED: [&str; 14] = [
 
 #[test]
 fn every_thread_op_carries_its_account_and_is_gated() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     let gate = between(&worker, "fn send_origin(cmd: &WorkerCmd)", "\n}\n");
     for v in CMDS {
         let def = between(&worker, &format!("\n    {v} {{\n"), "}");
@@ -40,7 +40,7 @@ fn every_thread_op_carries_its_account_and_is_gated() {
 
 #[test]
 fn dropped_user_actions_say_so() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     let df = between(&worker, "fn dropped_send_failure(cmd: &WorkerCmd)", "\n}\n");
     assert!(df.contains("Thao tác chưa được thực hiện vì tài khoản đã đổi."));
     for v in ["PinThread", "MuteThread", "AddFriend", "SetThreadVanish"] {
@@ -54,7 +54,7 @@ fn dropped_user_actions_say_so() {
 #[test]
 fn every_producer_stamps_thread_ops() {
     let mut sites = 0;
-    for p in ["src/gui.rs", "src/gui/workspace.rs", "src/gui/modals.rs", "src/gui/messages.rs", "src/gui/worker.rs"] {
+    for p in ["src/gui.rs", "src/gui/workspace.rs", "src/gui/modals.rs", "src/gui/messages.rs", "src/app_core/worker.rs"] {
         let s = src(p);
         for v in CMDS {
             let pat = format!("WorkerCmd::{v} {{");
@@ -76,13 +76,14 @@ fn every_producer_stamps_thread_ops() {
 #[test]
 fn thread_op_results_are_stamped_and_filtered() {
     let gui = src("src/gui.rs");
-    let def = between(&gui, "pub enum GuiEvent {", "\n}\n");
+    let events = src("src/app_core/events.rs");
+    let def = between(&events, "pub enum GuiEvent {", "\n}\n");
     for v in ["VanishSettingChanged", "FriendStatusChecked"] {
         let body = between(def, &format!("\n    {v} {{"), "}");
         assert!(body.contains("origin: crate::account_manager::AccountStamp,"), "{v}");
         assert!(gui.contains(&format!("GuiEvent::{v} {{ ref origin, .. }} if !crate::account_bind::result_applies(")), "{v} filtered");
     }
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     let vanish = between(&worker, "WorkerCmd::SetThreadVanish {\n", "spawn_blocking");
     assert!(vanish.contains("db_path_for_account(&origin.uin)"), "vanish is written to the issuing account");
     let resend = between(&worker, "WorkerCmd::ResendPhoneSyncRequest { origin, threads } => {", "tokio::spawn");
@@ -91,7 +92,7 @@ fn thread_op_results_are_stamped_and_filtered() {
 
 #[test]
 fn round_one_fixes() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     assert!(!worker.contains("WorkerCmd::SyncPhoneMessages {\n                            origin: crate::account_manager::active_stamp(),"));
     assert!(worker.contains("if let (Some(wtx), true) = (WORKER_TX.get(), origin.uin == uin) {"), "a sync for another account is not queued");
     assert_eq!(worker.matches("origin: crate::account_manager::AccountStamp::new(uin.clone(), login_epoch),").count(), 2);
@@ -107,7 +108,7 @@ fn round_one_fixes() {
 
 #[test]
 fn round_two_fixes() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     let arm = between(&worker, "WorkerCmd::SyncPhoneMessages {\n                            origin,", "let sync_uin = s");
     assert!(arm.contains("let origin_epoch = origin.epoch;") && arm.contains("let origin_uin = origin.uin.clone();"));
     let late = between(arm, "stale_origin(&s, &origin, \"sync phone messages\")", "return;");

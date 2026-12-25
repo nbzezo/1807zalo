@@ -216,7 +216,7 @@ fn between<'a>(s: &'a str, start: &str, end: &str) -> &'a str {
 
 #[test]
 fn switch_commits_disk_before_replacing_the_session_and_publishing() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     let arm = between(&worker, "WorkerCmd::SwitchAccount { target_uin, seq } => {", "WorkerCmd::WipeLocalData => {");
     assert!(!arm.contains("switch_to_account("), "worker uses the staged path");
     assert!(!arm.contains("load_from_file"), "no in-place reload of the live session");
@@ -231,7 +231,7 @@ fn switch_commits_disk_before_replacing_the_session_and_publishing() {
 
 #[test]
 fn expiry_paths_only_sign_out_their_own_account() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     assert!(!worker.contains("expire_if_current(&"), "every expiry also checks its poll generation");
     assert_eq!(worker.matches("expire_if_current_gen(&session_clone, &origin, &gen).await").count(), 4, "each caller passes its own credentials");
     assert_eq!(worker.matches("if expire_if_current_gen(&session_clone, &origin, &gen).await {").count(), 2);
@@ -243,7 +243,7 @@ fn expiry_paths_only_sign_out_their_own_account() {
 
 #[test]
 fn refresh_results_are_stamped_and_never_a_login() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     let refresh = between(&worker, "ref cmd @ (WorkerCmd::RefreshThreads | WorkerCmd::RefreshThreadsManual) => {", "manual,\n                        });");
     assert!(!refresh.contains("GuiEvent::LoginSuccess"), "refresh must not emit LoginSuccess");
     assert!(refresh.contains("GuiEvent::SessionRefreshed {"));
@@ -254,7 +254,7 @@ fn refresh_results_are_stamped_and_never_a_login() {
 
 #[test]
 fn scheduler_checks_the_stamp_before_claiming() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     let tick = between(&worker, "let mut unreleased: Vec<(String, Vec<i64>)> = Vec::new();", "GuiEvent::ScheduledListUpdated { origin: origin.clone() });\n                        }");
     let check = tick.find("stale_origin(&s, &origin, \"scheduled tick\")").unwrap();
     let claim = tick.find("claim_due_scheduled_messages(").unwrap();
@@ -331,13 +331,13 @@ fn switch_errors_shown_to_users_are_vietnamese() {
     let technical = anyhow::anyhow!("Cannot replace session");
     let text = zalo_rust::account_manager::switch_error_text(&technical);
     assert!(!text.contains("Cannot"), "{text}");
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     assert!(worker.contains("crate::account_manager::switch_error_text(&e)"));
 }
 
 #[test]
 fn round_two_wiring() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     let script = between(&worker, "for o in res.outbox {", "WorkerCmd::SendMessage {");
     assert!(script.contains("active_stamp() != origin"), "interval outbox rechecks the activation");
     let gui = src("src/gui.rs");

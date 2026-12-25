@@ -39,7 +39,7 @@ fn every_path_settles_and_exit_and_switch_wait() {
     assert_eq!(gui.matches("WorkerCmd::PersistThreads(").count(), 1, "only through submit_persist_batch");
     let exit = gui.split("fn on_exit(").nth(1).and_then(|r| r.split("std::process::exit(0);").next()).expect("exit");
     assert!(exit.contains("crate::persist_queue::wait_settled("));
-    let w = src("src/gui/worker.rs");
+    let w = src("src/app_core/worker.rs");
     let arm = w.split("WorkerCmd::PersistThreads(batch) => {").nth(1).and_then(|r| r.split("WorkerCmd::DeleteThreadLocal").next()).expect("arm");
     assert_eq!(arm.matches("note_settled(tickets)").count(), 2, "dropped or unsendable batches settle");
     let writer = w.split("crate::persist_queue::PersistJob::Write(batch) => {").nth(1).and_then(|r| r.split("PersistJob::Delete(job)").next()).expect("writer");

@@ -624,7 +624,7 @@ impl ZaloGuiApp {
             || self.notes_ui.file_loading.as_deref() != Some(relative.as_str()) { return; }
         self.notes_ui.file_loading = None;
         if !self.notes_ui.drafts.get(&account).is_some_and(|draft| draft.note.deleted_at_ms.is_none() && draft.note.attachments.iter().any(|file| matches!(file, NoteAttachment::LocalCopy { relative_path, .. } if relative_path == &relative))) { return; }
-        if let Err(error) = result.and_then(|path| messages::open_external_url(&path.to_string_lossy()).map_err(|_| "Chưa mở được bản sao tệp. Hãy thử lại.".to_owned())) { self.notes_ui.file_error = error; }
+        if let Err(error) = result.and_then(|path| crate::app_core::desktop::open_external_url(&path.to_string_lossy()).map_err(|_| "Chưa mở được bản sao tệp. Hãy thử lại.".to_owned())) { self.notes_ui.file_error = error; }
     }
 
     pub(super) fn accept_note_image(

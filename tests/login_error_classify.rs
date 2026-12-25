@@ -122,7 +122,7 @@ fn the_gui_shows_the_kind_message_and_copies_the_detail() {
     assert!(arm.contains("self.login_failure = Some(failure);"), "{arm}");
     assert!(gui.contains("\"Sao chép chi tiết kỹ thuật\""), "copy button");
     assert!(gui.contains(".copy_text("), "detail goes to the clipboard");
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     assert!(worker.contains("crate::login_error::LoginFailure::classify(&e)"));
     assert!(worker.contains("crate::logger::log_login_failure(&failure.log_line())"), "detail reaches the release log");
     let helper = worker.split_once("fn report_login_info_missing(").expect("helper").1;

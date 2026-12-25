@@ -151,7 +151,7 @@ fn results_are_filtered_reported_and_restored() {
 
 #[test]
 fn the_persist_thread_checks_the_account_and_reports_every_clear() {
-    let w = src("src/gui/worker.rs");
+    let w = src("src/app_core/worker.rs");
     let arm = after(&w, "crate::persist_queue::PersistJob::Clear(job) => {", 1700);
     assert!(arm.contains("job.origin == crate::account_manager::active_stamp()"));
     assert!(arm.contains("crate::persist_queue::clear(&job)"));

@@ -235,17 +235,17 @@ fn temporary_account_clients_use_the_proxy() {
     };
     for (path, start) in [
         ("src/chat.rs", "pub async fn scrape_opengraph_metadata("),
-        ("src/gui/worker.rs", "async fn fetch_and_parse_zinstant_card("),
-        ("src/gui/drive_files.rs", "async fn playback_client("),
+        ("src/app_core/worker.rs", "async fn fetch_and_parse_zinstant_card("),
+        ("src/app_core/drive_files.rs", "async fn playback_client("),
     ] {
         let f = body(path, start);
         assert!(f.contains("crate::session::proxied_client_builder("), "{path}: {start}");
         assert!(!f.contains("reqwest::Client::builder()"), "{path}: {start}");
     }
-    let download = body("src/gui/drive_files.rs", "async fn download_playback(");
+    let download = body("src/app_core/drive_files.rs", "async fn download_playback(");
     assert!(download.contains("playback_client(true).await.ok_or(FAILED)?"), "{download}");
     assert!(!download.contains("reqwest::Client") && !download.contains("client_builder("), "{download}");
-    let playback = body("src/gui/drive_files.rs", "async fn playback_client(");
+    let playback = body("src/app_core/drive_files.rs", "async fn playback_client(");
     assert!(playback.contains("applied_proxy_blocking"), "{playback}");
     assert!(playback.contains("proxied_client_builder(proxy.as_deref())"), "{playback}");
     assert!(playback.contains(".ok().flatten()?"), "no answer about the proxy means no client: {playback}");
@@ -257,7 +257,7 @@ fn temporary_account_clients_use_the_proxy() {
         assert!(caller.contains("self.fetch_playback("), "{start}: {caller}");
         assert!(!caller.contains("reqwest"), "{start}: {caller}");
     }
-    let w = std::fs::read_to_string("src/gui/worker.rs").expect("worker").replace("\r\n", "\n");
+    let w = std::fs::read_to_string("src/app_core/worker.rs").expect("worker").replace("\r\n", "\n");
     let query = w.split("WorkerCmd::QueryAppliedProxy { reply } => {").nth(1).expect("query handler");
     let query = &query[..query.find("WorkerCmd::SetProxy").expect("next arm")];
     assert!(query.contains(".lock().await.proxy_url.clone()"), "answers from the live session: {query}");
@@ -536,7 +536,7 @@ fn revoking_the_owner_stops_the_old_socket_from_registering() {
 
 #[test]
 fn set_proxy_relinks_the_socket_and_the_supervisor_tracks_the_proxy() {
-    let w = std::fs::read_to_string("src/gui/worker.rs").expect("worker").replace("\r\n", "\n");
+    let w = std::fs::read_to_string("src/app_core/worker.rs").expect("worker").replace("\r\n", "\n");
     let set = w
         .split("WorkerCmd::SetProxy { proxy_url } => {")
         .nth(1)
@@ -629,7 +629,7 @@ fn startup_and_switch_restore_use_the_fail_closed_path() {
     assert!(gui.contains("session.restore_proxy(&loaded_settings.proxy_url)"));
     assert!(!gui.contains("session.set_proxy(Some(&loaded_settings.proxy_url))"));
     assert!(gui.contains("if session.proxy_blocked() {"));
-    let w = std::fs::read_to_string("src/gui/worker.rs").expect("worker").replace("\r\n", "\n");
+    let w = std::fs::read_to_string("src/app_core/worker.rs").expect("worker").replace("\r\n", "\n");
     let fresh = w.split("fn fresh_session_like(").nth(1).expect("fresh_session_like");
     let fresh = &fresh[..fresh.find("\n}\n").expect("end")];
     assert!(fresh.contains("fresh.restore_proxy(p)"), "{fresh}");

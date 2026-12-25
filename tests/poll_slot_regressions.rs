@@ -146,7 +146,7 @@ fn src(rel: &str) -> String {
 
 #[test]
 fn worker_long_polls_are_bound_to_the_turn() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     assert!(!worker.contains("IS_POLLING"), "no account-blind poll flag is left");
     let poll = worker
         .split("WorkerCmd::PollMessages {\n            account_uin,")

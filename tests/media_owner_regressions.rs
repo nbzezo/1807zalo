@@ -124,7 +124,7 @@ fn worker_and_chat_writes_use_the_request_owner() {
     let send = between(&chat, "pub async fn send_attachment_in_layout(", "\n}\n");
     assert!(send.contains("ensure_media_cache_dir_for(media_owner_uin(s))"), "{send}");
 
-    let w = src("src/gui/worker.rs");
+    let w = src("src/app_core/worker.rs");
     assert!(!w.contains("ensure_media_cache_dir()"), "the worker never asks for the active account's cache");
     assert!(!w.contains("ensure_media_category_dir("), "nor for a media folder with a shared fallback");
     for variant in ["FetchStickerImage {", "FetchVideoThumbnail {"] {
@@ -137,20 +137,20 @@ fn worker_and_chat_writes_use_the_request_owner() {
     assert!(video.contains("ensure_media_cache_dir_for(&scope.account_id)"), "{video}");
     let ami = squash(between(&w, "WorkerCmd::SendSticker {", "ami_fat_cat_{idx:02}.gif"));
     assert!(ami.contains("ensure_media_cache_dir_for(&origin.uin)"), "{ami}");
-    let preload = squash(between(&w, "pub(super) fn preload_disk_sticker_thumbnails(", "let mut missing"));
+    let preload = squash(between(&w, "pub(crate) fn preload_disk_sticker_thumbnails(", "let mut missing"));
     assert!(preload.contains("owner_uin:&str") && preload.contains("ensure_media_cache_dir_for(owner_uin)else"), "{preload}");
 }
 
 #[test]
 fn clipboard_screenshot_and_legacy_avatar_use_the_owner_folder() {
-    let m = src("src/gui/messages.rs");
+    let m = src("src/app_core/desktop.rs");
     assert!(!m.contains("ensure_media_cache_dir()"), "clipboard PNGs never follow the active account");
-    let fin = squash(between(&m, "pub(super) fn finalize_clipboard_rgba_image(", "write_new_png"));
+    let fin = squash(between(&m, "pub(crate) fn finalize_clipboard_rgba_image(", "write_new_png"));
     assert!(fin.contains("owner_uin:&str") && fin.contains("ensure_media_cache_dir_for(owner_uin)?"), "{fin}");
     let m = squash(&m);
     assert!(!m.contains("finalize_clipboard_rgba_image(dyn_img") && !m.contains("and_then(finalize_clipboard_rgba_image)"));
 
-    let w = src("src/gui/worker.rs");
+    let w = src("src/app_core/worker.rs");
     assert!(squash(&w).contains("read_clipboard_image_to_png(&account)"), "note paste uses the note's account");
     let shot = squash(between(&w, "pub(crate) fn capture_screen_interactive(", "ScreenshotCaptured"));
     assert!(shot.contains("finalize_clipboard_rgba_image(&origin.uin,"), "{shot}");

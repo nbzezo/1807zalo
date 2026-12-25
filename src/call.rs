@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, Mutex};
 
 use crate::chat::QueueCursor;
-use crate::gui::GuiEvent;
+use crate::app_core::events::GuiEvent;
 use crate::session::Session;
 
 /// Expected MD5 digest of `Zalo-26.10.11/plugins/capture/ZaloCall.exe` (`CALL_NATIVE_HASH` in module `"ZQzv"`).
@@ -2563,7 +2563,7 @@ impl CallBridge {
     /// Spawn the 100% Pure-Rust VoIP Call Engine (no external `ZaloCall.exe` process).
     pub fn spawn(
         session: Arc<Mutex<Session>>,
-        gui_tx: crate::gui::GuiTx,
+        gui_tx: crate::app_core::events::GuiTx,
         live_turn: fn() -> u64,
     ) -> Self {
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<CallEngineCmd>();

@@ -297,7 +297,7 @@ fn activation_read_is_invalid_after_new_dirty_save_and_retry_vetoes_trash() -> R
 
 #[test]
 fn popup_wiring_keeps_owner_bound_worker_receipt_and_parked_window_paths() {
-    let worker = include_str!("../src/gui/worker.rs").replace("\r\n", "\n");
+    let worker = include_str!("../src/app_core/worker.rs").replace("\r\n", "\n");
     let gui = include_str!("../src/gui.rs").replace("\r\n", "\n");
     let ui = include_str!("../src/gui/personal_notes.rs").replace("\r\n", "\n");
     let job = worker

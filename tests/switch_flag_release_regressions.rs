@@ -24,8 +24,8 @@ fn between<'a>(s: &'a str, start: &str, end: &str) -> &'a str {
 
 #[test]
 fn every_worker_event_wakes_the_gui() {
-    let gui = src("src/gui.rs");
-    let send = between(&gui, "    pub fn send(&self, ev: GuiEvent)", "\n    }\n");
+    let events = src("src/app_core/events.rs");
+    let send = between(&events, "    pub fn send(&self, ev: GuiEvent)", "\n    }\n");
     let sent = send.find("self.tx.send(ev)").expect("send");
     let wake = send.find("self.waker.wake()").expect("every send must wake the GUI");
     assert!(sent < wake, "wake after the event is queued: {send}");
@@ -145,7 +145,7 @@ fn every_switch_outcome_ends_its_own_switch() {
     assert_eq!(stale.matches("finish_switch(").count(), 1);
     assert!(!gui.contains("SWITCH_IN_PROGRESS.store(false"), "lower only through finish_switch");
 
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     let arm = between(&worker, "WorkerCmd::SwitchAccount { target_uin, seq } => {", "WorkerCmd::WipeLocalData => {");
     let failed = between(arm, "Err(e) => {\n                    crate::account_bind::finish_switch(seq);", "GuiEvent::AccountSwitchFailed {");
     assert!(!failed.is_empty());

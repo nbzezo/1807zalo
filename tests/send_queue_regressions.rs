@@ -302,7 +302,7 @@ fn between<'a>(s: &'a str, from: &str, to: &str) -> &'a str {
 
 #[test]
 fn text_sends_are_recorded_before_they_queue_and_checked_before_they_leave() {
-    let w = src("src/gui/worker.rs");
+    let w = src("src/app_core/worker.rs");
     let arm = between(&w, "        WorkerCmd::SendMessage {\n", "WorkerCmd::ReconcileOutbox { origin } =>");
     let record = arm.find("let recording = begin_outbox(").expect("record");
     let submit = arm.find("crate::send_queue::lanes().submit(lane,").expect("submit");

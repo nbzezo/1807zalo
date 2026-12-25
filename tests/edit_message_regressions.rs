@@ -137,7 +137,7 @@ fn window(s: &str, at: usize, len: usize) -> &str {
 
 #[test]
 fn edit_commit_no_longer_ignores_the_recall_result() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     let arm = worker.find("WorkerCmd::EditMessageCommit {\n            origin,").expect("edit arm carries origin");
     let body = window(&worker, arm, 9000);
     let end = body.find("WorkerCmd::SendSticker").unwrap_or(body.len());
@@ -227,7 +227,7 @@ fn edit_mode_never_sends_attachments_or_stickers() {
 
 #[test]
 fn replacement_send_also_needs_an_explicit_success() {
-    let worker = src("src/gui/worker.rs");
+    let worker = src("src/app_core/worker.rs");
     let arm = worker.find("WorkerCmd::EditMessageCommit {\n            origin,").unwrap();
     let body = window(&worker, arm, 9000);
     let body = &body[..body.find("WorkerCmd::SendSticker").unwrap_or(body.len())];

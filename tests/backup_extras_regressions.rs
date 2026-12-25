@@ -239,7 +239,7 @@ fn the_restore_offer_is_for_accounts_without_history_here() {
     assert!(!is_new_here(dir.path(), UIN), "history from before the per-account files");
     assert!(!is_new_here(Machine::new().root.path(), UIN));
 
-    let worker = include_str!("../src/gui/worker.rs");
+    let worker = include_str!("../src/app_core/worker.rs");
     let install = worker.find("async fn install_login(").unwrap();
     let asked = install + worker[install..].find("is_new_here(").unwrap();
     let active = install + worker[install..].find("set_active_uin(&uin)").unwrap();

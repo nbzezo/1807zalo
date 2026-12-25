@@ -51,7 +51,7 @@ fn board_switch_guard_and_close_control_follow_scroll_content() {
 #[test]
 fn reopened_previews_use_worker_and_check_owner_nonce_and_live_attachment() {
     let ui = include_str!("../src/gui/personal_notes.rs").replace("\r\n", "\n");
-    let worker = include_str!("../src/gui/worker.rs").replace("\r\n", "\n");
+    let worker = include_str!("../src/app_core/worker.rs").replace("\r\n", "\n");
     let accept = ui
         .split("pub(super) fn accept_note_previews(")
         .nth(1)
@@ -116,8 +116,8 @@ fn file_input_routes_to_note_worker_and_keeps_plain_text_paste() {
 #[test]
 fn bitmap_paste_decodes_on_worker_and_only_cleans_generated_temporary() {
     let ui = include_str!("../src/gui/personal_notes.rs");
-    let worker = include_str!("../src/gui/worker.rs");
-    let messages = include_str!("../src/gui/messages.rs");
+    let worker = include_str!("../src/app_core/worker.rs");
+    let desktop = include_str!("../src/app_core/desktop.rs");
     assert!(ui.contains("paste && paths.is_empty() && clipboard_has_image()"));
     assert!(!ui.contains("read_clipboard_image_to_png("));
     let pick = worker
@@ -135,7 +135,7 @@ fn bitmap_paste_decodes_on_worker_and_only_cleans_generated_temporary() {
     assert!(pick.contains("if let Some(path) = temporary"));
     assert!(pick.contains("std::fs::remove_file(path)"));
     assert!(!pick.contains("remove_file(&path)"));
-    assert!(messages.contains("clipboard_image_file::write_new_png(&path, &rgba)"));
+    assert!(desktop.contains("clipboard_image_file::write_new_png(&path, &rgba)"));
 }
 
 #[test]
@@ -145,7 +145,7 @@ fn preview_requests_and_retained_textures_are_bounded() {
     assert!(ui.contains("\"Tải lại ảnh xem trước\", !self.notes_ui.previews_loading)"));
     assert!(ui.contains("MAX_PREVIEWS.saturating_sub(self.notes_ui.previews.len())"));
     assert!(ui.contains("self.notes_ui.previews.len() < crate::note_image::MAX_PREVIEWS"));
-    let worker = include_str!("../src/gui/worker.rs");
+    let worker = include_str!("../src/app_core/worker.rs");
     assert!(worker.contains("permit.previews(paths,"));
     assert!(include_str!("../src/note_image_work.rs").contains("paths.into_iter().take(crate::note_image::MAX_PREVIEWS)"));
 }

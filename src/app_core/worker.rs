@@ -1,14 +1,20 @@
+use std::time::Duration;
+
+use super::ami_stickers::{get_ami_fat_cat_gif, AMI_FAT_CAT_CATE_ID};
+use super::events::*;
+use super::feed_lifecycle;
+use crate::chat::{ChatMessage, Thread};
+use crate::login_attempt::ATTEMPTS as LOGIN_ATTEMPTS;
+use crate::session::Session;
+
 type PersistedMessageFingerprint = (String, String, String, String, String, i64, bool, String);
 
 type KnownThreadSnapshot = (String, u64, Vec<(String, String, bool)>);
 
-use super::*;
-use crate::login_attempt::ATTEMPTS as LOGIN_ATTEMPTS;
-
-pub(super) static KNOWN_THREADS: std::sync::Mutex<KnownThreadSnapshot> =
+pub(crate) static KNOWN_THREADS: std::sync::Mutex<KnownThreadSnapshot> =
     std::sync::Mutex::new((String::new(), 0, Vec::new()));
 
-pub(super) static VANISH_THREADS: std::sync::Mutex<(String, u64, Vec<String>)> =
+pub(crate) static VANISH_THREADS: std::sync::Mutex<(String, u64, Vec<String>)> =
     std::sync::Mutex::new((String::new(), 0, Vec::new()));
 
 static RECEIVE_BETA_UPDATES: std::sync::atomic::AtomicBool =
@@ -23,7 +29,7 @@ pub(crate) fn receive_beta_updates() -> bool {
 }
 
 /// True when `s` belongs to the currently active account in `account_manager::active_uin()`.
-pub(super) fn session_matches_active(s: &Session) -> bool {
+pub(crate) fn session_matches_active(s: &Session) -> bool {
     let uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
     !uin.is_empty() && uin == crate::account_manager::active_uin()
 }
@@ -113,7 +119,7 @@ async fn process_sync_v2_msg_batch(
 /// Route typed [`crate::chat::SyncControlEventV2`] control events into [`crate::sync_state::SyncSessionRegistry`],
 /// process `batchType == 2` (`MetadataEmbedded`) before `batchType == 1` (`Message`),
 /// and wire `BackupReady.checksum` for V1 fallback.
-pub(super) async fn handle_mobile_sync_controls(
+pub(crate) async fn handle_mobile_sync_controls(
     mut events: Vec<crate::chat::SyncControlEventV2>,
     s: Session,
     gui_tx: GuiTx,
@@ -1325,7 +1331,7 @@ fn open_drive(grant: &crate::drive_backup::Grant) -> anyhow::Result<crate::drive
 }
 
 /// The Drive connected for account `uin`.
-pub(super) fn connected_drive(uin: &str) -> anyhow::Result<crate::drive_backup::Drive> {
+pub(crate) fn connected_drive(uin: &str) -> anyhow::Result<crate::drive_backup::Drive> {
     let config = crate::auto_backup::load(&crate::account_manager::accounts_dir(), uin)?;
     let grant = config.drive.ok_or_else(|| anyhow::anyhow!("Chưa kết nối Google Drive"))?;
     open_drive(&grant)
@@ -1364,20 +1370,20 @@ fn spawn_drive_task(
 }
 
 /// Whether a backup, restore or import holds the one-at-a-time slot.
-pub(super) fn backup_running() -> bool {
+pub(crate) fn backup_running() -> bool {
     BACKUP_RUNNING.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 static BACKUP_RUNNING: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-pub(super) static WORKER_TX: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<WorkerCmd>> =
+pub(crate) static WORKER_TX: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<WorkerCmd>> =
     std::sync::OnceLock::new();
 
 /// The proxy applied to the live session (`Some(None)` = direct), asked from the worker.
 /// `None` when the worker does not answer in time: the caller must then not connect at all.
 /// Blocks; call it only from a background thread, never from the UI thread.
-pub(super) fn applied_proxy_blocking() -> Option<Option<String>> {
+pub(crate) fn applied_proxy_blocking() -> Option<Option<String>> {
     let (reply, answer) = std::sync::mpsc::sync_channel(1);
     WORKER_TX
         .get()?
@@ -1394,7 +1400,7 @@ static IDLE_LOCK_TIMEOUT_SECS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
 /// Update the worker watchdog's cached idle auto-lock timeout (`0` disables idle ticks).
-pub(super) fn set_idle_lock_timeout_secs(secs: u64) {
+pub(crate) fn set_idle_lock_timeout_secs(secs: u64) {
     IDLE_LOCK_TIMEOUT_SECS.store(secs, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -1603,7 +1609,7 @@ fn build_qr_image(q: &crate::qr::QrLogin) -> Option<image::RgbaImage> {
     None
 }
 
-pub(super) fn extract_msg_id(resp: &serde_json::Value) -> String {
+pub(crate) fn extract_msg_id(resp: &serde_json::Value) -> String {
     resp.get("data")
         .and_then(|d| d.get("msgId"))
         .and_then(|v| match v {
@@ -1803,7 +1809,7 @@ async fn apply_recalled(origin: &crate::account_manager::AccountStamp, s: &crate
     true
 }
 
-pub(super) use crate::account_bind::SWITCH_IN_PROGRESS;
+pub(crate) use crate::account_bind::SWITCH_IN_PROGRESS;
 
 /// A new, independent session (own HTTP clients and cookie jar) with `cur`'s runtime options.
 /// The running proxy carries over, as it did when the old session was reloaded in place.
@@ -1946,7 +1952,7 @@ static WS_RETRY_TX: std::sync::OnceLock<
 
 /// The live sign-in generation (the poll generation id a GUI socket is started for); the
 /// connection banner only shows the snapshot of this generation.
-pub(super) fn live_link_generation() -> u64 {
+pub(crate) fn live_link_generation() -> u64 {
     POLL_STATE.current_with_id().0
 }
 
@@ -2063,7 +2069,7 @@ async fn confirm_ws_rejection(
 /// account A never signs out account B, and a verdict about earlier credentials of the same
 /// account never signs out credentials installed after the request started. Also marks A's
 /// saved snapshot expired.
-pub(super) async fn expire_if_current_gen(
+pub(crate) async fn expire_if_current_gen(
     session: &std::sync::Arc<tokio::sync::Mutex<Session>>,
     origin: &crate::account_manager::AccountStamp,
     gen: &std::sync::Arc<tokio::sync::Mutex<crate::chat::PollState>>,
@@ -2093,7 +2099,7 @@ pub(super) async fn expire_if_current_gen(
 /// that turn is over. The generation is compared in the same session-lock section the clone is
 /// taken in, so a same-UIN relogin (which replaces the generation under this lock) cannot slip
 /// between the check and the clone.
-pub(super) async fn session_for_turn(
+pub(crate) async fn session_for_turn(
     session: &tokio::sync::Mutex<Session>,
     origin: &crate::account_manager::AccountStamp,
     turn: &PollGen,
@@ -2111,7 +2117,7 @@ pub(super) async fn session_for_turn(
 
 /// True when an action stamped `origin` must not run with `s`: logs one warning naming only
 /// the kind of action.
-pub(super) fn stale_origin(s: &Session, origin: &crate::account_manager::AccountStamp, what: &str) -> bool {
+pub(crate) fn stale_origin(s: &Session, origin: &crate::account_manager::AccountStamp, what: &str) -> bool {
     let session_uin = s.login.as_ref().map(|l| l.uin.as_str());
     let ok = crate::account_bind::may_act(origin, session_uin, &crate::account_manager::active_stamp())
         && !SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst);
@@ -2121,7 +2127,7 @@ pub(super) fn stale_origin(s: &Session, origin: &crate::account_manager::Account
     !ok
 }
 
-pub(super) fn resp_error_code(resp: &serde_json::Value) -> Option<i64> {
+pub(crate) fn resp_error_code(resp: &serde_json::Value) -> Option<i64> {
     resp.get("error_code")
         .and_then(|v| {
             v.as_i64()
@@ -2139,7 +2145,7 @@ fn bump_mute_sync_epoch() -> u64 {
 /// Fetch `/api/social/profile/getmute`, merge into `threads`, and emit `MuteSnapshotSynced`
 /// only when `getmute` succeeds (`error_code == 0`) for the currently active account and, when
 /// `gen` is given, while that poll generation is still current.
-pub(super) async fn sync_mute_snapshot_for_session(
+pub(crate) async fn sync_mute_snapshot_for_session(
     s: &Session,
     threads: &mut [crate::chat::Thread],
     gui_tx: &GuiTx,
@@ -2689,7 +2695,7 @@ fn dispatch_archived_control_events(
 ///
 /// Reads and writes only the cache of `owner_uin`; when that uin is empty or unsafe as a folder
 /// name nothing touches the disk and nothing is returned (the grid then loads lazily).
-pub(super) fn preload_disk_sticker_thumbnails(
+pub(crate) fn preload_disk_sticker_thumbnails(
     items: &[crate::chat::StickerItem],
     gui_tx: &GuiTx,
     limit: usize,
@@ -2893,7 +2899,7 @@ pub fn save_app_settings_with(
 
 /// Queue a complete settings snapshot for ordered persistence on Windows.
 #[cfg(windows)]
-pub(super) fn save_app_settings(json: String) {
+pub(crate) fn save_app_settings(json: String) {
     save_app_settings_with(&SETTINGS_TX, json, std::path::Path::new("app_settings.json"));
 }
 
@@ -2907,7 +2913,7 @@ pub fn flush_app_settings_with(
 
 /// Request an acknowledgment after the settings writer drains its queued saves.
 #[cfg(windows)]
-pub(super) fn flush_app_settings() -> bool {
+pub(crate) fn flush_app_settings() -> bool {
     flush_app_settings_with(&SETTINGS_TX)
 }
 
@@ -2960,7 +2966,7 @@ pub fn start_settings_writer_with(
 
 /// Start the Windows settings writer once at GUI startup; subsequent calls are no-ops.
 #[cfg(windows)]
-pub(super) fn start_settings_writer(gui_tx: &GuiTx) {
+pub(crate) fn start_settings_writer(gui_tx: &GuiTx) {
     start_settings_writer_with(
         &SETTINGS_TX,
         gui_tx,
@@ -3060,7 +3066,7 @@ struct WorkerCtx {
     session: std::sync::Arc<tokio::sync::Mutex<Session>>,
 }
 
-pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx) {
+pub(crate) fn spawn_session_worker(session: Session, gui_tx: GuiTx) {
     let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<WorkerCmd>();
     let _ = WORKER_TX.set(cmd_tx);
     #[cfg(windows)]
@@ -4795,9 +4801,9 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 let name = crate::local_backup::default_file_name();
                 let start = crate::account_manager::os_downloads_dir();
                 let target = match super::attachments::pick_save_path(&start, &name) {
-                    super::messages::FolderPick::Picked(path) => path,
-                    super::messages::FolderPick::Cancelled => return Ok(LocalBackupDone::Dismissed),
-                    super::messages::FolderPick::LaunchFailed(reason) => anyhow::bail!(reason),
+                    super::desktop::FolderPick::Picked(path) => path,
+                    super::desktop::FolderPick::Cancelled => return Ok(LocalBackupDone::Dismissed),
+                    super::desktop::FolderPick::LaunchFailed(reason) => anyhow::bail!(reason),
                 };
                 progress("Đang lưu nốt dữ liệu đang chờ…");
                 if !crate::store_jobs::shared().flush(std::time::Duration::from_secs(5)) {
@@ -4829,7 +4835,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         client,
                         credentials,
                         crate::drive_backup::Endpoints::default(),
-                        &super::messages::open_external_url,
+                        &super::desktop::open_external_url,
                     ),
                 ))?;
                 let root = crate::account_manager::accounts_dir();
@@ -4879,10 +4885,10 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
         WorkerCmd::PickBackupFolder { operation } => {
             *backup_operation = Some(operation.clone());
             spawn_local_backup(gui_tx, operation, |_, _| {
-                match super::messages::pick_native_folder_dialog_result("Chọn thư mục sao lưu") {
-                    super::messages::FolderPick::Picked(path) => Ok(LocalBackupDone::FolderPicked(path)),
-                    super::messages::FolderPick::Cancelled => Ok(LocalBackupDone::Dismissed),
-                    super::messages::FolderPick::LaunchFailed(reason) => Err(reason),
+                match super::desktop::pick_native_folder_dialog_result("Chọn thư mục sao lưu") {
+                    super::desktop::FolderPick::Picked(path) => Ok(LocalBackupDone::FolderPicked(path)),
+                    super::desktop::FolderPick::Cancelled => Ok(LocalBackupDone::Dismissed),
+                    super::desktop::FolderPick::LaunchFailed(reason) => Err(reason),
                 }
             });
         }
@@ -8050,7 +8056,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
             let gui_tx_clone = gui_tx.clone();
             tokio::task::spawn_blocking(move || {
                 let temporary = if clipboard_image {
-                    super::read_clipboard_image_to_png(&account).map(|(path, _, _, _)| path)
+                    super::desktop::read_clipboard_image_to_png(&account).map(|(path, _, _, _)| path)
                 } else { None };
                 let paths = if clipboard_image {
                     temporary.iter().cloned().collect()
@@ -11643,13 +11649,13 @@ async fn download_client_for(
 }
 
 /// Why a file on a server that is not known as one of Zalo was not fetched unasked.
-pub(super) fn other_host(host: &str) -> String {
+pub(crate) fn other_host(host: &str) -> String {
     format!("Tệp nằm ở máy chủ khác ({host}), bấm Thử lại để vẫn lưu")
 }
 
 /// Fetch one file of the Drive store into `dir`, stopping as soon as it turns out larger than
 /// `limit`.
-pub(super) async fn fetch_for_store(
+pub(crate) async fn fetch_for_store(
     client: reqwest::Client,
     url: String,
     dir: std::path::PathBuf,
@@ -11925,7 +11931,7 @@ fn extract_first_video_frame_from_file(path: &std::path::Path) -> Option<Vec<u8>
 }
 
 
-pub(crate) fn capture_screen_interactive(origin: crate::account_manager::AccountStamp, gui_tx: crate::gui::GuiTx) {
+pub(crate) fn capture_screen_interactive(origin: crate::account_manager::AccountStamp, gui_tx: GuiTx) {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -11934,7 +11940,7 @@ pub(crate) fn capture_screen_interactive(origin: crate::account_manager::Account
             .args(["-NoProfile", "-Command", "Start-Process ms-screenclip:"])
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
             .status();
-        let _ = gui_tx.send(crate::gui::GuiEvent::StatusUpdate(
+        let _ = gui_tx.send(GuiEvent::StatusUpdate(
             "Đã mở công cụ chụp ảnh màn hình — sau khi chụp hãy nhấn Ctrl+V để dán".into(),
         ));
     }
@@ -11979,13 +11985,13 @@ pub(crate) fn capture_screen_interactive(origin: crate::account_manager::Account
                         if let Ok(bytes) = std::fs::read(&temp_path) {
                             if let Ok(dyn_img) = image::load_from_memory(&bytes) {
                                 if let Some((final_path, w, h, col_img)) =
-                                    crate::gui::messages::finalize_clipboard_rgba_image(
+                                    crate::app_core::desktop::finalize_clipboard_rgba_image(
                                         &origin.uin,
                                         dyn_img.to_rgba8(),
                                     )
                                 {
                                     let _ = std::fs::remove_file(&temp_path);
-                                    let _ = gui_tx.send(crate::gui::GuiEvent::ScreenshotCaptured {
+                                    let _ = gui_tx.send(GuiEvent::ScreenshotCaptured {
                                         origin: origin.clone(),
                                         path: final_path,
                                         width: w,
@@ -12001,7 +12007,7 @@ pub(crate) fn capture_screen_interactive(origin: crate::account_manager::Account
             }
         }
         let _ = std::fs::remove_file(&temp_path);
-        let _ = gui_tx.send(crate::gui::GuiEvent::StatusUpdate(
+        let _ = gui_tx.send(GuiEvent::StatusUpdate(
             "Đã huỷ chụp màn hình".into(),
         ));
     }
@@ -12102,7 +12108,7 @@ async fn save_restored_media(
     save_media_from_drive(&format!("backup-media:{msg_id}"), &file_name, &download_dir).await?.ok_or(missing)
 }
 
-pub(super) async fn download_folder(download_dir: &str) -> Result<std::path::PathBuf, String> {
+pub(crate) async fn download_folder(download_dir: &str) -> Result<std::path::PathBuf, String> {
     let dir = download_dir.to_owned();
     tokio::task::spawn_blocking(move || crate::storage_manager::ensure_writable_download_dir(&dir))
         .await
@@ -12144,7 +12150,7 @@ async fn save_media_from_drive(url: &str, hint: &str, download_dir: &str) -> Res
 }
 
 /// File name for a file from Drive that starts with `head`.
-pub(super) fn stored_file_name(head: &[u8], kind: crate::drive_store::Kind, hint: &str, link: &str, ts: i64) -> String {
+pub(crate) fn stored_file_name(head: &[u8], kind: crate::drive_store::Kind, hint: &str, link: &str, ts: i64) -> String {
     use crate::drive_store::Kind;
     let content_type = match (kind, image::guess_format(head)) {
         (Kind::Photo | Kind::Video, Ok(format)) => format.to_mime_type(),
