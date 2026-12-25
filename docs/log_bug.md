@@ -62,3 +62,22 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Nguyên nhân: Kho hỏi máy chủ trong khi đã đăng xuất. Phát hiện khi đọc mã, chưa thử trên cửa sổ thật.
   - Vị trí: `KhoAction::LoadOlder` trong `src/gui/cloud_library.rs`.
   - Trạng thái: **đã sửa** 25/12/2026. Đọc tin lưu trên máy, như ở khung chat.
+- [x] **Rê chuột lên một mục trong thẻ Zalo OA thì chữ của mục đó bị che** (ghi 25/12/2026, S5.5)
+  - Nguyên nhân: nền lúc rê chuột được vẽ đè lên chữ.
+  - Vị trí: `render_oa_rich_card` trong `src/gui/messages.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026. Nền nằm dưới chữ.
+- [x] **Thẻ Zalo OA đứng mãi ở "Đang tải ảnh bìa…"** (ghi 25/12/2026, S5.5)
+  - Nguyên nhân: khi không còn ảnh, máy chủ trả về ảnh 1–2 điểm; ứng dụng tưởng ảnh chưa tải xong.
+  - Vị trí: `render_oa_rich_card` trong `src/gui/messages.rs`, `retry_picture` trong `src/gui/drive_files.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026. Báo ảnh không tải được và bấm vào thì thử tải lại.
+- [x] **Bản đồ trong thẻ vị trí có góc vuông lòi ra ngoài khung bo tròn** (ghi 25/12/2026, S5.5)
+  - Vị trí: phần vẽ bản đồ trong `src/gui/messages.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026. Ảnh bản đồ bo góc như khung.
+- [x] **Có thể thiếu một đoạn tin cũ sau khi chuyển qua lại giữa các hội thoại** (ghi 25/12/2026, S5.5)
+  - Hiện tượng: hội thoại dài bị rút bớt trong bộ nhớ đúng lúc đang đọc tin cũ thì đoạn ở giữa không hiện. Tin vẫn còn trên máy. Phát hiện khi đọc mã, chưa gặp trên máy.
+  - Vị trí: `trim_inactive_threads` trong `src/mem_compact.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026, ở cả egui và GPUI.
+- [x] **Thẻ Zalo OA thiếu nội dung có thể bị tải lại liên tục** (ghi 25/12/2026, S5.5)
+  - Nguyên nhân: tải xong mà thẻ vẫn thiếu thì ứng dụng lại xin tiếp. Phát hiện khi đọc mã, chưa gặp trên máy.
+  - Vị trí: `GuiEvent::ZInstantCardLoaded` trong `src/gui.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026. Mỗi thẻ chỉ xin lại khi lần trước chưa có trả lời.

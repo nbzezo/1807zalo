@@ -12,6 +12,8 @@ use super::message_cards::{
     Reactions, STICKER,
 };
 use super::message_media::{album, album_width, Bleed, FileCard, Ink, Photo};
+use super::message_oa::{oa_card, oa_width};
+use super::message_place::{location_card, mark_card};
 use super::rich_text::{RichText, TimePlace, GAP};
 use super::workspace::Workspace;
 use crate::chat::{text_emoticons_to_emoji, ChatMessage, Thread};
@@ -33,6 +35,7 @@ use crate::ui_core::bubble::{
 use crate::ui_core::chat_rows::{
     format_time_divider_label, is_system_notice_message, same_message_cluster, sender_fallback, sender_is_name,
 };
+use crate::ui_core::location_card::{inline_map_size, location_width, text_beside_location};
 use crate::ui_core::lucide;
 use crate::ui_core::markdown::{mention_names, strip_markdown_syntax_for_width, MdOptions};
 use crate::ui_core::media::photo_caption;
@@ -76,8 +79,14 @@ impl Workspace {
                     .child(format_time_divider_label(msg)),
             )
         });
-        let content = if is_system_notice_message(msg) {
-            div().w_full().flex().justify_center().pb(pt(6.0)).child(notice(msg, width, cx))
+        let (content, end) = if is_system_notice_message(msg) {
+            let poll = self.chat.polls.get(&first).map(|poll| {
+                let card = self.poll_card(poll, cx);
+                let wide = (width - 24.0).clamp(160.0, 400.0);
+                div().w_full().flex().justify_center().pb(pt(10.0)).child(div().w(pt(wide)).child(card))
+            });
+            let line = div().w_full().flex().justify_center().pb(pt(6.0)).child(notice(msg, width, cx));
+            (div().w_full().child(line).children(poll), width)
         } else {
             let previous = if row.pos > 0 { first.checked_sub(1) } else { None };
             let previous = previous.and_then(|index| thread.messages.get(index));
@@ -93,13 +102,20 @@ impl Workspace {
             let card = has_card(msg);
             let gap = self.settings.read(cx).conversation_density.message_gap(shape.continued, card);
             // Names the parts of this bubble apart from those of the others.
-            let bubble =
+            let (bubble, end) =
                 window.with_id(("bubble", place), |window| self.message_bubble(place, thread, msg, shape, window, cx));
-            div().w_full().pb(pt(gap)).child(bubble)
+            (div().w_full().pb(pt(gap)).child(bubble), end)
         };
-        Some(div().w_full().children(divider).child(content))
+        let mark = self.chat.jump.filter(|target| row.messages.contains(&target.index)).map(|target| {
+            let edge = pal.primary.opacity(target.strength);
+            let frame =
+                div().absolute().left(pt(-3.0)).w(pt(end + 6.0)).top(pt(-3.0)).bottom(pt(-3.0)).rounded(pt(8.0));
+            frame.border(pt(2.0)).border_color(edge).bg(pal.primary.opacity(0.12 * target.strength))
+        });
+        Some(div().w_full().children(divider).child(content.relative().children(mark)))
     }
 
+    /// The bubble, and how far to the right it goes.
     fn message_bubble(
         &self,
         place: usize,
@@ -108,7 +124,7 @@ impl Workspace {
         shape: BubbleShape,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> (Div, f32) {
         let out = msg.is_outgoing;
         let settings = self.settings.read(cx);
         let density = settings.conversation_density;
@@ -144,8 +160,14 @@ impl Workspace {
         let is_call = matches!(content, Content::Call(_));
         let gone = matches!(content, Content::Gone(_));
         let card = match content {
-            Content::Call(_) | Content::Contact(_) | Content::Link(_) | Content::Photo | Content::File(_) => true,
-            Content::Text => has_card(msg),
+            Content::Call(_)
+            | Content::Contact(_)
+            | Content::Location(_)
+            | Content::Oa(_)
+            | Content::Link(_)
+            | Content::Photo
+            | Content::File(_) => true,
+            Content::Text | Content::Mark(_) => has_card(msg),
             Content::Gone(_) | Content::Sticker(..) => false,
         };
         let kept = kept_after_recall(msg);
@@ -184,13 +206,15 @@ impl Workspace {
             Content::Sticker(..) => STICKER,
             Content::Call(_) => call_width(widest),
             Content::Contact(_) => contact_width(widest),
+            Content::Location(_) => location_width(widest),
+            Content::Oa(card) => oa_width(card, widest),
             Content::Link(link) => link_width(link, msg, widest, window, cx),
             Content::Photo => match &photo {
                 Some(photo) if photos.is_empty() => photo.width(over, widest),
                 _ => album_width(photos.len() + 1, over, widest),
             },
             Content::File(_) => file.as_ref().map_or(widest, |file| file.width(widest, window)),
-            Content::Text | Content::Gone(_) => {
+            Content::Text | Content::Mark(_) | Content::Gone(_) => {
                 let text = match content {
                     Content::Gone(text) => format!("{}  {text}", lucide::BAN),
                     _ => strip_markdown_syntax_for_width(&nfc(without_recall_mark(&msg.text))),
@@ -214,14 +238,21 @@ impl Workspace {
         };
         let inside =
             inside.max(if kept { 160.0 } else { 0.0 }).max(if is_photo { 0.0 } else { quote_width }).min(widest);
-        let left = if out { 0.0 } else { AVATAR + AVATAR_GAP };
+        let start = if out { 0.0 } else { AVATAR + AVATAR_GAP };
         let pad_x = match (is_sticker, bare) {
             (true, _) => 2.0,
             (false, true) => 0.0,
             (false, false) => pad_x,
         };
-        let inside = inside.min((shape.width - left - 2.0 * pad_x - 16.0).max(120.0));
-        let inner = if bare || is_photo { inside } else { inside + 2.0 };
+        let inside = inside.min((shape.width - start - 2.0 * pad_x - 16.0).max(120.0));
+        // A map has a least width.
+        let inside =
+            if matches!(content, Content::Location(_)) { inside.max(inline_map_size(inside)[0]) } else { inside };
+        let inner = if bare || is_photo || matches!(content, Content::Location(_) | Content::Oa(_)) {
+            inside
+        } else {
+            inside + 2.0
+        };
 
         let head = shows_sender.then(|| {
             Press::new("sender", format!("Xem thông tin {sender}"))
@@ -235,7 +266,7 @@ impl Workspace {
                 .text_color(solid(avatar::color(sender, false)))
                 .child(written(label))
         });
-        let quote = quote.map(|quote| quote.draw(&pal, out, missing.clone(), window, cx));
+        let quote = quote.map(|quote| quote.draw(&pal, out, Self::jumps_to(msg, cx), window, cx));
 
         let source = without_recall_mark(&msg.text);
         let rich = RichText { pal: &pal, ink, options, names: mention_names(msg, source), on_person: missing.clone() };
@@ -262,6 +293,16 @@ impl Workspace {
             }
             Content::Call(call) => call_card(call, &msg.time, inner, missing.clone(), window, cx),
             Content::Contact(contact) => contact_card(contact, msg, &pal, cx),
+            Content::Location(place) => {
+                let beside = text_beside_location(msg, place).map(|text| {
+                    let text = text_emoticons_to_emoji(text);
+                    rows(rich.draw(&text, inner, None, window, cx).0).pb(pt(GAP + 6.0))
+                });
+                let card = location_card(place, inside, meta, &paint, window, cx);
+                div().w_full().flex().flex_col().children(beside).child(card)
+            }
+            Content::Mark(card) => mark_card(card, ink, meta, &pal),
+            Content::Oa(card) => oa_card(card, msg, inside, meta, &paint, window, cx),
             Content::Link(link) => {
                 let caption = (!link.caption.is_empty() && link.caption != link.url).then(|| {
                     let caption = text_emoticons_to_emoji(&link.caption);
@@ -361,11 +402,11 @@ impl Workspace {
 
         let line = div().w_full().flex().items_start();
         if out {
-            return line.justify_end().pr(pt(OUTGOING_MARGIN)).child(bubble);
+            return (line.justify_end().pr(pt(OUTGOING_MARGIN)).child(bubble), shape.width - OUTGOING_MARGIN);
         }
         let avatar = div().flex_none().w(pt(AVATAR)).mr(pt(AVATAR_GAP));
-        line.child(avatar.when(!shape.continues, |el| el.child(avatar_photo(sender, false, picture, AVATAR, cx))))
-            .child(bubble)
+        let avatar = avatar.when(!shape.continues, |el| el.child(avatar_photo(sender, false, picture, AVATAR, cx)));
+        (line.child(avatar).child(bubble), start + inner + 2.0 * pad_x)
     }
 }
 

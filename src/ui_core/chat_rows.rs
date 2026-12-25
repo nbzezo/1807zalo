@@ -2,7 +2,7 @@
 //! which bubbles belong together.
 
 use super::message_kind::{is_zalo_file_or_video_message, is_zalo_photo_message};
-use crate::chat::{sidebar_sender_id, ChatMessage, Thread};
+use crate::chat::{sidebar_sender_id, ChatMessage, OaRichCard, Thread};
 use crate::clock::normalize_ts_ms;
 use crate::in_chat_filter::VisibleRows;
 use crate::member_lookup::MemberLookup;
@@ -234,7 +234,7 @@ pub fn chat_row_specs(messages: &[ChatMessage], visible: VisibleRows<'_>, is_gro
             (msg.is_starred, msg.is_pinned, msg.media_size, msg.link_title.is_some()),
             [&msg.link_url, &msg.link_desc, &msg.link_thumb, &msg.reply_to_text]
                 .map(|text| text.as_ref().map(String::len)),
-            (divider, prev_same, next_same, latest),
+            (divider, prev_same, next_same, latest, msg.oa_card.as_ref().map(OaRichCard::richness)),
             (std::mem::discriminant(&msg.delivery), msg.id.len(), msg.sender.len()),
         ));
         specs.push(RowSpec {

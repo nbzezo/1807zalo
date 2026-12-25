@@ -300,6 +300,8 @@ pub fn trim_inactive_threads(
             let drop_count = thread.messages.len() - max_inactive_msgs;
             thread.messages.drain(..drop_count);
             thread.messages.shrink_to_fit();
+            // Reads that were planned for the longer run would leave a hole.
+            crate::history_coverage::note_changed(&thread.id);
             trimmed_ids.push(thread.id.clone());
         } else if thread.messages.capacity() > max_inactive_msgs.saturating_mul(2).max(64) {
             thread.messages.shrink_to_fit();

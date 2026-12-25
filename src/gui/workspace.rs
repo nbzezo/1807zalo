@@ -7554,7 +7554,7 @@ impl ZaloGuiApp {
                     let selecting = selection_snapshot.is_some();
                     let mut selection_toggles: Vec<Vec<usize>> = Vec::new();
                     let mut poll_actions: Vec<(String, PollCardAction)> = Vec::new();
-                    let mut poll_fetches: Vec<(String, i64)> = Vec::new();
+                    let mut poll_fetches: Vec<PollPlace> = Vec::new();
                     let mut load_older_clicked = false;
                     let mut custom_toast: Option<String> = None;
                     // each frame, so a 2 000-message group re-laid out 2 000 galleys per repaint.
@@ -7562,24 +7562,12 @@ impl ZaloGuiApp {
                     if self.chat_render_window.0 != thread_id {
                         self.chat_render_window = (thread_id.clone(), CHAT_RENDER_STEP);
                     }
-                    let jump_index = self.acct.thread_data.quote_jump.as_ref().and_then(|jump| {
-                        self.acct.thread_data.threads
-                            .get(self.acct.thread_data.selected_thread_index)
-                            .and_then(|thread| jump.target_index(&thread_id, &thread.messages))
-                    });
-                    if jump_index.is_none() {
-                        self.acct.thread_data.quote_jump = None;
-                    }
-                    let jump_scroll_pending = self
-                        .acct.thread_data.quote_jump
-                        .as_ref()
-                        .map(|jump| jump.scroll_pending)
-                        .unwrap_or(false);
+                    let jump_target = self.acct.thread_data.jump_target(self.chat_motion());
+                    let jump_index = jump_target.map(|target| target.index);
+                    let jump_scroll_pending =
+                        self.acct.thread_data.quote_jump.as_ref().is_some_and(|jump| jump.scroll_pending);
                     let mut jump_scrolled = false;
-                    let jump_highlight = self
-                        .acct.thread_data.quote_jump
-                        .as_ref()
-                        .map_or((0.0, 0.0), |jump| jump.highlight(self.chat_motion()));
+                    let jump_highlight = jump_target.map_or((0.0, 0.0), |target| (target.strength, target.changes_in));
                     if let Some(index) = jump_index {
                         let count = self
                             .acct.thread_data.threads
@@ -7829,36 +7817,12 @@ impl ZaloGuiApp {
                                             let album_runs = album_run_lengths(&visible_msgs);
                                             // Each poll's card sits under its newest visible event
                                             // (Zalo Web `getLastMessagePoll`); index -> (poll id, question, ts).
-                                            let mut poll_card_at: HashMap<usize, (String, String, i64)> =
-                                                HashMap::new();
-                                            if is_group {
-                                                let mut newest: HashMap<String, (usize, String, i64)> =
-                                                    HashMap::new();
-                                                for i in visible_indices.iter() {
-                                                    let m = &thread.messages[i];
-                                                    if m.kind != crate::message_model::MessageKind::System {
-                                                        continue;
-                                                    }
-                                                    if let Some(r) = crate::poll::poll_ref(m) {
-                                                        let ts = crate::clock::normalize_ts_ms(m.ts);
-                                                        let question = match newest.get(&r.poll_id) {
-                                                            Some((_, q, _)) if r.question.is_empty() => q.clone(),
-                                                            _ => r.question,
-                                                        };
-                                                        newest.insert(r.poll_id, (i, question, ts));
-                                                    }
-                                                }
-                                                for (poll_id, (i, question, ts)) in newest {
-                                                    let fetch = match self.acct.thread_data.polls.get(&poll_id) {
-                                                        Some(st) => st.needs_fetch(ts),
-                                                        None => true,
-                                                    };
-                                                    if fetch {
-                                                        poll_fetches.push((poll_id.clone(), ts));
-                                                    }
-                                                    poll_card_at.insert(i, (poll_id, question, ts));
-                                                }
-                                            }
+                                            let poll_card_at = if is_group {
+                                                poll_places(&thread.messages, visible_indices.iter())
+                                            } else {
+                                                HashMap::new()
+                                            };
+                                            poll_fetches.extend(poll_card_at.values().cloned());
 
                                             list_perf.rows = rows_started.elapsed();
                                             let vanish_now_ms =
@@ -7956,7 +7920,7 @@ impl ZaloGuiApp {
                                                     if is_system_notice_message(msg) {
                                                         render_system_notice_pill(ui, msg, pal);
                                                         ui.add_space(6.0);
-                                                        if let Some((poll_id, question, _)) = poll_card_at.get(&idx) {
+                                                        if let Some(PollPlace { poll_id, question, .. }) = poll_card_at.get(&idx) {
                                                             if let Some(a) = render_poll_card(
                                                                 ui,
                                                                 question,
@@ -8281,7 +8245,7 @@ impl ZaloGuiApp {
                     if widen_window {
                         self.chat_render_window.1 += CHAT_RENDER_STEP;
                     }
-                    self.apply_poll_ui(poll_fetches, poll_actions);
+                    self.apply_poll_ui(&poll_fetches, poll_actions);
                     if let Some(msg) = custom_toast {
                         self.show_toast(msg);
                     } else if load_older_clicked {

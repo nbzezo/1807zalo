@@ -79,7 +79,11 @@ fn inactive_thread_trim_preserves_active_and_keeps_newest_inactive_messages() {
             ..Default::default()
         },
     ];
+    let before = ["active", "inactive"].map(zalo_rust::history_coverage::generation);
     let trimmed = zalo_rust::mem_compact::trim_inactive_threads(&mut threads, Some("active"), 2);
+    let after = ["active", "inactive"].map(zalo_rust::history_coverage::generation);
+    assert_eq!(after[0], before[0]);
+    assert_ne!(after[1], before[1], "reads planned for the longer run no longer apply");
     assert_eq!(trimmed, vec!["inactive"]);
     assert_eq!(threads[0].messages.len(), 5);
     assert_eq!(threads[1].messages.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["4", "5"]);

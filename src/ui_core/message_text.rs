@@ -1,11 +1,14 @@
 //! Words of a message bubble besides its own text: links, quotes and notes.
 
+use super::location_card::MarkCard;
 use super::message_kind::{
     classify_attachment, is_sticker_message, is_zalo_photo_message, photo_primary_url, strip_recall_prefix,
     AttachmentKind,
 };
+use super::oa_card::extract_oa_card_view;
 use crate::call_card::CallCardView;
-use crate::chat::{ChatMessage, VANISH_EXPIRED_TEXT};
+use crate::chat::{ChatMessage, OaRichCard, VANISH_EXPIRED_TEXT};
+use crate::location::LocationData;
 use crate::message_model::MessageKind;
 use crate::text_norm::truncate_chars;
 
@@ -371,7 +374,7 @@ pub fn call_card(msg: &ChatMessage) -> Option<CallCardView> {
 }
 
 /// What fills a bubble.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Content {
     /// The message is gone; these words stand for it.
     Gone(&'static str),
@@ -379,6 +382,11 @@ pub enum Content {
     Sticker(String, String),
     Call(CallCardView),
     Contact(ContactCard),
+    Location(LocationData),
+    /// A small card, as wide as the text it stands for.
+    Mark(MarkCard),
+    /// Card of an official account or mini app.
+    Oa(Box<OaRichCard>),
     Link(LinkCard),
     /// A photo, or an album of them.
     Photo,
@@ -411,8 +419,17 @@ impl Content {
         if let Some(kind) = classify_attachment(msg) {
             return Self::File(kind);
         }
-        let plain = msg.oa_card.is_some() || msg.resolved_location().is_some();
-        LinkCard::of(msg).filter(|_| !plain).map_or(Self::Text, Self::Link)
+        let oa = extract_oa_card_view(msg);
+        if let Some(place) = msg.resolved_location().filter(|_| oa.is_none()) {
+            return Self::Location(place);
+        }
+        if let Some(card) = MarkCard::of(msg) {
+            return Self::Mark(card);
+        }
+        if let Some(card) = oa {
+            return Self::Oa(Box::new(card));
+        }
+        LinkCard::of(msg).map_or(Self::Text, Self::Link)
     }
 }
 

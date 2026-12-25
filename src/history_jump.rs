@@ -389,6 +389,8 @@ pub fn too_far_message(target_ts: i64) -> String {
 
 /// Toast when no stored row matches. It does not claim the sender recalled the message.
 pub const MISSING_MESSAGE: &str = "Chưa có tin nhắn gốc trên thiết bị này";
+/// Toast when the database could not be read.
+pub const FAILED_MESSAGE: &str = "Không đọc được tin nhắn đã lưu trên máy. Hãy thử lại.";
 /// Toast when several stored messages share the reference (decision D7).
 pub const AMBIGUOUS_MESSAGE: &str =
     "Có nhiều tin nhắn trùng mã với tin gốc nên không xác định được tin nào là tin gốc.";

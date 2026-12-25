@@ -1,6 +1,10 @@
 use super::*;
 use crate::call_card::{CallCardView, CallOutcome};
 use crate::message_menu::{MenuGroup, MenuRows};
+use crate::ui_core::location_card::{
+    inline_map_key, inline_map_size, location_width, location_words, text_beside_location, MarkCard, INLINE_MAP_SIZE,
+    INLINE_MAP_ZOOM,
+};
 use crate::ui_core::markdown::{
     clicked_mention_uid, code_copy_label, is_all_mention, mention_names, parse_named_md_runs, split_md_blocks,
     strip_markdown_syntax_for_width, InlineMdRun, MdBlock, MdLine, MdOptions, CELL_SIZE, CODE_COPIED_FEEDBACK_SECS,
@@ -15,6 +19,12 @@ use crate::ui_core::media::{
     PHOTO_MIN_BUBBLE_WIDTH, PHOTO_MIN_FRAME_WIDTH,
 };
 use crate::ui_core::reaction_pictures::emoji_to_tex_key;
+use crate::ui_core::oa_card::{
+    classify_oa_banner_state, compute_oa_banner_size, compute_oa_card_width, extract_oa_card_view, is_openable_oa_url,
+    normalize_oa_card_copy, oa_button_without_address, oa_card_badge_label, oa_card_has_banner, resolve_oa_button_url,
+    resolve_oa_card_header, resolve_oa_card_primary_url, OaBannerState, OaWords, BODY_SIZE as OA_BODY_SIZE,
+    DETAIL_SIZE as OA_DETAIL_SIZE,
+};
 use crate::ui_core::message_text::{
     call_card, extract_clean_domain, extract_message_link_view, is_end_to_end, kept_after_recall, quoted_sender, reaction_counts, resolve_quote_view, shown_text,
     sticker_picture, vanish_badge_label, without_recall_mark, ContactCard, LinkCard, ResolvedQuoteView,
@@ -837,9 +847,6 @@ pub(super) struct MapCacheState<'a> {
     pub failed: &'a mut HashMap<String, String>,
 }
 
-/// Default Slippy Map zoom level for inline chat bubble map previews.
-pub(super) const INLINE_MAP_ZOOM: u8 = 15;
-
 /// Paint a crisp vector red drop-pin whose bottom tip lands exactly at `tip`.
 pub(super) fn paint_map_pin(painter: &egui::Painter, tip: Pos2) {
     painter.circle_filled(
@@ -952,12 +959,9 @@ fn render_location_card(
         max_text_width,
     } = *style;
     let mut action = None;
-    let map_w = max_text_width.clamp(220.0, 300.0);
-    let map_h = (map_w * 0.56).clamp(136.0, 172.0);
-    let req_w = 300u32;
-    let req_h = 170u32;
-    let key =
-        crate::location::map_preview_cache_key(loc.lat, loc.lon, INLINE_MAP_ZOOM, req_w, req_h);
+    let [map_w, map_h] = inline_map_size(max_text_width);
+    let [req_w, req_h] = INLINE_MAP_SIZE;
+    let key = inline_map_key(loc);
 
     if !map_cache.textures.contains_key(&key)
         && !map_cache.failed.contains_key(&key)
@@ -988,12 +992,9 @@ fn render_location_card(
 
     let failed_err = map_cache.failed.get(&key).cloned();
     if let Some(tex) = map_cache.textures.get(&key) {
-        painter.image(
-            tex.id(),
-            map_rect,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
-        );
+        egui::Image::new(egui::load::SizedTexture::new(tex.id(), map_rect.size()))
+            .corner_radius(rounding)
+            .paint_at(ui, map_rect);
         if map_resp.hovered() {
             painter.rect_filled(
                 map_rect,
@@ -1078,24 +1079,14 @@ fn render_location_card(
 
     ui.add_space(6.0);
 
-    let title_str = loc
-        .label
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Vị trí được chia sẻ");
+    let (title_str, address) = location_words(loc);
     ui.label(
         RichText::new(format!("{} {title_str}", lucide::PIN))
             .role(TextRole::Body)
             .strong()
             .color(text_col),
     );
-    if let Some(addr) = loc
-        .address
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && *s != title_str)
-    {
+    if let Some(addr) = address {
         ui.label(RichText::new(addr).role(TextRole::Label).color(meta_col));
     }
     let coords_text = crate::location::format_coords(loc.lat, loc.lon);
@@ -1780,20 +1771,12 @@ pub(super) fn render_message_body(
     }
 
     // Compact structured cards for Location, Contact, Poll/Vote, and Album messages.
-    let card_text = strip_recall_prefix(trimmed_text);
     if let Some(loc) = msg
         .resolved_location()
         .filter(|_| extract_oa_card_view(msg).is_none())
     {
-        let display_text = without_recall_mark(&msg.text);
-        let trimmed_display = display_text.trim();
-        let coords = crate::location::format_coords(loc.lat, loc.lon);
-        let has_extra_text = !trimmed_display.is_empty()
-            && trimmed_display != "[Vị trí]"
-            && trimmed_display != loc.summary_text()
-            && trimmed_display != format!("Tọa độ ({coords})");
         let mut mention_action = None;
-        if has_extra_text {
+        if let Some(display_text) = text_beside_location(msg, &loc) {
             let shown = crate::chat::text_emoticons_to_emoji(display_text);
             mention_action = mention_click_action(msg, display_text, || {
                 render_chat_markdown_block_opts(ui, &shown, text_col, pal, md, None)
@@ -1818,30 +1801,6 @@ pub(super) fn render_message_body(
         let map_action = render_location_card(ui, &loc, &card_style, map_cache);
         return map_action.or(mention_action);
     }
-    if msg.kind == crate::message_model::MessageKind::Location
-        || card_text.starts_with("[Vị trí]")
-    {
-        egui::Frame::new()
-            .fill(pal.bg_elevated)
-            .stroke(Stroke::new(1.0_f32, pal.border))
-            .corner_radius(CornerRadius::same(8))
-            .inner_margin(Margin::symmetric(10, 7))
-            .stroke_inside()
-            .show(ui, |ui| {
-                ui.set_max_width(max_text_width);
-                ui.label(
-                    RichText::new(format!("{} Vị trí đã chia sẻ", lucide::MAP_PIN))
-                        .role(TextRole::Body)
-                        .color(text_col)
-                        .strong(),
-                );
-                let detail = card_text.strip_prefix("[Vị trí]").unwrap_or(card_text).trim();
-                if !detail.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(detail).role(TextRole::Label).color(meta_col)).wrap());
-                }
-            });
-        return None;
-    }
     if msg.kind == crate::message_model::MessageKind::Contact {
         render_contact_card(
             ui,
@@ -1854,19 +1813,7 @@ pub(super) fn render_message_body(
         );
         return None;
     }
-    if card_text.starts_with("[Khảo sát]")
-        || card_text.starts_with("[Bình chọn]")
-        || card_text.starts_with("[Album]")
-    {
-        let title_tag = if card_text.starts_with("[Album]") {
-            format!("{} Album ảnh", lucide::IMAGE)
-        } else {
-            format!("{} Bình chọn nhóm", lucide::VOTE)
-        };
-        let rest = card_text
-            .split_once(']')
-            .map(|(_, r)| r.trim())
-            .unwrap_or(card_text);
+    if let Some(MarkCard { glyph, title, detail }) = MarkCard::of(msg) {
         egui::Frame::new()
             .fill(pal.bg_elevated)
             .stroke(Stroke::new(1.0_f32, pal.border))
@@ -1875,9 +1822,9 @@ pub(super) fn render_message_body(
             .stroke_inside()
             .show(ui, |ui| {
                 ui.set_max_width(max_text_width);
-                ui.label(RichText::new(title_tag).role(TextRole::Body).color(text_col).strong());
-                if !rest.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(rest).role(TextRole::Label).color(meta_col)).wrap());
+                ui.label(RichText::new(format!("{glyph} {title}")).role(TextRole::Body).color(text_col).strong());
+                if !detail.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(detail).role(TextRole::Label).color(meta_col)).wrap());
                 }
             });
         return None;
@@ -2050,194 +1997,6 @@ pub(super) fn render_message_body(
     body_action
 }
 
-/// Display state for an OA rich card banner or item thumbnail slot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OaBannerState {
-    Loaded,
-    Loading,
-    Retrying,
-    Failed,
-}
-
-/// Classify an OA card image slot from texture cache availability and failure tracking.
-pub fn classify_oa_banner_state(
-    has_texture: bool,
-    has_failure: bool,
-    exhausted: bool,
-) -> OaBannerState {
-    if has_texture {
-        OaBannerState::Loaded
-    } else if !has_failure {
-        OaBannerState::Loading
-    } else if exhausted {
-        OaBannerState::Failed
-    } else {
-        OaBannerState::Retrying
-    }
-}
-
-/// Normalize OA card copy line endings (`\r\n` / `\r` to `\n`), collapse extra blank lines, and trim edges.
-pub fn normalize_oa_card_copy(raw: &str) -> String {
-    let lf = raw.replace("\r\n", "\n").replace('\r', "\n");
-    let mut out = String::with_capacity(lf.len());
-    let mut blank_run = 0usize;
-    for line in lf.trim().lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            blank_run += 1;
-            if blank_run == 1 && !out.is_empty() {
-                out.push('\n');
-            }
-        } else {
-            blank_run = 0;
-            if !out.is_empty() {
-                out.push('\n');
-            }
-            out.push_str(trimmed);
-        }
-    }
-    out
-}
-
-/// Returns true if `url` is a safe, externally openable HTTP(S) URL.
-pub fn is_openable_oa_url(url: &str) -> bool {
-    let trimmed = url.trim();
-    trimmed.len() >= 10
-        && (trimmed.starts_with("https://") || trimmed.starts_with("http://"))
-}
-
-/// Extract a renderable OA / MiniApp rich card from `msg`, skipping vanished or recalled messages.
-pub fn extract_oa_card_view(msg: &ChatMessage) -> Option<crate::chat::OaRichCard> {
-    let trimmed = msg.text.trim();
-    if trimmed == crate::chat::VANISH_EXPIRED_TEXT || trimmed == "[Tin nhắn đã thu hồi]" {
-        return None;
-    }
-    msg.effective_oa_card().filter(|c| !c.is_empty())
-}
-
-/// Returns true when the card carries a banner image either at top-level or on its leading header item.
-pub fn oa_card_has_banner(card: &crate::chat::OaRichCard) -> bool {
-    card.banner_thumb
-        .as_deref()
-        .is_some_and(is_openable_oa_url)
-        || card
-            .items
-            .first()
-            .filter(|it| it.is_header)
-            .and_then(|it| it.thumb.as_deref())
-            .is_some_and(is_openable_oa_url)
-}
-
-/// Compute a safe, responsive OA rich card content width for any viewport width (including `< 320px`).
-pub fn compute_oa_card_width(
-    max_text_width: f32,
-    has_banner: bool,
-    has_items: bool,
-) -> f32 {
-    if !max_text_width.is_finite() || max_text_width <= 0.0 {
-        return 0.0;
-    }
-    let preferred = if has_banner || has_items {
-        340.0_f32
-    } else {
-        300.0_f32
-    };
-    preferred.min(max_text_width)
-}
-
-/// Compute clamped banner dimensions preserving safe aspect ratios across wide and tall cover images.
-pub fn compute_oa_banner_size(tw: usize, th: usize, card_width: f32) -> (f32, f32) {
-    if !card_width.is_finite() || card_width <= 0.0 {
-        return (0.0, 0.0);
-    }
-    let aspect = if tw > 0 && th > 0 {
-        (th as f32 / tw as f32).clamp(0.38_f32, 0.72_f32)
-    } else {
-        0.52_f32
-    };
-    let h = (card_width * aspect).min(210.0_f32).clamp(0.0_f32, 210.0_f32);
-    (card_width, h)
-}
-
-/// Resolve the primary openable URL for an OA card (card URL, header item URL, or first openable CTA).
-pub fn resolve_oa_card_primary_url(card: &crate::chat::OaRichCard) -> Option<&str> {
-    card.url
-        .as_deref()
-        .map(str::trim)
-        .filter(|u| is_openable_oa_url(u))
-        .or_else(|| {
-            card.items
-                .first()
-                .filter(|it| it.is_header)
-                .and_then(|it| it.url.as_deref())
-                .map(str::trim)
-                .filter(|u| is_openable_oa_url(u))
-        })
-        .or_else(|| {
-            card.buttons
-                .iter()
-                .filter_map(|b| b.url.as_deref())
-                .map(str::trim)
-                .find(|u| is_openable_oa_url(u))
-        })
-}
-
-/// Resolve the promoted header (`banner_thumb`, `title`, `description`, `skip_first_item`) so
-/// `chat.list.action` header items render as a full-width cover without duplicating row 0.
-pub fn resolve_oa_card_header(
-    card: &crate::chat::OaRichCard,
-) -> (Option<&str>, Option<&str>, Option<&str>, bool) {
-    let top_banner = card
-        .banner_thumb
-        .as_deref()
-        .map(str::trim)
-        .filter(|u| is_openable_oa_url(u));
-    let top_title = card.title.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let top_desc = card
-        .description
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-
-    if let Some(first) = card.items.first().filter(|it| it.is_header) {
-        let h_thumb = first
-            .thumb
-            .as_deref()
-            .map(str::trim)
-            .filter(|u| is_openable_oa_url(u));
-        let h_title = Some(first.title.trim()).filter(|s| !s.is_empty());
-        let h_desc = Some(first.description.trim()).filter(|s| !s.is_empty());
-        let promote_or_dedup = top_title.is_none()
-            || (top_title == h_title && (top_banner.is_none() || top_banner == h_thumb));
-        if promote_or_dedup {
-            return (
-                top_banner.or(h_thumb),
-                top_title.or(h_title),
-                top_desc.or(h_desc),
-                true,
-            );
-        }
-    }
-
-    (top_banner, top_title, top_desc, false)
-}
-
-fn oa_card_badge_label(card: &crate::chat::OaRichCard) -> Option<String> {
-    if let Some(src) = card
-        .source_label
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return Some(truncate_chars(src, 36).into_owned());
-    }
-    match card.card_type.trim() {
-        "miniapp" => Some("Zalo Mini App".to_string()),
-        "ecard" => Some("Thiệp Zalo".to_string()),
-        _ => None,
-    }
-}
-
 fn attach_url_copy_menu(resp: &egui::Response, url: &str) {
     let owned = url.to_string();
     resp.context_menu(|ui| {
@@ -2253,27 +2012,6 @@ fn attach_url_copy_menu(resp: &egui::Response, url: &str) {
             ui.close();
         }
     });
-}
-
-fn resolve_oa_button_url<'a>(
-    btn: &'a crate::chat::OaCardButton,
-    fallback_url: Option<&'a str>,
-) -> Option<&'a str> {
-    btn.url
-        .as_deref()
-        .map(str::trim)
-        .filter(|u| is_openable_oa_url(u))
-        .or_else(|| {
-            if btn
-                .action
-                .as_deref()
-                .is_some_and(|a| a.eq_ignore_ascii_case("oa.open.url"))
-            {
-                fallback_url
-            } else {
-                None
-            }
-        })
 }
 
 fn render_oa_divider(ui: &mut egui::Ui, width: f32, pal: &ThemePalette) {
@@ -2377,9 +2115,10 @@ fn render_oa_rich_card(
         let tex_valid = sticker_textures
             .get(&key)
             .filter(|tex| tex.resolution()[0] > 2 && tex.resolution()[1] > 2);
-        let has_failure = failed_stickers.contains_key(&key);
-        let exhausted =
-            has_failure && crate::gui::is_sticker_fetch_exhausted(failed_stickers, &key);
+        // A picture of a pixel or two stands for "none": it will not get better by waiting.
+        let blank = tex_valid.is_none() && sticker_textures.contains_key(&key);
+        let has_failure = blank || failed_stickers.contains_key(&key);
+        let exhausted = blank || crate::gui::is_sticker_fetch_exhausted(failed_stickers, &key);
         match classify_oa_banner_state(tex_valid.is_some(), has_failure, exhausted) {
             OaBannerState::Loaded => {
                 if let Some(tex) = tex_valid {
@@ -2678,28 +2417,8 @@ fn render_oa_rich_card(
         }
     }
 
-    let fallback_msg_title = if clean_title_raw.is_none() {
-        let msg_norm = normalize_oa_card_copy(msg.text.trim());
-        (!msg_norm.is_empty()
-            && !msg_norm.starts_with('[')
-            && Some(msg_norm.as_str()) != clean_desc_raw.as_deref())
-        .then_some(msg_norm)
-    } else {
-        None
-    };
-
-    let (headline_opt, body_desc_opt, primary_body_only) =
-        match (clean_title_raw.or(fallback_msg_title), clean_desc_raw) {
-            (Some(t), d) => (Some(t), d, false),
-            (None, Some(d)) => {
-                if !d.contains('\n') && d.chars().count() <= 140 {
-                    (Some(d), None, false)
-                } else {
-                    (None, Some(d), true)
-                }
-            }
-            (None, None) => (None, None, false),
-        };
+    let OaWords { headline: headline_opt, body: body_desc_opt, body_only: primary_body_only } =
+        OaWords::of(msg, clean_title_raw, clean_desc_raw);
 
     if let Some(title) = headline_opt.as_deref() {
         let title_widget = egui::Label::new(
@@ -2727,17 +2446,14 @@ fn render_oa_rich_card(
         rendered_any_top = true;
     }
 
-    if let Some(desc) = body_desc_opt
-        .as_deref()
-        .filter(|d| Some(*d) != headline_opt.as_deref())
-    {
+    if let Some(desc) = body_desc_opt.as_deref() {
         if headline_opt.is_some() {
             ui.add_space(4.0);
         }
         let (desc_size, desc_col) = if primary_body_only {
-            (13.2, text_col)
+            (OA_BODY_SIZE, text_col)
         } else {
-            (12.6, meta_col)
+            (OA_DETAIL_SIZE, meta_col)
         };
         let desc_widget = egui::Label::new(
             RichText::new(truncate_chars(desc, 900))
@@ -2763,11 +2479,7 @@ fn render_oa_rich_card(
         rendered_any_top = true;
     }
 
-    let list_items: &[crate::chat::OaCardItem] = if skip_first_item && !card.items.is_empty() {
-        &card.items[1..]
-    } else {
-        &card.items[..]
-    };
+    let list_items = card.items.get(usize::from(skip_first_item)..).unwrap_or_default();
 
     for (item_idx, item) in list_items.iter().enumerate() {
         let item_title = normalize_oa_card_copy(&item.title);
@@ -2800,6 +2512,8 @@ fn render_oa_rich_card(
             card_width
         };
 
+        // Under the item, so that its text stays readable.
+        let hover_shape = ui.painter().add(egui::Shape::Noop);
         let row_resp = ui.horizontal_top(|ui| {
             ui.set_width(card_width);
             ui.vertical(|ui| {
@@ -2869,9 +2583,9 @@ fn render_oa_rich_card(
                     let tex_valid = sticker_textures
                         .get(&tkey)
                         .filter(|tex| tex.resolution()[0] > 2 && tex.resolution()[1] > 2);
-                    let has_fail = failed_stickers.contains_key(&tkey);
-                    let item_exhausted =
-                        has_fail && crate::gui::is_sticker_fetch_exhausted(failed_stickers, &tkey);
+                    let blank = tex_valid.is_none() && sticker_textures.contains_key(&tkey);
+                    let has_fail = blank || failed_stickers.contains_key(&tkey);
+                    let item_exhausted = blank || crate::gui::is_sticker_fetch_exhausted(failed_stickers, &tkey);
                     match classify_oa_banner_state(tex_valid.is_some(), has_fail, item_exhausted) {
                         OaBannerState::Loaded => {
                             if let Some(tex) = tex_valid {
@@ -2973,11 +2687,8 @@ fn render_oa_rich_card(
                 Sense::hover(),
             );
             if row_click.hovered() {
-                ui.painter().rect_filled(
-                    row_resp.response.rect.expand(2.0),
-                    CornerRadius::same(6),
-                    pal.bg_hover,
-                );
+                let area = row_resp.response.rect.expand(2.0);
+                ui.painter().set(hover_shape, egui::Shape::rect_filled(area, CornerRadius::same(6), pal.bg_hover));
             }
         }
         rendered_any_top = true;
@@ -3135,13 +2846,7 @@ fn render_oa_action_button(
         }
         attach_url_copy_menu(&resp, u);
     } else {
-        let tip = btn
-            .action
-            .as_deref()
-            .filter(|a| !a.trim().is_empty())
-            .map(|a| format!("Thao tác Zalo OA ({a}) — không có liên kết web trực tiếp"))
-            .unwrap_or_else(|| "Thao tác Zalo OA — không có liên kết web trực tiếp".to_string());
-        resp.on_hover_text_named(tip);
+        resp.on_hover_text_named(oa_button_without_address(btn));
     }
 }
 
@@ -4769,7 +4474,7 @@ pub(super) fn render_chat_bubble(
     } else if is_contact_card {
         max_text_width.min(CONTACT_CARD_WIDTH)
     } else if is_location_card {
-        max_text_width.min(280.0).max(220.0_f32.min(max_text_width))
+        location_width(max_text_width)
     } else if is_photo_card && album.len() >= 2 {
         album_rendered_width(album.len(), max_text_width + photo_over_pad) - photo_over_pad
     } else if is_photo_card {

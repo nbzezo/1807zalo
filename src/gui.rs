@@ -93,11 +93,7 @@ mod corner_popup;
 
 pub use messages::bubble_cluster_rounding;
 pub use theme::{keep_card_above_scrim, show_banner_area};
-pub use messages::{
-    classify_oa_banner_state, compute_oa_banner_size, compute_oa_card_width,
-    cover_uv_for, extract_oa_card_view, normalize_oa_card_copy, oa_card_has_banner,
-    resolve_oa_card_header, resolve_oa_card_primary_url, OaBannerState,
-};
+pub use messages::cover_uv_for;
 use messages::*;
 use poll_card::*;
 use stickers::*;
@@ -107,7 +103,7 @@ use type_scale::TextRole;
 use appearance::ConversationDensity;
 use navigation::Page;
 use overlay::Overlay;
-use crate::ui_core::poll_card::{PollCardAction, PollCardState};
+use crate::ui_core::poll_card::{poll_places, PollCardAction, PollCardState, PollPlace};
 #[cfg(windows)]
 use popup_state::IncomingPopupState;
 use toast::{prepare_toast_payload, ToastKind};
@@ -6252,6 +6248,7 @@ impl ZaloGuiApp {
                 if !self.loading_stickers.contains(&key) {
                     return EventFlow::Next;
                 }
+                let now = std::time::Instant::now();
                 match result {
                     Ok((image, permit)) => {
                         self.failed_stickers.remove(&key);
@@ -6270,7 +6267,7 @@ impl ZaloGuiApp {
                         record_sticker_fetch_failure(
                             &mut self.failed_stickers,
                             &key,
-                            std::time::Instant::now(),
+                            now,
                         );
                         if !is_sticker_fetch_exhausted(&self.failed_stickers, &key) {
                             ctx.request_repaint_after(STICKER_RETRY_COOLDOWN);
@@ -6281,43 +6278,20 @@ impl ZaloGuiApp {
                             &mut self.loading_stickers,
                             &mut self.failed_stickers,
                             &key,
-                            std::time::Instant::now(),
+                            now,
                             true,
                         );
                     }
                 }
             }
             GuiEvent::ZInstantCardLoaded { msg_id, card } => {
-                let key = format!("zinst_{msg_id}");
-                self.loading_stickers.remove(&key);
-                self.failed_stickers.remove(&key);
-                let card_richness = card.richness();
-                let target_zurl = card
-                    .zinstant_html_url
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty());
-                for thread in &mut self.acct.thread_data.threads {
-                    for m in &mut thread.messages {
-                        let id_matches = m.id == msg_id || m.storage_message_id() == msg_id;
-                        let cur_richness = m
-                            .oa_card
-                            .as_ref()
-                            .map_or(0, crate::chat::OaRichCard::richness);
-                        let same_zurl_upgradable = target_zurl.is_some_and(|z| {
-                            m.oa_card
-                                .as_ref()
-                                .and_then(|c| c.zinstant_html_url.as_deref())
-                                .map(str::trim)
-                                == Some(z)
-                        }) && card_richness > cur_richness;
-                        if (id_matches && card_richness >= cur_richness) || same_zurl_upgradable
-                        {
-                            m.oa_card = Some(card.clone());
-                            self.loading_stickers.remove(&format!("zinst_{}", m.id));
-                            self.failed_stickers.remove(&format!("zinst_{}", m.id));
-                        }
-                    }
+                let mut answered = self.acct.thread_data.oa_card_loaded(&msg_id, &card);
+                answered.push(msg_id);
+                for id in answered {
+                    let key = format!("zinst_{id}");
+                    self.loading_stickers.remove(&key);
+                    // A card that is still not whole would be asked for on every frame.
+                    self.failed_stickers.insert(key, (MAX_STICKER_FETCH_ATTEMPTS, std::time::Instant::now()));
                 }
                 ctx.request_repaint();
             }
@@ -7332,34 +7306,11 @@ impl ZaloGuiApp {
             }
             GuiEvent::PollDetailLoaded { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
             GuiEvent::PollDetailLoaded { origin: _, poll_id, result } => {
-                let st = self.acct.thread_data.polls.entry(poll_id).or_default();
-                st.loading = false;
-                match result {
-                    Ok(detail) => {
-                        st.detail = Some(detail);
-                        st.error = None;
-                    }
-                    // A failed refresh keeps the last good detail on screen.
-                    Err(e) if st.detail.is_none() => st.error = Some(e),
-                    Err(_) => {}
-                }
+                self.acct.thread_data.poll_loaded(poll_id, result);
             }
             GuiEvent::PollVoted { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
             GuiEvent::PollVoted { origin: _, poll_id, result } => {
-                let st = self.acct.thread_data.polls.entry(poll_id).or_default();
-                st.voting = false;
-                let toast = match result {
-                    Ok(options) => {
-                        st.draft = None;
-                        if let Some(d) = st.detail.as_mut() {
-                            d.apply_vote_reply(options);
-                        }
-                        // The worker re-reads the poll right after a vote.
-                        st.loading = true;
-                        "Đã lưu bình chọn".to_string()
-                    }
-                    Err(e) => format!("Có lỗi xảy ra trong quá trình bình chọn: {e}"),
-                };
+                let toast = self.acct.thread_data.poll_voted(poll_id, result);
                 self.show_toast(toast);
             }
             GuiEvent::BoardPinsUpdated {

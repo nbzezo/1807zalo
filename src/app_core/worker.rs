@@ -3137,15 +3137,15 @@ pub(crate) fn spawn_session_worker(session: Session, gui_tx: GuiTx) {
 }
 
 /// The worker for a frontend that cannot show messages yet. It signs in and out, reads the stored
-/// conversation list and loads pictures, and never receives or sends messages: only the message
-/// screen stores some of what arrives.
+/// conversation list, loads pictures and answers polls, and never receives or sends messages: only
+/// the message screen stores some of what arrives.
 #[cfg(feature = "ui-gpui")]
 pub(crate) fn spawn_login_worker(session: Session, gui_tx: GuiTx) {
     spawn_worker(session, gui_tx, true);
 }
 
-/// Commands of a worker that never receives or sends messages: signing in, pictures, and reading
-/// the messages stored on this machine.
+/// Commands of a worker that never receives or sends messages: signing in, pictures, cards
+/// and polls, and reading the messages stored on this machine.
 #[must_use]
 pub fn is_login_command(cmd: &WorkerCmd) -> bool {
     matches!(
@@ -3158,6 +3158,11 @@ pub fn is_login_command(cmd: &WorkerCmd) -> bool {
             | WorkerCmd::FetchBackupImage { .. }
             | WorkerCmd::FetchVideoThumbnail { .. }
             | WorkerCmd::LoadLocalHistory(_)
+            | WorkerCmd::LoadAroundMessage { .. }
+            | WorkerCmd::FetchPoll { .. }
+            | WorkerCmd::VotePoll { .. }
+            | WorkerCmd::FetchMapPreview { .. }
+            | WorkerCmd::FetchZInstantCard { .. }
     )
 }
 

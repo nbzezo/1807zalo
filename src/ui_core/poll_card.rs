@@ -2,10 +2,12 @@
 
 use std::collections::HashMap;
 
-use crate::poll::PollDetail;
+use crate::chat::ChatMessage;
+use crate::message_model::MessageKind;
+use crate::poll::{poll_ref, PollDetail};
 
 /// Per-poll UI state, keyed by poll id in `ZaloGuiApp::polls`.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct PollCardState {
     pub detail: Option<PollDetail>,
     pub loading: bool,
@@ -50,6 +52,33 @@ pub enum PollCardAction {
     Toggle(i64),
     Submit(Vec<i64>),
     CancelDraft,
+}
+
+/// A poll whose card stands under a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PollPlace {
+    pub poll_id: String,
+    /// Question from the events, shown until the detail arrives.
+    pub question: String,
+    /// Time of its newest event in milliseconds.
+    pub ts: i64,
+}
+
+/// Polls of a group by the place of the message their card stands under: the newest event of each
+/// among the `shown` messages, as Zalo Web does (`getLastMessagePoll`).
+pub fn poll_places(messages: &[ChatMessage], shown: impl Iterator<Item = usize>) -> HashMap<usize, PollPlace> {
+    let mut newest: HashMap<String, (usize, PollPlace)> = HashMap::new();
+    for at in shown {
+        let Some(message) = messages.get(at).filter(|message| message.kind == MessageKind::System) else { continue };
+        let Some(event) = poll_ref(message) else { continue };
+        let question = match newest.remove(&event.poll_id) {
+            Some((_, known)) if event.question.is_empty() => known.question,
+            _ => event.question,
+        };
+        let ts = crate::clock::normalize_ts_ms(message.ts);
+        newest.insert(event.poll_id.clone(), (at, PollPlace { poll_id: event.poll_id, question, ts }));
+    }
+    newest.into_values().collect()
 }
 
 const VOTER_PREVIEW: usize = 3;

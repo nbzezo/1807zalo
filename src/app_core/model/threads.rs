@@ -101,7 +101,36 @@ pub struct SeenReport {
     pub newest: String,
 }
 
+/// Which message of the open conversation is highlighted after a jump, and how strongly.
+#[derive(Clone, Copy)]
+pub struct JumpTarget {
+    pub index: usize,
+    pub strength: f32,
+    /// Seconds until the strength changes.
+    pub changes_in: f32,
+}
+
 impl ThreadDataState {
+    /// The message the reader jumped to, while it is highlighted. A jump that ended is forgotten.
+    pub fn jump_target(&mut self, motion: crate::chat_motion::Motion) -> Option<JumpTarget> {
+        let jump = self.quote_jump.as_ref()?;
+        let thread = self.threads.get(self.selected_thread_index);
+        let Some(index) = thread.and_then(|thread| jump.target_index(&thread.id, &thread.messages)) else {
+            self.quote_jump = None;
+            return None;
+        };
+        let (strength, changes_in) = jump.highlight(motion);
+        Some(JumpTarget { index, strength, changes_in })
+    }
+
+    /// Add the stored messages around the one a jump leads to.
+    pub fn add_jump_block(&mut self, block: Thread) {
+        if let Some(thread) = self.threads.get_mut(self.selected_thread_index) {
+            crate::chat::merge_thread_into(thread, block, true);
+            crate::history_coverage::note_changed(&thread.id);
+        }
+    }
+
     pub fn total_unread(&self) -> usize {
         self.unread_counts.values().sum()
     }

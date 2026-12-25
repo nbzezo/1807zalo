@@ -2,9 +2,9 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    canvas, div, img, point, AnyElement, App, ClipboardItem, Div, FontWeight, Hsla, InteractiveElement, IntoElement,
-    MouseButton, ObjectFit, ParentElement, PathBuilder, RenderImage, SharedString, StatefulInteractiveElement, Styled,
-    StyledImage, TextRun, Window,
+    canvas, div, img, point, AnyElement, App, ClipboardItem, Div, ElementId, FontWeight, Hsla, InteractiveElement,
+    IntoElement, MouseButton, ObjectFit, ParentElement, PathBuilder, RenderImage, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, StyledImage, TextRun, Window,
 };
 
 use super::rich_text::{is_web, opens, GAP};
@@ -12,7 +12,7 @@ use crate::app_core::textures::thumb_cache_key;
 use crate::call_card::{CallCardView, CallOutcome};
 use crate::chat::ChatMessage;
 use crate::contact_card::CONTACT_LINK_SRC;
-use crate::gpui_ui::components::context_menu::context_menu;
+use crate::gpui_ui::components::context_menu::{context_menu, Close, ContextMenu, MenuRow};
 use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::menu::MenuItem;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
@@ -155,11 +155,28 @@ fn play_mark() -> impl IntoElement {
     div().absolute().inset_0().flex().items_center().justify_center().child(disc)
 }
 
-/// Lets a click on a part of a link card open its address.
-fn link_part(id: &'static str, card: &LinkCard, window: &mut Window, cx: &mut App) -> gpui::Stateful<Div> {
-    let url: SharedString = card.url.clone().into();
-    let part = Press::new(id, url.clone()).tooltip(Some(url)).on_click(Some(opens(&card.url)));
+/// Lets a click on a part of a card open `url`.
+pub(super) fn link_part(id: impl Into<ElementId>, url: &str, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let name: SharedString = url.to_owned().into();
+    let part = Press::new(id, name.clone()).tooltip(Some(name)).on_click(Some(opens(url)));
     part.radius(4.0).render(window, cx)
+}
+
+/// Menu row that copies `url`.
+pub(super) fn copy_link_row(url: &str, close: &Close) -> MenuRow {
+    let (close, url) = (close.clone(), url.to_owned());
+    let copy = MenuItem::context("copy-link", "Sao chép liên kết").icon(lucide::COPY);
+    let copy = copy.on_click(move |_, window, cx| {
+        close(window, cx);
+        cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+    });
+    copy.into()
+}
+
+/// A right click on `target` offers to copy `url`.
+pub(super) fn with_link_menu(id: impl Into<ElementId>, url: &str, target: impl IntoElement) -> ContextMenu {
+    let url = url.to_owned();
+    context_menu(id, 164.0, target, move |close, _, _| vec![copy_link_row(&url, close)])
 }
 
 /// Picture of a link, and whether it can be shown or may still come.
@@ -198,19 +215,19 @@ pub(super) fn link_card(
     let picture = match link_picture(msg, cx) {
         Shown::Ready(picture) => {
             let picture = img(picture).size_full().rounded(pt(6.0)).object_fit(ObjectFit::Cover);
-            Some(link_part("link-picture", card, window, cx).child(picture))
+            Some(link_part("link-picture", &card.url, window, cx).child(picture))
         }
         Shown::Waiting => Some(div().id("link-picture").flex_none().rounded(pt(6.0)).bg(ink.opacity(0.06))),
         Shown::Missing => None,
     };
     let picture = picture.map(|el| el.w(pt(across)).h(pt(down)).mb(pt(GAP + 5.0)));
     let title = card.title.clone().map(|title| {
-        let part = link_part("link-title", card, window, cx).self_start().flex_shrink(1.0).max_w_full();
+        let part = link_part("link-title", &card.url, window, cx).self_start().flex_shrink(1.0).max_w_full();
         part.role_text(TextRole::Body).text_color(ink).child(div().min_w_0().child(written(title)))
     });
     let after_title = if title.is_some() { GAP + 2.0 } else { 0.0 };
     let detail = card.detail.clone().map(|detail| {
-        let part = link_part("link-detail", card, window, cx).self_start().flex_shrink(1.0).max_w_full();
+        let part = link_part("link-detail", &card.url, window, cx).self_start().flex_shrink(1.0).max_w_full();
         part.mt(pt(after_title))
             .role_text(TextRole::Label)
             .text_color(meta)
@@ -218,7 +235,7 @@ pub(super) fn link_card(
     });
     let apart = if title.is_some() || detail.is_some() { GAP + 3.0 } else { 0.0 };
     let size = size_of(TextRole::Label);
-    let address = link_part("link-address", card, window, cx)
+    let address = link_part("link-address", &card.url, window, cx)
         .max_w_full()
         .items_start()
         .gap(pt(size * 0.3))
@@ -226,18 +243,7 @@ pub(super) fn link_card(
         .text_color(link)
         .child(icon(lucide::EXTERNAL_LINK, size).mt(pt(2.0)))
         .child(div().min_w_0().child(card.address.clone()));
-    let url = card.url.clone();
-    let address = context_menu("link-menu", 164.0, address, move |close, _, _| {
-        let (close, url) = (close.clone(), url.clone());
-        let copy = MenuItem::context("copy-link", "Sao chép liên kết").icon(lucide::COPY);
-        vec![copy
-            .on_click(move |_, window, cx| {
-                close(window, cx);
-                cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
-            })
-            .into()]
-    });
-    let address = div().flex().mt(pt(apart)).child(address);
+    let address = div().flex().mt(pt(apart)).child(with_link_menu("link-menu", &card.url, address));
     div().w_full().flex().flex_col().children(picture).children(title).children(detail).child(address)
 }
 

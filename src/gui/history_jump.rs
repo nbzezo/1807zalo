@@ -3,7 +3,7 @@
 //! Also the "Quay lại chỗ đang đọc" bar that returns to the message the user jumped from.
 
 use super::*;
-use crate::history_jump::{JumpOutcome, AMBIGUOUS_MESSAGE, MISSING_MESSAGE};
+use crate::history_jump::{JumpOutcome, AMBIGUOUS_MESSAGE, FAILED_MESSAGE, MISSING_MESSAGE};
 
 impl ZaloGuiApp {
     /// Scroll to `reference` in the open conversation `thread_id`, loading it from SQLite when
@@ -79,10 +79,7 @@ impl ZaloGuiApp {
         match outcome {
             JumpOutcome::Loaded { thread, .. } => {
                 ensure_cjk_font(ctx, thread_texts(std::slice::from_ref(&*thread)));
-                if let Some(selected) = self.acct.thread_data.threads.get_mut(self.acct.thread_data.selected_thread_index) {
-                    crate::chat::merge_thread_into(selected, *thread, true);
-                    crate::history_coverage::note_changed(&thread_id);
-                }
+                self.acct.thread_data.add_jump_block(*thread);
                 self.chat_data_version.bump();
                 match self.resolve_quote(&thread_id, &done.request.reference) {
                     crate::quote_index::QuoteLookup::Unique(_) => {
@@ -99,7 +96,7 @@ impl ZaloGuiApp {
                 self.show_toast(crate::history_jump::too_far_message(target_ts));
             }
             JumpOutcome::Failed => {
-                self.show_toast_kind("Không đọc được tin nhắn đã lưu trên máy. Hãy thử lại.", super::toast::ToastKind::Warning);
+                self.show_toast_kind(FAILED_MESSAGE, super::toast::ToastKind::Warning);
             }
         }
     }

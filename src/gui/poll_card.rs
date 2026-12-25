@@ -9,50 +9,15 @@ use crate::poll::{PollDetail, VoteBlock};
 use crate::ui_core::poll_card::{flags_line, summary, voter_line};
 
 impl ZaloGuiApp {
-    /// Apply one frame's poll card fetches and clicks: update state, then send the worker
-    /// commands. `fetches` carries the newest event timestamp each fetch will reflect.
-    pub(super) fn apply_poll_ui(
-        &mut self,
-        fetches: Vec<(String, i64)>,
-        actions: Vec<(String, PollCardAction)>,
-    ) {
-        let send = |cmd: WorkerCmd| {
-            if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(cmd);
-            }
-        };
-        for (poll_id, ts) in fetches {
-            let st = self.acct.thread_data.polls.entry(poll_id.clone()).or_default();
-            st.loading = true;
-            st.seen_event_ts = st.seen_event_ts.max(ts);
-            send(WorkerCmd::FetchPoll { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), poll_id });
-        }
-        for (poll_id, action) in actions {
-            let st = self.acct.thread_data.polls.entry(poll_id.clone()).or_default();
-            match action {
-                PollCardAction::Fetch => {
-                    st.loading = true;
-                    st.error = None;
-                    send(WorkerCmd::FetchPoll { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), poll_id });
-                }
-                PollCardAction::Toggle(id) => {
-                    let Some(detail) = st.detail.as_ref() else {
-                        continue;
-                    };
-                    let multi = detail.allow_multi_choices;
-                    let current = detail.my_choices(&self.user_uin);
-                    let draft = st.draft.get_or_insert(current);
-                    crate::poll::toggle_choice(draft, id, multi);
-                }
-                PollCardAction::Submit(option_ids) => {
-                    st.voting = true;
-                    send(WorkerCmd::VotePoll {
-                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                        poll_id,
-                        option_ids,
-                    });
-                }
-                PollCardAction::CancelDraft => st.draft = None,
+    /// Load the polls whose cards need it and carry out the clicks of one frame.
+    pub(super) fn apply_poll_ui(&mut self, places: &[PollPlace], actions: Vec<(String, PollCardAction)>) {
+        let account = self.stamp();
+        let data = &mut self.acct.thread_data;
+        let mut commands: Vec<_> = places.iter().filter_map(|place| data.poll_wanted(place, &account)).collect();
+        commands.extend(actions.into_iter().filter_map(|(id, action)| data.poll_action(id, action, &account)));
+        if let Some(tx) = WORKER_TX.get() {
+            for command in commands {
+                let _ = tx.send(command);
             }
         }
     }

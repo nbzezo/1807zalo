@@ -894,3 +894,150 @@ fn photos_and_files_answer_a_click(cx: &mut TestAppContext) {
         assert_eq!(app.toasts(), ["Màn hình này chưa có trên giao diện mới"], "case {case}");
     }
 }
+
+/// Click down the column at `x` until `done`.
+fn click_down(app: &mut App, x: f32, done: impl Fn(&mut App) -> bool) -> bool {
+    (0..95).any(|step| {
+        app.click(x, 90.0 + step as f32 * 6.0);
+        done(app)
+    })
+}
+
+/// Long enough for the highlight of a jump to end.
+fn let_highlight_end(app: &mut App) {
+    for _ in 0..8 {
+        app.settle();
+    }
+}
+
+#[gpui::test]
+fn a_quote_leads_to_its_message_and_back(cx: &mut TestAppContext) {
+    let quoting = ChatMessage {
+        reply_to_id: Some(message(20).id),
+        reply_to_sender: Some("Lê An".into()),
+        reply_to_text: Some("Câu hỏi khá dài để rộng bằng bong bóng".into()),
+        ..from_an(400, "Trả lời")
+    };
+    let messages = (0..400).map(|number| from_an(number, "Chào")).chain([quoting]);
+    let mut app = open_group_with(messages.collect(), cx);
+    let (_, drawn, _) = app.reading();
+    assert!(drawn < 380, "the message quoted is not among the {drawn} drawn");
+    assert!(click_down(&mut app, 680.0, |app| app.reading().1 > drawn));
+    app.settle();
+    let (below, rows, _) = app.reading();
+    assert!(rows >= 380 && below > 3000.0, "{below} points, {rows} rows");
+    let per_row = {
+        app.scroll_messages(-300.0);
+        let_highlight_end(&mut app);
+        app.reading().0
+    };
+    assert!(below > per_row, "scrolling away is not undone");
+    // The bar above the messages leads back.
+    app.click(620.0, 118.0);
+    let_highlight_end(&mut app);
+    assert!(app.reading().0 < 1.0, "{:?}", app.reading());
+    app.send_messages("201", vec![from_an(401, "Mới")]);
+    let_highlight_end(&mut app);
+    assert!(app.reading().0 < 1.0, "the newest message is followed again");
+    assert!(app.toasts().is_empty());
+}
+
+#[gpui::test]
+fn a_quoted_message_that_is_only_stored_is_read_first(cx: &mut TestAppContext) {
+    use zalo_rust::history_jump::{JumpOutcome, JumpState, MISSING_MESSAGE};
+    let quoting = ChatMessage {
+        reply_to_id: Some(message(1).id),
+        reply_to_text: Some("Câu hỏi khá dài để rộng bằng bong bóng".into()),
+        ..from_an(90, "Trả lời")
+    };
+    let messages: Vec<_> = (30..90).map(|number| from_an(number, "Chào")).chain([quoting]).collect();
+    // The first request the window makes, or one for another turn of the account.
+    let answer = |epoch, outcome| {
+        let coverage = zalo_rust::history_coverage::generation("201");
+        let request = JumpState::default().begin(UIN, "201", epoch, coverage, &message(1).id, None);
+        GuiEvent::AroundMessageLoaded { request, outcome }
+    };
+    let block = || {
+        let messages = (0..30).map(|number| from_an(number, "Cũ")).collect();
+        JumpOutcome::Loaded { thread: Box::new(Thread { messages, ..thread("201", "", 0) }), rows: 30 }
+    };
+
+    let mut app = open_group_with(messages.clone(), cx);
+    assert!(click_down(&mut app, 680.0, |app| {
+        app.send(answer(account_epoch().wrapping_add(1), block()));
+        assert_eq!(app.reading().1, 61, "an answer for another turn changes nothing");
+        app.send(answer(account_epoch(), JumpOutcome::Missing));
+        !app.toasts().is_empty()
+    }));
+    assert_eq!(app.toasts(), [MISSING_MESSAGE]);
+
+    let mut app = open_group_with(messages, cx);
+    assert!(click_down(&mut app, 680.0, |app| {
+        app.send(answer(account_epoch(), block()));
+        app.reading().1 == 91
+    }));
+    app.settle();
+    assert!(app.reading().0 > 1500.0, "{:?}", app.reading());
+    assert!(app.toasts().is_empty());
+}
+
+#[gpui::test]
+fn a_poll_stands_under_its_event_and_takes_a_vote(cx: &mut TestAppContext) {
+    use zalo_rust::account_manager::AccountStamp;
+    use zalo_rust::poll::{PollDetail, PollOption};
+    let wire = serde_json::json!({ "original_type": "group.poll", "fields": {
+        "content": { "action": "create", "params": { "pollId": 11, "question": "Ăn gì?" } } } });
+    let event = ChatMessage {
+        kind: zalo_rust::message_model::MessageKind::System,
+        wire_ref: serde_json::from_value(wire).unwrap(),
+        ..from_an(31, "Lê An đã tạo bình chọn")
+    };
+    let filler = (0..30).map(|number| from_an(number, "Chào"));
+    let mut app = open_group_with(filler.chain([event]).collect(), cx);
+    let reach = |app: &mut App| {
+        app.scroll_messages(9000.0);
+        let (below, ..) = app.reading();
+        app.scroll_messages(-9000.0);
+        below
+    };
+    let option = |id, text: &str| PollOption { id, content: text.into(), ..PollOption::default() };
+    let options = (1..6).map(|id| option(id, "Bún chả")).collect();
+    let loaded = |uin: &str, options| {
+        let detail = PollDetail { poll_id: "11".into(), options, ..PollDetail::default() };
+        let origin = AccountStamp::new(uin, account_epoch());
+        GuiEvent::PollDetailLoaded { origin, poll_id: "11".into(), result: Ok(detail) }
+    };
+    let waiting = reach(&mut app);
+    app.send(loaded("1000000000002", Vec::clone(&options)));
+    assert_eq!(reach(&mut app), waiting, "the poll of another account is not shown");
+    app.send(loaded(UIN, options));
+    let shown = reach(&mut app);
+    assert!(shown > waiting + 150.0, "{waiting} {shown}");
+    let origin = AccountStamp::new(UIN, account_epoch());
+    app.send(GuiEvent::PollVoted { origin, poll_id: "11".into(), result: Err("đã đóng".into()) });
+    assert_eq!(app.toasts().len(), 1);
+    assert!(app.toasts()[0].contains("đã đóng"));
+}
+
+#[gpui::test]
+fn places_and_official_cards_are_drawn(cx: &mut TestAppContext) {
+    use zalo_rust::chat::{OaCardButton, OaCardItem, OaRichCard};
+    let place = serde_json::json!({ "lat": 21.02, "lon": 105.85, "label": "Hồ Tây" });
+    let place = ChatMessage { location: serde_json::from_value(place).unwrap(), ..from_an(40, "[Vị trí]") };
+    let items = (0..3).map(|n| OaCardItem { title: format!("Tin {n}"), ..OaCardItem::default() }).collect();
+    let buttons = (0..3).map(|n| OaCardButton { label: format!("Nút {n}"), ..OaCardButton::default() }).collect();
+    let card = OaRichCard {
+        title: Some("Bản tin".into()),
+        description: Some("Sáng nay".into()),
+        banner_thumb: Some("https://photo-stal-1.zdn.vn/1.jpg".into()),
+        items,
+        buttons,
+        ..OaRichCard::default()
+    };
+    let official = ChatMessage { oa_card: Some(card), ..from_an(40, "") };
+    let plain = height_of(from_an(40, "Chào"), cx);
+    let (place, mark) = (height_of(place, cx), height_of(from_an(40, "[Khảo sát] Ăn gì?"), cx));
+    assert!(place > plain + 150.0, "{place}");
+    assert!(mark > plain + 20.0, "{mark}");
+    assert!(height_of(official, cx) > 300.0);
+}

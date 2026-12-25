@@ -4,32 +4,41 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
     canvas, div, list, px, AnyElement, Context, Div, FollowMode, InteractiveElement, IntoElement, ListAlignment,
-    ListOffset, ListState, ParentElement, Pixels, Styled, Window,
+    ListOffset, ListState, ParentElement, Pixels, Styled, Task, Window,
 };
 
 use super::workspace::{Slide, Workspace, WorkspaceEvent};
-use crate::account_manager::account_epoch;
+use crate::account_bind::result_applies;
+use crate::account_manager::{account_epoch, AccountStamp};
 use crate::app_core::events::LocalHistoryRequest;
 use crate::app_core::model::delivery::{Delivery, Reader};
 use crate::app_core::model::inbox::is_hidden_locked;
-use crate::app_core::model::threads::save_read_point;
+use crate::app_core::model::threads::{save_read_point, JumpTarget, QuoteJump};
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
-use crate::chat::{ChatMessage, Thread};
+use crate::chat::{ChatMessage, OaRichCard, Thread};
 use crate::chat_motion::{Follow, Motion, FOLLOW_SECS, JUMP_BUTTON_SECS};
 use crate::gpui_ui::components::form_button::FormButton;
-use crate::gpui_ui::components::press::Press;
+use crate::gpui_ui::components::poll_card::{PollCard, PollViewer};
+use crate::gpui_ui::components::press::{ClickHandler, Press};
+use crate::gpui_ui::pictures;
 use crate::gpui_ui::scrolling::{self, BAR_ROOM};
 use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, pt_px, raised_shadow, soft_tint, white};
+use crate::history_coverage;
+use crate::history_jump::{
+    anchor_ids, too_far_message, JumpOutcome, JumpRequest, AMBIGUOUS_MESSAGE, FAILED_MESSAGE, MISSING_MESSAGE,
+};
 use crate::history_sync::{AutoOlder, OlderStep, OlderView};
 use crate::in_chat_filter::VisibleRows;
 use crate::mem_compact::trim_inactive_threads;
 use crate::member_lookup::MemberLookup;
-use crate::quote_index::QuoteIndex;
+use crate::message_navigation::{message_reply_reference, render_limit_for_target};
+use crate::poll::{PollDetail, PollOption};
+use crate::quote_index::{QuoteIndex, QuoteLookup};
 use crate::row_layout::{estimate_height, name_rows_apart, RowSpec, OVERSCAN_PT};
 use crate::ui_core::appearance::ConversationDensity;
 use crate::ui_core::chat_rows::{
@@ -37,6 +46,7 @@ use crate::ui_core::chat_rows::{
 };
 use crate::ui_core::lucide;
 use crate::ui_core::markdown::MdOptions;
+use crate::ui_core::poll_card::{poll_places, PollPlace};
 use crate::ui_core::type_scale::{self, TextRole};
 
 /// Room at the sides of the messages, and above and below them.
@@ -50,6 +60,9 @@ const FAR: f32 = 180.0;
 const KEPT_MESSAGES: usize = 80;
 /// Height the message field will take.
 const COMPOSER_HEIGHT: f32 = 118.0;
+
+/// Most frames spent on bringing a message to the middle.
+const CENTERING_FRAMES: u8 = 8;
 
 /// What stands above the first message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +90,16 @@ pub(super) struct Chat {
     pub latest_outgoing: Option<usize>,
     /// For the first message of a row, the loaded message it answers.
     pub quoted: HashMap<usize, usize>,
+    /// Polls of a group, by the place of the message their card stands under.
+    pub polls: HashMap<usize, PollPlace>,
+    /// Names of the group's members, for its polls.
+    names: Rc<HashMap<String, String>>,
+    /// The highlighted message after a jump.
+    pub jump: Option<JumpTarget>,
+    /// Frames left to bring that message to the middle.
+    centering: u8,
+    /// Draws again when the highlight starts to fade.
+    fades: Option<Task<()>>,
     /// Height assumed for a row not drawn yet, and the list width that was assumed for.
     guess: f32,
     guessed_at: Pixels,
@@ -133,6 +156,11 @@ impl Chat {
             members: MemberLookup::default(),
             latest_outgoing: None,
             quoted: HashMap::new(),
+            polls: HashMap::new(),
+            names: Rc::default(),
+            jump: None,
+            centering: 0,
+            fades: None,
             guess: 0.0,
             guessed_at: px(0.0),
             look: (Look::default(), px(0.0)),
@@ -161,6 +189,8 @@ impl Chat {
             .iter()
             .rposition(|m| m.is_outgoing && !is_system_notice_message(m) && !m.is_blank_placeholder());
         let visible = VisibleRows::tail(thread.messages.len(), self.shown.1);
+        self.polls = if thread.is_group { poll_places(&thread.messages, visible.iter()) } else { HashMap::new() };
+        self.names = if self.polls.is_empty() { Rc::default() } else { Rc::new(self.members.names().clone()) };
         let mut rows = chat_row_specs(&thread.messages, visible, thread.is_group);
         rows.retain(|row| {
             let first = row.messages.first().and_then(|index| thread.messages.get(*index));
@@ -248,6 +278,7 @@ impl Chat {
 
     /// Return to the newest message, over a moment unless animations are off.
     fn go_to_end(&mut self, motion: Motion, now: Instant, window: &Window) {
+        self.centering = 0;
         if motion.enabled() {
             let from = self.above() / pt_px(1.0, window);
             self.scrolled.set(false);
@@ -339,7 +370,11 @@ impl Workspace {
             return column.items_center().child(self.locked_card(cx));
         }
         self.follow_thread(width, window, cx);
-        column.child(self.chat_header(width, window, cx)).child(self.stream(window, cx)).child(composer_place(cx))
+        column
+            .child(self.chat_header(width, window, cx))
+            .children(self.return_bar(window, cx))
+            .child(self.stream(window, cx))
+            .child(composer_place(cx))
     }
 
     /// Bring the message list up to date with the data and the reader.
@@ -360,8 +395,11 @@ impl Workspace {
             self.chat.list.remeasure();
         }
         self.chat.width = width - BAR_ROOM - 2.0 * SIDE;
+        self.follow_jump(cx);
         self.sync_rows();
+        self.load_polls();
         self.chat.guess_heights(window);
+        self.center_target(window, cx);
         self.chat.move_glide(cx.background_executor().now(), window);
         self.count_seen();
         self.reach_older(window);
@@ -552,6 +590,237 @@ impl Workspace {
         ours
     }
 
+    /// Load the polls on screen that are not known yet or that something happened to.
+    fn load_polls(&mut self) {
+        let account = self.stamp();
+        for place in self.chat.polls.values() {
+            if let Some(command) = self.data.poll_wanted(place, &account) {
+                send(command);
+            }
+        }
+    }
+
+    pub(super) fn poll_card(&self, place: &PollPlace, cx: &Context<Self>) -> PollCard {
+        let state = Rc::new(self.data.polls.get(&place.poll_id).cloned().unwrap_or_default());
+        let viewer = PollViewer {
+            uid: self.account.uin.clone(),
+            names: self.chat.names.clone(),
+            now_ms: crate::login::unix_now() * 1000,
+        };
+        let (view, id) = (cx.weak_entity(), place.poll_id.clone());
+        PollCard::new(format!("poll-{id}"), place.question.clone(), state, viewer, move |action, _, cx| {
+            let _ = view.update(cx, |view, cx| {
+                let account = view.stamp();
+                if let Some(command) = view.data.poll_action(id.clone(), action, &account) {
+                    send(command);
+                }
+                cx.notify();
+            });
+        })
+    }
+
+    fn stamp(&self) -> AccountStamp {
+        AccountStamp::new(self.account.uin.clone(), account_epoch())
+    }
+
+    /// A poll came for `origin`.
+    pub fn poll_loaded(
+        &mut self,
+        origin: &AccountStamp,
+        poll_id: String,
+        result: Result<PollDetail, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if result_applies(origin, &self.account.uin, account_epoch()) {
+            self.data.poll_loaded(poll_id, result);
+            cx.notify();
+        }
+    }
+
+    /// The server answered a vote made for `origin`.
+    pub fn poll_voted(
+        &mut self,
+        origin: &AccountStamp,
+        poll_id: String,
+        result: Result<Vec<PollOption>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if result_applies(origin, &self.account.uin, account_epoch()) {
+            cx.emit(WorkspaceEvent::Told(self.data.poll_voted(poll_id, result)));
+            cx.notify();
+        }
+    }
+
+    /// The full card of an official account came for the message `msg_id`.
+    pub fn oa_card_loaded(&mut self, msg_id: &str, card: &OaRichCard, cx: &mut Context<Self>) {
+        pictures::oa_card_came(msg_id, cx);
+        for id in self.data.oa_card_loaded(msg_id, card) {
+            pictures::oa_card_came(&id, cx);
+        }
+        self.chat.changed();
+        cx.notify();
+    }
+
+    /// Goes to the message that `msg` answers.
+    pub(super) fn jumps_to(msg: &ChatMessage, cx: &Context<Self>) -> ClickHandler {
+        let (reference, from) = (message_reply_reference(msg).unwrap_or_default(), msg.id.clone());
+        Self::on_click(cx, move |view, _, cx| view.open_message(&reference, Some(from.clone()), cx))
+    }
+
+    /// Scroll to the message `reference` of the open conversation, reading it from the database when
+    /// it is not loaded. `from`: the message to come back to.
+    fn open_message(&mut self, reference: &str, from: Option<String>, cx: &mut Context<Self>) {
+        let Some(thread) = self.data.selected() else { return };
+        match QuoteIndex::build(&thread.messages).lookup(&thread.messages, reference) {
+            QuoteLookup::Unique(_) => self.start_jump(reference.to_owned(), from),
+            QuoteLookup::Duplicate => cx.emit(WorkspaceEvent::Told(AMBIGUOUS_MESSAGE.to_owned())),
+            QuoteLookup::Missing => {
+                let (id, anchors) = (&thread.id, anchor_ids(&thread.messages));
+                let (epoch, coverage) = (account_epoch(), history_coverage::generation(id));
+                let request = self.jumps.begin(&self.account.uin, id, epoch, coverage, reference, from);
+                send(WorkerCmd::LoadAroundMessage { request, anchors });
+            }
+        }
+        cx.notify();
+    }
+
+    fn start_jump(&mut self, reference: String, from: Option<String>) {
+        const HIGHLIGHT_SECS: u64 = 3;
+        let id = &self.chat.shown.0;
+        if let Some(from) = from.filter(|from| *from != reference) {
+            self.jumps.set_return_point(id, &from);
+        }
+        self.data.quote_jump = Some(QuoteJump::new(id, reference, HIGHLIGHT_SECS));
+        self.chat.glide = None;
+    }
+
+    /// The stored messages around the one looked for came.
+    pub fn around_loaded(&mut self, request: &JumpRequest, outcome: JumpOutcome, cx: &mut Context<Self>) {
+        let Some(id) = self.data.selected().map(|thread| thread.id.clone()) else { return };
+        let coverage = history_coverage::generation(&id);
+        let Some(done) = self.jumps.finish(request, &self.account.uin, &id, account_epoch(), coverage) else { return };
+        match outcome {
+            JumpOutcome::Loaded { thread, .. } => {
+                self.data.add_jump_block(*thread);
+                self.chat.changed();
+                let messages = self.data.selected().map_or(&[][..], |thread| &thread.messages);
+                match QuoteIndex::build(messages).lookup(messages, &done.request.reference) {
+                    QuoteLookup::Unique(_) => self.start_jump(done.request.reference, done.from),
+                    QuoteLookup::Duplicate => cx.emit(WorkspaceEvent::Told(AMBIGUOUS_MESSAGE.to_owned())),
+                    QuoteLookup::Missing => cx.emit(WorkspaceEvent::Told(MISSING_MESSAGE.to_owned())),
+                }
+            }
+            JumpOutcome::Missing => cx.emit(WorkspaceEvent::Told(MISSING_MESSAGE.to_owned())),
+            JumpOutcome::Ambiguous => cx.emit(WorkspaceEvent::Told(AMBIGUOUS_MESSAGE.to_owned())),
+            JumpOutcome::TooFar { target_ts } => cx.emit(WorkspaceEvent::Told(too_far_message(target_ts))),
+            JumpOutcome::Failed => cx.emit(WorkspaceEvent::Warned(FAILED_MESSAGE)),
+        }
+        cx.notify();
+    }
+
+    fn motion(&self, cx: &Context<Self>) -> Motion {
+        let settings = self.settings.read(cx);
+        Motion::new(settings.animations_enabled, settings.normalized_animation_speed())
+    }
+
+    /// Draw the message of a jump, and highlight it until its time is over.
+    fn follow_jump(&mut self, cx: &mut Context<Self>) {
+        let before = self.chat.jump.take();
+        self.chat.jump = self.data.jump_target(self.motion(cx));
+        let Some(target) = self.chat.jump else {
+            self.chat.fades = None;
+            // The reader who ended up at the newest message follows the next ones again.
+            if before.is_some() && self.chat.below() <= px(1.0) {
+                self.chat.list.set_follow_mode(FollowMode::Tail);
+            }
+            return;
+        };
+        if let Some(jump) = self.data.quote_jump.as_mut().filter(|jump| jump.scroll_pending) {
+            jump.scroll_pending = false;
+            self.chat.centering = CENTERING_FRAMES;
+        }
+        let count = self.data.selected().map_or(0, |thread| thread.messages.len());
+        let drawn = render_limit_for_target(self.chat.shown.1, count, target.index);
+        if drawn != self.chat.shown.1 {
+            self.chat.shown.1 = drawn;
+            self.chat.changed();
+        }
+        let wait = Duration::from_secs_f32(target.changes_in.max(0.016));
+        self.chat.fades = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = view.update(cx, |_, cx| cx.notify());
+        }));
+    }
+
+    /// Bring the message of a jump to the middle. The height of the rows around it is only known
+    /// once they were drawn, so this takes a few frames.
+    fn center_target(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chat = &mut self.chat;
+        let Some(target) = chat.jump.filter(|_| chat.centering > 0) else { return };
+        let first = chat.centering == CENTERING_FRAMES;
+        if (chat.scrolled.replace(false) && !first) || chat.list.is_scrollbar_dragging() {
+            chat.centering = 0;
+            return;
+        }
+        let Some(item) = chat.rows.iter().position(|row| row.messages.contains(&target.index)).map(|row| row + 1)
+        else {
+            chat.centering = 0;
+            return;
+        };
+        chat.centering -= 1;
+        if first {
+            chat.list.scroll_to(ListOffset { item_ix: item, offset_in_item: px(0.0) });
+        } else {
+            let view = chat.list.viewport_bounds();
+            let off = chat.list.bounds_for_item(item).map(|row| row.center().y - view.center().y);
+            match off {
+                Some(off) if off.abs() < px(1.0) => chat.centering = 0,
+                Some(off) => chat.list.scroll_by(off),
+                None => {}
+            }
+        }
+        if chat.centering > 0 {
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
+    }
+
+    /// Bar that leads back to where the reader was before a jump.
+    fn return_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        const HINT: &str = "Về lại tin nhắn trước khi nhảy tới tin gốc";
+        self.jumps.return_point(&self.chat.shown.0)?;
+        let pal = palette(cx);
+        let back = Self::on_click(cx, |view, _, cx| {
+            if let Some(point) = view.jumps.take_return_point() {
+                view.open_message(&point.reference, None, cx);
+            }
+        });
+        let back = Press::new("jump-back", "Quay lại chỗ đang đọc")
+            .tooltip(Some(HINT.into()))
+            .on_click(Some(back))
+            .render(window, cx)
+            .px(pt(7.0))
+            .py(pt(3.0))
+            .bg(pal.bg_elevated)
+            .border(pt(1.0))
+            .border_color(pal.border)
+            .role_text(TextRole::Label)
+            .text_color(pal.text_secondary)
+            .child("↩ Quay lại chỗ đang đọc");
+        let hide = Self::on_click(cx, |view, _, cx| {
+            view.jumps.take_return_point();
+            cx.notify();
+        });
+        let hide = Press::new("jump-hide", "Ẩn")
+            .tooltip(Some("Ẩn".into()))
+            .on_click(Some(hide))
+            .render(window, cx)
+            .px(pt(4.0))
+            .text_color(pal.text_muted)
+            .child(icon(lucide::X, type_scale::size(TextRole::Label)));
+        let bar = div().flex().flex_none().items_center().justify_between().w_full().px(pt(SIDE)).py(pt(6.0));
+        Some(bar.bg(pal.bg_sidebar).border(pt(1.0)).border_color(pal.border).child(back).child(hide))
+    }
+
     fn stream(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let area = div().relative().flex_1().min_h_0();
         let state = self.chat.list.clone();
@@ -622,8 +891,7 @@ impl Workspace {
     fn jump_button(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         const SIZE: f32 = 36.0;
         let unit = pt_px(1.0, window);
-        let settings = self.settings.read(cx);
-        let motion = Motion::new(settings.animations_enabled, settings.normalized_animation_speed());
+        let motion = self.motion(cx);
         let wanted = self.chat.below() / unit > FAR;
         let lasts = motion.secs(JUMP_BUTTON_SECS);
         let strength = self.chat.button.progress(wanted, lasts, cx.background_executor().now());
@@ -733,6 +1001,12 @@ impl Workspace {
                     .child("Nhập mã PIN 4 số để mở khoá và xem nội dung."),
             )
             .child(unlock)
+    }
+}
+
+fn send(command: WorkerCmd) {
+    if let Some(tx) = WORKER_TX.get() {
+        let _ = tx.send(command);
     }
 }
 

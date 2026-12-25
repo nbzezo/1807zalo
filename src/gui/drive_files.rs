@@ -441,6 +441,10 @@ impl ZaloGuiApp {
     fn retry_picture(&mut self, key: String, url: String) {
         self.failed_stickers.remove(&key);
         self.loading_stickers.remove(&key);
+        // The server's picture of a pixel or two, which stands for "none".
+        if self.sticker_textures.get(&key).is_some_and(|tex| tex.resolution()[0].min(tex.resolution()[1]) <= 2) {
+            self.sticker_textures.remove(&key);
+        }
         self.request_sticker_image(key, url);
         self.repaint_ctx.request_repaint();
     }

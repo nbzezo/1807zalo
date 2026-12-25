@@ -8,7 +8,10 @@ use gpui::{App, Global, RenderImage};
 
 use crate::app_core::textures::{avatar_key, backup_media_scope, fetch_avatar};
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
+use crate::chat::OaRichCard;
+use crate::location::LocationData;
 use crate::media_resources::{ResourceLru, TEXTURE_BUDGET};
+use crate::ui_core::location_card::{inline_map_key, INLINE_MAP_SIZE, INLINE_MAP_ZOOM};
 use crate::ui_core::reaction_pictures::{emoji_to_tex_key, PICTURES};
 
 /// Pause before a photo that did not load is asked for again, and how often that happens.
@@ -90,6 +93,41 @@ pub(super) fn video_frame(key: String, url: &str, cx: &mut App) -> Shown {
     request(key, || WorkerCmd::FetchVideoThumbnail { scope: backup_media_scope(), key: name, url }, cx)
 }
 
+/// The map around a shared place.
+pub(super) fn map(place: &LocationData, cx: &mut App) -> Shown {
+    let (key, [width, height]) = (inline_map_key(place), INLINE_MAP_SIZE);
+    let command = WorkerCmd::FetchMapPreview {
+        key: key.clone(),
+        lat: place.lat,
+        lon: place.lon,
+        zoom: INLINE_MAP_ZOOM,
+        width,
+        height,
+    };
+    request(key, || command, cx)
+}
+
+fn oa_key(msg_id: &str) -> String {
+    format!("zinst_{msg_id}")
+}
+
+/// Ask for the full card of an official account when `card` is only a part of it. Returns whether
+/// it may still come.
+pub(super) fn wants_oa_card(msg_id: &str, card: &OaRichCard, cx: &mut App) -> bool {
+    let Some(url) = card.zinstant_html_url.clone().filter(|_| card.needs_zinstant_hydrate() && !msg_id.is_empty())
+    else {
+        return false;
+    };
+    let command = || WorkerCmd::FetchZInstantCard { msg_id: msg_id.to_owned(), url, base_card: card.clone() };
+    request(oa_key(msg_id), command, cx);
+    matches!(pictures(cx).kept.get(&oa_key(msg_id)), Some(Picture::Waiting(_)))
+}
+
+/// The full card came. It is not asked for again, even when it shows no more than before.
+pub(super) fn oa_card_came(msg_id: &str, cx: &mut App) {
+    pictures(cx).kept.insert(oa_key(msg_id), Picture::Missing);
+}
+
 /// Whether the picture kept as `key` is not asked for any more.
 pub(super) fn gave_up(key: &str, cx: &App) -> bool {
     cx.try_global::<Pictures>().is_some_and(|all| matches!(all.kept.get(key), Some(Picture::Missing)))
@@ -98,10 +136,13 @@ pub(super) fn gave_up(key: &str, cx: &App) -> bool {
 /// Ask again for a picture that did not load.
 pub(super) fn ask_again(key: &str, cx: &mut App) {
     let kept = &mut pictures(cx).kept;
-    if !matches!(kept.get(key), Some(Picture::Ready(_))) {
-        kept.remove(key);
-        cx.refresh_windows();
+    if matches!(kept.get(key), Some(Picture::Ready(image)) if has_content(image)) {
+        return;
     }
+    if let Some(Picture::Ready(blank)) = kept.remove(key) {
+        cx.drop_image(blank, None);
+    }
+    cx.refresh_windows();
 }
 
 /// Width and height of a picture in pixels.

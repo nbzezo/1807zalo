@@ -200,6 +200,7 @@ impl Shell {
         cx.subscribe_in(&workspace, window, |shell, _, event, window, cx| match event {
             WorkspaceEvent::Missing => shell.toast(MISSING, ToastKind::Info, cx),
             WorkspaceEvent::Told(text) => shell.toast(text.clone(), ToastKind::Info, cx),
+            WorkspaceEvent::Warned(text) => shell.toast(*text, ToastKind::Warning, cx),
             WorkspaceEvent::AskPin(id) => shell.ask_pin(id.clone(), window, cx),
         })
         .detach();
@@ -357,6 +358,20 @@ impl Shell {
                 Err(BackupImageError::Stale) => {}
                 Err(error) => pictures::failed(&key, matches!(error, BackupImageError::Permanent), cx),
             },
+            GuiEvent::MapImageReady { key, image } => pictures::loaded(key, image, cx),
+            GuiEvent::MapImageFailed { key, .. } => pictures::failed(&key, true, cx),
+            GuiEvent::PollDetailLoaded { origin, poll_id, result } => {
+                self.on_loaded(cx, |view, cx| view.poll_loaded(&origin, poll_id, result, cx));
+            }
+            GuiEvent::PollVoted { origin, poll_id, result } => {
+                self.on_loaded(cx, |view, cx| view.poll_voted(&origin, poll_id, result, cx));
+            }
+            GuiEvent::ZInstantCardLoaded { msg_id, card } => {
+                self.on_loaded(cx, |view, cx| view.oa_card_loaded(&msg_id, &card, cx));
+            }
+            GuiEvent::AroundMessageLoaded { request, outcome } => {
+                self.on_loaded(cx, |view, cx| view.around_loaded(&request, outcome, cx));
+            }
             GuiEvent::QrReady { qr_login, qr_image } => {
                 self.on_login(cx, |login, cx| login.qr_ready(qr_login.qr_timeout, qr_image, window, cx));
             }
@@ -402,6 +417,13 @@ impl Shell {
             #[cfg(windows)]
             GuiEvent::SettingsSaveFailed => self.show_error("Không thể lưu cài đặt.", cx),
             _ => {}
+        }
+    }
+
+    /// Hand something the worker loaded to the main screen.
+    fn on_loaded(&self, cx: &mut Context<Self>, change: impl FnOnce(&mut Workspace, &mut Context<Workspace>)) {
+        if let Some(workspace) = &self.workspace {
+            workspace.update(cx, change);
         }
     }
 

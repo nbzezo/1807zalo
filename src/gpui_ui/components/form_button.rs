@@ -167,6 +167,8 @@ impl RenderOnce for FormButton {
             Look::Unready => (pal.bg_hover, pal.text_secondary),
         };
         let size = type_scale::size(self.role);
+        // There the icon is a letter of the text.
+        let low = self.pad_y == 0.0;
         let height = self.height.unwrap_or(size * fonts::line_ratio() + self.pad_y * 2.0);
         Press::new(self.id, self.text.clone())
             .enabled(self.enabled)
@@ -182,7 +184,7 @@ impl RenderOnce for FormButton {
                 None if self.full => el.w_full(),
                 None => el.px(pt(9.0)),
             })
-            .gap(pt(size * 0.5))
+            .gap(pt(size * if low { 0.28 } else { 0.5 }))
             .whitespace_nowrap()
             .role_text(self.role)
             .text_color(self.ink.unwrap_or(ink))
@@ -195,7 +197,7 @@ impl RenderOnce for FormButton {
             .when(self.enabled && self.look == Look::Raised, |el| {
                 el.hover(|style| style.border_color(pal.primary).bg(pal.bg_hover))
             })
-            .children(self.glyph.map(|glyph| icon(glyph, size)))
+            .children(self.glyph.map(|glyph| icon(glyph, size).when(low, |el| el.mt(pt(2.0)))))
             .child(div().child(self.text))
     }
 }

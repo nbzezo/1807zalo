@@ -13,7 +13,8 @@ use gpui::{
 };
 use gpui_component::FocusTrapElement;
 
-use super::popup::{arrow_keys, surface, Close, BORDER, MENU_PAD, MENU_PRIORITY, SCREEN_MARGIN};
+use super::popup::{arrow_keys, surface, BORDER, MENU_PAD, MENU_PRIORITY, SCREEN_MARGIN};
+pub(in crate::gpui_ui) use super::popup::Close;
 use super::press::Press;
 use crate::gpui_ui::text::{icon, sign, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, pt_px, view_size};

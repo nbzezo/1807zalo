@@ -23,6 +23,7 @@ use crate::gpui_ui::components::notice::empty_state;
 use crate::gpui_ui::components::press::ClickHandler;
 use crate::gpui_ui::pictures;
 use crate::gpui_ui::theme::{palette, pt, pt_px, view_size};
+use crate::history_jump::JumpState;
 use crate::labels::LabelSet;
 use crate::login::unix_now;
 use crate::message_search::{search_store, DEBOUNCE_SECS};
@@ -47,6 +48,8 @@ pub enum WorkspaceEvent {
     Missing,
     /// Something the user did, in words for them.
     Told(String),
+    /// Something that went wrong.
+    Warned(&'static str),
     /// The conversation with this id opens only with the PIN of hidden ones.
     AskPin(String),
 }
@@ -127,6 +130,8 @@ pub struct Workspace {
     list_width: Option<f32>,
     nav_slide: Slide,
     pub(super) chat: Chat,
+    /// Jumps to a message that is being read, and the way back.
+    pub(super) jumps: JumpState,
     _subscriptions: [Subscription; 3],
 }
 
@@ -178,6 +183,7 @@ impl Workspace {
             list_width: None,
             nav_slide: Slide::default(),
             chat: Chat::new(cx.background_executor().now()),
+            jumps: JumpState::default(),
             _subscriptions: [typed, entered, changed],
         }
     }

@@ -86,6 +86,11 @@ pub(super) fn solid([r, g, b]: Rgb) -> Hsla {
     Hsla::from_rgba([r, g, b, u8::MAX])
 }
 
+/// Color of a fixed token that may let the background through.
+pub(super) fn see_through(color: Rgba) -> Hsla {
+    Hsla::from_rgba(color)
+}
+
 pub(super) fn white() -> Hsla {
     Hsla::from_rgba([255; 4])
 }
