@@ -8,3 +8,4 @@ pub mod login;
 pub mod messages;
 pub mod stored_list;
 pub mod threads;
+pub mod translations;

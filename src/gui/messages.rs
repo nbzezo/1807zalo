@@ -1,6 +1,12 @@
 use super::*;
 use crate::call_card::{CallCardView, CallOutcome};
-use crate::message_menu::{MenuGroup, MenuRows};
+use crate::ui_core::hover_bar::{
+    has_hover_bar, hover_bar_place, Area, PickerPlace, BAR_BUTTON, BAR_GAP, BAR_PAD, HOVER_BAR, PICKER_PAD, PICKER_SLACK,
+};
+use crate::ui_core::message_menu::{
+    answers_double_click, has_reactions, menu_entries, menu_width, photo_name, MenuChoice, MenuFacts, MenuRows, MenuTone,
+    AUTO_SOURCE, MORE_REACTIONS, REACTION_LIST, TRANSLATE_SOURCES,
+};
 use crate::ui_core::location_card::{
     inline_map_key, inline_map_size, location_width, location_words, text_beside_location, MarkCard, INLINE_MAP_SIZE,
     INLINE_MAP_ZOOM,
@@ -1986,18 +1992,21 @@ pub(super) fn render_message_body(
     if dom_resp.clicked() {
         let _ = open_external_url(&url);
     }
-    dom_resp.context_menu(|ui| {
-        style_context_menu(ui, pal, 164.0);
-        if context_menu_item(ui, Some(lucide::COPY), "Sao chép liên kết", pal, false).clicked() {
-            ui.ctx().copy_text(url.clone());
-            ui.close();
-        }
-    });
+    attach_url_copy_menu(&dom_resp, &url);
 
     body_action
 }
 
+/// `resp` answers this right click with a menu of its own, so the message must not open its menu.
+fn claim_right_click(resp: &egui::Response) {
+    if resp.secondary_clicked() {
+        let now = resp.ctx.input(|i| i.time);
+        resp.ctx.data_mut(|d| d.insert_temp(Id::unique(CLAIMED_RIGHT_CLICK_KEY), now));
+    }
+}
+
 fn attach_url_copy_menu(resp: &egui::Response, url: &str) {
+    claim_right_click(resp);
     let owned = url.to_string();
     resp.context_menu(|ui| {
         let menu_pal = if ui.visuals().dark_mode {
@@ -2168,6 +2177,7 @@ fn render_oa_rich_card(
                     }
                     let mut open_popup = false;
                     let mut print_banner = false;
+                    claim_right_click(&resp);
                     resp.context_menu(|ui| {
                         let menu_pal = if ui.visuals().dark_mode {
                             ThemePalette::built_in(true)
@@ -3757,24 +3767,6 @@ fn render_doc_card(
     action
 }
 
-/// Picture behind "Sao chép tin nhắn" for an image message: `(url, fallback_url)`. Copying such
-/// a message's text would only put the "[Hình ảnh]" placeholder on the clipboard.
-pub(super) fn message_copy_image_target(msg: &ChatMessage) -> Option<(String, Option<String>)> {
-    if is_zalo_photo_message(msg) {
-        if let Some(thumb_url) = photo_primary_url(msg) {
-            return Some((photo_open_target(msg, thumb_url), Some(thumb_url.to_string())));
-        }
-    }
-    if is_zalo_file_or_video_message(msg)
-        && matches!(classify_attachment(msg), Some(AttachmentKind::Image))
-    {
-        if let Some(url) = attachment_download_target(msg) {
-            return Some((url.to_string(), msg.link_thumb.clone()));
-        }
-    }
-    None
-}
-
 /// Address of the photo to show, given the pictures that did not load.
 pub(super) fn photo_effective_url<'a>(
     msg: &'a ChatMessage,
@@ -4149,10 +4141,10 @@ fn render_photo_album_grid(
 fn check_bubble_double_click_reply(
     ui: &egui::Ui,
     bubble_rect: Rect,
+    msg: &ChatMessage,
     has_interactive_card: bool,
-    vanished: bool,
 ) -> bool {
-    if has_interactive_card || vanished {
+    if !answers_double_click(msg, has_interactive_card) {
         return false;
     }
     let (dbl_reply_enabled, modal_open) = ui.ctx().data(|d| {
@@ -4863,12 +4855,12 @@ pub(super) fn render_chat_bubble(
                 if check_bubble_double_click_reply(
                     ui,
                     fr.response.rect,
+                    msg,
                     has_interactive_card,
-                    vanished,
                 ) {
                     return Some(BubbleAction::Reply);
                 }
-                let hover_action = if !vanished && album.len() < 2 {
+                let hover_action = if has_hover_bar(msg, album.len()) {
                     render_hover_reaction_bar(
                         ui,
                         fr.response.rect,
@@ -5079,12 +5071,12 @@ pub(super) fn render_chat_bubble(
                 if check_bubble_double_click_reply(
                     ui,
                     fr.response.rect,
+                    msg,
                     has_interactive_card,
-                    vanished,
                 ) {
                     return Some(BubbleAction::Reply);
                 }
-                let hover_action = if !vanished && album.len() < 2 {
+                let hover_action = if has_hover_bar(msg, album.len()) {
                     render_hover_reaction_bar(
                         ui,
                         fr.response.rect,
@@ -5314,84 +5306,12 @@ fn menu_text_item(ui: &mut egui::Ui, label: &str, text_color: Color32) -> egui::
 }
 
 const BUBBLE_CTX_MENU_KEY: &str = "active_bubble_context_menu";
+const CLAIMED_RIGHT_CLICK_KEY: &str = "bubble_claimed_right_click";
 /// Temp flag set while multi-select mode is on; bubbles then open no context menu.
 pub(super) const MULTI_SELECT_ACTIVE_KEY: &str = "chat_multi_select_active";
 const BUBBLE_CTX_OPEN_TIME_KEY: &str = "bubble_context_menu_open_time";
 const BUBBLE_TRANSLATE_SUB_KEY: &str = "bubble_translate_submenu";
 const BUBBLE_FLYOUT_RECT_KEY: &str = "bubble_translate_flyout_rect";
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct ContextMenuMetrics {
-    inner_w: f32,
-    outer_w: f32,
-    outer_h: f32,
-    rows: MenuRows,
-}
-
-/// Compute context menu dimensions from rendered rows alone so hover flyouts never shift size.
-fn compute_context_menu_metrics(
-    msg: &ChatMessage,
-    now_ms: i64,
-    note_open: bool,
-) -> ContextMenuMetrics {
-    let has_reactions = !msg.reaction_summaries.is_empty() || !msg.reactions.is_empty();
-    let inner_w = if has_reactions { 220.0_f32 } else { 196.0_f32 };
-    let rows = context_menu_rows(msg, now_ms, note_open);
-    ContextMenuMetrics {
-        inner_w,
-        outer_w: inner_w + 22.0,
-        outer_h: rows.outer_height(),
-        rows,
-    }
-}
-
-/// Count the rows `bubble_context_menu` draws in each group; keep both in step.
-fn context_menu_rows(msg: &ChatMessage, now_ms: i64, note_open: bool) -> MenuRows {
-    let vanished = msg.text.trim() == crate::chat::VANISH_EXPIRED_TEXT;
-    let has_reactions = !msg.reaction_summaries.is_empty() || !msg.reactions.is_empty();
-    // Pin and save; multi-select and delete.
-    let mut rows = MenuRows { keep: 2, manage: 2, ..MenuRows::default() };
-    if crate::chat::can_edit_message(msg, now_ms) && crate::outgoing::can_edit(msg) {
-        rows.quick += 1;
-    }
-    if msg.is_outgoing && msg.edited {
-        rows.manage += 1;
-    }
-    if vanished {
-        return rows;
-    }
-    rows.quick += 3 + usize::from(has_reactions) + usize::from(!msg.text.trim().is_empty());
-    if msg.resolved_location().is_some() {
-        rows.content += 3;
-    }
-    if is_zalo_photo_message(msg) && photo_primary_url(msg).is_some() {
-        rows.content += 3;
-    }
-    if is_zalo_file_or_video_message(msg) && attachment_download_target(msg).is_some() {
-        let kind = classify_attachment(msg);
-        if msg.link_url.as_deref().is_some_and(|url| !url.is_empty())
-            && matches!(kind, Some(AttachmentKind::Voice | AttachmentKind::Audio))
-        {
-            rows.content += 1;
-        }
-        if matches!(kind, Some(AttachmentKind::Image)) {
-            rows.content += 1;
-        }
-        rows.content += 2;
-    }
-    rows.keep += 1;
-    rows.create += 1;
-    if !crate::note_message::unavailable(msg) {
-        rows.create += 3 + usize::from(note_open);
-    }
-    if msg.is_outgoing
-        && msg.text.trim() != "[Tin nhắn đã thu hồi]"
-        && !msg.text.starts_with("[Đã thu hồi]")
-    {
-        rows.manage += 1;
-    }
-    rows
-}
 
 /// Clamp the context menu position within `screen` using its full outer width and height.
 fn clamp_context_menu_pos(menu_pos: Pos2, screen: Rect, outer_w: f32, outer_h: f32) -> Pos2 {
@@ -5534,11 +5454,89 @@ fn open_bubble_context_menu(
     ctx.request_repaint();
 }
 
+/// What a click on a row of the menu of `msg` does. Rows that need nothing else are done here.
+fn choose_menu_row(
+    ctx: &egui::Context,
+    choice: &MenuChoice,
+    msg: &ChatMessage,
+    sender: &str,
+) -> Option<BubbleAction> {
+    let action = match choice.clone() {
+        MenuChoice::ClearReaction => BubbleAction::React(crate::chat::CLEAR_REACTION_CODE),
+        MenuChoice::Reply => BubbleAction::Reply,
+        MenuChoice::Forward => BubbleAction::Forward,
+        MenuChoice::CopyText => {
+            ctx.copy_text(msg.text.clone());
+            return None;
+        }
+        MenuChoice::CopyImage { url, fallback_url } => BubbleAction::CopyImage { url, fallback_url },
+        MenuChoice::Edit => BubbleAction::EditMessage,
+        MenuChoice::HideTranslation => BubbleAction::Translate,
+        MenuChoice::Translating => return None,
+        MenuChoice::Translate => BubbleAction::TranslateFrom(AUTO_SOURCE),
+        MenuChoice::ShowMap => {
+            let place = msg.resolved_location()?;
+            BubbleAction::OpenMapPopup {
+                lat: place.lat,
+                lon: place.lon,
+                title: place.label.clone(),
+                address: place.address.clone(),
+                sender: if msg.is_outgoing { "Tôi" } else { sender }.to_string(),
+                time: msg.time.clone(),
+            }
+        }
+        MenuChoice::OpenGoogleMaps => {
+            let place = msg.resolved_location()?;
+            let _ = open_external_url(&crate::location::google_maps_url(place.lat, place.lon));
+            return None;
+        }
+        MenuChoice::CopyCoords => {
+            let place = msg.resolved_location()?;
+            ctx.copy_text(crate::location::format_coords(place.lat, place.lon));
+            return None;
+        }
+        MenuChoice::ShowPhoto => {
+            let thumb_url = photo_primary_url(msg)?;
+            BubbleAction::OpenImagePopup {
+                tex_key: crate::gui::thumb_cache_key(thumb_url),
+                full_url: photo_open_target(msg, thumb_url),
+                title: photo_name(msg),
+                sender: if msg.is_outgoing { "Bạn".to_string() } else { msg.sender.clone() },
+                time: msg.time.clone(),
+            }
+        }
+        MenuChoice::SaveMedia { url, file_name } => BubbleAction::SaveMedia { url, file_name },
+        MenuChoice::Print { url, fallback_url, title } => BubbleAction::PrintImage { url, fallback_url, title },
+        MenuChoice::PlayVoice { url, file_name } => {
+            BubbleAction::PlayVoice { url, file_name, msg_id: msg.id.clone() }
+        }
+        MenuChoice::RevealFile { url, file_name, is_media } => {
+            BubbleAction::RevealFile { url, file_name, is_media }
+        }
+        MenuChoice::SaveFileAs { url, file_name } => BubbleAction::SaveFileAs { url, file_name },
+        MenuChoice::UploadToDrive => BubbleAction::UploadToDrive,
+        MenuChoice::FetchAndKeep => BubbleAction::FetchAndKeep,
+        MenuChoice::KeepOnMachine(keep) => BubbleAction::KeepOnMachine(keep),
+        MenuChoice::TogglePin => BubbleAction::TogglePin,
+        MenuChoice::ToggleStar => BubbleAction::ToggleStar,
+        MenuChoice::Remind => BubbleAction::RemindMessage,
+        MenuChoice::AddToNote => BubbleAction::AddToNote,
+        MenuChoice::QuoteToNote => BubbleAction::QuoteToNote,
+        MenuChoice::CreateTask(kind) => BubbleAction::CreateTask(kind),
+        MenuChoice::ScheduleReminder => BubbleAction::ScheduleReminder,
+        MenuChoice::StartMultiSelect => BubbleAction::StartMultiSelect,
+        MenuChoice::ShowEditHistory => BubbleAction::ShowEditHistory,
+        MenuChoice::Recall => BubbleAction::RecallForEveryone,
+        MenuChoice::DeleteForMe => BubbleAction::DeleteForMe,
+    };
+    Some(action)
+}
+
 pub(super) fn bubble_context_menu(
     ui: &mut egui::Ui,
     bubble: &egui::Response,
     msg: &ChatMessage,
-    (idx, _display_sender): (usize, &str),
+    (idx, sender): (usize, &str),
     pal: &ThemePalette,
     emoji_textures: &HashMap<String, TextureHandle>,
     pending_translate: bool,
@@ -5564,7 +5562,8 @@ pub(super) fn bubble_context_menu(
         .ctx()
         .data(|d| d.get_temp::<bool>(Id::unique(MULTI_SELECT_ACTIVE_KEY)))
         .unwrap_or(false);
-    if in_bubble && secondary_clicked && !selecting {
+    let claimed: Option<f64> = ui.ctx().data(|d| d.get_temp(Id::unique(CLAIMED_RIGHT_CLICK_KEY)));
+    if in_bubble && secondary_clicked && !selecting && claimed != Some(current_time) {
         let click_pos = pointer_pos.unwrap_or(bubble.rect.left_top());
         open_bubble_context_menu(ui.ctx(), this_key.clone(), click_pos, idx, current_time);
     }
@@ -5574,23 +5573,25 @@ pub(super) fn bubble_context_menu(
     let mut action = None;
     let mut close_menu = false;
 
-    let has_reactions = !msg.reaction_summaries.is_empty() || !msg.reactions.is_empty();
-    let now_ms = crate::login::unix_now() * 1000;
-    let note_open = ui
-        .ctx()
-        .data(|d| d.get_temp::<bool>(Id::unique(super::personal_notes::NOTE_OPEN_FLAG)))
-        .unwrap_or(false);
-    let can_upload = msg.text.trim() != crate::chat::VANISH_EXPIRED_TEXT
-        && crate::gui::drive_files::is_uploadable(ui.ctx(), &msg.id);
-    let mut metrics = compute_context_menu_metrics(msg, now_ms, note_open);
-    let kept = crate::gui::drive_files::kept_here(ui.ctx(), &msg.id);
-    let fetch_and_keep = kept.is_none() && crate::gui::drive_files::is_on_drive(ui.ctx(), &msg.id);
-    metrics.rows.content += usize::from(can_upload) + usize::from(kept.is_some() || fetch_and_keep);
-    metrics.outer_h = metrics.rows.outer_height();
-    let rows = metrics.rows;
+    let has_reactions = has_reactions(msg);
+    let entries = menu_entries(
+        msg,
+        MenuFacts {
+            now_ms: crate::login::unix_now() * 1000,
+            note_open: ui
+                .ctx()
+                .data(|d| d.get_temp::<bool>(Id::unique(super::personal_notes::NOTE_OPEN_FLAG)))
+                .unwrap_or(false),
+            translating: pending_translate,
+            uploadable: crate::gui::drive_files::is_uploadable(ui.ctx(), &msg.id),
+            on_drive: crate::gui::drive_files::is_on_drive(ui.ctx(), &msg.id),
+            kept: crate::gui::drive_files::kept_here(ui.ctx(), &msg.id),
+        },
+    );
+    let rows = MenuRows::count(&entries);
     let screen = ui.ctx().content_rect();
-    let menu_w = metrics.inner_w;
-    let pos = clamp_context_menu_pos(menu_pos, screen, metrics.outer_w, metrics.outer_h);
+    let menu_w = menu_width(msg);
+    let pos = clamp_context_menu_pos(menu_pos, screen, menu_w + 20.0, rows.outer_height());
     let open_time: f64 = ui.ctx().data(|d| d.get_temp(open_time_key)).unwrap_or(0.0);
     let (age, scale) = (current_time - open_time, super::theme::animation_scale(ui));
     if crate::chat_motion::menu_moving(REACTION_LIST.len(), age, scale) {
@@ -5627,9 +5628,6 @@ pub(super) fn bubble_context_menu(
                         w.active.bg_stroke = Stroke::NONE;
                     }
 
-                    // Tin đã biến mất: vô hiệu mọi thao tác media/link (chỉ cho xoá).
-                    let vanished =
-                        msg.text.trim() == crate::chat::VANISH_EXPIRED_TEXT;
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(4.0, 0.0);
                         for (i, &(code, key, tooltip)) in REACTION_LIST.iter().enumerate() {
@@ -5676,73 +5674,28 @@ pub(super) fn bubble_context_menu(
                             }
                         }
                     });
-                    if rows.divider_before(MenuGroup::Quick) {
-                        ui.separator();
-                    }
-                    if has_reactions
-                        && !vanished
-                        && menu_item(ui, lucide::X, "Bỏ thả cảm xúc", pal.danger_text).clicked()
-                    {
-                        action = Some(BubbleAction::React(crate::chat::CLEAR_REACTION_CODE));
-                        close_menu = true;
-                    }
-                    if !vanished
-                        && menu_item(ui, lucide::QUOTE, "Trả lời", pal.text_primary).clicked()
-                    {
-                        action = Some(BubbleAction::Reply);
-                        close_menu = true;
-                    }
-
-                    if !vanished
-                        && menu_item(ui, lucide::FORWARD, "Chia sẻ", pal.text_primary).clicked()
-                    {
-                        action = Some(BubbleAction::Forward);
-                        close_menu = true;
-                    }
-
-                    // Photos copy the image itself, so the label says so.
-                    let copy_label = if message_copy_image_target(msg).is_some() {
-                        "Sao chép ảnh"
-                    } else {
-                        "Sao chép tin nhắn"
-                    };
-                    if !vanished
-                        && menu_item(ui, lucide::COPY, copy_label, pal.text_primary)
-                            .clicked()
-                    {
-                        if let Some((url, fallback_url)) = message_copy_image_target(msg) {
-                            action = Some(BubbleAction::CopyImage { url, fallback_url });
-                        } else {
-                            ui.ctx().copy_text(msg.text.clone());
+                    let mut group = None;
+                    for entry in &entries {
+                        if group != Some(entry.group) {
+                            group = Some(entry.group);
+                            ui.separator();
                         }
-                        close_menu = true;
-                    }
-                    // Editing is recall plus resend: the other side sees a recall and a new message.
-                    if crate::chat::can_edit_message(msg, now_ms)
-                        && crate::outgoing::can_edit(msg)
-                        && menu_item(ui, lucide::SLIDERS, "Sửa", pal.text_primary).clicked()
-                    {
-                        action = Some(BubbleAction::EditMessage);
-                        close_menu = true;
-                    }
-                    // Click translates with auto-detect; hover picks the source language.
-                    if !vanished && !msg.text.trim().is_empty() {
-                        if msg.translation.is_some() {
-                            if menu_item(ui, lucide::GLOBE, "Ẩn bản dịch", pal.text_primary)
-                                .clicked()
-                            {
-                                action = Some(BubbleAction::Translate);
-                                close_menu = true;
-                            }
-                        } else if pending_translate {
-                            ui.add_enabled_ui(false, |ui| {
-                                menu_item(ui, lucide::GLOBE, "Đang dịch…", pal.text_muted);
-                            });
-                        } else {
+                        let color = match entry.tone {
+                            MenuTone::Plain => pal.text_primary,
+                            MenuTone::Muted => pal.text_muted,
+                            MenuTone::Warning => pal.warning,
+                            MenuTone::Danger => pal.danger_text,
+                        };
+                        let resp = ui
+                            .add_enabled_ui(entry.choice != MenuChoice::Translating, |ui| {
+                                menu_item(ui, entry.glyph, &entry.label, color)
+                            })
+                            .inner;
+                        // Click translates with auto-detect; hover picks the source language.
+                        if entry.choice == MenuChoice::Translate {
                             let sub_open: bool = ui
                                 .ctx()
                                 .data(|d| d.get_temp(translate_sub_key).unwrap_or(false));
-                            let resp = menu_item(ui, lucide::GLOBE, "Dịch tin nhắn", pal.text_primary);
                             if sub_open && !resp.hovered() {
                                 // Keep the row highlighted while its flyout is open.
                                 ui.painter().rect_filled(
@@ -5750,7 +5703,7 @@ pub(super) fn bubble_context_menu(
                                     CornerRadius::same(6),
                                     ui.visuals().widgets.hovered.weak_bg_fill,
                                 );
-                                menu_item_paint(ui, resp.rect, lucide::GLOBE, "Dịch tin nhắn", pal.text_primary);
+                                menu_item_paint(ui, resp.rect, entry.glyph, &entry.label, color);
                             }
                             ui.painter().text(
                                 Pos2::new(resp.rect.right() - 12.0, resp.rect.center().y),
@@ -5759,10 +5712,6 @@ pub(super) fn bubble_context_menu(
                                 icon_font(12.0),
                                 pal.text_muted,
                             );
-                            if resp.clicked() {
-                                action = Some(BubbleAction::TranslateFrom("auto"));
-                                close_menu = true;
-                            }
                             // Hover opens the source-language flyout beside the menu.
                             if resp.hovered() {
                                 translate_hovered = true;
@@ -5772,313 +5721,10 @@ pub(super) fn bubble_context_menu(
                             }
                             translate_row = Some(resp.rect);
                         }
-                    }
-
-                    if rows.divider_before(MenuGroup::Content) {
-                        ui.separator();
-                    }
-                    if !vanished {
-                        if let Some(loc) = msg.resolved_location() {
-                            if menu_item(ui, lucide::GLOBE, "Xem bản đồ phóng to", pal.text_primary)
-                                .clicked()
-                            {
-                                action = Some(BubbleAction::OpenMapPopup {
-                                    lat: loc.lat,
-                                    lon: loc.lon,
-                                    title: loc.label.clone(),
-                                    address: loc.address.clone(),
-                                    sender: if msg.is_outgoing {
-                                        "Tôi".to_string()
-                                    } else {
-                                        _display_sender.to_string()
-                                    },
-                                    time: msg.time.clone(),
-                                });
-                                close_menu = true;
-                            }
-                            if menu_item(
-                                ui,
-                                lucide::EXTERNAL_LINK,
-                                "Mở trên Google Maps",
-                                pal.text_primary,
-                            )
-                            .clicked()
-                            {
-                                let _ = open_external_url(&crate::location::google_maps_url(
-                                    loc.lat, loc.lon,
-                                ));
-                                close_menu = true;
-                            }
-                            if menu_item(ui, lucide::COPY, "Sao chép tọa độ", pal.text_primary)
-                                .clicked()
-                            {
-                                ui.ctx()
-                                    .copy_text(crate::location::format_coords(loc.lat, loc.lon));
-                                close_menu = true;
-                            }
-                        }
-                    }
-                    if !vanished && is_zalo_photo_message(msg) {
-                        if let Some(thumb_url) = photo_primary_url(msg) {
-                            let photo_title = msg
-                                .link_title
-                                .clone()
-                                .filter(|t| {
-                                    !t.is_empty()
-                                        && !t.starts_with("http://")
-                                        && !t.starts_with("https://")
-                                })
-                                .unwrap_or_else(|| "Hình ảnh".to_string());
-                            if menu_item(ui, lucide::EYE, "Xem ảnh phóng to", pal.text_primary)
-                                .clicked()
-                            {
-                                action = Some(BubbleAction::OpenImagePopup {
-                                    tex_key: crate::gui::thumb_cache_key(thumb_url),
-                                    full_url: photo_open_target(msg, thumb_url),
-                                    title: photo_title.clone(),
-                                    sender: if msg.is_outgoing {
-                                        "Bạn".to_string()
-                                    } else {
-                                        msg.sender.clone()
-                                    },
-                                    time: msg.time.clone(),
-                                });
-                                close_menu = true;
-                            }
-                            if menu_item(ui, lucide::DOWNLOAD, "Tải ảnh về máy", pal.text_primary)
-                                .clicked()
-                            {
-                                action = Some(BubbleAction::SaveMedia {
-                                    url: photo_open_target(msg, thumb_url),
-                                    file_name: msg.link_title.clone().unwrap_or_default(),
-                                });
-                                close_menu = true;
-                            }
-                            if menu_item(ui, lucide::PRINTER, "In ảnh…", pal.text_primary)
-                                .clicked()
-                            {
-                                action = Some(BubbleAction::PrintImage {
-                                    url: photo_open_target(msg, thumb_url),
-                                    fallback_url: Some(thumb_url.to_string()),
-                                    title: photo_title,
-                                });
-                                close_menu = true;
-                            }
-                        }
-                    }
-
-                    // File, video and voice actions.
-                    if !vanished && is_zalo_file_or_video_message(msg) {
-                        if let Some(url) = attachment_download_target(msg) {
-                            let resolved_name = crate::chat::resolve_attachment_file_name(
-                                msg.link_title.as_deref(),
-                                msg.text.trim(),
-                                msg.link_url.as_deref().unwrap_or_default(),
-                            );
-                            let label = if resolved_name.chars().count() > 18 {
-                                format!("Lưu \"{}…\"", truncate_chars(&resolved_name, 16))
-                            } else {
-                                format!("Lưu \"{resolved_name}\"")
-                            };
-                            if let Some(remote_url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
-                                if matches!(
-                                    classify_attachment(msg),
-                                    Some(AttachmentKind::Voice | AttachmentKind::Audio)
-                                ) && menu_item(ui, lucide::MIC, "Nghe tin nhắn thoại", pal.text_primary)
-                                    .clicked()
-                                {
-                                    action = Some(BubbleAction::PlayVoice {
-                                        url: msg
-                                            .voice_playback_url()
-                                            .unwrap_or_else(|| remote_url.to_string()),
-                                        file_name: resolved_name.clone(),
-                                        msg_id: msg.id.clone(),
-                                    });
-                                    close_menu = true;
-                                }
-                            }
-                            // Photos and videos go to the OS Downloads folder; other files keep
-                            // the configurable per-account download folder.
-                            let att_kind = classify_attachment(msg);
-                            let is_media = matches!(
-                                att_kind,
-                                Some(AttachmentKind::Image | AttachmentKind::Video)
-                            );
-                            if matches!(att_kind, Some(AttachmentKind::Image))
-                                && menu_item(ui, lucide::PRINTER, "In ảnh…", pal.text_primary)
-                                    .clicked()
-                            {
-                                action = Some(BubbleAction::PrintImage {
-                                    url: url.to_string(),
-                                    fallback_url: msg.link_thumb.clone(),
-                                    title: resolved_name.clone(),
-                                });
-                                close_menu = true;
-                            }
-                            if menu_item(ui, lucide::FOLDER_OPEN, "Mở thư mục", pal.text_primary)
-                                .clicked()
-                            {
-                                action = Some(BubbleAction::RevealFile {
-                                    url: url.to_string(),
-                                    file_name: resolved_name.clone(),
-                                    is_media,
-                                });
-                                close_menu = true;
-                            }
-                            if is_media {
-                                if menu_item(ui, lucide::DOWNLOAD, "Tải về máy", pal.text_primary)
-                                    .clicked()
-                                {
-                                    action = Some(BubbleAction::SaveMedia {
-                                        url: url.to_string(),
-                                        file_name: resolved_name,
-                                    });
-                                    close_menu = true;
-                                }
-                            } else if menu_item(ui, lucide::PAPERCLIP, &label, pal.text_primary)
-                                .clicked()
-                            {
-                                action = Some(BubbleAction::SaveFileAs {
-                                    url: url.to_string(),
-                                    file_name: resolved_name,
-                                });
-                                close_menu = true;
-                            }
-                        }
-                    }
-
-                    if can_upload
-                        && menu_item(ui, lucide::CLOUD, "Tải lên Drive ngay", pal.text_primary).clicked()
-                    {
-                        action = Some(BubbleAction::UploadToDrive);
-                        close_menu = true;
-                    }
-                    if fetch_and_keep
-                        && menu_item(ui, lucide::HARD_DRIVE, "Tải về và luôn giữ trên máy", pal.text_primary).clicked()
-                    {
-                        action = Some(BubbleAction::FetchAndKeep);
-                        close_menu = true;
-                    }
-                    if let Some(kept) = kept {
-                        let label = if kept { "Bỏ luôn giữ trên máy" } else { "Luôn giữ trên máy" };
-                        if menu_item(ui, lucide::HARD_DRIVE, label, pal.text_primary).clicked() {
-                            action = Some(BubbleAction::KeepOnMachine(!kept));
+                        if resp.clicked() {
+                            action = choose_menu_row(ui.ctx(), &entry.choice, msg, sender);
                             close_menu = true;
                         }
-                    }
-
-                    if rows.divider_before(MenuGroup::Keep) {
-                        ui.separator();
-                    }
-                    let pin_label = if msg.is_pinned {
-                        "Bỏ ghim tin nhắn"
-                    } else {
-                        "Ghim tin nhắn"
-                    };
-                    if menu_item(ui, lucide::PIN, pin_label, pal.text_primary).clicked() {
-                        action = Some(BubbleAction::TogglePin);
-                        close_menu = true;
-                    }
-
-                    let star_label = if msg.is_starred {
-                        "Bỏ lưu tin nhắn"
-                    } else {
-                        "Lưu tin nhắn"
-                    };
-                    if menu_item(ui, lucide::STAR, star_label, pal.text_primary).clicked() {
-                        action = Some(BubbleAction::ToggleStar);
-                        close_menu = true;
-                    }
-
-                    if !vanished
-                        && menu_item(ui, lucide::BELL, "Nhắc tôi về tin này", pal.text_primary)
-                            .clicked()
-                    {
-                        action = Some(BubbleAction::RemindMessage);
-                        close_menu = true;
-                    }
-
-                    if rows.divider_before(MenuGroup::Create) {
-                        ui.separator();
-                    }
-                    if !vanished && !crate::note_message::unavailable(msg)
-                        && menu_item(ui, lucide::FILE_TEXT, "Thêm vào ghi chú", pal.text_primary).clicked()
-                    {
-                        action = Some(BubbleAction::AddToNote);
-                        close_menu = true;
-                    }
-
-                    if note_open && !vanished && !crate::note_message::unavailable(msg)
-                        && menu_item(ui, lucide::MESSAGE_SQUARE, "Trích vào ghi chú đang mở", pal.text_primary).clicked()
-                    {
-                        action = Some(BubbleAction::QuoteToNote);
-                        close_menu = true;
-                    }
-
-                    if !vanished && !crate::note_message::unavailable(msg) {
-                        for (kind, icon, label) in [
-                            (crate::personal_tasks::TaskKind::Work, lucide::SQUARE_CHECK, "Tạo công việc"),
-                            (crate::personal_tasks::TaskKind::Appointment, lucide::CALENDAR, "Tạo lịch hẹn"),
-                        ] {
-                            if menu_item(ui, icon, label, pal.text_primary).clicked() {
-                                action = Some(BubbleAction::CreateTask(kind));
-                                close_menu = true;
-                            }
-                        }
-                    }
-
-                    // Sends a message to this chat later, unlike the private reminder above.
-                    if !vanished
-                        && menu_item(ui, lucide::CLOCK, "Hẹn giờ gửi tin nhắc…", pal.text_primary)
-                            .clicked()
-                    {
-                        action = Some(BubbleAction::ScheduleReminder);
-                        close_menu = true;
-                    }
-
-                    if rows.divider_before(MenuGroup::Manage) {
-                        ui.separator();
-                    }
-                    if menu_item(ui, lucide::LIST_CHECKS, "Chọn nhiều tin nhắn", pal.text_primary)
-                        .clicked()
-                    {
-                        action = Some(BubbleAction::StartMultiSelect);
-                        close_menu = true;
-                    }
-                    if msg.is_outgoing
-                        && msg.edited
-                        && menu_item(
-                            ui,
-                            lucide::HISTORY,
-                            "Xem lịch sử sửa",
-                            pal.text_primary,
-                        )
-                        .clicked()
-                    {
-                        action = Some(BubbleAction::ShowEditHistory);
-                        close_menu = true;
-                    }
-                    if !vanished
-                        && msg.is_outgoing
-                        && msg.text.trim() != "[Tin nhắn đã thu hồi]"
-                        && !msg.text.starts_with("[Đã thu hồi]")
-                        && menu_item(ui, lucide::BAN, "Thu hồi", pal.warning)
-                            .clicked()
-                        {
-                            action = Some(BubbleAction::RecallForEveryone);
-                            close_menu = true;
-                        }
-
-                    if menu_item(
-                        ui,
-                        lucide::TRASH_2,
-                        "Xóa chỉ ở phía tôi",
-                        pal.danger_text,
-                    )
-                    .clicked()
-                    {
-                        action = Some(BubbleAction::DeleteForMe);
-                        close_menu = true;
                     }
                 });
             frame_resp.response.rect
@@ -6155,17 +5801,7 @@ pub(super) fn bubble_context_menu(
                                     .role(TextRole::Caption)
                                     .color(pal.text_muted),
                             );
-                            for (code, label) in [
-                                ("auto", "Tự động nhận diện"),
-                                ("en", "Tiếng Anh"),
-                                ("zh", "Tiếng Trung"),
-                                ("ja", "Tiếng Nhật"),
-                                ("ko", "Tiếng Hàn"),
-                                ("fr", "Tiếng Pháp"),
-                                ("es", "Tây Ban Nha"),
-                                ("de", "Tiếng Đức"),
-                                ("ru", "Tiếng Nga"),
-                            ] {
+                            for (code, label) in TRANSLATE_SOURCES {
                                 if menu_text_item(ui, label, pal.text_primary).clicked() {
                                     action = Some(BubbleAction::TranslateFrom(code));
                                     close_menu = true;
@@ -6404,47 +6040,9 @@ pub(super) fn render_hover_reaction_bar(
         return None;
     }
 
-    let bar_w = 119.0_f32;
-    let bar_h = 28.0_f32;
-
+    let (bar_w, bar_h) = HOVER_BAR;
     let bounds = ui.clip_rect().intersect(ui.ctx().content_rect());
-    let clip_right = bounds.right();
-    let clip_left = bounds.left();
-    let lo = clip_left + 8.0;
-    let hi = (clip_right - bar_w - 8.0).max(lo);
-    let side_gap = 6.0_f32;
-    let fits_left = outgoing && bubble_rect.left() - side_gap - bar_w >= lo;
-    let fits_right = !outgoing && bubble_rect.right() + side_gap + bar_w <= clip_right - 8.0;
-
-    let (x, y) = if fits_left {
-        (
-            bubble_rect.left() - side_gap - bar_w,
-            (bubble_rect.center().y - bar_h * 0.5).clamp(
-                bounds.top() + 4.0,
-                (bounds.bottom() - bar_h - 4.0).max(bounds.top() + 4.0),
-            ),
-        )
-    } else if fits_right {
-        (
-            bubble_rect.right() + side_gap,
-            (bubble_rect.center().y - bar_h * 0.5).clamp(
-                bounds.top() + 4.0,
-                (bounds.bottom() - bar_h - 4.0).max(bounds.top() + 4.0),
-            ),
-        )
-    } else {
-        let fx = (bubble_rect.right() - bar_w).clamp(lo, hi);
-        let top = bounds.top() + 4.0;
-        let bottom = (bounds.bottom() - bar_h - 4.0).max(top);
-        let fy = if bubble_rect.top() >= bar_h + 6.0 {
-            (bubble_rect.top() - bar_h - 4.0).clamp(top, bottom)
-        } else {
-            (bubble_rect.top() + 6.0).clamp(top, bottom)
-        };
-        (fx, fy)
-    };
-
-    let bar_rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(bar_w, bar_h));
+    let bar_rect = rect_of(hover_bar_place(area_of(bubble_rect), area_of(bounds), outgoing));
     // The unified hover zone covers both the message bubble and the floating bar + 10px buffer
     let hover_zone = bubble_rect.union(bar_rect).expand2(Vec2::new(10.0, 10.0));
 
@@ -6453,7 +6051,7 @@ pub(super) fn render_hover_reaction_bar(
         .ctx()
         .data(|d| d.get_temp::<(String, bool)>(picker_id))
         .and_then(|(key, expanded)| (key == msg_key).then_some(expanded));
-    let picker = picker_open.map(|expanded| ReactionPicker::place(bar_rect, bounds, expanded));
+    let picker = picker_open.map(|expanded| ReactionPicker::new(bar_rect, bounds, expanded));
     let picker_layer_id = egui::LayerId::new(egui::Order::Foreground, Id::unique(REACTION_PICKER_AREA));
     let bar_area_id = Id::unique(("hover_reaction_bar", idx, msg.ts, &msg.id));
     let bar_layer_id = egui::LayerId::new(egui::Order::Foreground, bar_area_id);
@@ -6466,7 +6064,7 @@ pub(super) fn render_hover_reaction_bar(
     let pointer_hits_chat_or_bar =
         top_layer.is_none_or(|l| l == ui.layer_id() || l == bar_layer_id);
     let in_picker = picker.as_ref().is_some_and(|picker| {
-        pointer_pos.is_some_and(|p| picker.rect.expand(REACTION_PICKER_SLACK).contains(p))
+        pointer_pos.is_some_and(|p| picker.rect.expand(PICKER_SLACK).contains(p))
             && (pointer_hits_chat_or_bar || top_layer == Some(picker_layer_id))
     });
     let in_hover_zone = in_picker
@@ -6522,9 +6120,9 @@ pub(super) fn render_hover_reaction_bar(
     egui::Area::new(bar_area_id)
         .order(egui::Order::Foreground)
         .movable(false)
-        .default_pos(Pos2::new(x, y))
+        .default_pos(bar_rect.min)
         .default_size(Vec2::new(bar_w, bar_h))
-        .fixed_pos(Pos2::new(x, y))
+        .fixed_pos(bar_rect.min)
         .show(ui.ctx(), |ui| {
             egui::Frame::new()
                 .fill(pal.bg_popover)
@@ -6536,14 +6134,14 @@ pub(super) fn render_hover_reaction_bar(
                     spread: 0,
                     color: Color32::from_black_alpha(if pal.is_dark { 100 } else { 28 }),
                 })
-                .inner_margin(Margin::symmetric(5, 2))
+                .inner_margin(Margin::symmetric(BAR_PAD.0 as i8, BAR_PAD.1 as i8))
                 .stroke_inside()
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(3.0, 0.0);
+                        ui.spacing_mut().item_spacing = Vec2::new(BAR_GAP, 0.0);
 
                         let (h_rect, h_resp) =
-                            ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+                            ui.allocate_exact_size(Vec2::splat(BAR_BUTTON), Sense::click());
                         on_heart = h_resp.hovered();
                         if on_heart || picker_open.is_some() {
                             ui.painter().rect_filled(h_rect, CornerRadius::same(6), pal.bg_hover);
@@ -6577,7 +6175,7 @@ pub(super) fn render_hover_reaction_bar(
                         }
 
                         let (r_rect, r_resp) =
-                            ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+                            ui.allocate_exact_size(Vec2::splat(BAR_BUTTON), Sense::click());
                         if r_resp.hovered() {
                             ui.painter().rect_filled(r_rect, CornerRadius::same(6), pal.bg_hover);
                         }
@@ -6597,7 +6195,7 @@ pub(super) fn render_hover_reaction_bar(
                         }
 
                         let (f_rect, f_resp) =
-                            ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+                            ui.allocate_exact_size(Vec2::splat(BAR_BUTTON), Sense::click());
                         if f_resp.hovered() {
                             ui.painter().rect_filled(f_rect, CornerRadius::same(6), pal.bg_hover);
                         }
@@ -6618,7 +6216,7 @@ pub(super) fn render_hover_reaction_bar(
 
                         // 3. More Options (`...` -> crisp vector dots, opens full message menu)
                         let (m_rect, m_resp) =
-                            ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+                            ui.allocate_exact_size(Vec2::splat(BAR_BUTTON), Sense::click());
                         if m_resp.hovered() {
                             ui.painter().rect_filled(m_rect, CornerRadius::same(6), pal.bg_hover);
                         }
@@ -6680,16 +6278,6 @@ pub(super) fn render_hover_reaction_bar(
 }
 
 const REACTION_PICKER_AREA: &str = "hover_reaction_picker";
-/// The pointer may stray this far outside the picker before it closes.
-const REACTION_PICKER_SLACK: f32 = 8.0;
-const PICKER_CELL: f32 = 36.0;
-const PICKER_CELL_GAP: f32 = 2.0;
-const PICKER_PAD: Vec2 = Vec2::new(6.0, 4.0);
-const PICKER_MORE_COLUMNS: usize = 9;
-const PICKER_MORE_CELL_H: f32 = 30.0;
-/// Space with the divider between the quick row and the further reactions.
-const PICKER_DIVIDER: f32 = 9.0;
-
 enum PickerClick {
     React(&'static str),
     ToggleMore,
@@ -6698,51 +6286,22 @@ enum PickerClick {
 /// Reactions offered while the pointer rests on the heart: the quick row, plus more after "+".
 struct ReactionPicker {
     rect: Rect,
-    quick_top: f32,
-    more_top: f32,
+    place: PickerPlace,
     expanded: bool,
 }
 
+fn area_of(rect: Rect) -> Area {
+    Area { left: rect.left(), top: rect.top(), right: rect.right(), bottom: rect.bottom() }
+}
+
+fn rect_of(area: Area) -> Rect {
+    Rect::from_min_max(Pos2::new(area.left, area.top), Pos2::new(area.right, area.bottom))
+}
+
 impl ReactionPicker {
-    /// The quick row always touches the bar and the rest opens away from it, so "+" stays under
-    /// the pointer. The side is picked for the expanded height so it never flips.
-    fn place(bar: Rect, bounds: Rect, expanded: bool) -> Self {
-        let columns = REACTION_LIST.len() as f32 + 1.0;
-        let width = columns * PICKER_CELL + (columns - 1.0) * PICKER_CELL_GAP + PICKER_PAD.x * 2.0;
-        let quick_h = PICKER_CELL + PICKER_PAD.y * 2.0;
-        let rows = MORE_REACTIONS.len().div_ceil(PICKER_MORE_COLUMNS) as f32;
-        let more_h = PICKER_DIVIDER + rows * PICKER_MORE_CELL_H;
-        let height = quick_h + if expanded { more_h } else { 0.0 };
-        let gap = 4.0;
-        let room_above = bar.top() - bounds.top();
-        let room_below = bounds.bottom() - bar.bottom();
-        let above = room_above >= quick_h + more_h + gap || room_above >= room_below;
-        let left = (bar.left() - 8.0).min(bounds.right() - 8.0 - width).max(bounds.left() + 8.0);
-        let top = if above { bar.top() - gap - height } else { bar.bottom() + gap };
-        let rect = Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, height));
-        let (quick_top, more_top) = if above {
-            (rect.bottom() - PICKER_PAD.y - PICKER_CELL, rect.top() + PICKER_PAD.y)
-        } else {
-            let quick = rect.top() + PICKER_PAD.y;
-            (quick, quick + PICKER_CELL + PICKER_DIVIDER)
-        };
-        Self { rect, quick_top, more_top, expanded }
-    }
-
-    fn quick_cell(&self, column: usize) -> Rect {
-        let x = self.rect.left() + PICKER_PAD.x + column as f32 * (PICKER_CELL + PICKER_CELL_GAP);
-        Rect::from_min_size(Pos2::new(x, self.quick_top), Vec2::splat(PICKER_CELL))
-    }
-
-    fn more_cell(&self, i: usize) -> Rect {
-        let size = Vec2::new(
-            (self.rect.width() - PICKER_PAD.x * 2.0) / PICKER_MORE_COLUMNS as f32,
-            PICKER_MORE_CELL_H,
-        );
-        let (row, column) = (i / PICKER_MORE_COLUMNS, i % PICKER_MORE_COLUMNS);
-        let min = Pos2::new(self.rect.left() + PICKER_PAD.x, self.more_top)
-            + Vec2::new(column as f32 * size.x, row as f32 * size.y);
-        Rect::from_min_size(min, size)
+    fn new(bar: Rect, bounds: Rect, expanded: bool) -> Self {
+        let place = PickerPlace::new(area_of(bar), area_of(bounds), expanded);
+        Self { rect: rect_of(place.area), place, expanded }
     }
 
     fn show(
@@ -6782,7 +6341,7 @@ impl ReactionPicker {
                     resp
                 };
                 for (i, (emoji, key, name)) in REACTION_LIST.into_iter().enumerate() {
-                    let rect = self.quick_cell(i);
+                    let rect = rect_of(self.place.quick_cell(i));
                     let resp = cell(ui, rect, name);
                     let side = if resp.hovered() { 31.0 } else { 26.0 };
                     if let Some(tex) = emoji_textures.get(key) {
@@ -6796,7 +6355,7 @@ impl ReactionPicker {
                         click = Some(PickerClick::React(emoji));
                     }
                 }
-                let plus = self.quick_cell(REACTION_LIST.len());
+                let plus = rect_of(self.place.quick_cell(REACTION_LIST.len()));
                 let more_name = if self.expanded { "Thu gọn" } else { "Thêm cảm xúc" };
                 let resp = cell(ui, plus, more_name);
                 ui.painter().circle_filled(plus.center(), 12.0, pal.bg_hover);
@@ -6808,11 +6367,11 @@ impl ReactionPicker {
                 if !self.expanded {
                     return;
                 }
-                let line_y = self.quick_top.max(self.more_top) - PICKER_DIVIDER * 0.5;
-                let line_x = self.rect.shrink(PICKER_PAD.x).x_range();
+                let line_y = self.place.divider();
+                let line_x = self.rect.shrink(PICKER_PAD.0).x_range();
                 ui.painter().hline(line_x, line_y, Stroke::new(1.0_f32, pal.border));
                 for (i, (emoji, name)) in MORE_REACTIONS.into_iter().enumerate() {
-                    let rect = self.more_cell(i);
+                    let rect = rect_of(self.place.more_cell(i));
                     let resp = cell(ui, rect, name);
                     paint_picker_emoji(ui, rect, emoji, pal);
                     if resp.clicked() {
@@ -7341,21 +6900,6 @@ mod preview_tests {
 
         let (_, texts, _) = move_to(Pos2::new(690.0, 195.0));
         assert!(!texts.iter().any(|(t, _)| t == "👍"), "closed after choosing");
-    }
-
-    #[test]
-    fn picker_stays_on_screen_and_keeps_its_plus_button_in_place() {
-        let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(420.0, 400.0));
-        for y in [10.0, 100.0, 190.0, 300.0, 360.0] {
-            for x in [8.0, 150.0, 290.0] {
-                let bar = Rect::from_min_size(Pos2::new(x, y), Vec2::new(119.0, 28.0));
-                let [closed, open] = [false, true].map(|e| ReactionPicker::place(bar, bounds, e));
-                assert!(bounds.contains_rect(open.rect), "{bar:?} {:?}", open.rect);
-                assert!(!open.rect.intersects(bar));
-                assert_eq!(closed.quick_cell(6), open.quick_cell(6));
-                assert!(open.rect.contains_rect(open.more_cell(MORE_REACTIONS.len() - 1)));
-            }
-        }
     }
 
     #[test]

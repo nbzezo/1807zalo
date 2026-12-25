@@ -4,11 +4,11 @@ use std::collections::HashSet;
 
 use serde_json::json;
 use zalo_rust::chat::{icon_to_emoji, reaction_code_and_type};
-use zalo_rust::gui::{MORE_REACTIONS, REACTION_LIST};
 use zalo_rust::reactions::{
     emoji_for_type, parse_reaction_events, type_for_icon, ReactionSummary, REACTION_KINDS,
     UNKNOWN_REACTION,
 };
+use zalo_rust::ui_core::message_menu::{MORE_REACTIONS, REACTION_LIST};
 
 #[test]
 fn table_is_unique_and_round_trips() {

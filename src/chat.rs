@@ -4685,6 +4685,7 @@ pub async fn translate_via_mymemory(
     // đầu và đánh dấu "[dịch 1 phần]" để user biết phần còn lại bị bỏ.
     let truncated = text.chars().count() > 450;
     let short: String = text.chars().take(450).collect();
+    // The address holds the message, so errors leave it out.
     let http_resp = http
         .get("https://api.mymemory.translated.net/get")
         .query(&[
@@ -4694,13 +4695,13 @@ pub async fn translate_via_mymemory(
         .timeout(std::time::Duration::from_secs(15))
         .send()
         .await
-        .map_err(|e| anyhow::anyhow!("Không gọi được dịch vụ dịch ({e})"))?
+        .map_err(|e| anyhow::anyhow!("Không gọi được dịch vụ dịch ({})", e.without_url()))?
         .error_for_status()
-        .map_err(|e| anyhow::anyhow!("Dịch vụ dịch lỗi HTTP ({e})"))?;
+        .map_err(|e| anyhow::anyhow!("Dịch vụ dịch lỗi HTTP ({})", e.without_url()))?;
     let resp: Value = http_resp
         .json()
         .await
-        .map_err(|e| anyhow::anyhow!("Dịch vụ dịch trả về không hợp lệ ({e})"))?;
+        .map_err(|e| anyhow::anyhow!("Dịch vụ dịch trả về không hợp lệ ({})", e.without_url()))?;
     let out = parse_mymemory_response(&resp, &short).map_err(|e| anyhow::anyhow!("{e}"))?;
     if truncated {
         Ok(format!("{out}\n[dịch 1 phần]"))

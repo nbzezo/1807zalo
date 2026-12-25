@@ -262,6 +262,7 @@ impl Gallery {
                     text: "Tắt thông báo".into(),
                     width: 184.0,
                     rows: nested.into(),
+                    on_click: None,
                 }),
                 done(MenuItem::context("remove", "Xóa").icon(lucide::TRASH_2).danger()).into(),
             ]

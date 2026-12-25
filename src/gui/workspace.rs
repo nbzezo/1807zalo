@@ -7989,9 +7989,7 @@ impl ZaloGuiApp {
                                                                 let ts_ms = crate::clock::normalize_ts_ms(msg.ts);
                                                                 v.remaining_ms(ts_ms, vanish_now_ms)
                                                             }),
-                                                            pending_translate: self.translate_pending.contains(
-                                                                &crate::chat::translate_request_key(&thread_id, &msg.id),
-                                                            ),
+                                                            pending_translate: self.translations.is_waiting(&thread_id, &msg.id),
                                                             saved_path: attachment_download_target(msg)
                                                                 .and_then(|url| self.downloaded_files.path_for(url)),
                                                             preview: self.doc_previews.get_text(&msg.id).as_deref(),
@@ -8661,33 +8659,15 @@ impl ZaloGuiApp {
                                     }
                                 }
                                 BubbleAction::TranslateFrom(source) => {
-                                    let key = crate::chat::translate_request_key(&thread_id, &m.id);
-                                    // Guard: đang pending → không gửi trùng.
-                                    if self.translate_pending.contains(&key) {
-                                        self.show_toast("⏳ Đang dịch tin này…");
-                                    } else {
-                                        let generation = self
-                                            .translate_generation
-                                            .get(&key)
-                                            .copied()
-                                            .unwrap_or(0)
-                                            .wrapping_add(1);
-                                        self.translate_generation.insert(key.clone(), generation);
-                                        self.translate_pending.insert(key);
-                                        self.show_toast("🌐 Đang dịch…");
-                                        if let Some(tx) = WORKER_TX.get() {
-                                            let _ = tx.send(WorkerCmd::TranslateMessage {
-                                                thread_id: thread_id.clone(),
-                                                msg_id: m.id.clone(),
-                                                text: m.text.clone(),
-                                                target_lang: self
-                                                    .settings
-                                                    .translate_target
-                                                    .clone(),
-                                                source_lang: source.to_string(),
-                                                generation,
-                                            });
+                                    let target = &self.settings.translate_target;
+                                    match self.translations.ask(&thread_id, &m, source, target) {
+                                        Some(command) => {
+                                            self.show_toast("🌐 Đang dịch…");
+                                            if let Some(tx) = WORKER_TX.get() {
+                                                let _ = tx.send(command);
+                                            }
                                         }
+                                        None => self.show_toast("⏳ Đang dịch tin này…"),
                                     }
                                 }
                             }
@@ -10863,7 +10843,7 @@ impl ZaloGuiApp {
         if let Some((id, ts)) = super::chat_culling::hover_bar_message(ctx) {
             rows.extend(find(&|m| m.ts == ts && m.id == id));
         }
-        for key in &self.translate_pending {
+        for key in self.translations.keys() {
             if let Some(msg_id) = key.strip_prefix(thread_id).and_then(|k| k.strip_prefix('\u{1f}')) {
                 rows.extend(find(&|m| m.id == msg_id));
             }

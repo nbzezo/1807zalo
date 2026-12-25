@@ -6,6 +6,7 @@ pub mod hidden_pin;
 mod inbox;
 pub mod lock;
 pub mod login;
+mod message_actions;
 mod message_cards;
 mod message_media;
 mod message_oa;

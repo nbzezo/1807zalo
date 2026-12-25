@@ -796,7 +796,7 @@ fn qa_emoji_to_tex_key_known_and_unknown() {
     assert_eq!(zalo_rust::ui_core::reaction_pictures::emoji_to_tex_key("❤️"), "heart");
     assert_eq!(zalo_rust::ui_core::reaction_pictures::emoji_to_tex_key("🤔"), "");
     assert_eq!(zalo_rust::ui_core::reaction_pictures::emoji_to_tex_key("🔥"), "");
-    for (emoji, tex_key, _) in zalo_rust::gui::REACTION_LIST {
+    for (emoji, tex_key, _) in zalo_rust::ui_core::message_menu::REACTION_LIST {
         assert_eq!(zalo_rust::ui_core::reaction_pictures::emoji_to_tex_key(emoji), tex_key);
     }
 }

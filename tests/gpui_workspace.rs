@@ -729,10 +729,14 @@ fn an_open_hidden_conversation_is_covered_until_its_pin(cx: &mut TestAppContext)
 
 /// The group is open with `messages`, the newest at the bottom.
 fn open_group_with(messages: Vec<ChatMessage>, cx: &mut TestAppContext) -> App<'_> {
+    open_group(messages, AppSettings::default(), cx)
+}
+
+fn open_group(messages: Vec<ChatMessage>, settings: AppSettings, cx: &mut TestAppContext) -> App<'_> {
     let GuiEvent::StoredListLoaded(mut stored) = list(UIN) else { unreachable!() };
     let group = stored.threads.iter_mut().find(|thread| thread.id == "201").expect("the group");
     group.messages = messages;
-    let mut app = open(Some(account(UIN)), AppSettings::default(), cx);
+    let mut app = open(Some(account(UIN)), settings, cx);
     app.send(GuiEvent::StoredListLoaded(stored));
     app.click(364.0, 100.0);
     app.settle();
@@ -818,7 +822,8 @@ fn only_the_main_button_opens_what_a_text_points_to(cx: &mut TestAppContext) {
     let next = ChatMessage { text: tagged.into(), ..message(1) };
     let next = ChatMessage { is_outgoing: false, sender: "Lê An".into(), ..next };
     let mut app = open_group_with(vec![own, next], cx);
-    assert_eq!(sweep(&mut app, |app, x, y| app.right_click(x, y)), 0, "the other button does nothing");
+    assert_eq!(sweep(&mut app, |app, x, y| app.right_click(x, y)), 0, "the other button opens nothing");
+    app.keys("escape");
     assert_eq!(sweep(&mut app, |app, x, y| app.click(x, y)), 1);
 }
 
@@ -1040,4 +1045,118 @@ fn places_and_official_cards_are_drawn(cx: &mut TestAppContext) {
     assert!(place > plain + 150.0, "{place}");
     assert!(mark > plain + 20.0, "{mark}");
     assert!(height_of(official, cx) > 300.0);
+}
+
+/// Tries `press` down the middle of the group's messages until `done`.
+fn sweep(app: &mut App, press: fn(&mut App, f32, f32), done: fn(&App) -> bool) -> bool {
+    (0..100).any(|row| {
+        press(app, 675.0, 90.0 + row as f32 * 5.0);
+        done(app)
+    })
+}
+
+fn has_menu(app: &App) -> bool {
+    app.read(|workspace, cx| workspace.message_menu_is_open(cx))
+}
+
+#[gpui::test]
+fn a_right_click_on_a_message_opens_its_menu(cx: &mut TestAppContext) {
+    let mut app = open_group_with(vec![from_an(0, "Chào cả nhà, hôm nay họp lúc mấy giờ?")], cx);
+    app.right_click(900.0, 120.0);
+    assert!(!has_menu(&app), "there is no message");
+    assert!(sweep(&mut app, |app, x, y| app.right_click(x, y), has_menu));
+    app.keys("escape");
+    assert!(!has_menu(&app));
+
+    // The row that copies comes after six reactions and two rows.
+    menu_at_row(&mut app, 9);
+    app.keys("enter");
+    assert!(!has_menu(&app), "a choice closes the menu");
+    let copied = app.cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("Chào cả nhà, hôm nay họp lúc mấy giờ?"));
+}
+
+#[gpui::test]
+fn the_menu_of_a_message_goes_with_its_conversation(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(1, 4, cx);
+    assert!(sweep(&mut app, |app, x, y| app.right_click(x, y), has_menu));
+    app.keys(NEXT_THREAD_KEYS);
+    app.settle();
+    assert!(!has_menu(&app), "another conversation has no menu open");
+}
+
+/// Two quick clicks at one place.
+fn double_click(app: &mut App, x: f32, y: f32) {
+    let (position, modifiers, button) = (point(px(x), px(y)), Modifiers::none(), MouseButton::Left);
+    for click_count in [1, 2] {
+        let down = gpui::MouseDownEvent { position, modifiers, button, click_count, first_mouse: false };
+        app.cx.simulate_event(down);
+        app.cx.simulate_event(gpui::MouseUpEvent { position, modifiers, button, click_count });
+    }
+    app.cx.run_until_parked();
+}
+
+/// The menu of the only message is open with the keys on row `row`, counting the reactions.
+fn menu_at_row(app: &mut App, row: usize) {
+    assert!(sweep(app, |app, x, y| app.right_click(x, y), has_menu));
+    app.settle();
+    for _ in 0..row {
+        app.keys("down");
+    }
+}
+
+#[gpui::test]
+fn a_double_click_answers_a_text(cx: &mut TestAppContext) {
+    let own = ChatMessage { is_outgoing: false, sender: "Lê An".into(), ..message(0) };
+    let mut app = open_group_with(vec![own], cx);
+    // From the bottom, to keep away from the name of the sender.
+    let below = |app: &mut App, x: f32, y: f32| double_click(app, x, 650.0 - y);
+    assert!(sweep(&mut app, below, |app| !app.toasts().is_empty()));
+}
+
+#[gpui::test]
+fn a_double_click_does_nothing_when_turned_off(cx: &mut TestAppContext) {
+    let own = ChatMessage { is_outgoing: true, ..message(0) };
+    let off = settings(serde_json::json!({ "double_click_to_reply": false }));
+    let mut app = open_group(vec![own], off, cx);
+    let at_right = |app: &mut App, _: f32, y: f32| double_click(app, 960.0, y);
+    assert!(!sweep(&mut app, at_right, |app| !app.toasts().is_empty()));
+}
+
+#[gpui::test]
+fn a_translation_that_fails_says_so_once(cx: &mut TestAppContext) {
+    let mut app = open_group_with(vec![from_an(0, "Hello everyone")], cx);
+    let answer =
+        |result| GuiEvent::MessageTranslated { thread_id: "201".into(), msg_id: "1000".into(), result, generation: 1 };
+    app.send(answer(Err("⚠️ Lỗi dịch: mất mạng".into())));
+    assert!(app.toasts().is_empty(), "nobody asked");
+    menu_at_row(&mut app, 10);
+    app.keys("enter");
+    assert_eq!(app.toasts(), ["🌐 Đang dịch…"]);
+    app.send(answer(Err("⚠️ Lỗi dịch: mất mạng".into())));
+    app.send(answer(Ok("Chào mọi người".into())));
+    assert_eq!(app.toasts().last().map(String::as_str), Some("⚠️ Lỗi dịch: mất mạng"));
+    assert_eq!(app.toasts().len(), 2);
+}
+
+#[gpui::test]
+fn the_menu_of_a_message_does_not_outlive_a_lock(cx: &mut TestAppContext) {
+    let mut app = open_group_with(vec![from_an(0, "Chào cả nhà")], cx);
+    menu_at_row(&mut app, 0);
+    let workspace = app.workspace().expect("signed in");
+    app.cx.update(|_, cx| workspace.update(cx, |workspace, cx| workspace.lock(cx)));
+    assert!(!has_menu(&app));
+}
+
+#[gpui::test]
+fn control_opens_the_menu_with_a_click_and_not_after_dragging(cx: &mut TestAppContext) {
+    fn drag(app: &mut App, from: (f32, f32), to: (f32, f32)) {
+        let (from, to) = (point(px(from.0), px(from.1)), point(px(to.0), px(to.1)));
+        app.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::control());
+        app.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::control());
+        app.cx.run_until_parked();
+    }
+    let mut app = open_group_with(vec![from_an(0, "Chào cả nhà")], cx);
+    assert!(!sweep(&mut app, |app, x, y| drag(app, (950.0, y), (x, y)), has_menu));
+    assert!(sweep(&mut app, |app, x, y| drag(app, (x, y), (x, y)), has_menu));
 }

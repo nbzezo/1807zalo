@@ -26,6 +26,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S5.3 | Bong bóng trên GPUI: định dạng chữ, danh sách, code, bảng, trích dẫn, cảm xúc, nhãn dán, thẻ liên kết, danh thiếp, cuộc gọi, tin thu hồi, bản dịch, tin gửi lỗi. Cách đọc nội dung tin dùng chung với egui | Xong 25/12/2026 |
 | S5.4 | Ảnh, album, tệp, video và tin thoại trên GPUI, trông như bản egui. Cách tính kích thước, chữ và địa chỉ của chúng dùng chung với egui ở `ui_core/media.rs` | Xong 25/12/2026 |
 | S5.5 | Bình chọn, vị trí, thẻ Zalo OA và nhảy tới tin gốc khi bấm trích dẫn trên GPUI. Cách tải, bình chọn và nội dung các thẻ dùng chung với egui | Xong 25/12/2026 |
+| S5.6 | Menu chuột phải của tin nhắn, thanh cảm xúc khi rê chuột, bảng chọn cảm xúc, dịch tin và sao chép chữ/ảnh trên GPUI. Nội dung menu và vị trí thanh dùng chung với egui | Xong 25/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -54,16 +55,18 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 Ghi nhớ cho phiên sau:
 
 - S5.3: nội dung bong bóng lấy từ `Content::of` (`ui_core/message_text.rs`) và `ui_core/markdown.rs`; GPUI vẽ ở `views/message_row.rs`, `message_cards.rs`, `rich_text.rs`. Mã phần tử và `use_keyed_state` trong bong bóng phải nằm trong `window.with_id(("bubble", place))`, nếu không các hàng dùng chung trạng thái.
-- S5.4: ảnh và tệp vẽ ở `views/message_media.rs`. Còn thiếu: xem ảnh phóng to, xem trước tệp, phát video và tin thoại, lưu về máy (gồm dòng "Đã lưu" và mở thư mục), dòng "Trên Drive", menu của từng ảnh trong album. Các nút đã vẽ mới báo chưa có.
+- S5.4: ảnh và tệp vẽ ở `views/message_media.rs`. Còn thiếu: xem ảnh phóng to, xem trước tệp, phát video và tin thoại, lưu về máy (gồm dòng "Đã lưu" và mở thư mục), dòng "Trên Drive". Các nút đã vẽ mới báo chưa có.
 - S5.5: bình chọn và thẻ OA tải thêm qua `app_core/model/cards.rs`; GPUI vẽ ở `views/message_place.rs`, `message_oa.rs`, `components/poll_card.rs`. Nhảy tới tin gốc nằm ở `views/chat.rs` (`open_message`, `follow_jump`, `center_target`). Worker chỉ đăng nhập nay nhận thêm `LoadAroundMessage`, `FetchPoll`, `VotePoll`, `FetchMapPreview`, `FetchZInstantCard`.
 - S5.5 còn thiếu trên GPUI: mở bản đồ lớn ("Mở rộng"), xem ảnh bìa OA phóng to và in ảnh, dòng trạng thái "Đang tìm tin nhắn gốc trên máy…". Nút đã vẽ mới báo chưa có.
+- S5.6: menu ở `ui_core/message_menu.rs`, thanh và bảng cảm xúc ở `ui_core/hover_bar.rs`, dịch ở `app_core/model/translations.rs`; GPUI vẽ ở `views/message_actions.rs`. Đã nối xong (dịch và sao chép ảnh chưa thử với mạng thật): sao chép chữ và ảnh, mở và sao chép vị trí, dịch và ẩn bản dịch. Các mục còn lại (thả cảm xúc, trả lời, chia sẻ, ghim, thu hồi…) mới báo chưa có. Worker chỉ đăng nhập nhận thêm `CopyImageToClipboard`, `TranslateMessage`.
+- **S5.7 (trước β2):** bôi đen chữ trong bong bóng bằng chuột, kể cả qua nhiều đoạn, như bản egui.
 - Trên Windows, GPUI không báo cho phần tử khi chuột rời cửa sổ: thứ gì hiện khi rê chuột phải xem thêm `window.is_window_hovered()`, như `components/tooltip.rs`.
-- S5: bong bóng GPUI còn thiếu: mở hồ sơ từ tên người gửi và thẻ nhắc tên (`clicked_mention_uid`), danh sách người thả cảm xúc, gửi lại và bỏ tin lỗi, gọi lại, thanh cảm xúc khi rê chuột, bấm đúp để trả lời. Các nút đã vẽ mới báo chưa có.
+- S5: bong bóng GPUI còn thiếu: mở hồ sơ từ tên người gửi và thẻ nhắc tên (`clicked_mention_uid`), danh sách người thả cảm xúc, gửi lại và bỏ tin lỗi, gọi lại, bấm đúp để trả lời. Các nút đã vẽ mới báo chưa có.
 - S5: **bôi đen chữ trong tin nhắn bằng chuột** (egui có, chữ của GPUI chưa chọn được). Phải xong trước β2.
 - S5: `ParseLinkPreview` (lấy tiêu đề, ảnh cho liên kết), hiệu ứng sáng dần của "Đã xem" và việc tự đếm lùi của nhãn tin tự xoá chưa có trên GPUI.
 - S10.1: trên Linux, GPUI 0.3.0 không nạp được phông emoji khi gọi đích danh (phông không có chữ "m"), nên ❤ ☀ ✅ trong chữ hiện một màu. Windows và macOS gọi phông emoji của hệ thống (`written`, `color_emoji` trong `gpui_ui/text.rs`). Hướng xử lý: vẽ ảnh Twemoji có sẵn.
 - S5: hàng trong khung chat được vẽ khi `ListState` đang bị mượn, nên mã vẽ hàng không được gọi `self.chat.list`. Hàng đổi nội dung thì phải đổi `signature` trong `ui_core/chat_rows.rs`, nếu không danh sách giữ chiều cao cũ.
-- S5: khung chat còn thiếu menu chuột phải trên tin nhắn, tìm trong hội thoại, lọc tin đánh dấu sao, dải báo mất kết nối, dải kết bạn, dòng "đang gõ" và hiệu ứng tin mới. Các nút trên đầu trang mới báo chưa có. Trạng thái bạn bè, trực tuyến và số thành viên chỉ có khi nhận dữ liệu máy chủ.
+- S5: khung chat còn thiếu tìm trong hội thoại, lọc tin đánh dấu sao, dải báo mất kết nối, dải kết bạn, dòng "đang gõ" và hiệu ứng tin mới. Các nút trên đầu trang mới báo chưa có. Trạng thái bạn bè, trực tuyến và số thành viên chỉ có khi nhận dữ liệu máy chủ.
 - S5: khi worker nhận tin thật, khung chat phải đổi `ask_older` (`views/chat.rs`) từ đọc tin trên máy (`LoadLocalHistory`) sang `LoadGroupHistory`, xử lý `HistoryStatusUpdate`, và trả lại chữ của egui ở nút "Tải thêm tin nhắn cũ" và dòng đầu cuộc trò chuyện. Tài khoản hết hạn vẫn phải đọc bằng `LoadLocalHistory`.
 - S6: dải "Chưa soạn tin được trên giao diện mới" (`composer_place` trong `views/chat.rs`) phải thay bằng ô soạn tin.
 - S10.1: trên Linux, khung hình đầu của GPUI hẹp hơn vì chừa chỗ cho bóng đổ, nên cột danh sách mở ra hẹp hơn egui khoảng 11 điểm.
@@ -77,6 +80,7 @@ Ghi nhớ cho phiên sau:
 - S5: hội thoại lưu trữ (`Workspace::archived`) chỉ có sau khi nhận dữ liệu máy chủ; tới lúc đó tab "Khác" trống.
 - S5: `gpui_ui/scrolling.rs` áp tốc độ cuộn cho cả cửa sổ, khung chat không phải làm gì thêm. Nó phải được vẽ trước mọi thứ cuộn được.
 - S5: các mục menu chuột phải cần máy chủ (`views/thread_menu.rs`, hàm `missing`) và "Quên mã PIN?" mới báo chưa có. "Báo xấu": hỏi người dùng muốn làm thật hay bỏ ([log_bug.md](log_bug.md)).
+- Menu tin nhắn GPUI chưa hiện các mục phụ thuộc phần chưa chuyển (`MenuFacts` trong `views/message_actions.rs` còn để mặc định). S7, cùng Drive và Kho: tải lên Drive, giữ trên máy (`uploadable`, `on_drive`, `kept`). S8, cùng trang ghi chú: "Trích vào ghi chú đang mở" (`note_open`).
 - S5: nút "Xem lịch sử đã lưu" trên GPUI hiện khi mở máy với phiên đã hết hạn; hết hạn trong lúc đang dùng (`SessionExpired`) thì chưa.
 - S7: xem lịch sử đã lưu rồi thì chưa quay lại màn hình đăng nhập được (cần menu tài khoản), phải mở lại ứng dụng.
 - Chụp ảnh thử cuộn trên Xvfb: `xdotool` làm egui nhận mỗi nấc hai lần, GPUI một lần; đừng dùng để so quãng cuộn.

@@ -13,9 +13,11 @@ use zalo_rust::app_core::events::{GuiEvent, GuiTx, LocalHistoryRequest};
 use zalo_rust::app_core::model::lock::LockModel;
 use zalo_rust::app_core::model::login::QrVisualState;
 use zalo_rust::app_core::model::stored_list::Account;
+use zalo_rust::app_core::model::translations::Translations;
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_core::worker::{is_login_command, WorkerCmd};
 use zalo_rust::app_lock::{AppLockConfig, PasscodeMode};
+use zalo_rust::chat::ChatMessage;
 use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::shortcuts::{LOCK_KEYS, SHORTCUT_SHEET_KEYS};
@@ -251,5 +253,8 @@ fn the_login_worker_takes_only_login_commands() {
     assert!(!is_login_command(&older), "it also asks the server");
     let stored = LocalHistoryRequest::new(UIN, "201", 1, 1);
     assert!(is_login_command(&WorkerCmd::LoadLocalHistory(stored)));
+    let translate =
+        Translations::default().ask("201", &ChatMessage { text: "Hello".into(), ..Default::default() }, "auto", "vi");
+    assert!(translate.is_some_and(|command| is_login_command(&command)));
     assert!(!is_login_command(&WorkerCmd::ReconcileOutbox { origin: AccountStamp::new(UIN, 1) }));
 }

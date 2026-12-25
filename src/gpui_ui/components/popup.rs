@@ -30,6 +30,14 @@ pub(super) const MENU_PAD: f32 = 6.0;
 /// Closes the popup it was given to.
 pub type Close = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// Marks where the keys go while a menu is open.
+const MENU_CONTEXT: &str = "zalo_menu";
+
+/// Whether an open menu has the keys.
+pub fn menu_has_focus(window: &Window) -> bool {
+    window.context_stack().iter().any(|context| context.contains(MENU_CONTEXT))
+}
+
 /// Card of menus, popovers and tooltips.
 pub(super) fn surface(pad: f32, window: &Window, cx: &App) -> Div {
     let pal = palette(cx);
@@ -44,6 +52,7 @@ pub(super) fn surface(pad: f32, window: &Window, cx: &App) -> Div {
         .shadow(popup_shadow(&pal, window))
         .role_text(TextRole::Body)
         .text_color(pal.text_primary)
+        .key_context(MENU_CONTEXT)
         // An open menu keeps the page behind it.
         .on_action(|_: &OpenPage, _, _| {})
 }

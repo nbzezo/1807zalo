@@ -112,7 +112,7 @@ pub use modals::{
     call_bottom_panel_height, clamp_progress_fraction, compute_call_incoming_columns,
     compute_call_top_bar_layout, image_viewer_fetch_exhausted, toast_has_leading_icon,
 };
-pub use theme::{clickable_row_with_bg, MORE_REACTIONS, REACTION_LIST};
+pub use theme::clickable_row_with_bg;
 use worker::*;
 
 fn merge_sent_message(thread: &mut Thread, message: ChatMessage) {
@@ -1704,10 +1704,7 @@ pub struct ZaloGuiApp {
     last_composer_edit_at: std::time::Instant,
     composer_focus_pending: bool,
     link_metadata_cache: HashMap<String, crate::chat::LinkMetadata>,
-    /// Tin đang chờ dịch (translate_request_key) → disable menu Dịch.
-    translate_pending: HashSet<String>,
-    /// Generation mới nhất của mỗi request dịch → bỏ stale completion.
-    translate_generation: HashMap<String, u64>,
+    translations: crate::app_core::model::translations::Translations,
     dismissed_link_preview_for: String,
     group_member_search: String,
     /// Display state of each group's "LLM may read images/files" toggle (T9).
@@ -2126,8 +2123,7 @@ impl ZaloGuiApp {
             last_composer_edit_at: std::time::Instant::now(),
             composer_focus_pending: false,
             link_metadata_cache: HashMap::new(),
-            translate_pending: HashSet::new(),
-            translate_generation: HashMap::new(),
+            translations: Default::default(),
             dismissed_link_preview_for: String::new(),
             group_member_search: String::new(),
             privacy_flags: crate::privacy_flag::PrivacyFlags::default(),
@@ -6403,31 +6399,12 @@ impl ZaloGuiApp {
                     self.persist_changed_threads(&changed_ids);
                 }
             }
-            GuiEvent::MessageTranslated {
-                thread_id,
-                msg_id,
-                text,
-                generation,
-            } => {
-                let key = crate::chat::translate_request_key(&thread_id, &msg_id);
-                // Bỏ completion cũ (user đã bấm Dịch lại với target khác).
-                if self.translate_generation.get(&key).copied().unwrap_or(0) != generation {
-                    return EventFlow::Exit;
-                }
-                self.translate_generation.remove(&key);
-                self.translate_pending.remove(&key);
-                if let Some(t) = self.acct.thread_data.threads.iter_mut().find(|t| t.id == thread_id) {
-                    if let Some(m) = t
-                        .messages
-                        .iter_mut()
-                        .find(|m| crate::message_navigation::message_matches_reference(m, &msg_id))
-                    {
-                        // Từ chối kết quả tới sau khi tin đã vanish.
-                        if crate::chat::is_vanished_message(m) {
-                            return EventFlow::Exit;
-                        }
-                        m.translation = Some(text);
-                    }
+            GuiEvent::MessageTranslated { thread_id, msg_id, result, generation } => {
+                let (text, failed) = result.map_or_else(|why| (None, Some(why)), |text| (Some(text), None));
+                let threads = &mut self.acct.thread_data.threads;
+                let awaited = self.translations.answered(threads, (&thread_id, &msg_id), generation, text);
+                if let Some(why) = failed.filter(|_| awaited) {
+                    self.show_toast(why);
                 }
             }
             GuiEvent::GroupMembersLoaded { group_id, members } => {

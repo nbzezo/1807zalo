@@ -369,6 +369,13 @@ impl Shell {
             GuiEvent::ZInstantCardLoaded { msg_id, card } => {
                 self.on_loaded(cx, |view, cx| view.oa_card_loaded(&msg_id, &card, cx));
             }
+            GuiEvent::MessageTranslated { thread_id, msg_id, result, generation } => self.on_loaded(cx, |view, cx| {
+                view.translated((&thread_id, &msg_id), generation, result, cx);
+            }),
+            GuiEvent::ImageCopied(Ok(())) => self.toast("Đã sao chép ảnh vào bộ nhớ tạm", ToastKind::Info, cx),
+            GuiEvent::ImageCopied(Err(why)) => {
+                self.toast(format!("Không sao chép được ảnh: {why}"), ToastKind::Error, cx);
+            }
             GuiEvent::AroundMessageLoaded { request, outcome } => {
                 self.on_loaded(cx, |view, cx| view.around_loaded(&request, outcome, cx));
             }

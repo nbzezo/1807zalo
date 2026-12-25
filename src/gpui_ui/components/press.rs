@@ -122,6 +122,7 @@ impl Press {
                     cx.stop_propagation();
                 }
             })
+            .on_mouse_down(MouseButton::Right, |_, window, _| window.prevent_default())
             .track_focus(&focus)
             .when(self.faded && !self.enabled, |el| el.opacity(DISABLED_OPACITY))
             .when(self.enabled, |el| {

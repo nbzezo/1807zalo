@@ -7,10 +7,11 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    canvas, div, list, px, AnyElement, Context, Div, FollowMode, InteractiveElement, IntoElement, ListAlignment,
-    ListOffset, ListState, ParentElement, Pixels, Styled, Task, Window,
+    canvas, div, list, px, AnyElement, Bounds, Context, Div, FollowMode, InteractiveElement, IntoElement,
+    ListAlignment, ListOffset, ListState, ParentElement, Pixels, Styled, Task, Window,
 };
 
+use super::message_actions::Actions;
 use super::workspace::{Slide, Workspace, WorkspaceEvent};
 use crate::account_bind::result_applies;
 use crate::account_manager::{account_epoch, AccountStamp};
@@ -111,6 +112,8 @@ pub(super) struct Chat {
     button: Slide,
     /// The list moving to its end.
     glide: Option<Follow>,
+    /// What the pointer can do to the messages.
+    pub actions: Actions,
     /// The reader scrolled since the last frame.
     scrolled: Rc<Cell<bool>>,
     /// Start of the clock of [`Self::glide`].
@@ -168,6 +171,7 @@ impl Chat {
             seen: None,
             button: Slide::default(),
             glide: None,
+            actions: Actions::default(),
             scrolled,
             epoch: now,
         }
@@ -272,7 +276,12 @@ impl Chat {
         (self.list.max_offset_for_scrollbar().y - self.above()).max(px(0.0))
     }
 
-    fn time(&self, now: Instant) -> f64 {
+    /// Where the messages are on screen.
+    pub fn view(&self) -> Bounds<Pixels> {
+        self.list.viewport_bounds()
+    }
+
+    pub fn time(&self, now: Instant) -> f64 {
         now.duration_since(self.epoch).as_secs_f64()
     }
 
@@ -367,6 +376,7 @@ impl Workspace {
             return column.items_center().child(hint.mt(pt(120.0)));
         }
         if self.open_is_locked(cx) {
+            self.message_menu.update(cx, |menu, cx| menu.forget(cx));
             return column.items_center().child(self.locked_card(cx));
         }
         self.follow_thread(width, window, cx);
@@ -718,7 +728,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn motion(&self, cx: &Context<Self>) -> Motion {
+    pub(super) fn motion(&self, cx: &Context<Self>) -> Motion {
         let settings = self.settings.read(cx);
         Motion::new(settings.animations_enabled, settings.normalized_animation_speed())
     }
@@ -836,10 +846,9 @@ impl Workspace {
             |_, (), _, _| {},
         );
         let messages = list(state.clone(), cx.processor(Self::stream_item));
-        area.child(messages.size_full())
-            .child(check.absolute().size_0())
-            .child(scrolling::bar(&state, window, cx))
-            .children(self.jump_button(window, cx))
+        let area = area.child(messages.size_full()).child(check.absolute().size_0());
+        let area = self.with_actions(area, window, cx).child(scrolling::bar(&state, window, cx));
+        area.children(self.jump_button(window, cx))
     }
 
     fn stream_item(&mut self, place: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -948,7 +957,7 @@ impl Workspace {
             .hover(|style| style.bg(pal.bg_hover).text_color(pal.primary_hover))
             .child(icon(lucide::CHEVRON_DOWN, 16.0))
             .children(badge);
-        Some(div().absolute().right(pt(BAR_ROOM + 22.0)).bottom(pt(16.0)).opacity(strength).child(button))
+        Some(div().absolute().right(pt(BAR_ROOM + 22.0)).bottom(pt(16.0)).occlude().opacity(strength).child(button))
     }
 
     /// Stands for a hidden conversation until its PIN is given.
@@ -1004,7 +1013,7 @@ impl Workspace {
     }
 }
 
-fn send(command: WorkerCmd) {
+pub(super) fn send(command: WorkerCmd) {
     if let Some(tx) = WORKER_TX.get() {
         let _ = tx.send(command);
     }

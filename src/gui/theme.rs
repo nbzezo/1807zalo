@@ -964,38 +964,6 @@ pub(super) fn draw_icon_warning(
     painter.circle_filled(Pos2::new(center.x, center.y + r * 0.50), sw * 0.55, color);
 }
 
-pub const REACTION_LIST: [(&str, &str, &str); 6] = [
-    ("👍", "like", "Thích"),
-    ("❤️", "heart", "Yêu thích"),
-    ("😆", "smile", "Haha"),
-    ("😮", "surprised", "Wow"),
-    ("😢", "cry", "Buồn"),
-    ("😠", "rage", "Phẫn nộ"),
-];
-
-/// Further reactions behind the picker's "+" button. Each one looks like Zalo's own drawing of
-/// the same reaction type (re-notes/47), so both sides see the same feeling.
-pub const MORE_REACTIONS: [(&str, &str); 18] = [
-    ("😂", "Cười ra nước mắt"),
-    ("😍", "Mê tít"),
-    ("😘", "Hôn gió"),
-    ("🤔", "Suy nghĩ"),
-    ("😋", "Ngon quá"),
-    ("😭", "Khóc"),
-    ("😎", "Ngầu"),
-    ("🥺", "Năn nỉ"),
-    ("🙏", "Cảm ơn"),
-    ("👏", "Vỗ tay"),
-    ("👌", "Đồng ý"),
-    ("✌️", "Chiến thắng"),
-    ("🤝", "Bắt tay"),
-    ("😁", "Cười tươi"),
-    ("👎", "Không thích"),
-    ("💔", "Tan vỡ"),
-    ("🌹", "Hoa hồng"),
-    ("🎁", "Quà tặng"),
-];
-
 /// Decode the embedded 256x256 RGBA application icon for the OS window/taskbar (`ViewportBuilder::with_icon`).
 pub fn load_app_icon() -> Option<egui::IconData> {
     let img = image::load_from_memory(APP_ICON_PNG).ok()?.into_rgba8();

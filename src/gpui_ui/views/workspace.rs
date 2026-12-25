@@ -17,8 +17,10 @@ use crate::app_core::model::inbox::{
 };
 use crate::app_core::model::stored_list::{apply_settings, friend_ids, Account, StoredList};
 use crate::app_core::model::threads::ThreadDataState;
+use crate::app_core::model::translations::Translations;
 use crate::app_core::settings::AppSettings;
 use crate::chat::{cloud_thread_position, resolve_split_priority_inbox_for_uin, ArchivedMembershipState};
+use crate::gpui_ui::components::context_menu::MenuState;
 use crate::gpui_ui::components::notice::empty_state;
 use crate::gpui_ui::components::press::ClickHandler;
 use crate::gpui_ui::pictures;
@@ -132,7 +134,10 @@ pub struct Workspace {
     pub(super) chat: Chat,
     /// Jumps to a message that is being read, and the way back.
     pub(super) jumps: JumpState,
-    _subscriptions: [Subscription; 3],
+    pub(super) translations: Translations,
+    /// Right-click menu of a message.
+    pub(super) message_menu: Entity<MenuState>,
+    _subscriptions: [Subscription; 4],
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -159,6 +164,8 @@ impl Workspace {
             }
         });
         let changed = cx.observe(&settings, |view, _, cx| view.refresh(cx));
+        let message_menu = cx.new(|cx| MenuState::new(window, cx));
+        let menu = cx.observe(&message_menu, |_, _, cx| cx.notify());
         window.set_window_title(&window_title(0));
         Self {
             settings,
@@ -184,7 +191,9 @@ impl Workspace {
             nav_slide: Slide::default(),
             chat: Chat::new(cx.background_executor().now()),
             jumps: JumpState::default(),
-            _subscriptions: [typed, entered, changed],
+            translations: Translations::default(),
+            message_menu,
+            _subscriptions: [typed, entered, changed, menu],
         }
     }
 
@@ -417,6 +426,7 @@ impl Workspace {
     pub fn lock(&mut self, cx: &mut Context<Self>) {
         self.unlocked.clear();
         self.pin_checked = Default::default();
+        self.message_menu.update(cx, |menu, cx| menu.forget(cx));
         if matches!(self.page, Page::Contacts | Page::Feed) {
             self.page = Page::Messages;
         }

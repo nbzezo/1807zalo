@@ -3137,15 +3137,15 @@ pub(crate) fn spawn_session_worker(session: Session, gui_tx: GuiTx) {
 }
 
 /// The worker for a frontend that cannot show messages yet. It signs in and out, reads the stored
-/// conversation list, loads pictures and answers polls, and never receives or sends messages: only
+/// conversation list, loads and copies pictures, answers polls and translates, and never receives or sends messages: only
 /// the message screen stores some of what arrives.
 #[cfg(feature = "ui-gpui")]
 pub(crate) fn spawn_login_worker(session: Session, gui_tx: GuiTx) {
     spawn_worker(session, gui_tx, true);
 }
 
-/// Commands of a worker that never receives or sends messages: signing in, pictures, cards
-/// and polls, and reading the messages stored on this machine.
+/// Commands of a worker that never receives or sends messages: signing in, pictures, cards,
+/// polls and translations, and reading the messages stored on this machine.
 #[must_use]
 pub fn is_login_command(cmd: &WorkerCmd) -> bool {
     matches!(
@@ -3163,7 +3163,26 @@ pub fn is_login_command(cmd: &WorkerCmd) -> bool {
             | WorkerCmd::VotePoll { .. }
             | WorkerCmd::FetchMapPreview { .. }
             | WorkerCmd::FetchZInstantCard { .. }
+            | WorkerCmd::CopyImageToClipboard { .. }
+            | WorkerCmd::TranslateMessage { .. }
     )
+}
+
+/// Translate `text`, or say why not. The source `auto` is guessed from the text.
+async fn translate_message(http: &reqwest::Client, text: &str, source: &str, target: &str) -> Result<String, String> {
+    let target = if target.trim().is_empty() { "vi" } else { target.trim() };
+    let picked = source.trim().to_ascii_lowercase();
+    let source = if picked.is_empty() || picked == "auto" {
+        crate::chat::translate_source_for_target(text, target)
+            .ok_or("Tin nhắn đã đúng ngôn ngữ đích (hoặc quá ngắn), không cần dịch")?
+    } else {
+        picked.as_str()
+    };
+    if source.eq_ignore_ascii_case(target) {
+        return Err("Tin nhắn đã đúng ngôn ngữ đích, không cần dịch".into());
+    }
+    let translated = crate::chat::translate_via_mymemory(http, text, source, target).await;
+    translated.map_err(|error| format!("⚠️ Lỗi dịch: {error}"))
 }
 
 fn spawn_worker(session: Session, gui_tx: GuiTx, login_only: bool) {
@@ -8069,58 +8088,8 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
             let gui_tx_clone = gui_tx.clone();
             tokio::spawn(async move {
                 let s = session_clone.lock().await.clone();
-                let target_norm = target_lang.trim();
-                let target_norm = if target_norm.is_empty() { "vi" } else { target_norm };
-                let manual_src = {
-                    let m = source_lang.trim();
-                    if m.is_empty() || m.eq_ignore_ascii_case("auto") {
-                        None
-                    } else {
-                        Some(m.to_ascii_lowercase())
-                    }
-                };
-                // Tách 2 nhánh để tránh Box::leak lifetime: manual dùng
-                // String sở hữu riêng, auto dùng &'static từ heuristic.
-                let send_result = if let Some(m) = manual_src {
-                    if m.eq_ignore_ascii_case(target_norm) {
-                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(
-                            "Tin nhắn đã đúng ngôn ngữ đích, không cần dịch".into(),
-                        ));
-                        return;
-                    }
-                    crate::chat::translate_via_mymemory(&s.http, &text, &m, target_norm).await
-                } else {
-                    let Some(source) = crate::chat::translate_source_for_target(&text, target_norm)
-                    else {
-                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(
-                            "Tin nhắn đã đúng ngôn ngữ đích (hoặc quá ngắn), không cần dịch".into(),
-                        ));
-                        return;
-                    };
-                    if source.eq_ignore_ascii_case(target_norm) {
-                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(
-                            "Tin nhắn đã đúng ngôn ngữ đích, không cần dịch".into(),
-                        ));
-                        return;
-                    }
-                    crate::chat::translate_via_mymemory(&s.http, &text, source, target_norm).await
-                };
-                match send_result {
-                    Ok(translated) => {
-                        let _ = gui_tx_clone.send(GuiEvent::MessageTranslated {
-                            thread_id,
-                            msg_id,
-                            text: translated,
-                            generation,
-                        });
-                    }
-                    Err(e) => {
-                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
-                            "⚠️ Lỗi dịch: {e}"
-                        )));
-                    }
-                }
-                gui_tx_clone.wake();
+                let result = translate_message(&s.http, &text, &source_lang, &target_lang).await;
+                let _ = gui_tx_clone.send(GuiEvent::MessageTranslated { thread_id, msg_id, result, generation });
             });
         }
         WorkerCmd::NoteReminder { request, job } => {

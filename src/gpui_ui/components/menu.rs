@@ -6,7 +6,7 @@ use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     div, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, Styled, Window,
+    SharedString, Stateful, Styled, Window,
 };
 
 use super::chip::dot;
@@ -15,7 +15,7 @@ use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, soft_tint};
 use crate::ui_core::control_metrics::{CONTEXT_MENU_DOT_ROW, CONTEXT_MENU_ROW, CONTEXT_MENU_TEXT, CONTROL_HEIGHT};
 use crate::ui_core::lucide;
-use crate::ui_core::type_scale::TextRole;
+use crate::ui_core::type_scale::{self, TextRole};
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -25,6 +25,8 @@ enum Kind {
     ContextButton,
     /// Label color, and whether it is the chosen one.
     ContextDot(Hsla, bool),
+    /// Row of the menu of a message, in this color.
+    Message(Hsla),
 }
 
 /// Row of a menu.
@@ -72,6 +74,11 @@ impl MenuItem {
     /// Row of a right-click menu that picks a label color.
     pub fn context_dot(id: impl Into<ElementId>, text: impl Into<SharedString>, color: Hsla, checked: bool) -> Self {
         Self::of_kind(id, Kind::ContextDot(color, checked), text)
+    }
+
+    /// Row of the menu of a message.
+    pub fn message(id: impl Into<ElementId>, text: impl Into<SharedString>, color: Hsla) -> Self {
+        Self::of_kind(id, Kind::Message(color), text)
     }
 
     pub fn icon(mut self, glyph: &'static str) -> Self {
@@ -147,6 +154,10 @@ impl RenderOnce for MenuItem {
                 .role_text(TextRole::Body)
                 .hover(|style| style.bg(pal.bg_hover))
                 .child(self.text),
+            Kind::Message(color) => {
+                let hover = if self.enabled { pal.bg_hover } else { gpui::transparent_black() };
+                message_row(row, self.glyph, self.text, color, hover)
+            }
             Kind::ContextDot(color, checked) => row
                 .h(pt(CONTEXT_MENU_DOT_ROW))
                 .pl(pt(9.0))
@@ -159,6 +170,29 @@ impl RenderOnce for MenuItem {
                 .when(checked, |el| el.child(icon(lucide::CHECK, 12.0).text_color(pal.primary))),
         }
     }
+}
+
+/// Look of a row in the menu of a message.
+pub(super) fn message_row(
+    row: Stateful<Div>,
+    glyph: Option<&'static str>,
+    text: SharedString,
+    color: Hsla,
+    hover: Hsla,
+) -> Stateful<Div> {
+    let left = if glyph.is_some() { 0.0 } else { 10.0 };
+    let glyph = glyph.map(|glyph| {
+        div().flex().flex_none().w(pt(36.0)).justify_center().child(icon(glyph, type_scale::size(TextRole::Body)).top_0())
+    });
+    row.w_full()
+        .h(pt(30.0))
+        .pl(pt(left))
+        .whitespace_nowrap()
+        .role_text(TextRole::Body)
+        .text_color(color)
+        .hover(move |style| style.bg(hover))
+        .children(glyph)
+        .child(text)
 }
 
 /// Line between groups of rows in a right-click menu.

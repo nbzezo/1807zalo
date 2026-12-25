@@ -127,6 +127,14 @@ pub(super) fn view_size(window: &Window) -> (f32, f32) {
     ((area.width - edges.left - edges.right) / unit, (area.height - edges.top - edges.bottom) / unit)
 }
 
+/// Edges of that part in points, from the corner of the window: left, top, right, bottom.
+pub(super) fn view_edges(window: &Window) -> (f32, f32, f32, f32) {
+    let ((width, height), edges) = (view_size(window), window_paddings(window));
+    let unit = pt_px(1.0, window);
+    let (left, top) = (edges.left / unit, edges.top / unit);
+    (left, top, left + width, top + height)
+}
+
 /// A shadow with egui's blur, which is the full width of the soft edge; GPUI takes the standard
 /// deviation of the blur instead.
 fn shadow(alpha: u8, drop: f32, blur: f32, window: &Window) -> BoxShadow {
@@ -146,6 +154,20 @@ fn colored_shadow(color: Hsla, drop: f32, blur: f32, window: &Window) -> BoxShad
 /// Elevation of menus, popovers, tooltips and dialogs.
 pub(super) fn popup_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
     vec![shadow(if pal.is_dark { 130 } else { 32 }, 6.0, 18.0, window)]
+}
+
+/// Elevation of the menu of a message.
+pub(super) fn message_menu_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
+    vec![shadow(if pal.is_dark { 130 } else { 45 }, 4.0, 16.0, window)]
+}
+
+/// Elevation of the bar of quick actions beside a message, and of the reactions it opens.
+pub(super) fn hover_bar_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
+    vec![shadow(if pal.is_dark { 100 } else { 28 }, 2.0, 8.0, window)]
+}
+
+pub(super) fn reaction_picker_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
+    vec![shadow(if pal.is_dark { 110 } else { 36 }, 3.0, 12.0, window)]
 }
 
 /// Elevation of floating windows: the light falls from the upper left.

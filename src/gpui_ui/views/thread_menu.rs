@@ -84,6 +84,7 @@ impl Workspace {
             text: "Phân loại".into(),
             width: LABELS_WIDTH,
             rows: labels,
+            on_click: None,
         }));
 
         if !settings.chat_folders.is_empty() {
@@ -98,6 +99,7 @@ impl Workspace {
                 text: "Thêm vào thư mục hội thoại".into(),
                 width: FOLDERS_WIDTH,
                 rows: folders.collect(),
+                on_click: None,
             }));
         }
         let mark = if unread { "Đánh dấu đã đọc" } else { "Đánh dấu chưa đọc" };
@@ -113,6 +115,7 @@ impl Workspace {
                 text: "Tắt thông báo".into(),
                 width: MUTE_WIDTH,
                 rows: choices.into(),
+                on_click: None,
             }));
         }
         let hide = if hidden { "Bỏ ẩn trò chuyện" } else { "Ẩn trò chuyện" };

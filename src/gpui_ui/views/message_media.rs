@@ -11,6 +11,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, StyledImage, Window,
 };
 
+use super::message_actions::Actions;
 use super::rich_text::{is_web, opens, GAP};
 use crate::app_core::textures::thumb_cache_key;
 use crate::chat::{resolve_attachment_file_name, ChatMessage};
@@ -43,6 +44,7 @@ pub(super) struct Ink<'a> {
     pub pal: &'a Palette,
     pub text: Hsla,
     pub missing: ClickHandler,
+    pub actions: &'a Actions,
 }
 
 /// How a photo reaches over the padding of its bubble, to touch the bubble's sides. Such a bubble is
@@ -402,7 +404,7 @@ pub(super) fn album(
 ) -> Div {
     album_order(&mut photos, |photo| photo);
     let side = album_tile(photos.len(), width + over_padding(bleed));
-    let columns = album_columns(photos.len());
+    let (columns, photos_sent) = (album_columns(photos.len()), photos.len());
     let last_drawn = photos.iter().rposition(|photo| photo_effective_url(photo, |_| false).is_some());
     let [top_left, top_right, ..] = photo_corners(bleed);
     let rows = photos.chunks(columns).enumerate().map(|(row, photos)| {
@@ -417,7 +419,7 @@ pub(super) fn album(
             let time = (bleed.is_none() && last_drawn == Some(place)).then(|| corner_time(msg)).flatten();
             let id = ("tile", place);
             let tile = window.with_id(id, |window| album_photo(msg, side, corners, ink, window, cx))?;
-            Some(div().id(id).child(tile.children(time)))
+            Some(div().id(id).child(tile.children(time).children(ink.actions.mark(msg, photos_sent, true))))
         });
         let tiles: Vec<_> = tiles.collect();
         div().flex().gap(pt(ALBUM_GAP)).children(tiles)

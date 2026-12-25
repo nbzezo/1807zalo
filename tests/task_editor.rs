@@ -176,7 +176,6 @@ fn popup_wiring_has_real_actions_owner_recovery_and_fixed_controls() {
     let popup = include_str!("../src/gui/personal_task_editor.rs");
     let notes = include_str!("../src/gui/personal_notes.rs");
     let workspace = include_str!("../src/gui/workspace.rs");
-    let messages = include_str!("../src/gui/messages.rs");
     assert!(board.contains("self.send_task_job(TaskJob::Open { id })"));
     assert!(board.contains("self.tasks_ui.recovery.take(&self.user_uin)"));
     assert!(board.contains("self.tasks_ui.recovery.retain(editor)"));
@@ -203,8 +202,6 @@ fn popup_wiring_has_real_actions_owner_recovery_and_fixed_controls() {
     assert!(modal.contains("self.render_call_overlay(ctx, pal);"));
     assert!(!modal.contains("self.render_settings_modal"));
     assert!(workspace.contains("BubbleAction::CreateTask(kind)"));
-    assert!(messages.contains("\"Tạo lịch hẹn\""));
-    assert!(messages.contains("\"Tạo công việc\""));
 }
 
 #[test]

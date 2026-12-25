@@ -81,3 +81,14 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Nguyên nhân: tải xong mà thẻ vẫn thiếu thì ứng dụng lại xin tiếp. Phát hiện khi đọc mã, chưa gặp trên máy.
   - Vị trí: `GuiEvent::ZInstantCardLoaded` trong `src/gui.rs`.
   - Trạng thái: **đã sửa** 25/12/2026. Mỗi thẻ chỉ xin lại khi lần trước chưa có trả lời.
+- [x] **Dịch tin nhắn không được thì menu đứng mãi ở "Đang dịch…"** (ghi 25/12/2026, S5.6)
+  - Hiện tượng: khi mất mạng, hoặc tin đã sẵn ở ngôn ngữ cần dịch, không dịch lại được tin đó cho tới khi mở lại ứng dụng.
+  - Vị trí: `WorkerCmd::TranslateMessage` trong `src/app_core/worker.rs`, nay do `src/app_core/model/translations.rs` theo dõi.
+  - Trạng thái: **đã sửa** 25/12/2026, ở cả egui và GPUI. Ứng dụng báo lý do và cho dịch lại.
+- [x] **Bấm chuột phải vào liên kết mở hai menu chồng lên nhau** (ghi 25/12/2026, S5.6)
+  - Hiện tượng: menu của tin nhắn che menu "Sao chép liên kết", nên khó sao chép được liên kết.
+  - Vị trí: `attach_url_copy_menu` và `bubble_context_menu` trong `src/gui/messages.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026. Bấm vào liên kết hoặc ảnh bìa thẻ OA chỉ mở menu riêng của nó; bấm chỗ khác trong bong bóng thì mở menu của tin.
+- [x] **Menu "Sao chép liên kết" có chữ trắng trên nền trắng** ở tin của mình khi dùng nền sáng (ghi 25/12/2026, S5.6)
+  - Vị trí: thẻ liên kết trong `src/gui/messages.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026.

@@ -276,7 +276,7 @@ impl Workspace {
         let mut note = note;
         let held = file.as_ref().filter(|file| file.holds_time()).and_then(|_| note.take());
         let held = held.map(|(note, color)| time_text(note, color, TextRole::Caption, msg).into_any_element());
-        let paint = Ink { pal: &pal, text: ink, missing: missing.clone() };
+        let paint = Ink { pal: &pal, text: ink, missing: missing.clone(), actions: &self.chat.actions };
         let body = match &content {
             Content::Gone(text) => div()
                 .w_full()
@@ -398,6 +398,7 @@ impl Workspace {
             .flex_none()
             .when(hangs, |el| el.mb(pt(Reactions::OVERHANG)))
             .child(frame)
+            .children(self.chat.actions.mark(msg, photos.len() + 1, card).filter(|_| photos.is_empty()))
             .children(edge_marks);
 
         let line = div().w_full().flex().items_start();

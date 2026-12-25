@@ -423,7 +423,8 @@ pub enum GuiEvent {
     MessageTranslated {
         thread_id: String,
         msg_id: String,
-        text: String,
+        /// The translated text, or what to tell the user without one.
+        result: Result<String, String>,
         /// Generation lúc request được gửi; stale completion bị bỏ qua.
         generation: u64,
     },
