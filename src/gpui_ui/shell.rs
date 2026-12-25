@@ -197,8 +197,10 @@ impl Shell {
         pictures::forget_requests(cx);
         let early = self.early_list.take().filter(|list| list.account.uin == account.uin);
         let settings = self.settings.clone();
-        let workspace = cx.new(|cx| Workspace::new(account, settings, window, cx));
+        let stored_only = self.expired.as_ref() == Some(&account.uin);
+        let workspace = cx.new(|cx| Workspace::new(account, settings, stored_only, window, cx));
         cx.subscribe_in(&workspace, window, |shell, _, event, window, cx| match event {
+            WorkspaceEvent::Alert(alert) => main_window::alert(alert, window.is_window_active(), cx),
             WorkspaceEvent::Missing => shell.toast(MISSING, ToastKind::Info, cx),
             WorkspaceEvent::Told(text) => shell.toast(text.clone(), ToastKind::Info, cx),
             WorkspaceEvent::Warned(text) => shell.toast(*text, ToastKind::Warning, cx),
@@ -215,7 +217,11 @@ impl Shell {
     fn stored_list(&mut self, list: Box<StoredList>, window: &mut Window, cx: &mut Context<Self>) {
         // Asking for a login code starts a new turn, which must not take the history away.
         let is_history = self.workspace.is_none() && self.expired.as_ref() == Some(&list.account.uin);
+        let is_awaited = self.workspace.as_ref().is_some_and(|view| view.read(cx).awaits(&list.account.uin));
         if list.epoch != account_epoch() && !is_history {
+            if is_awaited {
+                self.early_list = Some(list);
+            }
             return;
         }
         if self.account(cx) == Some(list.account.uin.as_str()) {
@@ -230,6 +236,7 @@ impl Shell {
         if list.labels.is_none() {
             self.toast("Không đọc được đầy đủ dữ liệu đã lưu trên máy.", ToastKind::Warning, cx);
         }
+        self.early_list = None;
         if let Some(workspace) = &self.workspace {
             workspace.update(cx, |workspace, cx| workspace.load(*list, window, cx));
         }
@@ -310,6 +317,33 @@ impl Shell {
         cx.notify();
     }
 
+    /// The server ended the login of the account: show the login screen, where the worker sends a new
+    /// code, and keep the conversations for reading. The preferences of the account stay in use, or
+    /// hidden conversations would open there without their PIN.
+    fn session_expired(&mut self, reason: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(workspace) = self.workspace.clone() {
+            self.close_overlays(window, cx);
+            self.switching = false;
+            let list = workspace.update(cx, |workspace, _| workspace.take_list());
+            self.settings.update(cx, |settings, _| {
+                settings.save_account_preferences(&list.account.uin);
+                settings.save();
+            });
+            self.expired = Some(list.account.uin.clone());
+            if self.early_list.as_ref().is_none_or(|early| early.account.uin != list.account.uin) {
+                self.early_list = Some(Box::new(list));
+            }
+            self.workspace = None;
+            window.set_window_title(&window_title(0));
+            self.show_login(window, cx);
+        } else if self.login.as_ref().is_some_and(|login| login.read(cx).model().qr.has_code) {
+            return;
+        }
+        let status = format!("{reason} — Quét mã QR bên dưới để khôi phục phiên trực tuyến.");
+        self.on_login(cx, |login, cx| login.wait(status, window, cx));
+        cx.notify();
+    }
+
     /// The overlay Esc closes now.
     pub fn top_overlay(&self) -> Option<Overlay> {
         self.overlays.top()
@@ -329,6 +363,9 @@ impl Shell {
                 account_bind::finish_switch(seq);
                 if epoch == account_epoch() {
                     self.signed_in(Account { uin, name, avatar, send2me_id }, window, cx);
+                    if let Some(tx) = WORKER_TX.get() {
+                        let _ = tx.send(WorkerCmd::RefreshThreads);
+                    }
                 } else {
                     self.switching = false;
                 }
@@ -351,6 +388,28 @@ impl Shell {
                 self.lock.update(cx, |lock, cx| lock.forget(window, cx));
                 self.signed_out(window, cx);
                 self.show_held_toasts(cx);
+            }
+            GuiEvent::LoggedOut => self.signed_out(window, cx),
+            GuiEvent::SessionExpired { origin, reason } => {
+                let ended = match &self.workspace {
+                    Some(view) => !view.read(cx).is_stored_only() && view.read(cx).is_shown(&origin),
+                    None => self.expired.as_ref().is_none_or(|uin| *uin == origin.uin),
+                };
+                if ended {
+                    self.session_expired(&reason, window, cx);
+                }
+            }
+            GuiEvent::SessionRefreshed { origin, name, uin, avatar } => {
+                if let Some(view) = self.workspace.clone().filter(|view| view.read(cx).is_shown(&origin)) {
+                    view.update(cx, |view, cx| {
+                        if view.account().uin == uin {
+                            view.renamed(name, avatar, cx);
+                        }
+                    });
+                }
+            }
+            GuiEvent::HistoryLocalEnd { thread_id, account_uin } => {
+                self.on_loaded(cx, |view, cx| view.history_at_local_end(&account_uin, thread_id, cx));
             }
             GuiEvent::StoredListLoaded(list) => self.stored_list(list, window, cx),
             GuiEvent::StickerImageReady { key, image } => pictures::loaded(key, image, cx),
@@ -642,7 +701,8 @@ impl Shell {
         list.is_some_and(|list| !list.threads.is_empty() && self.expired.as_ref() == Some(&list.account.uin))
     }
 
-    fn show_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Read the stored conversations of the account whose login ended.
+    pub fn show_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(list) = self.early_list.take() {
             self.login = None;
             self.show_workspace(list.account.clone(), window, cx);

@@ -8,11 +8,15 @@ use tokio::sync::Notify;
 
 use super::shell::Shell;
 use super::shortcuts::Quit;
+use super::views::incoming::Alert;
+use crate::app_core::model::delivery::ParkedAlerts;
 #[cfg(target_os = "linux")]
 use crate::app_core::tray;
 #[cfg(windows)]
 use crate::app_core::windows_tray::{windows_close_action, Action, Tray, WindowsCloseAction};
 use crate::app_core::UiWaker;
+#[cfg(windows)]
+use crate::login::unix_now;
 use crate::single_instance::{self, InstanceGuard};
 
 /// Raised by the tray and by a second launch, from their own threads.
@@ -24,6 +28,12 @@ struct Desktop {
     /// The close button asked for the tray; [`serve`] does it once GPUI is out of the way.
     #[cfg(windows)]
     park: bool,
+    /// Something came while the user was elsewhere: what the tray icon says, if anything.
+    #[cfg(windows)]
+    news: Option<Alert>,
+    /// The window is in the tray, and what was announced since.
+    #[cfg(windows)]
+    parked: Option<ParkedAlerts>,
     #[cfg(target_os = "linux")]
     tray: Option<tray::TrayHandle>,
 }
@@ -63,6 +73,10 @@ pub(super) fn init(wake: Wake, cx: &mut App) {
         quitting: false,
         #[cfg(windows)]
         park: false,
+        #[cfg(windows)]
+        news: None,
+        #[cfg(windows)]
+        parked: None,
         #[cfg(target_os = "linux")]
         tray,
     });
@@ -80,6 +94,46 @@ pub(super) fn attach(shell: WeakEntity<Shell>, window: &mut Window, cx: &mut App
         close_requested(close_to_tray, window, cx)
     });
     cx.spawn(async move |cx| serve(wake, handle, id, shell, cx).await).detach();
+}
+
+/// What was announced since the window went to the tray, if it did. [`put_parked`] gives it back.
+pub(super) fn take_parked(cx: &mut App) -> Option<ParkedAlerts> {
+    #[cfg(windows)]
+    if cx.has_global::<Desktop>() {
+        return cx.global_mut::<Desktop>().parked.take();
+    }
+    let _ = cx;
+    None
+}
+
+pub(super) fn put_parked(parked: Option<ParkedAlerts>, cx: &mut App) {
+    #[cfg(windows)]
+    if cx.has_global::<Desktop>() {
+        cx.global_mut::<Desktop>().parked = parked;
+        return;
+    }
+    let _ = (parked, cx);
+}
+
+/// Play the sound and tell the desktop, unless there is none.
+pub(super) fn alert(alert: &Alert, has_focus: bool, cx: &mut App) {
+    if !cx.has_global::<Desktop>() {
+        return;
+    }
+    if alert.sound {
+        crate::media::play_notification_chime();
+    }
+    #[cfg(windows)]
+    if !has_focus {
+        let desktop = cx.global_mut::<Desktop>();
+        desktop.news = Some(alert.clone());
+        desktop.wake.notify_one();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = has_focus;
+        crate::os_notify::notify_chat_batch(&alert.banners);
+    }
 }
 
 /// End the app without asking the tray.
@@ -212,11 +266,21 @@ async fn serve(wake: Wake, window: AnyWindowHandle, id: Option<usize>, shell: We
             return cx.update(quit);
         }
         let icon_lost = action == Some(Action::ExplorerRestarted) && !tray.as_ref().is_some_and(Tray::register);
+        match (cx.update(|cx| cx.global_mut::<Desktop>().news.take()), &tray, id) {
+            (Some(news), Some(tray), _) => {
+                if let Some(text) = news.tray {
+                    tray.notify(&text);
+                }
+            }
+            (Some(news), None, Some(id)) if news.flash => super::win32::flash(id),
+            _ => {}
+        }
         let park = cx.update(|cx| std::mem::take(&mut cx.global_mut::<Desktop>().park));
         let show = single_instance::take_show_request() || icon_lost || action == Some(Action::Open);
         if show {
             if let Some(tray) = tray.take() {
                 tray.restore_window();
+                cx.update(|cx| cx.global_mut::<Desktop>().parked = None);
             }
             let _ = window.update(cx, |_, window, _| window.activate_window());
         }
@@ -230,7 +294,10 @@ async fn serve(wake: Wake, window: AnyWindowHandle, id: Option<usize>, shell: We
             super::win32::restore(id);
         }
         match Tray::new(waker(&wake), id) {
-            Ok(parked) => tray = Some(parked),
+            Ok(parked) => {
+                tray = Some(parked);
+                cx.update(|cx| cx.global_mut::<Desktop>().parked = Some(ParkedAlerts::since(unix_now())));
+            }
             Err(e) => {
                 crate::logger::log_error("gpui::main_window", &format!("cannot create the tray icon: {e}"));
                 complain("Không thể tạo biểu tượng khay hệ thống.", cx);

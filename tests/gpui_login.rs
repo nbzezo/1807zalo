@@ -9,15 +9,12 @@ use std::time::Duration;
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use gpui_component::Root;
 use zalo_rust::account_manager::AccountStamp;
-use zalo_rust::app_core::events::{GuiEvent, GuiTx, LocalHistoryRequest};
+use zalo_rust::app_core::events::{GuiEvent, GuiTx};
 use zalo_rust::app_core::model::lock::LockModel;
 use zalo_rust::app_core::model::login::QrVisualState;
 use zalo_rust::app_core::model::stored_list::Account;
-use zalo_rust::app_core::model::translations::Translations;
 use zalo_rust::app_core::settings::AppSettings;
-use zalo_rust::app_core::worker::{is_login_command, WorkerCmd};
 use zalo_rust::app_lock::{AppLockConfig, PasscodeMode};
-use zalo_rust::chat::ChatMessage;
 use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::shortcuts::{LOCK_KEYS, SHORTCUT_SHEET_KEYS};
@@ -240,21 +237,4 @@ fn a_forgotten_passcode_ends_at_the_login_screen(cx: &mut TestAppContext) {
     assert!(!app.is_locked());
     assert_eq!(app.account(), None);
     assert_eq!(app.qr().unwrap().0, QrVisualState::Loading);
-}
-
-/// The window cannot show new messages yet, so its worker must not take them either: they would be
-/// marked as received and never seen. Pictures of the list and stored messages are fine.
-#[test]
-fn the_login_worker_takes_only_login_commands() {
-    assert!(is_login_command(&WorkerCmd::RequestQr));
-    assert!(is_login_command(&WorkerCmd::ForgetLockAndSignOutAll));
-    assert!(is_login_command(&WorkerCmd::SwitchAccount { target_uin: UIN.into(), seq: 1 }));
-    let older = WorkerCmd::LoadGroupHistory { group_id: "201".into(), is_group: true, have: 0, user_initiated: true };
-    assert!(!is_login_command(&older), "it also asks the server");
-    let stored = LocalHistoryRequest::new(UIN, "201", 1, 1);
-    assert!(is_login_command(&WorkerCmd::LoadLocalHistory(stored)));
-    let translate =
-        Translations::default().ask("201", &ChatMessage { text: "Hello".into(), ..Default::default() }, "auto", "vi");
-    assert!(translate.is_some_and(|command| is_login_command(&command)));
-    assert!(!is_login_command(&WorkerCmd::ReconcileOutbox { origin: AccountStamp::new(UIN, 1) }));
 }

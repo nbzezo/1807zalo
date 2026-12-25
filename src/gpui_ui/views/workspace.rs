@@ -12,7 +12,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::VirtualListScrollHandle;
 
-use crate::account_manager::account_epoch;
+use crate::account_manager::{account_epoch, AccountStamp};
 use crate::app_core::events::GuiEvent;
 use crate::app_core::model::arrivals::{publish_known_threads, watch_vanishing, DeleteMarks, Turn};
 use crate::app_core::model::inbox::{
@@ -45,7 +45,7 @@ use crate::unread::{reconcile_muted_threads_with_threads, unread_counts_from_rea
 use super::chat::Chat;
 use super::chat_search::ChatSearch;
 use super::inbox::ListContent;
-use super::incoming::Seat;
+use super::incoming::{Alert, Seat};
 
 /// Time the navigation takes to open at normal animation speed.
 const NAV_SLIDE_SECS: f32 = 0.16;
@@ -63,6 +63,8 @@ pub enum WorkspaceEvent {
     Warned(&'static str),
     /// Something that did not work.
     Failed(String),
+    /// Something came that the user should notice.
+    Alert(Alert),
     /// The conversation with this id opens only with the PIN of hidden ones.
     AskPin(String),
 }
@@ -129,8 +131,12 @@ pub struct Workspace {
     pub(super) delete_marks: DeleteMarks,
     /// What of the conversations was already written.
     pub(super) ledger: PersistLedger,
+    /// Account turn that is shown. A login under way starts the next one before this screen closes.
+    turn: u64,
     /// The stored list is shown.
     pub(super) loaded: bool,
+    /// The login of the account ended: only what is stored on this machine can be read.
+    pub(super) stored_only: bool,
     /// What came before it, to apply afterwards: saving earlier would put a partial list in the
     /// place of the stored one.
     pub(super) early: Vec<(GuiEvent, Seat)>,
@@ -169,7 +175,13 @@ impl EventEmitter<WorkspaceEvent> for Workspace {}
 
 impl Workspace {
     /// Empty until [`Self::load`].
-    pub fn new(account: Account, settings: Entity<AppSettings>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        account: Account,
+        settings: Entity<AppSettings>,
+        stored_only: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         settings.update(cx, |settings, _| {
             settings.split_priority_inbox =
                 resolve_split_priority_inbox_for_uin(Some(&account.uin), &settings.split_priority_inbox_by_uin);
@@ -206,7 +218,9 @@ impl Workspace {
             split_priority: SplitPriorityOptimisticState::default(),
             delete_marks: DeleteMarks::default(),
             ledger: PersistLedger::default(),
+            turn: account_epoch(),
             loaded: false,
+            stored_only,
             early: Vec::new(),
             typing_ends: None,
             unlocked: HashSet::new(),
@@ -233,7 +247,8 @@ impl Workspace {
 
     /// Show the stored conversations of this account.
     pub fn load(&mut self, stored: StoredList, window: &mut Window, cx: &mut Context<Self>) {
-        let StoredList { account, mut threads, labels, drafts, .. } = stored;
+        let StoredList { account, epoch, mut threads, labels, drafts } = stored;
+        self.turn = epoch;
         let now = unix_now();
         self.settings.update(cx, |settings, _| {
             reconcile_muted_threads_with_threads(&mut settings.muted_threads, &threads, now);
@@ -249,7 +264,9 @@ impl Workspace {
         self.drafts = drafts;
         self.ledger.reset();
         let turn = Turn::new(&self.account.uin, account_epoch(), false, true);
-        publish_known_threads(&turn, &self.data.threads);
+        if !self.stored_only {
+            publish_known_threads(&turn, &self.data.threads);
+        }
         watch_vanishing(&turn, &self.data.threads);
         self.show_unread(window);
         self.refresh(cx);
@@ -271,6 +288,43 @@ impl Workspace {
     /// How far down the list is, in pixels.
     pub fn scrolled(&self) -> f32 {
         -f32::from(self.list_scroll.offset().y)
+    }
+
+    /// Whether `origin` is the account and turn shown.
+    pub fn is_shown(&self, origin: &AccountStamp) -> bool {
+        self.awaits(&origin.uin) || *origin == AccountStamp::new(self.account.uin.clone(), self.turn)
+    }
+
+    /// The stored list of `uin` has still to come.
+    pub fn awaits(&self, uin: &str) -> bool {
+        !self.loaded && self.account.uin == uin
+    }
+
+    /// The login of the account ended, and only what is stored here is shown.
+    pub fn is_stored_only(&self) -> bool {
+        self.stored_only
+    }
+
+    /// Give the list back, to be read without a login.
+    pub fn take_list(&mut self) -> StoredList {
+        StoredList {
+            account: self.account.clone(),
+            epoch: account_epoch(),
+            threads: std::mem::take(&mut self.data.threads),
+            labels: self.labels.take(),
+            drafts: std::mem::take(&mut self.drafts),
+        }
+    }
+
+    /// The server told the present name and picture of the account.
+    pub fn renamed(&mut self, name: String, avatar: Option<String>, cx: &mut Context<Self>) {
+        if !name.is_empty() {
+            self.account.name = name;
+        }
+        if avatar.is_some() {
+            self.account.avatar = avatar;
+        }
+        cx.notify();
     }
 
     pub fn account(&self) -> &Account {

@@ -18,7 +18,7 @@ use crate::account_bind::result_applies;
 use crate::account_manager::{account_epoch, AccountStamp};
 use crate::app_core::events::LocalHistoryRequest;
 use crate::app_core::model::inbox::is_hidden_locked;
-use crate::app_core::model::threads::{JumpTarget, QuoteJump};
+use crate::app_core::model::threads::{JumpTarget, QuoteJump, SeenReport};
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
 use crate::chat::{ChatMessage, OaRichCard, Thread};
 use crate::chat_motion::{Follow, Motion, FOLLOW_SECS, JUMP_BUTTON_SECS};
@@ -33,6 +33,7 @@ use crate::history_coverage;
 use crate::history_jump::{
     anchor_ids, too_far_message, JumpOutcome, JumpRequest, AMBIGUOUS_MESSAGE, FAILED_MESSAGE, MISSING_MESSAGE,
 };
+use crate::history_sync::should_auto_hydrate_thread;
 use crate::history_sync::{AutoOlder, OlderStep, OlderView};
 use crate::in_chat_filter::{filter_indices, is_filtering, VisibleRows};
 use crate::mem_compact::trim_inactive_threads;
@@ -47,9 +48,11 @@ use crate::ui_core::chat_rows::{
 };
 use crate::ui_core::lucide;
 use crate::ui_core::markdown::MdOptions;
+use crate::ui_core::navigation::Page;
 use crate::ui_core::poll_card::{poll_places, PollPlace};
 use crate::ui_core::type_scale::{self, TextRole};
 use crate::vn_search::VnQuery;
+use gpui::accesskit::Role;
 
 /// Room at the sides of the messages, and above and below them.
 pub(super) const SIDE: f32 = 18.0;
@@ -73,6 +76,8 @@ const CENTERING_FRAMES: u8 = 8;
 enum Top {
     /// The oldest message of the conversation is below.
     Start,
+    /// Everything this machine has is below; only the phone or Zalo PC may have more.
+    LocalEnd,
     /// Button that loads older messages.
     More { loading: bool },
     /// While the search of the conversation is open: nothing, or a note that names the text when no
@@ -441,6 +446,8 @@ impl Workspace {
             Top::Search
         } else if thread.messages.len() <= self.chat.shown.1 && self.data.history_reached_start.contains(&thread.id) {
             Top::Start
+        } else if thread.messages.len() <= self.chat.shown.1 && self.data.history_local_end.contains(&thread.id) {
+            Top::LocalEnd
         } else {
             let in_memory = thread.messages.len() > self.chat.shown.1;
             Top::More { loading: !in_memory && self.data.hydrating_threads.contains(&thread.id) }
@@ -456,11 +463,20 @@ impl Workspace {
     fn open_messages(&mut self, id: String, cx: &Context<Self>) {
         for trimmed in trim_inactive_threads(&mut self.data.threads, Some(&id), KEPT_MESSAGES) {
             self.data.history_reached_start.remove(&trimmed);
+            self.data.history_local_end.remove(&trimmed);
         }
         let look = self.chat.look;
         self.chat = Chat { shown: (id, CHAT_RENDER_STEP), look, ..Chat::new(cx.background_executor().now()) };
-        if let Some(request) = self.data.local_history_wanted(&self.account.uin, account_epoch()) {
-            self.ask_stored(request.up_to(CHAT_RENDER_STEP));
+        if self.stored_only {
+            if let Some(request) = self.data.local_history_wanted(&self.account.uin, account_epoch()) {
+                self.ask_stored(request.up_to(CHAT_RENDER_STEP));
+            }
+            return;
+        }
+        let Some(thread) = self.data.selected() else { return };
+        let (known, start) = (self.data.hydrated_threads.contains(&thread.id), &self.data.history_reached_start);
+        if should_auto_hydrate_thread(true, thread.messages.len(), known, start.contains(&thread.id)) {
+            self.ask_history(false);
         }
     }
 
@@ -474,8 +490,30 @@ impl Workspace {
         asked
     }
 
-    /// Ask for stored messages before the ones in memory.
+    /// Ask for messages of the open conversation, stored here or, for groups and "Cloud của tôi", on
+    /// the server. `older`: the ones before those in memory, for the user.
+    pub(super) fn ask_history(&mut self, older: bool) {
+        let Some(thread) = self.data.selected().filter(|thread| !thread.id.is_empty()) else { return };
+        let id = thread.id.clone();
+        if self.data.hydrating_threads.contains(&id) && !older {
+            return;
+        }
+        let command = WorkerCmd::LoadGroupHistory {
+            group_id: id.clone(),
+            is_group: thread.is_group,
+            have: thread.messages.len(),
+            user_initiated: older,
+        };
+        if WORKER_TX.get().is_some_and(|tx| tx.send(command).is_ok()) {
+            self.data.hydrating_threads.insert(id);
+        }
+    }
+
+    /// Ask for messages before the ones in memory.
     fn ask_older(&mut self) {
+        if !self.stored_only {
+            return self.ask_history(true);
+        }
         let Some(request) = self.data.older_local_history(&self.account.uin, account_epoch(), CHAT_RENDER_STEP) else {
             return;
         };
@@ -494,6 +532,45 @@ impl Workspace {
             self.show_unread(window);
             self.refresh(cx);
         }
+        if window.is_window_active() && self.page() == Page::Messages {
+            self.report_seen(&id, cx);
+        }
+    }
+
+    /// Tell the server that the new messages of a conversation were read, once for each, so that
+    /// the phone stops counting them.
+    fn report_seen(&mut self, id: &str, cx: &Context<Self>) {
+        if self.stored_only || self.settings.read(cx).block_seen {
+            return;
+        }
+        let Some(SeenReport { is_group, targets, newest }) = self.data.seen_report(id) else { return };
+        let command = WorkerCmd::SendSeen { origin: self.stamp(), thread_id: id.to_owned(), is_group, targets };
+        if WORKER_TX.get().is_some_and(|tx| tx.send(command).is_ok()) {
+            self.data.seen_sent.insert(id.to_owned(), newest);
+        }
+    }
+
+    /// Mark a conversation as read or unread, here and on the server. Reading is reported again even
+    /// if this session already did, so that the menu also retries a receipt that had no effect.
+    pub(super) fn mark_unread(&mut self, id: &str, unread: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(is_group) = self.data.threads.iter().find(|thread| thread.id == id).map(|thread| thread.is_group)
+        else {
+            return;
+        };
+        if unread {
+            self.data.unread_counts.insert(id.to_owned(), 1);
+            cx.emit(WorkspaceEvent::Told("Đã đánh dấu chưa đọc".to_owned()));
+        } else {
+            self.data.mark_read(id, &self.account.uin);
+            self.data.seen_sent.remove(id);
+            self.report_seen(id, cx);
+        }
+        if let Some(tx) = WORKER_TX.get().filter(|_| !self.stored_only) {
+            let origin = self.stamp();
+            let _ = tx.send(WorkerCmd::MarkThreadUnread { origin, thread_id: id.to_owned(), is_group, unread });
+        }
+        self.show_unread(window);
+        self.refresh(cx);
     }
 
     /// Keep which message was the newest while the reader is at the end.
@@ -518,7 +595,8 @@ impl Workspace {
             viewport_h: viewport / unit,
             reading: viewport > px(0.0) && chat.below() > px(1.0) && chat.found.is_none(),
             more_in_memory: thread.messages.len() > chat.shown.1,
-            reached_start: self.data.history_reached_start.contains(&thread.id),
+            reached_start: self.data.history_reached_start.contains(&thread.id)
+                || self.data.history_local_end.contains(&thread.id),
             loading: self.data.hydrating_threads.contains(&thread.id),
             have: thread.messages.len(),
         });
@@ -544,7 +622,8 @@ impl Workspace {
             format!("Đã hiển thị thêm tin nhắn cũ ({}/{have})", self.chat.shown.1.min(have))
         } else {
             self.ask_older();
-            "Đang đọc tin nhắn cũ đã lưu trên máy này…".to_owned()
+            let stored = "Đang đọc tin nhắn cũ đã lưu trên máy này…";
+            if self.stored_only { stored } else { "Đang tải tin nhắn cũ…" }.to_owned()
         };
         cx.emit(WorkspaceEvent::Told(told));
         cx.notify();
@@ -592,6 +671,19 @@ impl Workspace {
             cx.notify();
         }
         ours
+    }
+
+    /// Every stored message of a 1-1 conversation of `uin` was delivered.
+    pub fn history_at_local_end(&mut self, uin: &str, thread_id: String, cx: &mut Context<Self>) {
+        if uin == self.account.uin {
+            self.data.history_local_end.insert(thread_id);
+            cx.notify();
+        }
+    }
+
+    /// The note about the end of the stored messages stands above the conversation.
+    pub fn at_local_end(&self) -> bool {
+        self.chat.top == Top::LocalEnd
     }
 
     /// Load the polls on screen that are not known yet or that something happened to.
@@ -875,13 +967,35 @@ impl Workspace {
             Top::Search => line,
             Top::Start => {
                 let text = line.py(pt(8.0)).role_text(TextRole::Caption).text_color(pal.text_muted);
-                text.child("— Đây là tin nhắn cũ nhất đã lưu trên máy này —")
+                text.child(if self.stored_only {
+                    "— Đây là tin nhắn cũ nhất đã lưu trên máy này —"
+                } else {
+                    "— Đây là tin nhắn đầu tiên của cuộc trò chuyện —"
+                })
+            }
+            Top::LocalEnd => {
+                const LINK: &str = "Lấy tin cũ hơn từ điện thoại hoặc Zalo PC";
+                let link = Press::new("chat-older-elsewhere", LINK)
+                    .role(Role::Link)
+                    .on_click(Some(Self::on_click(cx, |_, _, cx| cx.emit(WorkspaceEvent::Missing))))
+                    .render(window, cx)
+                    .text_color(pal.link_text)
+                    .hover(|link| link.underline())
+                    .child(LINK);
+                let note = div().text_color(pal.text_muted).child("— Đã hết tin nhắn lưu trên máy —");
+                let both = line.flex_col().items_center().gap(pt(4.0)).py(pt(8.0));
+                both.role_text(TextRole::Caption).child(note).child(link)
             }
             Top::More { loading } => {
                 let text = if loading { "Đang tải tin nhắn cũ…" } else { "Tải thêm tin nhắn cũ" };
+                let hint = if self.stored_only {
+                    "Xem thêm tin nhắn cũ đã lưu trên máy này"
+                } else {
+                    "Hiện thêm tin cũ đã lưu trên máy; hết thì tải từ Zalo"
+                };
                 let button = Press::new("chat-older", text)
                     .radius(12.0)
-                    .tooltip(Some("Xem thêm tin nhắn cũ đã lưu trên máy này".into()))
+                    .tooltip(Some(hint.into()))
                     .on_click(Some(Self::on_click(cx, |view, _, cx| view.more_clicked(cx))))
                     .render(window, cx)
                     .gap(pt(4.0))

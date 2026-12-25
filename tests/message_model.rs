@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Once;
 use std::time::Instant;
 
-use zalo_rust::app_core::model::delivery::{Delivery, Merged, Reader};
+use zalo_rust::app_core::model::delivery::{Delivery, Merged, ParkedAlerts, Reader};
 use zalo_rust::app_core::model::messages::{apply_mute_events, apply_mute_snapshot, EditedMessage};
 use zalo_rust::app_core::model::threads::ThreadDataState;
 use zalo_rust::app_core::settings::AppSettings;
@@ -479,4 +479,35 @@ fn mutes_of_the_server_and_of_other_devices_replace_the_local_ones() {
     assert_eq!(muted(&f), [false, false]);
     assert_eq!(serde_json::to_value(&f.settings).unwrap()["muted_threads"], serde_json::json!({}));
     assert!(!apply_mute_events(&mut f.settings, &mut f.data.threads, Vec::new()));
+}
+
+#[test]
+fn a_reaction_in_a_locked_hidden_conversation_is_marked_as_private() {
+    let (salt, hash) = zalo_rust::app_lock::create_hidden_pin_digest("2580").unwrap();
+    let mut f = Fixture::new();
+    for index in [0, 1] {
+        let id = format!("10{}", index + 1);
+        f.data.threads[index].messages.push(ChatMessage { is_outgoing: true, ..message(&id, "của tôi", 2_000_000) });
+    }
+    f.set(serde_json::json!({
+        "hidden_threads": ["2"], "hidden_chat_pin_enabled": true,
+        "hidden_chat_pin_salt": salt, "hidden_chat_pin_hash": hash,
+    }));
+    let events = [reaction("101", "9", "1"), reaction("102", "9", "2")];
+    let notices = f.data.take_reactions(&events, UIN, &f.settings, false).notices;
+    assert_eq!(
+        notices.iter().map(|n| (n.thread_id.as_str(), n.hidden)).collect::<Vec<_>>(),
+        [("1", false), ("2", true)]
+    );
+}
+
+#[test]
+fn a_message_is_announced_once_while_the_window_is_in_the_tray() {
+    const NOW: i64 = 1_800_000_000;
+    let mut parked = ParkedAlerts::since(NOW);
+    let (old, new) = (message("100", "cũ", NOW * 1000 - 1), message("101", "mới", NOW * 1000));
+    assert!(!parked.record(UIN, "1", std::slice::from_ref(&old), ""));
+    assert!(parked.record(UIN, "1", &[old.clone(), new.clone()], "100"));
+    assert!(!parked.record(UIN, "1", &[old, new.clone()], "100"), "a replay");
+    assert!(!ParkedAlerts::since(NOW).record(UIN, "1", &[new], "101"), "already read");
 }

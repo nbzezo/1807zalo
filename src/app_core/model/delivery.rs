@@ -50,6 +50,31 @@ pub struct Reader<'a> {
     pub masked: bool,
 }
 
+/// Messages already announced while the window is away in the tray.
+pub struct ParkedAlerts {
+    since_ms: i64,
+    delivered: HashSet<(String, String, String)>,
+}
+
+impl ParkedAlerts {
+    /// The window went away at `now`, in seconds.
+    pub fn since(now: i64) -> Self {
+        Self { since_ms: crate::clock::normalize_ts_ms(now), delivered: HashSet::new() }
+    }
+
+    /// Whether `messages` hold one after the read point `seen` that came since then and was not
+    /// announced yet.
+    pub fn record(&mut self, account: &str, thread: &str, messages: &[ChatMessage], seen: &str) -> bool {
+        let came =
+            |m: &&ChatMessage| tray_unread_message(m, seen) && crate::clock::normalize_ts_ms(m.ts) >= self.since_ms;
+        let mut alert = false;
+        for message in messages.iter().filter(came) {
+            alert |= self.delivered.insert((account.to_owned(), thread.to_owned(), message.id.clone()));
+        }
+        alert
+    }
+}
+
 /// What is left to do after a merge.
 #[derive(Default)]
 pub struct Merged {
@@ -319,7 +344,12 @@ impl Pass<'_> {
             if !muted && self.reader.settings.enable_notifications {
                 let notice =
                     |h: crate::group_watch::WatchHit| format!("🔔 [{}] {}: {}", h.keyword, h.sender, h.preview);
-                self.merged.watch_toasts.extend(hits.into_iter().map(notice));
+                let (settings, unlocked) = (self.reader.settings, self.reader.unlocked_hidden);
+                if !is_hidden_locked(settings, unlocked, &thread.id, thread.presentation.hidden) {
+                    self.merged.watch_toasts.extend(hits.into_iter().map(notice));
+                } else if !hits.is_empty() {
+                    self.merged.watch_toasts.push("🔔 Bạn có thông báo mới".to_owned());
+                }
             }
         }
         self.merged.script_messages.push((thread.id.clone(), fresh.into_iter().cloned().collect()));

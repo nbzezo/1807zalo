@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
+use super::inbox::is_hidden_locked;
 use super::threads::ThreadDataState;
 use crate::app_core::events::LocalHistoryRequest;
 use crate::app_core::settings::AppSettings;
@@ -21,6 +22,8 @@ pub struct ReactionNotice {
     pub avatar: Option<String>,
     pub is_group: bool,
     pub body: String,
+    /// The conversation is hidden, so without its PIN neither name nor text may be shown.
+    pub hidden: bool,
 }
 
 /// What a batch of reactions changed.
@@ -131,6 +134,7 @@ impl ThreadDataState {
                         avatar: t.avatar.clone().filter(|url| !url.trim().is_empty()),
                         is_group: t.is_group,
                         body: crate::os_notify::reaction_banner_body(&name, &event.emoji, &m.text),
+                        hidden: is_hidden_locked(settings, &HashSet::new(), &t.id, t.presentation.hidden),
                     });
                 }
             }
@@ -330,6 +334,29 @@ impl ThreadDataState {
             t.presentation.members = members.clone();
         }
         self.group_members_map.insert(group_id, members);
+    }
+
+    /// More messages may be stored now than were found before: look again.
+    pub fn forget_history(&mut self) {
+        self.history_reached_start.clear();
+        self.history_local_end.clear();
+        self.hydrated_threads.clear();
+        self.hydrating_threads.clear();
+    }
+
+    /// Add the conversations read over from the phone.
+    pub fn merge_synced(&mut self, threads: Vec<Thread>, pins: &[String]) {
+        for mut update in threads {
+            let pinned = |thread: &Thread| crate::chat::is_pinned_in_list(&thread.id, thread.is_group, pins);
+            update.presentation.pinned = crate::chat::is_valid_pinned_conversation_id(&update.id)
+                && (update.presentation.pinned || pins.contains(&update.id) || pinned(&update));
+            if let Some(known) = self.threads.iter_mut().find(|thread| thread.id == update.id) {
+                crate::chat::merge_thread_into(known, update, true);
+                known.presentation.pinned = pinned(known);
+            } else if !update.id.is_empty() && update.id != "0" {
+                self.threads.push(update);
+            }
+        }
     }
 
     /// The request for the stored messages of the open conversation, unless one for it was made.

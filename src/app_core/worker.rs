@@ -1379,7 +1379,7 @@ pub(crate) fn backup_running() -> bool {
 static BACKUP_RUNNING: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-pub(crate) static WORKER_TX: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<WorkerCmd>> =
+pub static WORKER_TX: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<WorkerCmd>> =
     std::sync::OnceLock::new();
 
 /// The proxy applied to the live session (`Some(None)` = direct), asked from the worker.
@@ -3106,7 +3106,7 @@ type HistoryMap<V> = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<(
 /// State every worker command may use, built once before the command loop. Fields are listed in
 /// reverse order of creation so they drop in the order the former locals did.
 struct WorkerCtx {
-    login_only: bool,
+    messages_only: bool,
     persist_tx: std::sync::mpsc::Sender<crate::persist_queue::PersistJob>,
     backup_image_sem: std::sync::Arc<tokio::sync::Semaphore>,
     history_pending_persist: HistoryMap<Thread>,
@@ -3136,37 +3136,11 @@ pub(crate) fn spawn_session_worker(session: Session, gui_tx: GuiTx) {
     spawn_worker(session, gui_tx, false);
 }
 
-/// The worker for a frontend that cannot show messages yet. It signs in and out, reads the stored
-/// conversation list, loads and copies pictures, answers polls and translates, and never receives or sends messages: only
-/// the message screen stores some of what arrives.
+/// The worker for a frontend that shows messages but not reminders, scripts, backups, updates, calls
+/// or other accounts. It leaves those alone, because taking a due reminder nobody sees loses it.
 #[cfg(feature = "ui-gpui")]
-pub(crate) fn spawn_login_worker(session: Session, gui_tx: GuiTx) {
+pub(crate) fn spawn_message_worker(session: Session, gui_tx: GuiTx) {
     spawn_worker(session, gui_tx, true);
-}
-
-/// Commands of a worker that never receives or sends messages: signing in, pictures, cards,
-/// polls and translations, and reading and writing the messages stored on this machine.
-#[must_use]
-pub fn is_login_command(cmd: &WorkerCmd) -> bool {
-    matches!(
-        cmd,
-        WorkerCmd::RequestQr
-            | WorkerCmd::LoginPassword { .. }
-            | WorkerCmd::SwitchAccount { .. }
-            | WorkerCmd::ForgetLockAndSignOutAll
-            | WorkerCmd::FetchStickerImage { .. }
-            | WorkerCmd::FetchBackupImage { .. }
-            | WorkerCmd::FetchVideoThumbnail { .. }
-            | WorkerCmd::LoadLocalHistory(_)
-            | WorkerCmd::LoadAroundMessage { .. }
-            | WorkerCmd::FetchPoll { .. }
-            | WorkerCmd::VotePoll { .. }
-            | WorkerCmd::FetchMapPreview { .. }
-            | WorkerCmd::FetchZInstantCard { .. }
-            | WorkerCmd::CopyImageToClipboard { .. }
-            | WorkerCmd::TranslateMessage { .. }
-            | WorkerCmd::PersistThreads(_)
-    )
 }
 
 /// Translate `text`, or say why not. The source `auto` is guessed from the text.
@@ -3186,7 +3160,7 @@ async fn translate_message(http: &reqwest::Client, text: &str, source: &str, tar
     translated.map_err(|error| format!("⚠️ Lỗi dịch: {error}"))
 }
 
-fn spawn_worker(session: Session, gui_tx: GuiTx, login_only: bool) {
+fn spawn_worker(session: Session, gui_tx: GuiTx, messages_only: bool) {
     let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel::<WorkerCmd>();
     let _ = WORKER_TX.set(cmd_tx);
     #[cfg(windows)]
@@ -3216,7 +3190,7 @@ fn spawn_worker(session: Session, gui_tx: GuiTx, login_only: bool) {
                 }
             };
 
-            rt.block_on(run_worker(session, gui_tx, cmd_rx, map_tile_sem, map_http_client, login_only));
+            rt.block_on(run_worker(session, gui_tx, cmd_rx, map_tile_sem, map_http_client, messages_only));
         })
     {
         let _ = gui_tx_spawn_err.send(GuiEvent::StatusUpdate(format!(
@@ -3525,10 +3499,14 @@ async fn start_background_work(
     session: &std::sync::Arc<tokio::sync::Mutex<Session>>,
     gui_tx: &GuiTx,
     call_bridge: &std::sync::Arc<crate::call::CallBridge>,
+    messages_only: bool,
 ) {
                 {
                     let s = session.lock().await.clone();
-                    if let Some(li) = s.login.as_ref() {
+                    if let Some(login) = s.login.as_ref().filter(|_| messages_only) {
+                        crate::account_manager::set_active_uin(&login.uin);
+                        send_stored_list(Account::from(login), crate::account_manager::account_epoch(), gui_tx).await;
+                    } else if let Some(li) = s.login.as_ref() {
                         if !li.uin.is_empty() {
                             crate::account_manager::set_active_uin(&li.uin);
                             let account = li.uin.clone();
@@ -3836,7 +3814,7 @@ async fn start_background_work(
                         }
                     });
                 }
-                {
+                if !messages_only {
                     // Reminder tick (WaveA1): ké nhịp 2s của vanish sweep — claim
                     // message_reminders tới hạn qua mọi DB acc rồi bắn ReminderDue 1 lần.
                     // Không early-return theo VANISH_THREADS (reminder độc lập vanish).
@@ -3878,7 +3856,7 @@ async fn start_background_work(
                         }
                     });
                 }
-                {
+                if !messages_only {
                     // Script per-thread trigger on_interval: nhịp 60s, chỉ DB acc đang dùng.
                     // RẺ: mở DB 1 lần/tick, chỉ chạy script tới hạn; outbox drain qua SendMessage.
                     let gui_tx_script = gui_tx.clone();
@@ -4158,7 +4136,7 @@ async fn start_background_work(
                                                 .get("data")
                                                 .unwrap_or(&ev.payload);
                                             for voip_ev in
-                                                crate::call::extract_voip_controls(data_node)
+                                                crate::call::extract_voip_controls(data_node).into_iter().filter(|_| !messages_only)
                                             {
                                                 cb.handle_control_event(
                                                     crate::account_manager::AccountStamp::new(ws_uin.clone(), ws_gen),
@@ -4454,7 +4432,7 @@ async fn start_background_work(
                                         continue;
                                     }
                                     let batch = raw.apply(&poll_stamp);
-                                    for ev in batch.voip {
+                                    for ev in batch.voip.into_iter().filter(|_| !messages_only) {
                                         cb.handle_control_event(
                                             crate::account_manager::AccountStamp::new(cur_uin.clone(), poll_gen),
                                             ctrl_turn,
@@ -4559,7 +4537,7 @@ async fn start_background_work(
                 }
 
                 // 3) Periodic GitHub Releases API update checker (polls every 30 minutes)
-                {
+                if !messages_only {
                     let gui_tx_upd = gui_tx.clone();
                     tokio::spawn(async move {
                         let mut ticker = tokio::time::interval(Duration::from_secs(30 * 60));
@@ -4577,7 +4555,7 @@ async fn start_background_work(
                     });
                 }
 
-                {
+                if !messages_only {
                     let gui_tx_backup = gui_tx.clone();
                     tokio::spawn(async move {
                         let mut ticker = tokio::time::interval(Duration::from_secs(5 * 60));
@@ -4601,10 +4579,12 @@ async fn start_background_work(
                     });
                 }
 
-                tokio::spawn(super::drive_files::run(session.clone(), gui_tx.clone()));
+                if !messages_only {
+                    tokio::spawn(super::drive_files::run(session.clone(), gui_tx.clone()));
+                }
 
                 // Inactive accounts keep a passive socket so they still notify (multi-account).
-                {
+                if !messages_only {
                     let gui_tx_bg = gui_tx.clone();
                     let sink: crate::background_accounts::ActivitySink =
                         std::sync::Arc::new(move |activity| {
@@ -4614,7 +4594,7 @@ async fn start_background_work(
                     tokio::spawn(crate::background_accounts::supervise(session.clone(), sink));
                 }
 
-                {
+                if !messages_only {
                     let gui_tx_lock = gui_tx.clone();
                     tokio::spawn(async move {
                         let mut tick = tokio::time::interval(Duration::from_secs(5));
@@ -4646,7 +4626,7 @@ async fn run_worker(
     mut cmd_rx: tokio::sync::mpsc::UnboundedReceiver<WorkerCmd>,
     map_tile_sem: std::sync::Arc<tokio::sync::Semaphore>,
     map_http_client: Option<reqwest::Client>,
-    login_only: bool,
+    messages_only: bool,
 ) {
                 let (archived_status_tx, archived_update_tx) = start_archived_queues(&session, &gui_tx);
                 let call_bridge = std::sync::Arc::new(crate::call::CallBridge::spawn(
@@ -4655,18 +4635,7 @@ async fn run_worker(
                     live_link_generation,
                 ));
 
-                if login_only {
-                    let account = {
-                        let session = session.lock().await;
-                        session.login.as_ref().map(Account::from)
-                    };
-                    if let Some(account) = account {
-                        crate::account_manager::set_active_uin(&account.uin);
-                        send_stored_list(account, crate::account_manager::account_epoch(), &gui_tx).await;
-                    }
-                } else {
-                    start_background_work(&session, &gui_tx, &call_bridge).await;
-                }
+                start_background_work(&session, &gui_tx, &call_bridge, messages_only).await;
 
                 let current_qr_task: Option<tokio::task::JoinHandle<()>> = None;
                 let current_password_task: Option<tokio::task::JoinHandle<()>> = None;
@@ -4781,7 +4750,7 @@ async fn run_worker(
                         crate::persist_queue::serve(&persist_rx, |job| run(job, &mut summaries, &mut retry));
                     });
                 let mut cx = WorkerCtx {
-                    login_only,
+                    messages_only,
                     persist_tx,
                     backup_image_sem,
                     history_pending_persist,
@@ -4807,9 +4776,6 @@ async fn run_worker(
                     session,
                 };
                 while let Some(cmd) = cmd_rx.recv().await {
-                    if login_only && !is_login_command(&cmd) {
-                        continue;
-                    }
                     let cmd = match cmd {
                         WorkerCmd::ReloginAfterExpiry { origin } => {
                             if crate::account_manager::active_stamp() == origin
@@ -4857,7 +4823,7 @@ async fn run_worker(
 /// Run one command of the worker loop. An early `return` takes the next command, as `continue` did
 /// in the loop.
 async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
-    let login_only = cx.login_only;
+    let messages_only = cx.messages_only;
     let WorkerCtx {
         session,
         map_http_client,
@@ -5340,7 +5306,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         let send2me_id = send2me_id.clone();
                         let gui_tx = gui_tx.clone();
                         move || {
-                            if login_only {
+                            if messages_only {
                                 return Vec::new();
                             }
                             prepare_account_storage(&uin, &gui_tx);
@@ -5373,7 +5339,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         threads,
                         seq,
                     });
-                    if login_only {
+                    if messages_only {
                         send_stored_list(Account::from(&login), epoch, gui_tx).await;
                     }
                     if session.lock().await.proxy_blocked() {
@@ -8743,11 +8709,10 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         else {
                             return;
                         };
-                        if login_only {
+                        if messages_only {
                             if let Some(account) = s.login.as_ref().map(Account::from) {
                                 send_stored_list(account, login_epoch, &gui_tx_clone).await;
                             }
-                            return;
                         }
                         let _ = tokio::task::spawn_blocking({
                             let uin = uin.clone();
@@ -10038,7 +10003,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
 
 /// Start a QR login: create the code, show it, and wait for the scan and confirmation.
 async fn request_qr_login(cx: &mut WorkerCtx) {
-    let login_only = cx.login_only;
+    let messages_only = cx.messages_only;
     let WorkerCtx {
         session,
         gui_tx,
@@ -10164,11 +10129,10 @@ async fn request_qr_login(cx: &mut WorkerCtx) {
                                 else {
                                     return;
                                 };
-                                if login_only {
+                                if messages_only {
                                     if let Some(account) = s.login.as_ref().map(Account::from) {
                                         send_stored_list(account, login_epoch, &gui_tx_clone).await;
                                     }
-                                    return;
                                 }
                                 let _ = tokio::task::spawn_blocking({
                                     let uin = uin.clone();

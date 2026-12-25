@@ -112,3 +112,8 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Nguyên nhân: ứng dụng chỉ xét cửa sổ đang được dùng, không xét tin nhắn có đang hiện trên màn hình không.
   - Vị trí: `Reader` trong `src/app_core/model/delivery.rs`, `mark_active_thread_read_if_focused` và `merge_thread_batch` trong `src/gui.rs`.
   - Trạng thái: **đã sửa** 25/12/2026 ở egui, GPUI không lặp lại.
+- [x] **Thông báo cảm xúc và từ khoá theo dõi để lộ hội thoại ẩn** (ghi 25/12/2026, S5.11)
+  - Hiện tượng: có người thả cảm xúc vào tin của mình trong hội thoại ẩn (chưa nhập PIN), hoặc tin trong nhóm ẩn có từ khoá đang theo dõi, thì thông báo vẫn hiện tên hội thoại và nội dung tin. Phát hiện khi đọc mã.
+  - Nguyên nhân: hai loại thông báo này chỉ được che khi khoá cả ứng dụng, không xét hội thoại ẩn.
+  - Vị trí: `take_reactions` trong `src/app_core/model/messages.rs`, `collect_triggers` trong `src/app_core/model/delivery.rs`, `apply_reaction_events` trong `src/gui.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026, ở cả egui và GPUI.

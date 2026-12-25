@@ -30,7 +30,7 @@ impl Workspace {
                         let (view, close) = (view.clone(), close.clone());
                         item.on_click(move |_, window: &mut Window, cx: &mut App| {
                             close(window, cx);
-                            view.update(cx, |view, cx| run(view, cx));
+                            view.update(cx, |view, cx| run(view, window, cx));
                         })
                     }
                 };
@@ -47,7 +47,7 @@ impl Workspace {
         let hidden = is_hidden(settings, id, thread.presentation.hidden);
         let unread = self.data.unread_counts.get(id).is_some_and(|count| *count > 0);
         // What the server has to know waits for the worker that talks to it.
-        let missing = |item: MenuItem| pick(item, Box::new(|_, cx| cx.emit(WorkspaceEvent::Missing)));
+        let missing = |item: MenuItem| pick(item, Box::new(|_, _, cx| cx.emit(WorkspaceEvent::Missing)));
         let action = |key: &'static str, glyph, text: &'static str| missing(MenuItem::context(key, text).icon(glyph));
         let line = || MenuRow::from(menu_divider(cx));
 
@@ -92,7 +92,7 @@ impl Workspace {
                 let (name, id, inside) = (folder.name.clone(), id.to_owned(), folder.contains(id));
                 let text = if inside { format!("{name}  ✓") } else { name.clone() };
                 let item = MenuItem::context(("menu-folder", index), text);
-                pick(item, Box::new(move |view, cx| view.assign_folder(&name, &id, !inside, cx))).into_any_element()
+                pick(item, Box::new(move |view, _, cx| view.assign_folder(&name, &id, !inside, cx))).into_any_element()
             });
             rows.push(MenuRow::Nested(SubMenu {
                 glyph: lucide::FOLDER_OPEN,
@@ -103,7 +103,11 @@ impl Workspace {
             }));
         }
         let mark = if unread { "Đánh dấu đã đọc" } else { "Đánh dấu chưa đọc" };
-        rows.push(action("unread", lucide::MESSAGE_SQUARE, mark).into());
+        let (item, of) = (MenuItem::context("unread", mark).icon(lucide::MESSAGE_SQUARE), id.to_owned());
+        let turn = move |view: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+            view.mark_unread(&of, !unread, window, cx);
+        };
+        rows.push(pick(item, Box::new(turn)).into());
         rows.push(line());
 
         if is_thread_muted(&settings.muted_threads, thread, now) {
@@ -146,4 +150,4 @@ impl Workspace {
 }
 
 /// What a row of the menu does.
-type Run = Box<dyn Fn(&mut Workspace, &mut Context<Workspace>)>;
+type Run = Box<dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>)>;

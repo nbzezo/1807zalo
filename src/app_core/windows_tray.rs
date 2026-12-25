@@ -1,10 +1,10 @@
 //! Native Windows notification-area icon and message callbacks on the GUI thread.
 
-use std::{cell::Cell, collections::HashSet, io, mem::size_of, ptr::null_mut, rc::Rc};
+use std::{cell::Cell, io, mem::size_of, ptr::null_mut, rc::Rc};
 
 use super::UiWaker;
+use super::model::delivery::ParkedAlerts;
 use crate::chat::ChatMessage;
-use crate::unread::tray_unread_message;
 use windows_sys::{
     core::w,
     Win32::{
@@ -44,8 +44,7 @@ pub struct Tray {
     icon: HICON,
     callbacks: Rc<Callbacks>,
     parked_window: ParkedWindow,
-    parked_since_ms: i64,
-    message_alerts: TrayMessageAlerts,
+    message_alerts: ParkedAlerts,
 }
 
 /// The main window stays iconic for repaint events, with an empty region to hide its minimized bar.
@@ -192,8 +191,7 @@ impl Tray {
                 icon,
                 callbacks,
                 parked_window,
-                parked_since_ms: crate::clock::normalize_ts_ms(crate::login::unix_now()),
-                message_alerts: Default::default(),
+                message_alerts: ParkedAlerts::since(crate::login::unix_now()),
             };
             if tray.register() {
                 tray.parked_window.park()?;
@@ -220,8 +218,7 @@ impl Tray {
         messages: &[ChatMessage],
         seen: &str,
     ) -> bool {
-        self.message_alerts
-            .record(account, thread, messages, seen, self.parked_since_ms)
+        self.message_alerts.record(account, thread, messages, seen)
     }
 
     /// Reinstall the icon after Explorer has discarded its notification area.
@@ -400,36 +397,6 @@ fn tray_menu(hwnd: HWND, anchor: WPARAM) -> Option<Action> {
         };
         DestroyMenu(menu);
         result
-    }
-}
-
-/// Message alerts already requested during the current stay in the tray.
-#[derive(Default)]
-struct TrayMessageAlerts {
-    delivered: HashSet<(String, String, String)>,
-}
-
-impl TrayMessageAlerts {
-    fn record(
-        &mut self,
-        account: &str,
-        thread: &str,
-        messages: &[ChatMessage],
-        seen: &str,
-        since_ms: i64,
-    ) -> bool {
-        let mut should_alert = false;
-        for message in messages.iter().filter(|message| {
-            tray_unread_message(message, seen)
-                && crate::clock::normalize_ts_ms(message.ts) >= since_ms
-        }) {
-            should_alert |= self.delivered.insert((
-                account.to_owned(),
-                thread.to_owned(),
-                message.id.clone(),
-            ));
-        }
-        should_alert
     }
 }
 

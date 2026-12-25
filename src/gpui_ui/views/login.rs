@@ -203,6 +203,13 @@ impl LoginView {
         cx.notify();
     }
 
+    /// Wait for a code that somebody else asked for.
+    pub fn wait(&mut self, status: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.model.qr.reset(status);
+        self.drop_pictures(window, cx);
+        cx.notify();
+    }
+
     /// Ask for a new code, whatever is under way.
     pub fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model.in_progress = false;

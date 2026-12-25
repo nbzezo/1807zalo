@@ -784,7 +784,7 @@ fn render_phone_sync_controls_ui(
                     pal.danger_text,
                 ),
                 crate::sync_state::SyncSessionStep::Failed(reason) => {
-                    (sync_failure_reason_label(reason), pal.danger_text)
+                    (crate::app_core::model::phone_sync::sync_failure_reason_label(reason), pal.danger_text)
                 }
                 crate::sync_state::SyncSessionStep::Released => (
                     "Đang hoàn tất phiên đồng bộ…".to_string(),

@@ -10,13 +10,19 @@ use crate::account_manager::{account_epoch, AccountStamp};
 use crate::app_core::events::GuiEvent;
 use crate::app_core::model::arrivals::{admit, batch_mut, save_threads, watch_vanishing, Admitted, Turn};
 use crate::app_core::model::delivery::{Delivery, Reader};
-use crate::app_core::model::messages::{apply_mute_events, apply_mute_snapshot, EditedMessage};
+use crate::app_core::model::messages::{apply_mute_events, apply_mute_snapshot, EditedMessage, ReactionNotice};
+use crate::app_core::model::phone_sync::phone_sync_completion_message;
 use crate::app_core::model::threads::save_read_point;
-use crate::app_core::settings::AppSettings;
+use crate::app_core::settings::{format_simple_tray_notification, AppSettings, TrayBubbleMode};
+use crate::app_lock::mask_notification_content;
 use crate::chat::{
     apply_pinned_threads, is_clear_reaction, matches_account_activation, sanitize_pinned_thread_ids,
     SplitPriorityUpdateEffect, Thread,
 };
+use crate::gpui_ui::main_window;
+use crate::history_sync::PhoneSyncReport;
+use crate::outgoing::{confirm, sent_message};
+use crate::outgoing_mentions;
 use crate::reactions::{save_banner_mark_later, ReactionEvent};
 use crate::typing_state::TYPING_TTL;
 
@@ -27,6 +33,27 @@ pub struct Seat {
     pub focused: bool,
     /// Notices name neither the sender nor the text.
     pub masked: bool,
+}
+
+/// A sound and a notice outside the window.
+#[derive(Clone)]
+pub struct Alert {
+    pub sound: bool,
+    /// Flash the taskbar button on Windows while the user is elsewhere.
+    pub flash: bool,
+    /// Title and text of each notice of the system.
+    pub banners: Vec<(String, String)>,
+    /// What the tray icon says instead on Windows; `None` when the user turned that off.
+    pub tray: Option<String>,
+}
+
+/// What the tray icon says about `text`, as the settings allow.
+fn tray_text(settings: &AppSettings, masked: bool, text: &str, count: usize) -> Option<String> {
+    match settings.tray_bubble_mode {
+        TrayBubbleMode::Off => None,
+        TrayBubbleMode::Simple => Some(format_simple_tray_notification(count)),
+        TrayBubbleMode::Full => Some(if masked { "Bạn có thông báo mới" } else { text }.to_owned()),
+    }
 }
 
 /// The conversations that changed, to be written.
@@ -114,6 +141,59 @@ impl Workspace {
                     Ok(())
                 });
                 Changed::one(thread_id, changed)
+            }
+            GuiEvent::MessageSent { origin, client_message_id, thread_id, text, msg_id, mentions } if ours(&origin) => {
+                let thread = self.data.threads.iter_mut().find(|thread| thread.id == thread_id)?;
+                let mut sent = sent_message(&client_message_id, &msg_id, text, None);
+                outgoing_mentions::record(&mut sent, &mentions);
+                thread.preview.clone_from(&sent.text);
+                thread.time.clone_from(&sent.time);
+                confirm(thread, sent);
+                Changed::One(thread_id)
+            }
+            GuiEvent::RefreshFinished { origin, messages, .. } if ours(&origin) && messages > 0 => {
+                self.data.hydrated_threads.clear();
+                if self.data.selected().is_some_and(|open| !self.data.history_reached_start.contains(&open.id)) {
+                    self.ask_history(false);
+                }
+                Changed::Nothing
+            }
+            GuiEvent::PhoneSyncFinished {
+                uin: of,
+                mut threads,
+                protocol,
+                added,
+                phone_added,
+                cloud_added,
+                active_threads,
+                conversations_discovered,
+                cancelled,
+                failure_reason,
+                error,
+                phone_error,
+                warnings,
+            } if of.is_empty() || of == uin => {
+                if added > 0 || phone_added > 0 || cloud_added > 0 || !threads.is_empty() {
+                    self.data.forget_history();
+                }
+                self.delete_marks.load(&uin, epoch);
+                self.delete_marks.drop_deleted(&mut threads, &self.data.threads);
+                let changed = if threads.is_empty() { Changed::Nothing } else { Changed::All };
+                self.data.merge_synced(threads, &self.settings.read(cx).pinned_threads);
+                let report = PhoneSyncReport {
+                    protocol,
+                    added,
+                    phone_added,
+                    cloud_added,
+                    active_threads,
+                    conversations_discovered,
+                    failure_reason,
+                    error,
+                    warnings,
+                };
+                let told = phone_sync_completion_message(&report, cancelled, phone_error.as_deref());
+                cx.emit(WorkspaceEvent::Told(told));
+                changed
             }
             GuiEvent::VanishExpired { thread_id, expired_ids } => {
                 let changed = self.data.expire_messages(&thread_id, &expired_ids);
@@ -226,15 +306,20 @@ impl Workspace {
         if how.live {
             self.data.end_typing(&threads);
         }
+        let mut parked = main_window::take_parked(cx);
         let reader = Reader {
             uin: &self.account.uin,
             settings: self.settings.read(cx),
             unlocked_hidden: &self.unlocked,
             reading: seat.focused && self.shows_messages(cx),
-            parked: false,
+            parked: parked.is_some(),
             masked: seat.masked,
         };
-        let merged = self.data.merge_batch(threads, how, &reader, &mut self.chat.shown, &mut |_, _| false);
+        let mut record = |thread: &Thread, seen: &str| {
+            parked.as_mut().is_some_and(|parked| parked.record(reader.uin, &thread.id, &thread.messages, seen))
+        };
+        let merged = self.data.merge_batch(threads, how, &reader, &mut self.chat.shown, &mut record);
+        main_window::put_parked(parked, cx);
         if let Some((thread_id, message_id)) = merged.read_point {
             save_read_point(&self.account.uin, &thread_id, message_id);
         }
@@ -246,6 +331,16 @@ impl Workspace {
                 cx.emit(WorkspaceEvent::Told(toast));
             }
         }
+        let settings = self.settings.read(cx);
+        if merged.alert && settings.enable_notifications {
+            let unread = self.data.unread_counts.values().sum();
+            cx.emit(WorkspaceEvent::Alert(Alert {
+                sound: settings.play_notification_sound,
+                flash: true,
+                banners: merged.banners,
+                tray: tray_text(settings, seat.masked, "Bạn có tin nhắn mới", unread),
+            }));
+        }
         if how.history || how.startup {
             Changed::Nothing
         } else if merged.rewrite_all {
@@ -255,11 +350,35 @@ impl Workspace {
         }
     }
 
-    fn reacted(&mut self, events: &[ReactionEvent], seat: Seat, cx: &Context<Self>) -> Changed {
+    fn reacted(&mut self, events: &[ReactionEvent], seat: Seat, cx: &mut Context<Self>) -> Changed {
         let reading = seat.focused && self.shows_messages(cx);
         let reacted = self.data.take_reactions(events, &self.account.uin, self.settings.read(cx), reading);
         if let Some(mark) = reacted.mark {
             save_banner_mark_later(&self.account.uin, mark);
+        }
+        let count = reacted.notices.len();
+        if count > 0 {
+            let settings = self.settings.read(cx);
+            let unread = self.data.unread_counts.values().sum();
+            let simple = || vec![("1807zalo".to_owned(), format_simple_tray_notification(count))];
+            let banners = match settings.tray_bubble_mode {
+                TrayBubbleMode::Off => Vec::new(),
+                TrayBubbleMode::Simple => simple(),
+                TrayBubbleMode::Full if seat.masked => vec![mask_notification_content(true, true, "", "", count)],
+                TrayBubbleMode::Full => {
+                    let shown = |notice: ReactionNotice| {
+                        let locked = notice.hidden && !self.unlocked.contains(&notice.thread_id);
+                        mask_notification_content(locked, locked, &notice.title, &notice.body, 1)
+                    };
+                    reacted.notices.into_iter().map(shown).collect()
+                }
+            };
+            cx.emit(WorkspaceEvent::Alert(Alert {
+                sound: settings.play_notification_sound,
+                flash: false,
+                banners,
+                tray: tray_text(settings, seat.masked, "Bạn có lượt bày tỏ cảm xúc mới", unread),
+            }));
         }
         Changed::These(reacted.changed)
     }

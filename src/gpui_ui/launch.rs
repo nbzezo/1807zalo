@@ -9,14 +9,14 @@ use gpui_component::Root;
 
 use super::shell::{is_dark, Shell, Start};
 use super::{bridge, main_window, theme};
-use crate::account_manager::has_any_saved_credentials;
+use crate::account_manager::{has_any_saved_credentials, set_active_uin};
 use crate::app_core::events::GuiEvent;
 use crate::app_core::exit;
 use crate::app_core::model::lock::LockModel;
 use crate::app_core::model::login::{is_signed_in, send_request_qr};
 use crate::app_core::model::stored_list::Account;
 use crate::app_core::settings::AppSettings;
-use crate::app_core::worker::spawn_login_worker;
+use crate::app_core::worker::spawn_message_worker;
 use crate::logger;
 use crate::login::unix_now;
 use crate::session::{Session, PROXY_BLOCKED_NOTICE};
@@ -79,6 +79,7 @@ fn start(
     let expired = session.login.as_ref().filter(|_| account.is_none()).map(|login| login.uin.clone());
     let known_account = session.login.as_ref().map_or("", |login| login.uin.as_str());
     settings.switch_account_preferences(None, known_account, unix_now());
+    set_active_uin(known_account);
     let has_accounts = has_any_saved_credentials();
     let lock = LockModel::load(has_accounts, unix_now());
     let (events, source) = bridge::event_channel();
@@ -87,7 +88,7 @@ fn start(
     if session.proxy_blocked() {
         let _ = events.send(GuiEvent::ProxyUpdated(Err(PROXY_BLOCKED_NOTICE.to_owned())));
     }
-    spawn_login_worker(session, events);
+    spawn_message_worker(session, events);
     if !signed_in {
         send_request_qr();
     }

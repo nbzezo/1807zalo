@@ -24,7 +24,7 @@ use zalo_rust::gpui_ui::shortcuts::{
     SEARCH_CHAT_KEYS, SHORTCUT_SHEET_KEYS,
 };
 use zalo_rust::gpui_ui::theme::Palette;
-use zalo_rust::gpui_ui::views::workspace::Workspace;
+use zalo_rust::gpui_ui::views::workspace::{Workspace, WorkspaceEvent};
 use zalo_rust::login::unix_now;
 use zalo_rust::message_model::DeliveryState;
 use zalo_rust::reactions::ReactionEvent;
@@ -181,7 +181,8 @@ fn open_with_lock<'a>(
     cx.update(|cx| zalo_rust::gpui_ui::init(Palette::built_in(true), "", cx).unwrap());
     let (events, source) = event_channel();
     let lock = LockModel::new(lock, false, false, unix_now());
-    let start = Start { settings, account, expired: Some(UIN.into()), lock, has_accounts: true };
+    let expired = account.is_none().then(|| UIN.to_owned());
+    let start = Start { settings, account, expired, lock, has_accounts: true };
     let mut shell = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
         let view = cx.new(|cx| Shell::new(start, source, window, cx));
@@ -1566,4 +1567,102 @@ fn messages_behind_the_pin_stay_unread(cx: &mut TestAppContext) {
     app.send(live("102", "Bình", vec![arriving("9001")]));
     app.settle();
     assert_eq!(app.read(|view, _| view.unread()), 1);
+}
+
+#[gpui::test]
+fn the_end_of_the_stored_messages_says_where_older_ones_are(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 3, cx);
+    let above = |app: &mut App| app.reading().0;
+    app.send(GuiEvent::HistoryLocalEnd { thread_id: "101".into(), account_uin: "1000000000002".into() });
+    assert!(!app.read(|view, _| view.at_local_end()));
+    app.send(GuiEvent::HistoryLocalEnd { thread_id: "101".into(), account_uin: UIN.into() });
+    app.settle();
+    assert!(app.read(|view, _| view.at_local_end()));
+    assert_eq!(above(&mut app), 0.0);
+}
+
+#[gpui::test]
+fn an_ended_login_leads_to_the_login_screen_and_keeps_the_history(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 6, cx);
+    let expired = |origin| GuiEvent::SessionExpired { origin, reason: "Phiên đã hết hạn".into() };
+    app.send(expired(AccountStamp::new("1000000000002", account_epoch())));
+    app.send(expired(AccountStamp::new(UIN, account_epoch() + 1)));
+    assert!(app.workspace().is_some(), "that was another account or turn");
+    app.send(expired(origin()));
+    assert!(app.workspace().is_none());
+    let status = app.cx.read(|cx| app.shell.read(cx).login().unwrap().read(cx).model().qr.status.clone());
+    assert_eq!(status, "Phiên đã hết hạn — Quét mã QR bên dưới để khôi phục phiên trực tuyến.");
+    app.cx.update(|window, cx| app.shell.update(cx, |shell, cx| shell.show_history(window, cx)));
+    app.cx.run_until_parked();
+    assert_eq!(app.listed().len(), 3);
+    assert!(app.read(|view, _| view.is_stored_only()));
+    app.send(expired(origin()));
+    assert!(app.workspace().is_some(), "reading the history goes on");
+}
+
+#[gpui::test]
+fn messages_sent_in_the_background_are_shown(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 6, cx);
+    app.send(GuiEvent::MessageSent {
+        origin: origin(),
+        client_message_id: "77".into(),
+        thread_id: "101".into(),
+        text: "Hẹn giờ gửi".into(),
+        msg_id: "9100".into(),
+        mentions: Vec::new(),
+    });
+    let sent = app.message("101", "9100").expect("shown");
+    assert!(sent.is_outgoing && sent.text == "Hẹn giờ gửi");
+}
+
+#[gpui::test]
+fn new_messages_are_announced_as_the_settings_allow(cx: &mut TestAppContext) {
+    for (enabled, expected) in [(true, 1), (false, 0)] {
+        let changes = serde_json::json!({ "enable_notifications": enabled, "play_notification_sound": false });
+        let mut app = open_with_list(settings(changes), cx);
+        let alerts = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (seen, workspace) = (alerts.clone(), app.workspace().unwrap());
+        app.cx.update(|_, cx| {
+            let told = cx.subscribe(&workspace, move |_, event, _| {
+                if let WorkspaceEvent::Alert(alert) = event {
+                    seen.borrow_mut().push((alert.sound, alert.banners.clone()));
+                }
+            });
+            told.detach();
+        });
+        // Like egui, the first messages of a conversation without history are not news.
+        app.send(live("102", "Bình", vec![arriving("9001")]));
+        app.send(live("102", "Bình", vec![arriving("9002")]));
+        let alerts = alerts.borrow();
+        assert_eq!(alerts.len(), expected, "enabled: {enabled}");
+        assert!(alerts.iter().all(|(sound, banners)| !sound && banners.len() == 1));
+    }
+}
+
+#[gpui::test]
+fn hidden_conversations_stay_hidden_in_the_history_of_an_ended_login(cx: &mut TestAppContext) {
+    let mut app = open_with_list(with_hidden_thread(), cx);
+    let before = app.listed();
+    app.send(GuiEvent::SessionExpired { origin: origin(), reason: "Phiên đã hết hạn".into() });
+    app.cx.update(|window, cx| app.shell.update(cx, |shell, cx| shell.show_history(window, cx)));
+    app.cx.run_until_parked();
+    assert_eq!(app.listed(), before);
+    let kept = app.read(|view, cx| serde_json::to_value(view.settings().read(cx)).unwrap());
+    assert_eq!(kept["hidden_threads_by_uin"][UIN], serde_json::json!(["102"]));
+}
+
+#[gpui::test]
+fn a_login_that_ends_before_the_list_came_leads_to_the_login_screen(cx: &mut TestAppContext) {
+    let mut app = open(Some(account(UIN)), settings(serde_json::json!({})), cx);
+    let turn = account_epoch() + 7;
+    let GuiEvent::StoredListLoaded(mut stored) = list(UIN) else { unreachable!() };
+    stored.epoch = turn;
+    app.send(GuiEvent::StoredListLoaded(stored));
+    app.send(GuiEvent::SessionExpired {
+        origin: AccountStamp::new(UIN, turn), reason: "Phiên đã hết hạn".into()
+    });
+    assert!(app.workspace().is_none());
+    app.cx.update(|window, cx| app.shell.update(cx, |shell, cx| shell.show_history(window, cx)));
+    app.cx.run_until_parked();
+    assert_eq!(app.listed().len(), 3, "the list that came for that login can still be read");
 }

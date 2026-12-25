@@ -7,7 +7,7 @@ use aes::cipher::{BlockEncryptMut as _, KeyIvInit as _};
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use serde_json::{json, Value};
-use zalo_rust::gui::{phone_sync_completion_message, sync_failure_reason_label};
+use zalo_rust::app_core::model::phone_sync::{phone_sync_completion_message, sync_failure_reason_label};
 use zalo_rust::history_sync::{
     decompress_v1_xz_with_limit, decrypt_and_parse_v1_backup, finish_phone_sync,
     reset_for_account_switch, try_begin_phone_sync, validate_v1_toc_path,

@@ -31,6 +31,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S5.8 | Tìm tin nhắn trong hội thoại trên GPUI (Ctrl+F hoặc nút kính lúp), gồm cả tin cũ lưu trên máy; bấm tin tìm được ở danh sách bên trái thì nhảy tới đúng tin. Cách tìm và chữ dùng chung với egui | Xong 25/12/2026 |
 | S5.9 | Chuyển vào lõi dùng chung các bước lọc trước khi nhận tin: bỏ gói tin của tài khoản hoặc lượt cũ, giữ gói tin khi đang đổi tài khoản, bỏ tin đã xoá, giữ hội thoại đang chờ xoá, ghi xuống máy. egui dùng luôn | Xong 25/12/2026 |
 | S5.10 | GPUI nhận và ghi xuống máy: tin mới, cảm xúc, thu hồi, sửa, xoá, đã xem, đang gõ, tin tự xoá, bạn bè, thành viên nhóm, tắt thông báo, ghim, lưu trữ và mục Ưu tiên/Khác. Kết nối thật vẫn tắt, bật ở S5.11 | Xong 25/12/2026 |
+| S5.11 | Bật kết nối thật cho GPUI: nhận tin, tải tin cũ từ Zalo, gửi "đã xem", đánh dấu đã đọc/chưa đọc, âm báo và thông báo, hết phiên thì về màn hình đăng nhập và vẫn xem được lịch sử, dòng "Đã hết tin nhắn lưu trên máy". Chưa thử với tài khoản thật | Xong 25/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -38,9 +39,9 @@ Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc
 
 Tính năng egui mới cần làm trên GPUI:
 
-- v0.28.2: báo "đã xem" cho tin mới nhất khi hội thoại đang mở và cửa sổ đang được dùng (`send_seen_for_active_thread` trong `src/gui.rs`; phần chọn tin ở `src/seen_receipt.rs` dùng chung được). Làm cùng khung chat (S5).
-- v0.28.3: xác nhận "đã xem" gồm mọi tin mới, và menu "Đánh dấu đã đọc" cũng gửi xác nhận (`report_thread_seen`, `mark_thread_read` trong `src/gui.rs`). Phần chọn tin, đánh dấu và gửi đã dùng chung (`src/app_core/model/threads.rs`, `src/app_core/worker.rs`); mục này đã có trong menu chuột phải của GPUI, phần gửi làm ở S5.
-- Chưa vào `main` (nhánh `claude/kind-turing-9ye13t`, `0ef5aae`): khi đã hết tin lưu trên máy, khung chat hiện "— Đã hết tin nhắn lưu trên máy —" và liên kết lấy tin cũ hơn từ điện thoại hoặc Zalo PC (`GuiEvent::HistoryLocalEnd`). Làm trên GPUI khi nhánh đó vào `main`.
+- v0.28.2: báo "đã xem" cho tin mới nhất khi hội thoại đang mở và cửa sổ đang được dùng (`send_seen_for_active_thread` trong `src/gui.rs`; phần chọn tin ở `src/seen_receipt.rs` dùng chung được). GPUI: xong ở S5.11.
+- v0.28.3: xác nhận "đã xem" gồm mọi tin mới, và menu "Đánh dấu đã đọc" cũng gửi xác nhận (`report_thread_seen`, `mark_thread_read` trong `src/gui.rs`). Phần chọn tin, đánh dấu và gửi đã dùng chung (`src/app_core/model/threads.rs`, `src/app_core/worker.rs`); mục này đã có trong menu chuột phải của GPUI, phần gửi xong ở S5.11.
+- v0.28.4: khi đã hết tin lưu trên máy, khung chat hiện "— Đã hết tin nhắn lưu trên máy —" và liên kết lấy tin cũ hơn từ điện thoại hoặc Zalo PC (`GuiEvent::HistoryLocalEnd`). GPUI: xong ở S5.11; liên kết mới báo chưa có vì trang đồng bộ làm ở S7.
 
 Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào thì đánh dấu mục đó; S11.1 không được gỡ egui khi còn mục trống):
 
@@ -52,6 +53,11 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [ ] S5: khung chat, nhận tin mới, đánh dấu đã đọc, số chưa đọc ở khay và thanh tác vụ.
 - [ ] S5: tab "Khác" và hội thoại lưu trữ.
 - [ ] S5: các mục menu chuột phải cần máy chủ, gồm "Đánh dấu đã đọc" có gửi xác nhận.
+- [ ] S7: bật lại trong worker của GPUI (`messages_only` trong `src/app_core/worker.rs`) các việc nền đang tắt vì chưa có màn hình: nhắc hẹn và nhắc ghi chú, script theo giờ, tải lên Drive, thông báo của tài khoản khác. Từ giờ tới đó, nhắc hẹn chỉ hiện ở bản egui.
+- [ ] S9: bật lại cuộc gọi đến, tự sao lưu và kiểm tra bản cập nhật trong worker đó, rồi bỏ hẳn cờ `messages_only`.
+- [ ] S6: gửi lại tin còn trong hàng chờ khi mở máy (`ReconcileOutbox`), cùng ô soạn tin; làm sớm hơn thì nháp khôi phục bị mất.
+- [ ] S7: báo khi tin hẹn giờ tự gửi (`ScheduledListUpdated`), cùng hộp thoại hẹn giờ. GPUI đã gửi và hiện tin hẹn giờ, nhưng chưa có âm và câu báo.
+- [ ] S9: popup góc màn hình khi có tin mới và số tin chưa đọc trên khay. Trên Windows, GPUI mới có bóng báo của khay và nháy nút thanh tác vụ.
 - [ ] S7: menu tài khoản, đồng bộ, cài đặt, danh bạ, nhật ký, tra số điện thoại, quản lý thư mục và phân loại.
 - [ ] S8: ghi chú, công việc, số việc quá hạn trên nút Công việc.
 - [ ] β2: chạy thật trên Windows với tài khoản thật, gồm ảnh đại diện.
@@ -66,7 +72,8 @@ Ghi nhớ cho phiên sau:
 - S5.6: menu ở `ui_core/message_menu.rs`, thanh và bảng cảm xúc ở `ui_core/hover_bar.rs`, dịch ở `app_core/model/translations.rs`; GPUI vẽ ở `views/message_actions.rs`. Đã nối xong (dịch và sao chép ảnh chưa thử với mạng thật): sao chép chữ và ảnh, mở và sao chép vị trí, dịch và ẩn bản dịch. Các mục còn lại (thả cảm xúc, trả lời, chia sẻ, ghim, thu hồi…) mới báo chưa có. Worker chỉ đăng nhập nhận thêm `CopyImageToClipboard`, `TranslateMessage`.
 - S5.7: quy tắc chọn và ghép chữ ở `ui_core/text_selection.rs` (theo đúng egui), phần vẽ và chuột ở `views/selected_text.rs`. Chữ mới trong bong bóng phải vẽ qua `MessageTexts` (`written`, `linked` trong liên kết, `passed` trong khối trích dẫn) thì mới chọn được. Tên người gửi, nút, cảm xúc và chữ trong ô phương án bình chọn không chọn được, như egui. Vùng chọn mất khi một đầu cuộn khỏi màn hình, như egui, và cả khi tin ở một đầu bị sửa hay thu hồi. Hai dòng nhắc ở đầu danh sách ("tin nhắn cũ nhất đã lưu", "chưa có tin nhắn") chưa chọn được, để nguyên vì không phải nội dung tin. `Press` nay bỏ qua cú nhấp đã kéo quá 6 điểm.
 - S5.8: thanh tìm và danh sách tin cũ ở `views/chat_search.rs`, phần đọc tin trên máy ở `in_chat_db_search.rs` (dùng chung). Như egui, thanh tìm vẫn mở khi sang hội thoại khác và đóng khi nhảy tới một tin. Chữ gợi ý dài hơn ô ở cửa sổ rất hẹp bị cắt ngang thay vì có dấu "…" (ô nhập của gpui-component).
-- S5.10: mọi sự kiện về hội thoại và tin nhắn vào GPUI qua `Workspace::receive` (`views/incoming.rs`). Còn thiếu trước khi bật nhận tin thật (S5.11): thông báo của hệ thống và âm báo (`Merged::alert`, `banners`, `Reacted::notices`), gửi "đã xem", hết phiên trong lúc dùng, `GuiEvent` của tin gửi đi.
+- S5.10: mọi sự kiện về hội thoại và tin nhắn vào GPUI qua `Workspace::receive` (`views/incoming.rs`).
+- S5.11: âm báo và thông báo ra ngoài cửa sổ đi qua `WorkspaceEvent::Alert` tới `main_window::alert`; test không có `Desktop` nên không kêu, không hiện gì. Lệnh gửi cho worker kiểm ở `tests/gpui_live.rs`. Khi phiên hết hạn, `Workspace` mở lại với `stored_only`: chỉ đọc tin trên máy, không gửi gì.
 - S7: khi có menu đổi tài khoản, `Workspace::receive` phải giữ gói tin trong lúc đổi (`Admitted::Hold`, `switch_held`) như egui; hiện chỉ đổi tài khoản được từ màn hình đăng nhập nên chưa cần. Xoá hội thoại trên GPUI phải dùng `hold_deleting`.
 - S7: script chạy khi có tin mới (`Merged::script_messages`) chưa chạy trên GPUI.
 - S7: lọc tin đánh dấu sao và dải "Đang lọc tin nhắn đã đánh dấu sao" làm cùng khung thông tin hội thoại, vì nút "Đánh dấu" bật nó nằm trong khung đó. `in_chat_filter` và `SearchKey` đã nhận sẵn cờ lọc sao.
@@ -76,7 +83,6 @@ Ghi nhớ cho phiên sau:
 - S10.1: trên Linux, GPUI 0.3.0 không nạp được phông emoji khi gọi đích danh (phông không có chữ "m"), nên ❤ ☀ ✅ trong chữ hiện một màu. Windows và macOS gọi phông emoji của hệ thống (`written`, `color_emoji` trong `gpui_ui/text.rs`). Hướng xử lý: vẽ ảnh Twemoji có sẵn.
 - S5: hàng trong khung chat được vẽ khi `ListState` đang bị mượn, nên mã vẽ hàng không được gọi `self.chat.list`. Hàng đổi nội dung thì phải đổi `signature` trong `ui_core/chat_rows.rs`, nếu không danh sách giữ chiều cao cũ.
 - S5: khung chat còn thiếu dải báo mất kết nối, dải kết bạn, dòng "đang gõ" và hiệu ứng tin mới. Các nút trên đầu trang mới báo chưa có. Trạng thái bạn bè, trực tuyến và số thành viên chỉ có khi nhận dữ liệu máy chủ.
-- S5: khi worker nhận tin thật, khung chat phải đổi `ask_older` (`views/chat.rs`) từ đọc tin trên máy (`LoadLocalHistory`) sang `LoadGroupHistory`, xử lý `HistoryStatusUpdate`, và trả lại chữ của egui ở nút "Tải thêm tin nhắn cũ" và dòng đầu cuộc trò chuyện. Tài khoản hết hạn vẫn phải đọc bằng `LoadLocalHistory`.
 - S6: dải "Chưa soạn tin được trên giao diện mới" (`composer_place` trong `views/chat.rs`) phải thay bằng ô soạn tin.
 - S10.1: trên Linux, khung hình đầu của GPUI hẹp hơn vì chừa chỗ cho bóng đổ, nên cột danh sách mở ra hẹp hơn egui khoảng 11 điểm.
 - Khi so ảnh lúc không có mạng, egui không hiện nhãn "nháp" vì chỉ đọc nháp sau khi đăng nhập; GPUI đọc cùng danh sách đã lưu.
@@ -85,12 +91,10 @@ Ghi nhớ cho phiên sau:
 - S5: thông báo nằm thấp hơn khi đã đăng nhập (cách mép trên 112 trên Windows, 80 nơi khác) và xuống góc dưới ở trang Ghi chú, Công việc (S8).
 - Khi có nút đầu tiên trên thông báo ("Thử lại", "Hoàn tác", "Mở thư mục"): thay `Infallible` trong `gpui_ui/toasts.rs` bằng kiểu hành động.
 - CI chỉ tự chạy với `main`; trước mỗi bản beta phải chạy tay workflow `CI` trên nhánh tích hợp để có kết quả Windows và Ubuntu.
-- S5: danh sách trên GPUI mới hiện các hội thoại đã lưu trên máy (`StoredListLoaded` từ worker chỉ đăng nhập). Khi bỏ chế độ đó: nhận tin mới, số chưa đọc, người đang gõ và trực tuyến; mở hội thoại phải đánh dấu đã đọc; gọi lại `Workspace::refresh` mỗi khi dữ liệu đổi.
 - S5: hội thoại lưu trữ (`Workspace::archived`) chỉ có sau khi nhận dữ liệu máy chủ; tới lúc đó tab "Khác" trống.
 - S5: `gpui_ui/scrolling.rs` áp tốc độ cuộn cho cả cửa sổ, khung chat không phải làm gì thêm. Nó phải được vẽ trước mọi thứ cuộn được.
 - S5: các mục menu chuột phải cần máy chủ (`views/thread_menu.rs`, hàm `missing`) và "Quên mã PIN?" mới báo chưa có. "Báo xấu": hỏi người dùng muốn làm thật hay bỏ ([log_bug.md](log_bug.md)).
 - Menu tin nhắn GPUI chưa hiện các mục phụ thuộc phần chưa chuyển (`MenuFacts` trong `views/message_actions.rs` còn để mặc định). S7, cùng Drive và Kho: tải lên Drive, giữ trên máy (`uploadable`, `on_drive`, `kept`). S8, cùng trang ghi chú: "Trích vào ghi chú đang mở" (`note_open`).
-- S5: nút "Xem lịch sử đã lưu" trên GPUI hiện khi mở máy với phiên đã hết hạn; hết hạn trong lúc đang dùng (`SessionExpired`) thì chưa.
 - S7: xem lịch sử đã lưu rồi thì chưa quay lại màn hình đăng nhập được (cần menu tài khoản), phải mở lại ứng dụng.
 - Chụp ảnh thử cuộn trên Xvfb: `xdotool` làm egui nhận mỗi nấc hai lần, GPUI một lần; đừng dùng để so quãng cuộn.
 - S7: từ màn hình chính còn thiếu menu tài khoản, đồng bộ, cài đặt, tra số điện thoại, quản lý thư mục và phân loại (`WorkspaceEvent::Missing`). S8: số việc quá hạn trên nút Công việc.
@@ -99,7 +103,7 @@ Ghi nhớ cho phiên sau:
 - S5: GPUI nhận tin bằng `ThreadDataState::merge_batch` (`app_core/model/delivery.rs`) và các hàm trong `app_core/model/messages.rs`; việc còn lại sau khi gộp nằm trong `Merged`. Lọc gói tin, tin đã xoá, hội thoại đang chờ xoá và ghi xuống máy ở `app_core/model/arrivals.rs` (`admit`, `DeleteMarks`, `hold_deleting`, `save_threads`).
 - S6: Esc trong lúc bộ gõ đang ghép chữ không được đóng lớp nổi.
 - S7: phần nhập mật mã trong Cài đặt vẫn ở `AppLockUiState` của egui; nút khoá trên thanh tiêu đề GPUI mới chỉ khoá, chưa mở được hộp thoại đặt mật mã.
-- S5: bỏ chế độ chỉ đăng nhập của worker thì `Shell` phải xử lý thêm lời mời khôi phục bản sao lưu sau khi đăng nhập (`OfferRestore`).
+- S9: `Shell` phải xử lý thêm lời mời khôi phục bản sao lưu sau khi đăng nhập (`OfferRestore`).
 - S7: màn hình đăng nhập GPUI mới có chữ cái đầu thay ảnh đại diện (dùng được `components/avatar.rs::photo`); chưa có chế độ thêm tài khoản, dải cuộc gọi đến (S9.1).
 - Lỗi có sẵn của bản egui: sửa được thì sửa ngay trong phiên, và ghi vào [log_bug.md](log_bug.md) kèm trạng thái đã sửa hay chưa. GPUI không lặp lại các lỗi đó.
 - S9.4: thanh tiêu đề GPUI còn thiếu nút cập nhật.
@@ -116,7 +120,7 @@ Nợ tạm:
 | Tính năng build `ui-egui` trong `Cargo.toml` | S1.6 | S11.1 |
 | Tính năng build `ui-gpui` trong `Cargo.toml` | S1.7 | S11.1 |
 | Cờ `--gpui` trong `src/main.rs` | S2.1 | S11.1 |
-| Worker chỉ đăng nhập (`spawn_login_worker`, `login_only`): chưa có khung chat thì chưa nhận tin, để không mất tin | S3.2 | S5 |
+| Worker bớt việc nền cho GPUI (`spawn_message_worker`, `messages_only`), thay cho worker chỉ đăng nhập | S5.11 | S9 |
 | Chương trình xem mẫu `src/bin/ui_gallery.rs` | S1.7 | S11.1 |
 
 # Tiến độ triển khai NOTES_PLAN
