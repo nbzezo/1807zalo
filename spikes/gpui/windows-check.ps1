@@ -51,9 +51,10 @@ function Cpu($p, $seconds, $work) {
   $p.Refresh(); [math]::Round($p.TotalProcessorTime.TotalSeconds - $before, 2)
 }
 function Measure-App($name, $exe) {
-  $p = Start-Process $exe -PassThru
+  $log = Join-Path $Out "$name.log"
+  $p = Start-Process $exe -PassThru -RedirectStandardError $log
   Start-Sleep 8; $p.Refresh()
-  if ($p.HasExited) { Note "$name could not run on this machine (exit code $($p.ExitCode))"; return $null }
+  if ($p.HasExited) { Note "$name could not run on this machine: $(Get-Content $log -Raw)"; return $null }
   $h = $p.MainWindowHandle; [void][W]::SetForegroundWindow($h); $r = Rect $h
   [void][W]::SetCursorPos(5, 5); Start-Sleep 2
   $idle = Cpu $p 15 $null
@@ -73,7 +74,9 @@ $main = $p.MainWindowHandle
 $start = Rect $main
 
 # Frameless window: what Windows believes is under each point of the custom title bar.
-function Hit($x, $y) { [int64][W]::SendMessageW($main, 0x84, [IntPtr]::Zero, [IntPtr](($y -shl 16) -bor ($x -band 0xffff))) }
+# GPUI answers from the last real mouse position, so move the cursor there first.
+[void][W]::SetForegroundWindow($main)
+function Hit($x, $y) { [void][W]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 300; [int64][W]::SendMessageW($main, 0x84, [IntPtr]::Zero, [IntPtr](($y -shl 16) -bor ($x -band 0xffff))) }
 Check 'Title bar drags the window' ((Hit ($start.L + 200) ($start.T + 18)) -eq 2) "hit=$(Hit ($start.L + 200) ($start.T + 18))"
 Check 'Minimize button' ((Hit ($start.R - 120) ($start.T + 18)) -eq 8) "hit=$(Hit ($start.R - 120) ($start.T + 18))"
 Check 'Maximize button (Snap Layouts)' ((Hit ($start.R - 74) ($start.T + 18)) -eq 9) "hit=$(Hit ($start.R - 74) ($start.T + 18))"
