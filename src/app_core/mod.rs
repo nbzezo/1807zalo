@@ -2,7 +2,7 @@
 
 pub(crate) mod ami_stickers;
 pub mod app_icon;
-pub(crate) mod attachments;
+pub mod attachments;
 pub mod cloud_items;
 pub(crate) mod desktop;
 pub(crate) mod drive_files;

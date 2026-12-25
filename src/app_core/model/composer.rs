@@ -1,0 +1,574 @@
+//! The message box: its text, reply, edit, tags and waiting files, and the drafts of the other
+//! conversations. A frontend owns the cursor and draws; what a key does to the text is here.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use crate::app_core::attachments::{merge_into_queue, PreparedAttachment, MAX_PENDING_ATTACHMENTS};
+use crate::app_core::model::threads::ThreadDataState;
+use crate::chat::{ChatMessage, SidebarMember};
+use crate::message_edit::{append, recover, EditFailStage, Place, Recovery};
+use crate::outbox::RecoveryBook;
+use crate::outgoing_mentions::{draft_tags, of_message, OutgoingMention, MENTION_ALL_UID};
+use crate::thread_draft::{self, DraftChangeLog, DraftMaps, PersistDraft, SwitchPlan};
+use crate::ui_core::mention_draft::{extract_active_mention_query, replace_active_mention_in_text, MentionDraft, Tag};
+
+/// The peer is told at most this often that the user types.
+const TYPING_EVERY: Duration = Duration::from_millis(3200);
+
+/// The message whose text is being changed. Sending recalls it and sends the new text.
+#[derive(Debug, Clone)]
+pub struct EditingMessage {
+    pub thread_id: String,
+    pub is_group: bool,
+    pub msg_id: String,
+    pub msg_ts: i64,
+    pub old_text: String,
+    /// What was in the box before, given back when the edit ends.
+    pub draft: String,
+    /// Tags of `draft`, put back with it.
+    pub draft_tags: Vec<Tag>,
+}
+
+impl EditingMessage {
+    /// The message as shown, or what is known of it.
+    fn message(&self, data: &ThreadDataState) -> ChatMessage {
+        let thread = data.threads.iter().find(|thread| thread.id == self.thread_id);
+        let shown = thread.and_then(|thread| thread.messages.iter().find(|message| message.id == self.msg_id));
+        shown.cloned().unwrap_or_else(|| ChatMessage {
+            id: self.msg_id.clone(),
+            text: self.old_text.clone(),
+            ts: self.msg_ts,
+            is_outgoing: true,
+            ..Default::default()
+        })
+    }
+}
+
+/// A file waiting in the strip of the box until the user sends it.
+pub struct PendingAttachment<T> {
+    pub path: PathBuf,
+    /// Original pixel size of an image.
+    pub dims: Option<(u32, u32)>,
+    pub thumb: Option<T>,
+}
+
+/// The box of the open conversation. `T` is what a frontend draws as the preview of a file.
+pub struct Composer<T> {
+    pub loading_link_previews: HashSet<String>,
+    pub input_message: String,
+    pub replying_to: Option<ChatMessage>,
+    /// Files from the clipboard, a drop, a picker or a screenshot, at most
+    /// [`MAX_PENDING_ATTACHMENTS`].
+    pub pending_attachments: Vec<PendingAttachment<T>>,
+    pub editing_message: Option<EditingMessage>,
+    pub confirmed_mentions: MentionDraft,
+    pub dismissed_mention_suggest_for: Option<String>,
+    pub composer_mention_selected: usize,
+    pub composer_sticker_selected: Option<usize>,
+    pub voice_recorder: Option<crate::audio::VoiceRecorder>,
+    pub last_typing_sent_at: Option<(String, Instant)>,
+}
+
+impl<T> Default for Composer<T> {
+    fn default() -> Self {
+        Self {
+            loading_link_previews: HashSet::new(),
+            input_message: String::new(),
+            replying_to: None,
+            pending_attachments: Vec::new(),
+            editing_message: None,
+            confirmed_mentions: MentionDraft::default(),
+            dismissed_mention_suggest_for: None,
+            composer_mention_selected: 0,
+            composer_sticker_selected: None,
+            voice_recorder: None,
+            last_typing_sent_at: None,
+        }
+    }
+}
+
+/// What the user sends with the box.
+#[derive(Debug, Clone)]
+pub enum Submit {
+    /// There is nothing to send.
+    Nothing,
+    /// An edit ended without a change.
+    EditEnded,
+    Files {
+        paths: Vec<PathBuf>,
+        caption: String,
+        mentions: Vec<OutgoingMention>,
+    },
+    /// Replace a message. The edit goes on until [`Composer::end_edit`], so that nothing is lost
+    /// if the worker cannot take it.
+    Edit {
+        is_group: bool,
+        old_msg: ChatMessage,
+        text: String,
+        mentions: Vec<OutgoingMention>,
+    },
+    Text {
+        text: String,
+        quoted: Option<ChatMessage>,
+        mentions: Vec<OutgoingMention>,
+    },
+}
+
+impl<T> Composer<T> {
+    /// Whether the send button does something. An empty box ends an edit.
+    pub fn can_send(&self) -> bool {
+        !self.input_message.trim().is_empty() || !self.pending_attachments.is_empty() || self.editing_message.is_some()
+    }
+
+    /// Take what the box of `thread_id` sends. An edit goes first and leaves waiting files alone.
+    pub fn submit(&mut self, uin: &str, data: &ThreadDataState, thread_id: &str) -> Submit {
+        if !self.can_send() {
+            return Submit::Nothing;
+        }
+        let mentions = self.mentions(uin, thread_id);
+        let text = self.input_message.trim().to_owned();
+        self.composer_sticker_selected = None;
+        let Some(editing) = &self.editing_message else {
+            self.input_message.clear();
+            if !self.pending_attachments.is_empty() {
+                let paths = self.pending_attachments.drain(..).map(|file| file.path).collect();
+                return Submit::Files { paths, caption: text, mentions };
+            }
+            return Submit::Text { text, quoted: self.replying_to.take(), mentions };
+        };
+        if editing.thread_id != thread_id {
+            self.editing_message = None;
+            self.input_message.clear();
+            // The reply is kept for the next message.
+            return if text.is_empty() { Submit::Nothing } else { Submit::Text { text, quoted: None, mentions } };
+        }
+        if text.is_empty() || text == editing.old_text.trim() {
+            self.end_edit();
+            return Submit::EditEnded;
+        }
+        Submit::Edit { is_group: editing.is_group, old_msg: editing.message(data), text, mentions }
+    }
+
+    /// Change the text of `message`. What was typed is put aside.
+    pub fn begin_edit(&mut self, uin: &str, thread_id: &str, is_group: bool, message: &ChatMessage) {
+        let (draft, draft_tags) = match self.editing_message.take() {
+            Some(before) => (before.draft, before.draft_tags),
+            None => {
+                let draft = std::mem::take(&mut self.input_message);
+                self.confirmed_mentions.sync(uin, thread_id, &draft);
+                (draft, self.confirmed_mentions.snapshot())
+            }
+        };
+        self.input_message.clone_from(&message.text);
+        self.confirmed_mentions.restore(&message.text, self::draft_tags(&message.text, &of_message(message)));
+        self.editing_message = Some(EditingMessage {
+            thread_id: thread_id.to_owned(),
+            is_group,
+            msg_id: message.id.clone(),
+            msg_ts: message.ts,
+            old_text: message.text.clone(),
+            draft,
+            draft_tags,
+        });
+    }
+
+    /// End an edit and put back what was typed before it. Returns whether there was one.
+    pub fn end_edit(&mut self) -> bool {
+        let Some(editing) = self.editing_message.take() else { return false };
+        self.confirmed_mentions.restore(&editing.draft, editing.draft_tags);
+        self.input_message = editing.draft;
+        true
+    }
+
+    /// The members tagged in the text.
+    pub fn mentions(&mut self, uin: &str, thread_id: &str) -> Vec<OutgoingMention> {
+        self.confirmed_mentions.sync(uin, thread_id, &self.input_message);
+        let tags = self.confirmed_mentions.tags();
+        tags.filter_map(|(range, id)| OutgoingMention::at_chars(&self.input_message, range, id)).collect()
+    }
+
+    /// The name being typed after an `@` before the character `cursor`, unless the user closed its
+    /// suggestions.
+    pub fn mention_query(&mut self, uin: &str, thread_id: &str, cursor: Option<usize>) -> Option<String> {
+        self.confirmed_mentions.sync_at(uin, thread_id, &self.input_message, cursor);
+        let head = &self.input_message[..byte_at(&self.input_message, cursor)];
+        let (at, query) = extract_active_mention_query(head)?;
+        let tagged = self.confirmed_mentions.is_confirmed(head[..at].chars().count(), head.chars().count());
+        let closed = self.dismissed_mention_suggest_for.as_deref() == Some(query);
+        (!tagged && !closed).then(|| query.to_owned())
+    }
+
+    /// Put `name` in place of what is typed after the `@`. Returns the new place of the cursor.
+    pub fn confirm_mention(&mut self, cursor: Option<usize>, name: &str, uid: &str) -> Option<usize> {
+        let head = &self.input_message[..byte_at(&self.input_message, cursor)];
+        let (at, _) = extract_active_mention_query(head)?;
+        let start = head[..at].chars().count();
+        let (text, next) = replace_active_mention_in_text(&self.input_message, cursor, name)?;
+        self.confirmed_mentions.confirm(&text, start, start + 1 + name.chars().count(), uid);
+        self.input_message = text;
+        self.composer_mention_selected = 0;
+        self.dismissed_mention_suggest_for = None;
+        Some(next)
+    }
+
+    /// Whether to tell the peer now that the user types.
+    pub fn typing_due(&mut self, thread_id: &str, now: Instant) -> bool {
+        let last = self.last_typing_sent_at.as_ref();
+        if last.is_some_and(|(told, at)| told == thread_id && now.duration_since(*at) < TYPING_EVERY) {
+            return false;
+        }
+        self.last_typing_sent_at = Some((thread_id.to_owned(), now));
+        true
+    }
+
+    /// Add files to the strip, without the ones already there or past the limit. `truncated`
+    /// files were dropped before. Returns how many were added and the words for the user.
+    pub fn queue_files(
+        &mut self,
+        items: Vec<PreparedAttachment>,
+        truncated: usize,
+        mut preview: impl FnMut(&Path, &image::RgbaImage) -> T,
+    ) -> (usize, String) {
+        let mut paths: Vec<PathBuf> = self.pending_attachments.iter().map(|file| file.path.clone()).collect();
+        let (mut added, mut rejected) = (0, truncated);
+        for item in items {
+            let (new, over) = merge_into_queue(&mut paths, vec![item.path.clone()], MAX_PENDING_ATTACHMENTS);
+            rejected += over;
+            if new == 0 {
+                continue;
+            }
+            added += 1;
+            let dims = item.preview.as_ref().map(|(width, height, _)| (*width, *height));
+            let thumb = item.preview.map(|(_, _, picture)| preview(&item.path, &picture));
+            self.pending_attachments.push(PendingAttachment { path: item.path, dims, thumb });
+        }
+        let total = self.pending_attachments.len();
+        let told = match (added, rejected) {
+            (0, 0) => "Không có tập tin mới để đính kèm".to_owned(),
+            (added, 0) => format!("Đã thêm {added} tệp ({total} đang chờ) — nhấn Enter để gửi"),
+            (added, over) => {
+                format!("Đã thêm {added} tệp, bỏ qua {over} tệp vì vượt giới hạn {MAX_PENDING_ATTACHMENTS} tệp")
+            }
+        };
+        (added, told)
+    }
+
+    /// Show the reply kept with a draft, unless its message is not loaded.
+    pub fn show_reply(&mut self, data: &ThreadDataState, drafts: &mut Drafts, thread_id: &str, reply: Option<String>) {
+        self.replying_to = reply.and_then(|reply| {
+            let thread = data.threads.iter().find(|thread| thread.id == thread_id);
+            let message = thread.and_then(|thread| thread.messages.iter().find(|message| message.id == reply));
+            if message.is_none() {
+                drafts.draft_reply_map.remove(thread_id);
+            }
+            message.cloned()
+        });
+        self.composer_sticker_selected = None;
+    }
+
+    /// Open the conversation `to`, keeping what was typed in `from` as its draft. `None` when it
+    /// is not in the list.
+    pub fn switch(
+        &mut self,
+        data: &mut ThreadDataState,
+        drafts: &mut Drafts,
+        from: &str,
+        to: &str,
+    ) -> Option<Switched> {
+        let put_aside = self.editing_message.as_ref().filter(|_| from != to).map(|editing| editing.draft.clone());
+        let reply = self.reply_id();
+        let ids = data.threads.iter().map(|thread| thread.id.as_str());
+        let plan = thread_draft::plan_switch(drafts.maps(), ids, from, to, &self.input_message, put_aside, &reply)?;
+        match plan {
+            SwitchPlan::Same { index } => {
+                data.selected_thread_index = index;
+                if data.local_history_failed {
+                    data.local_history_request = None;
+                }
+                Some(Switched::Same)
+            }
+            SwitchPlan::Switch { index, composer, reply_ref, persist } => {
+                data.local_history_request = None;
+                self.end_edit();
+                data.selected_thread_index = index;
+                self.input_message = composer;
+                self.show_reply(data, drafts, to, reply_ref);
+                Some(Switched::Other(persist))
+            }
+        }
+    }
+
+    fn reply_id(&self) -> String {
+        self.replying_to.as_ref().map(|message| message.id.clone()).unwrap_or_default()
+    }
+
+    /// Whether the box of `thread_id` has nothing that a returned text would be mixed with.
+    pub fn is_free_for(&self, data: &ThreadDataState, drafts: &Drafts, thread_id: &str) -> bool {
+        if !is_open(data, thread_id) {
+            let (text, reply) = drafts.of(thread_id);
+            return text.trim().is_empty() && reply.is_none_or(|reply| reply.trim().is_empty());
+        }
+        match &self.editing_message {
+            Some(editing) => editing.draft.trim().is_empty(),
+            None => self.input_message.trim().is_empty() && self.replying_to.is_none(),
+        }
+    }
+
+    /// Show a text just saved as the draft of `thread_id`, after what was typed there meanwhile.
+    /// Returns the draft to store.
+    pub fn show_recovered(
+        &mut self,
+        data: &ThreadDataState,
+        drafts: &mut Drafts,
+        thread_id: &str,
+        text: &str,
+    ) -> PersistDraft {
+        if !is_open(data, thread_id) {
+            let (kept, reply) = drafts.of(thread_id);
+            return drafts.keep(
+                thread_id,
+                &thread_draft::merge_text(&kept, text),
+                reply.as_deref().unwrap_or_default(),
+            );
+        }
+        let shown = match &mut self.editing_message {
+            Some(editing) => &mut editing.draft,
+            None => &mut self.input_message,
+        };
+        *shown = thread_draft::merge_text(shown, text);
+        PersistDraft { thread_id: thread_id.to_owned(), text: shown.clone(), reply_ref: self.reply_id() }
+    }
+
+    /// Give the text of a failed edit back without losing anything already typed. Returns the
+    /// draft to store when its conversation is not open.
+    pub fn return_edit(
+        &mut self,
+        uin: &str,
+        data: &ThreadDataState,
+        drafts: &mut Drafts,
+        failed: FailedEdit,
+    ) -> Option<PersistDraft> {
+        let FailedEdit { thread_id, old_id, text: new_text, mentions, stage } = failed;
+        let (saved, reply) = drafts.of(thread_id);
+        let place = if !is_open(data, thread_id) {
+            Place::Other { draft: &saved }
+        } else if let Some(editing) = &self.editing_message {
+            Place::ActiveEditingOther { stash: &editing.draft }
+        } else {
+            Place::Active { composer: &self.input_message }
+        };
+        let returned = |text: &str| -> Vec<Tag> {
+            let Some(before) = text.strip_suffix(new_text) else { return Vec::new() };
+            let at = before.chars().count();
+            let tags = draft_tags(new_text, mentions).into_iter();
+            tags.map(|(range, id)| (range.start + at..range.end + at, id)).collect()
+        };
+        match recover(stage, place, new_text) {
+            Recovery::ReEnterEdit { composer, stash } => {
+                let thread = data.threads.iter().find(|thread| thread.id == thread_id);
+                let original = thread
+                    .and_then(|thread| Some((thread, thread.messages.iter().find(|message| message.id == old_id)?)));
+                let Some((thread, message)) = original else {
+                    self.input_message = append(&stash, &composer);
+                    return None;
+                };
+                self.confirmed_mentions.sync(uin, thread_id, &stash);
+                let draft_tags = self.confirmed_mentions.snapshot();
+                self.confirmed_mentions.restore(&composer, returned(&composer));
+                self.input_message = composer;
+                self.editing_message = Some(EditingMessage {
+                    thread_id: thread_id.to_owned(),
+                    is_group: thread.is_group,
+                    msg_id: message.id.clone(),
+                    msg_ts: message.ts,
+                    old_text: message.text.clone(),
+                    draft: stash,
+                    draft_tags,
+                });
+                None
+            }
+            Recovery::Composer(text) => {
+                self.confirmed_mentions.sync(uin, thread_id, &self.input_message);
+                let tags = self.confirmed_mentions.snapshot().into_iter().chain(returned(&text)).collect();
+                self.confirmed_mentions.restore(&text, tags);
+                self.input_message = text;
+                None
+            }
+            Recovery::EditStash(text) => {
+                if let Some(editing) = &mut self.editing_message {
+                    editing.draft_tags.extend(returned(&text));
+                    editing.draft = text;
+                }
+                None
+            }
+            Recovery::ThreadDraft(text) => Some(drafts.keep(thread_id, &text, reply.as_deref().unwrap_or_default())),
+        }
+    }
+}
+
+/// An edit the worker could not finish.
+pub struct FailedEdit<'a> {
+    pub thread_id: &'a str,
+    pub old_id: &'a str,
+    pub text: &'a str,
+    pub mentions: &'a [OutgoingMention],
+    pub stage: EditFailStage,
+}
+
+/// What [`Composer::switch`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Switched {
+    /// The conversation was open already.
+    Same,
+    /// Another one is open. The draft of the one left is to be stored.
+    Other(Option<PersistDraft>),
+}
+
+fn is_open(data: &ThreadDataState, thread_id: &str) -> bool {
+    data.selected().map_or("", |open| &open.id) == thread_id
+}
+
+/// Byte of the character `cursor`, or the end.
+fn byte_at(text: &str, cursor: Option<usize>) -> usize {
+    cursor.and_then(|at| text.char_indices().nth(at)).map_or(text.len(), |(byte, _)| byte)
+}
+
+/// Unsent texts of the conversations that are not open.
+#[derive(Default)]
+pub struct Drafts {
+    pub draft_map: HashMap<String, String>,
+    /// Message each draft replies to.
+    pub draft_reply_map: HashMap<String, String>,
+    /// Conversations with a "nháp" mark.
+    pub draft_threads: HashSet<String>,
+}
+
+impl Drafts {
+    pub fn maps(&mut self) -> DraftMaps<'_> {
+        DraftMaps { text: &mut self.draft_map, reply: &mut self.draft_reply_map, threads: &mut self.draft_threads }
+    }
+
+    /// Text and reply kept for a conversation.
+    pub fn of(&self, thread_id: &str) -> (String, Option<String>) {
+        thread_draft::load(&self.draft_map, &self.draft_reply_map, thread_id)
+    }
+
+    /// Keep a draft. Returns the row to store.
+    pub fn keep(&mut self, thread_id: &str, text: &str, reply: &str) -> PersistDraft {
+        thread_draft::save(&mut self.maps(), thread_id, text, reply)
+    }
+
+    pub fn forget(&mut self, thread_id: &str) {
+        self.draft_map.remove(thread_id);
+        self.draft_reply_map.remove(thread_id);
+        self.draft_threads.remove(thread_id);
+    }
+
+    /// Whether the draft of a conversation is the text just sent.
+    pub fn is_sent(&self, thread_id: &str, sent: &str) -> bool {
+        self.draft_map.get(thread_id).is_some_and(|draft| draft.trim() == sent.trim())
+    }
+}
+
+/// How a draft changes in the store of an account. While an unsent text is being restored to the
+/// same conversation, what the store writer saved for it must survive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DraftWrite {
+    Save(PersistDraft),
+    /// Add the text after the restored one.
+    Merge(PersistDraft),
+    Delete(String),
+    /// Delete the draft only if it is the text just sent.
+    DeleteSent(String, String),
+}
+
+impl DraftWrite {
+    /// Store a draft on leaving its conversation.
+    pub fn leaving(row: PersistDraft, recovery: &RecoveryBook) -> Self {
+        if recovery.pending_for(&row.thread_id) {
+            Self::Merge(row)
+        } else {
+            Self::Save(row)
+        }
+    }
+
+    /// Forget the draft of a conversation whose text was sent.
+    pub fn sent(thread_id: &str, text: &str, recovery: &RecoveryBook) -> Self {
+        if recovery.pending_for(thread_id) {
+            Self::DeleteSent(thread_id.to_owned(), text.to_owned())
+        } else {
+            Self::Delete(thread_id.to_owned())
+        }
+    }
+
+    /// Queue the write for the database of `uin`.
+    pub fn queue(self, uin: &str, changes: &mut DraftChangeLog) {
+        let (Self::Save(PersistDraft { thread_id, .. })
+        | Self::Merge(PersistDraft { thread_id, .. })
+        | Self::Delete(thread_id)
+        | Self::DeleteSent(thread_id, _)) = &self;
+        changes.note_change(thread_id);
+        let (db, now) = (crate::store::db_path_for_account(uin), crate::login::unix_now());
+        crate::store_jobs::shared().submit(db, "composer::draft", move |store| match self {
+            Self::Save(row) => store.set_draft(&row.thread_id, &row.text, &row.reply_ref, now),
+            Self::Merge(row) => store.merge_draft(&row.thread_id, &row.text, &row.reply_ref, now),
+            Self::Delete(thread_id) => store.delete_draft(&thread_id),
+            Self::DeleteSent(thread_id, sent) => store.delete_draft_if_text(&thread_id, &sent).map(|_| ()),
+        });
+    }
+}
+
+/// Someone the user can tag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MentionCandidate {
+    /// User ID, `-1` for the whole group; empty in a private chat, which has no tags.
+    pub uid: String,
+    pub name: String,
+    pub avatar: Option<String>,
+    pub role: String,
+    pub is_all: bool,
+}
+
+/// The members of a group whose name has `query` in it, after the whole group.
+pub fn group_candidates(query: &str, members: Option<&[SidebarMember]>) -> Vec<MentionCandidate> {
+    let query = query.trim();
+    let folded = crate::chat::strip_vn_for_sticker_kw(query);
+    let everyone = query.is_empty() || ["all", "tat ca", "nhom"].iter().any(|word| word.contains(&folded));
+    let all = everyone.then(|| MentionCandidate {
+        uid: MENTION_ALL_UID.to_owned(),
+        name: "All".to_owned(),
+        avatar: None,
+        role: "Nhắc cả nhóm (@All)".to_owned(),
+        is_all: true,
+    });
+    let named = members.unwrap_or_default().iter().filter(|member| !member.name.trim().is_empty());
+    let named = named.filter(|member| has_name(&member.name, query, &folded)).map(|member| MentionCandidate {
+        uid: member.id.clone(),
+        name: member.name.clone(),
+        avatar: member.avatar.clone(),
+        role: member.role.clone(),
+        is_all: false,
+    });
+    all.into_iter().chain(named).collect()
+}
+
+/// The person of a private chat, when `query` is in their name.
+pub fn peer_candidate(query: &str, name: &str, avatar: Option<&str>) -> Option<MentionCandidate> {
+    let query = query.trim();
+    let fits = !name.is_empty() && has_name(name, query, &crate::chat::strip_vn_for_sticker_kw(query));
+    fits.then(|| MentionCandidate {
+        uid: String::new(),
+        name: name.to_owned(),
+        avatar: avatar.map(str::to_owned),
+        role: "Bạn bè".to_owned(),
+        is_all: false,
+    })
+}
+
+fn has_name(name: &str, query: &str, folded: &str) -> bool {
+    query.is_empty()
+        || name.to_lowercase().contains(&query.to_lowercase())
+        || crate::chat::strip_vn_for_sticker_kw(name).contains(folded)
+}

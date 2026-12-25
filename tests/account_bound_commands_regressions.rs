@@ -269,9 +269,9 @@ fn every_send_entry_point_is_gated_while_switching() {
     let ws = src("src/gui/workspace.rs");
     let modals = src("src/gui/modals.rs");
     let stickers = src("src/gui/stickers.rs");
-    let echo = between(&gui, "pub(super) fn send_with_echo(", "let client_id");
+    let echo = between(&gui, "pub(super) fn send_with_echo(", "message.echo()");
     assert!(echo.contains("self.send_gate_closed()"));
-    let resend = between(&gui, "pub(super) fn resend_unsent(", "let Some(t)");
+    let resend = between(&gui, "pub(super) fn resend_unsent(", "take_for_resend(");
     assert!(resend.contains("self.send_gate_closed()"));
     assert!(ws.contains("let switch_blocked = (send_clicked || enter_pressed) && self.send_gate_closed();"));
     assert!(ws.contains("if !switching && quick_send {"));

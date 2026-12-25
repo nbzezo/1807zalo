@@ -13,40 +13,13 @@ pub(crate) struct AccountState {
     pub(super) profile: AccountProfileState,
     pub(super) saved: SavedScheduledState,
     pub(super) composer: ComposerState,
-    pub(super) drafts: DraftsState,
+    pub(super) drafts: composer::Drafts,
     /// "Kho" view of the Cloud conversation; cleared with the thread data.
     pub(super) cloud_library: cloud_library::CloudLibraryState,
 }
 
-/// Composer drafts per conversation.
-#[derive(Default)]
-pub(crate) struct DraftsState {
-    /// Nháp composer theo hội thoại (WaveA1): thread_id → text. Persist SQLite bảng `drafts`.
-    pub(super) draft_map: HashMap<String, String>,
-    /// reply_to đang treo theo hội thoại (WaveA1): thread_id → msg_id được trả lời.
-    pub(super) draft_reply_map: HashMap<String, String>,
-    /// Thread đang có nháp (cache từ `list_draft_threads`, để vẽ badge "nháp") (WaveA1).
-    pub(super) draft_threads: HashSet<String>,
-}
-
-/// The composer: text, reply target, attachments, edit target, mentions, voice recording.
-#[derive(Default)]
-pub(crate) struct ComposerState {
-    pub(super) loading_link_previews: HashSet<String>,
-    pub(super) input_message: String,
-    pub(super) replying_to: Option<ChatMessage>,
-    /// Composer attachment queue (paste, drop, pickers, screenshots), capped at
-    /// [`attachments::MAX_PENDING_ATTACHMENTS`].
-    pub(super) pending_attachments: Vec<PendingAttachment>,
-    /// Tin đang sửa (WaveA3): None = không sửa; Some = editor mở với text cũ.
-    pub(crate) editing_message: Option<EditingMessage>,
-    pub(super) confirmed_mentions: mention_draft::MentionDraft,
-    pub(super) dismissed_mention_suggest_for: Option<String>,
-    pub(super) composer_mention_selected: usize,
-    pub(super) composer_sticker_selected: Option<usize>,
-    pub(crate) voice_recorder: Option<crate::audio::VoiceRecorder>,
-    pub(super) last_typing_sent_at: Option<(String, std::time::Instant)>,
-}
+/// The composer, with the preview textures of its files.
+pub(super) type ComposerState = composer::Composer<egui::TextureHandle>;
 
 /// Saved messages, scheduled messages and reminders.
 #[derive(Default)]
@@ -218,10 +191,4 @@ impl Default for GroupWorkspaceState {
     }
 }
 
-/// A file waiting in the composer strip until the user presses Enter.
-pub(super) struct PendingAttachment {
-    pub(super) path: std::path::PathBuf,
-    /// Original pixel size for images.
-    pub(super) dims: Option<(u32, u32)>,
-    pub(super) thumb: Option<egui::TextureHandle>,
-}
+pub(super) type PendingAttachment = composer::PendingAttachment<egui::TextureHandle>;

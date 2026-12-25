@@ -332,7 +332,7 @@ fn text_sends_are_recorded_before_they_queue_and_checked_before_they_leave() {
     );
     let failed = between(&gui, "GuiEvent::SendFailed {\n                origin,", "GuiEvent::OutboxDraftRecovered");
     assert!(failed.contains("FailureOutcome::Marked => {}"), "an echo lives only in memory: the row stays");
-    assert!(failed.contains("FailureOutcome::AlreadyConfirmed => self.ack_outbox("));
+    assert!(failed.contains("FailureOutcome::AlreadyConfirmed => sending::ack_outbox("));
     let recover = between(&gui, "fn recover_unsent_text(", "fn show_recovered_draft(");
     assert!(recover.contains("st.recover_outbox_draft(&uin, &client_id, &tid, &body, now)"), "draft and ack in one store job");
     assert!(!recover.contains("ack_outbox("), "no separate acknowledgement");

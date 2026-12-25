@@ -1,6 +1,4 @@
-use super::mention_draft::{
-    extract_active_mention_query, replace_active_mention_in_text, step_mention_selection,
-};
+use super::mention_draft::step_mention_selection;
 use super::*;
 
 /// Computes the vertical height reserved for the central chat message ScrollArea
@@ -148,33 +146,56 @@ impl ZaloGuiApp {
         let cursor = egui::TextEdit::load_state(ctx, id)
             .and_then(|state| state.cursor.char_range())
             .map(|range| range.primary.index.0).or(cursor);
-        let byte = self.acct.composer.input_message.char_indices()
-            .nth(cursor.unwrap_or(self.acct.composer.input_message.chars().count()))
-            .map(|(i, _)| i).unwrap_or(self.acct.composer.input_message.len());
-        let Some((start, _)) = extract_active_mention_query(&self.acct.composer.input_message[..byte]) else { return; };
-        let start = self.acct.composer.input_message[..start].chars().count();
-        if let Some((text, next)) = replace_active_mention_in_text(&self.acct.composer.input_message, cursor, name) {
-            self.acct.composer.confirmed_mentions.confirm(&text, start, start + 1 + name.chars().count(), uid);
-            self.acct.composer.input_message = text;
+        if let Some(next) = self.acct.composer.confirm_mention(cursor, name, uid) {
             if let Some(mut state) = egui::TextEdit::load_state(ctx, id) {
                 state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(next))));
                 state.store(ctx, id);
             }
             ctx.memory_mut(|memory| memory.request_focus(id));
-            self.acct.composer.composer_mention_selected = 0;
-            self.acct.composer.dismissed_mention_suggest_for = None;
         }
     }
 
-    /// The members tagged in the composer text, for the message about to be sent.
-    pub(super) fn composer_mentions(&mut self, thread_id: &str) -> Vec<crate::outgoing_mentions::OutgoingMention> {
-        let composer = &mut self.acct.composer;
-        composer.confirmed_mentions.sync(&self.user_uin, thread_id, &composer.input_message);
-        composer.confirmed_mentions.tags()
-            .filter_map(|(range, uid)| {
-                crate::outgoing_mentions::OutgoingMention::at_chars(&composer.input_message, range, uid)
-            })
-            .collect()
+    /// Send what is in the composer, or save the edit in progress.
+    fn submit_composer(&mut self, thread_id: &str, is_group: bool) {
+        let submit = self.acct.composer.submit(&self.user_uin, &self.acct.thread_data, thread_id);
+        if !matches!(submit, Submit::Nothing) {
+            self.dismissed_sticker_suggest_for.clear();
+        }
+        match submit {
+            Submit::Nothing | Submit::EditEnded => {}
+            Submit::Text { text, quoted, mentions } => {
+                self.send_with_echo(Outgoing::new(thread_id, is_group, text, quoted, mentions));
+            }
+            Submit::Files { paths, caption, mentions } => {
+                if let Some(tx) = WORKER_TX.get() {
+                    let _ = tx.send(WorkerCmd::SendAttachments {
+                        origin: self.stamp(),
+                        to_id: thread_id.to_owned(),
+                        is_group,
+                        paths,
+                        caption,
+                        mentions,
+                        original_hd: self.send_hd_original,
+                    });
+                }
+            }
+            Submit::Edit { is_group, old_msg, text, mentions } => {
+                let edit = WorkerCmd::EditMessageCommit {
+                    origin: self.stamp(),
+                    to_id: thread_id.to_owned(),
+                    is_group,
+                    old_msg,
+                    new_text: text,
+                    mentions,
+                };
+                if WORKER_TX.get().is_some_and(|tx| tx.send(edit).is_ok()) {
+                    self.acct.composer.end_edit();
+                    self.show_toast("⏳ Đang lưu sửa đổi… (bên kia thấy thu hồi + tin mới)");
+                } else {
+                    self.show_error_toast("Chưa gửi được yêu cầu sửa tin. Vui lòng thử lại.", None);
+                }
+            }
+        }
     }
 
     /// Start loading the full-resolution texture the image viewer shows. Message bubbles and
@@ -7353,103 +7374,23 @@ impl ZaloGuiApp {
                         egui::TextEdit::load_state(ui.ctx(), composer_id)
                             .and_then(|st| st.cursor.char_range())
                             .map(|r| r.primary.index.0);
-                    let mention_head = match composer_cursor_char {
-                        Some(ci) => {
-                            let b = self
-                                .acct.composer.input_message
-                                .char_indices()
-                                .nth(ci)
-                                .map(|(idx, _)| idx)
-                                .unwrap_or(self.acct.composer.input_message.len());
-                            &self.acct.composer.input_message[..b]
-                        }
-                        None => self.acct.composer.input_message.as_str(),
-                    };
-                    self.acct.composer.confirmed_mentions.sync_at(&self.user_uin, &thread_id, &self.acct.composer.input_message, composer_cursor_char);
-                    let active_mention_info = if self.settings.suggest_mentions {
-                        extract_active_mention_query(mention_head)
-                            .filter(|(pos, _)| !self.acct.composer.confirmed_mentions.is_confirmed(
-                                mention_head[..*pos].chars().count(), mention_head.chars().count()))
-                            .map(|(pos, q)| (pos, q.to_string()))
-                    } else {
-                        None
-                    };
-                    let mut mention_candidates: Vec<MentionCandidate> = Vec::new();
-                    if let Some((_, ref query)) = active_mention_info {
-                        if self.acct.composer.dismissed_mention_suggest_for.as_ref() != Some(query) {
-                            let q_trim = query.trim();
-                            let q_fold = crate::chat::strip_vn_for_sticker_kw(q_trim);
-
-                            if is_group {
-                                if q_trim.is_empty()
-                                    || "all".contains(&q_fold)
-                                    || "tat ca".contains(&q_fold)
-                                    || "nhom".contains(&q_fold)
-                                {
-                                    mention_candidates.push(MentionCandidate {
-                                        uid: crate::outgoing_mentions::MENTION_ALL_UID.to_string(),
-                                        name: "All".to_string(),
-                                        avatar: None,
-                                        role: "Nhắc cả nhóm (@All)".to_string(),
-                                        is_all: true,
-                                    });
-                                }
-
-                                if let Some(members) = self.acct.thread_data.group_members_map.get(&thread_id) {
-                                    for m in members {
-                                        if m.name.trim().is_empty() {
-                                            continue;
-                                        }
-                                        if q_trim.is_empty() {
-                                            mention_candidates.push(MentionCandidate {
-                                                uid: m.id.clone(),
-                                                name: m.name.clone(),
-                                                avatar: m.avatar.clone(),
-                                                role: m.role.clone(),
-                                                is_all: false,
-                                            });
-                                        } else {
-                                            let m_fold = crate::chat::strip_vn_for_sticker_kw(&m.name);
-                                            if m.name.to_lowercase().contains(&q_trim.to_lowercase())
-                                                || m_fold.contains(&q_fold)
-                                            {
-                                                mention_candidates.push(MentionCandidate {
-                                                    uid: m.id.clone(),
-                                                    name: m.name.clone(),
-                                                    avatar: m.avatar.clone(),
-                                                    role: m.role.clone(),
-                                                    is_all: false,
-                                                });
-                                            }
-                                        }
-                                    }
-                                } else if self.acct.thread_data.fetching_group_members.insert(thread_id.clone()) {
-                                    if let Some(tx) = WORKER_TX.get() {
-                                        let _ = tx.send(WorkerCmd::FetchGroupMembers {
-                                            group_id: thread_id.clone(),
-                                        });
-                                    }
-                                }
-                            } else {
-                                let p_name = thread_name.clone();
-                                if !p_name.is_empty() {
-                                    let p_fold = crate::chat::strip_vn_for_sticker_kw(&p_name);
-                                    if q_trim.is_empty()
-                                        || p_name.to_lowercase().contains(&q_trim.to_lowercase())
-                                        || p_fold.contains(&q_fold)
-                                    {
-                                        mention_candidates.push(MentionCandidate {
-                                            uid: String::new(),
-                                            name: p_name,
-                                            avatar: thread_avatar.clone(),
-                                            role: "Bạn bè".to_string(),
-                                            is_all: false,
-                                        });
-                                    }
+                    let mention_query = self
+                        .acct.composer
+                        .mention_query(&self.user_uin, &thread_id, composer_cursor_char)
+                        .filter(|_| self.settings.suggest_mentions);
+                    let mention_candidates: Vec<MentionCandidate> = match &mention_query {
+                        Some(query) if is_group => {
+                            let members = self.acct.thread_data.group_members_map.get(&thread_id);
+                            if members.is_none() && self.acct.thread_data.fetching_group_members.insert(thread_id.clone()) {
+                                if let Some(tx) = WORKER_TX.get() {
+                                    let _ = tx.send(WorkerCmd::FetchGroupMembers { group_id: thread_id.clone() });
                                 }
                             }
+                            composer::group_candidates(query, members.map(Vec::as_slice))
                         }
-                    }
+                        Some(query) => composer::peer_candidate(query, &thread_name, thread_avatar.as_deref()).into_iter().collect(),
+                        None => Vec::new(),
+                    };
 
                     let mut mention_nav_moved = false;
                     if !mention_candidates.is_empty()
@@ -8395,29 +8336,7 @@ impl ZaloGuiApp {
                                             crate::message_edit::EditFailStage::NotEditable,
                                         ));
                                     } else if crate::chat::can_edit_message(&m, now_ms) {
-                                        let composer = &mut self.acct.composer;
-                                        let (saved_draft, saved_tags) = match composer.editing_message.take() {
-                                            Some(prev) => (prev.draft, prev.draft_tags),
-                                            None => {
-                                                let draft = std::mem::take(&mut composer.input_message);
-                                                composer.confirmed_mentions.sync(&self.user_uin, &thread_id, &draft);
-                                                (draft, composer.confirmed_mentions.snapshot())
-                                            }
-                                        };
-                                        composer.input_message = m.text.clone();
-                                        composer.confirmed_mentions.restore(
-                                            &m.text,
-                                            crate::outgoing_mentions::draft_tags(&m.text, &crate::outgoing_mentions::of_message(&m)),
-                                        );
-                                        self.acct.composer.editing_message = Some(EditingMessage {
-                                            thread_id: thread_id.clone(),
-                                            is_group,
-                                            msg_id: m.id.clone(),
-                                            msg_ts: m.ts,
-                                            old_text: m.text.clone(),
-                                            draft: saved_draft,
-                                            draft_tags: saved_tags,
-                                        });
+                                        self.acct.composer.begin_edit(&self.user_uin, &thread_id, is_group, &m);
                                         self.composer_focus_pending = true;
                                     } else {
                                         self.show_toast(
@@ -8484,8 +8403,7 @@ impl ZaloGuiApp {
                                         .find(|t| t.id == thread_id)
                                         .and_then(|t| crate::outgoing::take_unsent(t, &m.id));
                                     if let Some(unsent) = taken {
-                                        let uin = self.user_uin.clone();
-                                        self.ack_outbox(&uin, unsent.client_message_id);
+                                        sending::ack_outbox(&self.user_uin, unsent.client_message_id);
                                     }
                                 }
                                 BubbleAction::DeleteForMe => {
@@ -8874,11 +8792,7 @@ impl ZaloGuiApp {
                                 });
                         }
                         if cancel_edit || (mention_candidates.is_empty() && ui.input(|i| i.key_pressed(Key::Escape))) {
-                            if let Some(em) = self.acct.composer.editing_message.take() {
-                                self.acct.composer.confirmed_mentions.restore(&em.draft, em.draft_tags);
-                                self.acct.composer.input_message = em.draft;
-                                self.composer_focus_pending = true;
-                            }
+                            self.composer_focus_pending |= self.acct.composer.end_edit();
                         }
                     }
                     if self.acct.composer.voice_recorder.is_some() {
@@ -9361,30 +9275,14 @@ impl ZaloGuiApp {
                                             if resp.changed()
                                                 && !self.acct.composer.input_message.trim().is_empty()
                                                 && !self.settings.block_typing
+                                                && self.acct.composer.typing_due(&thread_id, std::time::Instant::now())
                                             {
-                                                let should_emit = self
-                                                    .acct.composer.last_typing_sent_at
-                                                    .as_ref()
-                                                    .map(|(last_tid, t)| {
-                                                        last_tid != &thread_id
-                                                            || t.elapsed()
-                                                                >= std::time::Duration::from_millis(
-                                                                    3200,
-                                                                )
-                                                    })
-                                                    .unwrap_or(true);
-                                                if should_emit {
-                                                    self.acct.composer.last_typing_sent_at = Some((
-                                                        thread_id.clone(),
-                                                        std::time::Instant::now(),
-                                                    ));
-                                                    if let Some(tx) = WORKER_TX.get() {
-                                                        let _ = tx.send(WorkerCmd::SendTyping {
-                                                            origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                                                            thread_id: thread_id.clone(),
-                                                            is_group,
-                                                        });
-                                                    }
+                                                if let Some(tx) = WORKER_TX.get() {
+                                                    let _ = tx.send(WorkerCmd::SendTyping {
+                                                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
+                                                        thread_id: thread_id.clone(),
+                                                        is_group,
+                                                    });
                                                 }
                                             }
 
@@ -9473,7 +9371,7 @@ impl ZaloGuiApp {
                                             self.acct.composer.composer_mention_selected = 0;
                                         }
                                         if ui.input(|i| i.key_pressed(Key::Escape)) {
-                                            if let Some((_, ref q)) = active_mention_info {
+                                            if let Some(q) = &mention_query {
                                                 self.acct.composer.dismissed_mention_suggest_for = Some(q.clone());
                                             }
                                         } else if ui.input(|i| i.key_pressed(Key::Tab))
@@ -9531,11 +9429,6 @@ impl ZaloGuiApp {
                                             }
                                         }
                                     }
-                                    // In edit mode an empty submit is allowed: it ends the edit without sending.
-                                    let can_send = !self.acct.composer.input_message.trim().is_empty()
-                                        || !self.acct.composer.pending_attachments.is_empty()
-                                        || self.acct.composer.editing_message.is_some();
-
                                     if let Some(chosen) = send_selected_sticker {
                                         self.acct.composer.input_message.clear();
                                         self.dismissed_sticker_suggest_for.clear();
@@ -9551,100 +9444,11 @@ impl ZaloGuiApp {
                                                 is_group,
                                             });
                                         }
-                                    } else if (send_clicked || enter_pressed)
-                                        && !self.acct.composer.pending_attachments.is_empty()
-                                        && self.acct.composer.editing_message.is_none()
-                                    {
-                                        let paths: Vec<std::path::PathBuf> = self
-                                            .acct.composer.pending_attachments
-                                            .drain(..)
-                                            .map(|a| a.path)
-                                            .collect();
-                                        let mentions = self.composer_mentions(&thread_id);
-                                        let cap = self.acct.composer.input_message.trim().to_string();
-                                        self.acct.composer.input_message.clear();
-                                        self.dismissed_sticker_suggest_for.clear();
-                                        self.acct.composer.composer_sticker_selected = None;
-                                        response.request_focus();
-                                        if let Some(tx) = WORKER_TX.get() {
-                                            let _ = tx.send(WorkerCmd::SendAttachments {
-                                                origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                                                to_id: thread_id.clone(),
-                                                is_group,
-                                                paths,
-                                                caption: cap,
-                                                mentions,
-                                                original_hd: self.send_hd_original,
-                                            });
+                                    } else if send_clicked || enter_pressed {
+                                        if enter_pressed || self.acct.composer.can_send() {
+                                            response.request_focus();
                                         }
-                                    } else if (send_clicked || enter_pressed) && can_send {
-                                        let mentions = self.composer_mentions(&thread_id);
-                                        let typed = std::mem::take(&mut self.acct.composer.input_message);
-                                        let text = typed.trim().to_string();
-                                        self.dismissed_sticker_suggest_for.clear();
-                                        self.acct.composer.composer_sticker_selected = None;
-                                        response.request_focus();
-                                        // WaveA3: đang sửa → recall cũ + gửi mới.
-                                        // Hết hạn/khác text rỗng → hủy sửa, gửi như thường.
-                                        let editing = self.acct.composer.editing_message.take();
-                                        let quoted = self.acct.composer.replying_to.take();
-                                        if let Some(em) = editing {
-                                            // An edit never sends a quote; keep the reply for the next message.
-                                            self.acct.composer.replying_to = quoted;
-                                            if em.thread_id == thread_id && (text.is_empty() || text == em.old_text.trim()) {
-                                                // Nothing changed: end the edit and give the draft back, send nothing.
-                                                self.acct.composer.confirmed_mentions.restore(&em.draft, em.draft_tags);
-                                                self.acct.composer.input_message = em.draft;
-                                            } else if em.thread_id == thread_id {
-                                                let old_msg = self
-                                                    .acct.thread_data.threads
-                                                    .iter()
-                                                    .find(|t| t.id == em.thread_id)
-                                                    .and_then(|t| {
-                                                        t.messages.iter().find(|m| {
-                                                            m.id == em.msg_id
-                                                        })
-                                                    })
-                                                    .cloned()
-                                                    .unwrap_or(crate::chat::ChatMessage {
-                                                        id: em.msg_id.clone(),
-                                                        text: em.old_text.clone(),
-                                                        ts: em.msg_ts,
-                                                        is_outgoing: true,
-                                                        ..Default::default()
-                                                    });
-                                                let origin = self.stamp();
-                                                let queued = WORKER_TX.get().is_some_and(|tx| {
-                                                    tx.send(WorkerCmd::EditMessageCommit {
-                                                        origin,
-                                                        to_id: thread_id.clone(),
-                                                        is_group: em.is_group,
-                                                        old_msg,
-                                                        new_text: text.clone(),
-                                                        mentions,
-                                                    })
-                                                    .is_ok()
-                                                });
-                                                if queued {
-                                                    self.acct.composer.confirmed_mentions.restore(&em.draft, em.draft_tags);
-                                                    self.acct.composer.input_message = em.draft;
-                                                    self.show_toast("⏳ Đang lưu sửa đổi… (bên kia thấy thu hồi + tin mới)");
-                                                } else {
-                                                    self.acct.composer.input_message = typed;
-                                                    self.acct.composer.editing_message = Some(em);
-                                                    self.show_error_toast(
-                                                        "Chưa gửi được yêu cầu sửa tin. Vui lòng thử lại.",
-                                                        None,
-                                                    );
-                                                }
-                                            } else if !text.is_empty() {
-                                                self.send_with_echo(&thread_id, is_group, text, None, mentions);
-                                            }
-                                        } else {
-                                            self.send_with_echo(&thread_id, is_group, text, quoted, mentions);
-                                        }
-                                    } else if enter_pressed {
-                                        response.request_focus();
+                                        self.submit_composer(&thread_id, is_group);
                                     }
                                 });
                         });
@@ -11089,16 +10893,6 @@ fn render_quote_target(
     }
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_secs_f32(next_secs.max(0.0)));
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct MentionCandidate {
-    /// User ID, `-1` for the whole group; empty in a 1-1 chat, which has no tags.
-    pub uid: String,
-    pub name: String,
-    pub avatar: Option<String>,
-    pub role: String,
-    pub is_all: bool,
 }
 
 /// Render the collapsed "Tin nhắn từ người lạ" sidebar row matching Zalo PC/Web.

@@ -8061,7 +8061,7 @@ impl ZaloGuiApp {
             if text.is_empty() {
                 self.show_toast("Vui lòng nhập nội dung tin nhắn trước khi hẹn giờ");
             } else if let Some((tid, tname, is_group)) = cur_thread {
-                let mentions = self.composer_mentions(&tid);
+                let mentions = self.acct.composer.mentions(&self.user_uin, &tid);
                 if let Some(edit_id) = self.acct.dialogs.schedule_editing_id {
                     let kind = crate::store_writes::StoreWriteKind::ScheduleUpdate { id: edit_id, text, mentions, deliver_at: target_ts };
                     if self.queue_dialog_write(kind) {

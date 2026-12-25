@@ -179,7 +179,7 @@ fn search_hit_click_goes_through_the_id_switch() {
 fn gui_draft_switch_uses_the_pure_module() {
     let src = read_src("src/gui.rs");
     assert!(src.contains("fn switch_to_thread_id(&mut self, old_tid: &str, new_tid: &str)"));
-    assert!(src.contains("crate::thread_draft::plan_switch("));
+    assert!(src.contains("acct.composer.switch(&mut acct.thread_data, &mut acct.drafts, old_tid, new_tid)"));
     let wrapper_start = src.find("fn switch_thread_with_draft(").unwrap_or(0);
     let wrapper = &src[wrapper_start..wrapper_start + 600];
     assert!(wrapper.contains("self.switch_to_thread_id("), "{wrapper}");

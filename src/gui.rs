@@ -26,11 +26,13 @@ use crate::app_core::ami_stickers::{AMI_FAT_CAT_CATE_ID, AMI_FAT_CAT_ITEMS};
 use crate::app_core::desktop::*;
 use crate::app_core::settings::{format_simple_tray_notification, AppSettings, ChatFolder, TrayBubbleMode};
 use crate::app_core::model::arrivals::{self, Admitted, Turn};
+use crate::app_core::model::composer::{self, DraftWrite, Drafts, FailedEdit, MentionCandidate, Submit, Switched};
 use crate::app_core::model::inbox::{self, startup_selected_thread_index, Inbox, ListCache, ListQuery, ThreadFilter};
 use crate::app_core::model::lock::LockModel;
 use crate::app_core::model::login::{self as login_model, LoginModel, LoginTab, QrVisualState, REQUESTING_QR};
 use crate::app_core::model::delivery::{mask_notification, Delivery, Reader};
 use crate::app_core::model::messages::{apply_mute_events, apply_mute_snapshot, EditedMessage, Reacted};
+use crate::app_core::model::sending::{self, Outgoing};
 use crate::app_core::model::threads::{save_read_point, QuoteJump, SeenReport, ThreadDataState};
 use crate::app_core::{attachments, exit, feed_lifecycle, worker, UiWaker};
 #[cfg(target_os = "linux")]
@@ -115,10 +117,6 @@ pub use modals::{
 };
 pub use theme::clickable_row_with_bg;
 use worker::*;
-
-fn merge_sent_message(thread: &mut Thread, message: ChatMessage) {
-    crate::chat::merge_sent_message(thread, message);
-}
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 #[repr(C)]
@@ -987,18 +985,6 @@ enum SettingsTab {
     Messages,
     Utilities,
     Update,
-}
-/// Tin đang sửa (WaveA3): editor mở với text cũ; Enter = recall cũ + gửi mới.
-#[derive(Debug, Clone)]
-pub(crate) struct EditingMessage {
-    pub thread_id: String,
-    pub is_group: bool,
-    pub msg_id: String,
-    pub msg_ts: i64,
-    pub old_text: String,
-    pub draft: String,
-    /// Tags of `draft`, put back with it.
-    pub draft_tags: Vec<mention_draft::Tag>,
 }
 /// The key of a draft recovery: the send's client id, or the thread for a send without one.
 fn recovery_key(client_id: &str, thread_id: &str) -> String {
@@ -2845,11 +2831,7 @@ impl ZaloGuiApp {
             }
             (_, Ok(StoreRead::DraftsReminders { change_mark, drafts, reminders })) => {
                 crate::thread_draft::apply_loaded_drafts(
-                    &mut crate::thread_draft::DraftMaps {
-                        text: &mut self.acct.drafts.draft_map,
-                        reply: &mut self.acct.drafts.draft_reply_map,
-                        threads: &mut self.acct.drafts.draft_threads,
-                    },
+                    &mut self.acct.drafts.maps(),
                     drafts,
                     &self.draft_change_log,
                     change_mark,
@@ -2938,89 +2920,23 @@ impl ZaloGuiApp {
         let now_sec = chrono::Local::now().timestamp();
         self.request_store_read(crate::store_reads::StoreReadKind::DueSaved { now_sec });
     }
-    /// Write a draft row in the background (blank text and reply deletes it).
     /// Give the text of a failed edit back to the user without losing anything already typed.
-    fn recover_failed_edit(
-        &mut self,
-        thread_id: String,
-        old_msg_id: &str,
-        new_text: &str,
-        mentions: &[crate::outgoing_mentions::OutgoingMention],
-        stage: crate::message_edit::EditFailStage,
-    ) {
-        use crate::message_edit::{append, recover, Place, Recovery};
-        let (saved_draft, saved_reply) =
-            crate::thread_draft::load(&self.acct.drafts.draft_map, &self.acct.drafts.draft_reply_map, &thread_id);
-        let place = if self.selected_thread_id() != thread_id {
-            Place::Other { draft: &saved_draft }
-        } else if let Some(em) = &self.acct.composer.editing_message {
-            Place::ActiveEditingOther { stash: &em.draft }
-        } else {
-            Place::Active { composer: &self.acct.composer.input_message }
-        };
-        let returned_tags = |text: &str| -> Vec<mention_draft::Tag> {
-            let Some(before) = text.strip_suffix(new_text) else {
-                return Vec::new();
-            };
-            let at = before.chars().count();
-            crate::outgoing_mentions::draft_tags(new_text, mentions)
-                .into_iter()
-                .map(|(range, uid)| (range.start + at..range.end + at, uid))
-                .collect()
-        };
-        match recover(stage, place, new_text) {
-            Recovery::ReEnterEdit { composer, stash } => {
-                let original = self.acct.thread_data.threads.iter().find(|t| t.id == thread_id).and_then(|t| {
-                    t.messages.iter().find(|m| m.id == old_msg_id).map(|m| (t.is_group, m.clone()))
-                });
-                if let Some((is_group, m)) = original {
-                    let marks = &mut self.acct.composer.confirmed_mentions;
-                    marks.sync(&self.user_uin, &thread_id, &stash);
-                    let draft_tags = marks.snapshot();
-                    marks.restore(&composer, returned_tags(&composer));
-                    self.acct.composer.input_message = composer;
-                    self.acct.composer.editing_message = Some(EditingMessage {
-                        thread_id,
-                        is_group,
-                        msg_id: m.id,
-                        msg_ts: m.ts,
-                        old_text: m.text,
-                        draft: stash,
-                        draft_tags,
-                    });
-                } else {
-                    self.acct.composer.input_message = append(&stash, &composer);
-                }
-                self.composer_focus_pending = true;
-            }
-            Recovery::Composer(text) => {
-                let marks = &mut self.acct.composer.confirmed_mentions;
-                marks.sync(&self.user_uin, &thread_id, &self.acct.composer.input_message);
-                let tags = marks.snapshot().into_iter().chain(returned_tags(&text)).collect();
-                marks.restore(&text, tags);
-                self.acct.composer.input_message = text;
-                self.composer_focus_pending = true;
-            }
-            Recovery::EditStash(text) => {
-                if let Some(em) = self.acct.composer.editing_message.as_mut() {
-                    em.draft_tags.extend(returned_tags(&text));
-                    em.draft = text;
-                }
-            }
-            Recovery::ThreadDraft(text) => {
-                let row = crate::thread_draft::save(
-                    &mut crate::thread_draft::DraftMaps {
-                        text: &mut self.acct.drafts.draft_map,
-                        reply: &mut self.acct.drafts.draft_reply_map,
-                        threads: &mut self.acct.drafts.draft_threads,
-                    },
-                    &thread_id,
-                    &text,
-                    saved_reply.as_deref().unwrap_or_default(),
-                );
-                self.persist_draft(row);
-            }
+    fn recover_failed_edit(&mut self, failed: FailedEdit) {
+        let acct = &mut self.acct;
+        let waiting = acct.composer.editing_message.is_some();
+        let open = acct.thread_data.selected().map_or("", |thread| &thread.id) == failed.thread_id;
+        let row = acct.composer.return_edit(&self.user_uin, &acct.thread_data, &mut acct.drafts, failed);
+        if open && !waiting {
+            self.composer_focus_pending = true;
         }
+        if let Some(row) = row {
+            self.write_draft(DraftWrite::Save(row));
+        }
+    }
+
+    /// Store a draft change of the shown account.
+    fn write_draft(&mut self, change: DraftWrite) {
+        change.queue(&self.user_uin, &mut self.draft_change_log);
     }
 
     /// Give the text of a send that never showed an echo back to its own thread as its saved
@@ -3042,14 +2958,8 @@ impl ZaloGuiApp {
         if self.outbox_recovery.was_restored(&key) {
             return true;
         }
-        let target_empty = if self.selected_thread_id() != thread_id {
-            let (saved, reply) = crate::thread_draft::load(&self.acct.drafts.draft_map, &self.acct.drafts.draft_reply_map, thread_id);
-            saved.trim().is_empty() && reply.as_deref().is_none_or(|r| r.trim().is_empty())
-        } else if let Some(em) = self.acct.composer.editing_message.as_ref() {
-            em.draft.trim().is_empty()
-        } else {
-            self.acct.composer.input_message.trim().is_empty() && self.acct.composer.replying_to.is_none()
-        };
+        let acct = &self.acct;
+        let target_empty = acct.composer.is_free_for(&acct.thread_data, &acct.drafts, thread_id);
         if !target_empty || self.local_wipe_pending {
             return false;
         }
@@ -3083,73 +2993,11 @@ impl ZaloGuiApp {
         true
     }
 
-    /// Show a text just saved as the draft of `thread_id` where that draft lives in memory: the
-    /// draft map, or the composer (edit stash) when the thread is open. Text typed meanwhile is
-    /// kept and the recovered text is added after it.
-    fn show_recovered_draft(&mut self, thread_id: &str, text: String) {
-        let merge = |current: &mut String| *current = crate::thread_draft::merge_text(current, &text);
-        if self.selected_thread_id() != thread_id {
-            let (mut saved, reply) = crate::thread_draft::load(&self.acct.drafts.draft_map, &self.acct.drafts.draft_reply_map, thread_id);
-            merge(&mut saved);
-            let row = crate::thread_draft::save(
-                &mut crate::thread_draft::DraftMaps {
-                    text: &mut self.acct.drafts.draft_map,
-                    reply: &mut self.acct.drafts.draft_reply_map,
-                    threads: &mut self.acct.drafts.draft_threads,
-                },
-                thread_id,
-                &saved,
-                reply.as_deref().unwrap_or_default(),
-            );
-            self.persist_draft(row);
-        } else {
-            let shown = if let Some(em) = self.acct.composer.editing_message.as_mut() {
-                merge(&mut em.draft);
-                em.draft.clone()
-            } else {
-                merge(&mut self.acct.composer.input_message);
-                self.acct.composer.input_message.clone()
-            };
-            let reply_ref = self.acct.composer.replying_to.as_ref().map(|m| m.id.clone()).unwrap_or_default();
-            self.persist_draft(crate::thread_draft::PersistDraft {
-                thread_id: thread_id.to_owned(),
-                text: shown,
-                reply_ref,
-            });
-        }
-    }
-
-    /// The failure of send `client_id` needs nothing more from its outbox row (the message is
-    /// confirmed, or the user retried or discarded its failed echo): drop the row.
-    fn ack_outbox(&self, uin: &str, client_id: String) {
-        if client_id.is_empty() {
-            return;
-        }
-        let db = crate::store::db_path_for_account(uin);
-        let uin = uin.to_owned();
-        crate::store_jobs::shared().submit(db, "gui::ack_outbox", move |st| {
-            crate::outbox::acknowledge(&st.conn, &uin, &client_id).map(|_| ())
-        });
-    }
-
-    /// [`Self::persist_draft`] for a thread whose unsent text is being restored: what the store
-    /// writer saved for it is kept, and typed text is added after it.
-    fn merge_persist_draft(&mut self, row: crate::thread_draft::PersistDraft) {
-        self.draft_change_log.note_change(&row.thread_id);
-        let db = crate::store::db_path_for_account(&self.user_uin);
-        let now = crate::login::unix_now();
-        crate::store_jobs::shared().submit(db, "gui::merge_draft", move |st| {
-            st.merge_draft(&row.thread_id, &row.text, &row.reply_ref, now)
-        });
-    }
-
-    fn persist_draft(&mut self, row: crate::thread_draft::PersistDraft) {
-        self.draft_change_log.note_change(&row.thread_id);
-        let db = crate::store::db_path_for_account(&self.user_uin);
-        let now = crate::login::unix_now();
-        crate::store_jobs::shared().submit(db, "gui::save_draft", move |st| {
-            st.set_draft(&row.thread_id, &row.text, &row.reply_ref, now)
-        });
+    /// Show a text just saved as the draft of `thread_id`, after what was typed there meanwhile.
+    fn show_recovered_draft(&mut self, thread_id: &str, text: &str) {
+        let acct = &mut self.acct;
+        let row = acct.composer.show_recovered(&acct.thread_data, &mut acct.drafts, thread_id, text);
+        self.write_draft(DraftWrite::Save(row));
     }
 
     /// Saved accounts for this frame from [`crate::saved_accounts_cache`]; starts a background
@@ -3185,40 +3033,18 @@ impl ZaloGuiApp {
 
     /// Forget the draft of a thread (RAM now, SQLite in the background).
     fn clear_draft(&mut self, thread_id: &str) {
-        self.draft_change_log.note_change(thread_id);
-        self.acct.drafts.draft_map.remove(thread_id);
-        self.acct.drafts.draft_reply_map.remove(thread_id);
-        self.acct.drafts.draft_threads.remove(thread_id);
-        let db = crate::store::db_path_for_account(&self.user_uin);
-        let thread_id = thread_id.to_string();
-        crate::store_jobs::shared()
-            .submit(db, "gui::delete_draft", move |st| st.delete_draft(&thread_id));
-    }
-
-    /// [`Self::clear_draft`] for a thread whose unsent text is being restored: the stored draft
-    /// is deleted only if it is the text just sent, so the restored draft written meanwhile by
-    /// the store writer survives a send of other text.
-    fn clear_sent_draft_during_recovery(&mut self, thread_id: &str, sent: &str) {
-        self.draft_change_log.note_change(thread_id);
-        self.acct.drafts.draft_map.remove(thread_id);
-        self.acct.drafts.draft_reply_map.remove(thread_id);
-        self.acct.drafts.draft_threads.remove(thread_id);
-        let db = crate::store::db_path_for_account(&self.user_uin);
-        let (thread_id, sent) = (thread_id.to_string(), sent.to_string());
-        crate::store_jobs::shared().submit(db, "gui::delete_sent_draft", move |st| {
-            st.delete_draft_if_text(&thread_id, &sent).map(|_| ())
-        });
+        self.acct.drafts.forget(thread_id);
+        self.write_draft(DraftWrite::Delete(thread_id.to_owned()));
     }
 
     /// Forget the draft after a send that did not come from the composer, unless the user has
     /// typed something else in that thread meanwhile.
     fn clear_sent_draft(&mut self, thread_id: &str, sent: &str) {
-        if self.acct.drafts.draft_map.get(thread_id).is_some_and(|draft| draft.trim() == sent.trim()) {
+        if self.acct.drafts.is_sent(thread_id, sent) {
             self.clear_draft(thread_id);
         }
     }
 
-    /// Show the message at once as "being sent", then hand it to the worker.
     /// True (and shows a hint) when a new send must be refused because an account switch is in
     /// flight. Call before draining input, deleting rows or creating echoes.
     pub(super) fn send_gate_closed(&mut self) -> bool {
@@ -3229,47 +3055,18 @@ impl ZaloGuiApp {
         true
     }
 
-    pub(super) fn send_with_echo(
-        &mut self,
-        thread_id: &str,
-        is_group: bool,
-        text: String,
-        quoted: Option<ChatMessage>,
-        mentions: Vec<crate::outgoing_mentions::OutgoingMention>,
-    ) {
+    /// Show the message at once as "being sent", then hand it to the worker.
+    pub(super) fn send_with_echo(&mut self, message: Outgoing) {
         if self.send_gate_closed() {
             return;
         }
-        let client_id = crate::chat::next_client_message_id();
-        let key = client_id.to_string();
-        let mut echo = crate::outgoing::sent_message(&key, "", text.clone(), quoted.as_ref());
-        let tagged = crate::outgoing_mentions::wire_mentions(&text, &mentions);
-        if is_group && !tagged.is_empty() {
-            echo.wire_ref.fields.insert("mentions".into(), serde_json::Value::Array(tagged));
-        }
-        self.announce_message(thread_id, &echo, crate::chat_motion::Appear::Sent);
-        if let Some(t) = self.acct.thread_data.threads.iter_mut().find(|t| t.id == thread_id) {
-            crate::outgoing::insert_echo(t, echo);
-        }
+        let echo = message.echo();
+        self.announce_message(&message.thread_id, &echo, crate::chat_motion::Appear::Sent);
         self.force_scroll_to_bottom = true;
-        if self.outbox_recovery.pending_for(thread_id) {
-            self.clear_sent_draft_during_recovery(thread_id, &text);
-        } else {
-            self.clear_draft(thread_id);
-        }
-        let to_id = thread_id.to_string();
+        self.acct.drafts.forget(&message.thread_id);
+        self.write_draft(DraftWrite::sent(&message.thread_id, &message.text, &self.outbox_recovery));
         let origin = self.stamp();
-        let cmd = match quoted {
-            Some(quoted) => WorkerCmd::SendQuote { origin, client_id, to_id, text, quoted, is_group, mentions },
-            None => WorkerCmd::SendMessage { origin, client_id: Some(client_id), to_id, text, is_group, mentions },
-        };
-        let queued = WORKER_TX.get().is_some_and(|tx| tx.send(cmd).is_ok());
-        if !queued {
-            if let Some(t) = self.acct.thread_data.threads.iter_mut().find(|t| t.id == thread_id) {
-                let failed = crate::message_model::DeliveryState::Failed;
-                crate::outgoing::mark_unsent(t, &key, failed);
-            }
-        }
+        self.acct.thread_data.send_text(message, echo, origin);
     }
 
     /// Lets `message` enter with motion if the open conversation is about to show it for the
@@ -3298,42 +3095,14 @@ impl ZaloGuiApp {
         if self.send_gate_closed() {
             return;
         }
-        let Some(t) = self.acct.thread_data.threads.iter_mut().find(|t| t.id == thread_id) else {
-            return;
-        };
-        let reply_to = t.messages.iter().find(|m| m.id == msg_id).and_then(|m| m.reply_to_id.clone());
-        let quoted = reply_to.as_ref().and_then(|id| t.messages.iter().find(|m| m.id == *id).cloned());
-        if reply_to.is_some() && quoted.is_none() {
-            self.show_toast("Chưa tải tin gốc để trả lời. Cuộn lên tải thêm tin cũ rồi gửi lại.");
-            return;
-        }
-        let is_group = t.is_group;
-        if let Some(unsent) = crate::outgoing::take_unsent(t, msg_id) {
-            let uin = self.user_uin.clone();
-            self.ack_outbox(&uin, unsent.client_message_id.clone());
-            let mentions = crate::outgoing_mentions::of_message(&unsent);
-            self.send_with_echo(thread_id, is_group, unsent.text, quoted, mentions);
-        }
-    }
-
-    /// Restore the reply banner from a stored reply reference; forget it if the message is gone.
-    fn apply_draft_reply(&mut self, thread_id: &str, reply_ref: Option<String>) {
-        if let Some(ref_id) = reply_ref {
-            let found = self
-                .acct.thread_data.threads
-                .iter()
-                .find(|t| t.id == thread_id)
-                .and_then(|t| t.messages.iter().find(|m| m.id == ref_id).cloned());
-            self.acct.composer.replying_to = found;
-            if self.acct.composer.replying_to.is_none() {
-                self.acct.drafts.draft_reply_map.remove(thread_id);
+        match self.acct.thread_data.take_for_resend(thread_id, msg_id) {
+            Ok(Some((message, failed))) => {
+                sending::ack_outbox(&self.user_uin, failed);
+                self.send_with_echo(message);
             }
-        } else {
-            self.acct.composer.replying_to = None;
+            Ok(None) => {}
+            Err(why) => self.show_toast(why),
         }
-        self.dismissed_sticker_suggest_for.clear();
-        self.acct.composer.composer_sticker_selected = None;
-        self.composer_focus_pending = false;
     }
 
     /// Background `LoadGroupHistory` for the selected thread unless one is already running.
@@ -3523,15 +3292,12 @@ impl ZaloGuiApp {
         self.persist_threads_async();
     }
 
-    /// Thread a send result applies to, the copy held by a running delete included (`true`);
-    /// see [`crate::thread_delete::send_owner`].
-    fn send_result_owner(&mut self, thread_id: &str, client_id: &str) -> Option<(&mut Thread, bool)> {
-        crate::thread_delete::send_owner(
-            &mut self.acct.thread_data.threads,
-            self.acct.dialogs.pending_thread_deletes.values_mut().map(|p| &mut p.thread),
-            thread_id,
-            client_id,
-        )
+    /// Take the server's answer to a send, also for a conversation held by a running delete.
+    fn confirm_sent(&mut self, thread_id: &str, sent: ChatMessage) {
+        let held = self.acct.dialogs.pending_thread_deletes.values_mut().map(|p| &mut p.thread);
+        if let Some(id) = self.acct.thread_data.confirm_sent(held, thread_id, sent) {
+            self.persist_thread(id);
+        }
     }
 
     /// [`Self::clear_sent_draft`] for a conversation held by a running delete: its draft moved
@@ -3621,58 +3387,18 @@ impl ZaloGuiApp {
     /// Callers that insert into the thread list must capture `old_tid` before inserting, because the
     /// selected index no longer points at the old thread afterwards.
     pub(super) fn switch_to_thread_id(&mut self, old_tid: &str, new_tid: &str) {
-        let editing_draft = if old_tid == new_tid {
-            None
-        } else {
-            self.acct.composer.editing_message.as_ref().map(|em| em.draft.clone())
-        };
-        let reply_ref = self
-            .acct.composer.replying_to
-            .as_ref()
-            .map(|m| m.id.clone())
-            .unwrap_or_default();
-        let plan = crate::thread_draft::plan_switch(
-            crate::thread_draft::DraftMaps {
-                text: &mut self.acct.drafts.draft_map,
-                reply: &mut self.acct.drafts.draft_reply_map,
-                threads: &mut self.acct.drafts.draft_threads,
-            },
-            self.acct.thread_data.threads.iter().map(|t| t.id.as_str()),
-            old_tid,
-            new_tid,
-            &self.acct.composer.input_message,
-            editing_draft,
-            &reply_ref,
-        );
-        match plan {
-            None => {}
-            Some(crate::thread_draft::SwitchPlan::Same { index }) => {
-                self.acct.thread_data.selected_thread_index = index;
-                if self.acct.thread_data.local_history_failed {
-                    self.acct.thread_data.local_history_request = None;
-                }
-            }
-            Some(crate::thread_draft::SwitchPlan::Switch { index, composer, reply_ref, persist }) => {
-                self.acct.thread_data.local_history_request = None;
-                if let Some(em) = self.acct.composer.editing_message.take() {
-                    self.acct.composer.confirmed_mentions.restore(&em.draft, em.draft_tags);
-                }
-                if let Some(row) = persist {
-                    if self.outbox_recovery.pending_for(old_tid) {
-                        self.merge_persist_draft(row);
-                    } else {
-                        self.persist_draft(row);
-                    }
-                }
-                self.acct.thread_data.selected_thread_index = index;
-                self.acct.composer.input_message = composer;
-                self.apply_draft_reply(new_tid, reply_ref);
-                self.filter_starred_only = false;
-                self.force_scroll_to_bottom = true;
-                self.chat_render_window = (new_tid.to_string(), CHAT_RENDER_STEP);
-                self.compact_session_memory();
-            }
+        let acct = &mut self.acct;
+        let switched = acct.composer.switch(&mut acct.thread_data, &mut acct.drafts, old_tid, new_tid);
+        let Some(Switched::Other(left)) = switched else { return };
+        if let Some(row) = left {
+            self.write_draft(DraftWrite::leaving(row, &self.outbox_recovery));
         }
+        self.dismissed_sticker_suggest_for.clear();
+        self.composer_focus_pending = false;
+        self.filter_starred_only = false;
+        self.force_scroll_to_bottom = true;
+        self.chat_render_window = (new_tid.to_string(), CHAT_RENDER_STEP);
+        self.compact_session_memory();
     }
 
     /// Keep long-running GUI heap usage flat by trimming inactive thread windows and capping caches.
@@ -4614,7 +4340,7 @@ impl ZaloGuiApp {
             self.clear_feed_state();
         }
         if clears(why, ResetGroup::Drafts) {
-            self.acct.drafts = account_state::DraftsState::default();
+            self.acct.drafts = Drafts::default();
         }
         if clears(why, ResetGroup::Composer) {
             self.acct.composer = account_state::ComposerState::default();
@@ -5318,18 +5044,9 @@ impl ZaloGuiApp {
             } => {
                 self.clear_sent_draft(&thread_id, &text);
                 self.clear_held_sent_draft(&thread_id, &text);
-                if let Some((t, held)) = self.send_result_owner(&thread_id, &client_message_id) {
-                    let mut sent =
-                        crate::outgoing::sent_message(&client_message_id, &msg_id, text, None);
-                    crate::outgoing_mentions::record(&mut sent, &mentions);
-                    t.preview = sent.text.clone();
-                    t.time = sent.time.clone();
-                    let tid = t.id.clone();
-                    crate::outgoing::confirm(t, sent);
-                    if !held {
-                        self.persist_thread(tid);
-                    }
-                }
+                let mut sent = crate::outgoing::sent_message(&client_message_id, &msg_id, text, None);
+                crate::outgoing_mentions::record(&mut sent, &mentions);
+                self.confirm_sent(&thread_id, sent);
                 self.status_msg = format!("Đã gửi tin nhắn lúc {}", crate::ui::clock());
             }
             GuiEvent::StickerSent { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
@@ -5342,49 +5059,15 @@ impl ZaloGuiApp {
                 cate_id,
                 sticker_type,
             } => {
-                let now = crate::ui::clock();
-                let final_id = if msg_id.is_empty() {
-                    format!("out_{client_message_id}")
-                } else {
-                    msg_id
-                };
-                let sent = ChatMessage {
-                    id: final_id,
-                    client_message_id,
-                    sender: "Tôi".into(),
-                    text: "[Nhãn dán]".into(),
-                    time: now.clone(),
-                    is_outgoing: true,
-                    ts: (crate::login::unix_now() * 1000),
-                    sticker_id: Some(sticker_id),
-                    sticker_cate_id: Some(cate_id),
-                    sticker_type: Some(sticker_type),
-                    ..Default::default()
-                };
+                let sent = sending::sent_sticker(client_message_id, msg_id, (sticker_id, cate_id, sticker_type));
                 self.announce_message(&thread_id, &sent, crate::chat_motion::Appear::Sent);
-                if let Some((t, held)) = self.send_result_owner(&thread_id, &sent.client_message_id) {
-                    t.preview = "[Nhãn dán]".into();
-                    t.time = now;
-                    merge_sent_message(t, sent);
-                    let tid = t.id.clone();
-                    if !held {
-                        self.persist_thread(tid);
-                    }
-                }
+                self.confirm_sent(&thread_id, sent);
                 self.status_msg = format!("Đã gửi nhãn dán lúc {}", crate::ui::clock());
             }
             GuiEvent::AttachmentSent { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
             GuiEvent::AttachmentSent { origin: _, thread_id, msg } => {
                 self.announce_message(&thread_id, &msg, crate::chat_motion::Appear::Sent);
-                if let Some((t, held)) = self.send_result_owner(&thread_id, &msg.client_message_id) {
-                    t.preview = msg.text.clone();
-                    t.time = msg.time.clone();
-                    let tid = t.id.clone();
-                    crate::outgoing::confirm(t, msg);
-                    if !held {
-                        self.persist_thread(tid);
-                    }
-                }
+                self.confirm_sent(&thread_id, msg);
                 self.status_msg = format!("Đã gửi đính kèm lúc {}", crate::ui::clock());
             }
             GuiEvent::QuoteSent { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
@@ -5396,21 +5079,8 @@ impl ZaloGuiApp {
                 msg_id,
                 quoted,
             } => {
-                if let Some((t, held)) = self.send_result_owner(&thread_id, &client_message_id) {
-                    let sent = crate::outgoing::sent_message(
-                        &client_message_id,
-                        &msg_id,
-                        text,
-                        Some(&quoted),
-                    );
-                    t.preview = sent.text.clone();
-                    t.time = sent.time.clone();
-                    let tid = t.id.clone();
-                    crate::outgoing::confirm(t, sent);
-                    if !held {
-                        self.persist_thread(tid);
-                    }
-                }
+                let sent = crate::outgoing::sent_message(&client_message_id, &msg_id, text, Some(&quoted));
+                self.confirm_sent(&thread_id, sent);
                 self.status_msg = format!("Đã gửi trả lời lúc {}", crate::ui::clock());
             }
             GuiEvent::Reacted { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
@@ -5471,7 +5141,13 @@ impl ZaloGuiApp {
             GuiEvent::EditFailed { origin, thread_id, old_msg_id, new_text, mentions, stage, reason } => {
                 crate::logger::log_error("gui::edit", &format!("edit stopped at {stage:?}: {reason}"));
                 if origin.matches(&self.user_uin, self.active_account_epoch) {
-                    self.recover_failed_edit(thread_id, &old_msg_id, &new_text, &mentions, stage);
+                    self.recover_failed_edit(FailedEdit {
+                        thread_id: &thread_id,
+                        old_id: &old_msg_id,
+                        text: &new_text,
+                        mentions: &mentions,
+                        stage,
+                    });
                     self.status_msg = crate::message_edit::fail_toast(stage).to_string();
                     self.show_error_toast(crate::message_edit::fail_toast(stage), None);
                 }
@@ -5872,20 +5548,17 @@ impl ZaloGuiApp {
                 error,
             } => {
                 use crate::outgoing::FailureOutcome;
-                let owner = self.send_result_owner(&thread_id, &client_message_id);
-                let held = owner.as_ref().is_some_and(|(_, held)| *held);
-                let thread_id = owner.as_ref().map_or(thread_id, |(t, _)| t.id.clone());
-                let outcome = owner.map_or(FailureOutcome::NotShown, |(t, _)| {
-                    crate::outgoing::mark_unsent(t, &client_message_id, delivery)
-                });
+                let held = self.acct.dialogs.pending_thread_deletes.values_mut().map(|p| &mut p.thread);
+                let failure = self.acct.thread_data.send_failed(held, thread_id, &client_message_id, delivery);
+                let sending::SendFailure { outcome, thread_id, elsewhere } = failure;
                 if outcome != FailureOutcome::AlreadyConfirmed {
                     self.status_msg = format!("Không gửi được: {error}");
                 }
                 match outcome {
-                    FailureOutcome::AlreadyConfirmed => self.ack_outbox(&origin.uin, client_message_id),
+                    FailureOutcome::AlreadyConfirmed => sending::ack_outbox(&origin.uin, client_message_id),
                     FailureOutcome::Marked => {}
                     FailureOutcome::NotShown if text.trim().is_empty() => {
-                        self.ack_outbox(&origin.uin, client_message_id)
+                        sending::ack_outbox(&origin.uin, client_message_id)
                     }
                     FailureOutcome::NotShown => {
                         if !self.recover_unsent_text(ctx, origin, client_message_id, &thread_id, text) {
@@ -5895,11 +5568,7 @@ impl ZaloGuiApp {
                         }
                     }
                 }
-                let is_open = self
-                    .acct.thread_data.threads
-                    .get(self.acct.thread_data.selected_thread_index)
-                    .is_some_and(|t| t.id == thread_id);
-                if outcome == FailureOutcome::Marked && !is_open && !held {
+                if elsewhere {
                     self.show_toast("Có tin nhắn chưa gửi được ở hội thoại khác");
                 }
             }
@@ -5911,7 +5580,7 @@ impl ZaloGuiApp {
                 let restored = matches!(result, Ok(crate::outbox::Recovery::Restored));
                 self.outbox_recovery.finish(&client_id, restored);
                 match result {
-                    Ok(crate::outbox::Recovery::Restored) => self.show_recovered_draft(&thread_id, text),
+                    Ok(crate::outbox::Recovery::Restored) => self.show_recovered_draft(&thread_id, &text),
                     Ok(crate::outbox::Recovery::Occupied) => {
                         self.status_msg = "Hội thoại đã có bản nháp nên tin chưa gửi được chưa được đưa lại; ứng dụng giữ tin này và đưa lại ở lần mở sau.".into();
                     }
@@ -9947,51 +9616,15 @@ impl ZaloGuiApp {
         items: Vec<attachments::PreparedAttachment>,
         truncated: usize,
     ) {
-        let mut queued_paths: Vec<std::path::PathBuf> =
-            self.acct.composer.pending_attachments.iter().map(|a| a.path.clone()).collect();
-        let mut rejected = truncated;
-        let mut added = 0usize;
-        for item in items {
-            let (n_added, n_rejected) = attachments::merge_into_queue(
-                &mut queued_paths,
-                vec![item.path.clone()],
-                attachments::MAX_PENDING_ATTACHMENTS,
-            );
-            rejected += n_rejected;
-            if n_added == 0 {
-                continue;
-            }
-            added += 1;
-            let (dims, thumb) = match item.preview {
-                Some((w, h, preview)) => {
-                    let tex = ctx.load_texture(
-                        format!("attach_preview_{}", item.path.display()),
-                        egui_image(&preview),
-                        TextureOptions::LINEAR,
-                    );
-                    (Some((w, h)), Some(tex))
-                }
-                None => (None, None),
-            };
-            self.acct.composer.pending_attachments.push(account_state::PendingAttachment {
-                path: item.path,
-                dims,
-                thumb,
-            });
-        }
+        let preview = |path: &std::path::Path, picture: &image::RgbaImage| {
+            let name = format!("attach_preview_{}", path.display());
+            ctx.load_texture(name, egui_image(picture), TextureOptions::LINEAR)
+        };
+        let (added, told) = self.acct.composer.queue_files(items, truncated, preview);
         if added > 0 {
             self.composer_focus_pending = true;
         }
-        let total = self.acct.composer.pending_attachments.len();
-        let msg = match (added, rejected) {
-            (0, 0) => "Không có tập tin mới để đính kèm".to_string(),
-            (a, 0) => format!("Đã thêm {a} tệp ({total} đang chờ) — nhấn Enter để gửi"),
-            (a, r) => format!(
-                "Đã thêm {a} tệp, bỏ qua {r} tệp vì vượt giới hạn {} tệp",
-                attachments::MAX_PENDING_ATTACHMENTS
-            ),
-        };
-        self.show_toast(msg);
+        self.show_toast(told);
     }
 
     /// Queue whatever the clipboard holds: copied files first (decoded on the worker),

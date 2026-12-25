@@ -102,11 +102,8 @@ fn a_bare_at_sign_is_not_mistaken_for_a_dismissed_query() {
         Some(("Chào ".len(), ""))
     );
     // An empty string cannot mean "nothing dismissed": it is also the query right after `@`.
-    // P8: the field lives in the composer group, whose derived Default starts it at `None`.
-    // Checkouts may use CRLF (Windows) or LF.
-    let state = include_str!("../src/gui/account_state.rs").replace("\r\n", "\n");
-    assert!(state.contains("dismissed_mention_suggest_for: Option<String>"));
-    assert!(state.contains("#[derive(Default)]\npub(crate) struct ComposerState {"));
+    let composer = zalo_rust::app_core::model::composer::Composer::<()>::default();
+    assert_eq!(composer.dismissed_mention_suggest_for, None);
 }
 
 #[test]

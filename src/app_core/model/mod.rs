@@ -2,12 +2,14 @@
 
 pub mod arrivals;
 pub mod cards;
+pub mod composer;
 pub mod delivery;
 pub mod inbox;
 pub mod lock;
 pub mod login;
 pub mod messages;
 pub mod phone_sync;
+pub mod sending;
 pub mod stored_list;
 pub mod thread_actions;
 pub mod threads;

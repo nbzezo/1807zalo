@@ -1,6 +1,6 @@
 //! Confirmed mention ranges belong to one account and conversation draft.
 #[derive(Default)]
-pub(crate) struct MentionDraft {
+pub struct MentionDraft {
     owner: (String, String),
     text: String,
     ranges: Vec<Tag>,
@@ -10,11 +10,11 @@ pub(crate) struct MentionDraft {
 }
 
 /// Character range of `@Name` and the user ID it stands for.
-pub(crate) type Tag = (std::ops::Range<usize>, String);
+pub type Tag = (std::ops::Range<usize>, String);
 
 impl MentionDraft {
     /// [`Self::sync_at`] when the place of the edit is not known.
-    pub(crate) fn sync(&mut self, account: &str, thread: &str, text: &str) {
+    pub fn sync(&mut self, account: &str, thread: &str, text: &str) {
         self.sync_at(account, thread, text, None);
     }
 
@@ -23,7 +23,7 @@ impl MentionDraft {
     /// Repeated text can hide where the edit was: `@An @An ` becomes `@An ` whichever name is
     /// deleted. `cursor`, the character position after the edit, settles it; without it a tag
     /// is kept only when the first and the last place the edit can start agree on it.
-    pub(crate) fn sync_at(&mut self, account: &str, thread: &str, text: &str, cursor: Option<usize>) {
+    pub fn sync_at(&mut self, account: &str, thread: &str, text: &str, cursor: Option<usize>) {
         if self.owner.0 != account || self.owner.1 != thread {
             let owner = (account.to_owned(), thread.to_owned());
             let (parked_text, parked_ranges) = self.parked.remove(&owner).unwrap_or_default();
@@ -73,14 +73,14 @@ impl MentionDraft {
     }
 
     /// Replace the draft with `text` and its known `tags`.
-    pub(crate) fn restore(&mut self, text: &str, tags: Vec<Tag>) {
+    pub fn restore(&mut self, text: &str, tags: Vec<Tag>) {
         self.text = text.to_owned();
         self.ranges = tags;
     }
 
     /// Tag member `uid` from outside the composer: keep their tag, else use an `@name` already
     /// typed, else append one.
-    pub(crate) fn tag_member(&mut self, text: &mut String, name: &str, uid: &str) {
+    pub fn tag_member(&mut self, text: &mut String, name: &str, uid: &str) {
         let (account, thread) = self.owner.clone();
         self.sync(&account, &thread, text);
         if self.ranges.iter().any(|(_, tagged)| tagged == uid) {
@@ -108,7 +108,7 @@ impl MentionDraft {
         self.confirm(text, start, start + label.len(), uid);
     }
 
-    pub(crate) fn confirm(&mut self, text: &str, start: usize, end: usize, uid: &str) {
+    pub fn confirm(&mut self, text: &str, start: usize, end: usize, uid: &str) {
         let (account, thread) = self.owner.clone();
         self.sync(&account, &thread, text);
         self.ranges.retain(|(range, _)| range.start != start);
@@ -116,16 +116,16 @@ impl MentionDraft {
     }
 
     /// Copy of the tags, for [`Self::restore`].
-    pub(crate) fn snapshot(&self) -> Vec<Tag> {
+    pub fn snapshot(&self) -> Vec<Tag> {
         self.ranges.clone()
     }
 
     /// Confirmed tags of the current draft: character range and user ID.
-    pub(crate) fn tags(&self) -> impl Iterator<Item = (std::ops::Range<usize>, &str)> {
+    pub fn tags(&self) -> impl Iterator<Item = (std::ops::Range<usize>, &str)> {
         self.ranges.iter().map(|(range, uid)| (range.clone(), uid.as_str()))
     }
 
-    pub(crate) fn is_confirmed(&self, start: usize, cursor: usize) -> bool {
+    pub fn is_confirmed(&self, start: usize, cursor: usize) -> bool {
         self.ranges
             .iter()
             .any(|(r, _)| r.start == start && cursor >= r.end)
@@ -133,7 +133,7 @@ impl MentionDraft {
 }
 
 /// Replaces only the active `@mention` token at or before `cursor_char` while preserving trailing text.
-pub(crate) fn replace_active_mention_in_text(
+pub fn replace_active_mention_in_text(
     text: &str,
     cursor_char: Option<usize>,
     mention_name: &str,
@@ -161,7 +161,7 @@ pub(crate) fn replace_active_mention_in_text(
     Some((new_text, new_cursor_char))
 }
 
-pub(crate) fn extract_active_mention_query(text: &str) -> Option<(usize, &str)> {
+pub fn extract_active_mention_query(text: &str) -> Option<(usize, &str)> {
     let at_idx = text.rfind('@')?;
     if at_idx > 0 {
         let prev_char = text[..at_idx].chars().next_back()?;
@@ -185,7 +185,7 @@ pub(crate) fn extract_active_mention_query(text: &str) -> Option<(usize, &str)> 
 /// consumes the arrow keys before its multiline TextEdit runs, so ArrowUp cannot move the cursor
 /// in front of '@' and close the list.
 /// An out-of-range `selected` (the list shrank) restarts from the first row.
-pub(crate) fn step_mention_selection(selected: usize, len: usize, up: bool, down: bool) -> usize {
+pub fn step_mention_selection(selected: usize, len: usize, up: bool, down: bool) -> usize {
     if len == 0 {
         return 0;
     }

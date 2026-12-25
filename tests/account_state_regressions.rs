@@ -44,7 +44,7 @@ fn struct_fields(src: &str, name: &str) -> BTreeSet<String> {
 const GROUPS: [(&str, &str, &str); 7] = [
     ("ThreadData", "thread_data", "ThreadDataState"),
     ("AccountProfile", "profile", "AccountProfileState"),
-    ("Drafts", "drafts", "DraftsState"),
+    ("Drafts", "drafts", "Drafts"),
     ("Composer", "composer", "ComposerState"),
     ("OpenDialogs", "dialogs", "OpenDialogsState"),
     ("Workspace", "workspace", "GroupWorkspaceState"),
@@ -62,9 +62,13 @@ const KEPT_OUTSIDE: [(&str, &str); 6] = [
     ("doc_preview_thumbs", "self.doc_preview_thumbs.clear();"),
 ];
 
-/// The files that declare the groups: the conversations are shared by the frontends.
+/// The files that declare the groups: the conversations and the composer are shared by the
+/// frontends. `ComposerState` is the shared composer with egui's previews.
 fn group_src() -> String {
-    read_src("src/gui/account_state.rs") + &read_src("src/app_core/model/threads.rs")
+    let composer = read_src("src/app_core/model/composer.rs");
+    let named = composer.replace("pub struct Composer<T> {", "pub struct ComposerState {");
+    assert_ne!(named, composer, "the composer is declared elsewhere");
+    read_src("src/gui/account_state.rs") + &read_src("src/app_core/model/threads.rs") + &named
 }
 
 fn reset_fn(gui: &str) -> &str {

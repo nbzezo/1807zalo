@@ -124,15 +124,15 @@ fn gui_send_results_reach_held_copies_and_never_persist_them() {
         ("            GuiEvent::QuoteSent {\n                origin: _,", "GuiEvent::Reacted"),
     ] {
         let arm = between(&gui, start, end);
-        assert!(arm.contains("self.send_result_owner("), "{start}: must look at held copies");
+        assert!(arm.contains("self.confirm_sent("), "{start}: must look at held copies");
         assert!(!arm.contains("thread_of(&mut self.acct.thread_data.threads"), "{start}: shown list only");
-        assert!(arm.contains("if !held {\n"), "{start}: held copy must not be persisted");
+        assert!(!arm.contains("persist_thread("), "{start}: held copy must not be persisted");
     }
     let failed = between(&gui, "            GuiEvent::SendFailed {\n                origin,", "GuiEvent::OutboxDraftRecovered");
-    assert!(failed.contains("self.send_result_owner("));
-    assert!(failed.contains("&& !held"), "no 'other conversation' toast for a conversation being deleted");
+    let held = "self.acct.dialogs.pending_thread_deletes.values_mut()";
+    assert!(failed.contains(held) && failed.contains("if elsewhere {"));
     let sent = between(&gui, "            GuiEvent::MessageSent {\n                origin: _,", "GuiEvent::StickerSent");
     assert!(sent.contains("self.clear_held_sent_draft(&thread_id, &text);"));
-    let owner = between(&gui, "    fn send_result_owner(", "\n    }\n");
-    assert!(owner.contains("self.acct.dialogs.pending_thread_deletes.values_mut()"));
+    let confirm = between(&gui, "    fn confirm_sent(", "\n    }\n");
+    assert!(confirm.contains(held));
 }

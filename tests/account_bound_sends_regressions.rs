@@ -89,8 +89,8 @@ fn gui_and_background_producers_stamp_their_sends() {
         }
     }
     assert!(sites >= 15, "GUI send sites found: {sites}");
-    let gui = src("src/gui.rs");
-    assert!(gui.contains("Some(quoted) => WorkerCmd::SendQuote { origin, client_id"));
+    let sending = src("src/app_core/model/sending.rs");
+    assert!(sending.contains("Some(quoted) => WorkerCmd::SendQuote { origin, client_id"));
     let worker = src("src/app_core/worker.rs");
     assert!(worker.contains("let _ = wtx.send(WorkerCmd::SendMessage {\n                                                        origin: origin.clone(),"));
 }
@@ -144,8 +144,8 @@ fn round_two_fixes() {
         assert!(body.contains("let requested = crate::account_manager::active_stamp();"), "{arm}");
     }
     let gui = src("src/gui.rs");
-    let r = between(&gui, "fn show_recovered_draft(", "fn ack_outbox(");
-    assert!(r.contains("self.persist_draft(row);") && r.contains("merge(&mut em.draft);"));
+    let r = between(&gui, "fn show_recovered_draft(", "\n    }\n");
+    assert!(r.contains("self.write_draft(DraftWrite::Save(row));"));
     for p in ["src/gui/workspace.rs", "src/gui/messages.rs", "src/gui/modals.rs"] {
         let s = src(p);
         assert!(!s.contains("WorkerCmd::TriggerScreenshot)") && !s.contains("WorkerCmd::ParseLinkPreview { url"), "{p}");

@@ -135,7 +135,7 @@ fn the_draft_change_log_outlives_account_resets() {
             .replace("\r\n", "\n")
     };
     let state = read("src/gui/account_state.rs");
-    assert!(!state.contains("DraftChangeLog"), "a log inside DraftsState would restart at 0 on reset");
+    assert!(!state.contains("DraftChangeLog"), "a log inside the account state would restart at 0 on reset");
     let gui = read("src/gui.rs");
     assert!(gui.contains("    draft_change_log: crate::thread_draft::DraftChangeLog,\n"));
 }
