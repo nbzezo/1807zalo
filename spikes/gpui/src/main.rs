@@ -1,12 +1,46 @@
-//! GPUI feasibility spike: multi-line input with IME, custom title bar, hide/restore of the
-//! native window, and extra windows. Not product code.
+//! GPUI feasibility spike: multi-line input with IME, custom title bar, the app's
+//! real tray code, and extra windows. Not product code.
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 use gpui_kit::component::button::*;
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::*;
 use gpui_kit::*;
-use std::time::Duration;
+
+/// The shipping tray module, compiled unchanged against the `eframe` shim.
+#[cfg(target_os = "windows")]
+#[allow(dead_code)]
+#[path = "../../../src/gui/windows_tray.rs"]
+mod windows_tray;
+
+/// Stubs for what the tray module takes from the app.
+#[allow(dead_code)]
+struct ChatMessage;
+
+#[allow(dead_code)]
+#[derive(Default)]
+struct TrayMessageAlerts;
+
+#[allow(dead_code)]
+impl TrayMessageAlerts {
+    fn record(&mut self, _: &str, _: &str, _: &[ChatMessage], _: &str, _: i64) -> bool {
+        false
+    }
+}
+
+#[allow(dead_code)]
+mod clock {
+    pub fn normalize_ts_ms(ts: i64) -> i64 {
+        ts
+    }
+}
+
+#[allow(dead_code)]
+mod login {
+    pub fn unix_now() -> i64 {
+        0
+    }
+}
 
 struct Spike {
     input: Entity<TextareaState>,
@@ -54,35 +88,44 @@ fn native_handle(window: &Window) -> Option<isize> {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-fn native_handle(_: &Window) -> Option<isize> {
-    None
-}
-
-/// Show or hide the top-level window the way the app's tray code does.
+/// Park the window with the app's own tray code, then restore it when the icon is clicked.
 #[cfg(target_os = "windows")]
-fn set_native_visible(handle: isize, visible: bool) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOW};
-    // SAFETY: `handle` comes from the live GPUI window; Win32 rejects a stale one.
-    unsafe {
-        ShowWindow(handle as _, if visible { SW_SHOW } else { SW_HIDE });
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-fn set_native_visible(_: isize, _: bool) {}
-
-fn hide_for_three_seconds(window: &Window, cx: &mut App) {
+fn park_in_tray(window: &Window, cx: &mut App) {
     let Some(handle) = native_handle(window) else {
         return;
     };
     cx.spawn(async move |cx| {
-        set_native_visible(handle, false);
-        cx.background_executor().timer(Duration::from_secs(3)).await;
-        set_native_visible(handle, true);
+        let (wake, woken) = async_channel::unbounded();
+        let waker = eframe::egui::Context::new(move || {
+            let _ = wake.try_send(());
+        });
+        // Win32 calls stay outside any GPUI update: they re-enter GPUI's window procedure.
+        let Ok(tray) = windows_tray::Tray::new(&waker, handle as usize) else {
+            return;
+        };
+        let _ = tray.notify("Bản thử GPUI đang chạy dưới khay hệ thống");
+        while woken.recv().await.is_ok() {
+            match tray.take_action() {
+                Some(windows_tray::Action::Open) => {
+                    tray.restore_window();
+                    return;
+                }
+                Some(windows_tray::Action::Quit) => {
+                    let _ = cx.update(|cx| cx.quit());
+                    return;
+                }
+                Some(windows_tray::Action::ExplorerRestarted) => {
+                    tray.register();
+                }
+                None => {}
+            }
+        }
     })
     .detach();
 }
+
+#[cfg(not(target_os = "windows"))]
+fn park_in_tray(_: &Window, _: &mut App) {}
 
 fn caption_button(id: &'static str, glyph: &'static str, area: WindowControlArea) -> impl IntoElement {
     div()
@@ -139,8 +182,8 @@ impl Render for Spike {
                         div()
                             .flex()
                             .gap_2()
-                            .child(Button::new("hide").primary().label("Ẩn cửa sổ 3 giây").on_click(
-                                |_, window, cx| hide_for_three_seconds(window, cx),
+                            .child(Button::new("hide").primary().label("Thu xuống tray").on_click(
+                                |_, window, cx| park_in_tray(window, cx),
                             ))
                             .child(Button::new("normal").label("Mở cửa sổ phụ").on_click(
                                 |_, _, cx| open_extra(WindowKind::Normal, "Cửa sổ phụ (như cửa sổ cuộc gọi)", cx),

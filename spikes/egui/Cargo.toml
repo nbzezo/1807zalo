@@ -1,0 +1,11 @@
+# Baseline for spikes/gpui: the same window on the app's current UI stack. Never merged.
+[package]
+name = "egui-spike"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "wayland", "x11"] }
+
+[workspace]

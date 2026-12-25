@@ -12,10 +12,18 @@ name = "1807zalo"
 path = "src/main.rs"
 
 [dependencies]
+async-channel = "2"
 gpui-kit = "=1.1.0"
 
 [target.'cfg(windows)'.dependencies]
+eframe = { path = "shim/eframe" }
 raw-window-handle = "0.6"
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [workspace]
