@@ -1777,6 +1777,15 @@ fn implies_earlier_read(m: &ChatMessage) -> bool {
     !m.is_outgoing && m.kind != crate::message_model::MessageKind::System
 }
 
+/// True when `incoming` repeats the membership notice `existing` with a later time. A notice
+/// without an event time is stamped on receipt, so taking that time would move the row down.
+fn is_later_notice_replay(existing: &ChatMessage, incoming: &ChatMessage) -> bool {
+    existing.ts > 0
+        && incoming.ts > existing.ts
+        && existing.id == incoming.id
+        && crate::group_events::is_notice_id(&incoming.id)
+}
+
 /// Merge `incoming` thread into `target`. When `incoming_id_is_authoritative` is `true`,
 /// `target.id` is migrated to `incoming.id` so actions (chat/VoIP call) always target the active session's `userId`.
 pub fn merge_thread_into(
@@ -1847,7 +1856,11 @@ pub fn merge_thread_into(
                 existing_msg.id = msg.id.clone();
             }
             let is_undo_msg = msg.text.trim() == "[Tin nhắn đã thu hồi]";
-            if msg.ts > 0 && existing_msg.ts != msg.ts && (!is_undo_msg || existing_msg.ts == 0) {
+            if msg.ts > 0
+                && existing_msg.ts != msg.ts
+                && (!is_undo_msg || existing_msg.ts == 0)
+                && !is_later_notice_replay(existing_msg, &msg)
+            {
                 existing_msg.ts = msg.ts;
                 existing_msg.time = msg.time;
             }

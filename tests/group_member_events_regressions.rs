@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use zalo_rust::call::decode_polled_control_events;
 use zalo_rust::chat::{merge_thread_into, ChatMessage, Thread};
 use zalo_rust::group_events::{extract_group_member_controls, notice_threads, GroupMemberAct};
+use zalo_rust::group_watch::fresh_trigger_messages;
 use zalo_rust::message_model::{DeliveryState, MessageKind};
 use zalo_rust::store::{persist_threads, MessageStore, StoredMessage};
 
@@ -249,4 +250,49 @@ fn a_notice_saved_as_text_by_an_older_version_reloads_as_a_system_row() {
     old.msg_type = "chat.text".into();
     store.upsert_message(&old).expect("upsert");
     assert_notice_kept_message_unread(&reload(&store));
+}
+
+/// Notices for one "An left" event that carries an action id but no time.
+fn untimed_notices(now_ms: i64) -> Vec<Thread> {
+    let mut data = member_data("2001", &[("2001", "An")]);
+    data.as_object_mut().expect("object").remove("time");
+    let payload = json!({ "controls": [control("leave", data, true)] });
+    notice_threads(&extract_group_member_controls(&payload), SELF_UIN, now_ms, no_names)
+}
+
+#[test]
+fn notices_do_not_trigger_keyword_alerts_or_scripts() {
+    let mut messages = vec![
+        row("9001", "tin cũ", 1_000, false),
+        row("9002", "tin của mình", 2_000, true),
+        row("9003", "tin mới", 3_000, false),
+    ];
+    messages.extend(leave_notices().remove(0).messages);
+    let old_ids = std::collections::HashSet::from(["9001".to_string()]);
+    let fresh: Vec<&str> =
+        fresh_trigger_messages(&messages, &old_ids).iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(fresh, ["9003"]);
+}
+
+#[test]
+fn a_replayed_notice_without_time_keeps_its_first_timestamp() {
+    let mut target = group_thread(Vec::new());
+    for t in untimed_notices(5_000) {
+        merge_thread_into(&mut target, t, true);
+    }
+    let first_time = target.messages[0].time.clone();
+    merge_thread_into(&mut target, group_thread(vec![row("9002", "Chào", 6_000, false)]), true);
+    for t in untimed_notices(90_000_000) {
+        merge_thread_into(&mut target, t, true);
+    }
+    assert_eq!(target.messages.len(), 2);
+    assert!(target.messages[0].id.starts_with("sys_grp_"), "the notice stays above the later message");
+    assert_eq!(target.messages[0].ts, 5_000);
+    assert_eq!(target.messages[0].time, first_time);
+
+    // An earlier copy, such as one hydrated from the store, still wins.
+    for t in untimed_notices(4_000) {
+        merge_thread_into(&mut target, t, true);
+    }
+    assert_eq!(target.messages[0].ts, 4_000);
 }
