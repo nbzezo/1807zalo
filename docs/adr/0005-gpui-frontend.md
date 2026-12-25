@@ -45,7 +45,7 @@ Measured on 2026-12-25 with a throwaway spike (a window with a label, a `gpui-co
 | Memory and CPU on Linux, software rendering | 155 MB resident for the spike window; 0.5 s of CPU in 20 s with a focused input (blinking caret). Software rendering inflates both, so these are upper bounds, not a comparison with egui. |
 | Builds on Windows MSVC | Yes, on GitHub's `windows-latest` runner. A release build compiles HLSL shaders with `fxc.exe` from the Windows SDK, so release binaries must be built on Windows; from Linux only `cargo check` works. |
 | Windows manifest/icon conflict with `build.rs` | Conflict confirmed: `gpui-component` turns on GPUI's `windows-manifest` feature, and linking fails with `CVT1100: duplicate resource, type:MANIFEST`. The app must not embed its own manifest when `ui-gpui` is on. GPUI's manifest covers DPI awareness, `asInvoker` and Common Controls 6, but lacks the app's `activeCodePage` UTF-8 setting, so code that relies on ANSI Win32 or C runtime calls must be checked first. |
-| Vietnamese Telex/VNI and CJK IME in the multi-line input | not yet verified |
+| Vietnamese Telex/VNI and CJK IME in the multi-line input | Vietnamese typing confirmed by hand on Windows by the maintainer, who also confirmed that sample CJK text and colour emoji display correctly. Composing text with a CJK IME is not yet verified. |
 | Frameless window, resize, hide-to-tray with the existing Win32 tray code | not yet verified |
 | Extra windows (call, corner notification, stickies) | not yet verified |
 | AccessKit tree exposed to screen readers | not yet verified |
