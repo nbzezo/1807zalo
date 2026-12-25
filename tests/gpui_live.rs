@@ -101,8 +101,18 @@ fn open(settings: AppSettings, cx: &mut TestAppContext) -> (GuiTx, &mut VisualTe
         ..Default::default()
     };
     assert!(events.send(GuiEvent::StoredListLoaded(Box::new(list))).is_ok());
-    cx.run_until_parked();
+    take_events(cx);
     (events, cx)
+}
+
+/// Let the window handle what was sent. A slow computer spends its time for one pass on the first
+/// event and takes the next after a pause, for which the clock of the test has to move.
+fn take_events(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    for _ in 0..3 {
+        cx.executor().advance_clock(std::time::Duration::from_millis(1));
+        cx.run_until_parked();
+    }
 }
 
 /// Click down the column `x` of the window until a command that `is_it` picks was sent.
@@ -138,7 +148,7 @@ fn arrive(events: &GuiTx, cx: &mut VisualTestContext, id: &str) {
     let threads = vec![an(vec![incoming(id)])];
     let sent = events.send(GuiEvent::LiveThreadsUpdated { account: UIN.into(), epoch: account_epoch(), threads });
     assert!(sent.is_ok());
-    cx.run_until_parked();
+    take_events(cx);
 }
 
 #[gpui::test]
@@ -199,11 +209,11 @@ fn someone_who_is_no_friend_can_be_added_above_the_messages(cx: &mut TestAppCont
         is_oa: false,
     };
     assert!(events.send(told(FriendshipStatus::Stranger)).is_ok());
-    cx.run_until_parked();
+    take_events(cx);
     let added = click_until(&mut commands, cx, (600.0, 90.0, 200.0), adds);
     assert_eq!(added, Some(("101".to_owned(), "An".to_owned())));
     assert!(events.send(told(FriendshipStatus::Friend)).is_ok());
-    cx.run_until_parked();
+    take_events(cx);
     assert_eq!(click_until(&mut commands, cx, (960.0, 105.0, 160.0), adds), None, "the strip is gone");
 }
 
@@ -234,7 +244,7 @@ fn the_page_of_a_link_is_asked_for_once(cx: &mut TestAppContext) {
     let threads = vec![an(vec![link("1002"), link("1003")])];
     let live = GuiEvent::LiveThreadsUpdated { account: UIN.into(), epoch: account_epoch(), threads };
     assert!(events.send(live).is_ok());
-    cx.run_until_parked();
+    take_events(cx);
     let asks = |command| match command {
         WorkerCmd::ParseLinkPreview { url, .. } => Some(url),
         _ => None,
@@ -242,7 +252,7 @@ fn the_page_of_a_link_is_asked_for_once(cx: &mut TestAppContext) {
     assert_eq!(sent(&mut commands, asks), ["https://example.com/bai"]);
     let meta = LinkMetadata { url: "https://example.com/bai".into(), title: "Bài".into(), ..Default::default() };
     assert!(events.send(GuiEvent::LinkPreviewReady { origin: stamp(), meta }).is_ok());
-    cx.run_until_parked();
+    take_events(cx);
     assert!(sent(&mut commands, asks).is_empty(), "a page without a picture is not asked for again");
 }
 
@@ -342,7 +352,7 @@ fn files_wait_until_they_are_sent_or_dropped(cx: &mut TestAppContext) {
         let items = ["a.txt", "b.mp4"].map(|name| PreparedAttachment { path: name.into(), preview: None });
         let batch = PreparedBatch { items: items.into(), truncated: 0 };
         assert!(events.send(GuiEvent::AttachmentsPrepared { origin: stamp(), batch }).is_ok());
-        cx.run_until_parked();
+        take_events(cx);
     };
     files(cx);
     press(cx, "escape");
@@ -393,7 +403,7 @@ fn an_edit_that_failed_comes_back_into_the_box(cx: &mut TestAppContext) {
         reason: String::new(),
     };
     assert!(events.send(failed).is_ok());
-    cx.run_until_parked();
+    take_events(cx);
     press(cx, "enter");
     assert_eq!(texts(&mut commands), ["Chào An = 1002"]);
 }
@@ -462,7 +472,7 @@ fn the_keys_send_a_suggested_sticker_in_the_place_of_the_text(cx: &mut TestAppCo
     let item = |sticker_id| StickerItem { sticker_id, cate_id: 7_000, sticker_type: 7, label: "Haha".into() };
     let items = vec![item(1), item(2), item(3)];
     assert!(events.send(GuiEvent::ComposerStickerSuggestions { keyword: "haha".into(), items }).is_ok());
-    cx.run_until_parked();
+    take_events(cx);
     ["up", "right", "right", "left", "enter"].into_iter().for_each(|key| press(cx, key));
     assert_eq!(stickers_sent(&mut commands), (vec![2], 0));
     press(cx, "enter");

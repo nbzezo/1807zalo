@@ -40,6 +40,16 @@ fn use_temporary_data() {
     });
 }
 
+/// Let the window handle what was sent. A slow computer spends its time for one pass on the first
+/// event and takes the next after a pause, for which the clock of the test has to move.
+fn take_events(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    for _ in 0..3 {
+        cx.executor().advance_clock(std::time::Duration::from_millis(1));
+        cx.run_until_parked();
+    }
+}
+
 struct App<'a> {
     shell: Entity<Shell>,
     events: GuiTx,
@@ -49,7 +59,7 @@ struct App<'a> {
 impl App<'_> {
     fn send(&mut self, event: GuiEvent) {
         assert!(self.events.send(event).is_ok());
-        self.cx.run_until_parked();
+        take_events(self.cx);
     }
 
     fn pass(&mut self, time: Duration) {
