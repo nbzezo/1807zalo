@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.28.3] - 2026-12-25
+
 ### Sửa lỗi
 
 - **Điện thoại vẫn báo chưa đọc sau khi đọc trên ứng dụng**: Xác nhận "đã xem" nay gồm mọi tin mới nhận và đủ thông tin của từng tin, thay vì chỉ tin cuối.
