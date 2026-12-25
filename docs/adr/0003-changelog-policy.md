@@ -38,6 +38,8 @@ Thay cho quy tắc cũ (người phát hành phải tự push tag `vX.Y.Z` trùn
 4. Bước phát hành chờ người duyệt bấm **Approve** trong môi trường `release` (GitHub → Settings → Environments → `release` → Required reviewers). Sau khi duyệt, workflow tạo tag `vX.Y.Z` trên đúng commit đó và GitHub Release kèm `SHA256SUMS.txt` và `latest.json`.
 5. Các pipeline phát hành chạy lần lượt, không bao giờ bị huỷ giữa chừng.
 
+Bản thử nghiệm từ một nhánh khác `main`: chạy tay `ci-release.yml` trên nhánh đó và tick `publish`. Workflow từ chối phát hành bản ổn định ngoài `main`.
+
 ### Gói Linux và macOS (theo yêu cầu)
 
 - Linux (`.deb`, `.rpm`, `.AppImage`, `.tar.gz`) và macOS (`.dmg`) không build tự động. Máy macOS của GitHub có thể phải chờ rất lâu, và việc phát hành không nên phụ thuộc vào nó.

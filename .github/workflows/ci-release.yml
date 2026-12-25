@@ -133,6 +133,12 @@ jobs:
           elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "${INPUT_PUBLISH:-false}" == "true" ]]; then
             publish="true"
           fi
+          # Off main only pre-releases may be published, so a beta branch cannot ship a stable version.
+          if [[ "$publish" == "true" && "$is_prerelease" != "true" \
+                && "$GITHUB_REF" != "refs/heads/main" && "$GITHUB_REF" != refs/tags/v* ]]; then
+            echo "::error::Stable version $version can only be published from main"
+            exit 1
+          fi
           build="$publish"
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
             build="true"

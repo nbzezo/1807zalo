@@ -5,6 +5,14 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.29.0-beta.1] - 2026-12-25
+
+Bản thử nghiệm đầu tiên của đợt thay nền giao diện. Màn hình và cách dùng giữ nguyên; gồm mọi thay đổi tới 0.28.2.
+
+### Thay đổi
+
+- **Tách phần xử lý khỏi phần vẽ màn hình**: Tin nhắn, đồng bộ, cuộc gọi, ảnh, bảng màu và quy tắc giao diện nay chạy độc lập với thư viện đồ họa, để chuẩn bị cho giao diện mới. Dữ liệu và phiên đăng nhập không đổi định dạng.
+
 ## [0.28.2] - 2026-12-25
 
 ### Sửa lỗi
