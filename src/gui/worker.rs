@@ -1562,32 +1562,29 @@ fn set_qr_cooldown(secs: u64) {
     }
 }
 
-fn build_qr_color_image(q: &crate::qr::QrLogin) -> Option<egui::ColorImage> {
+fn build_qr_image(q: &crate::qr::QrLogin) -> Option<image::RgbaImage> {
     if let Some(payload) = q.payload() {
         if let Ok(code) = qrcode::QrCode::new(payload.as_bytes()) {
             let w = code.width();
             let quiet_zone = 4;
             let total_w = w + quiet_zone * 2;
-            let mut pixels = Vec::with_capacity(total_w * total_w * 4);
-            for y in 0..total_w {
-                for x in 0..total_w {
+            return Some(image::RgbaImage::from_fn(
+                total_w as u32,
+                total_w as u32,
+                |x, y| {
+                    let (x, y) = (x as usize, y as usize);
                     let in_qr = x >= quiet_zone
                         && x < quiet_zone + w
                         && y >= quiet_zone
                         && y < quiet_zone + w;
                     let dark = in_qr
                         && (code[(x - quiet_zone, y - quiet_zone)] == qrcode::Color::Dark);
-                    let c = if dark {
+                    image::Rgba(if dark {
                         [15, 23, 42, 255]
                     } else {
                         [255, 255, 255, 255]
-                    };
-                    pixels.extend_from_slice(&c);
-                }
-            }
-            return Some(egui::ColorImage::from_rgba_unmultiplied(
-                [total_w, total_w],
-                &pixels,
+                    })
+                },
             ));
         }
     }
@@ -1599,9 +1596,7 @@ fn build_qr_color_image(q: &crate::qr::QrLogin) -> Option<egui::ColorImage> {
             .unwrap_or(b64_raw.trim());
         if let Ok(bytes) = B64.decode(b64) {
             if let Ok(dyn_img) = image::load_from_memory(&bytes) {
-                let rgba = dyn_img.to_rgba8();
-                let size = [rgba.width() as usize, rgba.height() as usize];
-                return Some(egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()));
+                return Some(dyn_img.into_rgba8());
             }
         }
     }
@@ -2711,12 +2706,9 @@ pub(super) fn preload_disk_sticker_thumbnails(
         if let Ok(disk_bytes) = std::fs::read(&cache_path) {
             if let Ok(dyn_img) = image::load_from_memory(&disk_bytes) {
                 let rgba = dyn_img.to_rgba8();
-                let size = [rgba.width() as usize, rgba.height() as usize];
-                let pixels = rgba.as_flat_samples();
-                let color_img = egui::ColorImage::from_rgba_unmultiplied(size, pixels.as_slice());
                 let _ = gui_tx.send(GuiEvent::StickerImageReady {
                     key,
-                    image: color_img,
+                    image: rgba,
                 });
                 continue;
             } else {
@@ -2760,13 +2752,9 @@ async fn prefetch_missing_sticker_thumbnails(
                         if let Ok(dyn_img) = image::load_from_memory(&vec) {
                             let _ = std::fs::write(&cache_path, &vec);
                             let rgba = dyn_img.to_rgba8();
-                            let size = [rgba.width() as usize, rgba.height() as usize];
-                            let pixels = rgba.as_flat_samples();
-                            let color_img =
-                                egui::ColorImage::from_rgba_unmultiplied(size, pixels.as_slice());
                             let _ = tx.send(GuiEvent::StickerImageReady {
                                 key,
-                                image: color_img,
+                                image: rgba,
                             });
                         }
                     }
@@ -7289,18 +7277,10 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         let key = format!("stk_{cate_id}_{sticker_id}");
                         if let Ok(dyn_img) = image::load_from_memory(png_bytes) {
                             let rgba = dyn_img.to_rgba8();
-                            let size =
-                                [rgba.width() as usize, rgba.height() as usize];
-                            let pixels = rgba.as_flat_samples();
-                            let color_img =
-                                egui::ColorImage::from_rgba_unmultiplied(
-                                    size,
-                                    pixels.as_slice(),
-                                );
                             let _ = gui_tx_clone
                                 .send(GuiEvent::StickerImageReady {
                                     key,
-                                    image: color_img,
+                                    image: rgba,
                                 });
                         }
                         let s = session_clone.lock().await.clone();
@@ -7489,17 +7469,9 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     {
                         if let Ok(dyn_img) = image::load_from_memory(png_bytes) {
                             let rgba = dyn_img.to_rgba8();
-                            let size =
-                                [rgba.width() as usize, rgba.height() as usize];
-                            let pixels = rgba.as_flat_samples();
-                            let color_img =
-                                egui::ColorImage::from_rgba_unmultiplied(
-                                    size,
-                                    pixels.as_slice(),
-                                );
                             let _ = gui_tx.send(GuiEvent::StickerImageReady {
                                 key,
-                                image: color_img,
+                                image: rgba,
                             });
                         }
                         return;
@@ -7705,16 +7677,9 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                                 }
                             }
                         }
-                        let size =
-                            [rgba.width() as usize, rgba.height() as usize];
-                        let pixels = rgba.as_flat_samples();
-                        let color_img = egui::ColorImage::from_rgba_unmultiplied(
-                            size,
-                            pixels.as_slice(),
-                        );
                         let _ = gui_tx_clone.send(GuiEvent::StickerImageReady {
                             key,
-                            image: color_img,
+                            image: rgba,
                         });
                     }
                 })
@@ -7770,16 +7735,9 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 .await
                 {
                     Ok(rgba) => {
-                        let size =
-                            [rgba.width() as usize, rgba.height() as usize];
-                        let pixels = rgba.as_flat_samples();
-                        let color_img = egui::ColorImage::from_rgba_unmultiplied(
-                            size,
-                            pixels.as_slice(),
-                        );
                         let _ = gui_tx_clone.send(GuiEvent::MapImageReady {
                             key,
-                            image: color_img,
+                            image: rgba,
                         });
                     }
                     Err(err) => {
@@ -8068,8 +8026,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 let path = relative.clone();
                 let Some(image) = permit.run(move |_| {
                     crate::note_image::decode(&crate::account_manager::accounts_dir(), &owner, &path)
-                        .ok().map(|rgba| egui::ColorImage::from_rgba_unmultiplied(
-                            [rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
+                        .ok()
                 }).await else { return; };
                 if permit.is_cancelled() { return; }
                 let _ = gui_tx_clone.send(GuiEvent::NoteImageLoaded { task, permit, account, nonce, relative, image });
@@ -8083,7 +8040,6 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 let Some((images, failed)) = permit.run(move |permit| {
                     permit.previews(paths, |relative| {
                         crate::note_image::thumbnail(&crate::account_manager::accounts_dir(), &owner, relative)
-                            .map(|rgba| egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
                     })
                 }).await else { return; };
                 if permit.is_cancelled() { return; }
@@ -8117,7 +8073,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                             match files.copy_from(&path, super::attachments::is_image_path(&path)) {
                                 Ok(attachment) => {
                                     let preview = match &attachment {
-                                        crate::personal_notes::NoteAttachment::LocalCopy { relative_path, is_image: true, .. } if items.len() < crate::note_image::MAX_PREVIEWS => crate::note_image::thumbnail(&crate::account_manager::accounts_dir(), &account, relative_path).ok().map(|rgba| egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw())),
+                                        crate::personal_notes::NoteAttachment::LocalCopy { relative_path, is_image: true, .. } if items.len() < crate::note_image::MAX_PREVIEWS => crate::note_image::thumbnail(&crate::account_manager::accounts_dir(), &account, relative_path).ok(),
                                         _ => None,
                                     };
                                     items.push((attachment, preview));
@@ -9691,15 +9647,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                                 } else {
                                     dyn_img
                                 };
-                                let rgba = small.to_rgba8();
-                                let size = [
-                                    rgba.width() as usize,
-                                    rgba.height() as usize,
-                                ];
-                                Some(egui::ColorImage::from_rgba_unmultiplied(
-                                    size,
-                                    rgba.as_flat_samples().as_slice(),
-                                ))
+                                Some(small.into_rgba8())
                             });
                             let pages_png: Vec<Box<[u8]>> = page_pngs
                                 .into_iter()
@@ -9754,15 +9702,9 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 if let Some(Ok(cached_bytes)) = cache_path.as_ref().map(std::fs::read) {
                     if let Ok(dyn_img) = image::load_from_memory(&cached_bytes) {
                         let rgba = dyn_img.to_rgba8();
-                        let size = [rgba.width() as usize, rgba.height() as usize];
-                        let pixels = rgba.as_flat_samples();
-                        let color_img = egui::ColorImage::from_rgba_unmultiplied(
-                            size,
-                            pixels.as_slice(),
-                        );
                         let _ = gui_tx_clone.send(GuiEvent::StickerImageReady {
                             key,
-                            image: color_img,
+                            image: rgba,
                         });
                         return;
                     }
@@ -9901,15 +9843,9 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                     });
                     return;
                 };
-                let size = [rgba.width() as usize, rgba.height() as usize];
-                let pixels = rgba.as_flat_samples();
-                let color_img = egui::ColorImage::from_rgba_unmultiplied(
-                    size,
-                    pixels.as_slice(),
-                );
                 let _ = gui_tx_clone.send(GuiEvent::StickerImageReady {
                     key,
-                    image: color_img,
+                    image: rgba,
                 });
             });
         }
@@ -9990,7 +9926,7 @@ async fn request_qr_login(cx: &mut WorkerCtx) {
 
         match q_res {
             Ok(q) => {
-                let Some(img) = build_qr_color_image(&q) else {
+                let Some(img) = build_qr_image(&q) else {
                     send_login_event(
                         ticket,
                         &gui_tx_clone,
@@ -12075,7 +12011,7 @@ fn load_backup_image(
     account: &str,
     media_id: &str,
     max_dim: u32,
-) -> Result<egui::ColorImage, BackupImageError> {
+) -> Result<image::RgbaImage, BackupImageError> {
     const MAX_FILE_BYTES: i64 = crate::backup::MAX_BACKUP_PREVIEW_BYTES as i64;
     if max_dim == 0 {
         return Err(BackupImageError::Transient);
@@ -12105,9 +12041,7 @@ fn load_backup_image(
     if image.width() > max_dim || image.height() > max_dim {
         image = image.thumbnail(max_dim, max_dim);
     }
-    let rgba = image.into_rgba8();
-    let size = [rgba.width() as usize, rgba.height() as usize];
-    Ok(egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()))
+    Ok(image.into_rgba8())
 }
 
 fn save_backup_media(
@@ -12324,7 +12258,7 @@ async fn load_printable_image_payload(
     url: &str,
     fallback_url: Option<&str>,
     backup_scope: &std::sync::Arc<BackupMediaScope>,
-) -> Result<(std::sync::Arc<Vec<u8>>, (u32, u32), egui::ColorImage), String> {
+) -> Result<(std::sync::Arc<Vec<u8>>, (u32, u32), image::RgbaImage), String> {
     let primary_res = load_single_print_source(client, url, backup_scope).await;
     let raw_bytes = match primary_res {
         Ok(bytes) => bytes,
@@ -12348,9 +12282,7 @@ async fn load_printable_image_payload(
             image::DynamicImage::ImageRgba8(rgba)
         };
         let preview_rgba = preview_dyn.into_rgba8();
-        let size = [preview_rgba.width() as usize, preview_rgba.height() as usize];
-        let color_img = egui::ColorImage::from_rgba_unmultiplied(size, preview_rgba.as_raw());
-        Ok((std::sync::Arc::new(raw_bytes), dims, color_img))
+        Ok((std::sync::Arc::new(raw_bytes), dims, preview_rgba))
     })
     .await
     .map_err(|e| format!("Lỗi giải mã ảnh để in: {e}"))?

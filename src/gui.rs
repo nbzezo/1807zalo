@@ -803,7 +803,7 @@ impl BackupMediaScope {
 }
 
 struct PendingTextureUpload {
-    image: egui::ColorImage,
+    image: image::RgbaImage,
     backup: Option<(std::sync::Arc<BackupMediaScope>, tokio::sync::OwnedSemaphorePermit)>,
 }
 
@@ -1014,7 +1014,7 @@ pub enum GuiEvent {
     },
     QrReady {
         qr_login: QrLogin,
-        qr_image: egui::ColorImage,
+        qr_image: image::RgbaImage,
     },
     QrScanned {
         name: String,
@@ -1142,26 +1142,26 @@ pub enum GuiEvent {
         account: String,
         nonce: u64,
         relative: String,
-        image: Option<egui::ColorImage>,
+        image: Option<image::RgbaImage>,
     },
     NotePreviewsLoaded {
         task: bool,
         permit: crate::note_image_work::ImagePermit,
         account: String,
         nonce: u64,
-        images: Vec<(String, egui::ColorImage)>,
+        images: Vec<(String, image::RgbaImage)>,
         failed: bool,
     },
     NoteAttachmentsPicked {
         task: bool,
         account: String,
         nonce: u64,
-        items: Vec<(crate::personal_notes::NoteAttachment, Option<egui::ColorImage>)>,
+        items: Vec<(crate::personal_notes::NoteAttachment, Option<image::RgbaImage>)>,
         errors: Vec<String>,
     },
     StickerImageReady {
         key: String,
-        image: egui::ColorImage,
+        image: image::RgbaImage,
     },
     StickerImageFailed {
         key: String,
@@ -1171,7 +1171,7 @@ pub enum GuiEvent {
     BackupImageFetched {
         scope: std::sync::Arc<BackupMediaScope>,
         key: String,
-        result: Result<(egui::ColorImage, tokio::sync::OwnedSemaphorePermit), BackupImageError>,
+        result: Result<(image::RgbaImage, tokio::sync::OwnedSemaphorePermit), BackupImageError>,
     },
     ZInstantCardLoaded {
         msg_id: String,
@@ -1180,7 +1180,7 @@ pub enum GuiEvent {
     /// Stitched map preview image is ready for GPU texture upload.
     MapImageReady {
         key: String,
-        image: egui::ColorImage,
+        image: image::RgbaImage,
     },
     /// Map preview fetch or decode failed; UI should transition out of loading state.
     MapImageFailed {
@@ -1298,7 +1298,7 @@ pub enum GuiEvent {
         path: std::path::PathBuf,
         width: u32,
         height: u32,
-        image: egui::ColorImage,
+        image: image::RgbaImage,
     },
     /// Typing indicators received by the `origin` activation; dropped for any other.
     TypingEventsReceived {
@@ -1565,7 +1565,7 @@ pub enum GuiEvent {
         printers: Vec<crate::image_print::PrinterInfo>,
         image_bytes: std::sync::Arc<Vec<u8>>,
         image_dims: (u32, u32),
-        preview: egui::ColorImage,
+        preview: image::RgbaImage,
     },
     /// Failed to fetch/decode image for printing; still surfaces detected OS printers.
     PrintImageFailed {
@@ -1587,7 +1587,7 @@ pub enum GuiEvent {
     DocPreviewReady {
         msg_id: String,
         text: String,
-        thumb: Option<egui::ColorImage>,
+        thumb: Option<image::RgbaImage>,
         pages_png: Vec<Box<[u8]>>,
     },
     /// Worker báo lỗi xem trước tài liệu (quá lớn / định dạng cũ / lỗi mạng).
@@ -2142,7 +2142,7 @@ struct ImagePrintModal {
     options: crate::image_print::PrintOptions,
     image_bytes: Option<std::sync::Arc<Vec<u8>>>,
     image_dims: Option<(u32, u32)>,
-    preview_source: Option<std::sync::Arc<egui::ColorImage>>,
+    preview_source: Option<std::sync::Arc<image::RgbaImage>>,
     preview_key: Option<(u8, bool, bool, crate::image_print::PrintColorMode)>,
     preview_tex: Option<TextureHandle>,
 }
@@ -2942,6 +2942,14 @@ impl From<&egui::Context> for UiWaker {
         let ctx = ctx.clone();
         Self::new(move || ctx.request_repaint())
     }
+}
+
+/// Convert a decoded image to what egui uploads. Everything before the upload stays framework-neutral.
+pub(crate) fn egui_image(image: &image::RgbaImage) -> egui::ColorImage {
+    egui::ColorImage::from_rgba_unmultiplied(
+        [image.width() as usize, image.height() as usize],
+        image.as_raw(),
+    )
 }
 
 /// Bring the main window back from the tray, a minimized state, or behind other windows.
@@ -7097,7 +7105,7 @@ impl ZaloGuiApp {
     }
 
     /// Uploads a decoded image to GPU memory and protects it in `last_frame_textures` until rendered.
-    fn upload_decoded_texture(&mut self, ctx: &egui::Context, key: String, image: egui::ColorImage) {
+    fn upload_decoded_texture(&mut self, ctx: &egui::Context, key: String, image: image::RgbaImage) {
         let options = if is_call_texture_key(&key) {
             TextureOptions::LINEAR
         } else {
@@ -7106,10 +7114,10 @@ impl ZaloGuiApp {
                 ..TextureOptions::LINEAR
             }
         };
-        let bytes = (image.resolution()[0] as u64)
-            .saturating_mul(image.resolution()[1] as u64)
+        let bytes = u64::from(image.width())
+            .saturating_mul(u64::from(image.height()))
             .saturating_mul(4);
-        let tex = ctx.load_texture(&key, image, options);
+        let tex = ctx.load_texture(&key, egui_image(&image), options);
         install_uploaded_texture(
             &mut self.sticker_textures,
             &mut self.texture_lru,
@@ -7547,11 +7555,11 @@ impl ZaloGuiApp {
                 self.show_toast(self.backup_status.clone());
             }
             GuiEvent::QrReady { qr_login, qr_image } => {
-                let blurred = blur_qr_color_image(&qr_image);
+                let blurred = blur_qr_image(&qr_image);
                 self.qr_texture =
-                    Some(ctx.load_texture("qr_code_tex", qr_image, TextureOptions::NEAREST));
+                    Some(ctx.load_texture("qr_code_tex", egui_image(&qr_image), TextureOptions::NEAREST));
                 self.qr_blurred_texture =
-                    Some(ctx.load_texture("qr_code_blur_tex", blurred, TextureOptions::LINEAR));
+                    Some(ctx.load_texture("qr_code_blur_tex", egui_image(&blurred), TextureOptions::LINEAR));
                 self.qr_state = QrVisualState::Ready;
                 self.qr_scanned_name.clear();
                 let timeout = qr_login.qr_timeout.max(10);
@@ -8382,7 +8390,7 @@ impl ZaloGuiApp {
                 if self.map_textures.len() >= 64 && !self.map_textures.contains_key(&key) {
                     self.map_textures.clear();
                 }
-                let tex = ctx.load_texture(&key, image, TextureOptions::LINEAR);
+                let tex = ctx.load_texture(&key, egui_image(&image), TextureOptions::LINEAR);
                 self.map_textures.insert(key, tex);
             }
             GuiEvent::MapImageFailed { key, error } => {
@@ -9766,12 +9774,12 @@ impl ZaloGuiApp {
                         .insert(msg_id.clone(), pages_png, total_png_bytes);
                 }
                 if let Some(img) = thumb {
-                    let thumb_bytes = img.resolution()[0]
-                        .saturating_mul(img.resolution()[1])
+                    let thumb_bytes = (img.width() as usize)
+                        .saturating_mul(img.height() as usize)
                         .saturating_mul(4);
                     let handle = ctx.load_texture(
                         format!("docthumb_{msg_id}"),
-                        img,
+                        egui_image(&img),
                         TextureOptions::LINEAR,
                     );
                     self.doc_preview_thumbs.insert(
@@ -12075,17 +12083,15 @@ pub enum QrVisualState {
 }
 
 /// Produces an optically blurred, camera-unscannable copy of a QR image using a 3-pass separable box blur.
-pub fn blur_qr_color_image(src: &egui::ColorImage) -> egui::ColorImage {
-    let w = src.resolution()[0];
-    let h = src.resolution()[1];
-    if w == 0 || h == 0 || src.pixels().len() != w.saturating_mul(h) {
-        return egui::ColorImage::default();
+pub fn blur_qr_image(src: &image::RgbaImage) -> image::RgbaImage {
+    let (w, h) = (src.width() as usize, src.height() as usize);
+    if w == 0 || h == 0 {
+        return image::RgbaImage::default();
     }
     let radius = ((w.min(h) as f32 * 0.085).round() as usize).max(3).clamp(3, 18);
     let mut buf: Vec<[f32; 3]> = src
         .pixels()
-        .iter()
-        .map(|c| [c.r() as f32, c.g() as f32, c.b() as f32])
+        .map(|c| [c[0] as f32, c[1] as f32, c[2] as f32])
         .collect();
     let mut tmp = vec![[0.0_f32; 3]; buf.len()];
     let r_i = radius as isize;
@@ -12140,16 +12146,13 @@ pub fn blur_qr_color_image(src: &egui::ColorImage) -> egui::ColorImage {
         }
     }
 
-    let pixels: Vec<Color32> = buf
-        .into_iter()
-        .map(|p| {
-            let r = (p[0] * 0.72 + 248.0 * 0.28).round().max(0.0).clamp(0.0, 255.0) as u8;
-            let g = (p[1] * 0.72 + 250.0 * 0.28).round().max(0.0).clamp(0.0, 255.0) as u8;
-            let b = (p[2] * 0.72 + 252.0 * 0.28).round().max(0.0).clamp(0.0, 255.0) as u8;
-            rgb([r, g, b])
-        })
-        .collect();
-    egui::ColorImage::new([w, h], pixels)
+    image::RgbaImage::from_fn(src.width(), src.height(), |x, y| {
+        let p = buf[y as usize * w + x as usize];
+        let r = (p[0] * 0.72 + 248.0 * 0.28).round().max(0.0).clamp(0.0, 255.0) as u8;
+        let g = (p[1] * 0.72 + 250.0 * 0.28).round().max(0.0).clamp(0.0, 255.0) as u8;
+        let b = (p[2] * 0.72 + 252.0 * 0.28).round().max(0.0).clamp(0.0, 255.0) as u8;
+        image::Rgba([r, g, b, 255])
+    })
 }
 
 /// Classifies a raw QR error into a calm overlay headline, subtitle, and clean detail line.
@@ -13745,10 +13748,10 @@ impl ZaloGuiApp {
             }
             added += 1;
             let (dims, thumb) = match item.preview {
-                Some((w, h, col)) => {
+                Some((w, h, preview)) => {
                     let tex = ctx.load_texture(
                         format!("attach_preview_{}", item.path.display()),
-                        col,
+                        egui_image(&preview),
                         TextureOptions::LINEAR,
                     );
                     (Some((w, h)), Some(tex))
@@ -13802,7 +13805,7 @@ impl ZaloGuiApp {
         path: std::path::PathBuf,
         width: u32,
         height: u32,
-        image: egui::ColorImage,
+        image: image::RgbaImage,
     ) {
         self.queue_attachments(
             ctx,

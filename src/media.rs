@@ -2356,7 +2356,7 @@ pub(crate) type VideoFrameTx = crate::gui::GuiTx;
 fn emit_sticker_image_ready(
     gui_tx: &VideoFrameTx,
     key: String,
-    image: eframe::egui::ColorImage,
+    image: image::RgbaImage,
 ) {
     let _ = gui_tx.send(crate::gui::GuiEvent::StickerImageReady { key, image });
 }
@@ -2394,10 +2394,13 @@ fn run_local_preview_decoder(
                             ),
                         );
                     }
-                    let img = eframe::egui::ColorImage::from_rgba_unmultiplied(
-                        [frame.width, frame.height],
-                        &frame.rgba,
-                    );
+                    let Some(img) = image::RgbaImage::from_raw(
+                        frame.width as u32,
+                        frame.height as u32,
+                        frame.rgba,
+                    ) else {
+                        continue;
+                    };
                     emit_sticker_image_ready(&gui_tx, "call_local_video".to_string(), img);
                 }
                 Ok(None) => {}
@@ -3650,10 +3653,13 @@ fn run_h264_native_decoder(
                             ),
                         );
                     }
-                    let color_img = eframe::egui::ColorImage::from_rgba_unmultiplied(
-                        [frame.width, frame.height],
-                        &frame.rgba,
-                    );
+                    let Some(color_img) = image::RgbaImage::from_raw(
+                        frame.width as u32,
+                        frame.height as u32,
+                        frame.rgba,
+                    ) else {
+                        continue;
+                    };
                     emit_sticker_image_ready(
                         &gui_tx,
                         tex_key.clone(),

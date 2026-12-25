@@ -6,7 +6,8 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | :--- | :--- | :--- |
 | S0.1, S0.2 | ADR, bản thử trên Linux và Windows | Xong 25/12/2026 |
 | S1.1 | `UiWaker` thay `egui::Context` trong worker, cuộc gọi, media, tray | Xong 25/12/2026 |
-| S1.2 | Kiểu ảnh trung lập thay `egui::ColorImage` | Tiếp theo |
+| S1.2 | `image::RgbaImage` thay `egui::ColorImage` ngoài lớp vẽ | Xong 25/12/2026 |
+| S1.3 | Chuyển worker và sự kiện sang `src/app_core/` | Tiếp theo |
 
 Nợ tạm: không có.
 

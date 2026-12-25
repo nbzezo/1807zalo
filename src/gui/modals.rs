@@ -16701,11 +16701,10 @@ fn sync_image_print_preview_texture(ctx: &egui::Context, modal: &mut ImagePrintM
     let Some(ref src) = modal.preview_source else {
         return;
     };
-    let raw_rgba: Vec<u8> = src.pixels().iter().flat_map(|c| c.to_array()).collect();
     if let Some((w, h, transformed_bytes)) = crate::image_print::apply_preview_rgba_transforms(
-        src.resolution()[0],
-        src.resolution()[1],
-        &raw_rgba,
+        src.width() as usize,
+        src.height() as usize,
+        src.as_raw(),
         &modal.options,
     ) {
         let color_img = egui::ColorImage::from_rgba_unmultiplied([w, h], &transformed_bytes);

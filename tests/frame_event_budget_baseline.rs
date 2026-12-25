@@ -7,7 +7,6 @@
 use std::collections::HashSet;
 use std::time::Instant;
 
-use eframe::egui;
 use zalo_rust::chat::{ChatMessage, Thread};
 
 fn median_us(mut f: impl FnMut()) -> u128 {
@@ -76,11 +75,11 @@ fn live_pass_fixed_cost_and_login_screen_work() {
         eprintln!("live_pass_fixed[threads={threads},busy_msgs={busy}] touched_busy_us={busy_us} touched_quiet_us={quiet_us}");
     }
 
-    let qr = egui::ColorImage::filled([57, 57], egui::Color32::WHITE);
+    let qr = image::RgbaImage::from_pixel(57, 57, image::Rgba([255; 4]));
     eprintln!(
         "qr_blur_57px_us={}",
         median_us(|| {
-            std::hint::black_box(zalo_rust::gui::blur_qr_color_image(&qr));
+            std::hint::black_box(zalo_rust::gui::blur_qr_image(&qr));
         })
     );
 

@@ -50,7 +50,7 @@ fn decoders_follow_the_texture_limit_of_the_frontend() {
 
 /// Background code must not learn about a UI framework again.
 #[test]
-fn background_code_takes_no_egui_context() {
+fn background_code_does_not_depend_on_egui() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     for file in [
         "src/app_core/mod.rs",
@@ -65,7 +65,6 @@ fn background_code_takes_no_egui_context() {
         let Ok(text) = std::fs::read_to_string(root.join(file)) else {
             panic!("missing {file}");
         };
-        assert!(!text.contains("egui::Context"), "{file} takes an egui::Context");
-        assert!(!text.contains("request_repaint"), "{file} repaints directly");
+        assert!(!text.contains("egui"), "{file} depends on egui");
     }
 }

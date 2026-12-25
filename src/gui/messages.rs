@@ -594,7 +594,7 @@ pub(super) fn clipboard_has_image() -> bool {
 pub(super) fn finalize_clipboard_rgba_image(
     owner_uin: &str,
     rgba: image::RgbaImage,
-) -> Option<(std::path::PathBuf, u32, u32, egui::ColorImage)> {
+) -> Option<(std::path::PathBuf, u32, u32, image::RgbaImage)> {
     static CLIPBOARD_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let (width, height) = rgba.dimensions();
     if width == 0 || height == 0 {
@@ -614,10 +614,7 @@ pub(super) fn finalize_clipboard_rgba_image(
     } else {
         rgba
     };
-    let (tw, th) = thumb.dimensions();
-    let col_img =
-        egui::ColorImage::from_rgba_unmultiplied([tw as usize, th as usize], thumb.as_raw());
-    Some((path, width, height, col_img))
+    Some((path, width, height, thumb))
 }
 
 /// Read an image from the Windows Clipboard supporting:
@@ -629,7 +626,7 @@ pub(super) fn finalize_clipboard_rgba_image(
 /// The PNG is written to the cache of `owner_uin` (see [`finalize_clipboard_rgba_image`]).
 pub(super) fn read_clipboard_image_to_png(
     owner_uin: &str,
-) -> Option<(std::path::PathBuf, u32, u32, egui::ColorImage)> {
+) -> Option<(std::path::PathBuf, u32, u32, image::RgbaImage)> {
     #[cfg(target_os = "windows")]
     {
         const CF_DIB: u32 = 8;

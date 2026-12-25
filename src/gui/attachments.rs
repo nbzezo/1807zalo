@@ -26,7 +26,7 @@ pub enum PickMode {
 pub struct PreparedAttachment {
     pub path: PathBuf,
     /// `(width, height, thumbnail)` when the file decodes as an image.
-    pub preview: Option<(u32, u32, egui::ColorImage)>,
+    pub preview: Option<(u32, u32, image::RgbaImage)>,
 }
 
 /// A file waiting in the composer strip until the user presses Enter.
@@ -263,12 +263,7 @@ pub fn prepare_one(path: PathBuf) -> PreparedAttachment {
             } else {
                 rgba
             };
-            let (tw, th) = thumb.dimensions();
-            let col = egui::ColorImage::from_rgba_unmultiplied(
-                [tw as usize, th as usize],
-                thumb.as_raw(),
-            );
-            (w, h, col)
+            (w, h, thumb)
         })
     } else {
         None

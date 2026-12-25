@@ -1,6 +1,6 @@
-use eframe::egui::{Color32, ColorImage};
+use image::{Rgba, RgbaImage};
 use zalo_rust::gui::{
-    blur_qr_color_image, compute_login_layout, format_qr_error_summary, format_qr_remaining,
+    blur_qr_image, compute_login_layout, format_qr_error_summary, format_qr_remaining,
 };
 
 #[test]
@@ -75,29 +75,20 @@ fn non_finite_or_zero_viewports_do_not_panic() {
 }
 
 #[test]
-fn blur_qr_color_image_reduces_module_contrast_and_preserves_size() {
-    let w = 45usize;
-    let mut pixels = Vec::with_capacity(w * w);
-    for y in 0..w {
-        for x in 0..w {
-            let dark = ((x + y) & 1) == 0;
-            pixels.push(if dark {
-                Color32::from_rgb(15, 23, 42)
-            } else {
-                Color32::WHITE
-            });
-        }
-    }
-    let src = ColorImage::new([w, w], pixels);
-    let blurred = blur_qr_color_image(&src);
-    assert_eq!(blurred.resolution(), [w, w]);
-    assert_eq!(blurred.pixels().len(), w * w);
+fn blur_qr_image_reduces_module_contrast_and_preserves_size() {
+    let w = 45u32;
+    let src = RgbaImage::from_fn(w, w, |x, y| {
+        Rgba(if (x + y) & 1 == 0 { [15, 23, 42, 255] } else { [255; 4] })
+    });
+    let blurred = blur_qr_image(&src);
+    assert_eq!(blurred.dimensions(), (w, w));
+    assert!(blurred.pixels().all(|p| p[3] == 255));
 
     let mut min_r = u8::MAX;
     let mut max_r = 0u8;
     for y in 6..(w - 6) {
         for x in 6..(w - 6) {
-            let r = blurred.pixels()[y * w + x].r();
+            let r = blurred.get_pixel(x, y)[0];
             min_r = min_r.min(r);
             max_r = max_r.max(r);
         }
@@ -108,12 +99,12 @@ fn blur_qr_color_image_reduces_module_contrast_and_preserves_size() {
         "expected blurred QR inner contrast spread < 90 (got {spread}, min={min_r}, max={max_r})"
     );
 
-    let empty = blur_qr_color_image(&ColorImage::default());
-    assert_eq!(empty.resolution(), [0, 0]);
+    let empty = blur_qr_image(&RgbaImage::default());
+    assert_eq!(empty.dimensions(), (0, 0));
 
-    let tiny = ColorImage::new([1, 1], vec![Color32::BLACK]);
-    let blurred_tiny = blur_qr_color_image(&tiny);
-    assert_eq!(blurred_tiny.resolution(), [1, 1]);
+    let tiny = RgbaImage::from_pixel(1, 1, Rgba([0, 0, 0, 255]));
+    let blurred_tiny = blur_qr_image(&tiny);
+    assert_eq!(blurred_tiny.dimensions(), (1, 1));
 }
 
 #[test]

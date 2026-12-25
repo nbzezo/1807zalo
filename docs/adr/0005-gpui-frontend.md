@@ -20,7 +20,7 @@ GPUI 0.3.0 (Apache-2.0, published 2026-12-09) is a retained, GPU-accelerated fra
 
 We move the desktop UI to GPUI 0.3.0 with `gpui-component` 1.1.0, screen by screen, while the egui UI stays buildable. The look, layout and behaviour of the UI do not change in this migration; only the rendering backend does.
 
-1. **Split the core first.** Worker, `GuiEvent`, `WorkerCmd` and `GuiTx` move to `src/app_core/`; egui-free UI logic moves to `src/ui_core/`. A `UiWaker` type replaces `egui::Context` outside the UI, and a neutral RGBA image type replaces `egui::ColorImage`.
+1. **Split the core first.** Worker, `GuiEvent`, `WorkerCmd` and `GuiTx` move to `src/app_core/`; egui-free UI logic moves to `src/ui_core/`. A `UiWaker` type replaces `egui::Context` outside the UI, and `image::RgbaImage` replaces `egui::ColorImage`.
 2. **Two frontends behind cargo features.** `ui-egui` (default) keeps `src/gui*`. `ui-gpui` adds `src/gpui_ui/` and a `--gpui` flag. The two UI trees never import each other.
 3. **One copy of the logic.** For each screen, state and its `GuiEvent` handling are extracted from `ZaloGuiApp` into `app_core/model/`, and both frontends use that model.
 4. **Threading is unchanged.** The `zalo-worker` thread keeps its own Tokio runtime. The GPUI side receives events on a foreground task, applies them within the existing 8 ms budget and calls `cx.notify()`.

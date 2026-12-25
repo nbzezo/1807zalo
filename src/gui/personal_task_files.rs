@@ -104,7 +104,7 @@ impl ZaloGuiApp {
         ctx: &egui::Context,
         account: String,
         nonce: u64,
-        images: Vec<(String, egui::ColorImage)>,
+        images: Vec<(String, image::RgbaImage)>,
         failed: bool,
     ) {
         if !self.task_image_current(&account, nonce) || !self.tasks_ui.files.previews_loading {
@@ -119,7 +119,7 @@ impl ZaloGuiApp {
                 break;
             }
             if editor.task.attachments.iter().any(|file| matches!(file, NoteAttachment::LocalCopy { relative_path, is_image: true, .. } if relative_path == &relative)) {
-                self.tasks_ui.files.previews.insert(relative.clone(), ctx.load_texture(format!("task-file-{account}-{nonce}-{relative}"), image, TextureOptions::LINEAR));
+                self.tasks_ui.files.previews.insert(relative.clone(), ctx.load_texture(format!("task-file-{account}-{nonce}-{relative}"), egui_image(&image), TextureOptions::LINEAR));
             }
         }
         self.tasks_ui.files.preview_error = if failed {
@@ -135,7 +135,7 @@ impl ZaloGuiApp {
         account: String,
         nonce: u64,
         relative: String,
-        image: Option<egui::ColorImage>,
+        image: Option<image::RgbaImage>,
     ) {
         if !self.task_image_current(&account, nonce)
             || self.tasks_ui.files.image_loading.as_deref() != Some(relative.as_str())
@@ -165,7 +165,7 @@ impl ZaloGuiApp {
         let key = format!("task-view-{account}-{nonce}");
         self.sticker_textures.insert(
             key.clone(),
-            ctx.load_texture(&key, image, TextureOptions::LINEAR),
+            ctx.load_texture(&key, egui_image(&image), TextureOptions::LINEAR),
         );
         let focus = self
             .tasks_ui
@@ -351,7 +351,7 @@ impl ZaloGuiApp {
         ctx: &egui::Context,
         account: String,
         nonce: u64,
-        items: Vec<(NoteAttachment, Option<egui::ColorImage>)>,
+        items: Vec<(NoteAttachment, Option<image::RgbaImage>)>,
         errors: Vec<String>,
     ) {
         let requested = self
@@ -390,7 +390,7 @@ impl ZaloGuiApp {
                             relative_path.clone(),
                             ctx.load_texture(
                                 format!("task-file-{account}-{nonce}-{relative_path}"),
-                                image,
+                                egui_image(&image),
                                 TextureOptions::LINEAR,
                             ),
                         );

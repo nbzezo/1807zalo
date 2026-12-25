@@ -633,7 +633,7 @@ impl ZaloGuiApp {
         account: String,
         nonce: u64,
         relative: String,
-        image: Option<egui::ColorImage>,
+        image: Option<image::RgbaImage>,
     ) {
         if !self.is_logged_in
             || self.account_switch_in_flight
@@ -682,7 +682,7 @@ impl ZaloGuiApp {
         self.notes_ui.image_current = Some(relative.clone());
         self.sticker_textures.insert(
             key.clone(),
-            ctx.load_texture(&key, image, TextureOptions::LINEAR),
+            ctx.load_texture(&key, egui_image(&image), TextureOptions::LINEAR),
         );
         let focus = self
             .notes_ui
@@ -750,7 +750,7 @@ impl ZaloGuiApp {
         ctx: &egui::Context,
         account: String,
         nonce: u64,
-        images: Vec<(String, egui::ColorImage)>,
+        images: Vec<(String, image::RgbaImage)>,
         failed: bool,
     ) {
         if !self.is_logged_in
@@ -772,7 +772,7 @@ impl ZaloGuiApp {
             if draft.note.attachments.iter().any(|attachment| matches!(attachment,
                 NoteAttachment::LocalCopy { relative_path, is_image: true, .. } if relative_path == &relative)) {
                 self.notes_ui.previews.insert(relative.clone(), ctx.load_texture(
-                    format!("note-file-{account}-{nonce}-{relative}"), image, TextureOptions::LINEAR));
+                    format!("note-file-{account}-{nonce}-{relative}"), egui_image(&image), TextureOptions::LINEAR));
             }
         }
         self.notes_ui.preview_error = if failed {
@@ -787,7 +787,7 @@ impl ZaloGuiApp {
         ctx: &egui::Context,
         account: String,
         nonce: u64,
-        items: Vec<(NoteAttachment, Option<egui::ColorImage>)>,
+        items: Vec<(NoteAttachment, Option<image::RgbaImage>)>,
         errors: Vec<String>,
     ) {
         if self.notes_ui.picking.as_ref() == Some(&(account.clone(), nonce)) {
@@ -820,7 +820,7 @@ impl ZaloGuiApp {
                         if self.notes_ui.previews.len() < crate::note_image::MAX_PREVIEWS {
                             let texture = ctx.load_texture(
                                 format!("note-file-{account}-{nonce}-{relative_path}"),
-                                image,
+                                egui_image(&image),
                                 TextureOptions::LINEAR,
                             );
                             self.notes_ui
