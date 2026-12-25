@@ -1,6 +1,6 @@
 # ADR-0005: Move the Desktop UI from egui to GPUI
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-25
 - **Deciders:** 1807zalo maintainers
 
@@ -35,7 +35,7 @@ We move the desktop UI to GPUI 0.3.0 with `gpui-component` 1.1.0, screen by scre
 
 ## Feasibility Evidence
 
-Measured on 2026-12-25 with a throwaway spike (a window with a label, a `gpui-component` text input and a button; not part of this repository) on Ubuntu 24.04 x86_64, Rust 1.101.0, release profile. Items marked "not yet verified" are gates: the migration does not proceed past the core split until each is confirmed.
+Measured on 2026-12-25 with a throwaway spike (a window with a label, a `gpui-component` text input and buttons; not part of this repository) on Ubuntu 24.04 x86_64, Rust 1.101.0, release profile. The maintainers reviewed these results on 2026-12-25 and chose to proceed. Points marked "not yet verified" are checked in the phase that first depends on them.
 
 | Question | Result |
 | :--- | :--- |
@@ -43,14 +43,15 @@ Measured on 2026-12-25 with a throwaway spike (a window with a label, a `gpui-co
 | Runs without a hardware GPU on Linux | Yes, under Xvfb with Mesa's software Vulkan driver. Vietnamese text with stacked diacritics renders correctly and typed text reaches the input. |
 | Binary size on Linux, stripped | Bare GPUI window: 28.7 MB. With `gpui-component`: 39.3 MB (60.1 MB unstripped). Dropping the bundled icon assets does not change it. The egui app was recorded at about 17.2 MB stripped in `docs/KE_HOACH_UI_UX.md`, an older figure, so treat the ratio as indicative only. The shipped Windows executable keeps its symbols and is 84 MB in v0.28.1 (37 MB as an installer). Windows uses DirectX 11 instead of `wgpu` and is measured below. |
 | Memory and CPU on Linux, software rendering | 155 MB resident for the spike window; 0.5 s of CPU in 20 s with a focused input (blinking caret). Software rendering inflates both, so these are upper bounds, not a comparison with egui. |
+| Compared with egui on Linux, software rendering | Windows with near-identical content: egui 118 MB and GPUI 179 MB resident; about 10 s of continuous mouse movement cost egui 9.5 s of CPU and GPUI 0.13 s, because egui repaints the whole window on every move. Software rendering exaggerates the CPU gap. |
 | Builds on Windows MSVC | Yes, on GitHub's `windows-latest` runner. A release build compiles HLSL shaders with `fxc.exe` from the Windows SDK, so release binaries must be built on Windows; from Linux only `cargo check` works. |
 | Windows manifest/icon conflict with `build.rs` | Conflict confirmed: `gpui-component` turns on GPUI's `windows-manifest` feature, and linking fails with `CVT1100: duplicate resource, type:MANIFEST`. The app must not embed its own manifest when `ui-gpui` is on. GPUI's manifest covers DPI awareness, `asInvoker` and Common Controls 6, but lacks the app's `activeCodePage` UTF-8 setting, so code that relies on ANSI Win32 or C runtime calls must be checked first. |
 | Vietnamese Telex/VNI and CJK IME in the multi-line input | Vietnamese typing confirmed by hand on Windows by the maintainer, who also confirmed that sample CJK text and colour emoji display correctly. Composing text with a CJK IME is not yet verified. |
-| Frameless window, resize, hide-to-tray with the existing Win32 tray code | not yet verified |
-| Extra windows (call, corner notification, stickies) | not yet verified |
-| AccessKit tree exposed to screen readers | not yet verified |
-| Runs without a hardware GPU on Windows (RDP, VM) | Starts and stays running on a Hyper-V VM with no hardware GPU. RDP is not yet verified. |
-| Binary size, idle RAM, idle CPU on Windows versus egui | Spike window on that VM: 23.0 MB executable, 46 MB working set (27 MB private), 0.02 s of CPU in 20 idle seconds. The egui app has not been measured on the same machine, so there is no comparison yet. |
+| Frameless window, resize, hide-to-tray with the existing Win32 tray code | Yes. The custom title bar answers Windows hit tests for drag, minimize, maximize (Snap Layouts) and close; edges resize; maximize and restore return to the same place. `src/gui/windows_tray.rs` compiled unchanged against a stand-in for `egui::Context` and parked, restored and removed its icon correctly. |
+| Extra windows (call, corner notification, stickies) | Yes. A normal second window and an always-on-top popup open and close independently. |
+| AccessKit tree exposed to screen readers | Yes, through UI Automation: buttons are found by name and can be pressed, and the text input exposes the value and text patterns. Inputs need an explicit accessible name. No screen reader was run by hand. |
+| Runs without a hardware GPU on Windows (RDP, VM) | Yes on a Hyper-V VM with no hardware GPU. An egui window with the `glow` backend fails to start there (`egui_glow requires opengl 2.0+`), so today's app very likely fails on such machines too. RDP is not yet verified. |
+| Binary size, idle RAM, idle CPU on Windows versus egui | Spike window on that VM: 22.0 MB executable, 54 MB working set (29 MB private), 0.06 s of CPU in 15 idle seconds and in 10 s of continuous mouse movement. No egui figure, because egui does not start there. |
 
 ## Alternatives Considered
 
