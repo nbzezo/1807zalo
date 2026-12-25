@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- **Mất một đoạn tin nhắn khi bấm "Tải thêm tin nhắn cũ"**: Sau khi chuyển sang hội thoại khác rồi quay lại, nút này có thể nhảy qua một đoạn ở giữa dù tin vẫn còn trên máy. Nay tin được tải lại liền mạch.
+
 ## [0.28.3] - 2026-12-25
 
 ### Sửa lỗi
