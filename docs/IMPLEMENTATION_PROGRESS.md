@@ -10,7 +10,9 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S1.3 | Chuyển worker và sự kiện sang `src/app_core/` | Xong 25/12/2026 |
 | S1.4 | Chuyển module giao diện không phụ thuộc egui sang `src/ui_core/`, bảng màu trung lập | Xong 25/12/2026 |
 | S1.5 | Tách phần thuần khỏi `scroll_input`, `message_reminder_ack`; bổ sung luật kiểm tra tự động | Xong 25/12/2026 |
-| S1.6 | egui thành phần tuỳ chọn khi build; bỏ `pub use` tạm; sau đó xin phát hành β1 | Tiếp theo |
+| S1.6 | egui thành phần tuỳ chọn khi build; bỏ `pub use` tạm | Xong 25/12/2026 |
+| β1 | Xin phát hành bản beta đầu tiên (vẫn là egui) | Tiếp theo |
+| S1.7 | Gallery GPUI và các nút, ô nhập khớp với egui | Sau β1 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -20,7 +22,7 @@ Nợ tạm:
 
 | Khoản tạm | Tạo ở | Phải xoá ở |
 | :--- | :--- | :--- |
-| `src/gui.rs` và `src/gui/cloud_library.rs` xuất lại (`pub use`) kiểu đã chuyển sang `src/app_core/` | S1.3 | S1.6 |
+| Tính năng build `ui-egui` trong `Cargo.toml` | S1.6 | S11.1 |
 
 # Tiến độ triển khai NOTES_PLAN
 

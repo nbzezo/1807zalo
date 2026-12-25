@@ -128,7 +128,7 @@ fn local_history_page_reads_only_the_selected_conversation() {
 
 #[test]
 fn late_local_history_cannot_replace_a_more_recent_selection() {
-    use zalo_rust::gui::LocalHistoryRequest;
+    use zalo_rust::app_core::events::LocalHistoryRequest;
     let current = LocalHistoryRequest::new("account-2", "fixture-thread", 8, 3);
     let previous_account = LocalHistoryRequest::new("account-1", "fixture-thread", 7, 3);
     let previous_selection = LocalHistoryRequest::new("account-2", "fixture-thread", 8, 1);

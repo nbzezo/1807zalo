@@ -16,10 +16,6 @@ from dataclasses import dataclass
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-LEGACY_GUI_RATCHET: dict[str, int] = {
-    "src/tui.rs": 1,
-}
-
 def discover_gui_files() -> list[pathlib.Path]:
     """Both frontends: egui in `src/gui*` and GPUI in `src/gpui_ui/`."""
     return [
@@ -54,7 +50,6 @@ def discover_strict_non_gui_modules() -> list[pathlib.Path]:
         "src/gui.rs",
         "src/lib.rs",
         "src/main.rs",
-        *LEGACY_GUI_RATCHET.keys(),
     }
     return [
         path
@@ -123,8 +118,8 @@ MAX_FONT_SIZE_LITERALS = 0
 FONT_SIZE_EXEMPT_FILES = {"src/gui/theme.rs"}
 # R16: names that leave two versions of one module side by side.
 STALE_NAME_RE = re.compile(r"(?:^|_)(?:old|new|v2|tmp|bak)$")
-# R17: re-exports of moved modules under their old `gui` paths; they go away with S1.6.
-MAX_MOVED_REEXPORTS = 5
+# R17: no re-exports of moved modules under their old `gui` paths.
+MAX_MOVED_REEXPORTS = 0
 MOVED_REEXPORT_RE = re.compile(
     r"^\s*pub(?:\([^)]*\))? use (?:crate::(?:\{.*)?(?:app_core|ui_core)|worker)\b"
 )
@@ -337,22 +332,6 @@ def check_r3_architecture_boundaries() -> list[Violation]:
                         fix_hint=fix,
                     )
                 )
-    for rel, max_allowed in LEGACY_GUI_RATCHET.items():
-        path = ROOT / rel
-        hits: list[tuple[int, str]] = []
-        for lineno, raw in split_prod_lines(path):
-            if "crate::gui" in strip_strings_and_comments(raw):
-                hits.append((lineno, raw.strip()))
-        if len(hits) > max_allowed:
-            lineno, snippet = hits[-1]
-            violations.append(
-                Violation(
-                    rule="R3:arch-boundary-ratchet",
-                    location=f"{rel}:{lineno} (found {len(hits)} > limit {max_allowed})",
-                    snippet=snippet,
-                    fix_hint=fix,
-                )
-            )
     return violations
 
 

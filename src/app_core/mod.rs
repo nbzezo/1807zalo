@@ -9,7 +9,7 @@ pub mod events;
 pub(crate) mod feed_lifecycle;
 pub(crate) mod textures;
 mod waker;
-pub(crate) mod worker;
+pub mod worker;
 
 pub use textures::{hd_cache_key, max_texture_side, set_max_texture_side, thumb_cache_key};
 pub use waker::UiWaker;

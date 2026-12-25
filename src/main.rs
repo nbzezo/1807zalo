@@ -3,7 +3,7 @@
 //! Protocol reimplemented from Zalo PC 26.10.11.
 
 #![cfg_attr(
-    all(target_os = "windows", not(debug_assertions)),
+    all(target_os = "windows", not(debug_assertions), feature = "ui-egui"),
     windows_subsystem = "windows"
 )]
 
@@ -11,10 +11,16 @@ use anyhow::Result;
 use session::Session;
 pub use zalo_rust::{
     account_manager, agent, api_mcp, audio, auth, call, chat, clock, crypto, data_dir, endpoints,
-    feed, gui, history_sync, llm, logger, login, media, media_resources, message_model,
+    feed, history_sync, llm, logger, login, media, media_resources, message_model,
     param_cipher, qr, reactions, scheduler, session, single_instance, socket, storage_manager,
     store, tg_bridge, tui, ui, unread, updater, voip_log,
 };
+
+#[cfg(feature = "ui-egui")]
+pub use zalo_rust::gui;
+
+/// Whether this build has a desktop window; without one the default mode is the terminal.
+const HAS_WINDOW: bool = cfg!(feature = "ui-egui");
 
 pub const POLL_SECS: u64 = 4;
 
@@ -34,7 +40,7 @@ fn main() -> Result<()> {
     }
     if args.iter().any(|a| a == "--check-update") {
         return run_async(async {
-            match gui::check_github_release_cli().await {
+            match zalo_rust::app_core::worker::check_github_release_cli().await {
                 Ok(info) => {
                     if info.has_update {
                         println!(
@@ -342,8 +348,9 @@ fn main() -> Result<()> {
         return run_async(api_mcp::run_mcp_stdio_server_bound(shared, &cli_db, thread_arg));
     }
 
-    let launch_gui = force_gui
-        || (!force_tui && !force_qr && !args.iter().any(|a| a.starts_with("--phone")));
+    let launch_gui = HAS_WINDOW
+        && (force_gui
+            || (!force_tui && !force_qr && !args.iter().any(|a| a.starts_with("--phone"))));
 
     if let Some(port) = api_port {
         account_manager::set_active_uin(&cli_uin);
@@ -357,6 +364,10 @@ fn main() -> Result<()> {
         }
     }
 
+    if force_gui && !HAS_WINDOW {
+        anyhow::bail!("Bản này không có giao diện cửa sổ. Hãy chạy lại không kèm --gui.");
+    }
+    #[cfg(feature = "ui-egui")]
     if launch_gui {
         println!("🚀 Đang khởi chạy giao diện đồ họa 1807zalo (egui)…");
         #[cfg(target_os = "windows")]
@@ -370,60 +381,13 @@ fn main() -> Result<()> {
             }
         }
         zalo_rust::legacy_shortcuts::spawn_legacy_shortcut_migration();
-        let mut viewport = eframe::egui::ViewportBuilder::default()
-            .with_app_id("1807zalo")
-            .with_decorations(false)
-            .with_inner_size([1020.0, 700.0])
-            .with_min_inner_size([480.0, 360.0])
-            .with_title("1807zalo");
-        if let Some(icon) = gui::load_app_icon() {
-            viewport = viewport.with_icon(std::sync::Arc::new(icon));
-        }
-        let native_options = eframe::NativeOptions {
-            viewport,
-            ..Default::default()
-        };
-
         let startup_uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or("");
         account_manager::set_active_uin(startup_uin);
         if !startup_uin.is_empty() {
             let _ = account_manager::save_current_account_snapshot(startup_uin);
         }
 
-        let app_session = s;
-        // Borrowed, not moved: the guard (and its lock) must outlive the creator closure.
-        let show_target = instance_guard.as_mut();
-        let res = eframe::run_native(
-            "1807zalo",
-            native_options,
-            Box::new(move |cc| {
-                if let Some(guard) = show_target {
-                    let ctx = cc.egui_ctx.clone();
-                    guard.spawn_show_listener(move || gui::show_main_window(&ctx));
-                }
-                Ok(Box::new(gui::ZaloGuiApp::new(
-                    cc,
-                    app_session,
-                    dev_mode,
-                    Vec::new(),
-                )))
-            }),
-        )
-        .map_err(|e| anyhow::anyhow!("Không thể khởi chạy GUI: {e}"));
-        if let Err(ref e) = res {
-            use std::io::Write;
-            let ts = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("crash.log")
-            {
-                let _ = writeln!(f, "[{ts}] EFRAME_EXIT_ERR: {e}");
-            }
-        }
+        let res = gui::run(s, dev_mode, instance_guard.as_mut());
         if res.is_ok() {
             std::process::exit(0);
         }
@@ -619,7 +583,7 @@ impl LaunchFlags {
     /// headless API server return first whatever `--gui` says; a bare `--logout` returns
     /// after deleting the session.
     fn launches_gui(self) -> bool {
-        if self.agent || self.tg_bridge || self.mcp || self.headless_api {
+        if !HAS_WINDOW || self.agent || self.tg_bridge || self.mcp || self.headless_api {
             return false;
         }
         if self.logout && !self.gui && !self.tui && !self.qr {

@@ -3039,7 +3039,7 @@ async fn run_loop(
     {
         let tx_upd = app.bg_tx.clone();
         tokio::spawn(async move {
-            if let Ok(info) = crate::gui::check_github_release_cli().await {
+            if let Ok(info) = crate::app_core::worker::check_github_release_cli().await {
                 if info.has_update {
                     let _ = tx_upd.send(BgEvent::UpdateAvailable(info));
                 }

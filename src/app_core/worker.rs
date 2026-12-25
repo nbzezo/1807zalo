@@ -11171,6 +11171,19 @@ async fn load_group_history(cx: &mut WorkerCtx, group_id: String, is_group: bool
 
 const GITHUB_REPO: &str = "nbzezo/1807zalo";
 
+fn read_receive_beta_from_disk() -> bool {
+    std::fs::read_to_string("app_settings.json")
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("receive_beta_updates").and_then(|b| b.as_bool()))
+        .unwrap_or(false)
+}
+
+/// The newest release for a run without a window, on the channel chosen in the settings file.
+pub async fn check_github_release_cli() -> Result<UpdateCheckResult, String> {
+    fetch_github_latest_release(read_receive_beta_from_disk()).await
+}
+
 pub(crate) async fn fetch_github_latest_release(
     include_beta: bool,
 ) -> Result<UpdateCheckResult, String> {

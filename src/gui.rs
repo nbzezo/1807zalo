@@ -16,11 +16,11 @@ use eframe::egui::{
     CornerRadius, Sense, Stroke, TextureHandle, TextureOptions, Vec2,
 };
 
-pub use crate::app_core::events::{
+use crate::app_core::events::{
     BackupImageError, BackupMediaScope, BackupOperation, GuiEvent, GuiTx, LocalBackupDone,
     LocalHistoryRequest, UpdateCheckResult,
 };
-pub use crate::app_core::{hd_cache_key, thumb_cache_key};
+use crate::app_core::{hd_cache_key, thumb_cache_key};
 use crate::app_core::textures::{backup_media_scope, set_backup_media_scope};
 use crate::app_core::ami_stickers::{AMI_FAT_CAT_CATE_ID, AMI_FAT_CAT_ITEMS};
 use crate::app_core::desktop::*;
@@ -65,6 +65,7 @@ mod personal_tasks;
 mod release_updates;
 mod history_jump;
 mod in_chat_db_search;
+mod launch;
 mod controls;
 mod corner_popup;
 
@@ -92,18 +93,12 @@ use navigation::Page;
 use overlay::Overlay;
 use popup_state::IncomingPopupState;
 use toast::{prepare_toast_payload, ToastKind};
-pub use crate::media::run_bounded_pipe_command;
+pub use launch::run;
 pub use modals::{
     call_bottom_panel_height, clamp_progress_fraction, compute_call_incoming_columns,
     compute_call_top_bar_layout, image_viewer_fetch_exhausted, toast_has_leading_icon,
 };
-pub use theme::{clickable_row_with_bg, emoji_to_tex_key, load_app_icon, lucide, MORE_REACTIONS, REACTION_LIST};
-pub use worker::WorkerCmd;
-#[cfg(windows)]
-pub use worker::{
-    flush_app_settings_with, save_app_settings_with, start_settings_writer_with,
-    write_app_settings, SettingsRequest,
-};
+pub use theme::{clickable_row_with_bg, emoji_to_tex_key, lucide, MORE_REACTIONS, REACTION_LIST};
 use worker::*;
 
 fn merge_sent_message(thread: &mut Thread, message: ChatMessage) {
@@ -1085,11 +1080,6 @@ pub fn is_newer_semver(remote: &str, current: &str) -> bool {
     crate::updater::is_newer_semver(remote, current)
 }
 
-/// Query GitHub Releases API (`/repos/nbzezo/1807zalo/releases/latest`) for updates.
-pub async fn check_github_release_cli() -> Result<UpdateCheckResult, String> {
-    worker::fetch_github_latest_release(AppSettings::read_receive_beta_from_disk()).await
-}
-
 #[derive(Debug, Clone)]
 struct ActiveCallOverlay {
     partner_id: String,
@@ -1671,13 +1661,6 @@ impl AppSettings {
             settings.release_notes_cache.push(release);
         }
         settings
-    }
-    fn read_receive_beta_from_disk() -> bool {
-        std::fs::read_to_string("app_settings.json")
-            .ok()
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-            .and_then(|v| v.get("receive_beta_updates").and_then(|b| b.as_bool()))
-            .unwrap_or(false)
     }
 
 

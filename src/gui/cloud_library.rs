@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-pub use crate::app_core::cloud_items::{CloudItem, CloudLibraryEvent, ItemKind, OpenTarget, Tile};
+use crate::app_core::cloud_items::{CloudItem, CloudLibraryEvent, ItemKind, OpenTarget, Tile};
 
 use super::controls::{self, NavItem, NavMark};
 use super::messages::{

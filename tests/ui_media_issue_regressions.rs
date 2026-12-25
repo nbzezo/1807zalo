@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
+use zalo_rust::app_core::hd_cache_key;
+use zalo_rust::media::run_bounded_pipe_command;
 use zalo_rust::gui::{
-    clamp_progress_fraction, clickable_row_with_bg, hd_cache_key, image_viewer_fetch_exhausted,
-    run_bounded_pipe_command, toast_has_leading_icon,
+    clamp_progress_fraction, clickable_row_with_bg, image_viewer_fetch_exhausted, toast_has_leading_icon,
 };
 
 #[test]

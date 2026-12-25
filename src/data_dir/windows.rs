@@ -394,6 +394,9 @@ fn prompt_mode(args: &[String]) -> PromptMode {
     {
         return PromptMode::Unavailable;
     }
+    if !cfg!(feature = "ui-egui") {
+        return PromptMode::Terminal;
+    }
     if !has("--gui")
         && (has("--tui") || has("--qr") || args.iter().any(|a| a.starts_with("--phone")))
     {

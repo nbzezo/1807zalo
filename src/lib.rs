@@ -35,6 +35,7 @@ pub mod feed;
 pub mod generation_cell;
 /// Group membership notices built from `act_type: "group"` control events.
 pub mod group_events;
+#[cfg(feature = "ui-egui")]
 pub mod gui;
 pub mod history_coverage;
 /// "Nhập lịch sử" run off the UI thread.

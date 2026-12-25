@@ -42,6 +42,8 @@ jobs:
         run: python3 scripts/release.py --check
       - name: Release script regression tests
         run: python3 -B tests/release_script.py
+      - name: Check the build without a window (terminal, MCP, agent, API)
+        run: cargo check --locked --no-default-features --bin 1807zalo
       - name: Run test suite
         run: cargo test --locked
 

@@ -231,7 +231,8 @@ fn pr213_tray_masking_and_windows_close_action() {
 #[cfg(windows)]
 #[test]
 fn pr213_settings_flush_persists_latest_snapshot_without_session_runtime() {
-    use zalo_rust::gui::{write_app_settings, GuiEvent, GuiTx, SettingsRequest};
+    use zalo_rust::app_core::events::{GuiEvent, GuiTx};
+    use zalo_rust::app_core::worker::{write_app_settings, SettingsRequest};
 
     let path = std::env::temp_dir().join(format!(
         "ctdozlite-settings-writer-{}.json",
@@ -263,10 +264,8 @@ fn pr213_settings_flush_persists_latest_snapshot_without_session_runtime() {
 #[cfg(windows)]
 #[test]
 fn pr213_save_app_settings_persists_before_writer_start_and_is_idempotent_across_restarts() {
-    use zalo_rust::gui::{
-        flush_app_settings_with, save_app_settings_with, start_settings_writer_with, GuiEvent,
-        GuiTx, SettingsRequest,
-    };
+    use zalo_rust::app_core::events::{GuiEvent, GuiTx};
+    use zalo_rust::app_core::worker::{flush_app_settings_with, save_app_settings_with, start_settings_writer_with, SettingsRequest};
 
     let path = std::env::temp_dir().join(format!(
         "ctdozlite-settings-prelogin-{}.json",

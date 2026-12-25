@@ -3,7 +3,8 @@
 
 use eframe::egui::Vec2;
 use zalo_rust::chat::ChatMessage;
-use zalo_rust::gui::{photo_display_size, photo_frame_size, sharper_photo_url, thumb_cache_key};
+use zalo_rust::app_core::thumb_cache_key;
+use zalo_rust::gui::{photo_display_size, photo_frame_size, sharper_photo_url};
 
 const THUMB: &str = "https://photo-stal-1.zdn.vn/thumb/a.jpg";
 const LARGE: &str = "https://photo-stal-1.zdn.vn/normal/a.jpg";

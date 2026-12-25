@@ -1,10 +1,11 @@
 //! "Kho": folders over the Cloud conversation. Folder storage, following a message through its
 //! id change, what counts as an item, and the filtered list.
 
+use zalo_rust::app_core::cloud_items::{ItemKind, OpenTarget};
 use zalo_rust::chat::{ChatMessage, Thread};
 use zalo_rust::cloud_library::{CloudFolders, FolderState, ItemRef, DUPLICATE_NAME};
 use zalo_rust::gui::cloud_library::{
-    classify, collect_items, day_heading, visible_items, ItemKind, OpenTarget, Scope, Sort, ViewQuery,
+    classify, collect_items, day_heading, visible_items, Scope, Sort, ViewQuery,
 };
 use zalo_rust::message_model::MessageKind;
 use zalo_rust::store::{MessageStore, StoredMessage};

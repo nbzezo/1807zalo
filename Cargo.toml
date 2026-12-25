@@ -33,9 +33,9 @@ flate2 = "1"
 generic-array = "0.14"
 anyhow = "1"
 qrcode = { version = "0.14.1", default-features = false }
-eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "wayland", "x11"] }
+eframe = { version = "0.38.1", optional = true, default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "wayland", "x11"] }
 # Only for the fallback symbol fonts, which eframe no longer enables.
-egui = { version = "0.38.1", default-features = false, features = ["monochrome_emoji_fonts"] }
+egui = { version = "0.38.1", optional = true, default-features = false, features = ["monochrome_emoji_fonts"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "tga", "qoi", "pnm"] }
 ratatui = "0.29"
 crossterm = "0.28"
@@ -147,7 +147,9 @@ assets = [
 ]
 
 [features]
-default = []
+default = ["ui-egui"]
+# The egui desktop window. Without a UI feature the app has only the terminal and headless modes.
+ui-egui = ["dep:eframe", "dep:egui"]
 wasm-zproto = ["dep:wasmtime"]
 
 [profile.release]

@@ -169,17 +169,17 @@ fn login_info_config_must_be_an_object() {
 }
 
 /// Wraps `event` as the worker does.
-fn tagged(attempt: zalo_rust::login_attempt::LoginTicket, event: zalo_rust::gui::GuiEvent) -> zalo_rust::gui::GuiEvent {
-    zalo_rust::gui::GuiEvent::ForLoginAttempt { attempt, event: Box::new(event) }
+fn tagged(attempt: zalo_rust::login_attempt::LoginTicket, event: zalo_rust::app_core::events::GuiEvent) -> zalo_rust::app_core::events::GuiEvent {
+    zalo_rust::app_core::events::GuiEvent::ForLoginAttempt { attempt, event: Box::new(event) }
 }
 
-fn success(uin: &str) -> zalo_rust::gui::GuiEvent {
-    zalo_rust::gui::GuiEvent::LoginSuccess { name: "N".into(), uin: uin.into(), avatar: None }
+fn success(uin: &str) -> zalo_rust::app_core::events::GuiEvent {
+    zalo_rust::app_core::events::GuiEvent::LoginSuccess { name: "N".into(), uin: uin.into(), avatar: None }
 }
 
-fn delivered_uin(event: Option<zalo_rust::gui::GuiEvent>) -> Option<String> {
+fn delivered_uin(event: Option<zalo_rust::app_core::events::GuiEvent>) -> Option<String> {
     match event {
-        Some(zalo_rust::gui::GuiEvent::LoginSuccess { uin, .. }) => Some(uin),
+        Some(zalo_rust::app_core::events::GuiEvent::LoginSuccess { uin, .. }) => Some(uin),
         _ => None,
     }
 }
@@ -194,7 +194,8 @@ async fn clear_session(shared: &tokio::sync::Mutex<FakeSession>, attempts: &Logi
 
 #[test]
 fn progress_and_failures_of_a_replaced_attempt_are_dropped_when_consumed() {
-    use zalo_rust::gui::{accept_login_attempt_event, GuiEvent};
+    use zalo_rust::app_core::events::GuiEvent;
+    use zalo_rust::gui::accept_login_attempt_event;
     let attempts = LoginAttempts::new();
     let qr = attempts.begin();
     let queued_failure = tagged(qr, GuiEvent::QrFailed("hết hạn".into()));
@@ -219,7 +220,8 @@ fn progress_and_failures_of_a_replaced_attempt_are_dropped_when_consumed() {
 /// B fails. A really is installed, so the GUI shows A, matching the worker.
 #[tokio::test]
 async fn installed_success_is_delivered_even_when_a_password_attempt_starts_and_fails() {
-    use zalo_rust::gui::{accept_login_attempt_event, GuiEvent};
+    use zalo_rust::app_core::events::GuiEvent;
+    use zalo_rust::gui::accept_login_attempt_event;
     let attempts = LoginAttempts::new();
     let shared = tokio::sync::Mutex::new(SIGNED_OUT);
     let a = attempts.begin();
