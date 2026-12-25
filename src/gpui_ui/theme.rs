@@ -192,6 +192,13 @@ pub(super) fn window_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
     vec![shadow]
 }
 
+/// Elevation of the settings window, the same in both modes.
+pub(super) fn settings_shadow(window: &Window) -> Vec<BoxShadow> {
+    let mut shadow = shadow(160, 14.0, 40.0, window);
+    shadow.spread_radius = pt_px(6.0, window);
+    vec![shadow]
+}
+
 /// Elevation of a round button over the messages.
 pub(super) fn raised_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
     vec![shadow(if pal.is_dark { 80 } else { 35 }, 2.0, 8.0, window)]

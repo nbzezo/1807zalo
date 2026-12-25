@@ -269,6 +269,12 @@ pub(super) fn forget_requests(cx: &mut App) {
     pictures(cx).kept.retain(|_, picture| matches!(picture, Picture::Ready(_)));
 }
 
+/// Ask again for the pictures that were refused.
+pub(super) fn retry_refused(cx: &mut App) {
+    pictures(cx).kept.retain(|_, picture| !matches!(picture, Picture::Missing));
+    cx.refresh_windows();
+}
+
 /// `permanent` means that asking again cannot help.
 pub(super) fn failed(key: &str, permanent: bool, cx: &mut App) {
     let kept = &mut pictures(cx).kept;

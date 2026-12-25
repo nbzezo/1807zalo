@@ -26,7 +26,8 @@ pub struct Toasts {
     queue: ToastQueue<Infallible>,
     epoch: Instant,
     hovered: Option<u64>,
-    slide: Option<Duration>,
+    /// How long a toast takes to appear; `None` without animations.
+    pub slide: Option<Duration>,
     countdown: Option<Task<()>>,
     /// The main screen is below.
     pub signed_in: bool,

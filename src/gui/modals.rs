@@ -1,5 +1,10 @@
 use super::corner_popup::{self, CardAction};
 use super::*;
+use crate::app_core::model::settings_page::{
+    add_quick_reply, font_choice, font_choices, is_animation_speed, is_text_size, language_code, reset_appearance,
+    reset_quick_replies, sample_inks, Choice, CustomColor, Slider, Switch, ANIMATION_SPEEDS, MAX_QUICK_REPLIES,
+    MAX_QUICK_REPLY_CHARS, TEXT_SIZES,
+};
 
 fn settings_btn_fill_secondary(pal: &ThemePalette) -> Color32 {
     if pal.is_dark {
@@ -164,24 +169,6 @@ pub(super) fn settings_scroll_anchor(ui: &mut egui::Ui, title: &str) {
     }
 }
 
-/// `SettingsTab` of a search result (`settings_search` cannot see the private enum).
-fn settings_tab_from_search(tab: super::settings_search::SearchTab) -> SettingsTab {
-    use super::settings_search::SearchTab as S;
-    match tab {
-        S::General => SettingsTab::General,
-        S::Account => SettingsTab::Account,
-        S::Privacy => SettingsTab::Privacy,
-        S::Sync => SettingsTab::Sync,
-        S::Backup => SettingsTab::Backup,
-        S::DataStorage => SettingsTab::DataStorage,
-        S::Appearance => SettingsTab::Appearance,
-        S::Notifications => SettingsTab::Notifications,
-        S::Messages => SettingsTab::Messages,
-        S::Utilities => SettingsTab::Utilities,
-        S::Update => SettingsTab::Update,
-    }
-}
-
 fn settings_section_header(
     ui: &mut egui::Ui,
     width: f32,
@@ -241,6 +228,9 @@ pub(super) fn settings_row_divider(ui: &mut egui::Ui, width: f32, pal: &ThemePal
     ui.add_space(6.0);
 }
 
+/// Space above the only line of a settings row, which puts it level with the control beside it.
+const SETTINGS_ONE_LINE_TOP: f32 = 7.0;
+
 pub(super) fn settings_toggle_row(
     ui: &mut egui::Ui,
     card_w: f32,
@@ -258,6 +248,9 @@ pub(super) fn settings_toggle_row(
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.set_max_width(text_w);
+                if !has_sub {
+                    ui.add_space(SETTINGS_ONE_LINE_TOP);
+                }
                 let lbl = if has_sub {
                     RichText::new(title).color(pal.text_primary).role(TextRole::Body).strong()
                 } else {
@@ -306,6 +299,9 @@ pub(super) fn settings_radio_row(
             }
             ui.vertical(|ui| {
                 ui.set_max_width(text_w);
+                if !has_sub {
+                    ui.add_space(SETTINGS_ONE_LINE_TOP);
+                }
                 let title_rt = if selected && has_sub {
                     RichText::new(title).color(pal.text_primary).role(TextRole::Body).strong()
                 } else {
@@ -2890,7 +2886,7 @@ impl ZaloGuiApp {
         let label_font = role_font(TextRole::Label);
         let tab_font = role_font(TextRole::Caption);
         for hit in hits {
-            let tab = settings_tab_from_search(hit.tab);
+            let tab = hit.tab;
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 40.0), Sense::click());
             if self.settings_tab == tab || resp.hovered() {
                 ui.painter().rect_filled(
@@ -3080,31 +3076,12 @@ impl ZaloGuiApp {
                                                     self.settings_search_results(ui, tab_w, pal);
                                                     return;
                                                 }
-                                                let groups: [&[(SettingsTab, &str, &str)]; 3] = [
-                                                    &[
-                                                        (SettingsTab::General, lucide::SETTINGS, "Cài đặt chung"),
-                                                        (SettingsTab::Account, lucide::USER, "Tài khoản"),
-                                                        (SettingsTab::Privacy, lucide::LOCK, "Quyền riêng tư"),
-                                                    ],
-                                                    &[
-                                                        (SettingsTab::Appearance, lucide::PAINTBRUSH, "Giao diện"),
-                                                        (SettingsTab::Notifications, lucide::BELL, "Thông báo"),
-                                                        (SettingsTab::Messages, lucide::MESSAGE_SQUARE, "Tin nhắn"),
-                                                        (SettingsTab::Utilities, lucide::SLIDERS, "Tiện ích"),
-                                                    ],
-                                                    &[
-                                                        (SettingsTab::Sync, lucide::REFRESH, "Đồng bộ tin nhắn"),
-                                                        (SettingsTab::Backup, lucide::SHIELD_CHECK, "Sao lưu"),
-                                                        (SettingsTab::DataStorage, lucide::FOLDER_OPEN, "Quản lý dữ liệu"),
-                                                        (SettingsTab::Update, lucide::SPARKLES, "Cập nhật"),
-                                                    ],
-                                                ];
                                                 let active_icon_col = if pal.is_dark {
                                                     pal.primary_hover
                                                 } else {
                                                     pal.primary
                                                 };
-                                                for (g_idx, group) in groups.into_iter().enumerate() {
+                                                for (g_idx, group) in super::settings_search::TAB_GROUPS.into_iter().enumerate() {
                                                     if g_idx > 0 {
                                                         settings_row_divider(
                                                             ui,
@@ -3112,7 +3089,8 @@ impl ZaloGuiApp {
                                                             pal,
                                                         );
                                                     }
-                                                    for &(tab, icon, title) in group {
+                                                    for &(tab, icon) in group {
+                                                        let title = super::settings_search::tab_title(tab);
                                                         let is_active = self.settings_tab == tab;
                                                         let (rect, resp) = ui.allocate_exact_size(
                                                             Vec2::new(tab_w, 32.0),
@@ -3262,19 +3240,7 @@ impl ZaloGuiApp {
                                     Vec2::new(content_w, header_h),
                                     Sense::hover(),
                                 );
-                                let tab_title = match self.settings_tab {
-                                    SettingsTab::General => "Cài đặt chung",
-                                    SettingsTab::Account => "Quản lý tài khoản",
-                                    SettingsTab::Privacy => "Quyền riêng tư",
-                                    SettingsTab::Sync => "Đồng bộ tin nhắn",
-                                    SettingsTab::Backup => "Sao lưu",
-                                    SettingsTab::DataStorage => "Quản lý dữ liệu",
-                                    SettingsTab::Appearance => "Giao diện",
-                                    SettingsTab::Notifications => "Thông báo",
-                                    SettingsTab::Messages => "Tin nhắn",
-                                    SettingsTab::Utilities => "Tiện ích",
-                                    SettingsTab::Update => "Cập nhật",
-                                };
+                                let tab_title = super::settings_search::page_title(self.settings_tab);
                                 ui.painter().text(
                                     Pos2::new(chdr_r.left() + content_pad_x, chdr_r.center().y),
                                     egui::Align2::LEFT_CENTER,
@@ -3402,6 +3368,76 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Row of `switch`; a change is applied and stored. Returns whether it changed.
+    fn switch_row(&mut self, ui: &mut egui::Ui, card_w: f32, switch: Switch, pal: &ThemePalette) -> bool {
+        let mut on = switch.is_on(&self.settings);
+        let row = settings_toggle_row(ui, card_w, switch.title(), switch.detail(), &mut on, pal);
+        if row.changed() {
+            switch.set(on, &mut self.settings);
+            self.save_settings_soon(ui.ctx());
+        }
+        row.changed()
+    }
+
+    /// The options of `choice` below each other. Returns whether one was clicked.
+    fn radio_rows(&mut self, ui: &mut egui::Ui, card_w: f32, choice: Choice, pal: &ThemePalette) -> bool {
+        let mut clicked = None;
+        for (option, label) in choice.options().into_iter().enumerate() {
+            if option > 0 {
+                settings_row_divider(ui, card_w, pal);
+            }
+            let selected = choice.chosen(&self.settings) == Some(option);
+            if settings_radio_row(ui, card_w, selected, label, choice.option_detail(option), pal) {
+                clicked = Some(option);
+            }
+        }
+        if let Some(option) = clicked {
+            choice.pick(option, &mut self.settings);
+            self.save_settings_soon(ui.ctx());
+        }
+        clicked.is_some()
+    }
+
+    /// `choice` as a drop-down list at the right of its title.
+    fn combo_row(&mut self, ui: &mut egui::Ui, card_w: f32, choice: Choice, width: f32, pal: &ThemePalette) {
+        ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
+            ui.set_width(card_w);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(choice.title()).color(pal.text_primary).role(TextRole::Body));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let options = choice.options();
+                    let mut chosen = choice.chosen(&self.settings);
+                    let before = chosen;
+                    let shown = chosen.and_then(|option| options.get(option)).copied().unwrap_or_default();
+                    egui::ComboBox::from_id_salt(("settings_choice", choice.title()))
+                        .width(width)
+                        .truncate()
+                        .selected_text(shown)
+                        .show_ui(ui, |ui| {
+                            for (option, label) in options.iter().enumerate() {
+                                ui.selectable_value(&mut chosen, Some(option), *label);
+                            }
+                        });
+                    if let Some(option) = chosen.filter(|_| chosen != before) {
+                        choice.pick(option, &mut self.settings);
+                        self.save_settings_soon(ui.ctx());
+                    }
+                });
+            });
+        });
+    }
+
+    fn slider_row(&mut self, ui: &mut egui::Ui, card_w: f32, slider: Slider, pal: &ThemePalette) -> bool {
+        let mut value = slider.value(&self.settings);
+        let text = slider.text(&self.settings);
+        let changed = settings_slider_row(ui, card_w, slider.title(), &mut value, slider.range(), &text, pal);
+        if changed {
+            slider.set(value, &mut self.settings);
+            self.save_settings_soon(ui.ctx());
+        }
+        changed
+    }
+
     fn settings_tab_general(
         &mut self,
         ctx: &egui::Context,
@@ -3422,27 +3458,7 @@ impl ZaloGuiApp {
         settings_card_frame(pal).show(ui, |ui| {
             ui.set_min_width(card_w);
             ui.set_max_width(card_w);
-            if settings_radio_row(
-                ui,
-                card_w,
-                self.settings.show_all_contacts,
-                "Hiển thị tất cả danh bạ",
-                None,
-                pal,
-            ) {
-                self.settings.show_all_contacts = true;
-            }
-            settings_row_divider(ui, card_w, pal);
-            if settings_radio_row(
-                ui,
-                card_w,
-                !self.settings.show_all_contacts,
-                "Chỉ hiển thị bạn bè đang sử dụng Zalo",
-                None,
-                pal,
-            ) {
-                self.settings.show_all_contacts = false;
-            }
+            self.radio_rows(ui, card_w, Choice::Contacts, pal);
         });
 
         ui.add_space(16.0);
@@ -3457,29 +3473,7 @@ impl ZaloGuiApp {
         settings_card_frame(pal).show(ui, |ui| {
             ui.set_min_width(card_w);
             ui.set_max_width(card_w);
-            ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
-                ui.set_width(card_w);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Ngôn ngữ hiển thị")
-                            .color(pal.text_primary)
-                            .role(TextRole::Body),
-                    );
-                    ui.with_layout(
-                        Layout::right_to_left(Align::Center),
-                        |ui| {
-                            egui::ComboBox::from_id_salt("setting_lang_combo")
-                                .width(156.0)
-                                .truncate()
-                                .selected_text(&self.settings.language)
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut self.settings.language, "Tiếng Việt".into(), "Tiếng Việt");
-                                    ui.selectable_value(&mut self.settings.language, "English".into(), "English");
-                                });
-                        },
-                    );
-                });
-            });
+            self.combo_row(ui, card_w, Choice::Language, 156.0, pal);
             settings_row_divider(ui, card_w, pal);
             ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
                 ui.set_width(card_w);
@@ -3499,8 +3493,7 @@ impl ZaloGuiApp {
                                     .hint_text("vi"),
                             );
                             if resp.lost_focus() {
-                                let norm = self.settings.translate_target.trim().to_ascii_lowercase();
-                                self.settings.translate_target = if norm.is_empty() { "vi".into() } else { norm };
+                                self.settings.translate_target = language_code(&self.settings.translate_target);
                                 self.save_settings_soon(ui.ctx());
                             } else if resp.changed() {
                                 self.save_settings_soon(ui.ctx());
@@ -3525,34 +3518,9 @@ impl ZaloGuiApp {
             ui.set_max_width(card_w);
             #[cfg(windows)]
             self.autostart_row(ui, card_w, pal);
-            let previous_close_to_tray = self.settings.close_to_tray;
-            let close_to_tray_desc = if cfg!(target_os = "macos") {
-                "Nhấn nút đóng (X) sẽ thu nhỏ ứng dụng xuống Dock thay vì thoát hoàn toàn (Ctrl+Q để thoát hẳn)"
-            } else if cfg!(target_os = "linux") {
-                "Nhấn nút đóng (X) sẽ ẩn ứng dụng xuống khay hệ thống khi phiên làm việc hỗ trợ khay (X11); trên Wayland hoặc khi không có khay ứng dụng sẽ thoát (Ctrl+Q để thoát hẳn)"
-            } else {
-                "Nhấn nút đóng (X) sẽ ẩn ứng dụng xuống khay hệ thống thay vì thoát hoàn toàn (Ctrl+Q để thoát hẳn)"
-            };
-            settings_toggle_row(
-                ui,
-                card_w,
-                "Thu nhỏ xuống khay hệ thống khi đóng cửa sổ",
-                Some(close_to_tray_desc),
-                &mut self.settings.close_to_tray,
-                pal,
-            );
-            if self.settings.close_to_tray != previous_close_to_tray {
-                self.save_settings_soon(ui.ctx());
-            }
+            self.switch_row(ui, card_w, Switch::CloseToTray, pal);
             settings_row_divider(ui, card_w, pal);
-            settings_toggle_row(
-                ui,
-                card_w,
-                "Ghi nhớ tài khoản đăng nhập lần trước",
-                None,
-                &mut self.settings.remember_login,
-                pal,
-            );
+            self.switch_row(ui, card_w, Switch::RememberLogin, pal);
             settings_row_divider(ui, card_w, pal);
             static DEFAULT_DL_DIR_LABEL: std::sync::OnceLock<String> =
                 std::sync::OnceLock::new();
@@ -3698,50 +3666,11 @@ impl ZaloGuiApp {
                 });
             });
             settings_row_divider(ui, card_w, pal);
-            let mut gain_f = self.settings.mic_gain_percent as f32;
-            let gain_lbl = format!("{}%", self.settings.mic_gain_percent);
-            if settings_slider_row(
-                ui,
-                card_w,
-                "Âm lượng thu âm",
-                &mut gain_f,
-                (0.0, 200.0, 5.0),
-                &gain_lbl,
-                pal,
-            ) {
-                let val = gain_f.round().clamp(0.0, 200.0) as u32;
-                self.settings.mic_gain_percent = val;
-                crate::media::set_mic_gain_percent(val);
-                self.save_settings_soon(ui.ctx());
-            }
+            self.slider_row(ui, card_w, Slider::MicGain, pal);
             settings_row_divider(ui, card_w, pal);
-            if settings_toggle_row(
-                ui,
-                card_w,
-                "Khử tiếng vọng",
-                Some("Lọc tiếng loa lọt vào micro khi gọi bằng loa ngoài, để người bên kia không nghe lại tiếng của chính họ."),
-                &mut self.settings.echo_cancellation,
-                pal,
-            )
-            .changed()
-            {
-                crate::echo_cancel::set_enabled(self.settings.echo_cancellation);
-                self.save_settings_soon(ui.ctx());
-            }
+            self.switch_row(ui, card_w, Switch::EchoCancellation, pal);
             settings_row_divider(ui, card_w, pal);
-            if settings_toggle_row(
-                ui,
-                card_w,
-                "Tự động ghi âm cuộc gọi",
-                Some("Lưu mọi cuộc gọi thành tệp MP3 trên máy này (kênh trái: bạn, kênh phải: người bên kia). Áp dụng từ cuộc gọi tiếp theo. Bên kia không được thông báo — hãy xin phép trước khi ghi âm."),
-                &mut self.settings.auto_record_calls,
-                pal,
-            )
-            .changed()
-            {
-                crate::call_recording::set_auto_record(self.settings.auto_record_calls);
-                self.save_settings_soon(ui.ctx());
-            }
+            self.switch_row(ui, card_w, Switch::RecordCalls, pal);
             ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
                 ui.set_width(card_w);
                 ui.horizontal(|ui| {
@@ -4120,32 +4049,9 @@ impl ZaloGuiApp {
         settings_card_frame(pal).show(ui, |ui| {
             ui.set_min_width(card_w);
             ui.set_max_width(card_w);
-            ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
-                ui.set_width(card_w);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Hiện ngày sinh").color(pal.text_primary).role(TextRole::Body));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        egui::ComboBox::from_id_salt("setting_bday_combo")
-                            .width(180.0)
-                            .truncate()
-                            .selected_text(&self.settings.show_birthday)
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut self.settings.show_birthday, "Không hiện".into(), "Không hiện");
-                                ui.selectable_value(&mut self.settings.show_birthday, "Hiện ngày, tháng, năm".into(), "Hiện ngày, tháng, năm");
-                                ui.selectable_value(&mut self.settings.show_birthday, "Hiện ngày, tháng".into(), "Hiện ngày, tháng");
-                            });
-                    });
-                });
-            });
+            self.combo_row(ui, card_w, Choice::Birthday, 180.0, pal);
             settings_row_divider(ui, card_w, pal);
-            settings_toggle_row(
-                ui,
-                card_w,
-                "Hiển thị trạng thái truy cập",
-                None,
-                &mut self.settings.show_online_status,
-                pal,
-            );
+            self.switch_row(ui, card_w, Switch::OnlineStatus, pal);
         });
 
         ui.add_space(16.0);
@@ -4160,72 +4066,15 @@ impl ZaloGuiApp {
         settings_card_frame(pal).show(ui, |ui| {
             ui.set_min_width(card_w);
             ui.set_max_width(card_w);
-            let mut priv_changed = false;
-            if settings_toggle_row(
-                ui,
-                card_w,
-                "Không gửi trạng thái \"Đang soạn tin\"",
-                Some("Người khác sẽ không thấy khi bạn đang gõ phím (bạn vẫn thấy khi người khác soạn tin)"),
-                &mut self.settings.block_typing,
-                pal,
-            )
-            .changed()
-            {
-                priv_changed = true;
-            }
+            self.switch_row(ui, card_w, Switch::HideTyping, pal);
             settings_row_divider(ui, card_w, pal);
-            if settings_toggle_row(
-                ui,
-                card_w,
-                "Không gửi trạng thái \"Đã nhận\"",
-                Some("Không gửi xác nhận đã nhận tin nhắn về máy chủ"),
-                &mut self.settings.block_delivered,
-                pal,
-            )
-            .changed()
-            {
-                priv_changed = true;
-            }
+            self.switch_row(ui, card_w, Switch::HideDelivered, pal);
             settings_row_divider(ui, card_w, pal);
-            if settings_toggle_row(
-                ui,
-                card_w,
-                "Không gửi trạng thái \"Đã xem\"",
-                Some("Xem tin nhắn mà không gửi thông báo đã xem cho người gửi"),
-                &mut self.settings.block_seen,
-                pal,
-            )
-            .changed()
-            {
-                priv_changed = true;
-            }
-            if priv_changed {
-                self.settings.show_seen_status = !self.settings.block_seen;
-                crate::session::set_privacy_blocker(
-                    self.settings.block_typing,
-                    self.settings.block_delivered,
-                    self.settings.block_seen,
-                );
-                self.save_settings_soon(ui.ctx());
-            }
+            self.switch_row(ui, card_w, Switch::HideSeen, pal);
             settings_row_divider(ui, card_w, pal);
-            if settings_toggle_row(
-                ui,
-                card_w,
-                "Tự tải ảnh xem trước từ trang ngoài",
-                Some("Tắt để trang web ngoài Zalo không biết địa chỉ IP của bạn; liên kết có thể không hiện ảnh"),
-                &mut self.settings.auto_load_external_previews,
-                pal,
-            )
-            .changed()
-            {
-                let on = self.settings.auto_load_external_previews;
-                crate::external_media::set_auto_load_external(on);
-                if on {
-                    self.retry_refused_previews();
-                }
-                self.save_settings_soon(ui.ctx());
-            }
+            if self.switch_row(ui, card_w, Switch::OutsidePreviews, pal) && self.settings.auto_load_external_previews {
+self.retry_refused_previews();
+}
         });
 
         ui.add_space(16.0);
@@ -4240,49 +4089,11 @@ impl ZaloGuiApp {
         settings_card_frame(pal).show(ui, |ui| {
             ui.set_min_width(card_w);
             ui.set_max_width(card_w);
-            settings_toggle_row(
-                ui,
-                card_w,
-                "Hiện trạng thái \"Đã xem\"",
-                None,
-                &mut self.settings.show_seen_status,
-                pal,
-            );
+            self.switch_row(ui, card_w, Switch::SeenStatus, pal);
             settings_row_divider(ui, card_w, pal);
-            ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
-                ui.set_width(card_w);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Cho phép nhắn tin").color(pal.text_primary).role(TextRole::Body));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        egui::ComboBox::from_id_salt("setting_msg_stranger_combo")
-                            .width(180.0)
-                            .truncate()
-                            .selected_text(&self.settings.allow_message_from)
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut self.settings.allow_message_from, "Tất cả mọi người".into(), "Tất cả mọi người");
-                                ui.selectable_value(&mut self.settings.allow_message_from, "Chỉ bạn bè".into(), "Chỉ bạn bè");
-                            });
-                    });
-                });
-            });
+            self.combo_row(ui, card_w, Choice::MessagesFrom, 180.0, pal);
             settings_row_divider(ui, card_w, pal);
-            ui.allocate_ui(Vec2::new(card_w, 30.0), |ui| {
-                ui.set_width(card_w);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Cho phép gọi điện").color(pal.text_primary).role(TextRole::Body));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        egui::ComboBox::from_id_salt("setting_call_stranger_combo")
-                            .width(220.0)
-                            .truncate()
-                            .selected_text(&self.settings.allow_call_from)
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut self.settings.allow_call_from, "Bạn bè và người lạ từng liên hệ".into(), "Bạn bè và người lạ từng liên hệ");
-                                ui.selectable_value(&mut self.settings.allow_call_from, "Tất cả mọi người".into(), "Tất cả mọi người");
-                                ui.selectable_value(&mut self.settings.allow_call_from, "Chỉ bạn bè".into(), "Chỉ bạn bè");
-                            });
-                    });
-                });
-            });
+            self.combo_row(ui, card_w, Choice::CallsFrom, 220.0, pal);
         });
 
         ui.add_space(16.0);
@@ -4297,41 +4108,13 @@ impl ZaloGuiApp {
         settings_card_frame(pal).show(ui, |ui| {
             ui.set_min_width(card_w);
             ui.set_max_width(card_w);
-            settings_toggle_row(
-                ui,
-                card_w,
-                "Cho phép tìm thấy qua số điện thoại",
-                None,
-                &mut self.settings.allow_search_by_phone,
-                pal,
-            );
+            self.switch_row(ui, card_w, Switch::FindByPhone, pal);
             settings_row_divider(ui, card_w, pal);
-            settings_toggle_row(
-                ui,
-                card_w,
-                "Qua mã QR của tôi",
-                None,
-                &mut self.settings.friend_src_qr,
-                pal,
-            );
+            self.switch_row(ui, card_w, Switch::FriendByQr, pal);
             settings_row_divider(ui, card_w, pal);
-            settings_toggle_row(
-                ui,
-                card_w,
-                "Qua nhóm chung",
-                None,
-                &mut self.settings.friend_src_group,
-                pal,
-            );
+            self.switch_row(ui, card_w, Switch::FriendByGroup, pal);
             settings_row_divider(ui, card_w, pal);
-            settings_toggle_row(
-                ui,
-                card_w,
-                "Qua danh thiếp Zalo",
-                None,
-                &mut self.settings.friend_src_card,
-                pal,
-            );
+            self.switch_row(ui, card_w, Switch::FriendByCard, pal);
         });
     }
 
@@ -4882,6 +4665,7 @@ impl ZaloGuiApp {
     ) {
         let mut enabled = self.feed_enabled();
         settings_card_frame(pal).show(ui, |ui| {
+            ui.set_width(card_w);
             if ui.checkbox(&mut enabled, RichText::new("Tường nhà / Nhật ký bạn bè").role(TextRole::Body)).changed() {
                 self.settings.feed_enabled_by_uin.insert(self.user_uin.clone(), enabled);
                 self.save_settings_soon(ui.ctx());
@@ -5116,37 +4900,20 @@ impl ZaloGuiApp {
                         );
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let system_label = system_font_choice_label();
-                        let current_label = match self.settings.font_family.as_str() {
-                            "system" => system_label.as_str(),
-                            "segoe_ui" | "segoe" => "Segoe UI",
-                            "arial" => "Arial",
-                            "tahoma" => "Tahoma",
-                            "open_sans" => "Open Sans",
-                            _ => "Be Vietnam Pro (tích hợp sẵn)",
-                        };
+                        let fonts = font_choices();
+                        let chosen = font_choice(&self.settings);
+                        let current_label =
+                            fonts.iter().find(|(key, _)| *key == chosen).map_or("", |(_, name)| name.as_str());
                         egui::ComboBox::from_id_salt("appearance_font_family_combo")
                             .selected_text(current_label)
                             .width(196.0)
                             .truncate()
                             .show_ui(ui, |ui| {
-                                if ui.selectable_value(&mut self.settings.font_family, "system".into(), system_label.as_str()).changed() {
-                                    font_changed = true;
-                                }
-                                if ui.selectable_value(&mut self.settings.font_family, "default".into(), "Be Vietnam Pro (tích hợp sẵn)").changed() {
-                                    font_changed = true;
-                                }
-                                if ui.selectable_value(&mut self.settings.font_family, "open_sans".into(), "Open Sans").changed() {
-                                    font_changed = true;
-                                }
-                                if ui.selectable_value(&mut self.settings.font_family, "segoe_ui".into(), "Segoe UI").changed() {
-                                    font_changed = true;
-                                }
-                                if ui.selectable_value(&mut self.settings.font_family, "arial".into(), "Arial").changed() {
-                                    font_changed = true;
-                                }
-                                if ui.selectable_value(&mut self.settings.font_family, "tahoma".into(), "Tahoma").changed() {
-                                    font_changed = true;
+                                for (key, name) in &fonts {
+                                    if ui.selectable_label(chosen == *key, name).clicked() && chosen != *key {
+                                        self.settings.font_family = (*key).to_owned();
+                                        font_changed = true;
+                                    }
                                 }
                             });
                     });
@@ -5172,13 +4939,8 @@ impl ZaloGuiApp {
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    for (pct_str, factor) in [
-                        ("125%", 1.25_f32),
-                        ("110%", 1.10_f32),
-                        ("100%", 1.00_f32),
-                        ("90%", 0.90_f32),
-                    ] {
-                        let is_sel = (self.settings.font_scale - factor).abs() < 0.01;
+                    for (pct_str, factor) in TEXT_SIZES.into_iter().rev() {
+                        let is_sel = is_text_size(&self.settings, factor);
                         if settings_pill_btn(ui, pct_str, is_sel, pal).clicked() {
                             self.settings.font_scale = factor;
                             scale_changed = true;
@@ -5187,20 +4949,7 @@ impl ZaloGuiApp {
                 });
             });
             ui.add_space(6.0);
-            let mut pct = (self.settings.font_scale * 100.0).round();
-            let pct_txt = format!("{pct:.0}%");
-            if settings_slider_row(
-                ui,
-                card_w,
-                "Tỷ lệ tùy chỉnh",
-                &mut pct,
-                (80.0, 140.0, 5.0),
-                &pct_txt,
-                pal,
-            ) {
-                self.settings.font_scale = (pct / 100.0 * 100.0).round() / 100.0;
-                scale_changed = true;
-            }
+            scale_changed |= self.slider_row(ui, card_w, Slider::TextSize, pal);
 
             settings_row_divider(ui, card_w, pal);
 
@@ -5261,19 +5010,7 @@ impl ZaloGuiApp {
         settings_card_frame(pal).show(ui, |ui| {
             ui.set_min_width(card_w);
             ui.set_max_width(card_w);
-            let mut anim_changed = false;
-            if settings_toggle_row(
-                ui,
-                card_w,
-                "Bật hiệu ứng chuyển động",
-                Some("Làm mượt hiệu ứng chuyển cảnh và tương tác giao diện"),
-                &mut self.settings.animations_enabled,
-                pal,
-            )
-            .changed()
-            {
-                anim_changed = true;
-            }
+            let mut anim_changed = self.switch_row(ui, card_w, Switch::Animations, pal);
             settings_row_divider(ui, card_w, pal);
             ui.add_enabled_ui(self.settings.animations_enabled, |ui| {
                 ui.horizontal(|ui| {
@@ -5284,12 +5021,8 @@ impl ZaloGuiApp {
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        for (lbl, spd) in [
-                            ("1.5x Nhanh", 1.5_f32),
-                            ("1.0x Chuẩn", 1.0_f32),
-                            ("0.75x Chậm", 0.75_f32),
-                        ] {
-                            let is_sel = (self.settings.animation_speed - spd).abs() < 0.05;
+                        for (lbl, spd) in ANIMATION_SPEEDS.into_iter().rev() {
+                            let is_sel = is_animation_speed(&self.settings, spd);
                             if settings_pill_btn(ui, lbl, is_sel, pal).clicked() {
                                 self.settings.animation_speed = spd;
                                 anim_changed = true;
@@ -5298,20 +5031,7 @@ impl ZaloGuiApp {
                     });
                 });
                 ui.add_space(6.0);
-                let mut spd = self.settings.normalized_animation_speed();
-                let spd_txt = format!("{spd:.2}x");
-                if settings_slider_row(
-                    ui,
-                    card_w,
-                    "Tốc độ chuyển động",
-                    &mut spd,
-                    (0.5, 2.0, 0.05),
-                    &spd_txt,
-                    pal,
-                ) {
-                    self.settings.animation_speed = (spd * 20.0).round() / 20.0;
-                    anim_changed = true;
-                }
+                anim_changed |= self.slider_row(ui, card_w, Slider::AnimationSpeed, pal);
             });
             if anim_changed {
                 self.settings.animation_speed = self.settings.normalized_animation_speed();
@@ -5349,16 +5069,8 @@ impl ZaloGuiApp {
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
-                let swatches = [
-                    (fixed::ACCENT_SWATCHES[0].0, fixed::ACCENT_SWATCHES[0].1, rgb(fixed::ACCENT_SWATCHES[0].2)),
-                    (fixed::ACCENT_SWATCHES[1].0, fixed::ACCENT_SWATCHES[1].1, rgb(fixed::ACCENT_SWATCHES[1].2)),
-                    (fixed::ACCENT_SWATCHES[2].0, fixed::ACCENT_SWATCHES[2].1, rgb(fixed::ACCENT_SWATCHES[2].2)),
-                    (fixed::ACCENT_SWATCHES[3].0, fixed::ACCENT_SWATCHES[3].1, rgb(fixed::ACCENT_SWATCHES[3].2)),
-                    (fixed::ACCENT_SWATCHES[4].0, fixed::ACCENT_SWATCHES[4].1, rgb(fixed::ACCENT_SWATCHES[4].2)),
-                    (fixed::ACCENT_SWATCHES[5].0, fixed::ACCENT_SWATCHES[5].1, rgb(fixed::ACCENT_SWATCHES[5].2)),
-                    (fixed::ACCENT_SWATCHES[6].0, fixed::ACCENT_SWATCHES[6].1, rgb(fixed::ACCENT_SWATCHES[6].2)),
-                ];
-                for (name, hex, col) in swatches {
+                for (name, hex, col) in fixed::ACCENT_SWATCHES {
+                    let col = rgb(col);
                     let is_active = self.settings.custom_primary_color.as_deref() == Some(hex);
                     let (btn_rect, btn_resp) =
                         ui.allocate_exact_size(Vec2::new(98.0, 30.0), Sense::click());
@@ -5412,180 +5124,50 @@ impl ZaloGuiApp {
             );
             ui.add_space(6.0);
 
-            let mut cur_primary = self
-                .settings
-                .custom_primary_color
-                .as_deref()
-                .and_then(crate::gui::theme::parse_hex_color)
-                .unwrap_or(pal.primary);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Màu chủ đạo").color(pal.text_primary).role(TextRole::Label));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if self.settings.custom_primary_color.is_some() {
-                        let rst = egui::Button::new(
-                            RichText::new(lucide::REFRESH)
-                                .icon_size(12.0)
-                                .color(pal.text_primary),
-                        )
-                        .fill(settings_btn_fill_secondary(pal))
-                        .stroke(Stroke::new(1.0_f32, pal.border))
-                        .corner_radius(CornerRadius::same(6))
-                        .min_size(Vec2::splat(28.0));
-                        if ui
-                            .add(rst)
-                            .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text_named("Khôi phục mặc định")
-                            .clicked()
-                        {
-                            self.settings.custom_primary_color = None;
+            for (index, color) in CustomColor::ALL.into_iter().enumerate() {
+                if index > 0 {
+                    ui.add_space(6.0);
+                }
+                let mut shown = color.custom(&self.settings).map_or_else(|| color.of(pal), super::theme::rgba);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(color.title()).color(pal.text_primary).role(TextRole::Label));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if color.stored(&self.settings).is_some() {
+                            let rst = egui::Button::new(
+                                RichText::new(lucide::REFRESH).icon_size(12.0).color(pal.text_primary),
+                            )
+                            .fill(settings_btn_fill_secondary(pal))
+                            .stroke(Stroke::new(1.0_f32, pal.border))
+                            .corner_radius(CornerRadius::same(6))
+                            .min_size(Vec2::splat(28.0));
+                            if ui
+                                .add(rst)
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text_named("Khôi phục mặc định")
+                                .clicked()
+                            {
+                                color.set(None, &mut self.settings);
+                                color_changed = true;
+                            }
+                        }
+                        ui.label(
+                            RichText::new(crate::gui::theme::format_hex_color(shown))
+                                .color(pal.text_secondary)
+                                .monospace()
+                                .role(TextRole::Label),
+                        );
+                        if ui.color_edit_button_srgba(&mut shown).changed() {
+                            color.set(Some(shown.to_srgba_unmultiplied()), &mut self.settings);
                             color_changed = true;
                         }
-                    }
-                    ui.label(
-                        RichText::new(crate::gui::theme::format_hex_color(cur_primary))
-                            .color(pal.text_secondary)
-                            .monospace()
-                            .role(TextRole::Label),
-                    );
-                    if ui.color_edit_button_srgba(&mut cur_primary).changed() {
-                        self.settings.custom_primary_color =
-                            Some(crate::gui::theme::format_hex_color(cur_primary));
-                        color_changed = true;
-                    }
+                    });
                 });
-            });
-            ui.add_space(6.0);
-
-            let mut cur_accent = self
-                .settings
-                .custom_accent_color
-                .as_deref()
-                .and_then(crate::gui::theme::parse_hex_color)
-                .unwrap_or(pal.accent_online);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Màu điểm nhấn & trạng thái").color(pal.text_primary).role(TextRole::Label));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if self.settings.custom_accent_color.is_some() {
-                        let rst = egui::Button::new(
-                            RichText::new(lucide::REFRESH)
-                                .icon_size(12.0)
-                                .color(pal.text_primary),
-                        )
-                        .fill(settings_btn_fill_secondary(pal))
-                        .stroke(Stroke::new(1.0_f32, pal.border))
-                        .corner_radius(CornerRadius::same(6))
-                        .min_size(Vec2::splat(28.0));
-                        if ui
-                            .add(rst)
-                            .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text_named("Khôi phục mặc định")
-                            .clicked()
-                        {
-                            self.settings.custom_accent_color = None;
-                            color_changed = true;
-                        }
-                    }
-                    ui.label(
-                        RichText::new(crate::gui::theme::format_hex_color(cur_accent))
-                            .color(pal.text_secondary)
-                            .monospace()
-                            .role(TextRole::Label),
-                    );
-                    if ui.color_edit_button_srgba(&mut cur_accent).changed() {
-                        self.settings.custom_accent_color =
-                            Some(crate::gui::theme::format_hex_color(cur_accent));
-                        color_changed = true;
-                    }
-                });
-            });
-            ui.add_space(6.0);
-
-            let mut cur_bubble_out = self
-                .settings
-                .custom_bubble_out_bg
-                .as_deref()
-                .and_then(crate::gui::theme::parse_hex_color)
-                .unwrap_or(pal.bubble_out_bg);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Bong bóng tin nhắn gửi đi").color(pal.text_primary).role(TextRole::Label));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if self.settings.custom_bubble_out_bg.is_some() {
-                        let rst = egui::Button::new(
-                            RichText::new(lucide::REFRESH)
-                                .icon_size(12.0)
-                                .color(pal.text_primary),
-                        )
-                        .fill(settings_btn_fill_secondary(pal))
-                        .stroke(Stroke::new(1.0_f32, pal.border))
-                        .corner_radius(CornerRadius::same(6))
-                        .min_size(Vec2::splat(28.0));
-                        if ui
-                            .add(rst)
-                            .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text_named("Khôi phục mặc định")
-                            .clicked()
-                        {
-                            self.settings.custom_bubble_out_bg = None;
-                            color_changed = true;
-                        }
-                    }
-                    ui.label(
-                        RichText::new(crate::gui::theme::format_hex_color(cur_bubble_out))
-                            .color(pal.text_secondary)
-                            .monospace()
-                            .role(TextRole::Label),
-                    );
-                    if ui.color_edit_button_srgba(&mut cur_bubble_out).changed() {
-                        self.settings.custom_bubble_out_bg =
-                            Some(crate::gui::theme::format_hex_color(cur_bubble_out));
-                        color_changed = true;
-                    }
-                });
-            });
-            ui.add_space(6.0);
-
-            let mut cur_bubble_in = self
-                .settings
-                .custom_bubble_in_bg
-                .as_deref()
-                .and_then(crate::gui::theme::parse_hex_color)
-                .unwrap_or(pal.bubble_in_bg);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Bong bóng tin nhắn nhận").color(pal.text_primary).role(TextRole::Label));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if self.settings.custom_bubble_in_bg.is_some() {
-                        let rst = egui::Button::new(
-                            RichText::new(lucide::REFRESH)
-                                .icon_size(12.0)
-                                .color(pal.text_primary),
-                        )
-                        .fill(settings_btn_fill_secondary(pal))
-                        .stroke(Stroke::new(1.0_f32, pal.border))
-                        .corner_radius(CornerRadius::same(6))
-                        .min_size(Vec2::splat(28.0));
-                        if ui
-                            .add(rst)
-                            .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text_named("Khôi phục mặc định")
-                            .clicked()
-                        {
-                            self.settings.custom_bubble_in_bg = None;
-                            color_changed = true;
-                        }
-                    }
-                    ui.label(
-                        RichText::new(crate::gui::theme::format_hex_color(cur_bubble_in))
-                            .color(pal.text_secondary)
-                            .monospace()
-                            .role(TextRole::Label),
-                    );
-                    if ui.color_edit_button_srgba(&mut cur_bubble_in).changed() {
-                        self.settings.custom_bubble_in_bg =
-                            Some(crate::gui::theme::format_hex_color(cur_bubble_in));
-                        color_changed = true;
-                    }
-                });
-            });
+            }
+            let shown = |color: CustomColor, settings: &AppSettings| {
+                color.custom(settings).map_or_else(|| color.of(pal), super::theme::rgba)
+            };
+            let cur_bubble_out = shown(CustomColor::BubbleOut, &self.settings);
+            let cur_bubble_in = shown(CustomColor::BubbleIn, &self.settings);
 
             settings_row_divider(ui, card_w, pal);
 
@@ -5605,19 +5187,8 @@ impl ZaloGuiApp {
                 .show(ui, |ui| {
                     ui.set_min_width((card_w - 24.0).max(160.0));
                     ui.horizontal(|ui| {
-                        let lum_in = 0.299 * (cur_bubble_in.r() as f32)
-                            + 0.587 * (cur_bubble_in.g() as f32)
-                            + 0.114 * (cur_bubble_in.b() as f32);
-                        let in_text_col = if lum_in > 140.0 {
-                            rgb(fixed::PREVIEW_TEXT_ON_LIGHT)
-                        } else {
-                            rgb(fixed::PREVIEW_IN_TEXT_ON_DARK)
-                        };
-                        let in_meta_col = if lum_in > 140.0 {
-                            rgb(fixed::PREVIEW_IN_META_ON_LIGHT)
-                        } else {
-                            rgb(fixed::PREVIEW_IN_META_ON_DARK)
-                        };
+let (in_text_col, in_meta_col) = sample_inks(cur_bubble_in.to_srgba_unmultiplied(), false);
+let (in_text_col, in_meta_col) = (rgb(in_text_col), rgb(in_meta_col));
                         egui::Frame::new()
                             .fill(cur_bubble_in)
                             .stroke(Stroke::new(1.0_f32, pal.bubble_in_border))
@@ -5638,25 +5209,14 @@ impl ZaloGuiApp {
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let lum_out = 0.299 * (cur_bubble_out.r() as f32)
-                                + 0.587 * (cur_bubble_out.g() as f32)
-                                + 0.114 * (cur_bubble_out.b() as f32);
-                            let out_text_col = if lum_out > 140.0 {
-                                rgb(fixed::PREVIEW_TEXT_ON_LIGHT)
-                            } else {
-                                rgb(fixed::PREVIEW_OUT_TEXT_ON_DARK)
-                            };
-                            let out_meta_col = if lum_out > 140.0 {
-                                rgb(fixed::PREVIEW_OUT_META_ON_LIGHT)
-                            } else {
-                                rgb(fixed::PREVIEW_OUT_META_ON_DARK)
-                            };
+let (out_text_col, out_meta_col) = sample_inks(cur_bubble_out.to_srgba_unmultiplied(), true);
+let (out_text_col, out_meta_col) = (rgb(out_text_col), rgb(out_meta_col));
                             egui::Frame::new()
                                 .fill(cur_bubble_out)
                                 .corner_radius(CornerRadius::same(8))
                                 .inner_margin(Margin::symmetric(10, 8))
                                 .show(ui, |ui| {
-                                    ui.vertical(|ui| {
+                                    ui.with_layout(Layout::top_down(Align::Max), |ui| {
                                         ui.label(
                                             RichText::new("Rất rõ ràng, giao diện cập nhật tức thì!")
                                                 .color(out_text_col)
@@ -5672,13 +5232,7 @@ impl ZaloGuiApp {
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if settings_btn_secondary(ui, "Khôi phục mặc định", pal).clicked() {
-                    self.settings.font_family = crate::ui_core::appearance::DEFAULT_FONT_CHOICE.into();
-                    self.settings.font_scale = 1.0;
-                    self.settings.conversation_density = ConversationDensity::Standard;
-                    self.settings.custom_primary_color = None;
-                    self.settings.custom_accent_color = None;
-                    self.settings.custom_bubble_out_bg = None;
-                    self.settings.custom_bubble_in_bg = None;
+                    reset_appearance(&mut self.settings);
                     ui.ctx().set_zoom_factor(1.0);
                     crate::gui::theme::setup_custom_fonts_with_choice(ui.ctx(), crate::ui_core::appearance::DEFAULT_FONT_CHOICE);
                     self.theme_dirty = true;
@@ -5707,14 +5261,7 @@ impl ZaloGuiApp {
         settings_card_frame(pal).show(ui, |ui| {
             ui.set_min_width(card_w);
             ui.set_max_width(card_w);
-            settings_toggle_row(
-                ui,
-                card_w,
-                "Dùng ảnh đại diện làm hình nền trò chuyện",
-                None,
-                &mut self.settings.use_avatar_as_wallpaper,
-                pal,
-            );
+            self.switch_row(ui, card_w, Switch::AvatarWallpaper, pal);
         });
         ui.add_space(16.0);
 
@@ -5957,14 +5504,7 @@ impl ZaloGuiApp {
         settings_card_frame(pal).show(ui, |ui| {
             ui.set_min_width(card_w);
             ui.set_max_width(card_w);
-            settings_toggle_row(
-                ui,
-                card_w,
-                "Phát âm thanh khi có tin nhắn mới",
-                None,
-                &mut self.settings.play_notification_sound,
-                pal,
-            );
+            self.switch_row(ui, card_w, Switch::NotificationSound, pal);
         });
         ui.add_space(16.0);
 
@@ -5979,30 +5519,10 @@ impl ZaloGuiApp {
         settings_card_frame(pal).show(ui, |ui| {
             ui.set_min_width(card_w);
             ui.set_max_width(card_w);
-            let modes = [
-                super::TrayBubbleMode::Full,
-                super::TrayBubbleMode::Simple,
-                super::TrayBubbleMode::Off,
-            ];
-            for (idx, mode) in modes.into_iter().enumerate() {
-                if idx > 0 {
-                    settings_row_divider(ui, card_w, pal);
-                }
-                let selected = self.settings.tray_bubble_mode == mode;
-                if settings_radio_row(
-                    ui,
-                    card_w,
-                    selected,
-                    mode.label(),
-                    Some(mode.description()),
-                    pal,
-                ) {
-                    self.settings.tray_bubble_mode = mode;
-                    if mode == super::TrayBubbleMode::Off {
-                        self.acct.thread_data.incoming_popup = None;
-                    }
-                    self.save_settings_soon(ui.ctx());
-                }
+            if self.radio_rows(ui, card_w, Choice::TrayBubble, pal)
+                && self.settings.tray_bubble_mode == super::TrayBubbleMode::Off
+            {
+                self.acct.thread_data.incoming_popup = None;
             }
         });
     }
@@ -6025,14 +5545,7 @@ impl ZaloGuiApp {
         settings_card_frame(pal).show(ui, |ui| {
             ui.set_min_width(card_w);
             ui.set_max_width(card_w);
-            settings_toggle_row(
-                ui,
-                card_w,
-                "Tin nhắn nhanh",
-                Some("Cho phép chèn nhanh các câu trả lời đã lưu từ thanh soạn thảo"),
-                &mut self.settings.quick_messages_enabled,
-                pal,
-            );
+            self.switch_row(ui, card_w, Switch::QuickMessages, pal);
             settings_row_divider(ui, card_w, pal);
             if settings_toggle_row(
                 ui,
@@ -6069,8 +5582,7 @@ impl ZaloGuiApp {
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if settings_btn_secondary(ui, "Khôi phục mặc định", pal).clicked() {
-                        self.settings.quick_reply_items =
-                            crate::app_core::settings::default_quick_reply_items();
+                        reset_quick_replies(&mut self.settings);
                         self.save_settings_soon(ui.ctx());
                     }
                 });
@@ -6080,14 +5592,7 @@ impl ZaloGuiApp {
         settings_card_frame(pal).show(ui, |ui| {
             ui.set_min_width(card_w);
             ui.set_max_width(card_w);
-            settings_toggle_row(
-                ui,
-                card_w,
-                "Bật tính năng phản hồi nhanh",
-                None,
-                &mut self.settings.quick_reply_enabled,
-                pal,
-            );
+            self.switch_row(ui, card_w, Switch::QuickReplies, pal);
             settings_row_divider(ui, card_w, pal);
 
             let mut remove_idx: Option<usize> = None;
@@ -6104,7 +5609,7 @@ impl ZaloGuiApp {
                             [input_w, 30.0],
                             egui::TextEdit::singleline(item)
                                 .align(egui::Align2::LEFT_CENTER)
-                                .char_limit(120),
+                                .char_limit(MAX_QUICK_REPLY_CHARS),
                         )
                         .changed()
                     {
@@ -6140,7 +5645,7 @@ impl ZaloGuiApp {
                     self.save_settings_soon(ui.ctx());
                 }
             }
-            if self.settings.quick_reply_items.len() < 5 {
+            if self.settings.quick_reply_items.len() < MAX_QUICK_REPLIES {
                 let add_w = 78.0_f32;
                 let draft_w = (card_w - add_w - row_gap).max(120.0);
                 ui.horizontal(|ui| {
@@ -6151,7 +5656,7 @@ impl ZaloGuiApp {
                         )
                         .align(egui::Align2::LEFT_CENTER)
                         .hint_text("Nhập mẫu phản hồi nhanh mới…")
-                        .char_limit(120),
+                        .char_limit(MAX_QUICK_REPLY_CHARS),
                     );
                     let enter = resp.lost_focus()
                         && ui.input(|i| i.key_pressed(Key::Enter));
@@ -6176,15 +5681,8 @@ impl ZaloGuiApp {
                             .trim()
                             .is_empty()
                     {
-                        let text = self
-                            .settings
-                            .quick_reply_draft
-                            .trim()
-                            .chars()
-                            .take(120)
-                            .collect::<String>();
-                        self.settings.quick_reply_items.push(text);
-                        self.settings.quick_reply_draft.clear();
+                        let draft = std::mem::take(&mut self.settings.quick_reply_draft);
+                        add_quick_reply(&draft, &mut self.settings);
                         self.save_settings_soon(ui.ctx());
                     }
                 });
@@ -6289,28 +5787,7 @@ impl ZaloGuiApp {
         settings_card_frame(pal).show(ui, |ui| {
             ui.set_min_width(card_w);
             ui.set_max_width(card_w);
-            for (idx, (val, lbl)) in [
-                ("image", "Dạng hình ảnh"),
-                ("text", "Dạng văn bản"),
-                ("ask", "Luôn hỏi khi dán"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if idx > 0 {
-                    settings_row_divider(ui, card_w, pal);
-                }
-                if settings_radio_row(
-                    ui,
-                    card_w,
-                    self.settings.excel_paste_mode == val,
-                    lbl,
-                    None,
-                    pal,
-                ) {
-                    self.settings.excel_paste_mode = val.into();
-                }
-            }
+            self.radio_rows(ui, card_w, Choice::ExcelPaste, pal);
         });
         ui.add_space(16.0);
 
@@ -6325,27 +5802,7 @@ impl ZaloGuiApp {
         settings_card_frame(pal).show(ui, |ui| {
             ui.set_min_width(card_w);
             ui.set_max_width(card_w);
-            for (idx, (val, lbl)) in [
-                ("enter", "Enter để gửi (Shift + Enter để xuống dòng)"),
-                ("cmd_enter", "Ctrl + Enter để gửi (Enter để xuống dòng)"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if idx > 0 {
-                    settings_row_divider(ui, card_w, pal);
-                }
-                if settings_radio_row(
-                    ui,
-                    card_w,
-                    self.settings.send_message_key == val,
-                    lbl,
-                    None,
-                    pal,
-                ) {
-                    self.settings.send_message_key = val.into();
-                }
-            }
+            self.radio_rows(ui, card_w, Choice::SendKey, pal);
         });
         ui.add_space(16.0);
 
@@ -6360,96 +5817,19 @@ impl ZaloGuiApp {
         settings_card_frame(pal).show(ui, |ui| {
             ui.set_min_width(card_w);
             ui.set_max_width(card_w);
-            if settings_toggle_row(
-                ui,
-                card_w,
-                "Hỗ trợ định dạng văn bản Markdown",
-                None,
-                &mut self.settings.render_markdown,
-                pal,
-            )
-            .changed()
-            {
-                self.save_settings_soon(ui.ctx());
-            }
+            self.switch_row(ui, card_w, Switch::Markdown, pal);
             settings_row_divider(ui, card_w, pal);
-            if settings_toggle_row(
-                ui,
-                card_w,
-                "Quy tắc Zalo: *văn bản* để in đậm",
-                None,
-                &mut self.settings.zalo_single_star_bold,
-                pal,
-            )
-            .changed()
-            {
-                self.save_settings_soon(ui.ctx());
-            }
+            self.switch_row(ui, card_w, Switch::StarBold, pal);
             settings_row_divider(ui, card_w, pal);
-            if settings_toggle_row(
-                ui,
-                card_w,
-                "Chỉ vẽ tin nhắn đang hiển thị (mượt hơn)",
-                Some("Tắt nếu danh sách tin nhắn bị nhảy hoặc thiếu tin khi cuộn"),
-                &mut self.settings.cull_chat_rows,
-                pal,
-            )
-            .changed()
-            {
-                self.save_settings_soon(ui.ctx());
-            }
+            self.switch_row(ui, card_w, Switch::CullRows, pal);
             settings_row_divider(ui, card_w, pal);
-            if settings_toggle_row(
-                ui,
-                card_w,
-                "Nhấp đúp chuột vào tin nhắn để trả lời nhanh",
-                None,
-                &mut self.settings.double_click_to_reply,
-                pal,
-            )
-            .changed()
-            {
-                self.save_settings_soon(ui.ctx());
-            }
+            self.switch_row(ui, card_w, Switch::DoubleClickReply, pal);
             settings_row_divider(ui, card_w, pal);
-            if settings_toggle_row(
-                ui,
-                card_w,
-                "Hiển thị khi người khác đang soạn tin nhắn",
-                None,
-                &mut self.settings.show_typing_indicator,
-                pal,
-            )
-            .changed()
-            {
-                self.save_settings_soon(ui.ctx());
-            }
+            self.switch_row(ui, card_w, Switch::TypingIndicator, pal);
             settings_row_divider(ui, card_w, pal);
-            let spd_txt = format!("{:.1}x", self.settings.scroll_speed);
-            if settings_slider_row(
-                ui,
-                card_w,
-                "Tốc độ cuộn chuột",
-                &mut self.settings.scroll_speed,
-                (0.5, 4.0, 0.1),
-                &spd_txt,
-                pal,
-            ) {
-                self.save_settings_soon(ui.ctx());
-            }
+            self.slider_row(ui, card_w, Slider::WheelSpeed, pal);
             settings_row_divider(ui, card_w, pal);
-            let trackpad_txt = format!("{:.1}x", self.settings.trackpad_scroll_speed);
-            if settings_slider_row(
-                ui,
-                card_w,
-                "Tốc độ cuộn trackpad",
-                &mut self.settings.trackpad_scroll_speed,
-                (0.5, 4.0, 0.1),
-                &trackpad_txt,
-                pal,
-            ) {
-                self.save_settings_soon(ui.ctx());
-            }
+            self.slider_row(ui, card_w, Slider::TrackpadSpeed, pal);
         });
     }
 
@@ -6472,14 +5852,7 @@ impl ZaloGuiApp {
         settings_card_frame(pal).show(ui, |ui| {
             ui.set_min_width(card_w);
             ui.set_max_width(card_w);
-            settings_toggle_row(
-                ui,
-                card_w,
-                "Gợi ý nhãn dán phù hợp khi soạn tin nhắn",
-                None,
-                &mut self.settings.suggest_stickers_while_typing,
-                pal,
-            );
+            self.switch_row(ui, card_w, Switch::SuggestStickers, pal);
         });
         ui.add_space(16.0);
 
@@ -6491,117 +5864,54 @@ impl ZaloGuiApp {
             None,
             pal,
         );
-        let util_label_w = (card_w - 94.0).max(140.0);
         settings_card_frame(pal).show(ui, |ui| {
             ui.set_min_width(card_w);
             ui.set_max_width(card_w);
-            ui.horizontal(|ui| {
-                let (b_rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
-                ui.painter().rect_filled(
-                    b_rect,
-                    CornerRadius::same(8),
-                    pal.soft_tint(pal.danger),
-                );
-                draw_lucide_icon(
-                    ui.painter(),
-                    b_rect.center(),
-                    lucide::USER,
-                    15.0,
-                    pal.danger_text,
-                );
-                ui.vertical(|ui| {
-                    ui.set_max_width(util_label_w);
-                    settings_scroll_anchor(ui, "Gợi ý nhắc tên");
-                    ui.label(
-                        RichText::new("Gợi ý nhắc tên")
-                            .color(pal.text_primary)
-                            .role(TextRole::Body)
-                            .strong(),
-                    );
-                    ui.label(
-                        RichText::new("Gợi ý thành viên khi gõ @")
-                            .color(pal.text_muted)
-                            .role(TextRole::Caption),
-                    );
+            let accent = pal.accent_online;
+            let badges = [
+                (Switch::SuggestMentions, lucide::USER, pal.danger, pal.danger_text),
+                (Switch::GifSearch, "GIF", pal.primary, pal.primary_hover),
+                (Switch::StickerKeywords, lucide::SMILE, accent, accent),
+            ];
+            for (index, (switch, mark, tint, ink)) in badges.into_iter().enumerate() {
+                if index > 0 {
+                    settings_row_divider(ui, card_w, pal);
+                }
+                ui.horizontal(|ui| {
+                    let (b_rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                    ui.painter().rect_filled(b_rect, CornerRadius::same(8), pal.soft_tint(tint));
+                    if switch == Switch::GifSearch {
+                        ui.painter().text(
+                            b_rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            mark,
+                            role_font_weighted(TextRole::Caption, Weight::SemiBold),
+                            ink,
+                        );
+                    } else {
+                        draw_lucide_icon(ui.painter(), b_rect.center(), mark, 15.0, ink);
+                    }
+                    ui.vertical(|ui| {
+                        ui.set_max_width((card_w - 94.0).max(140.0));
+                        settings_scroll_anchor(ui, switch.title());
+                        ui.label(
+                            RichText::new(switch.title()).color(pal.text_primary).role(TextRole::Body).strong(),
+                        );
+                        let detail = switch.detail().unwrap_or_default();
+                        ui.label(RichText::new(detail).color(pal.text_muted).role(TextRole::Caption));
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let mut on = switch.is_on(&self.settings);
+                        let title = switch.title();
+                        if render_toggle_switch(ui, &mut on, title, pal).changed() {
+                            switch.set(on, &mut self.settings);
+                            self.save_settings_soon(ui.ctx());
+                        }
+                    });
                 });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    render_toggle_switch(ui, &mut self.settings.suggest_mentions, "Gợi ý nhắc tên", pal);
-                });
-            });
-            settings_row_divider(ui, card_w, pal);
-            ui.horizontal(|ui| {
-                let (b_rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
-                ui.painter().rect_filled(
-                    b_rect,
-                    CornerRadius::same(8),
-                    pal.soft_tint(pal.primary),
-                );
-                ui.painter().text(
-                    b_rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "GIF",
-                    role_font_weighted(TextRole::Caption, Weight::SemiBold),
-                    pal.primary_hover,
-                );
-                ui.vertical(|ui| {
-                    ui.set_max_width(util_label_w);
-                    settings_scroll_anchor(ui, "Tìm kiếm ảnh động GIF");
-                    ui.label(
-                        RichText::new("Tìm kiếm ảnh động GIF")
-                            .color(pal.text_primary)
-                            .role(TextRole::Body)
-                            .strong(),
-                    );
-                    ui.label(
-                        RichText::new("Gợi ý và tìm kiếm ảnh động theo từ khóa")
-                            .color(pal.text_muted)
-                            .role(TextRole::Caption),
-                    );
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    render_toggle_switch(ui, &mut self.settings.enable_gif_search, "Tìm kiếm ảnh động GIF", pal);
-                });
-            });
-            settings_row_divider(ui, card_w, pal);
-            ui.horizontal(|ui| {
-                let (b_rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
-                ui.painter().rect_filled(
-                    b_rect,
-                    CornerRadius::same(8),
-                    pal.soft_tint(pal.accent_online),
-                );
-                draw_lucide_icon(
-                    ui.painter(),
-                    b_rect.center(),
-                    lucide::SMILE,
-                    15.0,
-                    pal.accent_online,
-                );
-                ui.vertical(|ui| {
-                    ui.set_max_width(util_label_w);
-                    settings_scroll_anchor(ui, "Tìm nhãn dán theo từ khóa");
-                    ui.label(
-                        RichText::new("Tìm nhãn dán theo từ khóa")
-                            .color(pal.text_primary)
-                            .role(TextRole::Body)
-                            .strong(),
-                    );
-                    ui.label(
-                        RichText::new("Gợi ý và tìm kiếm nhãn dán nhanh")
-                            .color(pal.text_muted)
-                            .role(TextRole::Caption),
-                    );
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    render_toggle_switch(
-                        ui,
-                        &mut self.settings.enable_sticker_keyword_search,
-                        "Tìm nhãn dán theo từ khóa",
-                        pal,
-                    );
-                });
-            });
+            }
         });
+
         ui.add_space(16.0);
 
         settings_section_header(
@@ -7297,14 +6607,7 @@ impl ZaloGuiApp {
         if acts.export_autoreply_tpl {
             let mut rules = crate::api_mcp::load_autoreply_rules();
             if rules.is_empty() {
-                rules.push(crate::api_mcp::AutoReplyRule {
-                    id: "default_busy".into(),
-                    keyword: "/busy".into(),
-                    match_mode: "contains".into(),
-                    reply_text: "Hiện mình đang bận, mình sẽ phản hồi sớm nhé!".into(),
-                    enabled: false,
-                    scope: "direct".into(),
-                });
+                rules.push(crate::api_mcp::AutoReplyRule::sample());
             }
             let _ = crate::api_mcp::save_autoreply_rules(&rules);
             self.show_toast("Đã lưu cấu hình mẫu autoreply_rules.json");
@@ -17764,12 +17067,4 @@ fn render_image_print_settings_pane(
                 }
             });
         });
-}
-
-/// Settings label for the "follow the computer" font choice, naming the detected family.
-fn system_font_choice_label() -> String {
-    match crate::system_font::system_ui_font() {
-        Some(files) => format!("Theo hệ thống ({})", files.family),
-        None => "Theo hệ thống".to_string(),
-    }
 }

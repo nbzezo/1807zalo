@@ -562,10 +562,6 @@ impl RichTextRoleExt for RichText {
     }
 }
 
-pub(super) fn parse_hex_color(s: &str) -> Option<Color32> {
-    crate::ui_core::palette::parse_hex_color(s).map(rgba)
-}
-
 pub(super) fn format_hex_color(c: Color32) -> String {
     crate::ui_core::palette::format_hex_color(c.to_srgba_unmultiplied())
 }

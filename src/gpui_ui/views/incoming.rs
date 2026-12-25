@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use gpui::{Context, Window};
 
 use super::chat::is_shown;
+use super::chat::send;
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::account_bind::result_applies;
 use crate::account_manager::{account_epoch, AccountStamp};
@@ -13,11 +14,13 @@ use crate::app_core::events::GuiEvent;
 use crate::app_core::model::arrivals::{admit, batch_mut, save_threads, watch_vanishing, Admitted, Turn};
 use crate::app_core::model::composer::FailedEdit;
 use crate::app_core::model::delivery::{Delivery, Reader};
+use crate::app_core::model::inbox::ThreadFilter;
 use crate::app_core::model::messages::{apply_mute_events, apply_mute_snapshot, EditedMessage, ReactionNotice};
 use crate::app_core::model::phone_sync::phone_sync_completion_message;
 use crate::app_core::model::sending::{sent_sticker, Unsent};
 use crate::app_core::model::threads::save_read_point;
 use crate::app_core::settings::{format_simple_tray_notification, AppSettings, TrayBubbleMode};
+use crate::app_core::worker::WorkerCmd;
 use crate::app_lock::mask_notification_content;
 use crate::chat::{
     apply_pinned_threads, is_clear_reaction, matches_account_activation, sanitize_pinned_thread_ids,
@@ -452,6 +455,26 @@ impl Workspace {
             cx.notify();
             done
         })
+    }
+
+    /// Split the list into "Ưu tiên" and "Khác", or no longer, here and on the server.
+    pub fn ask_to_split(&mut self, split: bool, cx: &mut Context<Self>) {
+        let before = self.settings.read(cx).split_priority_inbox;
+        if !split && self.filter == ThreadFilter::Other {
+            self.filter = ThreadFilter::All;
+        }
+        self.split_inbox(SplitPriorityUpdateEffect::Apply(split), cx);
+        if self.stored_only {
+            return;
+        }
+        let (previous, op_seq) = self.split_priority.begin_toggle(before);
+        send(WorkerCmd::SetSplitPriorityInbox {
+            uin: self.account.uin.clone(),
+            activation_gen: account_epoch(),
+            enabled: split,
+            previous,
+            op_seq,
+        });
     }
 
     fn split_inbox(&mut self, effect: SplitPriorityUpdateEffect, cx: &mut Context<Self>) {

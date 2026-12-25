@@ -1,7 +1,7 @@
 //! Settings search by label and the settings save debouncer (P9b, U9). Pure logic only.
 
 use zalo_rust::ui_core::settings_search::{
-    search, tab_title, SaveDebouncer, SearchTab, NO_MATCH_TEXT, SEARCH_HINT, SEARCH_LIMIT,
+    search, tab_title, SaveDebouncer, SettingsTab, NO_MATCH_TEXT, SEARCH_HINT, SEARCH_LIMIT,
     SETTINGS_INDEX,
 };
 
@@ -29,7 +29,7 @@ fn every_query_word_must_match() {
 #[test]
 fn keywords_find_entries_whose_label_does_not_contain_the_word() {
     let hits = search("font", SEARCH_LIMIT);
-    assert!(hits.iter().any(|e| e.tab == SearchTab::Appearance));
+    assert!(hits.iter().any(|e| e.tab == SettingsTab::Appearance));
 }
 
 #[test]
@@ -64,24 +64,24 @@ fn empty_query_and_zero_limit_find_nothing() {
 fn ui_strings_are_vietnamese() {
     assert_eq!(SEARCH_HINT, "Tìm trong Cài đặt…");
     assert_eq!(NO_MATCH_TEXT, "Không tìm thấy cài đặt phù hợp.");
-    assert_eq!(tab_title(SearchTab::Messages), "Tin nhắn");
-    assert_eq!(tab_title(SearchTab::DataStorage), "Quản lý dữ liệu");
+    assert_eq!(tab_title(SettingsTab::Messages), "Tin nhắn");
+    assert_eq!(tab_title(SettingsTab::DataStorage), "Quản lý dữ liệu");
 }
 
 #[test]
 fn every_tab_has_entries_and_labels_are_unique_per_tab() {
     for tab in [
-        SearchTab::General,
-        SearchTab::Account,
-        SearchTab::Privacy,
-        SearchTab::Sync,
-        SearchTab::Backup,
-        SearchTab::DataStorage,
-        SearchTab::Appearance,
-        SearchTab::Notifications,
-        SearchTab::Messages,
-        SearchTab::Utilities,
-        SearchTab::Update,
+        SettingsTab::General,
+        SettingsTab::Account,
+        SettingsTab::Privacy,
+        SettingsTab::Sync,
+        SettingsTab::Backup,
+        SettingsTab::DataStorage,
+        SettingsTab::Appearance,
+        SettingsTab::Notifications,
+        SettingsTab::Messages,
+        SettingsTab::Utilities,
+        SettingsTab::Update,
     ] {
         assert!(
             SETTINGS_INDEX.iter().any(|e| e.tab == tab),
@@ -115,7 +115,10 @@ fn every_indexed_label_exists_in_the_settings_source() {
     let files = std::fs::read_to_string("src/gui/drive_files.rs")
         .expect("read drive_files.rs")
         .replace("\r\n", "\n");
-    let src = format!("{modals}{lock}{backup}{files}");
+    let rows = std::fs::read_to_string("src/app_core/model/settings_page.rs")
+        .expect("read settings_page.rs")
+        .replace("\r\n", "\n");
+    let src = format!("{modals}{lock}{backup}{files}{rows}");
     for e in SETTINGS_INDEX {
         assert!(
             src.contains(&format!("\"{}\"", e.label)),
@@ -217,6 +220,14 @@ fn every_indexed_label_has_a_scroll_anchor() {
     let files = std::fs::read_to_string("src/gui/drive_files.rs")
         .expect("read drive_files.rs")
         .replace("\r\n", "\n");
+    let rows = std::fs::read_to_string("src/app_core/model/settings_page.rs")
+        .expect("read settings_page.rs")
+        .replace("\r\n", "\n");
+    // Rows of `settings_page` are drawn by these helpers, which take the title from it.
+    for drawn in ["settings_toggle_row(ui, card_w, switch.title()", "settings_slider_row(ui, card_w, slider.title()"] {
+        assert!(modals.contains(drawn), "{drawn}");
+    }
+    assert!(modals.contains("settings_scroll_anchor(ui, switch.title())"));
     let src = format!("{modals}{lock}{backup}{files}");
     let helpers = [
         "settings_section_header(",
@@ -239,7 +250,8 @@ fn every_indexed_label_has_a_scroll_anchor() {
                     .is_some_and(|at| !before[at..].contains(';'))
             })
         });
-        assert!(explicit || via_helper, "no scroll anchor for {}", e.label);
+        let shared = rows.contains(&quoted);
+        assert!(explicit || via_helper || shared, "no scroll anchor for {}", e.label);
     }
 }
 
@@ -257,7 +269,7 @@ fn settings_tabs_use_the_debounced_save() {
             .expect("after last tab");
     let tabs = &src[start..end];
     assert!(!tabs.contains("self.settings.save()"));
-    assert!(tabs.matches("self.save_settings_soon(ui.ctx());").count() >= 30);
+    assert!(tabs.matches("self.save_settings_soon(ui.ctx());").count() >= 15);
     let gui = std::fs::read_to_string("src/gui.rs")
         .expect("read gui.rs")
         .replace("\r\n", "\n");

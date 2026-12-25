@@ -169,9 +169,17 @@ impl Workspace {
         let sync = Self::nav_tool("nav-sync", SYNC_HINT, 11.0, Self::missing(cx), window, cx)
             .hover(|style| style.bg(pal.bg_hover).text_color(pal.primary_hover))
             .child(icon(lucide::REFRESH, 17.0));
-        let settings = Self::nav_tool("nav-settings", SETTINGS_HINT, 10.0, Self::missing(cx), window, cx)
-            .hover(|style| style.bg(pal.bg_hover).text_color(pal.text_primary))
-            .child(icon(lucide::SETTINGS, 17.5));
+        let settings = Self::nav_tool(
+            "nav-settings",
+            SETTINGS_HINT,
+            10.0,
+            Self::on_click(cx, |_, _, cx| cx.emit(WorkspaceEvent::Settings)),
+            window,
+            cx,
+        )
+        .hover(|style| style.bg(pal.bg_hover).text_color(pal.text_primary))
+        .when(self.settings_open, |el| el.bg(pal.bg_selected).text_color(pal.primary))
+        .child(icon(lucide::SETTINGS, 17.5));
         rows.extend([sync.into_any_element(), settings.into_any_element()]);
         rows
     }
@@ -264,7 +272,14 @@ impl Workspace {
         rows.push(line.into_any_element());
         let sync = Self::source_row("nav-sync", SYNC_HINT.into(), None, Self::missing(cx), window, cx);
         rows.push(Self::fill_row(sync, icon(lucide::REFRESH, 16.0), "Đồng bộ", "", cx).into_any_element());
-        let settings = Self::source_row("nav-settings", SETTINGS_HINT.into(), None, Self::missing(cx), window, cx);
+        let settings = Self::source_row(
+            "nav-settings",
+            SETTINGS_HINT.into(),
+            Some(self.settings_open),
+            Self::on_click(cx, |_, _, cx| cx.emit(WorkspaceEvent::Settings)),
+            window,
+            cx,
+        );
         rows.push(Self::fill_row(settings, icon(lucide::SETTINGS, 16.0), "Cài đặt", "", cx).into_any_element());
         rows
     }

@@ -111,6 +111,12 @@ impl Workspace {
         stickers
     }
 
+    /// Read the packs of the user's file again. Returns how many there are.
+    pub fn reload_packs(&mut self, cx: &mut Context<Self>) -> usize {
+        cx.notify();
+        self.stickers.model.reload_custom_packs()
+    }
+
     pub(super) fn toggle_stickers(&mut self, cx: &mut Context<Self>) {
         let model = &mut self.stickers.model;
         model.open = !model.open;

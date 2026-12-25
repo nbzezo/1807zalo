@@ -24,10 +24,11 @@ use zalo_rust::chat::{
 use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::shortcuts::{
-    COPY_KEYS, LOCK_KEYS, NEXT_THREAD_KEYS, NEXT_UNREAD_KEYS, PAGE_KEYS, PREVIOUS_THREAD_KEYS, QUICK_SWITCH_KEYS,
-    SEARCH_CHAT_KEYS, SHORTCUT_SHEET_KEYS,
+    COPY_KEYS, LOCK_KEYS, NEXT_THREAD_KEYS, NEXT_UNREAD_KEYS, PAGE_KEYS, PREVIOUS_THREAD_KEYS, PRIVACY_KEYS,
+    QUICK_SWITCH_KEYS, SEARCH_CHAT_KEYS, SHORTCUT_SHEET_KEYS,
 };
 use zalo_rust::gpui_ui::theme::Palette;
+use zalo_rust::gpui_ui::views::settings::SettingsWindow;
 use zalo_rust::gpui_ui::views::workspace::{Workspace, WorkspaceEvent};
 use zalo_rust::login::unix_now;
 use zalo_rust::message_model::DeliveryState;
@@ -37,6 +38,7 @@ use zalo_rust::store_jobs;
 use zalo_rust::thread_draft::LoadedDrafts;
 use zalo_rust::ui_core::navigation::Page;
 use zalo_rust::ui_core::overlay::Overlay;
+use zalo_rust::ui_core::settings_search::SettingsTab;
 
 const UIN: &str = "1000000000001";
 const CLOUD: &str = "900";
@@ -415,7 +417,7 @@ fn an_unreadable_database_is_reported(cx: &mut TestAppContext) {
 #[gpui::test]
 fn what_only_egui_has_says_so(cx: &mut TestAppContext) {
     let mut app = open_with_list(AppSettings::default(), cx);
-    app.click(66.0, 674.0);
+    app.click(66.0, 643.0);
     assert_eq!(app.toasts(), ["Màn hình này chưa có trên giao diện mới"]);
 }
 
@@ -1823,6 +1825,10 @@ fn a_group_where_only_its_owners_write_has_no_box(cx: &mut TestAppContext) {
 
 fn mark(app: &mut App, text: &str) {
     let field = app.read(|workspace, _| workspace.compose_field().clone());
+    mark_in(app, &field, text);
+}
+
+fn mark_in<F: EntityInputHandler>(app: &mut App, field: &Entity<F>, text: &str) {
     app.cx.update(|window, cx| {
         field.update(cx, |field, cx| field.replace_and_mark_text_in_range(None, text, None, window, cx));
     });
@@ -1946,4 +1952,102 @@ fn sticker_packs_outlive_the_screen_of_the_account(cx: &mut TestAppContext) {
         assert_eq!(workspace.stickers().pack_name(7_000), "Tết vui");
         assert!(!workspace.stickers().open);
     });
+}
+
+impl App<'_> {
+    fn setting(&self, name: &str) -> serde_json::Value {
+        self.read(|workspace, cx| serde_json::to_value(workspace.settings().read(cx)).unwrap()[name].clone())
+    }
+
+    fn settings_window(&self) -> Option<Entity<SettingsWindow>> {
+        self.cx.read(|cx| self.shell.read(cx).settings_window().cloned())
+    }
+
+    fn settings_tab(&self) -> Option<SettingsTab> {
+        self.settings_window().map(|view| self.cx.read(|cx| view.read(cx).tab()))
+    }
+}
+
+#[gpui::test]
+fn the_settings_window_changes_and_stores_what_is_clicked(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    app.click(24.0, 680.0);
+    assert_eq!((app.top(), app.settings_tab()), (Some(Overlay::Settings), Some(SettingsTab::General)));
+    assert_eq!(app.setting("close_to_tray"), true);
+    let view = app.settings_window().unwrap();
+    app.click(870.0, 557.0);
+    assert_eq!(app.setting("close_to_tray"), false);
+    assert!(!app.cx.read(|cx| view.read(cx).is_saved()));
+    app.cx.executor().advance_clock(std::time::Duration::from_secs(5));
+    app.cx.run_until_parked();
+    assert!(app.cx.read(|cx| view.read(cx).is_saved()), "stored without closing the window");
+
+    app.click(150.0, 275.0);
+    assert_eq!(app.settings_tab(), Some(SettingsTab::Appearance));
+    app.click(449.0, 305.0);
+    assert_eq!(app.setting("theme_mode"), "light");
+    assert_eq!(app.toasts(), ["Đã chuyển sang giao diện Sáng"]);
+
+    app.click(150.0, 275.0);
+    app.click(40.0, 400.0);
+    assert_eq!((app.top(), app.settings_tab()), (None, None), "a click beside the window closes it");
+}
+
+#[gpui::test]
+fn a_setting_is_found_by_its_name(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    app.keys(PRIVACY_KEYS);
+    assert_eq!(app.settings_tab(), Some(SettingsTab::Privacy));
+    app.click(150.0, 117.0);
+    app.type_text("phím tắt gửi");
+    app.click(150.0, 165.0);
+    assert_eq!(app.settings_tab(), Some(SettingsTab::Messages));
+    app.keys(SEARCH_CHAT_KEYS);
+    assert_eq!(app.chat_search(), None, "nothing opens below the window");
+    app.keys("escape");
+    assert_eq!(app.top(), None);
+}
+
+#[gpui::test]
+fn a_word_still_being_composed_in_the_settings_is_stored(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    app.click(24.0, 680.0);
+    let view = app.settings_window().unwrap();
+    let field = app.cx.read(|cx| view.read(cx).language_field().unwrap().clone());
+    app.cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            field.set_value("", window, cx);
+            field.focus(window, cx);
+        });
+    });
+    mark_in(&mut app, &field, " EN ");
+    app.click(40.0, 400.0);
+    assert_eq!(app.settings_tab(), None);
+    assert_eq!(app.setting("translate_target"), "en");
+}
+
+#[gpui::test]
+fn the_keys_stay_in_the_settings_when_a_field_goes(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    app.click(24.0, 680.0);
+    let view = app.settings_window().unwrap();
+    let field = app.cx.read(|cx| view.read(cx).language_field().unwrap().clone());
+    app.cx.update(|window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
+    app.click(150.0, 347.0);
+    assert_eq!(app.settings_tab(), Some(SettingsTab::Messages));
+    app.settle();
+    let inside = app.cx.update(|window, cx| view.read(cx).focus_handle().contains_focused(window, cx));
+    assert!(inside, "the next key would reach what is behind the window");
+}
+
+#[gpui::test]
+fn changes_not_stored_yet_are_stored_when_the_window_closes(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    app.click(24.0, 680.0);
+    assert_eq!(app.setting("close_to_tray"), true);
+    let view = app.settings_window().unwrap();
+    app.click(870.0, 557.0);
+    app.keys("escape");
+    assert_eq!(app.setting("close_to_tray"), false);
+    assert!(app.cx.read(|cx| view.read(cx).is_saved()));
 }

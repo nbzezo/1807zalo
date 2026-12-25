@@ -19,7 +19,8 @@ actions!(
         CopySelection,
         SearchChat,
         PasteFiles,
-        TakeScreenshot
+        TakeScreenshot,
+        ShowPrivacy
     ]
 );
 
@@ -43,6 +44,8 @@ const SCREENSHOT_KEYS: [&str; 3] = if cfg!(target_os = "macos") {
     ["alt-a", "ctrl-shift-a", "ctrl-shift-x"]
 };
 const PASTE_KEYS: [&str; 2] = [if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" }, "shift-insert"];
+/// Keys of the privacy page of the settings.
+pub const PRIVACY_KEYS: &str = if cfg!(target_os = "macos") { "cmd-shift-p" } else { "ctrl-shift-p" };
 pub const PREVIOUS_THREAD_KEYS: &str = "alt-up";
 pub const NEXT_THREAD_KEYS: &str = "alt-down";
 pub const PREVIOUS_UNREAD_KEYS: &str = "alt-shift-up";
@@ -69,6 +72,8 @@ pub(super) fn bind(cx: &mut App) {
         KeyBinding::new(COPY_KEYS, CopySelection, None),
         KeyBinding::new(SEARCH_CHAT_KEYS, SearchChat, None),
         KeyBinding::new("ctrl-f", SearchChat, None),
+        KeyBinding::new(PRIVACY_KEYS, ShowPrivacy, None),
+        KeyBinding::new("ctrl-shift-p", ShowPrivacy, None),
     ]);
     cx.bind_keys(SCREENSHOT_KEYS.map(|keys| KeyBinding::new(keys, TakeScreenshot, None)));
     cx.bind_keys(PASTE_KEYS.map(|keys| KeyBinding::new(keys, PasteFiles, Some("!Input"))));

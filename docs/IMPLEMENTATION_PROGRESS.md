@@ -37,6 +37,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S6.2 | Ô soạn tin trên GPUI, trông và chạy như bản egui: gõ và gửi, trả lời, sửa, nhắc tên, ảnh và tệp (chọn, dán, kéo thả, chụp màn hình), tin thoại, thẻ xem trước liên kết, báo đang gõ, bản nháp, gửi lại và bỏ tin lỗi, gửi nốt tin còn chờ khi mở máy. Bố cục và chữ của ô soạn dùng chung với egui. Chưa thử với tài khoản thật | Xong 25/12/2026 |
 | S6.3 | Nhãn dán và emoji trên GPUI, trông và chạy như bản egui: bảng Sticker, Emoji, Kho, thanh bộ nhãn, tìm nhãn dán, phóng to, dải gợi ý khi gõ (chuột và phím ↑ ← → ↓ Enter Esc). Bộ nhãn, tìm và gợi ý dùng chung với egui. Kho và tìm kiếm chưa thử với tài khoản thật | Xong 25/12/2026 |
 | β2 | Bản beta đầu tiên có `--gpui` trên Windows (đăng nhập, danh sách, đọc và gửi tin). Gói Windows nay build kèm `ui-gpui` | Người dùng đã duyệt 25/12/2026, đang phát hành v0.29.0-beta.2 |
+| S7.1 | Cửa sổ Cài đặt trên GPUI với các trang Cài đặt chung, Quyền riêng tư, Giao diện, Thông báo, Tin nhắn, Tiện ích, và ô tìm trong Cài đặt; mở bằng nút Cài đặt hoặc Ctrl+Shift+P. Các công tắc, lựa chọn, thanh trượt và màu dùng chung với egui | Xong |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -73,6 +74,10 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [ ] S7: báo khi tin hẹn giờ tự gửi (`ScheduledListUpdated`), cùng hộp thoại hẹn giờ. GPUI đã gửi và hiện tin hẹn giờ, nhưng chưa có âm và câu báo.
 - [ ] S9: popup góc màn hình khi có tin mới và số tin chưa đọc trên khay. Trên Windows, GPUI mới có bóng báo của khay và nháy nút thanh tác vụ.
 - [ ] S7: menu tài khoản, đồng bộ, cài đặt, danh bạ, nhật ký, tra số điện thoại, quản lý thư mục và phân loại.
+- [ ] S7.1b: phần còn lại của Cài đặt trên GPUI: trang Tài khoản, Đồng bộ tin nhắn, Quản lý dữ liệu; khung "Khoá ứng dụng" ở trang Quyền riêng tư; đặt, đổi, tắt và quên mã PIN ẩn trò chuyện; nút Đăng xuất. Hiện báo chưa có.
+- [ ] S7.1b: danh sách chọn và bảng chọn màu mở ngược lên khi gần mép dưới, như egui; bảng chọn màu thêm dòng số R G B như egui.
+- [ ] S10.1: chế độ "Hệ thống" trên Linux không báo giao diện sáng/tối: egui chọn Tối, GPUI chọn Sáng.
+- [ ] S9.4: trang Sao lưu và Cập nhật trong Cài đặt trên GPUI.
 - [ ] S8: ghi chú, công việc, số việc quá hạn trên nút Công việc.
 - [ ] β2: chạy thật trên Windows với tài khoản thật, gồm ảnh đại diện.
 - [ ] S10: mở rộng từ khung hẹp không để cửa sổ tràn mép màn hình trên Windows.
@@ -98,6 +103,9 @@ Ghi nhớ cho phiên sau:
 - S5.12: hai dải và bong bóng đang gõ ở `views/chat_strips.rs`; mọi thứ trong khung chat tự đổi theo giờ dùng chung một hẹn giờ (`wake_chat`). Các nút trên đầu trang, trừ tìm kiếm, mới báo chưa có. Chưa thử với tài khoản thật.
 - S6.2: trạng thái và việc gửi của ô soạn tin GPUI ở `views/composer.rs`, phần vẽ ở `views/composer_view.rs`, bố cục và chữ dùng chung ở `ui_core/composer_bar.rs`. Chữ trong ô (`TextareaState`) và `input_message` chỉ đồng bộ qua `sync_field`; không so với `field.value()`, vì chữ bộ gõ đang ghép chưa báo thay đổi và sẽ bị xoá mất. Phím Enter mà ô nhập không xử lý phải dừng ở khung quanh ô, nếu không sẽ thành dấu xuống dòng.
 - S6.3: trạng thái bộ nhãn, tìm và gợi ý ở `app_core/model/stickers.rs` (`Stickers`), bộ nhãn có sẵn ở `app_core/sticker_packs.rs`, kích thước và chữ ở `ui_core/sticker_panel.rs`; GPUI xử lý ở `views/stickers.rs`, vẽ ở `views/sticker_panel.rs`. GPUI không tự tạo bản thu nhỏ của ảnh, nên ảnh lớn hơn chỗ hiện phải lấy qua `pictures::fitted`, nếu không viền bị răng cưa.
+- S7: danh sách chọn (`components/select.rs`) gần mép dưới cửa sổ bị đẩy lên và che nút của nó; egui thì mở ngược lên trên. Sửa cùng S7.1b.
+- Test GPUI gửi sự kiện phải gọi `take_events` sau đó: máy chậm nghỉ 1 ms giữa hai lượt nhận và đồng hồ của test không tự chạy.
+- S7.1: nội dung và cách lưu của mọi hàng Cài đặt ở `app_core/model/settings_page.rs`, tìm kiếm ở `ui_core/settings_search.rs`; GPUI vẽ ở `views/settings.rs` (khung), `settings_pages.rs`, `settings_look.rs`, `settings_rows.rs` (thẻ, hàng). Hàng mới phải gọi `anchor(tiêu đề)` thì ô tìm mới cuộn tới được. Trong egui, `.strong()` chỉ đổi màu chữ chứ không in đậm. Cài đặt phải áp vào tiến trình khi mở máy qua `AppSettings::apply_to_process`.
 - S10.1: trên Linux, khung hình đầu của GPUI hẹp hơn vì chừa chỗ cho bóng đổ, nên cột danh sách mở ra hẹp hơn egui khoảng 11 điểm.
 - Khi so ảnh lúc không có mạng, egui không hiện nhãn "nháp" vì chỉ đọc nháp sau khi đăng nhập; GPUI đọc cùng danh sách đã lưu.
 

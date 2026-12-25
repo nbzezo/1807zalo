@@ -53,6 +53,7 @@ use crate::ui_core::message_kind::{
     attachment_download_target, classify_attachment, is_sticker_message, is_zalo_file_or_video_message,
     is_zalo_photo_message, photo_primary_url, strip_recall_prefix, AttachmentKind,
 };
+use crate::ui_core::settings_search::SettingsTab;
 use crate::ui_core::{
     a11y, appearance, bubble, chat_header, count_pill, date_pick, focus, lucide, mention_draft, navigation, note_board, overlay, popup_state,
     settings_search, task_board, task_quick_add, thread_row, title_bar, toast, tokens, type_scale, workspace_layout,
@@ -972,20 +973,6 @@ enum ContactsSubTab {
     GroupInvites,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SettingsTab {
-    General,
-    Account,
-    Privacy,
-    Sync,
-    Backup,
-    DataStorage,
-    Appearance,
-    Notifications,
-    Messages,
-    Utilities,
-    Update,
-}
 /// An attachment download the GUI shows a progress notice for.
 pub(crate) struct ActiveDownload {
     pub(crate) origin: crate::account_manager::AccountStamp,
@@ -1614,16 +1601,7 @@ impl ZaloGuiApp {
         let safe_scale = loaded_settings.normalized_font_scale();
         cc.egui_ctx.set_zoom_factor(safe_scale);
         loaded_settings.share_proxy_with(&mut session);
-        crate::media::set_selected_mic_device(&loaded_settings.selected_mic_device);
-        crate::media::set_selected_camera_device(&loaded_settings.selected_camera_device);
-        crate::media::set_mic_gain_percent(loaded_settings.mic_gain_percent);
-        crate::echo_cancel::set_enabled(loaded_settings.echo_cancellation);
-        crate::call_recording::set_auto_record(loaded_settings.auto_record_calls);
-        crate::session::set_privacy_blocker(
-            loaded_settings.block_typing,
-            loaded_settings.block_delivered,
-            loaded_settings.block_seen,
-        );
+        loaded_settings.apply_to_process();
         let dark_mode = resolve_dark_mode(&loaded_settings.theme_mode, &cc.egui_ctx);
         let initial_palette: ThemePalette = loaded_settings.palette(dark_mode).convert();
         initial_palette.apply_to_ctx_with_anim(

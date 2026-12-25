@@ -61,6 +61,8 @@ const GRIP: f32 = 8.0;
 pub enum WorkspaceEvent {
     /// The user asked for something that only the egui frontend has.
     Missing,
+    /// The button of the settings was clicked.
+    Settings,
     /// Something the user did, in words for them.
     Told(String),
     /// Something that may surprise the user.
@@ -146,6 +148,8 @@ pub struct Workspace {
     pub(super) loaded: bool,
     /// The login of the account ended: only what is stored on this machine can be read.
     pub(super) stored_only: bool,
+    /// The settings window is over this one.
+    pub(super) settings_open: bool,
     /// What came before it, to apply afterwards: saving earlier would put a partial list in the
     /// place of the stored one.
     pub(super) early: Vec<(GuiEvent, Seat)>,
@@ -238,6 +242,7 @@ impl Workspace {
             turn: account_epoch(),
             loaded: false,
             stored_only,
+            settings_open: false,
             early: Vec::new(),
             chat_wakes: None,
             hopping: Cell::new(false),
@@ -484,6 +489,45 @@ impl Workspace {
             self.open_thread(index, cx);
             self.reveal_selected();
         }
+    }
+
+    /// The PIN of the hidden conversations was given.
+    pub fn has_unlocked(&self) -> bool {
+        !self.unlocked.is_empty()
+    }
+
+    pub fn show_settings_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.settings_open = open;
+        cx.notify();
+    }
+
+    /// Lock the hidden conversations again and leave one that is open.
+    pub fn lock_hidden(&mut self, cx: &mut Context<Self>) {
+        self.unlocked.clear();
+        self.list.pin_entered = false;
+        let settings = self.settings.read(cx);
+        let hidden = |thread: &Thread| is_hidden(settings, &thread.id, thread.presentation.hidden);
+        let threads = &self.data.threads;
+        if threads.get(self.data.selected_thread_index).is_some_and(hidden) {
+            if let Some(next) = threads.iter().position(|thread| !hidden(thread)) {
+                self.switch_chat(next, cx);
+            }
+        }
+        self.refresh(cx);
+    }
+
+    /// Ask again for the pages that links lead to.
+    pub fn ask_links_again(&mut self, cx: &mut Context<Self>) {
+        self.asked_links.clear();
+        cx.notify();
+    }
+
+    /// The page of friends' posts was switched off.
+    pub fn leave_feed(&mut self, cx: &mut Context<Self>) {
+        if self.page == Page::Feed {
+            self.page = Page::Messages;
+        }
+        self.refresh(cx);
     }
 
     /// Open a hidden conversation whose PIN was given.

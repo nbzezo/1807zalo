@@ -519,3 +519,18 @@ fn the_search_of_stickers_waits_for_a_pause(cx: &mut TestAppContext) {
     assert_eq!(searched(cx, " chào", 300), ["xin chào"]);
     assert!(searched(cx, "", 300).is_empty());
 }
+
+#[gpui::test]
+fn splitting_the_list_from_the_settings_asks_the_server(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (_events, cx) = open(AppSettings::default(), cx);
+    for (x, y) in [(24.0, 680.0), (150.0, 343.0), (869.0, 244.0)] {
+        cx.simulate_click(point(px(x), px(y)), Modifiers::none());
+        cx.run_until_parked();
+    }
+    let asked = sent(&mut commands, |command| match command {
+        WorkerCmd::SetSplitPriorityInbox { uin, enabled, previous, .. } => Some((uin, enabled, previous)),
+        _ => None,
+    });
+    assert_eq!(asked, [(UIN.to_owned(), true, false)]);
+}

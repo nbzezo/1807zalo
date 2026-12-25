@@ -82,7 +82,7 @@ impl Render for Card {
     }
 }
 
-pub(super) fn attach(
+pub(in crate::gpui_ui) fn attach(
     element: Stateful<Div>,
     id: ElementId,
     text: SharedString,

@@ -168,3 +168,22 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: ô tìm nhãn dán còn chữ thì bấm biểu tượng bộ nhãn ở thanh dưới không có tác dụng, bảng vẫn ở kết quả tìm. Phát hiện khi đọc mã.
   - Vị trí: `src/gui/stickers.rs`, nay là `Stickers::open_pack` và `open_tab`. Test: `tests/sticker_model.rs`.
   - Trạng thái: **đã sửa** 25/12/2026. Mở bộ nhãn thì xoá từ khoá.
+- [x] **`--gpui` bỏ qua micro và mức khuếch đại đã chọn khi ghi âm** (ghi 25/12/2026, S7.1)
+  - Hiện tượng: chỉ ở giao diện mới. Micro và "Khuếch đại Mic" chọn trong Cài đặt không có tác dụng sau khi mở ứng dụng, tin thoại được ghi bằng micro mặc định của máy. Phát hiện khi đọc mã. Có trong v0.29.0-beta.2.
+  - Vị trí: `start` trong `src/gpui_ui/launch.rs`, nay cả hai giao diện gọi `AppSettings::apply_to_process`. Test: `tests/startup_settings.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026.
+- [ ] **Công tắc chặn "Đã nhận" không có gì để chặn** (ghi 25/12/2026, S7.1)
+  - Hiện tượng: Cài đặt có công tắc chặn gửi trạng thái Đã nhận, nhưng không thấy chỗ nào trong ứng dụng gửi trạng thái đó, nên bật hay tắt đều như nhau, ở cả hai giao diện. Không lộ thông tin. Phát hiện khi đọc mã.
+  - Vị trí: `block_delivered`, `is_url_blocked_by_privacy` trong `src/session.rs`.
+  - Trạng thái: **chưa sửa**, cần người dùng chọn: giữ công tắc như hiện nay hay bỏ đi.
+- [x] **Cài đặt: chữ của hàng một dòng nằm cao hơn nút và công tắc bên cạnh** (ghi 25/12/2026, S7.1)
+  - Hiện tượng: các hàng không có dòng giải thích, ví dụ "Ghi nhớ tài khoản đăng nhập lần trước" hay "Enter để gửi", có chữ lệch lên khoảng 7 điểm.
+  - Vị trí: `settings_toggle_row`, `settings_radio_row` trong `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026. Chữ nằm ngang với nút.
+- [x] **Cài đặt, trang Giao diện: thẻ "Tường nhà / Nhật ký bạn bè" hẹp hơn các thẻ khác, và tin gửi đi trong khung "Xem trước" kéo dài hết khung** (ghi 25/12/2026, S7.1)
+  - Vị trí: `settings_tab_appearance` trong `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026. Thẻ rộng bằng các thẻ khác; tin gửi đi vừa chữ và nằm bên phải như trong khung chat.
+- [ ] **Cài đặt bị vỡ khi cửa sổ hẹp (khoảng 480 điểm)** (ghi 25/12/2026, S7.1)
+  - Hiện tượng: danh sách chọn, nút và thanh trượt đè lên chữ; ở trang Giao diện và Thông báo cả cửa sổ Cài đặt lệch ra ngoài màn hình.
+  - Vị trí: các hàng trong `src/gui/modals.rs` xếp nút từ phải sang mà không chừa chỗ cho chữ.
+  - Trạng thái: **chưa sửa** ở bản egui, vì phải viết lại từng hàng của phần sẽ bị gỡ. Bản GPUI đã đúng: hết chỗ thì nút xuống dòng dưới chữ.

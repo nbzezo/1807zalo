@@ -16,7 +16,7 @@ use super::components::press::ClickHandler;
 use super::scrolling::{self, Scrolling};
 use super::shortcuts::{
     CopySelection, Lock, NextThread, NextUnread, OpenPage, PasteFiles, PreviousThread, PreviousUnread, SearchChat,
-    TakeScreenshot, ToggleQuickSwitch, ToggleShortcutSheet,
+    ShowPrivacy, TakeScreenshot, ToggleQuickSwitch, ToggleShortcutSheet,
 };
 use super::theme::{self, palette};
 use super::title_bar::TitleBar;
@@ -27,10 +27,12 @@ use super::views::incoming::Seat;
 use super::views::lock::{LockEvent, LockView};
 use super::views::login::{LoginEvent, LoginView};
 use super::views::quick_switch::{Picked, QuickSwitch};
+use super::views::settings::{SettingsEvent, SettingsWindow};
 use super::views::workspace::{Workspace, WorkspaceEvent};
-use super::{main_window, pictures, shortcut_sheet};
+use super::{fonts, main_window, pictures, shortcut_sheet};
 use crate::account_bind;
 use crate::account_manager::{account_epoch, has_any_saved_credentials, AccountStamp};
+use crate::app_core::desktop::{pick_native_folder_dialog_result, FolderPick};
 use crate::app_core::events::{accept_login_attempt_event, BackupImageError, GuiEvent};
 use crate::app_core::model::lock::LockModel;
 use crate::app_core::model::stickers::Stickers;
@@ -43,6 +45,7 @@ use crate::login_attempt::ATTEMPTS;
 use crate::thread_draft::LoadedDrafts;
 use crate::ui_core::navigation::{Direction, CHEAT_SHEET_TITLE};
 use crate::ui_core::overlay::{Overlay, OverlayStack};
+use crate::ui_core::settings_search::SettingsTab;
 use crate::ui_core::thread_row::window_title;
 use crate::ui_core::title_bar::LOCK_NEEDS_LOGIN;
 use crate::ui_core::toast::ToastKind;
@@ -91,8 +94,13 @@ pub struct Shell {
     overlays: OverlayStack,
     quick_switch: Option<Entity<QuickSwitch>>,
     hidden_pin: Option<Entity<HiddenPin>>,
+    settings_window: Option<Entity<SettingsWindow>>,
+    /// The dialog for the folder of downloads is open.
+    picking_folder: bool,
     scrolling: Entity<Scrolling>,
     toasts: Entity<Toasts>,
+    /// The font choice in use.
+    font: String,
     /// Has the focus while no control does, so that shortcuts reach this view.
     focus: FocusHandle,
     _tasks: [Task<()>; 2],
@@ -106,11 +114,15 @@ impl Shell {
             shell.apply_theme(window.appearance(), cx);
         });
         apply_theme(&settings, window.appearance(), cx);
-        let slide =
-            animation_speed(&settings).map(|speed| Duration::from_secs_f32((TOAST_SLIDE / speed).max(TOAST_SLIDE_MIN)));
+        let slide = toast_slide(&settings);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        let focus_lost = cx.on_focus_lost(window, |shell, window, cx| shell.focus.focus(window, cx));
+        let focus_lost = cx.on_focus_lost(window, |shell, window, cx| match &shell.settings_window {
+            Some(settings) if shell.top_overlay() == Some(Overlay::Settings) => {
+                settings.read(cx).focus_handle().focus(window, cx);
+            }
+            _ => shell.focus.focus(window, cx),
+        });
         let lock = cx.new(|cx| LockView::new(lock, window, cx));
         let unlocked = cx.subscribe_in(&lock, window, |shell, _, event, window, cx| match event {
             LockEvent::Opened => shell.unlocked(window, cx),
@@ -131,6 +143,7 @@ impl Shell {
                 break;
             }
         });
+        let font = settings.font_family.clone();
         let settings = cx.new(|_| settings);
         let mut shell = Self {
             scrolling: Scrolling::new(settings.clone(), cx),
@@ -147,7 +160,10 @@ impl Shell {
             overlays: OverlayStack::default(),
             quick_switch: None,
             hidden_pin: None,
+            settings_window: None,
+            picking_folder: false,
             toasts: cx.new(|cx| Toasts::new(slide, cx)),
+            font,
             focus,
             _tasks: [bridge::pump(source, Self::on_event, window, cx), clock],
             _subscriptions: [appearance, focus_lost, unlocked, lock_changed, quits],
@@ -215,6 +231,7 @@ impl Shell {
         let workspace = cx.new(|cx| Workspace::new(account, settings, stored_only, window, cx));
         cx.subscribe_in(&workspace, window, |shell, _, event, window, cx| match event {
             WorkspaceEvent::Alert(alert) => main_window::alert(alert, window.is_window_active(), cx),
+            WorkspaceEvent::Settings => shell.toggle_settings(window, cx),
             WorkspaceEvent::Missing => shell.toast(MISSING, ToastKind::Info, cx),
             WorkspaceEvent::Told(text) => shell.toast(text.clone(), ToastKind::Info, cx),
             WorkspaceEvent::Warned(text) => shell.toast(*text, ToastKind::Warning, cx),
@@ -242,6 +259,9 @@ impl Shell {
 
     /// Store what was typed on the main screen before it closes. Returns the account and its drafts.
     fn leave_workspace(&mut self, cx: &mut App) -> Option<(String, LoadedDrafts)> {
+        if let Some(settings) = &self.settings_window {
+            settings.update(cx, |settings, cx| settings.finish(cx));
+        }
         let workspace = self.workspace.as_ref()?;
         self.stickers = Some(workspace.update(cx, |view, _| view.take_stickers()));
         workspace.update(cx, |view, cx| Some((view.account().uin.clone(), view.put_drafts_aside(cx)?)))
@@ -487,6 +507,21 @@ impl Shell {
             GuiEvent::QrScanned { name } => self.on_login(cx, |login, cx| login.qr_scanned(name, cx)),
             GuiEvent::QrFailed(error) => self.on_login(cx, |login, cx| login.qr_failed(error, cx)),
             GuiEvent::LoginFailed(failure) => self.on_login(cx, |login, cx| login.failed(failure, cx)),
+            GuiEvent::ProxyUpdated(Ok(url)) => {
+                let told = match &url {
+                    Some(url) => format!("🌐 Đã áp dụng Proxy: {}", crate::session::redact_proxy_url(url)),
+                    None => "🌐 Đã tắt Proxy (kết nối trực tiếp)".to_owned(),
+                };
+                self.settings.update(cx, |settings, cx| {
+                    settings.proxy_url = url.unwrap_or_default();
+                    settings.save();
+                    cx.notify();
+                });
+                if let Some(view) = &self.settings_window {
+                    view.update(cx, |view, cx| view.show_proxy(window, cx));
+                }
+                self.toast(told, ToastKind::Info, cx);
+            }
             GuiEvent::ProxyUpdated(Err(e)) => {
                 self.toast(format!("⚠️ Lỗi cấu hình Proxy: {e}"), ToastKind::Warning, cx);
             }
@@ -657,10 +692,151 @@ impl Shell {
         cx.notify();
     }
 
+    fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_window.is_some() {
+            return self.close_overlay(Overlay::Settings, window, cx);
+        }
+        self.open_settings(window, cx);
+    }
+
+    fn show_privacy(&mut self, _: &ShowPrivacy, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hidden_pin.is_some() {
+            return;
+        }
+        self.overlays.close(Overlay::ShortcutSheet);
+        self.close_overlay(Overlay::QuickSwitch, window, cx);
+        if let Some(view) = self.open_settings(window, cx) {
+            view.update(cx, |view, cx| view.show(SettingsTab::Privacy, cx));
+        }
+    }
+
+    /// The settings window, opened unless it is; `None` while nobody is signed in or the app is locked.
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<SettingsWindow>> {
+        if self.is_locked(cx) {
+            return None;
+        }
+        if self.settings_window.is_some() {
+            return self.settings_window.clone();
+        }
+        let uin = self.account(cx)?.to_owned();
+        let unlocked = self.workspace.as_ref().is_some_and(|workspace| {
+            workspace.update(cx, |view, cx| {
+                view.show_settings_open(true, cx);
+                view.has_unlocked()
+            })
+        });
+        let settings = self.settings.clone();
+        let view = cx.new(|cx| SettingsWindow::new(settings, uin, unlocked, window, cx));
+        cx.subscribe_in(&view, window, Self::on_settings).detach();
+        self.settings_window = Some(view.clone());
+        self.overlays.open(Overlay::Settings);
+        cx.notify();
+        Some(view)
+    }
+
+    fn on_settings(
+        &mut self,
+        _: &Entity<SettingsWindow>,
+        event: &SettingsEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            SettingsEvent::Closed => self.close_overlay(Overlay::Settings, window, cx),
+            SettingsEvent::Look => self.follow_look(window, cx),
+            SettingsEvent::Mode => {
+                self.follow_look(window, cx);
+                let dark = is_dark(self.settings.read(cx), window.appearance());
+                let told =
+                    if dark { "Đã chuyển sang giao diện Tối" } else { "Đã chuyển sang giao diện Sáng" };
+                self.toast(told, ToastKind::Info, cx);
+            }
+            SettingsEvent::SplitInbox(on) => self.on_workspace(cx, |view, cx| view.ask_to_split(*on, cx)),
+            SettingsEvent::PreviewsOn => self.on_workspace(cx, |view, cx| view.ask_links_again(cx)),
+            SettingsEvent::PickDownloads => self.pick_downloads(cx),
+            SettingsEvent::FeedOff => self.on_workspace(cx, |view, cx| view.leave_feed(cx)),
+            SettingsEvent::ReloadStickers => {
+                let mut packs = 0;
+                self.on_workspace(cx, |view, cx| packs = view.reload_packs(cx));
+                let told = format!("Đã nạp {packs} bộ Sticker Pack tùy chỉnh từ custom_stickers.json");
+                self.toast(told, ToastKind::Info, cx);
+            }
+            SettingsEvent::LockHiddenChats => {
+                self.on_workspace(cx, |view, cx| view.lock_hidden(cx));
+                self.toast("Đã khoá lại các cuộc trò chuyện ẩn", ToastKind::Info, cx);
+            }
+            SettingsEvent::Missing => self.toast(MISSING, ToastKind::Info, cx),
+            SettingsEvent::Told(text) => self.toast(text.clone(), ToastKind::Info, cx),
+            SettingsEvent::Failed(text) => self.toast(text.clone(), ToastKind::Error, cx),
+        }
+    }
+
+    /// Ask for another folder for downloads. The answer counts even when the settings closed meanwhile.
+    fn pick_downloads(&mut self, cx: &mut Context<Self>) {
+        if self.picking_folder {
+            return;
+        }
+        self.picking_folder = true;
+        let (account, epoch) = (self.account(cx).map(str::to_owned), account_epoch());
+        let picked =
+            cx.background_spawn(async { pick_native_folder_dialog_result("Chọn thư mục lưu file tải về") });
+        cx.spawn(async move |shell, cx| {
+            let picked = picked.await;
+            let _ = shell.update(cx, |shell, cx| {
+                shell.picking_folder = false;
+                if shell.account(cx) != account.as_deref() || account_epoch() != epoch {
+                    return;
+                }
+                match picked {
+                    FolderPick::Picked(dir) => {
+                        let dir = dir.display().to_string();
+                        shell.toast(format!("Đã đổi thư mục lưu file: {dir}"), ToastKind::Info, cx);
+                        shell.settings.update(cx, |settings, cx| {
+                            settings.download_dir = dir;
+                            settings.save();
+                            cx.notify();
+                        });
+                    }
+                    FolderPick::LaunchFailed(error) => shell.toast(format!("⚠️ {error}"), ToastKind::Warning, cx),
+                    FolderPick::Cancelled => {}
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Draw everything in the colors, typeface, size and speed now set.
+    fn follow_look(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.apply_theme(window.appearance(), cx);
+        let settings = self.settings.read(cx);
+        let (zoom, font, slide) =
+            (settings.normalized_font_scale(), settings.font_family.clone(), toast_slide(settings));
+        theme::set_zoom(zoom, cx);
+        if self.font != font {
+            fonts::choose(&font, cx);
+            self.font = font;
+        }
+        self.toasts.update(cx, |toasts, _| toasts.slide = slide);
+    }
+
+    pub fn settings_window(&self) -> Option<&Entity<SettingsWindow>> {
+        self.settings_window.as_ref()
+    }
+
     fn close_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
         let held_focus = match overlay {
             Overlay::QuickSwitch => self.quick_switch.take().is_some(),
             Overlay::HiddenPin => self.hidden_pin.take().is_some(),
+            Overlay::Settings => {
+                let view = self.settings_window.take();
+                if let Some(workspace) = &self.workspace {
+                    workspace.update(cx, |view, cx| view.show_settings_open(false, cx));
+                }
+                view.is_some_and(|view| {
+                    view.update(cx, |view, cx| view.finish(cx));
+                    true
+                })
+            }
             _ => false,
         };
         if held_focus {
@@ -694,7 +870,7 @@ impl Shell {
     }
 
     fn search_chat(&mut self, _: &SearchChat, window: &mut Window, cx: &mut Context<Self>) {
-        if self.quick_switch.is_none() && self.hidden_pin.is_none() {
+        if self.quick_switch.is_none() && self.hidden_pin.is_none() && self.settings_window.is_none() {
             self.on_workspace(cx, |workspace, cx| workspace.toggle_chat_search(window, cx));
         }
     }
@@ -744,6 +920,7 @@ impl Shell {
                 Some(sheet.into_any_element())
             }
             Overlay::QuickSwitch => self.quick_switch.clone().map(IntoElement::into_any_element),
+            Overlay::Settings => self.settings_window.clone().map(IntoElement::into_any_element),
             Overlay::HiddenPin => self.hidden_pin.clone().map(IntoElement::into_any_element),
             _ => None,
         }
@@ -782,7 +959,7 @@ impl Shell {
     }
 
     fn step(&self, direction: Direction, unread_only: bool, cx: &mut Context<Self>) {
-        if self.quick_switch.is_none() && self.hidden_pin.is_none() {
+        if self.quick_switch.is_none() && self.hidden_pin.is_none() && self.settings_window.is_none() {
             self.on_workspace(cx, |workspace, cx| workspace.step(direction, unread_only, cx));
         }
     }
@@ -801,6 +978,11 @@ impl Shell {
 /// `None` when animations are off.
 fn animation_speed(settings: &AppSettings) -> Option<f32> {
     settings.animations_enabled.then(|| settings.normalized_animation_speed())
+}
+
+/// How long a new toast takes to appear; `None` without animations.
+fn toast_slide(settings: &AppSettings) -> Option<Duration> {
+    animation_speed(settings).map(|speed| Duration::from_secs_f32((TOAST_SLIDE / speed).max(TOAST_SLIDE_MIN)))
 }
 
 /// Tell the lock that somebody uses the mouse, wherever in the window.
@@ -867,6 +1049,7 @@ impl Render for Shell {
         div()
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::toggle_shortcut_sheet))
+            .on_action(cx.listener(Self::show_privacy))
             .on_action(cx.listener(Self::toggle_quick_switch))
             .on_action(cx.listener(Self::on_lock))
             .on_action(cx.listener(|shell, _: &PreviousThread, _, cx| shell.step(Direction::Prev, false, cx)))

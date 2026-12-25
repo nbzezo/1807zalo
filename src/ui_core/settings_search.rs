@@ -1,11 +1,12 @@
 //! Settings search by label and the settings save debouncer (P9b, U9). Pure logic, no UI framework
 //! dependency, so `tests/settings_search_regressions.rs` can check it directly.
 
+use super::lucide;
 use crate::vn_search::fold_vn_search;
 
-/// Settings tab a search result lives in; mirrors `gui::SettingsTab` (converted in `modals.rs`).
+/// Page of the settings window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SearchTab {
+pub enum SettingsTab {
     General,
     Account,
     Privacy,
@@ -22,7 +23,7 @@ pub enum SearchTab {
 /// One searchable settings row or section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettingsEntry {
-    pub tab: SearchTab,
+    pub tab: SettingsTab,
     /// Text exactly as drawn in the settings window; also the scroll target.
     pub label: &'static str,
     /// Extra words that find the entry without appearing in its label.
@@ -37,27 +38,56 @@ pub const NO_MATCH_TEXT: &str = "Không tìm thấy cài đặt phù hợp.";
 pub const SEARCH_LIMIT: usize = 12;
 
 /// Sidebar name of `tab`.
-pub fn tab_title(tab: SearchTab) -> &'static str {
+pub fn tab_title(tab: SettingsTab) -> &'static str {
     match tab {
-        SearchTab::General => "Cài đặt chung",
-        SearchTab::Account => "Tài khoản",
-        SearchTab::Privacy => "Quyền riêng tư",
-        SearchTab::Sync => "Đồng bộ tin nhắn",
-        SearchTab::Backup => "Sao lưu",
-        SearchTab::DataStorage => "Quản lý dữ liệu",
-        SearchTab::Appearance => "Giao diện",
-        SearchTab::Notifications => "Thông báo",
-        SearchTab::Messages => "Tin nhắn",
-        SearchTab::Utilities => "Tiện ích",
-        SearchTab::Update => "Cập nhật",
+        SettingsTab::General => "Cài đặt chung",
+        SettingsTab::Account => "Tài khoản",
+        SettingsTab::Privacy => "Quyền riêng tư",
+        SettingsTab::Sync => "Đồng bộ tin nhắn",
+        SettingsTab::Backup => "Sao lưu",
+        SettingsTab::DataStorage => "Quản lý dữ liệu",
+        SettingsTab::Appearance => "Giao diện",
+        SettingsTab::Notifications => "Thông báo",
+        SettingsTab::Messages => "Tin nhắn",
+        SettingsTab::Utilities => "Tiện ích",
+        SettingsTab::Update => "Cập nhật",
     }
 }
 
-const fn entry(tab: SearchTab, label: &'static str, keywords: &'static str) -> SettingsEntry {
+/// Sidebar of the settings window: groups of pages with their icons.
+pub const TAB_GROUPS: [&[(SettingsTab, &str)]; 3] = [
+    &[
+        (SettingsTab::General, lucide::SETTINGS),
+        (SettingsTab::Account, lucide::USER),
+        (SettingsTab::Privacy, lucide::LOCK),
+    ],
+    &[
+        (SettingsTab::Appearance, lucide::PAINTBRUSH),
+        (SettingsTab::Notifications, lucide::BELL),
+        (SettingsTab::Messages, lucide::MESSAGE_SQUARE),
+        (SettingsTab::Utilities, lucide::SLIDERS),
+    ],
+    &[
+        (SettingsTab::Sync, lucide::REFRESH),
+        (SettingsTab::Backup, lucide::SHIELD_CHECK),
+        (SettingsTab::DataStorage, lucide::FOLDER_OPEN),
+        (SettingsTab::Update, lucide::SPARKLES),
+    ],
+];
+
+/// Heading above the page of `tab`.
+pub fn page_title(tab: SettingsTab) -> &'static str {
+    match tab {
+        SettingsTab::Account => "Quản lý tài khoản",
+        tab => tab_title(tab),
+    }
+}
+
+const fn entry(tab: SettingsTab, label: &'static str, keywords: &'static str) -> SettingsEntry {
     SettingsEntry { tab, label, keywords }
 }
 
-use SearchTab as T;
+use SettingsTab as T;
 
 /// Every searchable label, in tab order then drawing order.
 pub const SETTINGS_INDEX: &[SettingsEntry] = &[

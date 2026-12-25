@@ -38,6 +38,20 @@ pub struct AutoReplyRule {
     pub scope: String,
 }
 
+impl AutoReplyRule {
+    /// Rule that a new file of rules starts with, switched off.
+    pub fn sample() -> Self {
+        Self {
+            id: "default_busy".into(),
+            keyword: "/busy".into(),
+            match_mode: default_match_mode(),
+            reply_text: "Hiện mình đang bận, mình sẽ phản hồi sớm nhé!".into(),
+            enabled: false,
+            scope: "direct".into(),
+        }
+    }
+}
+
 fn default_match_mode() -> String {
     "contains".into()
 }
