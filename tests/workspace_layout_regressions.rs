@@ -3,8 +3,10 @@
 //! to make room for the drawer.
 
 use zalo_rust::gui::responsive::{
-    conversation_list_max_width, drawer_docks, drawer_open_after_mode_change, drawer_placement,
-    info_drawer_width, DrawerPlacement, MAX_CONVERSATION_LIST_WIDTH, MIN_CHAT_WIDTH,
+    drawer_docks, drawer_open_after_mode_change, drawer_placement, info_drawer_width, DrawerPlacement,
+};
+use zalo_rust::ui_core::workspace_layout::{
+    conversation_list_max_width, MAX_CONVERSATION_LIST_WIDTH, MIN_CHAT_WIDTH,
 };
 
 const RAIL_COLLAPSED: f32 = 62.0;

@@ -156,14 +156,17 @@ fn clipboard_screenshot_and_legacy_avatar_use_the_owner_folder() {
     assert!(shot.contains("finalize_clipboard_rgba_image(&origin.uin,"), "{shot}");
     assert!(squash(&src("src/gui.rs")).contains("read_clipboard_image_to_png(&self.user_uin)"));
 
-    let t = src("src/gui/theme.rs");
-    assert!(!t.contains("account_manager::media_cache_dir()"), "legacy avatar probe follows the scope");
+    let t = src("src/app_core/textures.rs");
+    for s in [&t, &src("src/gui/theme.rs")] {
+        assert!(!s.contains("account_manager::media_cache_dir()"), "legacy avatar probe follows the scope");
+    }
     assert!(squash(&t).contains("owner_media_cache_dir(&scope.account_id)"));
 }
 
 #[test]
 fn every_gui_fetch_carries_the_gui_media_scope() {
     for path in [
+        "src/app_core/textures.rs",
         "src/gui.rs",
         "src/gui/modals.rs",
         "src/gui/theme.rs",

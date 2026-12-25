@@ -41,7 +41,7 @@ use crate::ui_core::login::{
 };
 use crate::ui_core::{
     a11y, appearance, count_pill, date_pick, focus, lucide, mention_draft, navigation, note_board, overlay, popup_state,
-    settings_search, task_board, task_quick_add, thread_row, title_bar, toast, tokens, type_scale,
+    settings_search, task_board, task_quick_add, thread_row, title_bar, toast, tokens, type_scale, workspace_layout,
 };
 use crate::chat::{ChatMessage, Thread};
 use crate::unread::{advance_thread_read_point, collect_fresh_incoming_unread, unread_counts_from_read_points};
@@ -2087,25 +2087,13 @@ impl ZaloGuiApp {
                 }
             }
         }
-        let friend_ids: HashSet<String> = threads
-            .iter()
-            .filter(|t| !t.is_group && t.presentation.is_friend == Some(true))
-            .map(|t| t.id.clone())
-            .collect();
+        let friend_ids = crate::app_core::model::stored_list::friend_ids(&threads);
         crate::unread::reconcile_muted_threads_with_threads(
             &mut loaded_settings.muted_threads,
             &threads,
             now_ts,
         );
-        crate::chat::apply_pinned_threads(&mut threads, &loaded_settings.pinned_threads);
-        for t in threads.iter_mut() {
-            crate::unread::apply_muted_settings_to_thread(
-                &loaded_settings.muted_threads,
-                t,
-                now_ts,
-            );
-        }
-        crate::chat::deduplicate_threads(&mut threads, None);
+        crate::app_core::model::stored_list::apply_settings(&mut threads, &loaded_settings, now_ts);
         if let Ok(mut watch) = VANISH_THREADS.lock() {
             *watch = (
                 user_uin.clone(),
@@ -3707,25 +3695,11 @@ impl ZaloGuiApp {
 
     /// Search messages in SQLite on a background thread; the result comes back as an event.
     pub(super) fn start_message_search(&self, ctx: &egui::Context, query: String) {
-        let db = crate::store::db_path_for_account(&self.user_uin);
         let uin = self.user_uin.clone();
         let tx = self.event_tx.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let parsed = crate::store::parse_search_query(&query);
-            let hits = crate::store::MessageStore::open_no_migrate(&db)
-                .and_then(|st| st.search_messages_advanced(&parsed, crate::message_search::MAX_HITS))
-                .map(|rows| {
-                    rows.into_iter()
-                        .map(|sm| crate::message_search::DbHit {
-                            thread_id: sm.thread_id,
-                            msg_id: sm.msg_id,
-                            text: sm.text,
-                            ts: sm.ts,
-                        })
-                        .collect()
-                })
-                .map_err(|e| e.to_string());
+            let hits = crate::message_search::search_store(&uin, &query);
             let _ = tx.send(GuiEvent::MessageSearchDone { uin, query, hits });
             ctx.request_repaint();
         });
@@ -5917,7 +5891,7 @@ impl ZaloGuiApp {
                 self.finish_windows_quit(ctx);
                 return EventFlow::Stop;
             }
-            GuiEvent::StartupThreadsLoaded { .. } | GuiEvent::SyncThreadsUpdated { .. } => {}
+            GuiEvent::StartupThreadsLoaded { .. } | GuiEvent::SyncThreadsUpdated { .. } | GuiEvent::StoredListLoaded(_) => {}
             GuiEvent::AroundMessageLoaded { request, outcome } => {
                 self.on_around_message_loaded(ctx, request, outcome);
             }

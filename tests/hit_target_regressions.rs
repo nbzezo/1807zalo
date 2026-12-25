@@ -2,7 +2,8 @@
 //! but their clickable area grows to 24x24 around the same center.
 
 use eframe::egui::{pos2, vec2, Rect};
-use zalo_rust::gui::responsive::{min_hit_rect, MIN_HIT_TARGET};
+use zalo_rust::gui::responsive::min_hit_rect;
+use zalo_rust::ui_core::control_metrics::MIN_HIT_TARGET;
 
 #[test]
 fn minimum_target_is_the_wcag_aa_size() {

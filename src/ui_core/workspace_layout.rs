@@ -1,0 +1,134 @@
+//! Widths of the main window's columns and of the filter tabs above the conversation list.
+
+use super::control_metrics::MIN_HIT_TARGET;
+
+/// Narrowest chat column the workspace keeps when the Info Drawer docks beside it.
+///
+/// At this width a bubble (72 % of the column) still reaches about 300 px and the composer
+/// toolbar fits on one row.
+pub const MIN_CHAT_WIDTH: f32 = 440.0;
+/// Upper bound for the user-resizable conversation list.
+pub const MAX_CONVERSATION_LIST_WIDTH: f32 = 420.0;
+
+/// Widest the conversation list may be dragged while the chat keeps [`MIN_CHAT_WIDTH`].
+///
+/// Never returns less than `list_min_w`, so on small windows the list keeps its minimum and the
+/// chat takes what is left.
+pub fn conversation_list_max_width(screen_w: f32, rail_w: f32, list_min_w: f32) -> f32 {
+    let min_w = if list_min_w.is_finite() { list_min_w.max(0.0) } else { 0.0 };
+    let room = screen_w - rail_w - MIN_CHAT_WIDTH;
+    if !room.is_finite() {
+        return min_w;
+    }
+    room.min(MAX_CONVERSATION_LIST_WIDTH).max(min_w)
+}
+
+/// Width breakpoints of the chat workspace for one frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkspaceBreakpoints {
+    /// Narrower than 880 pt: the navigation stays an icon rail.
+    pub is_compact_w: bool,
+    /// Narrower than 620 pt: the tightest layout.
+    pub is_narrow_w: bool,
+    /// The conversation list shows as a 68 pt rail of avatars.
+    pub sidebar_is_rail: bool,
+    /// The user collapsed the labeled navigation on a window wide enough to expand it.
+    pub nav_can_expand: bool,
+    /// The labeled navigation should be shown (target of its slide animation).
+    pub wide_target: bool,
+}
+
+/// Breakpoints for `screen_w`, given the user's collapse choices for the list and navigation.
+pub fn workspace_breakpoints(screen_w: f32, sidebar_collapsed: bool, nav_collapsed: bool) -> WorkspaceBreakpoints {
+    let is_compact_w = screen_w < 880.0;
+    let is_narrow_w = screen_w < 620.0;
+    WorkspaceBreakpoints {
+        is_compact_w,
+        is_narrow_w,
+        sidebar_is_rail: is_narrow_w || sidebar_collapsed,
+        nav_can_expand: !is_compact_w && nav_collapsed,
+        wide_target: !is_compact_w && !nav_collapsed,
+    }
+}
+
+/// Panel id and width limits of the conversation list.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ConversationSidebarWidths {
+    /// The rail and the full list use separate panel ids so each keeps its own width.
+    pub id: &'static str,
+    pub min_w: f32,
+    /// Never below `min_w`.
+    pub max_w: f32,
+    pub default_w: f32,
+}
+
+/// Width limits of the conversation list beside a navigation `left_rail_w` pt wide.
+pub fn conversation_sidebar_widths(
+    screen_w: f32,
+    sidebar_is_rail: bool,
+    left_rail_w: f32,
+) -> ConversationSidebarWidths {
+    let (id, min_w, max_w) = if sidebar_is_rail {
+        ("conversation_sidebar_narrow", 68.0_f32, 68.0_f32)
+    } else {
+        let min_w = (screen_w * 0.28).clamp(200.0, 240.0);
+        let max_w = conversation_list_max_width(screen_w, left_rail_w, min_w);
+        ("conversation_sidebar", min_w, max_w)
+    };
+    let safe_max_w = max_w.max(min_w);
+    let default_w = if sidebar_is_rail { 68.0_f32 } else { (screen_w * 0.30).clamp(min_w, safe_max_w) };
+    ConversationSidebarWidths { id, min_w, max_w: safe_max_w, default_w }
+}
+
+/// Width of the "…" button that ends the conversation filter tabs.
+pub const FILTER_TABS_MORE_W: f32 = MIN_HIT_TARGET;
+
+/// Conversation filter tabs drawn on the row and the ones listed in the "…" menu, as indices
+/// into the widths given, both in display order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterTabsFit {
+    pub visible: Vec<usize>,
+    pub overflowed: Vec<usize>,
+}
+
+/// Choose which filter tabs fit whole in `avail_w`. Tabs leave from the end of the row, but the
+/// `active` one always stays, so the current filter is never hidden in the menu.
+pub fn filter_tabs_fit(avail_w: f32, widths: &[f32], gap: f32, active: usize) -> FilterTabsFit {
+    let avail_w = if avail_w.is_finite() { avail_w } else { 0.0 };
+    let mut visible: Vec<usize> = (0..widths.len()).collect();
+    let mut overflowed: Vec<usize> = Vec::new();
+    loop {
+        let tabs_w: f32 = visible.iter().filter_map(|i| widths.get(*i)).sum();
+        let more_w = if overflowed.is_empty() { 0.0 } else { FILTER_TABS_MORE_W + gap };
+        let used = tabs_w + visible.len().saturating_sub(1) as f32 * gap + more_w;
+        if used <= avail_w {
+            break;
+        }
+        let Some(last) = visible.iter().rposition(|i| *i != active) else { break };
+        overflowed.insert(0, visible.remove(last));
+    }
+    FilterTabsFit { visible, overflowed }
+}
+
+/// Font size of the filter tabs and the gap between them, for a row `avail_w` wide. `split` is the
+/// priority inbox, which has one tab more.
+pub fn filter_tab_metrics(avail_w: f32, split: bool) -> (f32, f32) {
+    match (split, avail_w) {
+        (true, w) if w < 225.0 => (11.5, 5.0),
+        (true, w) if w < 275.0 => (12.0, 7.0),
+        (true, w) if w < 320.0 => (12.5, 8.0),
+        (true, _) => (12.5, 12.0),
+        (false, w) if w < 280.0 => (12.5, 10.0),
+        (false, _) => (12.5, 14.0),
+    }
+}
+
+/// Room for the filter tabs in a row `avail_w` wide; the number of pinned conversations follows
+/// them when there is one.
+pub fn filter_tabs_room(avail_w: f32, has_pinned: bool) -> f32 {
+    if has_pinned {
+        (avail_w - 64.0).max(120.0)
+    } else {
+        avail_w
+    }
+}

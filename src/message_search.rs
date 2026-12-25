@@ -115,6 +115,19 @@ impl MessageSearch {
     }
 }
 
+/// Search the stored messages of account `uin`.
+///
+/// # Errors
+/// Returns the text of the SQLite error.
+pub fn search_store(uin: &str, query: &str) -> Result<Vec<DbHit>, String> {
+    let parsed = crate::store::parse_search_query(query);
+    let hit = |m: crate::store::StoredMessage| DbHit { thread_id: m.thread_id, msg_id: m.msg_id, text: m.text, ts: m.ts };
+    crate::store::MessageStore::open_no_migrate(&crate::store::db_path_for_account(uin))
+        .and_then(|store| store.search_messages_advanced(&parsed, MAX_HITS))
+        .map(|rows| rows.into_iter().map(hit).collect())
+        .map_err(|e| e.to_string())
+}
+
 /// Whether a listed row `(thread_id, msg_id, text)` is the message `hit`: same thread and id,
 /// or same thread and text when either id is unknown. Equal texts in two threads are two hits.
 pub fn same_message(listed: (&str, &str, &str), hit: &DbHit) -> bool {

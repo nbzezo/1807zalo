@@ -111,20 +111,6 @@ pub(crate) fn compute_compact_drawer_width(screen_w: f32) -> f32 {
     super::responsive::info_drawer_width(screen_w)
 }
 
-/// Computes exact pixels reserved on the right side of a sidebar thread row header.
-pub(crate) fn compute_thread_row_reserved_right(
-    time_w: f32,
-    is_pinned: bool,
-    is_muted: bool,
-) -> f32 {
-    if !time_w.is_finite() || time_w <= 0.0 {
-        return 14.0;
-    }
-    let pin_w = if is_pinned { 16.0 } else { 0.0 };
-    let mute_w = if is_muted { 16.0 } else { 0.0 };
-    9.0 + time_w + 10.0 + pin_w + mute_w + 6.0
-}
-
 pub(super) fn fit_text_to_width(ui: &egui::Ui, text: &str, font: &FontId, max_w: f32) -> String {
     let normalized = crate::text_norm::nfc(text);
     let text: &str = &normalized;
@@ -215,13 +201,13 @@ impl ZaloGuiApp {
         // Responsive breakpoints based on live viewport width
         let screen_rect = ctx.content_rect();
         let screen_w = screen_rect.width();
-        let super::responsive::WorkspaceBreakpoints {
+        let workspace_layout::WorkspaceBreakpoints {
             is_narrow_w,
             sidebar_is_rail,
             nav_can_expand,
             wide_target,
             ..
-        } = super::responsive::workspace_breakpoints(
+        } = workspace_layout::workspace_breakpoints(
             screen_w,
             self.sidebar_collapsed,
             self.settings.nav_collapsed,
@@ -253,7 +239,7 @@ impl ZaloGuiApp {
             return;
         }
         // 2. CONVERSATION LIST SIDEBAR (Responsive width, auto-adapts on resize)
-        let widths = super::responsive::conversation_sidebar_widths(screen_w, sidebar_is_rail, left_rail_w);
+        let widths = workspace_layout::conversation_sidebar_widths(screen_w, sidebar_is_rail, left_rail_w);
         self.render_conversation_sidebar(root, pal, frame, widths);
 
         let sel = self.chat_selection();
@@ -890,11 +876,11 @@ impl ZaloGuiApp {
         root: &mut egui::Ui,
         pal: &ThemePalette,
         frame: WorkspaceFrame,
-        widths: super::responsive::ConversationSidebarWidths,
+        widths: workspace_layout::ConversationSidebarWidths,
     ) {
         let ctx = &root.ctx().clone();
         let WorkspaceFrame { density, is_narrow_w, sidebar_is_rail, .. } = frame;
-        let super::responsive::ConversationSidebarWidths {
+        let workspace_layout::ConversationSidebarWidths {
             id: sidebar_id,
             min_w: sidebar_min_w,
             max_w: sidebar_safe_max_w,
@@ -1279,38 +1265,14 @@ impl ZaloGuiApp {
                             ui.horizontal(|ui| {
                                 let split_enabled = self.settings.split_priority_inbox;
                                 let avail_tab_w = ui.available_width();
-                                let compact_tabs = split_enabled && avail_tab_w < 275.0;
-                                let ultra_compact_tabs = split_enabled && avail_tab_w < 225.0;
-                                let tab_font_size = if ultra_compact_tabs {
-                                    11.5
-                                } else if compact_tabs {
-                                    12.0
-                                } else {
-                                    12.5
-                                };
-                                ui.spacing_mut().item_spacing = Vec2::new(
-                                    if ultra_compact_tabs {
-                                        5.0
-                                    } else if compact_tabs {
-                                        7.0
-                                    } else if split_enabled {
-                                        if avail_tab_w < 320.0 { 8.0 } else { 12.0 }
-                                    } else if avail_tab_w < 280.0 {
-                                        10.0
-                                    } else {
-                                        14.0
-                                    },
-                                    4.0,
-                                );
+                                let (tab_font_size, tab_gap) =
+                                    workspace_layout::filter_tab_metrics(avail_tab_w, split_enabled);
+                                ui.spacing_mut().item_spacing = Vec2::new(tab_gap, 4.0);
                                 let inbox = self.inbox();
                                 let tab_defs = inbox.tabs();
                                 let pinned_cnt = inbox.pinned_count();
                                 let no_group = inbox.has_no_group();
-                                let tabs_avail_w = if pinned_cnt > 0 {
-                                    (avail_tab_w - 64.0).max(120.0)
-                                } else {
-                                    avail_tab_w
-                                };
+                                let tabs_avail_w = workspace_layout::filter_tabs_room(avail_tab_w, pinned_cnt > 0);
                                 let tabs: Vec<FilterTab> = tab_defs
                                     .into_iter()
                                     .map(|(filter, label, badge_unread)| {
@@ -1355,7 +1317,7 @@ impl ZaloGuiApp {
                                 let tab_widths: Vec<f32> = tabs.iter().map(|t| t.total_w).collect();
                                 let active_tab =
                                     tabs.iter().position(|t| t.filter == self.thread_filter).unwrap_or(0);
-                                let tabs_fit = super::responsive::filter_tabs_fit(
+                                let tabs_fit = workspace_layout::filter_tabs_fit(
                                     tabs_avail_w,
                                     &tab_widths,
                                     ui.spacing().item_spacing.x,
@@ -1976,7 +1938,7 @@ impl ZaloGuiApp {
                                         .x
                                     })
                                 };
-                                let reserved_right = compute_thread_row_reserved_right(
+                                let reserved_right = thread_row::reserved_right(
                                     tw,
                                     is_pinned_cloud,
                                     is_muted,
@@ -11512,7 +11474,7 @@ const HEADER_TAG_PAD_X: i8 = 6;
 /// tells that a tab inside the menu has unread messages.
 fn filter_tabs_more_button(ui: &mut egui::Ui, pal: &ThemePalette, unread: bool) -> egui::Response {
     let (rect, resp) =
-        ui.allocate_exact_size(Vec2::new(super::responsive::FILTER_TABS_MORE_W, 26.0), Sense::click());
+        ui.allocate_exact_size(Vec2::new(workspace_layout::FILTER_TABS_MORE_W, 26.0), Sense::click());
     let center = Pos2::new(rect.center().x, rect.top() + 8.0);
     let col = if resp.hovered() { pal.text_primary } else { pal.text_secondary };
     for dx in [-5.0_f32, 0.0, 5.0] {

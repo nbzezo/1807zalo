@@ -199,6 +199,11 @@ pub mod fixed {
 
     pub const REACTION_PINK: Rgb = [0xEC, 0x48, 0x99];
 
+    /// Group picture made of members' photos: the disc behind them and the count of the others.
+    pub const GROUP_PICTURE: Rgb = [26, 30, 38];
+    pub const GROUP_MORE: Rgb = [52, 60, 76];
+    pub const GROUP_MORE_TEXT: Rgb = [220, 228, 242];
+
     /// Conversation label categories, in menu order; unknown labels use the last hue.
     pub const LABELS: [(&str, Rgb); 6] = crate::labels::DEFAULT_LABELS;
 

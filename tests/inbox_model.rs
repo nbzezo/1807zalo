@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use zalo_rust::app_core::model::inbox::{
     self, is_phone_query, matches_hidden_pin, stranger_box_place, Inbox, Labels, ListCache, ListQuery, ThreadFilter,
 };
+use zalo_rust::app_core::model::stored_list::{apply_settings, friend_ids};
 use zalo_rust::app_core::model::threads::ThreadDataState;
 use zalo_rust::app_core::settings::{AppSettings, ChatFolder};
 use zalo_rust::chat::{ArchivedMembershipState, ChatMessage, Thread};
@@ -372,4 +373,20 @@ fn reading_a_conversation_drops_its_marks_and_reports_it_once() {
     assert_eq!((report.is_group, report.newest.as_str()), (false, "1700000100"));
     data.seen_sent.insert("an".into(), report.newest);
     assert!(data.seen_report("an").is_none());
+}
+
+#[test]
+fn a_stored_list_takes_the_pins_and_mutes_of_the_settings_once() {
+    let thread = |id: &str, friend| {
+        let mut thread = Thread { id: id.into(), name: format!("Tên {id}"), ..Thread::default() };
+        thread.presentation.is_friend = friend;
+        thread
+    };
+    let mut threads = vec![thread("1", Some(true)), thread("2", None), thread("2", None), thread("3", Some(false))];
+    let settings = serde_json::json!({ "pinned_threads": ["3"], "muted_threads": { "2": -1 } });
+    apply_settings(&mut threads, &serde_json::from_value(settings).unwrap(), 1000);
+    let pinned: Vec<_> = threads.iter().filter(|t| t.presentation.pinned).map(|t| t.id.as_str()).collect();
+    let muted: Vec<_> = threads.iter().filter(|t| t.unread.muted).map(|t| t.id.as_str()).collect();
+    assert_eq!((threads.len(), pinned, muted), (3, vec!["3"], vec!["2"]));
+    assert_eq!(friend_ids(&threads), HashSet::from(["1".to_owned()]));
 }

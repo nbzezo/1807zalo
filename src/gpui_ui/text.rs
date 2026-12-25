@@ -1,9 +1,9 @@
 //! Text styles: roles of the shared type scale and icons of the Lucide font.
 
-use gpui::{div, Div, FontWeight, ParentElement, SharedString, Styled};
+use gpui::{div, Div, FontWeight, ParentElement, SharedString, Styled, Window};
 
 use super::fonts;
-use super::theme::pt;
+use super::theme::{pt, pt_px};
 use crate::ui_core::type_scale::{self, TextRole};
 
 pub trait TextRoleExt: Styled {
@@ -26,9 +26,22 @@ pub trait TextRoleExt: Styled {
 
 impl<T: Styled> TextRoleExt for T {}
 
+/// Width in points of a line of text, in the font of the element being drawn.
+pub(super) fn text_width(text: impl Into<SharedString>, size: f32, window: &Window) -> f32 {
+    let text = text.into();
+    let run = window.text_style().to_run(text.len());
+    let line = window.text_system().shape_line(text, pt_px(size, window), &[run], None);
+    line.width / pt_px(1.0, window)
+}
+
 /// How far icons sit above the middle of their box, relative to their size. egui centers the text
 /// line around an icon, not the glyph, and the interface keeps that look.
 const ICON_RISE: f32 = 0.1325;
+
+/// A sign of the text font that stands for an icon ("«"), `size` points high.
+pub fn sign(text: &'static str, size: f32) -> Div {
+    div().sized_text(size).child(text)
+}
 
 /// One Lucide glyph, centered in a square of `size` points. It takes the text color around it.
 pub fn icon(glyph: impl Into<SharedString>, size: f32) -> Div {

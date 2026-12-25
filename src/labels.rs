@@ -4,6 +4,8 @@ use anyhow::{bail, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
 
+use crate::app_core::settings::AppSettings;
+
 pub const DEFAULT_LABELS: [(&str, [u8; 3]); 6] = [
     ("Khách hàng", [0xEF, 0x44, 0x44]),
     ("Gia đình", [0x22, 0xC5, 0x5E]),
@@ -311,6 +313,30 @@ impl<'a> Labels<'a> {
         )?;
         tx.commit()?;
         Ok(())
+    }
+}
+
+/// The labels of an account and what they are attached to.
+#[derive(Debug, Default)]
+pub struct LabelSet {
+    pub catalog: Vec<Label>,
+    /// Label ids by conversation id.
+    pub threads: HashMap<String, Vec<i64>>,
+    /// Label ids by folder name.
+    pub folders: HashMap<String, Vec<i64>>,
+}
+
+impl LabelSet {
+    /// Read the labels of `account`, after taking over the ones older versions kept in `settings`.
+    pub fn load(conn: &Connection, account: &str, settings: &AppSettings) -> Result<Self> {
+        let labels = Labels::new(conn, account)?;
+        let folders: Vec<_> = settings.chat_folders.iter().map(|f| (f.name.clone(), f.labels.clone())).collect();
+        labels.migrate_legacy(&settings.thread_labels, &folders)?;
+        Ok(Self {
+            catalog: labels.list()?,
+            threads: labels.links(LabelTarget::Thread)?,
+            folders: labels.links(LabelTarget::Folder)?,
+        })
     }
 }
 

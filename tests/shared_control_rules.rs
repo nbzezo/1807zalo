@@ -84,3 +84,23 @@ fn title_bar_hints_say_what_the_buttons_will_do() {
 fn a_window_hides_only_while_a_tray_shows_the_icon() {
     assert!(!zalo_rust::app_core::tray::can_hide_window(), "no tray was started");
 }
+
+#[test]
+fn a_group_picture_counts_the_members_it_leaves_out() {
+    use zalo_rust::ui_core::avatar::{photo_url, GroupPicture};
+
+    assert!(GroupPicture::parse(Some("https://example.invalid/a.jpg")).is_none(), "a photo of its own");
+    assert!(GroupPicture::parse(Some("multi:3;An|;Bình|")).is_none(), "nobody has a photo");
+    let places = |raw: &str| {
+        let layout = GroupPicture::parse(Some(raw)).unwrap().layout(20.0);
+        let mut shown: Vec<_> = layout.members.iter().map(|(index, _)| *index).collect();
+        shown.sort_unstable();
+        (shown, layout.more.map(|(text, _)| text))
+    };
+    assert_eq!(places("multi:2;An|u1;Bình|u2"), (vec![0, 1], None));
+    assert_eq!(places("multi:3;An|u1;Bình|u2;Chi|u3"), (vec![0, 1, 2], None));
+    assert_eq!(places("multi:4;An|u1;Bình|;Chi|u3;Dung|u4"), (vec![0, 1, 2, 3], None));
+    assert_eq!(places("multi:12;An|u1;Bình|u2;Chi|u3;Dung|u4"), (vec![0, 1, 2], Some("+9".to_owned())));
+    assert_eq!(places("multi:200;An|u1;Bình|u2;Chi|u3;Dung|u4").1.as_deref(), Some("99+"));
+    assert_eq!(photo_url(Some("multi:2;An|u1;Bình|u2")), None);
+}

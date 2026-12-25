@@ -18,6 +18,7 @@ use super::main_window;
 use super::text::{icon, TextRoleExt};
 use super::theme::{palette, pt, pt_px, view_size, white, Palette};
 use crate::app_core::app_icon::APP_ICON_SMALL_PNG;
+use crate::text_norm::truncate_chars;
 use crate::ui_core::title_bar::{
     close_hint, lock_hint, maximize_hint, CAPTION_WIDTH, COMPACT_BELOW, HEIGHT, MINIMIZE_HINT, THEME_HINT, TOOL_WIDTH,
 };
@@ -33,6 +34,8 @@ static LOGO: LazyLock<Arc<Image>> =
 
 #[derive(IntoElement)]
 pub(super) struct TitleBar {
+    /// Name of the signed-in account, unless the app is locked.
+    pub account: Option<String>,
     /// Whether the close button keeps the app in the tray.
     pub to_tray: bool,
     pub on_theme: ClickHandler,
@@ -67,7 +70,7 @@ impl RenderOnce for TitleBar {
             .h(pt(HEIGHT))
             .bg(pal.bg_app)
             .child(edge)
-            .child(drag_area(&pal, window, cx))
+            .child(drag_area(self.account.as_deref(), &pal, window, cx))
             .children(lock)
             .child(theme)
             .when(draws_buttons(window), |bar| {
@@ -100,7 +103,7 @@ fn draws_buttons(window: &Window) -> bool {
 
 /// Logo and name; dragging here moves the window and a double click maximizes it. Windows does both
 /// itself in an area marked as a caption.
-fn drag_area(pal: &Palette, window: &mut Window, cx: &mut App) -> impl IntoElement {
+fn drag_area(account: Option<&str>, pal: &Palette, window: &mut Window, cx: &mut App) -> impl IntoElement {
     let compact = view_size(window).0 < COMPACT_BELOW;
     let area = div()
         .id("title-drag")
@@ -121,6 +124,15 @@ fn drag_area(pal: &Palette, window: &mut Window, cx: &mut App) -> impl IntoEleme
                     .text_color(pal.text_secondary)
                     .child(concat!("v", env!("CARGO_PKG_VERSION"))),
             )
+            .children(account.filter(|name| !name.is_empty()).map(|name| {
+                div()
+                    .pl(pt(13.0))
+                    .min_w_0()
+                    .truncate()
+                    .role_text(TextRole::Label)
+                    .text_color(pal.text_secondary)
+                    .child(format!("·  {}", truncate_chars(name, 18)))
+            }))
         })
         .window_control_area(WindowControlArea::Drag);
     if cfg!(windows) {

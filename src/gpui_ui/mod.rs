@@ -6,6 +6,7 @@ pub mod components;
 pub mod fonts;
 pub mod launch;
 mod main_window;
+mod pictures;
 pub mod shell;
 mod shortcut_sheet;
 pub mod shortcuts;

@@ -7,7 +7,7 @@ use gpui::{point, px, rems, App, BoxShadow, Global, Hsla, Pixels, Rems, Window};
 use gpui_component::{window_paddings, Theme, ThemeMode};
 
 use crate::ui_core::palette::{PaletteColor, ThemePalette};
-use crate::ui_core::tokens::Rgba;
+use crate::ui_core::tokens::{Rgb, Rgba};
 
 /// The neutral palette of [`crate::ui_core::palette`] in GPUI colors.
 pub type Palette = ThemePalette<Hsla>;
@@ -76,6 +76,11 @@ fn caret(pal: &Palette) -> Hsla {
     Hsla::from_rgba(if pal.is_dark { [192, 222, 255, 255] } else { [0, 83, 125, 255] })
 }
 
+/// Opaque color of a fixed token.
+pub(super) fn solid([r, g, b]: Rgb) -> Hsla {
+    Hsla::from_rgba([r, g, b, u8::MAX])
+}
+
 pub(super) fn white() -> Hsla {
     Hsla::from_rgba([255; 4])
 }
@@ -93,6 +98,11 @@ pub(super) fn hovered_fill(pal: &Palette, fill: Hsla) -> Hsla {
 /// Background tint of a destructive row or a status badge.
 pub(super) fn soft_tint(pal: &Palette, accent: Hsla) -> Hsla {
     accent.opacity(if pal.is_dark { 0.14 } else { 0.08 })
+}
+
+/// Outline of a tinted chip.
+pub(super) fn soft_stroke(pal: &Palette, accent: Hsla) -> Hsla {
+    accent.opacity(if pal.is_dark { 0.42 } else { 0.30 })
 }
 
 /// Width and height of the window in points, without the shadow it draws around itself on Linux.

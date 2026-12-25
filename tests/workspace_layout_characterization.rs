@@ -2,7 +2,7 @@
 //! of `render_chat_workspace` into `gui::responsive`, give the same values as the inline code
 //! they replaced. `old_*` below are verbatim copies of that inline code (main @ ac14394).
 
-use zalo_rust::gui::responsive::{
+use zalo_rust::ui_core::workspace_layout::{
     conversation_list_max_width, conversation_sidebar_widths, workspace_breakpoints,
     ConversationSidebarWidths, WorkspaceBreakpoints,
 };

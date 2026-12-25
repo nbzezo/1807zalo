@@ -6,6 +6,7 @@ use std::time::Duration;
 use gpui::{point, px, AppContext, Entity, Modifiers, TestAppContext, VisualTestContext};
 use gpui_component::Root;
 use zalo_rust::app_core::model::lock::LockModel;
+use zalo_rust::app_core::model::stored_list::Account;
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_lock::AppLockConfig;
 use zalo_rust::gpui_ui::bridge::event_channel;
@@ -24,7 +25,7 @@ fn open_shell(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext
         let (_, source) = event_channel();
         let start = Start {
             settings: AppSettings::default(),
-            account: Some("1000000000001".into()),
+            account: Some(Account { uin: "1000000000001".into(), ..Account::default() }),
             lock: LockModel::new(AppLockConfig::default(), false, false, 0),
             has_accounts: true,
         };

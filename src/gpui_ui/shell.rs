@@ -5,33 +5,35 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    canvas, div, AnyElement, App, AppContext, Context, DispatchPhase, Entity, FocusHandle, InteractiveElement,
+    canvas, div, AnyElement, App, AppContext, Context, DispatchPhase, Empty, Entity, FocusHandle, InteractiveElement,
     IntoElement, KeyDownEvent, MouseDownEvent, MouseEvent, MouseMoveEvent, ParentElement, Render, ScrollEvent, Styled,
     Subscription, Task, Window, WindowAppearance,
 };
 
 use super::bridge::{self, EventSource};
 use super::components::floating_window::FloatingWindow;
-use super::components::notice::empty_state;
 use super::components::press::ClickHandler;
-use super::shortcuts::{Lock, ToggleShortcutSheet};
+use super::shortcuts::{Lock, NextThread, NextUnread, OpenPage, PreviousThread, PreviousUnread, ToggleShortcutSheet};
 use super::theme::{self, palette};
 use super::title_bar::TitleBar;
 use super::toasts::Toasts;
 use super::views::lock::{LockEvent, LockView};
 use super::views::login::{LoginEvent, LoginView};
-use super::{main_window, shortcut_sheet};
+use super::views::workspace::{Workspace, WorkspaceEvent};
+use super::{main_window, pictures, shortcut_sheet};
 use crate::account_bind;
 use crate::account_manager::{account_epoch, has_any_saved_credentials};
 use crate::app_core::events::{accept_login_attempt_event, GuiEvent};
 use crate::app_core::model::lock::LockModel;
+use crate::app_core::model::stored_list::{Account, StoredList};
 use crate::app_core::settings::AppSettings;
+use crate::app_core::textures::set_backup_media_scope;
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
 use crate::login::unix_now;
 use crate::login_attempt::ATTEMPTS;
-use crate::ui_core::lucide;
-use crate::ui_core::navigation::CHEAT_SHEET_TITLE;
+use crate::ui_core::navigation::{Direction, CHEAT_SHEET_TITLE};
 use crate::ui_core::overlay::{Overlay, OverlayStack};
+use crate::ui_core::thread_row::window_title;
 use crate::ui_core::title_bar::LOCK_NEEDS_LOGIN;
 use crate::ui_core::toast::ToastKind;
 
@@ -42,20 +44,25 @@ const TOAST_SLIDE_MIN: f32 = 0.05;
 /// How often the lock looks at the clocks.
 const LOCK_CLOCK: Duration = Duration::from_secs(5);
 
+/// Said instead of doing what only the egui frontend can.
+const MISSING: &str = "Màn hình này chưa có trên giao diện mới";
+
 /// What the app knows when its window opens.
 pub struct Start {
     pub settings: AppSettings,
-    /// Id of the account the last session left signed in.
-    pub account: Option<String>,
+    /// The account the last session left signed in.
+    pub account: Option<Account>,
     pub lock: LockModel,
     /// Whether this device keeps an account the lock could protect.
     pub has_accounts: bool,
 }
 
 pub struct Shell {
-    settings: AppSettings,
-    /// Id of the signed-in account.
-    account: Option<String>,
+    settings: Entity<AppSettings>,
+    /// Shown while somebody is signed in.
+    workspace: Option<Entity<Workspace>>,
+    /// The stored conversations of an account that is still being opened.
+    early_list: Option<Box<StoredList>>,
     /// Shown while nobody is signed in.
     login: Option<Entity<LoginView>>,
     lock: Entity<LockView>,
@@ -78,7 +85,7 @@ impl Shell {
     pub fn new(start: Start, source: EventSource, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let Start { settings, account, lock, has_accounts } = start;
         let appearance = cx.observe_window_appearance(window, |shell, window, cx| {
-            apply_theme(&shell.settings, window.appearance(), cx);
+            shell.apply_theme(window.appearance(), cx);
         });
         apply_theme(&settings, window.appearance(), cx);
         let slide =
@@ -99,8 +106,9 @@ impl Shell {
             }
         });
         let mut shell = Self {
-            settings,
-            account,
+            settings: cx.new(|_| settings),
+            workspace: None,
+            early_list: None,
             login: None,
             lock,
             has_accounts,
@@ -112,8 +120,11 @@ impl Shell {
             _tasks: [bridge::pump(source, Self::on_event, window, cx), clock],
             _subscriptions: [appearance, focus_lost, unlocked, lock_changed],
         };
-        if shell.account.is_none() {
-            shell.show_login(window, cx);
+        match account {
+            Some(account) => shell.show_workspace(account, window, cx),
+            None => {
+                shell.show_login(window, cx);
+            }
         }
         shell
     }
@@ -130,8 +141,13 @@ impl Shell {
         &self.toasts
     }
 
-    pub fn account(&self) -> Option<&str> {
-        self.account.as_deref()
+    pub fn workspace(&self) -> Option<&Entity<Workspace>> {
+        self.workspace.as_ref()
+    }
+
+    /// Id of the signed-in account.
+    pub fn account<'a>(&self, cx: &'a App) -> Option<&'a str> {
+        self.workspace.as_ref().map(|workspace| workspace.read(cx).account().uin.as_str())
     }
 
     fn is_locked(&self, cx: &App) -> bool {
@@ -139,7 +155,7 @@ impl Shell {
     }
 
     fn show_login(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<LoginView> {
-        let speed = animation_speed(&self.settings);
+        let speed = animation_speed(self.settings.read(cx));
         let login = cx.new(|cx| LoginView::new(speed, window, cx));
         cx.subscribe_in(&login, window, |shell, _, event, _, cx| match event {
             LoginEvent::Toast(text, kind) => shell.toast(text.clone(), *kind, cx),
@@ -149,6 +165,44 @@ impl Shell {
         .detach();
         self.login = Some(login.clone());
         login
+    }
+
+    fn show_workspace(&mut self, account: Account, window: &mut Window, cx: &mut Context<Self>) {
+        set_backup_media_scope(&account.uin);
+        pictures::forget_requests(cx);
+        let early = self.early_list.take().filter(|list| list.account.uin == account.uin);
+        let settings = self.settings.clone();
+        let workspace = cx.new(|cx| Workspace::new(account, settings, window, cx));
+        cx.subscribe(&workspace, |shell, _, WorkspaceEvent::Missing, cx| shell.toast(MISSING, ToastKind::Info, cx))
+            .detach();
+        self.workspace = Some(workspace);
+        if let Some(list) = early {
+            self.stored_list(list, window, cx);
+        }
+    }
+
+    fn stored_list(&mut self, list: Box<StoredList>, window: &mut Window, cx: &mut Context<Self>) {
+        if list.epoch != account_epoch() {
+            return;
+        }
+        match self.workspace.clone() {
+            Some(workspace) if workspace.read(cx).account().uin == list.account.uin => {
+                if list.labels.is_none() {
+                    let text = "Không đọc được đầy đủ dữ liệu đã lưu trên máy.";
+                    self.toast(text, ToastKind::Warning, cx);
+                }
+                workspace.update(cx, |workspace, cx| workspace.load(*list, window, cx));
+                cx.notify();
+            }
+            _ => self.early_list = Some(list),
+        }
+    }
+
+    /// Change the main screen, unless the lock or something open above it takes the keys.
+    fn on_workspace(&self, cx: &mut Context<Self>, change: impl FnOnce(&mut Workspace, &mut Context<Workspace>)) {
+        if let Some(workspace) = self.workspace.as_ref().filter(|_| !self.is_locked(cx)) {
+            workspace.update(cx, change);
+        }
     }
 
     fn toast(&mut self, text: impl Into<String>, kind: ToastKind, cx: &mut Context<Self>) {
@@ -178,13 +232,12 @@ impl Shell {
         }
     }
 
-    fn signed_in(&mut self, uin: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn signed_in(&mut self, account: Account, window: &mut Window, cx: &mut Context<Self>) {
         self.switching = false;
         self.has_accounts = true;
         self.login = None;
-        self.settings.switch_account_preferences(self.account.as_deref(), &uin, unix_now());
-        self.settings.save();
-        self.account = Some(uin);
+        self.keep_preferences(&account.uin, cx);
+        self.show_workspace(account, window, cx);
         if !self.is_locked(cx) {
             self.lock.update(cx, |lock, cx| lock.note_activity(cx));
             self.focus.focus(window, cx);
@@ -192,13 +245,25 @@ impl Shell {
         cx.notify();
     }
 
+    /// Put away the settings of the account shown until now and take those of `uin`.
+    fn keep_preferences(&self, uin: &str, cx: &mut Context<Self>) {
+        let before = self.account(cx).map(str::to_owned);
+        self.settings.update(cx, |settings, _| {
+            settings.switch_account_preferences(before.as_deref(), uin, unix_now());
+            settings.save();
+        });
+    }
+
     /// Show the login screen again and ask for a new code.
     fn signed_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.switching = false;
-        if let Some(uin) = self.account.take() {
-            self.settings.switch_account_preferences(Some(&uin), "", unix_now());
-            self.settings.save();
+        if self.workspace.is_some() {
+            self.keep_preferences("", cx);
+            self.workspace = None;
+            set_backup_media_scope("");
+            window.set_window_title(&window_title(0));
         }
+        self.early_list = None;
         let login = self.show_login(window, cx);
         login.update(cx, |login, cx| login.restart(window, cx));
         cx.notify();
@@ -216,11 +281,13 @@ impl Shell {
         };
         match event {
             GuiEvent::LoginSuccess { .. } if self.switching => {}
-            GuiEvent::LoginSuccess { uin, .. } => self.signed_in(uin, window, cx),
-            GuiEvent::AccountSwitched { uin, epoch, seq, .. } => {
+            GuiEvent::LoginSuccess { name, uin, avatar } => {
+                self.signed_in(Account { uin, name, avatar, ..Account::default() }, window, cx);
+            }
+            GuiEvent::AccountSwitched { uin, epoch, name, avatar, send2me_id, seq, .. } => {
                 account_bind::finish_switch(seq);
                 if epoch == account_epoch() {
-                    self.signed_in(uin, window, cx);
+                    self.signed_in(Account { uin, name, avatar, send2me_id }, window, cx);
                 } else {
                     self.switching = false;
                 }
@@ -235,7 +302,7 @@ impl Shell {
                     });
                 } else {
                     // A login finished while the account was being opened.
-                    self.signed_in(current.uin, window, cx);
+                    self.signed_in(Account { uin: current.uin, ..Account::default() }, window, cx);
                 }
             }
             GuiEvent::ForgotLockSignedOut => {
@@ -244,6 +311,9 @@ impl Shell {
                 self.signed_out(window, cx);
                 self.show_held_toasts(cx);
             }
+            GuiEvent::StoredListLoaded(list) => self.stored_list(list, window, cx),
+            GuiEvent::StickerImageReady { key, image } => pictures::loaded(key, image, cx),
+            GuiEvent::StickerImageFailed { key, permanent } => pictures::failed(&key, permanent, cx),
             GuiEvent::QrReady { qr_login, qr_image } => {
                 self.on_login(cx, |login, cx| login.qr_ready(qr_login.qr_timeout, qr_image, window, cx));
             }
@@ -274,7 +344,7 @@ impl Shell {
 
     /// Lock when closing the window only hides it. Returns the setting for that.
     pub(super) fn lock_before_hiding(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let close_to_tray = self.closes_to_tray();
+        let close_to_tray = self.settings.read(cx).close_to_tray;
         if !main_window::is_quitting(cx) && main_window::hides_to_tray(close_to_tray, cx) {
             self.close_lock(window, cx);
         }
@@ -298,6 +368,9 @@ impl Shell {
             self.overlays.close(overlay);
         }
         self.toasts.update(cx, |toasts, cx| toasts.clear(cx));
+        if let Some(workspace) = &self.workspace {
+            workspace.update(cx, |workspace, cx| workspace.lock(cx));
+        }
         self.lock.update(cx, |lock, cx| lock.close(window, cx));
         cx.notify();
     }
@@ -312,25 +385,21 @@ impl Shell {
     fn lock_clicked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.lock.read(cx).model().config.enabled {
             self.close_lock(window, cx);
-        } else if self.account.is_some() {
-            self.toast("Màn hình này chưa có trên giao diện mới", ToastKind::Info, cx);
+        } else if self.workspace.is_some() {
+            self.toast(MISSING, ToastKind::Info, cx);
         } else {
             self.toast(LOCK_NEEDS_LOGIN, ToastKind::Info, cx);
         }
     }
 
     /// The setting that keeps the app in the tray when its window closes.
-    pub(super) fn closes_to_tray(&self) -> bool {
-        self.settings.close_to_tray
-    }
-
     #[cfg(windows)]
     pub(super) fn show_error(&mut self, text: &'static str, cx: &mut Context<Self>) {
         self.toast(text, ToastKind::Error, cx);
     }
 
     fn toggle_shortcut_sheet(&mut self, _: &ToggleShortcutSheet, _: &mut Window, cx: &mut Context<Self>) {
-        if self.account.is_none() || self.is_locked(cx) {
+        if self.workspace.is_none() || self.is_locked(cx) {
             return;
         }
         if self.overlays.contains(Overlay::ShortcutSheet) {
@@ -341,14 +410,24 @@ impl Shell {
         cx.notify();
     }
 
-    /// Esc closes the overlay opened last. An open menu or dialog takes the key before this.
-    fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    /// Esc closes the overlay opened last, then empties the search. An open menu or dialog takes the
+    /// key before this.
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let held = event.keystroke.modifiers;
         let escape = event.keystroke.key == "escape" && !held.control && !held.platform;
-        if let Some(top) = self.overlays.top().filter(|_| escape) {
+        if !escape {
+            return;
+        }
+        if let Some(top) = self.overlays.top() {
             cx.stop_propagation();
             self.overlays.close(top);
             cx.notify();
+        } else {
+            self.on_workspace(cx, |workspace, cx| {
+                if workspace.clear_search(window, cx) {
+                    cx.stop_propagation();
+                }
+            });
         }
     }
 
@@ -369,10 +448,32 @@ impl Shell {
     }
 
     fn toggle_theme(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let dark = is_dark(&self.settings, window.appearance());
-        self.settings.theme_mode = if dark { "light" } else { "dark" }.to_owned();
-        self.settings.save();
-        apply_theme(&self.settings, window.appearance(), cx);
+        self.settings.update(cx, |settings, _| {
+            let dark = is_dark(settings, window.appearance());
+            settings.theme_mode = if dark { "light" } else { "dark" }.to_owned();
+            settings.save();
+        });
+        self.apply_theme(window.appearance(), cx);
+    }
+
+    fn apply_theme(&self, system: WindowAppearance, cx: &mut Context<Self>) {
+        let settings = self.settings.read(cx);
+        let palette = settings.palette(is_dark(settings, system)).convert();
+        theme::apply(palette, cx);
+    }
+
+    fn step(&self, direction: Direction, unread_only: bool, cx: &mut Context<Self>) {
+        self.on_workspace(cx, |workspace, cx| workspace.step(direction, unread_only, cx));
+    }
+
+    fn open_page(&mut self, OpenPage(page): &OpenPage, _: &mut Window, cx: &mut Context<Self>) {
+        if self.overlays.is_empty() {
+            self.on_workspace(cx, |workspace, cx| {
+                if workspace.page() != *page {
+                    workspace.open_page(*page, cx);
+                }
+            });
+        }
     }
 }
 
@@ -417,22 +518,16 @@ impl Render for Shell {
         let screen = match &self.login {
             _ if locked => self.lock.clone().into_any_element(),
             Some(login) => login.clone().into_any_element(),
-            None => {
-                let notice = empty_state(
-                    lucide::INFO,
-                    "Màn hình này chưa có trên giao diện mới",
-                    "Mở lại 1807zalo không kèm --gpui để dùng giao diện hiện tại.",
-                    cx,
-                );
-                div().flex().flex_col().size_full().justify_center().child(notice).into_any_element()
-            }
+            None => self.workspace.clone().map_or_else(|| Empty.into_any_element(), IntoElement::into_any_element),
         };
-        let lock_button = (!locked && (self.account.is_some() || self.has_accounts)).then(|| {
+        let lock_button = (!locked && (self.workspace.is_some() || self.has_accounts)).then(|| {
             let click: ClickHandler = Rc::new(cx.listener(|shell, _, window, cx| shell.lock_clicked(window, cx)));
             (self.lock.read(cx).model().config.enabled, click)
         });
-        let close_to_tray = self.settings.close_to_tray;
+        let close_to_tray = self.settings.read(cx).close_to_tray;
+        let account = self.workspace.as_ref().filter(|_| !locked).map(|w| w.read(cx).account().name.clone());
         let bar = TitleBar {
+            account,
             to_tray: main_window::hides_to_tray(close_to_tray, cx),
             on_theme: Rc::new(cx.listener(|shell, _, window, cx| shell.toggle_theme(window, cx))),
             lock: lock_button,
@@ -446,6 +541,11 @@ impl Render for Shell {
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::toggle_shortcut_sheet))
             .on_action(cx.listener(Self::on_lock))
+            .on_action(cx.listener(|shell, _: &PreviousThread, _, cx| shell.step(Direction::Prev, false, cx)))
+            .on_action(cx.listener(|shell, _: &NextThread, _, cx| shell.step(Direction::Next, false, cx)))
+            .on_action(cx.listener(|shell, _: &PreviousUnread, _, cx| shell.step(Direction::Prev, true, cx)))
+            .on_action(cx.listener(|shell, _: &NextUnread, _, cx| shell.step(Direction::Next, true, cx)))
+            .on_action(cx.listener(Self::open_page))
             .capture_key_down(cx.listener(|shell, _, _, cx| shell.lock.update(cx, |lock, cx| lock.note_activity(cx))))
             .on_key_down(cx.listener(Self::on_key))
             .relative()

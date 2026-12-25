@@ -3,6 +3,9 @@ use std::time::Duration;
 use super::ami_stickers::{get_ami_fat_cat_gif, AMI_FAT_CAT_CATE_ID};
 use super::events::*;
 use super::feed_lifecycle;
+use super::model::login::is_signed_in;
+use super::model::stored_list::{Account, StoredList};
+use super::settings::AppSettings;
 use crate::chat::{ChatMessage, Thread};
 use crate::login_attempt::ATTEMPTS as LOGIN_ATTEMPTS;
 use crate::session::Session;
@@ -3043,6 +3046,33 @@ fn load_available_gui_threads(uin: &str, cloud_id: &str, gui_tx: &GuiTx) -> Vec<
     }
 }
 
+/// Read the stored list of `account` and hand it over.
+async fn send_stored_list(account: Account, epoch: u64, gui_tx: &GuiTx) {
+    if !crate::account_manager::is_safe_uin(&account.uin) {
+        return;
+    }
+    let tx = gui_tx.clone();
+    let read = tokio::task::spawn_blocking(move || {
+        prepare_account_storage(&account.uin, &tx);
+        let threads = load_available_gui_threads(&account.uin, &account.send2me_id, &tx);
+        let store = crate::store::MessageStore::open(&crate::store::db_path_for_account(&account.uin));
+        let labels = store.as_ref().map_err(|e| anyhow::anyhow!("{e:#}")).and_then(|store| {
+            let mut settings = AppSettings::load();
+            settings.switch_account_preferences(None, &account.uin, crate::login::unix_now());
+            crate::labels::LabelSet::load(&store.conn, &account.uin, &settings)
+        });
+        if let Err(e) = &labels {
+            crate::logger::log_error("worker::stored_labels", &format!("{e:#}"));
+        }
+        let drafts = store.map(|store| store.list_draft_threads().into_iter().collect()).unwrap_or_default();
+        let list = StoredList { account, epoch, threads, labels: labels.ok(), drafts };
+        let _ = tx.send(GuiEvent::StoredListLoaded(Box::new(list)));
+    });
+    if let Err(e) = read.await {
+        crate::logger::log_error("worker::stored_list", &e.to_string());
+    }
+}
+
 fn load_hydrated_threads_for_account(uin: &str, limit_per_thread: usize) -> Vec<Thread> {
     if !crate::account_manager::is_safe_uin(uin) {
         return Vec::new();
@@ -3107,14 +3137,15 @@ pub(crate) fn spawn_session_worker(session: Session, gui_tx: GuiTx) {
     spawn_worker(session, gui_tx, false);
 }
 
-/// The worker for a frontend that cannot show conversations yet. It signs in and out, and never
-/// receives or sends messages: only the conversation screen stores some of what arrives.
+/// The worker for a frontend that cannot show messages yet. It signs in and out, reads the stored
+/// conversation list and loads pictures, and never receives or sends messages: only the message
+/// screen stores some of what arrives.
 #[cfg(feature = "ui-gpui")]
 pub(crate) fn spawn_login_worker(session: Session, gui_tx: GuiTx) {
     spawn_worker(session, gui_tx, true);
 }
 
-/// Commands of a worker that only signs in and out.
+/// Commands of a worker that never receives or sends messages.
 #[must_use]
 pub fn is_login_command(cmd: &WorkerCmd) -> bool {
     matches!(
@@ -3123,6 +3154,7 @@ pub fn is_login_command(cmd: &WorkerCmd) -> bool {
             | WorkerCmd::LoginPassword { .. }
             | WorkerCmd::SwitchAccount { .. }
             | WorkerCmd::ForgetLockAndSignOutAll
+            | WorkerCmd::FetchStickerImage { .. }
     )
 }
 
@@ -4595,7 +4627,16 @@ async fn run_worker(
                     live_link_generation,
                 ));
 
-                if !login_only {
+                if login_only {
+                    let account = {
+                        let session = session.lock().await;
+                        session.login.as_ref().filter(|_| is_signed_in(&session)).map(Account::from)
+                    };
+                    if let Some(account) = account {
+                        crate::account_manager::set_active_uin(&account.uin);
+                        send_stored_list(account, crate::account_manager::account_epoch(), &gui_tx).await;
+                    }
+                } else {
                     start_background_work(&session, &gui_tx, &call_bridge).await;
                 }
 
@@ -5304,6 +5345,9 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         threads,
                         seq,
                     });
+                    if login_only {
+                        send_stored_list(Account::from(&login), epoch, gui_tx).await;
+                    }
                     if session.lock().await.proxy_blocked() {
                         let _ = gui_tx.send(GuiEvent::ProxyUpdated(Err(
                             crate::session::PROXY_BLOCKED_NOTICE.to_string(),
@@ -8719,6 +8763,9 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                             return;
                         };
                         if login_only {
+                            if let Some(account) = s.login.as_ref().map(Account::from) {
+                                send_stored_list(account, login_epoch, &gui_tx_clone).await;
+                            }
                             return;
                         }
                         let _ = tokio::task::spawn_blocking({
@@ -10137,6 +10184,9 @@ async fn request_qr_login(cx: &mut WorkerCtx) {
                                     return;
                                 };
                                 if login_only {
+                                    if let Some(account) = s.login.as_ref().map(Account::from) {
+                                        send_stored_list(account, login_epoch, &gui_tx_clone).await;
+                                    }
                                     return;
                                 }
                                 let _ = tokio::task::spawn_blocking({

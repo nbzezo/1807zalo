@@ -12,6 +12,7 @@ use zalo_rust::account_manager::AccountStamp;
 use zalo_rust::app_core::events::{GuiEvent, GuiTx};
 use zalo_rust::app_core::model::lock::LockModel;
 use zalo_rust::app_core::model::login::QrVisualState;
+use zalo_rust::app_core::model::stored_list::Account;
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_core::worker::{is_login_command, WorkerCmd};
 use zalo_rust::app_lock::{AppLockConfig, PasscodeMode};
@@ -58,7 +59,7 @@ impl App<'_> {
     }
 
     fn account(&self) -> Option<String> {
-        self.cx.read(|cx| self.shell.read(cx).account().map(str::to_owned))
+        self.cx.read(|cx| self.shell.read(cx).account(cx).map(str::to_owned))
     }
 
     fn is_locked(&self) -> bool {
@@ -92,7 +93,7 @@ fn open<'a>(account: Option<&str>, lock: AppLockConfig, locked: bool, cx: &'a mu
     let (events, source) = event_channel();
     let start = Start {
         settings: AppSettings::default(),
-        account: account.map(str::to_owned),
+        account: account.map(|uin| Account { uin: uin.to_owned(), ..Account::default() }),
         lock: LockModel::new(lock, locked, false, unix_now()),
         has_accounts: true,
     };
@@ -238,8 +239,8 @@ fn a_forgotten_passcode_ends_at_the_login_screen(cx: &mut TestAppContext) {
     assert_eq!(app.qr().unwrap().0, QrVisualState::Loading);
 }
 
-/// The window does not show chats yet, so its worker must not take messages either: they would be
-/// marked as received and never seen.
+/// The window does not show messages yet, so its worker must not take them either: they would be
+/// marked as received and never seen. Pictures of the list are fine.
 #[test]
 fn the_login_worker_takes_only_login_commands() {
     assert!(is_login_command(&WorkerCmd::RequestQr));

@@ -1,4 +1,5 @@
-//! Letter avatars: the disc color and the initials drawn for a name without a photo.
+//! Avatars: the disc color and initials of a name without a photo, and the group picture made of
+//! members' photos.
 
 use super::tokens::Rgb;
 
@@ -51,4 +52,66 @@ pub fn label(name: &str, radius: f32) -> String {
 /// Font size of [`label`], in points.
 pub fn label_size(radius: f32) -> f32 {
     (radius * 0.76).max(8.5)
+}
+
+/// Address of a photo to load, or `None` when the initials are drawn.
+pub fn photo_url(url: Option<&str>) -> Option<&str> {
+    let stock = |url: &str| url.ends_with("/default") || url.contains("default_avatar") || url.contains("avatar_default");
+    url.map(str::trim).filter(|url| (url.starts_with("http://") || url.starts_with("https://")) && !stock(url))
+}
+
+/// Group picture made of members, stored as `multi:<total>;<name>|<url>;…`.
+pub struct GroupPicture {
+    pub members: Vec<(String, String)>,
+    total: usize,
+}
+
+/// Where the parts of a [`GroupPicture`] go.
+pub struct GroupLayout {
+    /// Radius of one part.
+    pub radius: f32,
+    /// Members in the order they are drawn, by place in `members`, with their distance from the
+    /// middle of the picture.
+    pub members: Vec<(usize, (f32, f32))>,
+    /// Text and place of the disc that counts the members left out. Drawn first.
+    pub more: Option<(String, (f32, f32))>,
+}
+
+impl GroupPicture {
+    /// `None` when the group has a photo of its own, or no member has one.
+    pub fn parse(url: Option<&str>) -> Option<Self> {
+        let raw = url?.trim().strip_prefix("multi:")?;
+        let mut total = 0;
+        let mut members = Vec::new();
+        for (index, part) in raw.split(';').enumerate() {
+            match part.split_once('|') {
+                Some((name, url)) => members.push((name.trim().to_owned(), url.trim().to_owned())),
+                None if index == 0 => total = part.trim().parse().unwrap_or(0),
+                None if !part.trim().is_empty() => members.push((part.trim().to_owned(), String::new())),
+                None => {}
+            }
+        }
+        let total = total.max(members.len());
+        members.iter().any(|(_, url)| !url.is_empty()).then_some(Self { members, total })
+    }
+
+    /// Places in a picture of `radius`: two members on a diagonal, three in a triangle, else a
+    /// square whose last corner counts the rest of a larger group.
+    pub fn layout(&self, radius: f32) -> GroupLayout {
+        let at = |x: f32, y: f32| (radius * x, radius * y);
+        let shown = self.members.len().min(4);
+        let (part, members, more) = if shown == 2 {
+            (0.46, vec![(1, at(0.25, -0.25)), (0, at(-0.25, 0.25))], None)
+        } else if shown == 3 && self.total <= 3 {
+            (0.42, vec![(2, at(0.38, 0.34)), (1, at(-0.38, 0.34)), (0, at(0.0, -0.40))], None)
+        } else {
+            let corner = at(0.38, 0.38);
+            let more = (self.total > 4)
+                .then(|| if self.total > 99 { "99+".to_owned() } else { format!("+{}", self.total.saturating_sub(3)) });
+            let mut members = vec![(3, corner), (2, at(-0.38, 0.38)), (1, at(0.38, -0.38)), (0, at(-0.38, -0.38))];
+            members.retain(|(index, _)| *index < shown && (*index < 3 || more.is_none()));
+            (0.38, members, more.map(|text| (text, corner)))
+        };
+        GroupLayout { radius: radius * part, members, more }
+    }
 }

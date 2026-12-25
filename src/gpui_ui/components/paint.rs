@@ -4,8 +4,8 @@ use std::f32::consts::TAU;
 use std::time::Duration;
 
 use gpui::{
-    canvas, div, point, Animation, AnimationExt, Div, ElementId, Hsla, IntoElement, ParentElement, PathBuilder, Pixels,
-    Point, Styled, Window,
+    canvas, div, outline, point, size, Animation, AnimationExt, App, BorderStyle, Bounds, Div, ElementId, Hsla,
+    IntoElement, ParentElement, PathBuilder, Pixels, Point, Styled, Window,
 };
 
 use crate::gpui_ui::theme::{pt, pt_px};
@@ -116,4 +116,93 @@ pub(super) fn dashed_outline(color: Hsla, radius: f32) -> impl IntoElement {
         }
     };
     canvas(|_, _, _| (), paint).absolute().inset_0()
+}
+
+/// Pen for an icon drawn by hand, in the text color of the element around it. Lengths are in points
+/// from the middle of the icon.
+struct Pen<'a> {
+    middle: Point<Pixels>,
+    window: &'a mut Window,
+}
+
+impl Pen<'_> {
+    fn at(&self, (x, y): (f32, f32)) -> Point<Pixels> {
+        self.middle + point(pt_px(x, self.window), pt_px(y, self.window))
+    }
+
+    fn stroke(&mut self, from: (f32, f32), to: (f32, f32), width: f32) {
+        let (ends, width) = ([self.at(from), self.at(to)], pt_px(width, self.window));
+        let color = self.window.text_style().color;
+        line(&ends, width, color, self.window);
+    }
+
+    /// Rounded frame whose stroke straddles a box of `width` by `height`.
+    fn frame(&mut self, width: f32, height: f32, radius: f32, stroke: f32) {
+        let corner = self.at((-0.5 * (width + stroke), -0.5 * (height + stroke)));
+        let area = size(pt_px(width + stroke, self.window), pt_px(height + stroke, self.window));
+        let color = self.window.text_style().color;
+        let frame = outline(Bounds::new(corner, area), color, BorderStyle::Solid)
+            .corner_radii(pt_px(radius + 0.5 * stroke, self.window))
+            .border_widths(pt_px(stroke, self.window));
+        self.window.paint_quad(frame);
+    }
+}
+
+fn drawn(size: f32, draw: impl Fn(&mut Pen) + 'static) -> Div {
+    let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        draw(&mut Pen { middle: bounds.center(), window });
+    };
+    div().flex_none().size(pt(size)).child(canvas(|_, _, _| (), paint).size_full())
+}
+
+/// "Nhật ký": a card with three lines of text.
+pub(in crate::gpui_ui) fn feed_icon(size: f32) -> Div {
+    drawn(size, move |pen| {
+        let (width, height, stroke) =
+            ((size * 0.78).max(10.0), (size * 0.82).max(10.0), (size * 0.085).clamp(1.3, 1.8));
+        pen.frame(width, height, 3.0, stroke);
+        let text = width * 0.6;
+        for (down, share) in [(0.30, 1.0), (0.52, 1.0), (0.74, 0.62)] {
+            let y = height * (down - 0.5);
+            pen.stroke((-0.5 * text, y), (text * (share - 0.5), y), stroke);
+        }
+    })
+}
+
+/// "Công việc": a box with a check mark that leaves it.
+pub(in crate::gpui_ui) fn task_icon(size: f32) -> Div {
+    drawn(size, move |pen| {
+        let half = size * 0.35;
+        pen.frame(2.0 * half, 2.0 * half, 2.0, 1.5);
+        pen.stroke((-half, 0.0), (0.0, 0.0), 1.5);
+        pen.stroke((0.0, 0.0), (half, -half), 1.5);
+    })
+}
+
+/// Window with a left column, for hiding and showing the navigation.
+pub(in crate::gpui_ui) fn sidebar_icon(size: f32) -> Div {
+    drawn(size, move |pen| {
+        let (half_w, half_h) = (size * 0.5, size * 0.41);
+        pen.frame(2.0 * half_w, 2.0 * half_h, size * 0.16, 1.5);
+        let split = size * -0.14;
+        pen.stroke((split, -half_h), (split, half_h), 1.5);
+        let (left, right) = (2.5 - half_w, split - 2.0);
+        if right - left > 0.5 {
+            let corner = pen.at((left, 2.5 - half_h));
+            let area = gpui::size(pt_px(right - left, pen.window), pt_px(2.0 * half_h - 5.0, pen.window));
+            let color = pen.window.text_style().color.opacity(0.35);
+            pen.window.paint_quad(gpui::fill(Bounds::new(corner, area), color).corner_radii(pt_px(1.0, pen.window)));
+        }
+    })
+}
+
+/// Pencil of an unsent draft.
+pub(in crate::gpui_ui) fn pencil_icon(size: f32) -> Div {
+    drawn(size, move |pen| {
+        let (r, stroke) = ((size * 0.38).max(3.0), (size * 0.13).clamp(1.2, 2.0));
+        let grip = (-r * 0.35, r * 0.35);
+        pen.stroke(grip, (r * 0.78, -r * 0.78), stroke * 1.35);
+        pen.stroke((-r * 0.85, r * 0.85), grip, stroke * 0.9);
+        pen.stroke((r * 0.42, -r * 0.95), (r * 0.95, -r * 0.42), stroke * 0.95);
+    })
 }

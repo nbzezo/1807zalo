@@ -1,0 +1,481 @@
+//! Main screen of a signed-in account: navigation, conversation list and the page beside them.
+
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    div, App, AppContext, Context, DragMoveEvent, Empty, Entity, EventEmitter, InteractiveElement, IntoElement,
+    ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+};
+use gpui_component::input::{InputEvent, InputState};
+use gpui_component::VirtualListScrollHandle;
+
+use crate::app_core::model::inbox::{
+    is_hidden, is_hidden_locked, is_phone_query, startup_selected_thread_index, Inbox, Labels, ThreadFilter,
+};
+use crate::app_core::model::stored_list::{apply_settings, friend_ids, Account, StoredList};
+use crate::app_core::model::threads::ThreadDataState;
+use crate::app_core::settings::AppSettings;
+use crate::chat::{cloud_thread_position, resolve_split_priority_inbox_for_uin, ArchivedMembershipState};
+use crate::gpui_ui::components::notice::empty_state;
+use crate::gpui_ui::components::press::ClickHandler;
+use crate::gpui_ui::theme::{palette, pt, pt_px, view_size};
+use crate::labels::LabelSet;
+use crate::login::unix_now;
+use crate::message_search::{search_store, DEBOUNCE_SECS};
+use crate::ui_core::lucide;
+use crate::ui_core::navigation::{animated_left_nav_width, next_conversation, thread_steps_allowed, Direction, Page};
+use crate::ui_core::thread_row::window_title;
+use crate::ui_core::workspace_layout::{conversation_sidebar_widths, workspace_breakpoints, WorkspaceBreakpoints};
+use crate::unread::{reconcile_muted_threads_with_threads, unread_counts_from_read_points};
+
+use super::inbox::ListContent;
+
+/// Time the navigation takes to open at normal animation speed.
+const NAV_SLIDE_SECS: f32 = 0.16;
+/// Window size that leaves the narrow layout.
+const ROOMY_WINDOW: (f32, f32) = (1000.0, 640.0);
+/// Width of the edge that resizes the list.
+const GRIP: f32 = 8.0;
+
+pub enum WorkspaceEvent {
+    /// The user asked for something that only the egui frontend has.
+    Missing,
+}
+
+/// The navigation opening from an icon rail to a labeled list, or closing.
+#[derive(Default)]
+struct NavSlide {
+    /// Whether it opens, how far it was when it started, and when that was.
+    turn: Option<(bool, f32, Instant)>,
+}
+
+impl NavSlide {
+    /// How far it is open now, from 0 to 1, on its way to `open`. `lasts` is the time of a full turn.
+    fn progress(&mut self, open: bool, lasts: f32, now: Instant) -> f32 {
+        let end = if open { 1.0 } else { 0.0 };
+        let Some((opens, from, since)) = self.turn else {
+            self.turn = Some((open, end, now));
+            return end;
+        };
+        let moved = if lasts > 0.0 { now.duration_since(since).as_secs_f32() / lasts } else { 1.0 };
+        let at = if opens { (from + moved).min(1.0) } else { (from - moved).max(0.0) };
+        if opens != open {
+            self.turn = Some((open, at, now));
+        }
+        at
+    }
+}
+
+/// Dragged edge of the conversation list.
+struct ListEdge;
+
+impl Render for ListEdge {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
+/// Measures of the columns in the frame being drawn.
+#[derive(Clone, Copy)]
+pub(super) struct Columns {
+    pub breakpoints: WorkspaceBreakpoints,
+    /// The navigation shows labels.
+    pub nav_wide: bool,
+    pub nav_width: f32,
+    pub list_width: f32,
+    /// Height below the title bar.
+    pub height: f32,
+}
+
+pub struct Workspace {
+    pub(super) settings: Entity<AppSettings>,
+    pub(super) account: Account,
+    pub(super) data: ThreadDataState,
+    pub(super) labels: Option<LabelSet>,
+    /// Labels the list is narrowed to.
+    pub(super) picked_labels: Vec<i64>,
+    /// Conversations with an unsent draft.
+    pub(super) drafts: HashSet<String>,
+    friend_ids: HashSet<String>,
+    pub(super) archived: ArchivedMembershipState,
+    /// Hidden conversations opened with the PIN in this session.
+    pub(super) unlocked: HashSet<String>,
+    /// Last text checked against that PIN, and the answer.
+    pub(super) pin_checked: (String, bool),
+    pub(super) filter: ThreadFilter,
+    page: Page,
+    pub(super) search: Entity<InputState>,
+    /// Text the list was last narrowed to.
+    typed: String,
+    /// Typing paused long enough to look into messages.
+    pub(super) search_settled: bool,
+    search_task: Option<Task<()>>,
+    /// What the list shows.
+    pub(super) list: ListContent,
+    pub(super) list_scroll: VirtualListScrollHandle,
+    list_collapsed: bool,
+    /// Width of the whole list when last drawn, which it keeps while the window has room for it.
+    list_width: Option<f32>,
+    nav_slide: NavSlide,
+    _subscriptions: [Subscription; 3],
+}
+
+impl EventEmitter<WorkspaceEvent> for Workspace {}
+
+impl Workspace {
+    /// Empty until [`Self::load`].
+    pub fn new(account: Account, settings: Entity<AppSettings>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        settings.update(cx, |settings, _| {
+            settings.split_priority_inbox =
+                resolve_split_priority_inbox_for_uin(Some(&account.uin), &settings.split_priority_inbox_by_uin);
+        });
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Tìm kiếm"));
+        // Text set by the program raises no change event, so the text itself is compared.
+        let typed = cx.observe(&search, |view, _, cx| {
+            let query = view.query(cx);
+            if view.typed != query {
+                view.typed = query;
+                view.query_changed(cx);
+            }
+        });
+        let entered = cx.subscribe(&search, |view, _, event, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) && is_phone_query(&view.query(cx)) {
+                cx.emit(WorkspaceEvent::Missing);
+            }
+        });
+        let changed = cx.observe(&settings, |view, _, cx| view.refresh(cx));
+        window.set_window_title(&window_title(0));
+        Self {
+            settings,
+            account,
+            data: ThreadDataState::default(),
+            labels: None,
+            picked_labels: Vec::new(),
+            drafts: HashSet::new(),
+            friend_ids: HashSet::new(),
+            archived: ArchivedMembershipState::default(),
+            unlocked: HashSet::new(),
+            pin_checked: Default::default(),
+            filter: ThreadFilter::All,
+            page: Page::Messages,
+            search,
+            typed: String::new(),
+            search_settled: false,
+            search_task: None,
+            list: ListContent::default(),
+            list_scroll: VirtualListScrollHandle::new(),
+            list_collapsed: false,
+            list_width: None,
+            nav_slide: NavSlide::default(),
+            _subscriptions: [typed, entered, changed],
+        }
+    }
+
+    /// Show the stored conversations of this account.
+    pub fn load(&mut self, stored: StoredList, window: &mut Window, cx: &mut Context<Self>) {
+        let StoredList { account, mut threads, labels, drafts, .. } = stored;
+        let now = unix_now();
+        self.settings.update(cx, |settings, _| {
+            reconcile_muted_threads_with_threads(&mut settings.muted_threads, &threads, now);
+            apply_settings(&mut threads, settings, now);
+        });
+        let hidden = &self.settings.read(cx).hidden_threads;
+        self.data.selected_thread_index = startup_selected_thread_index(&threads, hidden).unwrap_or(0);
+        self.data.unread_counts = unread_counts_from_read_points(&threads);
+        self.friend_ids = friend_ids(&threads);
+        self.data.threads = threads;
+        self.account = account;
+        self.labels = labels;
+        self.drafts = drafts;
+        window.set_window_title(&window_title(self.data.total_unread()));
+        self.refresh(cx);
+    }
+
+    pub fn account(&self) -> &Account {
+        &self.account
+    }
+
+    /// Names of the listed conversations, in order.
+    pub fn listed(&self) -> impl Iterator<Item = &str> {
+        self.list.rows.iter().filter_map(|index| self.data.threads.get(*index)).map(|thread| thread.name.as_str())
+    }
+
+    /// Name of the open conversation.
+    pub fn selected(&self) -> Option<&str> {
+        self.data.selected().map(|thread| thread.name.as_str())
+    }
+
+    pub fn filter(&self) -> ThreadFilter {
+        self.filter
+    }
+
+    /// Everything the list depends on.
+    pub(super) fn inbox<'a>(&'a self, settings: &'a AppSettings) -> Inbox<'a> {
+        static NO_LABELS: std::sync::LazyLock<LabelSet> = std::sync::LazyLock::new(LabelSet::default);
+        let labels = self.labels.as_ref().unwrap_or(&NO_LABELS);
+        Inbox {
+            threads: &self.data.threads,
+            selected: self.data.selected_thread_index,
+            unread: &self.data.unread_counts,
+            settings,
+            archived: &self.archived,
+            labels: Labels {
+                ready: self.labels.is_some(),
+                threads: &labels.threads,
+                folders: &labels.folders,
+                selected: &self.picked_labels,
+            },
+            friend_ids: &self.friend_ids,
+            send2me_id: &self.account.send2me_id,
+            own_uin: &self.account.uin,
+            unlocked: &self.unlocked,
+            filter: self.filter,
+        }
+    }
+
+    /// The text of the search box.
+    pub(super) fn query(&self, cx: &App) -> String {
+        self.search.read(cx).value().trim().to_owned()
+    }
+
+    fn query_changed(&mut self, cx: &mut Context<Self>) {
+        let query = self.query(cx);
+        let looks_into_messages = query.chars().count() >= 2;
+        self.data.message_search.settle(if looks_into_messages { &query } else { "" }, 0.0);
+        self.search_settled = false;
+        self.search_task = looks_into_messages.then(|| {
+            cx.spawn(async move |view, cx| {
+                cx.background_executor().timer(Duration::from_secs_f64(DEBOUNCE_SECS)).await;
+                let Ok(Some((uin, query))) = view.update(cx, |view, cx| {
+                    view.search_settled = view.data.message_search.settle(&query, DEBOUNCE_SECS);
+                    view.refresh(cx);
+                    view.data.message_search.take_request().map(|query| (view.account.uin.clone(), query))
+                }) else {
+                    return;
+                };
+                let asked = query.clone();
+                let hits = cx.background_spawn(async move { search_store(&uin, &asked) }).await;
+                let _ = view.update(cx, |view, cx| {
+                    let search = &mut view.data.message_search;
+                    match hits {
+                        Ok(hits) => search.accept(query, hits),
+                        Err(e) => {
+                            crate::logger::log_error("gpui::message_search", &e);
+                            search.fail(query)
+                        }
+                    };
+                    view.refresh(cx);
+                });
+            })
+        });
+        self.refresh(cx);
+    }
+
+    /// Empty the search box. Returns `false` when nothing was typed or the page keeps the key.
+    pub fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !thread_steps_allowed(self.page) || self.search.read(cx).value().is_empty() {
+            return false;
+        }
+        self.search.update(cx, |search, cx| search.set_value("", window, cx));
+        true
+    }
+
+    pub(super) fn set_filter(&mut self, filter: ThreadFilter, cx: &mut Context<Self>) {
+        self.filter = filter;
+        if filter == ThreadFilter::Groups {
+            if let Some(group) = self.inbox(self.settings.read(cx)).first_group() {
+                self.data.selected_thread_index = group;
+            }
+        }
+        self.refresh(cx);
+    }
+
+    /// Open a conversation. Its messages have no screen yet, so it stays unread.
+    pub(super) fn open_thread(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(thread) = self.data.threads.get(index) else { return };
+        let (id, marked_hidden) = (thread.id.clone(), thread.presentation.hidden);
+        let settings = self.settings.read(cx);
+        if self.list.pin_entered && is_hidden(settings, &id, marked_hidden) {
+            self.unlocked.insert(id.clone());
+        }
+        if is_hidden_locked(settings, &self.unlocked, &id, marked_hidden) {
+            return cx.emit(WorkspaceEvent::Missing);
+        }
+        self.data.selected_thread_index = index;
+        self.refresh(cx);
+    }
+
+    /// Open the conversation above or below the open one.
+    pub fn step(&mut self, direction: Direction, unread_only: bool, cx: &mut Context<Self>) {
+        if !thread_steps_allowed(self.page) {
+            return;
+        }
+        let rows = &self.list.rows;
+        let current = rows.iter().position(|index| *index == self.data.selected_thread_index);
+        let unread = |place: usize| {
+            let thread = rows.get(place).and_then(|index| self.data.threads.get(*index));
+            thread.is_some_and(|t| self.data.unread_counts.get(&t.id).is_some_and(|count| *count > 0))
+        };
+        let place = next_conversation(rows.len(), current, direction, unread_only, unread);
+        if let Some(index) = place.and_then(|place| rows.get(place).copied()) {
+            self.open_thread(index, cx);
+            self.reveal_selected();
+        }
+    }
+
+    /// The page on screen. "Cloud của tôi" counts only while its conversation is open.
+    pub fn page(&self) -> Page {
+        if self.page == Page::Cloud && self.cloud() != Some(self.data.selected_thread_index) {
+            return Page::Messages;
+        }
+        self.page
+    }
+
+    fn cloud(&self) -> Option<usize> {
+        cloud_thread_position(&self.data.threads, &self.account.send2me_id)
+    }
+
+    pub(super) fn shows_feed(&self, cx: &App) -> bool {
+        self.settings.read(cx).feed_enabled_by_uin.get(&self.account.uin).copied().unwrap_or(true)
+    }
+
+    pub fn open_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        match page {
+            Page::Messages => self.filter = ThreadFilter::All,
+            Page::Cloud => {
+                let Some(cloud) = self.cloud() else {
+                    self.page = Page::Messages;
+                    return self.refresh(cx);
+                };
+                self.data.selected_thread_index = cloud;
+            }
+            Page::Feed if !self.shows_feed(cx) => return,
+            _ => {}
+        }
+        self.page = page;
+        self.refresh(cx);
+    }
+
+    /// Show the conversations again, narrowed as before.
+    pub(super) fn back_to_messages(&mut self, cx: &mut Context<Self>) {
+        self.page = Page::Messages;
+        cx.notify();
+    }
+
+    /// The app is being locked: hidden conversations need their PIN again.
+    pub fn lock(&mut self, cx: &mut Context<Self>) {
+        self.unlocked.clear();
+        self.pin_checked = Default::default();
+        if matches!(self.page, Page::Contacts | Page::Feed) {
+            self.page = Page::Messages;
+        }
+        self.refresh(cx);
+    }
+
+    pub(super) fn collapse_nav(&mut self, collapsed: bool, cx: &mut Context<Self>) {
+        self.settings.update(cx, |settings, cx| {
+            settings.nav_collapsed = collapsed;
+            settings.save();
+            cx.notify();
+        });
+    }
+
+    pub(super) fn collapse_list(&mut self, collapsed: bool, cx: &mut Context<Self>) {
+        self.list_collapsed = collapsed;
+        cx.notify();
+    }
+
+    /// Show the whole list again; a narrow window has to grow for that.
+    pub(super) fn expand_list(&mut self, narrow: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.collapse_list(false, cx);
+        if narrow {
+            let (width, height) = view_size(window);
+            let grow = |now: f32, least: f32| pt_px((least - now).max(0.0), window);
+            let mut size = window.viewport_size();
+            size.width += grow(width, ROOMY_WINDOW.0);
+            size.height += grow(height, ROOMY_WINDOW.1);
+            window.resize(size);
+        }
+    }
+
+    pub(super) fn on_click(
+        cx: &Context<Self>,
+        action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> ClickHandler {
+        Rc::new(cx.listener(move |view, _, window, cx| action(view, window, cx)))
+    }
+
+    fn columns(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Columns {
+        let settings = self.settings.read(cx);
+        let (width, height) = view_size(window);
+        let breakpoints = workspace_breakpoints(width, self.list_collapsed, settings.nav_collapsed);
+        let lasts =
+            if settings.animations_enabled { NAV_SLIDE_SECS / settings.normalized_animation_speed() } else { 0.0 };
+        let open = breakpoints.wide_target;
+        let progress = self.nav_slide.progress(open, lasts, cx.background_executor().now());
+        if progress != if open { 1.0 } else { 0.0 } {
+            window.request_animation_frame();
+        }
+        let nav_width = animated_left_nav_width(progress, breakpoints.is_narrow_w);
+        let widths = conversation_sidebar_widths(width, breakpoints.sidebar_is_rail, nav_width);
+        let wanted = self.list_width.filter(|_| !breakpoints.sidebar_is_rail).unwrap_or(widths.default_w);
+        let list_width = wanted.min(widths.max_w).max(widths.min_w);
+        if !breakpoints.sidebar_is_rail {
+            self.list_width = Some(list_width);
+        }
+        Columns {
+            breakpoints,
+            nav_wide: progress >= 0.5,
+            nav_width,
+            list_width,
+            height: height - crate::ui_core::title_bar::HEIGHT,
+        }
+    }
+
+    /// Edge between the list and the chat; dragging it resizes the list.
+    fn list_edge(&self, columns: Columns, cx: &Context<Self>) -> impl IntoElement {
+        let ink = palette(cx).text_primary;
+        let drag = cx.listener(move |view, event: &DragMoveEvent<ListEdge>, window, cx| {
+            let from = event.bounds.left() + pt_px(columns.nav_width, window);
+            view.list_width = Some((event.event.position.x - from) / pt_px(1.0, window));
+            cx.notify();
+        });
+        let grip = div()
+            .id("list-edge")
+            .group("list-edge")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(pt(columns.nav_width + columns.list_width - 0.5 * GRIP))
+            .w(pt(GRIP))
+            .cursor_col_resize()
+            .on_drag(ListEdge, |_, _, _, cx| cx.new(|_| ListEdge))
+            .child(div().size_full().ml(pt(0.5 * GRIP - 1.0)).w(pt(1.0)).group_hover("list-edge", |line| line.bg(ink)));
+        div().absolute().inset_0().on_drag_move(drag).child(grip)
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let columns = self.columns(window, cx);
+        let with_list = matches!(self.page, Page::Messages | Page::Cloud);
+        let missing = empty_state(
+            lucide::INFO,
+            "Màn hình này chưa có trên giao diện mới",
+            "Mở lại 1807zalo không kèm --gpui để dùng giao diện hiện tại.",
+            cx,
+        );
+        let page = div().flex().flex_col().flex_1().min_w_0().h_full().justify_center().child(missing);
+        div()
+            .relative()
+            .flex()
+            .size_full()
+            .child(self.render_nav(columns, window, cx))
+            .when(with_list, |el| el.child(self.render_list(columns, window, cx)))
+            .child(page)
+            .when(with_list && !columns.breakpoints.sidebar_is_rail, |el| el.child(self.list_edge(columns, cx)))
+    }
+}

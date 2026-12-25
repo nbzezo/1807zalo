@@ -1,6 +1,6 @@
 use super::*;
 use super::controls;
-use crate::labels::{Label, LabelTarget, Labels};
+use crate::labels::{Label, LabelSet, LabelTarget, Labels};
 
 pub(super) fn label_checkbox(ui: &mut egui::Ui, label: &Label, active: &mut bool) -> bool {
     ui.horizontal(|ui| {
@@ -83,17 +83,10 @@ impl ZaloGuiApp {
             let store = crate::store::MessageStore::open(&crate::store::db_path_for_account(
                 &self.user_uin,
             ))?;
-            let labels = Labels::new(&store.conn, &self.user_uin)?;
-            let folders: Vec<_> = self
-                .settings
-                .chat_folders
-                .iter()
-                .map(|f| (f.name.clone(), f.labels.clone()))
-                .collect();
-            labels.migrate_legacy(&self.settings.thread_labels, &folders)?;
-            self.acct.profile.shared_labels.catalog = labels.list()?;
-            self.acct.profile.shared_labels.threads = labels.links(LabelTarget::Thread)?;
-            self.acct.profile.shared_labels.folders = labels.links(LabelTarget::Folder)?;
+            let labels = LabelSet::load(&store.conn, &self.user_uin, &self.settings)?;
+            self.acct.profile.shared_labels.catalog = labels.catalog;
+            self.acct.profile.shared_labels.threads = labels.threads;
+            self.acct.profile.shared_labels.folders = labels.folders;
             self.acct.profile.shared_labels.ready = true;
             Ok(())
         })();

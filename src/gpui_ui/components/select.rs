@@ -5,13 +5,14 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement,
-    Styled, Window,
+    div, AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window,
 };
+use gpui_component::popover::Popover;
 use gpui_component::Selectable;
 
 use super::paint::drop_arrow;
-use super::popup::{padded_popover, MENU_PAD};
+use super::popup::{padded_popover, Close, MENU_PAD};
 use super::press::Press;
 use crate::gpui_ui::text::TextRoleExt;
 use crate::gpui_ui::theme::{palette, pt, transparent};
@@ -42,6 +43,52 @@ impl Select {
         let options = options.into_iter().map(Into::into).collect();
         Self { id: id.into(), name: name.into(), options, chosen, width, on_change: Rc::new(on_change) }
     }
+}
+
+/// Box like a closed [`Select`] that shows `text` and opens `rows` of its own.
+pub fn drop_down(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    width: f32,
+    rows: impl Fn(&Close, &mut Window, &mut App) -> Vec<AnyElement> + 'static,
+) -> Popover {
+    let id = id.into();
+    let trigger =
+        Trigger { id: (id.clone(), "value").into(), name: name.into(), text: text.into(), width, open: false };
+    padded_popover(id, trigger, MENU_PAD, width - 14.0, rows)
+}
+
+/// Row of a dropdown list. The chosen one is tinted.
+pub fn option_row(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    chosen: bool,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let (pal, text) = (palette(cx), text.into());
+    Press::new(id, text.clone())
+        .role(Role::ListBoxOption)
+        .radius(8.0)
+        .on_click(Some(Rc::new(move |_, window, cx| on_click(window, cx))))
+        .render(window, cx)
+        .aria_selected(chosen)
+        .w_full()
+        .px(pt(9.0))
+        .py(pt(5.0))
+        .border(pt(1.0))
+        .border_color(transparent())
+        .whitespace_nowrap()
+        .map(|el| {
+            if chosen {
+                el.bg(pal.bg_selected)
+            } else {
+                el.hover(|style| style.bg(pal.bg_hover).border_color(pal.primary))
+            }
+        })
+        .child(text)
 }
 
 /// Closed state: the chosen value and an arrow.
@@ -95,35 +142,16 @@ impl RenderOnce for Select {
         let trigger = Trigger { id: (id.clone(), "value").into(), name, text, width, open: false };
         let row_id = id.clone();
         padded_popover(id, trigger, MENU_PAD, width - 14.0, move |close, window, cx| {
-            let pal = palette(cx);
             let rows = options.iter().enumerate().map(|(index, option)| {
                 let (close, on_change) = (close.clone(), on_change.clone());
-                Press::new((row_id.clone(), index.to_string()), option.clone())
-                    .role(Role::ListBoxOption)
-                    .radius(8.0)
-                    .on_click(Some(Rc::new(move |_, window, cx| {
-                        if index != chosen {
-                            on_change(index, window, cx);
-                        }
-                        close(window, cx);
-                    })))
-                    .render(window, cx)
-                    .aria_selected(index == chosen)
-                    .w_full()
-                    .px(pt(9.0))
-                    .py(pt(5.0))
-                    .border(pt(1.0))
-                    .border_color(transparent())
-                    .whitespace_nowrap()
+                let pick = move |window: &mut Window, cx: &mut App| {
+                    if index != chosen {
+                        on_change(index, window, cx);
+                    }
+                    close(window, cx);
+                };
+                option_row((row_id.clone(), index.to_string()), option.clone(), index == chosen, pick, window, cx)
                     .when(index > 0, |el| el.mt(pt(6.0)))
-                    .map(|el| {
-                        if index == chosen {
-                            el.bg(pal.bg_selected)
-                        } else {
-                            el.hover(|style| style.bg(pal.bg_hover).border_color(pal.primary))
-                        }
-                    })
-                    .child(option.clone())
                     .into_any_element()
             });
             rows.collect()

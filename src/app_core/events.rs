@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Sender;
 
 use super::desktop::{FolderPick, PickPurpose};
+use super::model::stored_list::StoredList;
 use super::{attachments, cloud_items, drive_files, feed_lifecycle, UiWaker};
 use crate::chat::{ChatMessage, Thread};
 use crate::qr::QrLogin;
@@ -249,6 +250,8 @@ pub enum GuiEvent {
         epoch: u64,
         threads: Vec<Thread>,
     },
+    /// The list for a frontend whose worker does not receive messages.
+    StoredListLoaded(Box<StoredList>),
     LocalHistoryLoaded {
         request: LocalHistoryRequest,
         thread: Option<Thread>,

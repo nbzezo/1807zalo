@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use super::events::BackupMediaScope;
+use super::worker::WorkerCmd;
 
 thread_local! {
     /// Scope of the signed-in account, set on the frontend's own thread.
@@ -69,4 +70,26 @@ pub(crate) fn set_backup_media_scope(account_id: &str) {
             retired: Default::default(),
         }));
     });
+}
+
+/// Cache key of the avatar photo at `url`. The same picture often comes with other query strings
+/// and hosts. The `avt_` prefix keeps the whole square; `ava_` files were cut to a circle (#131).
+pub(crate) fn avatar_key(url: &str) -> String {
+    format!("avt_{}", avatar_hash(url))
+}
+
+fn avatar_hash(url: &str) -> String {
+    let file = crate::chat::avatar_file_key(Some(url));
+    crate::crypto::md5_hex(&file.unwrap_or_else(|| url.split('?').next().unwrap_or(url).to_owned()))
+}
+
+/// Command that loads the avatar photo at `url`, from an older cached copy when only that exists.
+pub(crate) fn fetch_avatar(url: &str) -> WorkerCmd {
+    let scope = backup_media_scope();
+    let hash = avatar_hash(url);
+    let legacy = crate::account_manager::owner_media_cache_dir(&scope.account_id)
+        .map(|dir| (dir.join(format!("ava_{hash}.png")), dir.join(format!("avt_{hash}.png"))))
+        .filter(|(legacy, current)| !current.is_file() && legacy.is_file());
+    let url = legacy.map_or_else(|| url.to_owned(), |(legacy, _)| format!("local://{}", legacy.display()));
+    WorkerCmd::FetchStickerImage { scope, key: format!("avt_{hash}"), url }
 }

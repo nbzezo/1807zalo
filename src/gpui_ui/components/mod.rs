@@ -15,6 +15,7 @@ pub(super) mod paint;
 pub mod poll_card;
 pub mod popup;
 pub(super) mod press;
+pub(super) mod search_box;
 pub mod segmented;
 pub mod select;
 pub mod tile;

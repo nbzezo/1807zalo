@@ -142,3 +142,17 @@ pub fn window_title(unread: usize) -> String {
         "1807zalo".to_string()
     }
 }
+
+/// Width the time and the pin and mute marks take at the right of a row's first line.
+pub fn reserved_right(
+    time_w: f32,
+    is_pinned: bool,
+    is_muted: bool,
+) -> f32 {
+    if !time_w.is_finite() || time_w <= 0.0 {
+        return 14.0;
+    }
+    let pin_w = if is_pinned { 16.0 } else { 0.0 };
+    let mute_w = if is_muted { 16.0 } else { 0.0 };
+    9.0 + time_w + 10.0 + pin_w + mute_w + 6.0
+}

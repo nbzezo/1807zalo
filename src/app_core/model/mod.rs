@@ -3,4 +3,5 @@
 pub mod inbox;
 pub mod lock;
 pub mod login;
+pub mod stored_list;
 pub mod threads;

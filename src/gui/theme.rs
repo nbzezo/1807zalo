@@ -1,6 +1,8 @@
 use super::*;
 use crate::app_core::app_icon::{APP_ICON_PNG, APP_ICON_SMALL_PNG};
+use crate::app_core::textures::{avatar_key, fetch_avatar};
 use crate::system_font::{ChosenFont, FontFace};
+use crate::ui_core::avatar::GroupPicture;
 use crate::ui_core::control_metrics;
 
 // ---------------------------------------------------------------------------
@@ -666,20 +668,8 @@ fn paint_single_circle_avatar(
     textures: &HashMap<String, TextureHandle>,
     loading: &mut HashSet<String>,
 ) {
-    if let Some(url) = avatar_url.map(str::trim).filter(|u| {
-        !u.is_empty()
-            && !u.ends_with("/default")
-            && !u.contains("default_avatar")
-            && !u.contains("avatar_default")
-            && (u.starts_with("http://") || u.starts_with("https://"))
-    }) {
-        let file_or_base = crate::chat::avatar_file_key(Some(url))
-            .unwrap_or_else(|| url.split('?').next().unwrap_or(url).to_string());
-        let hash = crate::crypto::md5_hex(&file_or_base);
-        // Issue #131: Use `avt_` key prefix so `worker.rs` decodes the full uncropped square
-        // avatar instead of applying the legacy `ava_` 160x160 center cutout crop (which zoomed
-        // 240x240 / 480x480 Zalo avatars by 1.5x–3x).
-        let key = format!("avt_{hash}");
+    if let Some(url) = crate::ui_core::avatar::photo_url(avatar_url) {
+        let key = avatar_key(url);
         if let Some(tex) = textures.get(&key) {
             crate::gui::mark_texture_used(&key);
             paint_circular_image(painter, center, radius, tex);
@@ -690,21 +680,9 @@ fn paint_single_circle_avatar(
             );
             return;
         }
-        if loading.insert(key.clone()) {
+        if loading.insert(key) {
             if let Some(tx) = WORKER_TX.get() {
-                let scope = super::backup_media_scope();
-                let legacy_cache = crate::account_manager::owner_media_cache_dir(&scope.account_id)
-                    .map(|dir| (dir.join(format!("ava_{hash}.png")), dir.join(format!("avt_{hash}.png"))))
-                    .filter(|(legacy, current)| !current.is_file() && legacy.is_file());
-                let fetch_url = match legacy_cache {
-                    Some((legacy, _)) => format!("local://{}", legacy.display()),
-                    None => url.to_string(),
-                };
-                let _ = tx.send(WorkerCmd::FetchStickerImage {
-                    scope,
-                    key,
-                    url: fetch_url,
-                });
+                let _ = tx.send(fetch_avatar(url));
             }
         }
     }
@@ -734,163 +712,36 @@ pub(super) fn paint_user_avatar(
     textures: &HashMap<String, TextureHandle>,
     loading: &mut HashSet<String>,
 ) {
-    let raw_ava = avatar_url.map(str::trim).unwrap_or("");
-    let has_single_custom_photo = !raw_ava.is_empty()
-        && !raw_ava.starts_with("multi:")
-        && !raw_ava.ends_with("/default")
-        && (raw_ava.starts_with("http://") || raw_ava.starts_with("https://"));
-
-    if !is_group || has_single_custom_photo {
-        paint_single_circle_avatar(
-            painter,
-            (center, radius),
-            name,
-            is_group,
-            avatar_url,
-            textures,
-            loading,
-        );
+    let Some(picture) = GroupPicture::parse(avatar_url).filter(|_| is_group) else {
+        paint_single_circle_avatar(painter, (center, radius), name, is_group, avatar_url, textures, loading);
         return;
-    }
-
-    // Parse composite group member slots (`multi:<total>;<name1>|<url1>;<name2>|<url2>;...`)
-    let mut slots: Vec<(String, String)> = Vec::new();
-    let mut total_members: usize = 0;
-    if let Some(rest) = raw_ava.strip_prefix("multi:") {
-        for (idx, part) in rest.split(';').enumerate() {
-            if idx == 0 && !part.contains('|') {
-                total_members = part.trim().parse::<usize>().unwrap_or(0);
-                continue;
-            }
-            if let Some((m_name, m_url)) = part.split_once('|') {
-                slots.push((m_name.trim().to_string(), m_url.trim().to_string()));
-            } else if !part.trim().is_empty() {
-                slots.push((part.trim().to_string(), String::new()));
-            }
-        }
-    }
-
-    // Nếu không có slots hoặc tất cả các slot đều không có ảnh URL:
-    // Vẽ avatar nhóm chuẩn đơn với màu sắc và tên viết tắt đẹp mắt, không cắt ghép chữ li ti
-    let has_any_photo = slots.iter().any(|(_, u)| !u.is_empty());
-    if !has_any_photo {
-        paint_single_circle_avatar(
-            painter,
-            (center, radius),
-            name,
-            true,
-            None,
-            textures,
-            loading,
-        );
-        return;
-    }
-
-    if total_members < slots.len() {
-        total_members = slots.len();
-    }
-
-    let border_col = Color32::from_rgb(26, 30, 38);
-    // Vẽ vòng tròn nền lớn chuẩn bán kính R để toàn bộ avatar nhóm nằm gọn trong hình tròn
-    painter.circle_filled(center, radius, border_col);
+    };
+    let ring = rgb(fixed::GROUP_PICTURE);
+    painter.circle_filled(center, radius, ring);
     painter.circle_stroke(
         center,
         radius,
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 24)),
     );
-
-    let n_slots = slots.len().min(4);
-    if n_slots == 2 {
-        let sub_r = radius * 0.46;
-        let delta = radius * 0.25;
-        let p0 = Pos2::new(center.x - delta, center.y + delta);
-        let p1 = Pos2::new(center.x + delta, center.y - delta);
-        for &(pos, idx) in &[(p1, 1usize), (p0, 0usize)] {
-            if let Some((ref m_name, ref m_url)) = slots.get(idx) {
-                painter.circle_filled(pos, sub_r + 1.2, border_col);
-                paint_single_circle_avatar(
-                    painter,
-                    (pos, sub_r),
-                    m_name,
-                    false,
-                    if m_url.is_empty() { None } else { Some(m_url.as_str()) },
-                    textures,
-                    loading,
-                );
-            }
-        }
-    } else if n_slots == 3 && total_members <= 3 {
-        // Zalo PC `zavatar-multi.zavatar-3`: 1 top-center, 1 bottom-left, 1 bottom-right
-        let sub_r = radius * 0.42;
-        let p_top = Pos2::new(center.x, center.y - radius * 0.40);
-        let p_bl = Pos2::new(center.x - radius * 0.38, center.y + radius * 0.34);
-        let p_br = Pos2::new(center.x + radius * 0.38, center.y + radius * 0.34);
-        for &(pos, idx) in &[(p_br, 2usize), (p_bl, 1usize), (p_top, 0usize)] {
-            if let Some((ref m_name, ref m_url)) = slots.get(idx) {
-                painter.circle_filled(pos, sub_r + 1.2, border_col);
-                paint_single_circle_avatar(
-                    painter,
-                    (pos, sub_r),
-                    m_name,
-                    false,
-                    if m_url.is_empty() { None } else { Some(m_url.as_str()) },
-                    textures,
-                    loading,
-                );
-            }
-        }
-    } else {
-        // Zalo PC `zavatar-multi.zavatar-4`: 2x2 grid (với ô đếm số thành viên còn lại ở góc dưới-phải nếu > 4)
-        let sub_r = radius * 0.38;
-        let delta = radius * 0.38;
-        let p_tl = Pos2::new(center.x - delta, center.y - delta);
-        let p_tr = Pos2::new(center.x + delta, center.y - delta);
-        let p_bl = Pos2::new(center.x - delta, center.y + delta);
-        let p_br = Pos2::new(center.x + delta, center.y + delta);
-
-        let show_counter = total_members > 4;
-        if show_counter {
-            painter.circle_filled(p_br, sub_r + 1.2, border_col);
-            painter.circle_filled(p_br, sub_r, Color32::from_rgb(52, 60, 76));
-            let cnt_txt = if total_members > 99 {
-                "99+".to_string()
-            } else {
-                format!("+{}", total_members.saturating_sub(3))
-            };
-            painter.text(
-                p_br,
-                egui::Align2::CENTER_CENTER,
-                cnt_txt,
-                FontId::proportional((sub_r * 0.76).max(8.0)),
-                Color32::from_rgb(220, 228, 242),
-            );
-        } else if let Some((ref m_name, ref m_url)) = slots.get(3) {
-            painter.circle_filled(p_br, sub_r + 1.2, border_col);
-            paint_single_circle_avatar(
-                painter,
-                (p_br, sub_r),
-                m_name,
-                false,
-                if m_url.is_empty() { None } else { Some(m_url.as_str()) },
-                textures,
-                loading,
-            );
-        }
-
-        for &(pos, idx) in &[(p_bl, 2usize), (p_tr, 1usize), (p_tl, 0usize)] {
-            if let Some((ref m_name, ref m_url)) = slots.get(idx) {
-                painter.circle_filled(pos, sub_r + 1.2, border_col);
-                paint_single_circle_avatar(
-                    painter,
-                    (pos, sub_r),
-                    m_name,
-                    false,
-                    if m_url.is_empty() { None } else { Some(m_url.as_str()) },
-                    textures,
-                    loading,
-                );
-            }
-        }
+    let layout = picture.layout(radius);
+    let part = layout.radius;
+    if let Some((text, (dx, dy))) = layout.more {
+        let at = center + Vec2::new(dx, dy);
+        painter.circle_filled(at, part + 1.2, ring);
+        painter.circle_filled(at, part, rgb(fixed::GROUP_MORE));
+        painter.text(
+            at,
+            egui::Align2::CENTER_CENTER,
+            text,
+            FontId::proportional((part * 0.76).max(8.0)),
+            rgb(fixed::GROUP_MORE_TEXT),
+        );
+    }
+    for (index, (dx, dy)) in layout.members {
+        let Some((name, url)) = picture.members.get(index) else { continue };
+        let at = center + Vec2::new(dx, dy);
+        painter.circle_filled(at, part + 1.2, ring);
+        paint_single_circle_avatar(painter, (at, part), name, false, Some(url), textures, loading);
     }
 }
 

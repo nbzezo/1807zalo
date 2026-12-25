@@ -14,6 +14,7 @@ use crate::app_core::events::GuiEvent;
 use crate::app_core::exit;
 use crate::app_core::model::lock::LockModel;
 use crate::app_core::model::login::{is_signed_in, send_request_qr};
+use crate::app_core::model::stored_list::Account;
 use crate::app_core::settings::AppSettings;
 use crate::app_core::worker::spawn_login_worker;
 use crate::logger;
@@ -74,7 +75,7 @@ fn start(
         ..WindowOptions::default()
     };
     settings.share_proxy_with(&mut session);
-    let account = session.login.as_ref().filter(|_| is_signed_in(&session)).map(|login| login.uin.clone());
+    let account = session.login.as_ref().filter(|_| is_signed_in(&session)).map(Account::from);
     let known_account = session.login.as_ref().map_or("", |login| login.uin.as_str());
     settings.switch_account_preferences(None, known_account, unix_now());
     let has_accounts = has_any_saved_credentials();

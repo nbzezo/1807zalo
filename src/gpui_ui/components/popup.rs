@@ -10,6 +10,7 @@ use gpui::{
 use gpui_component::popover::Popover;
 use gpui_component::{FocusTrapElement, Selectable};
 
+use crate::gpui_ui::shortcuts::OpenPage;
 use crate::gpui_ui::text::TextRoleExt;
 use crate::gpui_ui::theme::{palette, popup_shadow, pt, pt_px};
 use crate::ui_core::type_scale::TextRole;
@@ -44,6 +45,8 @@ pub(super) fn surface(pad: f32, window: &Window, cx: &App) -> Div {
         .shadow(popup_shadow(&pal, window))
         .role_text(TextRole::Body)
         .text_color(pal.text_primary)
+        // An open menu keeps the page behind it.
+        .on_action(|_: &OpenPage, _, _| {})
 }
 
 /// Up and Down move between the rows of `menu` and wrap around at its ends.
@@ -103,30 +106,26 @@ pub(super) fn padded_popover(
 ) -> Popover {
     let id = id.into();
     let rows_id = (id.clone(), "rows");
-    Popover::new(id)
-        .appearance(false)
-        .offset(px(0.0))
-        .trigger(trigger)
-        .content(move |_, window, cx| {
-            let popup = cx.entity();
-            let close: Close = Rc::new(move |window, cx| popup.update(cx, |popup, cx| popup.dismiss(window, cx)));
-            let rows = rows(&close, window, cx);
-            // Lives as long as the popover is open, so each opening starts above the first row.
-            let focus = window.use_keyed_state(rows_id.clone(), cx, |window, cx| {
-                let focus = cx.focus_handle();
-                focus.focus(window, cx);
-                focus
-            });
-            let focus = focus.read(cx).clone();
-            let menu = focus.clone();
-            surface(pad, window, cx)
-                .occlude()
-                .min_w(pt(min_width + 2.0 * (pad + BORDER)))
-                .track_focus(&focus)
-                .on_key_down(move |event, window, cx| arrow_keys(&menu, event, window, cx))
-                .children(rows)
-                .focus_trap("popover-trap", &focus)
-        })
+    Popover::new(id).appearance(false).offset(px(0.0)).trigger(trigger).content(move |_, window, cx| {
+        let popup = cx.entity();
+        let close: Close = Rc::new(move |window, cx| popup.update(cx, |popup, cx| popup.dismiss(window, cx)));
+        let rows = rows(&close, window, cx);
+        // Lives as long as the popover is open, so each opening starts above the first row.
+        let focus = window.use_keyed_state(rows_id.clone(), cx, |window, cx| {
+            let focus = cx.focus_handle();
+            focus.focus(window, cx);
+            focus
+        });
+        let focus = focus.read(cx).clone();
+        let menu = focus.clone();
+        surface(pad, window, cx)
+            .occlude()
+            .min_w(pt(min_width + 2.0 * (pad + BORDER)))
+            .track_focus(&focus)
+            .on_key_down(move |event, window, cx| arrow_keys(&menu, event, window, cx))
+            .children(rows)
+            .focus_trap("popover-trap", &focus)
+    })
 }
 
 type Rows = Rc<dyn Fn(&Close, &mut Window, &mut App) -> Vec<AnyElement>>;
@@ -207,10 +206,8 @@ impl RenderOnce for ContextMenu {
                     })
                     .children(rows)
                     .focus_trap("menu-trap", &focus);
-                let popup = anchored()
-                    .position(at)
-                    .snap_to_window_with_margin(pt_px(SCREEN_MARGIN, window))
-                    .child(card);
+                let popup =
+                    anchored().position(at).snap_to_window_with_margin(pt_px(SCREEN_MARGIN, window)).child(card);
                 el.child(deferred(popup).with_priority(MENU_PRIORITY))
             })
     }
