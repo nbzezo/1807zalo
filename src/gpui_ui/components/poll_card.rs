@@ -22,6 +22,7 @@ use crate::ui_core::type_scale::TextRole;
 const MAX_WIDTH: f32 = 400.0;
 const ROW_HEIGHT: f32 = 34.0;
 
+type TextMaker = Rc<dyn Fn(SharedString) -> Div>;
 type ActionHandler = Rc<dyn Fn(PollCardAction, &mut Window, &mut App)>;
 
 /// Who looks at the card, and when.
@@ -41,6 +42,7 @@ pub struct PollCard {
     state: Rc<PollCardState>,
     viewer: PollViewer,
     on_action: ActionHandler,
+    texts: TextMaker,
 }
 
 impl PollCard {
@@ -51,7 +53,17 @@ impl PollCard {
         viewer: PollViewer,
         on_action: impl Fn(PollCardAction, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), question: question.into(), state, viewer, on_action: Rc::new(on_action) }
+        Self { id: id.into(), question: question.into(), state, viewer, on_action: Rc::new(on_action), texts: Rc::new(|text| div().child(text)) }
+    }
+
+    /// Draw the words with `texts`, which may let the reader select them.
+    pub fn texts(mut self, texts: impl Fn(SharedString) -> Div + 'static) -> Self {
+        self.texts = Rc::new(texts);
+        self
+    }
+
+    fn text(&self, text: impl Into<SharedString>) -> Div {
+        (self.texts)(text.into())
     }
 
     fn button(&self, key: &'static str, text: &'static str, action: Option<PollCardAction>, window: &mut Window, cx: &mut App) -> gpui::Stateful<Div> {
@@ -121,7 +133,7 @@ impl PollCard {
             .flex()
             .flex_col()
             .child(row)
-            .children(voters.map(|line| caption(&pal).child(line)))
+            .children(voters.map(|line| caption(&pal).child(self.text(line))))
     }
 
     fn footer(&self, detail: &PollDetail, view: &OptionView, block: Option<VoteBlock>, window: &mut Window, cx: &mut App) -> Div {
@@ -132,7 +144,7 @@ impl PollCard {
             vec![spinner((self.id.clone(), "voting"), pal.text_primary).into_any_element()]
         } else if let Some(block) = block {
             let glyph = if block == VoteBlock::Closed { lucide::LOCK } else { lucide::CLOCK };
-            let reason = caption(&pal).flex().items_center().gap(pt(3.0)).child(icon(glyph, 11.0)).child(block.label());
+            let reason = caption(&pal).flex().items_center().gap(pt(3.0)).child(icon(glyph, 11.0)).child(self.text(block.label()));
             vec![reason.into_any_element()]
         } else {
             let text = if current.is_empty() { "Bình chọn" } else { "Đổi lựa chọn" };
@@ -154,7 +166,7 @@ impl PollCard {
             .items_center()
             .gap(pt(8.0))
             .role_text(TextRole::Label)
-            .child(div().flex_1().min_w_0().text_color(pal.text_secondary).child(summary(detail, view.hidden)))
+            .child(div().flex_1().min_w_0().text_color(pal.text_secondary).child(self.text(summary(detail, view.hidden))))
             .children(end)
     }
 
@@ -167,7 +179,7 @@ impl PollCard {
             max_votes: detail.options.iter().map(|option| option.votes).max().unwrap_or(0).max(1),
             can_vote: block.is_none() && !self.state.voting,
         };
-        let mut body = div().flex().flex_col().children(flags_line(detail).map(|flags| caption(&view.pal).child(flags)));
+        let mut body = div().flex().flex_col().children(flags_line(detail).map(|flags| caption(&view.pal).child(self.text(flags))));
         let mut gap = 8.0;
         for option in &detail.options {
             body = body.child(self.option(detail, option, &view, window, cx).pt(pt(gap)));
@@ -175,7 +187,7 @@ impl PollCard {
         }
         body.child(self.footer(detail, &view, block, window, cx).pt(pt(9.0))).when(
             detail.is_hide_vote_preview && block.is_none(),
-            |el| el.child(caption(&view.pal).child("Bạn không thể thay đổi lựa chọn sau khi bình chọn")),
+            |el| el.child(caption(&view.pal).child(self.text("Bạn không thể thay đổi lựa chọn sau khi bình chọn"))),
         )
     }
 }
@@ -204,6 +216,8 @@ impl RenderOnce for PollCard {
             .filter(|question| !question.is_empty())
             .map_or_else(|| self.question.clone(), |question| question.to_owned().into());
         let label = || div().pt(pt(6.0)).role_text(TextRole::Label);
+        let head = caption(&pal).child(self.text("BÌNH CHỌN"));
+        let question = div().role_text(TextRole::Title).child(self.text(question));
         let body = match (&state.detail, &state.error) {
             (Some(detail), _) => self.body(detail, window, cx),
             (None, Some(error)) if !state.loading => {
@@ -213,7 +227,7 @@ impl RenderOnce for PollCard {
                     .flex()
                     .flex_col()
                     .items_start()
-                    .child(label().text_color(pal.danger_text).child(text))
+                    .child(label().text_color(pal.danger_text).child(self.text(text)))
                     .child(retry.px(pt(9.0)).py(pt(5.0)).border(pt(1.0)).border_color(pal.border).hover(|style| style.bg(pal.bg_hover)))
             }
             (None, _) => label()
@@ -222,7 +236,7 @@ impl RenderOnce for PollCard {
                 .gap(pt(8.0))
                 .text_color(pal.text_secondary)
                 .child(spinner((self.id.clone(), "loading"), pal.text_primary))
-                .child("Đang tải bình chọn…"),
+                .child(self.text("Đang tải bình chọn…")),
         };
         div()
             .flex()
@@ -236,8 +250,8 @@ impl RenderOnce for PollCard {
             .rounded(pt(12.0))
             .role_text(TextRole::Body)
             .text_color(pal.text_primary)
-            .child(caption(&pal).child("BÌNH CHỌN"))
-            .child(div().role_text(TextRole::Title).child(question))
+            .child(head)
+            .child(question)
             .child(body)
     }
 }

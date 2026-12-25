@@ -5,15 +5,23 @@ use std::rc::Rc;
 use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, App, ClickEvent, Div, ElementId, InteractiveElement, MouseButton, ParentElement, SharedString, Stateful,
+    div, App, ClickEvent, Div, ElementId, InteractiveElement, MouseButton, ParentElement, Pixels, Point, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Window,
 };
 
 use super::tooltip;
-use crate::gpui_ui::theme::{palette, pt};
+use crate::gpui_ui::theme::{palette, pt, pt_px};
 use crate::ui_core::focus::{should_show_focus_ring, FOCUS_RING_OFFSET, FOCUS_RING_WIDTH};
 
 pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// Pointer travel in points that turns a click into a drag.
+const CLICK_SLOP: f32 = 6.0;
+
+/// Whether the pointer `moved` too far since the press for a click.
+pub(in crate::gpui_ui) fn is_drag(moved: Point<Pixels>, window: &Window) -> bool {
+    moved.x.as_f32().hypot(moved.y.as_f32()) > pt_px(CLICK_SLOP, window).as_f32()
+}
 
 /// Strength of a control inside a disabled block.
 const DISABLED_OPACITY: f32 = 0.5;
@@ -127,7 +135,15 @@ impl Press {
             .when(self.faded && !self.enabled, |el| el.opacity(DISABLED_OPACITY))
             .when(self.enabled, |el| {
                 el.cursor_pointer()
-                    .when_some(self.on_click, |el, click| el.on_click(move |event, window, cx| click(event, window, cx)))
+                    .when_some(self.on_click, |el, click| el.on_click(move |event, window, cx| {
+                        let dragged = match event {
+                            ClickEvent::Mouse(mouse) => is_drag(mouse.up.position - mouse.down.position, window),
+                            _ => false,
+                        };
+                        if !dragged {
+                            click(event, window, cx);
+                        }
+                    }))
             })
             .when(ring, |el| {
                 el.child(

@@ -20,7 +20,7 @@ use zalo_rust::chat::{ChatMessage, MediaGroupLayout, Thread};
 use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::shortcuts::{
-    LOCK_KEYS, NEXT_THREAD_KEYS, NEXT_UNREAD_KEYS, PAGE_KEYS, PREVIOUS_THREAD_KEYS, QUICK_SWITCH_KEYS,
+    COPY_KEYS, LOCK_KEYS, NEXT_THREAD_KEYS, NEXT_UNREAD_KEYS, PAGE_KEYS, PREVIOUS_THREAD_KEYS, QUICK_SWITCH_KEYS,
     SHORTCUT_SHEET_KEYS,
 };
 use zalo_rust::gpui_ui::theme::Palette;
@@ -1159,4 +1159,120 @@ fn control_opens_the_menu_with_a_click_and_not_after_dragging(cx: &mut TestAppCo
     let mut app = open_group_with(vec![from_an(0, "Chào cả nhà")], cx);
     assert!(!sweep(&mut app, |app, x, y| drag(app, (950.0, y), (x, y)), has_menu));
     assert!(sweep(&mut app, |app, x, y| drag(app, (x, y), (x, y)), has_menu));
+}
+
+/// Drag with the main button from one place to another.
+fn drag_text(app: &mut App, from: (f32, f32), to: (f32, f32)) {
+    let (from, to) = (point(px(from.0), px(from.1)), point(px(to.0), px(to.1)));
+    app.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    app.cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    app.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    app.cx.run_until_parked();
+}
+
+fn selected_text(app: &mut App) -> String {
+    let workspace = app.workspace().expect("signed in");
+    app.cx.update(|window, cx| workspace.read(cx).selected_text(window))
+}
+
+/// Selects a whole message by dragging down over it from its first letter.
+fn select_first_text(app: &mut App) -> String {
+    let found = (0..100).any(|row| {
+        let y = 90.0 + row as f32 * 5.0;
+        drag_text(app, (649.0, y), (700.0, y + 200.0));
+        !selected_text(app).is_empty()
+    });
+    assert!(found, "no text was selected");
+    selected_text(app)
+}
+
+#[gpui::test]
+fn text_is_selected_with_the_mouse_and_copied(cx: &mut TestAppContext) {
+    let mut app = open_group_with(vec![from_an(0, "Chào cả nhà"), from_an(1, "họp lúc **10h** nhé")], cx);
+    let text = select_first_text(&mut app);
+    assert!(text.ends_with("họp lúc 10h nhé"), "{text}");
+    app.keys(COPY_KEYS);
+    assert_eq!(app.cx.read_from_clipboard().and_then(|item| item.text()), Some(text));
+
+    app.keys("escape");
+    assert_eq!(selected_text(&mut app), "");
+    select_first_text(&mut app);
+    app.keys(PAGE_KEYS[4]);
+    assert_eq!(selected_text(&mut app), "", "the messages are not shown");
+    app.keys(PAGE_KEYS[0]);
+    app.settle();
+    assert_eq!(selected_text(&mut app), "");
+    select_first_text(&mut app);
+    app.click(900.0, 120.0);
+    assert_eq!(selected_text(&mut app), "", "a click beside the texts");
+}
+
+#[gpui::test]
+fn another_conversation_has_nothing_selected(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(1, 4, cx);
+    select_first_text(&mut app);
+    app.keys(NEXT_THREAD_KEYS);
+    app.settle();
+    assert_eq!(selected_text(&mut app), "");
+}
+
+#[gpui::test]
+fn a_double_click_selects_a_word(cx: &mut TestAppContext) {
+    let mut app = open_group_with(vec![from_an(0, "Chào")], cx);
+    let found = (0..100).any(|row| {
+        double_click(&mut app, 660.0, 90.0 + row as f32 * 5.0);
+        !selected_text(&mut app).is_empty()
+    });
+    assert!(found);
+    assert_eq!(selected_text(&mut app), "Chào");
+}
+
+#[gpui::test]
+fn selecting_the_name_of_a_person_does_not_open_it(cx: &mut TestAppContext) {
+    let mut app = open_group_with(vec![from_an(0, "@Bình họp nhé")], cx);
+    let found = (0..100).map(|row| 90.0 + row as f32 * 5.0).find(|y| {
+        drag_text(&mut app, (700.0, *y), (720.0, *y));
+        !selected_text(&mut app).is_empty()
+    });
+    let y = found.expect("the text is on screen");
+    let before = app.toasts();
+    drag_text(&mut app, (651.0, y), (680.0, y));
+    assert!(selected_text(&mut app).starts_with('@'));
+    assert_eq!(app.toasts(), before);
+    app.click(660.0, y);
+    assert_eq!(app.toasts().len(), before.len() + 1, "a click still does");
+}
+
+#[gpui::test]
+fn text_is_copied_after_a_search(cx: &mut TestAppContext) {
+    let mut app = open_group_with(vec![from_an(0, "Chào cả nhà")], cx);
+    app.click(364.0, 60.0);
+    app.cx.simulate_input("Nhóm");
+    let text = select_first_text(&mut app);
+    app.keys(COPY_KEYS);
+    assert_eq!(app.cx.read_from_clipboard().and_then(|item| item.text()), Some(text));
+}
+
+#[gpui::test]
+fn a_selected_message_may_change(cx: &mut TestAppContext) {
+    let mut app = open_group_with(vec![from_an(0, "ok nhé"), from_an(1, "ok nhé")], cx);
+    assert!(select_first_text(&mut app).contains("ok nhé"));
+    let GuiEvent::StoredListLoaded(mut stored) = list(UIN) else { unreachable!() };
+    let group = stored.threads.iter_mut().find(|thread| thread.id == "201").expect("the group");
+    group.messages = vec![from_an(0, "ok nhắn"), from_an(1, "ok nhắn")];
+    app.send(GuiEvent::StoredListLoaded(stored));
+    app.settle();
+    assert_eq!(selected_text(&mut app), "");
+    assert!(select_first_text(&mut app).contains("ok nhắn"), "the new words are shown");
+}
+
+#[gpui::test]
+fn both_halves_of_the_only_letter_can_be_pressed(cx: &mut TestAppContext) {
+    let mut app = open_group_with(vec![from_an(0, "Ừ")], cx);
+    let found = (0..100).any(|row| {
+        let y = 90.0 + row as f32 * 5.0;
+        drag_text(&mut app, (649.0, y), (656.0, y));
+        selected_text(&mut app) == "Ừ"
+    });
+    assert!(found);
 }

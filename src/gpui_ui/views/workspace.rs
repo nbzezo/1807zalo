@@ -427,6 +427,7 @@ impl Workspace {
         self.unlocked.clear();
         self.pin_checked = Default::default();
         self.message_menu.update(cx, |menu, cx| menu.forget(cx));
+        self.deselect_text(cx);
         if matches!(self.page, Page::Contacts | Page::Feed) {
             self.page = Page::Messages;
         }
@@ -523,6 +524,11 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         pictures::start_frame(cx);
+        self.chat.texts.clear_drawn();
+        let view = cx.weak_entity();
+        window.defer(cx, move |window, cx| {
+            let _ = view.update(cx, |view, cx| view.settle_texts(window, cx));
+        });
         let columns = self.columns(window, cx);
         let with_list = matches!(self.page, Page::Messages | Page::Cloud);
         let missing = empty_state(

@@ -11526,6 +11526,7 @@ dependencies = [
  "tokio-tungstenite",
  "ttf-parser",
  "unicode-normalization",
+ "unicode-segmentation",
  "wasmtime",
  "windows-sys 0.61.2",
  "x11rb",

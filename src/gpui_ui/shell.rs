@@ -15,7 +15,8 @@ use super::components::floating_window::FloatingWindow;
 use super::components::press::ClickHandler;
 use super::scrolling::{self, Scrolling};
 use super::shortcuts::{
-    Lock, NextThread, NextUnread, OpenPage, PreviousThread, PreviousUnread, ToggleQuickSwitch, ToggleShortcutSheet,
+    CopySelection, Lock, NextThread, NextUnread, OpenPage, PreviousThread, PreviousUnread, ToggleQuickSwitch,
+    ToggleShortcutSheet,
 };
 use super::theme::{self, palette};
 use super::title_bar::TitleBar;
@@ -580,6 +581,15 @@ impl Shell {
         self.hidden_pin.as_ref()
     }
 
+    /// Copy what is selected in the messages.
+    fn copy_selection(&mut self, _: &CopySelection, window: &mut Window, cx: &mut Context<Self>) {
+        let mut copied = false;
+        self.on_workspace(cx, |workspace, cx| copied = workspace.copy_selected_text(window, cx));
+        if !copied {
+            cx.propagate();
+        }
+    }
+
     /// Esc closes the overlay opened last, then empties the search. An open menu or dialog takes the
     /// key before this.
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -588,6 +598,7 @@ impl Shell {
         if !escape {
             return;
         }
+        self.on_workspace(cx, |workspace, cx| workspace.deselect_text(cx));
         if let Some(top) = self.overlays.top() {
             cx.stop_propagation();
             self.close_overlay(top, window, cx);
@@ -739,6 +750,7 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &NextThread, _, cx| shell.step(Direction::Next, false, cx)))
             .on_action(cx.listener(|shell, _: &PreviousUnread, _, cx| shell.step(Direction::Prev, true, cx)))
             .on_action(cx.listener(|shell, _: &NextUnread, _, cx| shell.step(Direction::Next, true, cx)))
+            .on_action(cx.listener(Self::copy_selection))
             .on_action(cx.listener(Self::open_page))
             .capture_key_down(cx.listener(|shell, _, _, cx| shell.lock.update(cx, |lock, cx| lock.note_activity(cx))))
             .on_key_down(cx.listener(Self::on_key))

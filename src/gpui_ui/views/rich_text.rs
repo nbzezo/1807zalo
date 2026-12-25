@@ -7,14 +7,15 @@ use std::time::Duration;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     div, AnyElement, App, ClickEvent, ClipboardItem, Div, Entity, FontStyle, FontWeight, Hsla, InteractiveElement,
-    InteractiveText, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement,
-    StrikethroughStyle, Styled, StyledText, TextRun, UnderlineStyle, Window,
+    InteractiveText, IntoElement, MouseButton, ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement,
+    StrikethroughStyle, Styled, TextRun, UnderlineStyle, Window,
 };
 use gpui_component::ActiveTheme;
 
+use super::selected_text::MessageTexts;
 use crate::app_core::desktop::open_external_url;
 use crate::gpui_ui::components::form_button::FormButton;
-use crate::gpui_ui::components::press::ClickHandler;
+use crate::gpui_ui::components::press::{is_drag, ClickHandler};
 use crate::gpui_ui::components::tooltip;
 use crate::gpui_ui::text::{color_emoji, measure_runs, Measured, TextRoleExt};
 use crate::gpui_ui::theme::{pt, pt_px, white, Palette};
@@ -49,6 +50,15 @@ struct Pointer {
     over: Option<usize>,
     /// Its main button was pressed last.
     main: bool,
+    /// Where that was.
+    down: Point<Pixels>,
+}
+
+impl Pointer {
+    /// Its main button was pressed and released at one place.
+    fn clicked(&self, window: &Window) -> bool {
+        self.main && !is_drag(window.mouse_position() - self.down, window)
+    }
 }
 
 /// Room for a line, in points.
@@ -68,6 +78,7 @@ pub(super) struct RichText<'a> {
     pub names: Option<Vec<String>>,
     /// Opens the profile of a tagged person.
     pub on_person: ClickHandler,
+    pub words: &'a MessageTexts,
 }
 
 /// A part of a line that answers a click.
@@ -158,7 +169,8 @@ impl RichText<'_> {
             }
             MdLine::Item(number, indent, text) => {
                 let line = self.marked(&text, self.ink, window, cx);
-                let number = div().flex_none().role_text(TextRole::Body).child(format!("{number}."));
+                let number =
+                    div().flex_none().role_text(TextRole::Body).child(self.words.written(format!("{number}.")));
                 let text = self.show(line, id, LINE_SIZE, false, window, cx);
                 let row = div().flex().gap(pt(8.0)).pl(pt(f32::from(u8::try_from(indent).unwrap_or(0)) * 4.0));
                 row.child(number).child(text.flex_1().min_w_0())
@@ -257,7 +269,8 @@ impl RichText<'_> {
         let Line { text, mut runs, spots } = line;
         let row = div().w_full().sized_text(size);
         if spots.is_empty() {
-            return row.child(StyledText::new(text).with_runs(runs));
+            let (text, mark) = self.words.runs(&text, runs, true);
+            return row.child(text).child(mark);
         }
         let (mut ranges, spots): (Vec<_>, Vec<_>) = spots.into_iter().unzip();
         if whole {
@@ -290,13 +303,16 @@ impl RichText<'_> {
                 });
             }
         };
-        let text = InteractiveText::new(("text", id), StyledText::new(text).with_runs(runs))
-            .on_click(ranges, move |index, window, cx| match spots.get(index).filter(|_| pointer.read(cx).main) {
-                Some(Spot::Link(url)) => {
-                    let _ = open_external_url(url);
+        let (text, mark) = self.words.runs(&text, runs, over.is_none());
+        let text = InteractiveText::new(("text", id), text)
+            .on_click(ranges, move |index, window, cx| {
+                match spots.get(index).filter(|_| pointer.read(cx).clicked(window)) {
+                    Some(Spot::Link(url)) => {
+                        let _ = open_external_url(url);
+                    }
+                    Some(Spot::Person(_)) => on_person(&ClickEvent::default(), window, cx),
+                    None => {}
                 }
-                Some(Spot::Person(_)) => on_person(&ClickEvent::default(), window, cx),
-                None => {}
             })
             .on_hover(move |at, _, _, cx| {
                 point_at(&moved, at.and_then(&find), cx);
@@ -313,9 +329,10 @@ impl RichText<'_> {
         });
         let row = row.capture_any_mouse_down(move |event, _, cx| {
             let main = event.button == MouseButton::Left;
-            pressed.update(cx, |pointer, _| pointer.main = main);
+            let down = event.position;
+            pressed.update(cx, |pointer, _| (pointer.main, pointer.down) = (main, down));
         });
-        div().w_full().child(row.child(text))
+        div().w_full().child(row.child(text).child(mark))
     }
 
     fn code(&self, id: usize, lang: &str, body: String, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -346,9 +363,16 @@ impl RichText<'_> {
                 });
             });
         let title = if lang.is_empty() { "code" } else { lang }.to_owned();
-        let title =
-            div().role_text(TextRole::Caption).text_color(pal.text_muted).font_family(mono.clone()).child(title);
-        let code = div().role_text(TextRole::Mono).text_color(pal.primary_hover).font_family(mono).child(body);
+        let title = div()
+            .role_text(TextRole::Caption)
+            .text_color(pal.text_muted)
+            .font_family(mono.clone())
+            .child(self.words.written(title));
+        let code = div()
+            .role_text(TextRole::Mono)
+            .text_color(pal.primary_hover)
+            .font_family(mono)
+            .child(self.words.written(body));
         framed(pal)
             .px(pt(9.0))
             .py(pt(6.0))

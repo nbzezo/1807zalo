@@ -35,6 +35,7 @@ pub mod scroll_motion;
 pub mod settings_search;
 pub mod task_board;
 pub mod task_quick_add;
+pub mod text_selection;
 pub mod thread_row;
 pub(crate) mod thread_visibility;
 pub mod title_bar;

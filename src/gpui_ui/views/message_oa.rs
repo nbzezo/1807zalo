@@ -9,13 +9,14 @@ use gpui::{
 use super::message_cards::{copy_link_row, link_part, with_link_menu};
 use super::message_media::Ink;
 use super::rich_text::{opens, GAP};
+use super::selected_text::MessageTexts;
 use crate::app_core::textures::thumb_cache_key;
 use crate::chat::{ChatMessage, OaCardButton, OaCardItem, OaRichCard};
 use crate::gpui_ui::components::context_menu::context_menu;
 use crate::gpui_ui::components::menu::MenuItem;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::pictures::{self, has_content, pixels, Shown};
-use crate::gpui_ui::text::{icon, text_width, written, TextRoleExt};
+use crate::gpui_ui::text::{icon, text_width, TextRoleExt};
 use crate::gpui_ui::theme::{pt, Palette};
 use crate::text_norm::truncate_chars;
 use crate::ui_core::lucide;
@@ -66,12 +67,21 @@ struct Card<'a> {
     pal: &'a Palette,
     ink: Hsla,
     meta: Hsla,
+    words: &'a MessageTexts,
     missing: ClickHandler,
     url: Option<&'a str>,
     width: f32,
 }
 
 impl Card<'_> {
+    fn write(&self, url: Option<&str>, text: String) -> Div {
+        if url.is_some() {
+            self.words.linked(text)
+        } else {
+            self.words.written(text)
+        }
+    }
+
     fn divider(&self) -> AnyElement {
         div().w_full().h(pt(1.0)).bg(self.pal.border).into_any_element()
     }
@@ -229,12 +239,12 @@ impl Card<'_> {
         let after_title = if title.is_empty() { 0.0 } else { GAP + 2.0 };
         let title = (!title.is_empty()).then(|| {
             let words = div().role_text(TextRole::Body).text_color(self.ink);
-            let words = words.child(written(truncate_chars(&title, 110).into_owned()));
+            let words = words.child(self.write(url, truncate_chars(&title, 110).into_owned()));
             self.part(format!("oa-item-{place}-title"), url, words, window, cx)
         });
         let detail = detail.map(|detail| {
             let words = div().role_text(TextRole::Label).text_color(self.meta);
-            let words = words.child(written(truncate_chars(&detail, 120).into_owned()));
+            let words = words.child(self.write(url, truncate_chars(&detail, 120).into_owned()));
             div().mt(pt(after_title)).child(self.part(format!("oa-item-{place}-detail"), url, words, window, cx))
         });
         let thumb = thumb.filter(|_| self.width >= 160.0);
@@ -347,7 +357,7 @@ pub(super) fn oa_card(
 ) -> Div {
     let pal = ink.pal;
     let url = resolve_oa_card_primary_url(card);
-    let look = Card { pal, ink: ink.text, meta, missing: ink.missing.clone(), url, width };
+    let look = Card { pal, ink: ink.text, meta, words: ink.words, missing: ink.missing.clone(), url, width };
     let (banner, title, detail, skips_first) = resolve_oa_card_header(card);
     let coming = pictures::wants_oa_card(&msg.id, card, cx) && banner.is_none();
     // Space above a part, and the part.
@@ -355,7 +365,7 @@ pub(super) fn oa_card(
     // Space the last part keeps below itself.
     let mut below = 0.0;
     if let Some(badge) = oa_card_badge_label(card) {
-        let badge = div().role_text(TextRole::Label).text_color(pal.text_secondary).child(written(badge));
+        let badge = div().role_text(TextRole::Label).text_color(pal.text_secondary).child(ink.words.written(badge));
         parts.push((0.0, badge.into_any_element()));
         below = GAP + 4.0;
     }
@@ -374,14 +384,14 @@ pub(super) fn oa_card(
     let clean = |text: Option<&str>| text.map(normalize_oa_card_copy).filter(|text| !text.is_empty());
     let words = OaWords::of(msg, clean(title), clean(detail));
     if let Some(title) = &words.headline {
-        let title = div().child(written(truncate_chars(title, 140).into_owned()));
+        let title = look.write(url, truncate_chars(title, 140).into_owned());
         let title = title.role_text(TextRole::Body).text_color(look.ink);
         parts.push((below, look.part("oa-title", url, title, window, cx)));
         below = GAP;
     }
     if let Some(body) = &words.body {
         let apart = if words.headline.is_some() { 4.0 } else { 0.0 };
-        let body = div().child(written(truncate_chars(body, 900).into_owned()));
+        let body = look.write(url, truncate_chars(body, 900).into_owned());
         let body = if words.body_only {
             body.sized_text(BODY_SIZE).text_color(look.ink)
         } else {

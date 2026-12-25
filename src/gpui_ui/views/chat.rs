@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use super::message_actions::Actions;
+use super::selected_text::{MessageTexts, Texts};
 use super::workspace::{Slide, Workspace, WorkspaceEvent};
 use crate::account_bind::result_applies;
 use crate::account_manager::{account_epoch, AccountStamp};
@@ -114,6 +115,7 @@ pub(super) struct Chat {
     glide: Option<Follow>,
     /// What the pointer can do to the messages.
     pub actions: Actions,
+    pub texts: Texts,
     /// The reader scrolled since the last frame.
     scrolled: Rc<Cell<bool>>,
     /// Start of the clock of [`Self::glide`].
@@ -172,6 +174,7 @@ impl Chat {
             button: Slide::default(),
             glide: None,
             actions: Actions::default(),
+            texts: Texts::default(),
             scrolled,
             epoch: now,
         }
@@ -610,7 +613,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn poll_card(&self, place: &PollPlace, cx: &Context<Self>) -> PollCard {
+    pub(super) fn poll_card(&self, place: &PollPlace, words: MessageTexts, cx: &Context<Self>) -> PollCard {
         let state = Rc::new(self.data.polls.get(&place.poll_id).cloned().unwrap_or_default());
         let viewer = PollViewer {
             uid: self.account.uin.clone(),
@@ -627,6 +630,7 @@ impl Workspace {
                 cx.notify();
             });
         })
+        .texts(move |text| words.written(text))
     }
 
     fn stamp(&self) -> AccountStamp {

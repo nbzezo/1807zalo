@@ -15,6 +15,7 @@ use super::message_media::{album, album_width, Bleed, FileCard, Ink, Photo};
 use super::message_oa::{oa_card, oa_width};
 use super::message_place::{location_card, mark_card};
 use super::rich_text::{RichText, TimePlace, GAP};
+use super::selected_text::MessageTexts;
 use super::workspace::Workspace;
 use crate::chat::{text_emoticons_to_emoji, ChatMessage, Thread};
 use crate::clock::normalize_ts_ms;
@@ -66,6 +67,7 @@ impl Workspace {
         let (first, last) = (*row.messages.first()?, *row.messages.last()?);
         let msg = thread.messages.get(first)?;
         let pal = palette(cx);
+        let words = self.chat.texts.of(msg, cx);
         let divider = row.divider.then(|| {
             div().w_full().flex().justify_center().pb(pt(10.0)).when(row.pos > 0, |el| el.pt(pt(10.0))).child(
                 div()
@@ -76,22 +78,23 @@ impl Workspace {
                     .role_text(TextRole::Label)
                     .text_color(pal.text_secondary)
                     .whitespace_nowrap()
-                    .child(format_time_divider_label(msg)),
+                    .child(words.written(format_time_divider_label(msg))),
             )
         });
         let (content, end) = if is_system_notice_message(msg) {
+            let line = div().w_full().flex().justify_center().pb(pt(6.0)).child(notice(msg, width, &words, cx));
             let poll = self.chat.polls.get(&first).map(|poll| {
-                let card = self.poll_card(poll, cx);
+                let card = self.poll_card(poll, words.clone(), cx);
                 let wide = (width - 24.0).clamp(160.0, 400.0);
                 div().w_full().flex().justify_center().pb(pt(10.0)).child(div().w(pt(wide)).child(card))
             });
-            let line = div().w_full().flex().justify_center().pb(pt(6.0)).child(notice(msg, width, cx));
             (div().w_full().child(line).children(poll), width)
         } else {
             let previous = if row.pos > 0 { first.checked_sub(1) } else { None };
             let previous = previous.and_then(|index| thread.messages.get(index));
             let next = thread.messages.get(last + 1);
             let shape = BubbleShape {
+                place,
                 continues: previous.is_some_and(|other| same_message_cluster(other, msg, thread.is_group)),
                 continued: next.is_some_and(|other| same_message_cluster(msg, other, thread.is_group)),
                 latest: self.chat.latest_outgoing.is_some_and(|index| row.messages.contains(&index)),
@@ -103,7 +106,7 @@ impl Workspace {
             let gap = self.settings.read(cx).conversation_density.message_gap(shape.continued, card);
             // Names the parts of this bubble apart from those of the others.
             let (bubble, end) =
-                window.with_id(("bubble", place), |window| self.message_bubble(place, thread, msg, shape, window, cx));
+                window.with_id(("bubble", place), |window| self.message_bubble(thread, msg, shape, &words, window, cx));
             (div().w_full().pb(pt(gap)).child(bubble), end)
         };
         let mark = self.chat.jump.filter(|target| row.messages.contains(&target.index)).map(|target| {
@@ -118,10 +121,10 @@ impl Workspace {
     /// The bubble, and how far to the right it goes.
     fn message_bubble(
         &self,
-        place: usize,
         thread: &Thread,
         msg: &ChatMessage,
         shape: BubbleShape,
+        words: &MessageTexts,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Div, f32) {
@@ -266,17 +269,18 @@ impl Workspace {
                 .text_color(solid(avatar::color(sender, false)))
                 .child(written(label))
         });
-        let quote = quote.map(|quote| quote.draw(&pal, out, Self::jumps_to(msg, cx), window, cx));
+        let quote = quote.map(|quote| quote.draw(&pal, out, Self::jumps_to(msg, cx), words, window, cx));
 
         let source = without_recall_mark(&msg.text);
-        let rich = RichText { pal: &pal, ink, options, names: mention_names(msg, source), on_person: missing.clone() };
+        let rich =
+            RichText { pal: &pal, ink, options, names: mention_names(msg, source), on_person: missing.clone(), words };
         let rows = |rows: Vec<AnyElement>| div().w_full().flex().flex_col().gap(pt(GAP)).children(rows);
         let mut time_place = TimePlace::Foot;
         let has_time = note.is_some();
         let mut note = note;
         let held = file.as_ref().filter(|file| file.holds_time()).and_then(|_| note.take());
-        let held = held.map(|(note, color)| time_text(note, color, TextRole::Caption, msg).into_any_element());
-        let paint = Ink { pal: &pal, text: ink, missing: missing.clone(), actions: &self.chat.actions };
+        let held = held.map(|(note, color)| time_text(note, color, TextRole::Caption, msg, words).into_any_element());
+        let paint = Ink { pal: &pal, text: ink, missing: missing.clone(), actions: &self.chat.actions, words };
         let body = match &content {
             Content::Gone(text) => div()
                 .w_full()
@@ -286,13 +290,13 @@ impl Workspace {
                 .italic()
                 .text_color(pal.text_secondary)
                 .child(icon(lucide::BAN, type_scale::size(TextRole::Body)))
-                .child((*text).to_owned()),
+                .child(words.written((*text).to_owned())),
             Content::Sticker(..) => {
                 let frame = div().size(pt(STICKER));
                 frame.children(sticker.map(|picture| img(picture).size_full()))
             }
-            Content::Call(call) => call_card(call, &msg.time, inner, missing.clone(), window, cx),
-            Content::Contact(contact) => contact_card(contact, msg, &pal, cx),
+            Content::Call(call) => call_card(call, &msg.time, inner, missing.clone(), words, window, cx),
+            Content::Contact(contact) => contact_card(contact, msg, &pal, words, cx),
             Content::Location(place) => {
                 let beside = text_beside_location(msg, place).map(|text| {
                     let text = text_emoticons_to_emoji(text);
@@ -301,14 +305,14 @@ impl Workspace {
                 let card = location_card(place, inside, meta, &paint, window, cx);
                 div().w_full().flex().flex_col().children(beside).child(card)
             }
-            Content::Mark(card) => mark_card(card, ink, meta, &pal),
+            Content::Mark(card) => mark_card(card, ink, meta, &pal, words),
             Content::Oa(card) => oa_card(card, msg, inside, meta, &paint, window, cx),
             Content::Link(link) => {
                 let caption = (!link.caption.is_empty() && link.caption != link.url).then(|| {
                     let caption = text_emoticons_to_emoji(&link.caption);
                     rows(rich.draw(&caption, inner, None, window, cx).0).pb(pt(GAP + 4.0))
                 });
-                let link = link_card(link, msg, inner, (ink, meta, pal.link_text), window, cx);
+                let link = link_card(link, msg, inner, (ink, meta, pal.link_text), words, window, cx);
                 div().w_full().flex().flex_col().children(caption).child(link)
             }
             Content::Photo => {
@@ -335,12 +339,12 @@ impl Workspace {
             let size = type_scale::size(TextRole::Label);
             let line = div().flex().items_center().gap(pt(size * 0.3)).pb(pt(GAP + 2.0));
             let line = line.role_text(TextRole::Label).text_color(meta).child(icon(lucide::LOCK, size));
-            line.child("Mã hóa đầu cuối")
+            line.child(words.written("Mã hóa đầu cuối"))
         });
         let foot = if card { GAP + 8.0 } else { GAP + 3.5 };
-        let time = note.map(|(note, color)| time_line(note, color, time_place, foot, msg));
+        let time = note.map(|(note, color)| time_line(note, color, time_place, foot, msg, words));
         let (time_beside, time_foot) = if time_place == TimePlace::Foot { (None, time) } else { (time, None) };
-        let translated = translation(msg, &pal);
+        let translated = translation(msg, &pal, words);
         let (marks, edge_marks) = if on_edge { (None, reactions) } else { (reactions, None) };
         let marks = marks.map(|marks| marks.draw(&pal, missing.clone(), window, cx).pt(pt(GAP + 3.0)));
         let unsent = (out && can_retry(msg)).then(|| unsent_actions(&pal, missing.clone(), window, cx));
@@ -352,7 +356,7 @@ impl Workspace {
         let left = vanish_badge_label(left).map(|left| {
             let apart = if has_time { GAP + 1.0 } else { GAP };
             let color = if out { pal.text_muted } else { meta };
-            div().pt(pt(apart)).role_text(TextRole::Caption).italic().text_color(color).child(left)
+            div().pt(pt(apart)).role_text(TextRole::Caption).italic().text_color(color).child(words.written(left))
         });
 
         let status = if is_call { None } else { spoken_status(msg, shape.latest) };
@@ -378,7 +382,7 @@ impl Workspace {
             .children(head)
             .children(quote)
             .children(safe)
-            .when(kept && !is_sticker && !is_call, |el| el.child(kept_badge(cx)))
+            .when(kept && !is_sticker && !is_call, |el| el.child(kept_badge(words, cx)))
             .child(body)
             .children(time_beside)
             .children(translated)
@@ -391,7 +395,7 @@ impl Workspace {
             marks.absolute().right(pt(10.0)).bottom(pt(-Reactions::OVERHANG))
         });
         let bubble = div()
-            .id(("bubble", place))
+            .id(("bubble", shape.place))
             .role(Role::ListItem)
             .aria_label(name)
             .relative()
@@ -414,6 +418,8 @@ impl Workspace {
 /// Place of a bubble among its neighbors.
 #[derive(Clone, Copy)]
 struct BubbleShape {
+    /// Place of its row in the list.
+    place: usize,
     /// The message above is from the same sender, or the one below.
     continues: bool,
     continued: bool,
@@ -426,18 +432,19 @@ struct BubbleShape {
     end: usize,
 }
 
-fn time_text(note: String, color: Hsla, role: TextRole, msg: &ChatMessage) -> Stateful<Div> {
+fn time_text(note: String, color: Hsla, role: TextRole, msg: &ChatMessage, words: &MessageTexts) -> Stateful<Div> {
     const EDITED: &str = "Tin này đã được sửa (thu hồi + gửi lại). Mở menu chuột phải → Xem lịch sử sửa.";
-    let line = div().flex_none().whitespace_nowrap().role_text(role).text_color(color).child(note).id("time");
+    let line =
+        div().flex_none().whitespace_nowrap().role_text(role).text_color(color).child(words.written(note)).id("time");
     line.when(msg.is_outgoing && msg.edited, |el| {
         el.tooltip(|_, cx| tooltip::card(|_| div().max_w(pt(420.0)).child(EDITED).into_any_element(), cx))
     })
 }
 
 /// `foot`: space above a time that stands apart.
-fn time_line(note: String, color: Hsla, place: TimePlace, foot: f32, msg: &ChatMessage) -> Div {
+fn time_line(note: String, color: Hsla, place: TimePlace, foot: f32, msg: &ChatMessage, words: &MessageTexts) -> Div {
     let role = if place == TimePlace::Foot && msg.is_outgoing { TextRole::Label } else { TextRole::Caption };
-    let line = time_text(note, color, role, msg);
+    let line = time_text(note, color, role, msg, words);
     match place {
         TimePlace::Beside => div().relative().w_full().h_0().child(line.absolute().right_0().bottom(pt(2.0))),
         TimePlace::Below => div().w_full().flex().justify_end().pt(pt(GAP)).child(line),
@@ -446,7 +453,7 @@ fn time_line(note: String, color: Hsla, place: TimePlace, foot: f32, msg: &ChatM
 }
 
 /// Tells that a message was kept although its sender took it back.
-fn kept_badge(cx: &Context<Workspace>) -> Div {
+fn kept_badge(words: &MessageTexts, cx: &Context<Workspace>) -> Div {
     let pal = palette(cx);
     let badge = div()
         .flex()
@@ -460,12 +467,12 @@ fn kept_badge(cx: &Context<Workspace>) -> Div {
         .text_color(pal.warning)
         .whitespace_nowrap()
         .child(icon(lucide::SHIELD_CHECK, type_scale::size(TextRole::Label)))
-        .child("Đã thu hồi (giữ lại)");
+        .child(words.written("Đã thu hồi (giữ lại)"));
     div().flex().pb(pt(10.0)).child(badge)
 }
 
 /// Something that happened in the conversation, in the middle of the row.
-fn notice(msg: &ChatMessage, width: f32, cx: &Context<Workspace>) -> impl IntoElement {
+fn notice(msg: &ChatMessage, width: f32, words: &MessageTexts, cx: &Context<Workspace>) -> impl IntoElement {
     let pal = palette(cx);
     div()
         .flex()
@@ -481,5 +488,5 @@ fn notice(msg: &ChatMessage, width: f32, cx: &Context<Workspace>) -> impl IntoEl
         .role_text(TextRole::Label)
         .text_color(pal.text_secondary)
         .child(icon(lucide::SPARKLES, type_scale::size(TextRole::Label)).mt(pt(1.5)))
-        .child(div().min_w_0().child(written(msg.text.trim().to_owned())))
+        .child(words.written(msg.text.trim().to_owned()).min_w_0())
 }

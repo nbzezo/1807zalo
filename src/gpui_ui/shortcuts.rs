@@ -7,7 +7,17 @@ use crate::ui_core::navigation::{page_for_digit, Page};
 
 actions!(
     app,
-    [Quit, Lock, ToggleShortcutSheet, ToggleQuickSwitch, PreviousThread, NextThread, PreviousUnread, NextUnread]
+    [
+        Quit,
+        Lock,
+        ToggleShortcutSheet,
+        ToggleQuickSwitch,
+        PreviousThread,
+        NextThread,
+        PreviousUnread,
+        NextUnread,
+        CopySelection
+    ]
 );
 
 /// Show a page of the main screen, by its place on the keyboard.
@@ -21,6 +31,7 @@ pub const LOCK_KEYS: &str = if cfg!(target_os = "macos") { "cmd-l" } else { "ctr
 pub const SHORTCUT_SHEET_KEYS: &str = if cfg!(target_os = "macos") { "cmd-/" } else { "ctrl-/" };
 
 pub const QUICK_SWITCH_KEYS: &str = if cfg!(target_os = "macos") { "cmd-k" } else { "ctrl-k" };
+pub const COPY_KEYS: &str = if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" };
 pub const PREVIOUS_THREAD_KEYS: &str = "alt-up";
 pub const NEXT_THREAD_KEYS: &str = "alt-down";
 pub const PREVIOUS_UNREAD_KEYS: &str = "alt-shift-up";
@@ -44,6 +55,7 @@ pub(super) fn bind(cx: &mut App) {
         KeyBinding::new(NEXT_THREAD_KEYS, NextThread, None),
         KeyBinding::new(PREVIOUS_UNREAD_KEYS, PreviousUnread, None),
         KeyBinding::new(NEXT_UNREAD_KEYS, NextUnread, None),
+        KeyBinding::new(COPY_KEYS, CopySelection, None),
     ]);
     let pages = PAGE_KEYS.into_iter().zip(1..).filter_map(|(keys, digit)| Some((keys, page_for_digit(digit, true)?)));
     cx.bind_keys(pages.map(|(keys, page)| KeyBinding::new(keys, OpenPage(page), None)));

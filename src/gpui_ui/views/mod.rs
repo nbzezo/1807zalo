@@ -15,6 +15,7 @@ mod message_row;
 mod nav;
 pub mod quick_switch;
 mod rich_text;
+mod selected_text;
 mod thread_menu;
 mod thread_row;
 pub mod workspace;

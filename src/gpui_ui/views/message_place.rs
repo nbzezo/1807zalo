@@ -7,11 +7,12 @@ use gpui::{
 
 use super::message_media::Ink;
 use super::rich_text::{opens, GAP};
+use super::selected_text::MessageTexts;
 use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::paint;
 use crate::gpui_ui::components::press::Press;
 use crate::gpui_ui::pictures::{self, Shown};
-use crate::gpui_ui::text::{icon, written, TextRoleExt};
+use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{pt, pt_px, see_through, shade, solid, white, Palette};
 use crate::location::{format_coords, google_maps_url, LocationData};
 use crate::ui_core::location_card::{inline_map_key, inline_map_size, location_words, MarkCard};
@@ -23,7 +24,7 @@ const MAP: &str = "map";
 const MAP_RADIUS: f32 = 8.0;
 
 /// Line of text that starts with an icon.
-fn titled(glyph: &'static str, text: String, ink: Hsla) -> Div {
+fn titled(glyph: &'static str, text: String, ink: Hsla, words: &MessageTexts) -> Div {
     let size = type_scale::size(TextRole::Body);
     div()
         .flex()
@@ -32,7 +33,7 @@ fn titled(glyph: &'static str, text: String, ink: Hsla) -> Div {
         .role_text(TextRole::Body)
         .text_color(ink)
         .child(icon(glyph, size).mt(pt(2.0)))
-        .child(div().min_w_0().child(written(text)))
+        .child(words.written(text).min_w_0())
 }
 
 /// Red pin whose tip is `down` points below the middle of the map.
@@ -159,7 +160,8 @@ pub(super) fn location_card(
         .child(div().absolute().inset_0().rounded(pt(MAP_RADIUS)).border(pt(1.0)).border_color(pal.border));
     let (title, address) = location_words(place);
     let coords = format_coords(place.lat, place.lon);
-    let detail = |text: String| div().pt(pt(GAP)).role_text(TextRole::Label).text_color(meta).child(written(text));
+    let detail =
+        |text: String| div().pt(pt(GAP)).role_text(TextRole::Label).text_color(meta).child(ink.words.written(text));
     let button =
         |id: &'static str, text: &'static str, glyph: &'static str| FormButton::plain(id, text).small().glyph(glyph);
     let missing = ink.missing.clone();
@@ -192,18 +194,19 @@ pub(super) fn location_card(
         .flex()
         .flex_col()
         .child(map)
-        .child(titled(lucide::PIN, title.to_owned(), ink.text).pt(pt(GAP + 6.0)))
+        .child(titled(lucide::PIN, title.to_owned(), ink.text, ink.words).pt(pt(GAP + 6.0)))
         .children(address.map(|address| detail(address.to_owned())))
         .child(detail(format!("Tọa độ ({coords})")))
         .child(buttons)
 }
 
 /// Title of a message known only by its mark, and what follows the mark.
-pub(super) fn mark_card(card: &MarkCard, ink: Hsla, meta: Hsla, pal: &Palette) -> Div {
-    let detail = (!card.detail.is_empty())
-        .then(|| div().pt(pt(GAP)).role_text(TextRole::Label).text_color(meta).child(written(card.detail.clone())));
+pub(super) fn mark_card(card: &MarkCard, ink: Hsla, meta: Hsla, pal: &Palette, words: &MessageTexts) -> Div {
+    let detail = (!card.detail.is_empty()).then(|| {
+        div().pt(pt(GAP)).role_text(TextRole::Label).text_color(meta).child(words.written(card.detail.clone()))
+    });
     let frame = div().flex().flex_col().px(pt(9.0)).py(pt(6.0)).rounded(pt(8.0));
     let frame = frame.bg(pal.bg_elevated).border(pt(1.0)).border_color(pal.border);
-    let frame = frame.child(titled(card.glyph, card.title.to_owned(), ink).whitespace_nowrap()).children(detail);
+    let frame = frame.child(titled(card.glyph, card.title.to_owned(), ink, words).whitespace_nowrap()).children(detail);
     div().flex().child(frame.min_w_0())
 }

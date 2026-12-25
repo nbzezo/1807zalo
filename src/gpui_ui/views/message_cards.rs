@@ -8,6 +8,7 @@ use gpui::{
 };
 
 use super::rich_text::{is_web, opens, GAP};
+use super::selected_text::MessageTexts;
 use crate::app_core::textures::thumb_cache_key;
 use crate::call_card::{CallCardView, CallOutcome};
 use crate::chat::ChatMessage;
@@ -18,7 +19,7 @@ use crate::gpui_ui::components::menu::MenuItem;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::components::tooltip;
 use crate::gpui_ui::pictures::{self, has_content, Shown};
-use crate::gpui_ui::text::{icon, measure, measure_runs, text_width, written, Measured, TextRoleExt};
+use crate::gpui_ui::text::{icon, measure, measure_runs, text_width, Measured, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, pt_px, shade, transparent, white, Palette};
 use crate::text_norm::truncate_chars;
 use crate::ui_core::lucide;
@@ -80,7 +81,15 @@ impl Quote {
         (text.max(sender) + 30.0 + self.beside()).min(widest)
     }
 
-    pub fn draw(self, pal: &Palette, out: bool, jump: ClickHandler, window: &mut Window, cx: &mut App) -> AnyElement {
+    pub fn draw(
+        self,
+        pal: &Palette,
+        out: bool,
+        jump: ClickHandler,
+        texts: &MessageTexts,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         const HINT: &str = "Đi tới tin nhắn gốc đã tải";
         let fill = match (pal.is_dark, out) {
             (true, _) => shade(42),
@@ -117,8 +126,8 @@ impl Quote {
             .flex_col()
             .gap(pt(2.0))
             .role_text(TextRole::Label)
-            .child(div().text_color(pal.primary_hover).child(written(self.sender)))
-            .child(div().text_color(meta).child(written(truncate_chars(&view.text, 84).into_owned())));
+            .child(div().text_color(pal.primary_hover).child(texts.passed(self.sender)))
+            .child(div().text_color(meta).child(texts.passed(truncate_chars(&view.text, 84).into_owned())));
         Press::new("quote", HINT)
             .tooltip(Some(HINT.into()))
             .on_click(Some(jump))
@@ -206,6 +215,7 @@ pub(super) fn link_card(
     msg: &ChatMessage,
     width: f32,
     colors: (Hsla, Hsla, Hsla),
+    words: &MessageTexts,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
@@ -223,15 +233,12 @@ pub(super) fn link_card(
     let picture = picture.map(|el| el.w(pt(across)).h(pt(down)).mb(pt(GAP + 5.0)));
     let title = card.title.clone().map(|title| {
         let part = link_part("link-title", &card.url, window, cx).self_start().flex_shrink(1.0).max_w_full();
-        part.role_text(TextRole::Body).text_color(ink).child(div().min_w_0().child(written(title)))
+        part.role_text(TextRole::Body).text_color(ink).child(words.linked(title).min_w_0())
     });
     let after_title = if title.is_some() { GAP + 2.0 } else { 0.0 };
     let detail = card.detail.clone().map(|detail| {
         let part = link_part("link-detail", &card.url, window, cx).self_start().flex_shrink(1.0).max_w_full();
-        part.mt(pt(after_title))
-            .role_text(TextRole::Label)
-            .text_color(meta)
-            .child(div().min_w_0().child(written(detail)))
+        part.mt(pt(after_title)).role_text(TextRole::Label).text_color(meta).child(words.linked(detail).min_w_0())
     });
     let apart = if title.is_some() || detail.is_some() { GAP + 3.0 } else { 0.0 };
     let size = size_of(TextRole::Label);
@@ -242,7 +249,7 @@ pub(super) fn link_card(
         .role_text(TextRole::Label)
         .text_color(link)
         .child(icon(lucide::EXTERNAL_LINK, size).mt(pt(2.0)))
-        .child(div().min_w_0().child(card.address.clone()));
+        .child(words.linked(card.address.clone()).min_w_0());
     let address = div().flex().mt(pt(apart)).child(with_link_menu("link-menu", &card.url, address));
     div().w_full().flex().flex_col().children(picture).children(title).children(detail).child(address)
 }
@@ -251,7 +258,13 @@ pub(super) fn contact_width(widest: f32) -> f32 {
     widest.min(CONTACT_WIDTH)
 }
 
-pub(super) fn contact_card(card: &ContactCard, msg: &ChatMessage, pal: &Palette, cx: &mut App) -> Div {
+pub(super) fn contact_card(
+    card: &ContactCard,
+    msg: &ChatMessage,
+    pal: &Palette,
+    texts: &MessageTexts,
+    cx: &mut App,
+) -> Div {
     const PICTURE: f32 = 44.0;
     let frame = div().flex_none().size(pt(PICTURE)).rounded(pt(PICTURE * 0.5));
     let picture = match link_picture(msg, cx) {
@@ -271,9 +284,9 @@ pub(super) fn contact_card(card: &ContactCard, msg: &ChatMessage, pal: &Palette,
         .gap(pt(2.0))
         .role_text(TextRole::Body)
         .text_color(pal.text_primary)
-        .child(div().truncate().child(written(card.name.clone())))
-        .children(card.line().map(|line| div().child(written(line.to_owned()))))
-        .child(div().role_text(TextRole::Caption).text_color(pal.text_muted).child(CONTACT_LINK_SRC));
+        .child(texts.written(card.name.clone()).truncate())
+        .children(card.line().map(|line| texts.written(line.to_owned())))
+        .child(div().role_text(TextRole::Caption).text_color(pal.text_muted).child(texts.written(CONTACT_LINK_SRC)));
     let copy = card.phone().map(|phone| {
         let phone = phone.to_owned();
         let button = FormButton::plain("copy-phone", "Sao chép số").small().glyph(lucide::COPY);
@@ -305,6 +318,7 @@ pub(super) fn call_card(
     time: &str,
     width: f32,
     again: ClickHandler,
+    texts: &MessageTexts,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
@@ -360,9 +374,9 @@ pub(super) fn call_card(
                 .role_text(TextRole::Body)
                 .strong()
                 .text_color(if missed { pal.danger_text } else { pal.text_primary })
-                .child(card.title.clone()),
+                .child(texts.written(card.title.clone())),
         )
-        .child(div().role_text(TextRole::Label).text_color(pal.text_secondary).child(subtitle));
+        .child(div().role_text(TextRole::Label).text_color(pal.text_secondary).child(texts.written(subtitle)));
 
     let hint = if card.is_video { "Gọi video lại" } else { AGAIN };
     let (rest, over) = if pal.is_dark { (0.24, 0.34) } else { (0.12, 0.20) };
@@ -483,7 +497,7 @@ impl Reactions {
 }
 
 /// The translation under a message.
-pub(super) fn translation(msg: &ChatMessage, pal: &Palette) -> Option<Div> {
+pub(super) fn translation(msg: &ChatMessage, pal: &Palette, texts: &MessageTexts) -> Option<Div> {
     let text = msg.translation.as_deref().filter(|text| !text.trim().is_empty())?;
     let size = size_of(TextRole::Label);
     let words = div()
@@ -494,7 +508,7 @@ pub(super) fn translation(msg: &ChatMessage, pal: &Palette) -> Option<Div> {
         .italic()
         .text_color(pal.text_muted)
         .child(icon(lucide::GLOBE, size).mt(pt(2.0)))
-        .child(div().min_w_0().child(written(text.to_owned())));
+        .child(texts.written(text.to_owned()).min_w_0());
     let line = div().w_full().h(pt(1.0)).bg(pal.border);
     Some(div().w_full().flex().flex_col().pt(pt(GAP + 7.0)).gap(pt(GAP + 3.0)).child(line).child(words))
 }

@@ -13,13 +13,14 @@ use gpui::{
 
 use super::message_actions::Actions;
 use super::rich_text::{is_web, opens, GAP};
+use super::selected_text::MessageTexts;
 use crate::app_core::textures::thumb_cache_key;
 use crate::chat::{resolve_attachment_file_name, ChatMessage};
 use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::components::tooltip;
 use crate::gpui_ui::pictures::{self, has_content, pixels, Shown};
-use crate::gpui_ui::text::{icon, measure, text_width, written, TextRoleExt};
+use crate::gpui_ui::text::{icon, measure, text_width, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, pt_px, shade, soft_stroke, soft_tint, solid, white, Palette};
 use crate::text_norm::truncate_chars;
 use crate::ui_core::bubble::with_edited_mark;
@@ -45,6 +46,7 @@ pub(super) struct Ink<'a> {
     pub text: Hsla,
     pub missing: ClickHandler,
     pub actions: &'a Actions,
+    pub words: &'a MessageTexts,
 }
 
 /// How a photo reaches over the padding of its bubble, to touch the bubble's sides. Such a bubble is
@@ -623,9 +625,13 @@ impl<'a> FileCard<'a> {
         let save = CardButton { id: "save", glyph: None, label: "Lưu về máy", hint: "Tải ảnh về máy" };
         let open = open.draw(true, ink.missing.clone(), ink.pal, window, cx).px_0().w(pt(54.0));
         let save = save.draw(false, ink.missing.clone(), ink.pal, window, cx).px_0().w(pt(88.0));
-        let name = file_name(&self.name, 42).truncate().role_text(TextRole::Label).text_color(ink.text);
+        let name = file_name(&self.name, 42, ink.words).truncate().role_text(TextRole::Label).text_color(ink.text);
         let meta = attachment_meta(AttachmentKind::Image, &self.name);
-        let meta = div().pt(pt(GAP)).role_text(TextRole::Caption).text_color(ink.text.opacity(0.7)).child(meta);
+        let meta = div()
+            .pt(pt(GAP))
+            .role_text(TextRole::Caption)
+            .text_color(ink.text.opacity(0.7))
+            .child(ink.words.written(meta));
         div()
             .w_full()
             .flex()
@@ -650,7 +656,7 @@ impl<'a> FileCard<'a> {
             .child(save_button([size.0, size.1], ink.missing.clone()));
         let title = truncate_chars(video_title(self.msg, &self.name), 60).into_owned();
         let line = div().w_full().pt(pt(GAP + 4.0)).role_text(TextRole::Label).text_color(ink.text);
-        let title = line.child(written(title));
+        let title = line.child(ink.words.written(title));
         div().w_full().flex().flex_col().items_start().child(picture).child(title)
     }
 
@@ -658,11 +664,11 @@ impl<'a> FileCard<'a> {
     fn plain_video(self, ink: &Ink, window: &mut Window, cx: &mut App) -> Div {
         let (glyph, kind) = attachment_kind_label(AttachmentKind::Video);
         let title = truncate_chars(video_title(self.msg, &self.name), 48).into_owned();
-        let title = labelled(glyph, TextRole::Body).text_color(ink.text).child(div().min_w_0().child(written(title)));
+        let title = labelled(glyph, TextRole::Body).text_color(ink.text).child(ink.words.written(title).min_w_0());
         let hint = format!("{kind} · Bấm để xem");
         let play = Press::new("video", hint.clone()).on_click(Some(ink.missing.clone())).render(window, cx);
         let play = play.self_start().mt(pt(GAP + 2.0)).role_text(TextRole::Label).text_color(ink.pal.link_text);
-        div().w_full().flex().flex_col().child(title).child(play.child(hint))
+        div().w_full().flex().flex_col().child(title).child(play.child(ink.words.linked(hint)))
     }
 
     fn voice(self, width: f32, ink: &Ink, window: &mut Window, cx: &mut App) -> Div {
@@ -685,13 +691,13 @@ impl<'a> FileCard<'a> {
             bar.w(pt(2.5)).h(pt(height)).rounded(pt(1.0)).bg(pal.primary)
         });
         let wave = div().relative().w(pt(across)).h(pt(16.0)).children(bars);
-        let length = div().text_color(ink.text.opacity(0.75)).child(voice_duration(self.msg));
+        let length = div().text_color(ink.text.opacity(0.75)).child(ink.words.written(voice_duration(self.msg)));
         let words = div()
             .flex()
             .flex_col()
             .gap(pt(GAP))
             .role_text(TextRole::Label)
-            .child(labelled(glyph, TextRole::Label).text_color(ink.text).child(kind))
+            .child(labelled(glyph, TextRole::Label).text_color(ink.text).child(ink.words.written(kind)))
             .child(wave)
             .child(length);
         div().w_full().flex().items_start().gap(pt(8.0)).child(play).child(words)
@@ -734,9 +740,13 @@ impl<'a> FileCard<'a> {
             .border_color(soft_stroke(pal, color))
             .text_color(color)
             .child(icon(glyph, 20.0).top_0());
-        let name = file_name(&self.name, 50).self_start().max_w_full().role_text(TextRole::Body).text_color(ink.text);
-        let kind = div().flex_1().truncate().role_text(TextRole::Caption).text_color(ink.text.opacity(0.7));
-        let kind = kind.child(attachment_meta(self.kind, &self.name));
+        let name = file_name(&self.name, 50, ink.words)
+            .self_start()
+            .max_w_full()
+            .role_text(TextRole::Body)
+            .text_color(ink.text);
+        let kind = ink.words.written(attachment_meta(self.kind, &self.name));
+        let kind = kind.flex_1().truncate().role_text(TextRole::Caption).text_color(ink.text.opacity(0.7));
         let line = div().flex().items_center().gap(pt(8.0)).role_text(TextRole::Body).child(kind).children(time);
         let words = div().flex_1().min_w_0().flex().flex_col().gap(pt(2.0)).child(name).child(line);
         let address = self.msg.link_url.as_deref().unwrap_or_default();
@@ -764,9 +774,9 @@ fn labelled(glyph: &'static str, role: TextRole) -> Div {
 }
 
 /// Name of a file, whole in the hint.
-fn file_name(name: &str, longest: usize) -> Stateful<Div> {
+fn file_name(name: &str, longest: usize, words: &MessageTexts) -> Stateful<Div> {
     let whole: SharedString = name.to_owned().into();
-    div().id("file-name").min_w_0().child(written(truncate_chars(name, longest).into_owned())).tooltip(move |_, cx| {
+    words.written(truncate_chars(name, longest).into_owned()).id("file-name").min_w_0().tooltip(move |_, cx| {
         let whole = whole.clone();
         tooltip::card(move |_| div().max_w(pt(420.0)).child(whole.clone()).into_any_element(), cx)
     })

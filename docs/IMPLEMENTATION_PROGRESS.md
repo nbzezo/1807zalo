@@ -27,6 +27,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S5.4 | Ảnh, album, tệp, video và tin thoại trên GPUI, trông như bản egui. Cách tính kích thước, chữ và địa chỉ của chúng dùng chung với egui ở `ui_core/media.rs` | Xong 25/12/2026 |
 | S5.5 | Bình chọn, vị trí, thẻ Zalo OA và nhảy tới tin gốc khi bấm trích dẫn trên GPUI. Cách tải, bình chọn và nội dung các thẻ dùng chung với egui | Xong 25/12/2026 |
 | S5.6 | Menu chuột phải của tin nhắn, thanh cảm xúc khi rê chuột, bảng chọn cảm xúc, dịch tin và sao chép chữ/ảnh trên GPUI. Nội dung menu và vị trí thanh dùng chung với egui | Xong 25/12/2026 |
+| S5.7 | Bôi đen chữ trong tin nhắn bằng chuột trên GPUI: kéo qua nhiều tin, nhấp đúp chọn từ, nhấp ba chọn dòng, Shift nối thêm, Ctrl+C sao chép, Esc bỏ chọn | Xong 25/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -59,10 +60,9 @@ Ghi nhớ cho phiên sau:
 - S5.5: bình chọn và thẻ OA tải thêm qua `app_core/model/cards.rs`; GPUI vẽ ở `views/message_place.rs`, `message_oa.rs`, `components/poll_card.rs`. Nhảy tới tin gốc nằm ở `views/chat.rs` (`open_message`, `follow_jump`, `center_target`). Worker chỉ đăng nhập nay nhận thêm `LoadAroundMessage`, `FetchPoll`, `VotePoll`, `FetchMapPreview`, `FetchZInstantCard`.
 - S5.5 còn thiếu trên GPUI: mở bản đồ lớn ("Mở rộng"), xem ảnh bìa OA phóng to và in ảnh, dòng trạng thái "Đang tìm tin nhắn gốc trên máy…". Nút đã vẽ mới báo chưa có.
 - S5.6: menu ở `ui_core/message_menu.rs`, thanh và bảng cảm xúc ở `ui_core/hover_bar.rs`, dịch ở `app_core/model/translations.rs`; GPUI vẽ ở `views/message_actions.rs`. Đã nối xong (dịch và sao chép ảnh chưa thử với mạng thật): sao chép chữ và ảnh, mở và sao chép vị trí, dịch và ẩn bản dịch. Các mục còn lại (thả cảm xúc, trả lời, chia sẻ, ghim, thu hồi…) mới báo chưa có. Worker chỉ đăng nhập nhận thêm `CopyImageToClipboard`, `TranslateMessage`.
-- **S5.7 (trước β2):** bôi đen chữ trong bong bóng bằng chuột, kể cả qua nhiều đoạn, như bản egui.
+- S5.7: quy tắc chọn và ghép chữ ở `ui_core/text_selection.rs` (theo đúng egui), phần vẽ và chuột ở `views/selected_text.rs`. Chữ mới trong bong bóng phải vẽ qua `MessageTexts` (`written`, `linked` trong liên kết, `passed` trong khối trích dẫn) thì mới chọn được. Tên người gửi, nút, cảm xúc và chữ trong ô phương án bình chọn không chọn được, như egui. Vùng chọn mất khi một đầu cuộn khỏi màn hình, như egui, và cả khi tin ở một đầu bị sửa hay thu hồi. Hai dòng nhắc ở đầu danh sách ("tin nhắn cũ nhất đã lưu", "chưa có tin nhắn") chưa chọn được, để nguyên vì không phải nội dung tin. `Press` nay bỏ qua cú nhấp đã kéo quá 6 điểm.
 - Trên Windows, GPUI không báo cho phần tử khi chuột rời cửa sổ: thứ gì hiện khi rê chuột phải xem thêm `window.is_window_hovered()`, như `components/tooltip.rs`.
 - S5: bong bóng GPUI còn thiếu: mở hồ sơ từ tên người gửi và thẻ nhắc tên (`clicked_mention_uid`), danh sách người thả cảm xúc, gửi lại và bỏ tin lỗi, gọi lại, bấm đúp để trả lời. Các nút đã vẽ mới báo chưa có.
-- S5: **bôi đen chữ trong tin nhắn bằng chuột** (egui có, chữ của GPUI chưa chọn được). Phải xong trước β2.
 - S5: `ParseLinkPreview` (lấy tiêu đề, ảnh cho liên kết), hiệu ứng sáng dần của "Đã xem" và việc tự đếm lùi của nhãn tin tự xoá chưa có trên GPUI.
 - S10.1: trên Linux, GPUI 0.3.0 không nạp được phông emoji khi gọi đích danh (phông không có chữ "m"), nên ❤ ☀ ✅ trong chữ hiện một màu. Windows và macOS gọi phông emoji của hệ thống (`written`, `color_emoji` trong `gpui_ui/text.rs`). Hướng xử lý: vẽ ảnh Twemoji có sẵn.
 - S5: hàng trong khung chat được vẽ khi `ListState` đang bị mượn, nên mã vẽ hàng không được gọi `self.chat.list`. Hàng đổi nội dung thì phải đổi `signature` trong `ui_core/chat_rows.rs`, nếu không danh sách giữ chiều cao cũ.

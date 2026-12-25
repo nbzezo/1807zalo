@@ -1,7 +1,10 @@
 //! Text styles: roles of the shared type scale and icons of the Lucide font.
 
+use std::ops::Range;
+
 use gpui::{
-    div, Div, FontWeight, HighlightStyle, ParentElement, Pixels, SharedString, Styled, StyledText, TextRun, Window,
+    div, Div, FontWeight, HighlightStyle, Hsla, ParentElement, Pixels, SharedString, Styled, StyledText, TextRun,
+    Window,
 };
 
 use super::fonts;
@@ -41,13 +44,31 @@ const EMOJI: Option<&str> = if cfg!(target_os = "windows") {
 
 /// Text that people wrote, with its emoji in color.
 pub(super) fn written(text: impl Into<SharedString>) -> StyledText {
-    let text = text.into();
-    let Some(family) = EMOJI else { return StyledText::new(text) };
-    let ranges = emoji_ranges(&text);
-    let plain = ranges.iter().cloned().map(|range| (range, HighlightStyle::default()));
-    let plain: Vec<_> = plain.collect();
-    let fonts = ranges.into_iter().map(|range| (range, family.into()));
-    StyledText::new(text).with_highlights(plain).with_font_family_overrides(fonts)
+    written_with(text.into(), 0..0, Hsla::default(), Hsla::default())
+}
+
+/// The same with the bytes in `marked` in the color `ink` on `fill`. Highlights may not overlap, so
+/// the text is cut at every edge.
+pub(super) fn written_with(text: SharedString, marked: Range<usize>, ink: Hsla, fill: Hsla) -> StyledText {
+    let emoji = if EMOJI.is_some() { emoji_ranges(&text) } else { Vec::new() };
+    let mark = HighlightStyle { color: Some(ink), background_color: Some(fill), ..HighlightStyle::default() };
+    let mut edges: Vec<usize> = emoji.iter().flat_map(|range| [range.start, range.end]).collect();
+    edges.extend([marked.start, marked.end]);
+    edges.sort_unstable();
+    edges.dedup();
+    let parts = edges.windows(2).map(|edge| {
+        let style = if marked.contains(&edge[0]) { mark } else { HighlightStyle::default() };
+        (edge[0]..edge[1], style)
+    });
+    let parts: Vec<_> = parts.collect();
+    let styled = StyledText::new(text);
+    let styled = if parts.is_empty() { styled } else { styled.with_highlights(parts) };
+    match EMOJI {
+        Some(family) if !emoji.is_empty() => {
+            styled.with_font_family_overrides(emoji.into_iter().map(|range| (range, family.into())))
+        }
+        _ => styled,
+    }
 }
 
 /// `runs` of `text` with its emoji in color.

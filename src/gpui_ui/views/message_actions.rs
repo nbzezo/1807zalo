@@ -19,7 +19,7 @@ use crate::chat_motion::{menu_moving, menu_slide, reaction_motion};
 use crate::gpui_ui::components::context_menu::{menu_popup, Close, MenuLook, MenuRow, SubMenu};
 use crate::gpui_ui::components::menu::MenuItem;
 use crate::gpui_ui::components::popup::menu_has_focus;
-use crate::gpui_ui::components::press::{ClickHandler, Press};
+use crate::gpui_ui::components::press::{is_drag, ClickHandler, Press};
 use crate::gpui_ui::pictures;
 use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{hover_bar_shadow, palette, pt, pt_px, reaction_picker_shadow};
@@ -32,9 +32,6 @@ use crate::ui_core::message_menu::{
     MenuTone, AUTO_SOURCE, MORE_REACTIONS, REACTION_LIST, TRANSLATE_SOURCES,
 };
 use crate::ui_core::type_scale::TextRole;
-
-/// How far the pointer may move during a click.
-const CLICK_SLOP: f32 = 6.0;
 
 /// Tells a message apart from the other ones on screen.
 pub(super) type MessageId = (String, i64);
@@ -89,7 +86,7 @@ impl Actions {
     }
 }
 
-fn area_of(bounds: Bounds<Pixels>, unit: Pixels) -> Area {
+pub(super) fn area_of(bounds: Bounds<Pixels>, unit: Pixels) -> Area {
     let (from, to) = (bounds.origin, bounds.bottom_right());
     Area { left: from.x / unit, top: from.y / unit, right: to.x / unit, bottom: to.y / unit }
 }
@@ -111,10 +108,13 @@ impl Workspace {
         let watch = canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |_, messages, window, cx| {
+                let _ = view.update(cx, |view, cx| view.watch_texts(&messages, window, cx));
                 // The messages may have moved under a pointer at rest.
                 let (moved, still) = (messages.clone(), view.clone());
                 window.defer(cx, move |window, cx| {
-                    let _ = still.update(cx, |view, cx| view.follow_pointer(&moved, window, cx));
+                    let _ = still.update(cx, |view, cx| {
+                        view.follow_pointer(&moved, window, cx);
+                    });
                 });
                 window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
                     if phase.bubble() {
@@ -136,7 +136,7 @@ impl Workspace {
                 if event.modifiers.secondary(cx) || event.modifiers.control {
                     // Not after dragging something here.
                     let moved = event.position - view.chat.actions.pressed;
-                    if moved.x.abs().max(moved.y.abs()) < pt_px(CLICK_SLOP, window) {
+                    if !is_drag(moved, window) {
                         view.open_menu(event.position, window, cx);
                     }
                     return;
