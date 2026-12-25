@@ -14,26 +14,6 @@ pub(super) enum StickerTab {
     Emoji,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ThreadFilter {
-    All,
-    Other,
-    Direct,
-    Groups,
-    Strangers,
-}
-
-impl ThreadFilter {
-    pub(super) fn to_inbox_filter(self) -> crate::chat::InboxTabFilter {
-        match self {
-            Self::All => crate::chat::InboxTabFilter::AllOrPriority,
-            Self::Other => crate::chat::InboxTabFilter::Other,
-            Self::Direct | Self::Strangers => crate::chat::InboxTabFilter::Direct,
-            Self::Groups => crate::chat::InboxTabFilter::Groups,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PresetSticker {
     pub(super) sticker_id: u64,

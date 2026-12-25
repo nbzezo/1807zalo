@@ -25,8 +25,10 @@ use crate::app_core::textures::{backup_media_scope, set_backup_media_scope};
 use crate::app_core::ami_stickers::{AMI_FAT_CAT_CATE_ID, AMI_FAT_CAT_ITEMS};
 use crate::app_core::desktop::*;
 use crate::app_core::settings::{format_simple_tray_notification, AppSettings, ChatFolder, TrayBubbleMode};
+use crate::app_core::model::inbox::{self, startup_selected_thread_index, Inbox, ListCache, ListQuery, ThreadFilter};
 use crate::app_core::model::lock::LockModel;
 use crate::app_core::model::login::{self as login_model, LoginModel, LoginTab, QrVisualState, REQUESTING_QR};
+use crate::app_core::model::threads::{save_read_point, QuoteJump, SeenReport, ThreadDataState};
 use crate::app_core::{attachments, exit, feed_lifecycle, worker, UiWaker};
 #[cfg(target_os = "linux")]
 use crate::app_core::tray;
@@ -39,9 +41,11 @@ use crate::ui_core::login::{
 };
 use crate::ui_core::{
     a11y, appearance, count_pill, date_pick, focus, lucide, mention_draft, navigation, note_board, overlay, popup_state,
-    settings_search, task_board, task_quick_add, thread_visibility, title_bar, toast, tokens, type_scale,
+    settings_search, task_board, task_quick_add, thread_row, title_bar, toast, tokens, type_scale,
 };
 use crate::chat::{ChatMessage, Thread};
+use crate::unread::{advance_thread_read_point, collect_fresh_incoming_unread, unread_counts_from_read_points};
+use crate::ui_core::navigation::animated_left_nav_width;
 use crate::logger::{self, FindingLevel, LogEntry, ScanFinding};
 use crate::session::Session;
 
@@ -77,7 +81,6 @@ mod launch;
 mod controls;
 mod corner_popup;
 
-pub use workspace::{animated_left_nav_width, left_nav_width, sanitize_sidebar_preview_text};
 pub use messages::{
     clicked_mention_uid, bubble_cluster_rounding, code_copy_label, CODE_COPIED_FEEDBACK_SECS, CODE_COPIED_LABEL,
     CODE_COPY_LABEL, CODE_COPY_TOOLTIP,
@@ -760,25 +763,6 @@ struct PendingTextureUpload {
     backup: Option<(std::sync::Arc<BackupMediaScope>, tokio::sync::OwnedSemaphorePermit)>,
 }
 
-/// Select the most recent non-hidden conversation when startup loads sidebar summaries without message bodies.
-pub fn startup_selected_thread_index(threads: &[Thread], hidden: &HashSet<String>) -> Option<usize> {
-    let newest = |thread: &Thread| {
-        crate::clock::normalize_ts_ms(
-            thread
-                .messages
-                .last()
-                .map_or(thread.presentation.last_message_ts, |m| m.ts),
-        )
-    };
-    threads
-        .iter()
-        .enumerate()
-        .filter(|(_, thread)| !thread.presentation.hidden && !hidden.contains(&thread.id))
-        .max_by_key(|(_, thread)| newest(thread))
-        .or_else(|| threads.iter().enumerate().max_by_key(|(_, thread)| newest(thread)))
-        .map(|(index, _)| index)
-}
-
 /// A history clear or left group whose local delete runs; a failed history clear puts
 /// `messages` and `preview` back.
 struct PendingClear {
@@ -1240,45 +1224,6 @@ pub(crate) struct EditingMessage {
     /// Tags of `draft`, put back with it.
     pub draft_tags: Vec<mention_draft::Tag>,
 }
-/// A loaded-message jump stays bound to its conversation and exact reference.
-struct QuoteJump {
-    thread_id: String,
-    reference: String,
-    highlight_until: std::time::Instant,
-    /// Length of the highlight in seconds.
-    highlight_secs: f32,
-    scroll_pending: bool,
-}
-
-impl QuoteJump {
-    /// Scroll to `reference` in `thread_id` and highlight it for `secs` seconds.
-    fn new(thread_id: &str, reference: String, secs: u64) -> Self {
-        Self {
-            thread_id: thread_id.to_string(),
-            reference,
-            highlight_until: crate::history_jump::highlight_deadline(secs),
-            highlight_secs: secs as f32,
-            scroll_pending: true,
-        }
-    }
-
-    fn target_index(&self, thread_id: &str, messages: &[ChatMessage]) -> Option<usize> {
-        if self.thread_id != thread_id || std::time::Instant::now() >= self.highlight_until {
-            return None;
-        }
-        crate::message_navigation::unique_reference_index(messages, &self.reference)
-    }
-
-    /// Strength of the highlight now, and in how many seconds it changes next.
-    fn highlight(&self, motion: crate::chat_motion::Motion) -> (f32, f32) {
-        use crate::chat_motion::{HIGHLIGHT_IN_SECS, HIGHLIGHT_OUT_SECS, highlight_strength};
-        let left = crate::history_jump::seconds_left(self.highlight_until);
-        let fade_out = motion.secs(HIGHLIGHT_OUT_SECS);
-        let strength = highlight_strength(left, self.highlight_secs, motion.secs(HIGHLIGHT_IN_SECS), fade_out);
-        (strength, if strength < 1.0 { 0.0 } else { left - fade_out })
-    }
-}
-
 /// Bubbles rendered per step in the chat view; "Tải thêm tin nhắn cũ" adds another step.
 const CHAT_RENDER_STEP: usize = 150;
 
@@ -1424,21 +1369,6 @@ pub fn show_main_window(ctx: &egui::Context) {
     }
     ctx.request_repaint();
 }
-
-/// Message search hits: (thread id, thread name, message text, time, is group).
-/// One message listed under "TIN NHẮN TÌM THẤY".
-#[derive(Clone, Debug)]
-pub(crate) struct MsgHit {
-    pub(crate) thread_id: String,
-    /// Empty when the message has no id yet; a click then falls back to the in-chat search.
-    pub(crate) msg_id: String,
-    pub(crate) thread_name: String,
-    pub(crate) text: String,
-    pub(crate) time: String,
-    pub(crate) is_group: bool,
-}
-
-pub(crate) type MsgHits = Vec<MsgHit>;
 
 /// Active passcode management workflow inside the Settings -> Security panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -2441,7 +2371,7 @@ impl ZaloGuiApp {
             archived_ui_rev: 0,
             split_priority_state: crate::chat::SplitPriorityOptimisticState::default(),
             acct: account_state::AccountState {
-                thread_data: account_state::ThreadDataState {
+                thread_data: ThreadDataState {
                     threads,
                     selected_thread_index,
                     ..Default::default()
@@ -4008,7 +3938,7 @@ impl ZaloGuiApp {
             .as_ref()
             .map(|cache| {
                 cache
-                    .5
+                    .rows
                     .iter()
                     .filter_map(|&i| self.acct.thread_data.threads.get(i).map(|t| t.id.clone()))
                     .collect()
@@ -4678,7 +4608,7 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn is_thread_hidden(&self, tid: &str, presentation_hidden: bool) -> bool {
-        self.settings.hidden_threads.contains(tid) || presentation_hidden
+        inbox::is_hidden(&self.settings, tid, presentation_hidden)
     }
 
     pub(super) fn is_thread_archived(&self, tid: &str, is_group: bool) -> bool {
@@ -4712,8 +4642,27 @@ impl ZaloGuiApp {
         }
     }
 
-    pub(super) fn is_thread_stranger(&self, t: &Thread) -> bool {
-        crate::chat::is_stranger_thread(t, &self.acct.profile.friend_ids, &self.acct.profile.send2me_id, &self.user_uin)
+    /// The conversations and everything that decides which of them the list shows.
+    pub(super) fn inbox(&self) -> Inbox<'_> {
+        let profile = &self.acct.profile;
+        Inbox {
+            threads: &self.acct.thread_data.threads,
+            selected: self.acct.thread_data.selected_thread_index,
+            unread: &self.acct.thread_data.unread_counts,
+            settings: &self.settings,
+            archived: &self.archived_state,
+            labels: inbox::Labels {
+                ready: profile.shared_labels.ready,
+                threads: &profile.shared_labels.threads,
+                folders: &profile.shared_labels.folders,
+                selected: &profile.shared_labels.selected,
+            },
+            friend_ids: &profile.friend_ids,
+            send2me_id: &profile.send2me_id,
+            own_uin: &self.user_uin,
+            unlocked: &self.acct.dialogs.unlocked_hidden_threads,
+            filter: self.thread_filter,
+        }
     }
 
     pub(super) fn reset_archived_chat_state(&mut self, next_uin: Option<&str>) {
@@ -4762,9 +4711,7 @@ impl ZaloGuiApp {
         tid: &str,
         presentation_hidden: bool,
     ) -> bool {
-        self.settings.has_hidden_chat_pin()
-            && self.is_thread_hidden(tid, presentation_hidden)
-            && !self.acct.dialogs.unlocked_hidden_threads.contains(tid)
+        inbox::is_hidden_locked(&self.settings, &self.acct.dialogs.unlocked_hidden_threads, tid, presentation_hidden)
     }
 
     pub(super) fn open_hidden_pin_modal(&mut self, action: HiddenPinAction) {
@@ -4819,24 +4766,6 @@ impl ZaloGuiApp {
                 hide,
             });
         }
-    }
-
-    pub(super) fn check_search_query_matches_hidden_pin(&mut self, query: &str) -> bool {
-        if !self.settings.has_hidden_chat_pin() {
-            return false;
-        }
-        if query.len() != 4 || !query.chars().all(|c| c.is_ascii_digit()) {
-            return false;
-        }
-        if self.acct.dialogs.hidden_pin_search_cache.0 != query {
-            let matched = crate::app_lock::verify_hidden_pin_digest(
-                query,
-                &self.settings.hidden_chat_pin_salt,
-                &self.settings.hidden_chat_pin_hash,
-            );
-            self.acct.dialogs.hidden_pin_search_cache = (query.to_string(), matched);
-        }
-        self.acct.dialogs.hidden_pin_search_cache.1
     }
 
     /// Evaluate in-memory lock preconditions before checking saved credentials on disk.
@@ -5304,7 +5233,7 @@ impl ZaloGuiApp {
         use crate::account_reset::{clears, ResetGroup};
         self.persist_ledger.reset();
         if clears(why, ResetGroup::ThreadData) {
-            self.acct.thread_data = account_state::ThreadDataState::default();
+            self.acct.thread_data = ThreadDataState::default();
             self.acct.cloud_library = cloud_library::CloudLibraryState::default();
             self.history_jump.cancel();
             self.pin_tracker.clear();
@@ -5358,31 +5287,12 @@ impl ZaloGuiApp {
         if self.is_thread_hidden_locked(&tid, hidden) {
             return;
         }
-        let Some(t) = self.acct.thread_data.threads.get_mut(self.acct.thread_data.selected_thread_index) else {
-            return;
-        };
-        let had_unread = self.acct.thread_data.unread_counts.remove(&tid).is_some();
-        let had_react = self.acct.thread_data.reaction_unread_counts.remove(&tid).is_some();
-        if !had_unread && !had_react {
+        let data = &mut self.acct.thread_data;
+        if !data.unread_counts.contains_key(&tid) && !data.reaction_unread_counts.contains_key(&tid) {
             return;
         }
-        for m in &t.messages {
-            if !m.id.is_empty() {
-                self.acct.thread_data.notified_msg_ids.insert(m.id.clone());
-            }
-        }
-        if let Some(mid) = advance_thread_read_point(t) {
-            let db = crate::store::db_path_for_account(&self.user_uin);
-            crate::store_jobs::shared()
-                .submit(db, "gui::set_thread_read", move |st| st.set_thread_read(&tid, &mid));
-        }
-        let total_unread: usize = self.acct.thread_data.unread_counts.values().sum();
-        let title = if total_unread > 0 {
-            format!("({total_unread}) 1807zalo")
-        } else {
-            "1807zalo".to_string()
-        };
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        data.mark_read(&tid, &self.user_uin);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(thread_row::window_title(data.total_unread())));
     }
 
     /// Tell the server the open conversation was read, once per newest incoming message, so the
@@ -5407,15 +5317,9 @@ impl ZaloGuiApp {
         if self.settings.block_seen {
             return;
         }
-        let Some(t) = self.acct.thread_data.threads.iter().find(|t| t.id == tid) else {
+        let Some(SeenReport { is_group, targets, newest }) = self.acct.thread_data.seen_report(tid) else {
             return;
         };
-        let sent = self.acct.thread_data.seen_sent.get(tid).map(String::as_str);
-        let targets = crate::seen_receipt::targets(&t.messages, sent);
-        let Some(newest) = targets.last().map(|t| t.msg_id.clone()) else {
-            return;
-        };
-        let is_group = t.is_group;
         let queued = WORKER_TX.get().is_some_and(|tx| {
             tx.send(WorkerCmd::SendSeen {
                 origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
@@ -5433,15 +5337,7 @@ impl ZaloGuiApp {
     /// "Đánh dấu đã đọc": move the read point to the newest message and report it to Zalo, again
     /// if this session already did, so the menu also retries a receipt that had no effect.
     pub(super) fn mark_thread_read(&mut self, tid: &str) {
-        self.acct.thread_data.unread_counts.remove(tid);
-        self.acct.thread_data.reaction_unread_counts.remove(tid);
-        if let Some(t) = self.acct.thread_data.threads.iter_mut().find(|t| t.id == tid) {
-            if let Some(mid) = advance_thread_read_point(t) {
-                let (tid, db) = (tid.to_owned(), crate::store::db_path_for_account(&self.user_uin));
-                crate::store_jobs::shared()
-                    .submit(db, "gui::set_thread_read", move |st| st.set_thread_read(&tid, &mid));
-            }
-        }
+        self.acct.thread_data.mark_read(tid, &self.user_uin);
         self.acct.thread_data.seen_sent.remove(tid);
         self.report_thread_seen(tid);
     }
@@ -8675,13 +8571,7 @@ impl ZaloGuiApp {
                                 }
                                 self.acct.thread_data.unread_counts.remove(&existing.id);
                                 if let Some(mid) = advance_thread_read_point(existing) {
-                                    let tid_c = existing.id.clone();
-                                    let db = crate::store::db_path_for_account(&self.user_uin);
-                                    crate::store_jobs::shared().submit(
-                                        db,
-                                        "gui::set_thread_read",
-                                        move |st| st.set_thread_read(&tid_c, &mid),
-                                    );
+                                    save_read_point(&self.user_uin, &existing.id, mid);
                                 }
                             } else {
                                 let notify_items: Vec<(String, String, String)> =
@@ -8943,12 +8833,7 @@ impl ZaloGuiApp {
                 }
             }
             if notify || (parked && unread_changed) {
-                let total_unread: usize = self.acct.thread_data.unread_counts.values().sum();
-                let title = if total_unread > 0 {
-                    format!("({total_unread}) 1807zalo")
-                } else {
-                    "1807zalo".to_string()
-                };
+                let title = thread_row::window_title(self.acct.thread_data.total_unread());
                 ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
             }
             let deduped_all = crate::chat::deduplicate_touched(
@@ -11864,90 +11749,6 @@ fn detect_windows_os_dark_mode() -> Option<bool> {
     } else {
         None
     }
-}
-
-/// Advance a thread's local read-point monotonically using visible numeric IDs,
-/// falling back to the last non-empty message ID when no numeric ID exists.
-pub(crate) fn advance_thread_read_point(thread: &mut Thread) -> Option<String> {
-    let before = thread.unread.last_seen_id.clone();
-    thread.unread.read_visible(&thread.messages);
-    if thread.unread.last_seen_id.is_none() {
-        if let Some(last_id) = thread
-            .messages
-            .iter()
-            .rev()
-            .find(|m| !m.id.is_empty() && !crate::outgoing::is_unconfirmed(m))
-            .map(|m| m.id.clone())
-        {
-            thread.unread.last_seen_id = Some(last_id);
-        }
-    }
-    if thread.unread.last_seen_id.is_some() {
-        thread.unread.last_seen_id.clone()
-    } else {
-        before
-    }
-}
-
-/// Filter incoming unread messages added to an existing thread after `merge_thread_into`.
-///
-/// Ignores outgoing/system messages, messages already present before merge, older backfilled
-/// messages (`ts < old_max_ts`), non-orderable IDs when a read-point exists, and anything
-/// at or behind `seen` (#146).
-fn collect_fresh_incoming_unread<'a>(
-    messages: &'a [ChatMessage],
-    seen: &str,
-    old_ids: &HashSet<String>,
-    old_max_ts: i64,
-) -> Vec<&'a ChatMessage> {
-    messages
-        .iter()
-        .filter(|m| {
-            if m.is_outgoing
-                || m.kind == crate::message_model::MessageKind::System
-                || !m.unread_policy.counts_unread()
-            {
-                return false;
-            }
-            if m.id.is_empty() || old_ids.contains(&m.id) {
-                return false;
-            }
-            if old_max_ts > 0 && m.ts < old_max_ts {
-                return false;
-            }
-            if seen.is_empty() {
-                old_max_ts > 0 && m.ts > old_max_ts
-            } else {
-                crate::unread::compare_ids(&m.id, seen) == Some(std::cmp::Ordering::Greater)
-            }
-        })
-        .collect()
-}
-
-/// Count incoming messages newer than each thread's read-point.
-///
-/// Threads without a read-point, and message ids that cannot be ordered against it,
-/// count as read: a freshly loaded history must not light up as unread (#1445).
-fn unread_counts_from_read_points(threads: &[Thread]) -> HashMap<String, usize> {
-    let mut counts = HashMap::new();
-    for thread in threads {
-        let Some(seen) = thread.unread.last_seen_id.as_deref().filter(|s| !s.is_empty()) else {
-            continue;
-        };
-        let unread = thread
-            .messages
-            .iter()
-            .filter(|m| {
-                !m.is_outgoing
-                    && crate::unread::compare_ids(&m.id, seen)
-                        == Some(std::cmp::Ordering::Greater)
-            })
-            .count();
-        if unread > 0 {
-            counts.insert(thread.id.clone(), unread);
-        }
-    }
-    counts
 }
 
 

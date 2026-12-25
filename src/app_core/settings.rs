@@ -36,7 +36,7 @@ pub(crate) fn default_quick_reply_items() -> Vec<String> {
 /// Filter of one chat folder.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
-pub(crate) struct ChatFolder {
+pub struct ChatFolder {
     /// Display name, trimmed and unique.
     pub name: String,
     /// Legacy label names, read only during account migration.
@@ -99,7 +99,7 @@ pub(crate) fn format_simple_tray_notification(unread_total: usize) -> String {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
-    pub(crate) show_all_contacts: bool,
+    pub show_all_contacts: bool,
     pub(crate) language: String,
     pub(crate) close_to_tray: bool,
     pub(crate) remember_login: bool,
@@ -155,12 +155,12 @@ pub struct AppSettings {
     pub(crate) quick_reply_items: Vec<String>,
     #[serde(skip)]
     pub(crate) quick_reply_draft: String,
-    pub(crate) hidden_chat_pin_enabled: bool,
+    pub hidden_chat_pin_enabled: bool,
     #[serde(default)]
-    pub(crate) hidden_chat_pin_salt: String,
+    pub hidden_chat_pin_salt: String,
     #[serde(default)]
-    pub(crate) hidden_chat_pin_hash: String,
-    pub(crate) split_priority_inbox: bool,
+    pub hidden_chat_pin_hash: String,
+    pub split_priority_inbox: bool,
     #[serde(default)]
     pub(crate) split_priority_inbox_by_uin: HashMap<String, bool>,
     #[serde(default)]
@@ -189,17 +189,17 @@ pub struct AppSettings {
     /// Record every call to an MP3 file under the account's media folder.
     #[serde(default)]
     pub(crate) auto_record_calls: bool,
-    pub(crate) pinned_threads: Vec<String>,
+    pub pinned_threads: Vec<String>,
     pub(crate) muted_threads: HashMap<String, i64>,
-    pub(crate) hidden_threads: HashSet<String>,
+    pub hidden_threads: HashSet<String>,
     /// Label of a conversation, set by hand from the context menu.
     #[serde(default)]
-    pub(crate) thread_labels: HashMap<String, String>,
+    pub thread_labels: HashMap<String, String>,
     #[serde(default)]
-    pub(crate) chat_folders: Vec<ChatFolder>,
+    pub chat_folders: Vec<ChatFolder>,
     /// Folder in use; empty shows every conversation.
     #[serde(default)]
-    pub(crate) active_chat_folder: String,
+    pub active_chat_folder: String,
     #[serde(default)]
     pub(crate) pinned_threads_by_uin: HashMap<String, Vec<String>>,
     #[serde(default)]

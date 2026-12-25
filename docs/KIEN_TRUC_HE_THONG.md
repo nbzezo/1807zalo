@@ -64,7 +64,7 @@ Không nhắc tới egui hay `crate::gui`, để mọi giao diện dùng chung (
 - `exit.rs`: Chờ ghi xong dữ liệu sau khi cửa sổ đóng và báo người dùng nếu có phần chưa kịp lưu.
 - `worker.rs`: Định nghĩa `WorkerCmd`, luồng nền Tokio thống nhất (`spawn_session_worker`; `spawn_login_worker` chỉ đăng nhập, cho bản GPUI chưa có khung chat), ghi `app_settings.json` bất đồng bộ trên Windows và tải trước sticker/thumbnail.
 - `events.rs`: `GuiEvent` (kết quả gửi về giao diện) và `GuiTx` (kênh gửi, tự đánh thức giao diện qua `UiWaker` trong `waker.rs`).
-- `model/`: Trạng thái và cách xử lý của từng màn hình, chưa có phần vẽ: `login.rs` (mã QR, mật khẩu), `lock.rs` (khoá ứng dụng: khi nào khoá, thử mật mã).
+- `model/`: Trạng thái và cách xử lý của từng màn hình, chưa có phần vẽ: `login.rs` (mã QR, mật khẩu), `lock.rs` (khoá ứng dụng: khi nào khoá, thử mật mã), `threads.rs` (hội thoại của tài khoản đang mở và phần đã đọc), `inbox.rs` (danh sách hội thoại: lọc, sắp xếp, tìm, thư mục, hộp người lạ).
 - `settings.rs`: Cài đặt của người dùng trong `app_settings.json`, theo từng tài khoản khi cần, và bảng màu sau khi áp màu tuỳ chọn.
 - `desktop.rs`: Mở liên kết, hộp thoại chọn thư mục, đọc ảnh từ clipboard (`CF_DIB`, `NSImage` + `Cmd+V` trên macOS `#273`).
 - `attachments.rs`: Hộp thoại chọn nhiều tệp, danh sách tệp trong clipboard và ảnh xem trước của tệp chờ gửi.
@@ -83,7 +83,7 @@ Cùng ràng buộc với `src/app_core/`: màu, cỡ chữ, câu chữ và quy t
 - `login.rs`, `passcode.rs`: Bố cục và câu chữ màn hình đăng nhập; quy tắc nhập mật mã, gợi ý và báo lỗi.
 - `scroll_motion.rs`: Phân biệt touchpad với con lăn, tốc độ và độ mượt khi cuộn; `src/gui/scroll_input.rs` nối vào sự kiện của egui.
 - `task_board.rs`, `task_quick_add.rs`, `date_pick.rs`, `note_board.rs`: Bảng công việc, thêm nhanh, ngày giờ, phân trang ghi chú.
-- `mention_draft.rs`, `thread_visibility.rs`: Nhắc tên trong ô soạn, hội thoại được hiện ở danh sách.
+- `mention_draft.rs`, `thread_visibility.rs`, `thread_row.rs`: Nhắc tên trong ô soạn, hội thoại được hiện ở danh sách, chữ trên từng dòng.
 - `control_metrics.rs`, `lucide.rs`, `avatar.rs`, `bubble.rs`, `count_pill.rs`, `poll_card.rs`: Kích thước nút và ô, mã icon, màu và chữ của ảnh đại diện, góc bong bóng, ô đếm tin, trạng thái và câu chữ thẻ bình chọn.
 
 ### Giao diện GPUI (`src/gpui_ui/`)

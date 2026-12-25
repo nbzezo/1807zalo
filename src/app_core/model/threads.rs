@@ -1,0 +1,147 @@
+//! The conversations of the signed-in account and what was read of them.
+
+use std::collections::{HashMap, HashSet};
+use std::time::Instant;
+
+use super::inbox::ListCache;
+use crate::app_core::events::{GuiEvent, LocalHistoryRequest};
+use crate::chat::{ChatMessage, Thread};
+use crate::ui_core::poll_card::PollCardState;
+use crate::ui_core::popup_state::IncomingPopupState;
+
+/// A loaded-message jump stays bound to its conversation and exact reference.
+pub struct QuoteJump {
+    pub thread_id: String,
+    pub reference: String,
+    pub highlight_until: Instant,
+    /// Length of the highlight in seconds.
+    pub highlight_secs: f32,
+    pub scroll_pending: bool,
+}
+
+impl QuoteJump {
+    /// Scroll to `reference` in `thread_id` and highlight it for `secs` seconds.
+    pub fn new(thread_id: &str, reference: String, secs: u64) -> Self {
+        Self {
+            thread_id: thread_id.to_string(),
+            reference,
+            highlight_until: crate::history_jump::highlight_deadline(secs),
+            highlight_secs: secs as f32,
+            scroll_pending: true,
+        }
+    }
+
+    pub fn target_index(&self, thread_id: &str, messages: &[ChatMessage]) -> Option<usize> {
+        if self.thread_id != thread_id || Instant::now() >= self.highlight_until {
+            return None;
+        }
+        crate::message_navigation::unique_reference_index(messages, &self.reference)
+    }
+
+    /// Strength of the highlight now, and in how many seconds it changes next.
+    pub fn highlight(&self, motion: crate::chat_motion::Motion) -> (f32, f32) {
+        use crate::chat_motion::{highlight_strength, HIGHLIGHT_IN_SECS, HIGHLIGHT_OUT_SECS};
+        let left = crate::history_jump::seconds_left(self.highlight_until);
+        let fade_out = motion.secs(HIGHLIGHT_OUT_SECS);
+        let strength = highlight_strength(left, self.highlight_secs, motion.secs(HIGHLIGHT_IN_SECS), fade_out);
+        (strength, if strength < 1.0 { 0.0 } else { left - fade_out })
+    }
+}
+
+/// Conversations, unread state, hydration bookkeeping and per-conversation caches.
+#[derive(Default)]
+pub struct ThreadDataState {
+    /// Thread batches of the shown account held while a switch is in flight.
+    pub switch_held: crate::switch_hold::SwitchHold<GuiEvent>,
+    pub threads: Vec<Thread>,
+    pub selected_thread_index: usize,
+    pub unread_counts: HashMap<String, usize>,
+    pub reaction_unread_counts: HashMap<String, usize>,
+    /// Newest message id per thread already reported as seen in this session.
+    pub seen_sent: HashMap<String, String>,
+    /// Message IDs that have already triggered an unread bump/notification in this session (#146).
+    pub notified_msg_ids: HashSet<String>,
+    /// Event ledger for reaction counts (see `reactions::ReactionInbox`).
+    pub reaction_inbox: crate::reactions::ReactionInbox,
+    /// `(uin, banner progress)`: persisted so replayed reactions do not re-banner.
+    pub reaction_banner_mark: (String, crate::reactions::BannerMark),
+    /// Rich corner notification popup for incoming messages
+    pub incoming_popup: Option<IncomingPopupState>,
+    pub history_reached_start: HashSet<String>,
+    /// Threads whose initial auto-hydration completed successfully; prevents repeated SQLite/HTTP work on 1-1 DMs.
+    pub hydrated_threads: HashSet<String>,
+    /// Threads with an in-flight auto-hydration request awaiting worker completion.
+    pub hydrating_threads: HashSet<String>,
+    pub local_history_request: Option<LocalHistoryRequest>,
+    pub local_history_failed: bool,
+    pub quote_jump: Option<QuoteJump>,
+    /// Threads whose vanish timer was explicitly disabled by the user in this session;
+    /// prevents stale in-flight history snapshots from re-enabling the timer during merge.
+    pub vanish_user_disabled: HashSet<String>,
+    /// Cleared when something outside its key changes the list.
+    pub thread_list_cache: Option<ListCache>,
+    pub typing: crate::typing_state::TypingState,
+    pub user_online_map: HashMap<String, (bool, String)>,
+    pub friend_status_map: HashMap<String, crate::chat::FriendshipStatus>,
+    pub checking_friend_status: HashSet<String>,
+    pub group_members_map: HashMap<String, Vec<crate::chat::SidebarMember>>,
+    pub fetching_group_members: HashSet<String>,
+    /// Group poll cards (session-only), keyed by poll id.
+    pub polls: HashMap<String, PollCardState>,
+    /// Earlier versions of edited messages, by message id, for their dialog.
+    pub edit_history_cache: HashMap<String, Vec<crate::store::MessageEditRecord>>,
+    pub message_search: crate::message_search::MessageSearch,
+}
+
+/// A read receipt to send.
+pub struct SeenReport {
+    pub is_group: bool,
+    pub targets: Vec<crate::seen_receipt::SeenTarget>,
+    /// Newest message of `targets`, kept in `seen_sent` once the receipt is queued.
+    pub newest: String,
+}
+
+impl ThreadDataState {
+    pub fn total_unread(&self) -> usize {
+        self.unread_counts.values().sum()
+    }
+
+    pub fn selected(&self) -> Option<&Thread> {
+        self.threads.get(self.selected_thread_index)
+    }
+
+    /// Mark a conversation as read, also in the database of `uin`, so that reopening the app does
+    /// not count its messages again (#119, #146).
+    pub fn mark_read(&mut self, thread_id: &str, uin: &str) {
+        if let Some(message_id) = self.drop_unread(thread_id) {
+            save_read_point(uin, thread_id, message_id);
+        }
+    }
+
+    /// Drop the unread marks of a conversation and move its read point to the newest message.
+    /// Returns the read point to store.
+    pub fn drop_unread(&mut self, thread_id: &str) -> Option<String> {
+        self.unread_counts.remove(thread_id);
+        self.reaction_unread_counts.remove(thread_id);
+        let thread = self.threads.iter_mut().find(|t| t.id == thread_id)?;
+        let ids = thread.messages.iter().filter(|m| !m.id.is_empty()).map(|m| m.id.clone());
+        self.notified_msg_ids.extend(ids);
+        crate::unread::advance_thread_read_point(thread)
+    }
+
+    /// The receipt for the incoming messages of a conversation not reported yet in this session.
+    pub fn seen_report(&self, thread_id: &str) -> Option<SeenReport> {
+        let thread = self.threads.iter().find(|t| t.id == thread_id)?;
+        let sent = self.seen_sent.get(thread_id).map(String::as_str);
+        let targets = crate::seen_receipt::targets(&thread.messages, sent);
+        let newest = targets.last()?.msg_id.clone();
+        Some(SeenReport { is_group: thread.is_group, targets, newest })
+    }
+}
+
+/// Queue the write of a read point.
+pub fn save_read_point(uin: &str, thread_id: &str, message_id: String) {
+    let (db, thread_id) = (crate::store::db_path_for_account(uin), thread_id.to_owned());
+    crate::store_jobs::shared()
+        .submit(db, "threads::set_thread_read", move |store| store.set_thread_read(&thread_id, &message_id));
+}

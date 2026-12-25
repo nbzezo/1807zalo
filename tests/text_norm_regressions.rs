@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use zalo_rust::gui::sanitize_sidebar_preview_text;
+use zalo_rust::ui_core::thread_row::sanitize_preview;
 use zalo_rust::text_norm::nfc;
 
 #[test]
@@ -28,7 +28,7 @@ fn emoji_and_mixed_text_survive() {
 #[test]
 fn sidebar_preview_is_normalized() {
     let nfd = "hu\u{031B}o\u{031B}\u{0301}ng Viettel";
-    assert_eq!(sanitize_sidebar_preview_text(nfd), "hướng Viettel");
+    assert_eq!(sanitize_preview(nfd).1, "hướng Viettel");
 }
 
 #[test]

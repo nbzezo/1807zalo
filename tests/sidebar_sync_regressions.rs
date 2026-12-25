@@ -6,7 +6,7 @@ use zalo_rust::chat::{
     prune_invalid_placeholder_threads, resolve_thread_preview_source, sanitize_pinned_thread_ids,
     summarize_stranger_box, ChatMessage, Thread,
 };
-use zalo_rust::gui::sanitize_sidebar_preview_text;
+use zalo_rust::ui_core::thread_row::sanitize_preview;
 use zalo_rust::store::{MessageStore, StoredMessage, StoredThread};
 
 fn make_thread(id: &str, name: &str, is_group: bool) -> Thread {
@@ -269,7 +269,7 @@ fn preview_fixes_photo_on_zpcloud_link_title_and_literal_slash() {
         "[Link] Tôi đang trên đường tới. Bạn có thể xem tiến độ"
     );
     assert_eq!(
-        sanitize_sidebar_preview_text(&resolved_link),
+        sanitize_preview(&resolved_link).1,
         "Liên kết: Tôi đang trên đường tới. Bạn có thể xem tiến độ"
     );
 
@@ -284,8 +284,8 @@ fn preview_fixes_photo_on_zpcloud_link_title_and_literal_slash() {
         "[Hình ảnh]"
     );
 
-    assert_eq!(sanitize_sidebar_preview_text("/"), "/");
-    assert_eq!(sanitize_sidebar_preview_text("/-"), "Biểu cảm");
+    assert_eq!(sanitize_preview("/").1, "/");
+    assert_eq!(sanitize_preview("/-").1, "Biểu cảm");
 }
 
 #[test]

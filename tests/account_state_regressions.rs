@@ -62,6 +62,11 @@ const KEPT_OUTSIDE: [(&str, &str); 6] = [
     ("doc_preview_thumbs", "self.doc_preview_thumbs.clear();"),
 ];
 
+/// The files that declare the groups: the conversations are shared by the frontends.
+fn group_src() -> String {
+    read_src("src/gui/account_state.rs") + &read_src("src/app_core/model/threads.rs")
+}
+
 fn reset_fn(gui: &str) -> &str {
     section(gui, "pub(super) fn reset_account_scoped_state", "\n    }\n")
 }
@@ -73,13 +78,14 @@ fn group_block<'a>(reset: &'a str, variant: &str) -> &'a str {
 #[test]
 fn each_group_is_reset_by_one_default_assignment() {
     let gui = read_src("src/gui.rs");
-    let state = read_src("src/gui/account_state.rs");
+    let state = group_src();
     let reset = reset_fn(&gui);
     for (variant, field, group) in GROUPS {
         let block = group_block(reset, variant);
         assert!(
-            block.contains(&format!("self.acct.{field} = account_state::{group}::default();")),
-            "{variant}: expected `self.acct.{field} = account_state::{group}::default();`"
+            block.contains(&format!("self.acct.{field} = {group}::default();"))
+                || block.contains(&format!("self.acct.{field} = account_state::{group}::default();")),
+            "{variant}: expected `self.acct.{field} = {group}::default();`"
         );
         for name in struct_fields(&state, group) {
             assert!(
@@ -93,7 +99,7 @@ fn each_group_is_reset_by_one_default_assignment() {
 #[test]
 fn grouped_fields_are_not_also_top_level_fields() {
     let gui = read_src("src/gui.rs");
-    let state = read_src("src/gui/account_state.rs");
+    let state = group_src();
     let app = struct_fields(&gui, "ZaloGuiApp");
     assert!(app.contains("acct"), "ZaloGuiApp must own the AccountState as `acct`");
     for (_, _, group) in GROUPS {
@@ -108,7 +114,7 @@ fn grouped_fields_are_not_also_top_level_fields() {
 #[test]
 fn counter_and_capacity_fields_keep_their_explicit_reset() {
     let gui = read_src("src/gui.rs");
-    let state = read_src("src/gui/account_state.rs");
+    let state = group_src();
     let reset = reset_fn(&gui);
     let app = struct_fields(&gui, "ZaloGuiApp");
     for (name, call) in KEPT_OUTSIDE {
@@ -122,7 +128,7 @@ fn counter_and_capacity_fields_keep_their_explicit_reset() {
 
 #[test]
 fn non_empty_defaults_match_the_old_reset_values() {
-    let state = read_src("src/gui/account_state.rs");
+    let state = group_src();
     let workspace = section(&state, "impl Default for GroupWorkspaceState", "\n}\n");
     assert!(workspace.contains("script_trigger_draft: crate::script_panel::DEFAULT_TRIGGER.to_string()"));
 }
@@ -142,7 +148,7 @@ fn startup_values_are_assigned_over_the_defaults() {
 #[test]
 fn p2_persist_ledger_is_reset_first_for_every_kind_and_stays_outside_the_groups() {
     let gui = read_src("src/gui.rs");
-    let state = read_src("src/gui/account_state.rs");
+    let state = group_src();
     let reset = reset_fn(&gui);
     let ledger = reset.find("self.persist_ledger.reset();").expect("ledger reset");
     let first_group = reset.find("if clears(why,").expect("group blocks");

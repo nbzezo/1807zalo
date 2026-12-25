@@ -136,3 +136,22 @@ pub fn page_for_digit(digit: u8, feed_enabled: bool) -> Option<Page> {
 pub fn thread_steps_allowed(page: Page) -> bool {
     page != Page::Tasks
 }
+
+/// Width of the left navigation column for the current breakpoint.
+pub fn left_nav_width(wide_nav: bool, is_narrow_w: bool) -> f32 {
+    if wide_nav {
+        212.0
+    } else if is_narrow_w {
+        52.0
+    } else {
+        62.0
+    }
+}
+
+/// Column width while the nav slides between the icon rail (`t = 0`) and the source list (`t = 1`).
+pub fn animated_left_nav_width(t: f32, is_narrow_w: bool) -> f32 {
+    let t = if t.is_finite() { t.max(0.0).clamp(0.0, 1.0) } else { 1.0 };
+    let rail = left_nav_width(false, is_narrow_w);
+    let wide = left_nav_width(true, is_narrow_w);
+    (rail + (wide - rail) * t).round()
+}

@@ -18,6 +18,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S2.3 | Bảng phím tắt dùng chung, chồng lớp nổi và phím Esc, hàng đợi thông báo, CI cho GPUI | Xong 25/12/2026 |
 | S3.1 | Trạng thái đăng nhập và khoá ứng dụng vào lõi dùng chung, egui dùng luôn | Xong 25/12/2026 |
 | S3.2 | Màn hình đăng nhập và màn hình khoá trên GPUI | Xong 25/12/2026 |
+| S4.1 | Trạng thái hội thoại, cách lọc, sắp xếp và tìm trong danh sách vào lõi dùng chung, egui dùng luôn | Xong 25/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -26,7 +27,7 @@ Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc
 Tính năng egui mới cần làm trên GPUI:
 
 - v0.28.2: báo "đã xem" cho tin mới nhất khi hội thoại đang mở và cửa sổ đang được dùng (`send_seen_for_active_thread` trong `src/gui.rs`; phần chọn tin ở `src/seen_receipt.rs` dùng chung được). Làm cùng khung chat (S5).
-- v0.28.3: xác nhận "đã xem" gồm mọi tin mới, và menu "Đánh dấu đã đọc" cũng gửi xác nhận (`report_thread_seen`, `mark_thread_read` trong `src/gui.rs`). Phần gửi ở `src/app_core/worker.rs` dùng chung; phần menu làm cùng danh sách hội thoại (S4).
+- v0.28.3: xác nhận "đã xem" gồm mọi tin mới, và menu "Đánh dấu đã đọc" cũng gửi xác nhận (`report_thread_seen`, `mark_thread_read` trong `src/gui.rs`). Phần chọn tin, đánh dấu và gửi đã dùng chung (`src/app_core/model/threads.rs`, `src/app_core/worker.rs`); menu làm cùng danh sách hội thoại (S4.2).
 
 Ghi nhớ cho phiên sau:
 
@@ -36,6 +37,8 @@ Ghi nhớ cho phiên sau:
 - S4: thông báo nằm thấp hơn khi đã đăng nhập (cách mép trên 112 trên Windows, 80 nơi khác) và xuống góc dưới ở trang Ghi chú, Công việc (S8).
 - Khi có nút đầu tiên trên thông báo ("Thử lại", "Hoàn tác", "Mở thư mục"): thay `Infallible` trong `gpui_ui/toasts.rs` bằng kiểu hành động.
 - CI chỉ tự chạy với `main`; trước mỗi bản beta phải chạy tay workflow `CI` trên nhánh tích hợp để có kết quả Windows và Ubuntu.
+- S4.2: danh sách dùng `Inbox` trong `src/app_core/model/inbox.rs`, chữ trên từng dòng ở `src/ui_core/thread_row.rs`. Chưa nhận tin mới thì chỉ hiện các hội thoại đã lưu trên máy.
+- S5.1: việc gộp tin mới vào danh sách (`merge_thread_batch` trong `src/gui.rs`) còn lẫn với thông báo, khay và ảnh của egui; dời cùng trạng thái tin nhắn.
 - S6: Esc trong lúc bộ gõ đang ghép chữ không được đóng lớp nổi.
 - S7: phần nhập mật mã trong Cài đặt vẫn ở `AppLockUiState` của egui; nút khoá trên thanh tiêu đề GPUI mới chỉ khoá, chưa mở được hộp thoại đặt mật mã.
 - S5: bỏ chế độ chỉ đăng nhập của worker thì `Shell` phải xử lý thêm lời mời khôi phục bản sao lưu sau khi đăng nhập (`OfferRestore`).

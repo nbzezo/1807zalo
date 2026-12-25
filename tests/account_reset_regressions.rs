@@ -81,11 +81,11 @@ fn transitions_call_the_shared_reset() {
 /// `(clear as written in a transition, what reset_account_scoped_state runs instead)`: grouped
 /// fields are reset by their group's `Default` (P8), the rest by their own call.
 const INVENTORIED: [(&str, &str); 14] = [
-    ("self.acct.thread_data.threads.clear();", "self.acct.thread_data = account_state::ThreadDataState::default();"),
-    ("self.acct.thread_data.unread_counts.clear();", "self.acct.thread_data = account_state::ThreadDataState::default();"),
-    ("self.acct.thread_data.notified_msg_ids.clear();", "self.acct.thread_data = account_state::ThreadDataState::default();"),
-    ("self.acct.thread_data.history_reached_start.clear();", "self.acct.thread_data = account_state::ThreadDataState::default();"),
-    ("self.acct.thread_data.hydrated_threads.clear();", "self.acct.thread_data = account_state::ThreadDataState::default();"),
+    ("self.acct.thread_data.threads.clear();", "self.acct.thread_data = ThreadDataState::default();"),
+    ("self.acct.thread_data.unread_counts.clear();", "self.acct.thread_data = ThreadDataState::default();"),
+    ("self.acct.thread_data.notified_msg_ids.clear();", "self.acct.thread_data = ThreadDataState::default();"),
+    ("self.acct.thread_data.history_reached_start.clear();", "self.acct.thread_data = ThreadDataState::default();"),
+    ("self.acct.thread_data.hydrated_threads.clear();", "self.acct.thread_data = ThreadDataState::default();"),
     ("self.acct.drafts.draft_map.clear();", "self.acct.drafts = account_state::DraftsState::default();"),
     ("self.acct.saved.reminder_items.clear();", "self.acct.saved = account_state::SavedScheduledState::default();"),
     ("self.acct.workspace.group_note_drafts.clear();", "self.acct.workspace = account_state::GroupWorkspaceState::default();"),

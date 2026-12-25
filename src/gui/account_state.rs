@@ -218,52 +218,6 @@ impl Default for GroupWorkspaceState {
     }
 }
 
-/// Conversations, unread state, hydration bookkeeping and per-conversation caches.
-#[derive(Default)]
-pub(crate) struct ThreadDataState {
-    /// Thread batches of the shown account held while a switch is in flight.
-    pub(super) switch_held: crate::switch_hold::SwitchHold<GuiEvent>,
-    pub(super) threads: Vec<Thread>,
-    pub(super) selected_thread_index: usize,
-    pub(super) unread_counts: HashMap<String, usize>,
-    pub(super) reaction_unread_counts: HashMap<String, usize>,
-    /// Newest message id per thread already reported as seen in this session.
-    pub(super) seen_sent: HashMap<String, String>,
-    /// Message IDs that have already triggered an unread bump/notification in this session (#146).
-    pub(super) notified_msg_ids: HashSet<String>,
-    /// Event ledger for reaction counts (see `reactions::ReactionInbox`).
-    pub(super) reaction_inbox: crate::reactions::ReactionInbox,
-    /// `(uin, banner progress)`: persisted so replayed reactions do not re-banner.
-    pub(super) reaction_banner_mark: (String, crate::reactions::BannerMark),
-    /// Rich corner notification popup for incoming messages
-    pub(super) incoming_popup: Option<IncomingPopupState>,
-    pub(super) history_reached_start: HashSet<String>,
-    /// Threads whose initial auto-hydration completed successfully; prevents repeated SQLite/HTTP work on 1-1 DMs.
-    pub(super) hydrated_threads: HashSet<String>,
-    /// Threads with an in-flight auto-hydration request awaiting worker completion.
-    pub(super) hydrating_threads: HashSet<String>,
-    pub(super) local_history_request: Option<LocalHistoryRequest>,
-    pub(super) local_history_failed: bool,
-    pub(super) quote_jump: Option<QuoteJump>,
-    /// Threads whose vanish timer was explicitly disabled by the user in this session;
-    /// prevents stale in-flight history snapshots from re-enabling the timer during merge.
-    pub(super) vanish_user_disabled: HashSet<String>,
-    /// Sidebar list cache (query, filter, len, fingerprint, selected, indices, at).
-    /// Avoids re-filter+sort (~1300 threads) every repaint (#135).
-    pub(super) thread_list_cache: crate::gui::workspace::ThreadListCache,
-    pub(crate) typing: crate::typing_state::TypingState,
-    pub(super) user_online_map: HashMap<String, (bool, String)>,
-    pub(super) friend_status_map: HashMap<String, crate::chat::FriendshipStatus>,
-    pub(super) checking_friend_status: HashSet<String>,
-    pub(super) group_members_map: HashMap<String, Vec<crate::chat::SidebarMember>>,
-    pub(super) fetching_group_members: HashSet<String>,
-    /// Group poll cards (session-only), keyed by poll id.
-    pub(super) polls: HashMap<String, PollCardState>,
-    /// Lịch sử bản cũ đã nạp (msg_id → records) để vẽ modal (WaveA3).
-    pub(crate) edit_history_cache: HashMap<String, Vec<crate::store::MessageEditRecord>>,
-    pub(super) message_search: crate::message_search::MessageSearch,
-}
-
 /// A file waiting in the composer strip until the user presses Enter.
 pub(super) struct PendingAttachment {
     pub(super) path: std::path::PathBuf,

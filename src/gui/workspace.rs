@@ -125,52 +125,6 @@ pub(crate) fn compute_thread_row_reserved_right(
     9.0 + time_w + 10.0 + pin_w + mute_w + 6.0
 }
 
-fn trim_hhmmss_fallback(fallback: &str) -> &str {
-    let b = fallback.as_bytes();
-    if b.len() == 8
-        && b[2] == b':'
-        && b[5] == b':'
-        && b[0].is_ascii_digit()
-        && b[1].is_ascii_digit()
-        && b[3].is_ascii_digit()
-        && b[4].is_ascii_digit()
-        && b[6].is_ascii_digit()
-        && b[7].is_ascii_digit()
-    {
-        &fallback[..5]
-    } else {
-        fallback
-    }
-}
-
-pub(crate) fn format_sidebar_time(ts_raw: i64, now_unix_secs: i64, fallback: &str) -> String {
-    use chrono::{Datelike, Timelike};
-    let clean_fb = trim_hhmmss_fallback(fallback);
-    if ts_raw <= 0 {
-        return clean_fb.to_string();
-    }
-    let secs = if ts_raw > 10_000_000_000 {
-        ts_raw / 1000
-    } else {
-        ts_raw
-    };
-    let (Some(utc_dt), Some(now_utc)) = (
-        chrono::DateTime::from_timestamp(secs, 0),
-        chrono::DateTime::from_timestamp(now_unix_secs, 0),
-    ) else {
-        return clean_fb.to_string();
-    };
-    let dt = utc_dt.with_timezone(&chrono::Local);
-    let now_dt = now_utc.with_timezone(&chrono::Local);
-    if dt.date_naive() == now_dt.date_naive() {
-        format!("{:02}:{:02}", dt.hour(), dt.minute())
-    } else if dt.year() == now_dt.year() {
-        format!("{:02}/{:02}", dt.day(), dt.month())
-    } else {
-        format!("{:02}/{:02}/{:02}", dt.day(), dt.month(), dt.year().rem_euclid(100))
-    }
-}
-
 pub(super) fn fit_text_to_width(ui: &egui::Ui, text: &str, font: &FontId, max_w: f32) -> String {
     let normalized = crate::text_norm::nfc(text);
     let text: &str = &normalized;
@@ -202,84 +156,6 @@ pub(super) fn fit_text_to_width(ui: &egui::Ui, text: &str, font: &FontId, max_w:
     out.push('…');
     out
 }
-
-/// Pure sidebar preview text sanitizer (preserves bare `"/"` as literal text).
-pub fn sanitize_sidebar_preview_text(raw: &str) -> String {
-    sanitize_sidebar_preview(raw).1
-}
-
-/// Sanitize Zalo internal shortcode tokens and raw bracket markers for sidebar previews.
-fn sanitize_sidebar_preview(raw: &str) -> (Option<bool>, String) {
-    let normalized = crate::text_norm::nfc(raw);
-    let trimmed = normalized.trim();
-    if trimmed.is_empty() {
-        return (None, String::new());
-    }
-    let call_icon = if trimmed.starts_with("📹")
-        || trimmed.starts_with("Cuộc gọi video")
-        || trimmed.contains("Cuộc gọi video")
-    {
-        Some(true)
-    } else if trimmed.starts_with("📞")
-        || trimmed.starts_with("Cuộc gọi thoại")
-        || trimmed.contains("Cuộc gọi thoại")
-    {
-        Some(false)
-    } else {
-        None
-    };
-    let stripped = trimmed
-        .trim_start_matches('📞')
-        .trim_start_matches('📹')
-        .trim();
-    let mut out = String::with_capacity(stripped.len());
-    let mut rest = stripped;
-    while let Some(start) = rest.find("[^") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        if let Some(end) = after.find("^]") {
-            let token = &after[..end];
-            if !token.is_empty()
-                && token.bytes().all(|b| b.is_ascii_digit() || b == b',')
-            {
-                out.push_str("Nhãn dán");
-                rest = &after[end + 2..];
-                continue;
-            }
-        }
-        out.push_str("[^");
-        rest = after;
-    }
-    out.push_str(rest);
-    let converted = crate::chat::text_emoticons_to_emoji(&out);
-    let preview = converted.trim();
-    let cleaned = if preview.contains("#ami_") {
-        "Nhãn dán".to_string()
-    } else if let Some(rest) = preview.strip_prefix("[Hình ảnh] ") {
-        format!("Ảnh: {}", rest.trim())
-    } else if let Some(rest) = preview.strip_prefix("[Tập tin] ") {
-        format!("Tệp: {}", rest.trim())
-    } else if let Some(rest) = preview
-        .strip_prefix("[Link] ")
-        .or_else(|| preview.strip_prefix("[Liên kết] "))
-    {
-        format!("Liên kết: {}", rest.trim())
-    } else if preview.starts_with("[Nhãn dán] ") || preview == "[Nhãn dán]" {
-        "Nhãn dán".to_string()
-    } else {
-        match preview {
-            "/-" => "Biểu cảm".to_string(),
-            "[Hình ảnh]" => "Hình ảnh".to_string(),
-            "[Link]" | "[Liên kết]" => "Liên kết".to_string(),
-            other => other.to_string(),
-        }
-    };
-    (call_icon, cleaned)
-}
-
-/// Cached sidebar filter+sort result (query, filter, len, fingerprint, selected, indices, at).
-pub(crate) type ThreadListCache =
-    Option<(String, String, usize, u64, usize, Vec<usize>, crate::gui::MsgHits, std::time::Instant)>;
 
 impl ZaloGuiApp {
     fn confirm_composer_mention(&mut self, ctx: &egui::Context, id: Id, cursor: Option<usize>, name: &str, uid: &str) {
@@ -1426,78 +1302,10 @@ impl ZaloGuiApp {
                                     },
                                     4.0,
                                 );
-                                let group_tab_cnt = self
-                                    .acct.thread_data.threads
-                                    .iter()
-                                    .filter(|t| {
-                                        t.is_group
-                                            && (!split_enabled
-                                                || (!self.is_thread_hidden(
-                                                    &t.id,
-                                                    t.presentation.hidden,
-                                                ) && !self.is_thread_archived(&t.id, t.is_group)))
-                                    })
-                                    .count();
-                                let group_tab_label = "Nhóm".to_string();
-                                let other_unread_cnt = if split_enabled {
-                                    crate::chat::count_other_inbox_unread(
-                                        &self.acct.thread_data.threads,
-                                        &self.acct.thread_data.unread_counts,
-                                        &self.archived_state.archived_threads,
-                                        |t| self.is_thread_hidden(&t.id, t.presentation.hidden),
-                                    )
-                                } else {
-                                    0
-                                };
-                                let stranger_box = crate::chat::summarize_stranger_box(
-                                    &self.acct.thread_data.threads,
-                                    &self.acct.thread_data.unread_counts,
-                                    &self.acct.profile.friend_ids,
-                                    &self.acct.profile.send2me_id,
-                                    &self.user_uin,
-                                    |t| self.is_thread_hidden(&t.id, t.presentation.hidden),
-                                );
-                                let tab_defs: Vec<(ThreadFilter, String, usize)> = if split_enabled
-                                {
-                                    vec![
-                                        (ThreadFilter::All, "Ưu tiên".to_string(), 0),
-                                        (ThreadFilter::Other, "Khác".to_string(), other_unread_cnt),
-                                        (ThreadFilter::Direct, "Cá nhân".to_string(), 0),
-                                        (ThreadFilter::Groups, group_tab_label, 0),
-                                        (
-                                            ThreadFilter::Strangers,
-                                            "Người lạ".to_string(),
-                                            stranger_box.unread_total,
-                                        ),
-                                    ]
-                                } else {
-                                    vec![
-                                        (ThreadFilter::All, "Tất cả".to_string(), 0),
-                                        (ThreadFilter::Direct, "Cá nhân".to_string(), 0),
-                                        (ThreadFilter::Groups, group_tab_label, 0),
-                                        (
-                                            ThreadFilter::Strangers,
-                                            "Người lạ".to_string(),
-                                            stranger_box.unread_total,
-                                        ),
-                                    ]
-                                };
-                                let pinned_cnt = self
-                                    .acct.thread_data.threads
-                                    .iter()
-                                    .filter(|t| super::thread_visibility::show_in_middle_list(
-                                        &t.id, &self.acct.profile.send2me_id, false,
-                                    ))
-                                    .filter(|t| {
-                                        t.presentation.pinned
-                                            || self.settings.pinned_threads.contains(&t.id)
-                                            || crate::chat::is_pinned_in_list(
-                                                &t.id,
-                                                t.is_group,
-                                                &self.settings.pinned_threads,
-                                            )
-                                    })
-                                    .count();
+                                let inbox = self.inbox();
+                                let tab_defs = inbox.tabs();
+                                let pinned_cnt = inbox.pinned_count();
+                                let no_group = inbox.has_no_group();
                                 let tabs_avail_w = if pinned_cnt > 0 {
                                     (avail_tab_w - 64.0).max(120.0)
                                 } else {
@@ -1506,6 +1314,7 @@ impl ZaloGuiApp {
                                 let tabs: Vec<FilterTab> = tab_defs
                                     .into_iter()
                                     .map(|(filter, label, badge_unread)| {
+                                        let label = label.to_string();
                                         let text_w = ui.fonts_mut(|f| {
                                             f.layout_no_wrap(
                                                 label.clone(),
@@ -1663,23 +1472,8 @@ impl ZaloGuiApp {
                                     self.thread_filter = filter;
                                     self.acct.thread_data.thread_list_cache = None;
                                     if filter == ThreadFilter::Groups {
-                                        if let Some((gidx, gthread)) = self
-                                            .acct.thread_data.threads
-                                            .iter()
-                                            .enumerate()
-                                            .find(|(_, t)| {
-                                                t.is_group
-                                                    && !self.is_thread_hidden(
-                                                        &t.id,
-                                                        t.presentation.hidden,
-                                                    )
-                                                    && (!split_enabled
-                                                        || !self.is_thread_archived(
-                                                            &t.id,
-                                                            t.is_group,
-                                                        ))
-                                            })
-                                        {
+                                        if let Some(gidx) = self.inbox().first_group() {
+                                            let gthread = &self.acct.thread_data.threads[gidx];
                                             let gid = gthread.id.clone();
                                             let cur_len = gthread.messages.len();
                                             self.switch_thread_with_draft(gidx);
@@ -1694,7 +1488,7 @@ impl ZaloGuiApp {
                                                 );
                                             }
                                         }
-                                        if group_tab_cnt == 0
+                                        if no_group
                                             || self.acct.thread_data.threads.iter().any(|t| {
                                                 t.is_group
                                                     && crate::chat::is_generic_thread_name(&t.name)
@@ -1757,7 +1551,7 @@ impl ZaloGuiApp {
                                                 .iter()
                                                 .map(|f| {
                                                     let n =
-                                                        self.folder_unread_count(f);
+                                                        self.inbox().folder_unread(f);
                                                     (f.name.clone(), n, false)
                                                 })
                                                 .collect();
@@ -1802,17 +1596,8 @@ impl ZaloGuiApp {
 
                 ui.add(egui::Separator::default().spacing(1.0));
 
-                let query = self.acct.dialogs.search_query.trim().to_lowercase();
-                let query_folded = fold_vn_search(&query);
-                let name_query = crate::vn_search::NameQuery::new(&query);
-                let sidebar_stranger_box = crate::chat::summarize_stranger_box(
-                    &self.acct.thread_data.threads,
-                    &self.acct.thread_data.unread_counts,
-                    &self.acct.profile.friend_ids,
-                    &self.acct.profile.send2me_id,
-                    &self.user_uin,
-                    |t| self.is_thread_hidden(&t.id, t.presentation.hidden),
-                );
+                let query = ListQuery::new(&self.acct.dialogs.search_query);
+                let sidebar_stranger_box = self.inbox().stranger_box();
                 if self.thread_filter == ThreadFilter::Strangers && !sidebar_is_rail {
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
@@ -1858,19 +1643,7 @@ impl ZaloGuiApp {
                     });
                     ui.add_space(2.0);
                 }
-                let query_digits: String = self
-                    .acct.dialogs.search_query
-                    .chars()
-                    .filter(|c| c.is_ascii_digit())
-                    .collect();
-                let is_phone_like_query = query_digits.len() >= 8
-                    && self
-                        .acct.dialogs.search_query
-                        .trim()
-                        .chars()
-                        .all(|c| c.is_ascii_digit() || matches!(c, '+' | ' ' | '-' | '.'));
-
-                if is_phone_like_query {
+                if inbox::is_phone_query(&self.acct.dialogs.search_query) {
                     let raw_q = self.acct.dialogs.search_query.trim().to_string();
                     egui::Frame::new()
                         .fill(pal.primary.linear_multiply(0.14))
@@ -1938,7 +1711,7 @@ impl ZaloGuiApp {
                     });
                 }
 
-                let searching_messages = query.chars().count() >= 2;
+                let searching_messages = query.searches_messages();
                 let now = ui.input(|i| i.time);
                 let raw_query = if searching_messages { self.acct.dialogs.search_query.trim() } else { "" };
                 let search_settled = self.acct.thread_data.message_search.settle(raw_query, now) && searching_messages;
@@ -1951,236 +1724,36 @@ impl ZaloGuiApp {
                         self.start_message_search(ctx, q);
                     }
                 }
-                // Sidebar cache (#135): skip re-filter+sort every frame unless
-                // query/filter/threads/selected changed or 500ms passed.
-                let cache_key_fingerprint: u64 = {
-                    use std::hash::{Hash, Hasher};
-                    let mut h = std::collections::hash_map::DefaultHasher::new();
-                    self.acct.thread_data.threads.len().hash(&mut h);
-                    self.acct.thread_data.threads.iter().take(64).for_each(|t| {
-                        t.id.hash(&mut h);
-                        t.preview.hash(&mut h);
-                        t.messages.len().hash(&mut h);
-                    });
-                    if let Some(t) = self.acct.thread_data.threads.get(self.acct.thread_data.selected_thread_index) {
-                        t.id.hash(&mut h);
-                        t.messages.len().hash(&mut h);
-                        t.messages.last().map(|m| m.ts).hash(&mut h);
-                    }
-                    self.settings.pinned_threads.len().hash(&mut h);
-                    self.acct.profile.send2me_id.hash(&mut h);
-                    self.acct.profile.friend_ids.len().hash(&mut h);
-                    self.settings.hidden_threads.len().hash(&mut h);
-                    self.acct.dialogs.unlocked_hidden_threads.len().hash(&mut h);
-                    self.settings.has_hidden_chat_pin().hash(&mut h);
-                    self.settings.split_priority_inbox.hash(&mut h);
-                    self.archived_state.archived_threads.len().hash(&mut h);
-                    self.archived_state.version.hash(&mut h);
-                    self.archived_ui_rev.hash(&mut h);
-                    search_settled.hash(&mut h);
-                    self.acct.thread_data.message_search.version().hash(&mut h);
-                    h.finish()
-                };
-                let pin_query_matched = self.check_search_query_matches_hidden_pin(&query);
-                let cache_key = (
-                    query.clone(),
-                    format!("{:?}", self.thread_filter),
-                    self.acct.thread_data.threads.len(),
-                    cache_key_fingerprint,
-                    self.acct.thread_data.selected_thread_index,
+                let pin_query_matched = inbox::matches_hidden_pin(
+                    &self.settings,
+                    &mut self.acct.dialogs.hidden_pin_search_cache,
+                    query.text(),
                 );
-                let cached: Option<(Vec<usize>, crate::gui::MsgHits)> = match &self.acct.thread_data.thread_list_cache {
-                    Some((q, f, len, fp, sel, idx, hits, at))
-                        if q == &cache_key.0
-                            && f == &cache_key.1
-                            && *len == cache_key.2
-                            && *fp == cache_key.3
-                            && *sel == cache_key.4
-                            && at.elapsed() < std::time::Duration::from_millis(500) =>
-                    {
-                        Some((idx.clone(), hits.clone()))
-                    }
-                    _ => None,
-                };
-                let (filtered_indices, msg_hits): (Vec<usize>, crate::gui::MsgHits) =
-                    if let Some(pair) = cached {
-                        pair
-                    } else {
-                let search_outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let mut filtered_indices: Vec<usize> = self
-                        .acct.thread_data.threads
-                        .iter()
-                        .enumerate()
-                        .filter(|(idx, t)| {
-                            if !super::thread_visibility::show_in_middle_list(
-                                &t.id, &self.acct.profile.send2me_id, !query.is_empty(),
-                            ) {
-                                return false;
-                            }
-                            if !crate::labels::matches_any(self.thread_label_ids(&t.id), &self.acct.profile.shared_labels.selected) {
-                                return false;
-                            }
-                            let thread_hidden = self.is_thread_hidden(&t.id, t.presentation.hidden);
-                            if pin_query_matched {
-                                return thread_hidden;
-                            }
-                            if query.is_empty() && thread_hidden {
-                                return false;
-                            }
-                            let is_archived = self.is_thread_archived(&t.id, t.is_group);
-                            let pass_filter = if self.thread_filter == ThreadFilter::Strangers {
-                                !t.is_group
-                                    && self.is_thread_stranger(t)
-                                    && (!self.settings.split_priority_inbox
-                                        || !query.is_empty()
-                                        || !is_archived)
-                            } else {
-                                let base_pass = crate::chat::thread_matches_inbox_filter(
-                                    self.thread_filter.to_inbox_filter(),
-                                    self.settings.split_priority_inbox,
-                                    query.is_empty(),
-                                    t.is_group,
-                                    is_archived,
-                                    thread_hidden,
-                                );
-                                let collapse_into_stranger_box = query.is_empty()
-                                    && matches!(
-                                        self.thread_filter,
-                                        ThreadFilter::All | ThreadFilter::Direct
-                                    )
-                                    && crate::chat::is_in_stranger_box(
-                                        t,
-                                        &self.acct.profile.friend_ids,
-                                        &self.acct.profile.send2me_id,
-                                        &self.user_uin,
-                                        thread_hidden,
-                                    );
-                                base_pass && !collapse_into_stranger_box
-                            };
-                            // Chat Folders (WaveA3): folder active lọc thêm theo rule.
-                            let pass_folder = self.thread_passes_active_folder(t);
-                            let not_hidden = !thread_hidden || !query.is_empty();
-                            // Like official Zalo: hide contacts that have never had any messages unless
-                            // actively searching, explicitly enabled in settings, or currently selected.
-                            let has_messages = !t.messages.is_empty()
-                                || !t.preview.trim().is_empty()
-                                || t.name.contains("Cloud của tôi")
-                                || self.settings.show_all_contacts
-                                || !query.is_empty()
-                                || *idx == self.acct.thread_data.selected_thread_index
-                                || (self.settings.split_priority_inbox
-                                    && self.thread_filter == ThreadFilter::Other
-                                    && is_archived);
-
-                            pass_filter
-                                && pass_folder
-                                && not_hidden
-                                && has_messages
-                                && (query.is_empty()
-                                    || name_query.matches(&t.name)
-                                    || t.id.contains(&query))
-                        })
-                        .map(|(i, _)| i)
-                        .collect();
-
-                    let is_pinned = |t: &crate::chat::Thread| {
-                        t.presentation.pinned
-                            || self.settings.pinned_threads.contains(&t.id)
-                            || crate::chat::is_pinned_in_list(&t.id, t.is_group, &self.settings.pinned_threads)
-                    };
-                    let mut keyed: Vec<(usize, u8, bool, i64)> = filtered_indices
-                        .iter()
-                        .map(|&i| {
-                            let t = &self.acct.thread_data.threads[i];
-                            let last_ts =
-                                t.messages.iter().map(|m| normalize_ts_ms(m.ts)).max().unwrap_or(0);
-                            let rank = name_query.rank(&t.name).unwrap_or(u8::MAX);
-                            (i, rank, is_pinned(t), last_ts)
-                        })
-                        .collect();
-                    keyed.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| b.2.cmp(&a.2)).then_with(|| b.3.cmp(&a.3)));
-                    filtered_indices = keyed.into_iter().map(|(i, ..)| i).collect();
-
-                    let msg_hits: crate::gui::MsgHits =
-                        if search_settled && !pin_query_matched {
-                            let mut hits = Vec::new();
-                            // RAM scan trước (nhanh, giữ hành vi cũ).
-                            for t in self.acct.thread_data.threads.iter() {
-                                if self.is_thread_hidden_locked(&t.id, t.presentation.hidden) {
-                                    continue;
-                                }
-                                for m in t.messages.iter().rev() {
-                                    if matches_vn_query(&m.text, &query, &query_folded) {
-                                        hits.push(crate::gui::MsgHit {
-                                            thread_id: t.id.clone(),
-                                            msg_id: m.id.clone(),
-                                            thread_name: t.name.clone(),
-                                            text: m.text.clone(),
-                                            time: m.time.clone(),
-                                            is_group: t.is_group,
-                                        });
-                                        if hits.len() >= 25 {
-                                            break;
-                                        }
-                                    }
-                                }
-                                if hits.len() >= 25 {
-                                    break;
-                                }
-                            }
-                            // Nâng cấp WaveA2: query SQLite với operators khi có operator hoặc RAM ít hit.
-                            // `from:Long has:image` → ra kết quả DB dù RAM chưa tải hết lịch sử.
-                            let pq = crate::store::parse_search_query(&self.acct.dialogs.search_query);
-                            let use_db = pq.from.is_some() || pq.in_thread.is_some() || !pq.has.is_empty()
-                                || pq.before_ms.is_some() || pq.after_ms.is_some()
-                                || pq.is_starred || pq.is_pinned || !pq.phrases.is_empty() || !pq.hashtags.is_empty();
-                            if use_db || hits.len() < crate::message_search::MAX_HITS {
-                                crate::message_search::append_db_hits(
-                                    &mut hits,
-                                    self.acct.thread_data.message_search.db_hits(),
-                                    |h| (h.thread_id.as_str(), h.msg_id.as_str(), h.text.as_str()),
-                                    |hit| {
-                                        let t = self.acct.thread_data.threads.iter().find(|t| t.id == hit.thread_id)?;
-                                        if self.is_thread_hidden_locked(&t.id, t.presentation.hidden) {
-                                            return None;
-                                        }
-                                        let time = crate::clock::message_time(hit.ts);
-                                        Some(crate::gui::MsgHit {
-                                            thread_id: t.id.clone(),
-                                            msg_id: hit.msg_id.clone(),
-                                            thread_name: t.name.clone(),
-                                            text: hit.text.clone(),
-                                            time,
-                                            is_group: t.is_group,
-                                        })
-                                    },
-                                );
-                            }
-                            hits
+                let list_key = self.inbox().cache_key(
+                    &query,
+                    (self.archived_ui_rev, search_settled, self.acct.thread_data.message_search.version()),
+                );
+                let cached = self.acct.thread_data.thread_list_cache.as_ref().and_then(|c| c.get(list_key));
+                let (filtered_indices, msg_hits) = if let Some(list) = cached {
+                    list
+                } else {
+                    let list = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let inbox = self.inbox();
+                        let hits = if search_settled && !pin_query_matched {
+                            inbox.message_hits(&query, self.acct.thread_data.message_search.db_hits())
                         } else {
                             Vec::new()
                         };
-                    (filtered_indices, msg_hits)
-                }));
-                let (filtered_indices, msg_hits): (Vec<usize>, crate::gui::MsgHits) = match search_outcome {
-                    Ok(pair) => pair,
-                    Err(_) => {
+                        (inbox.rows(&query, pin_query_matched), hits)
+                    }));
+                    let (rows, hits) = list.unwrap_or_else(|_| {
                         self.acct.dialogs.search_query.clear();
                         self.show_toast_kind("⚠️ Đã đặt lại bộ lọc tìm kiếm", super::toast::ToastKind::Warning);
                         ((0..self.acct.thread_data.threads.len()).collect(), Vec::new())
-                    }
-                };
-                self.acct.thread_data.thread_list_cache = Some((
-                    cache_key.0,
-                    cache_key.1,
-                    cache_key.2,
-                    cache_key.3,
-                    cache_key.4,
-                    filtered_indices.clone(),
-                    msg_hits.clone(),
-                    std::time::Instant::now(),
-                ));
-                (filtered_indices, msg_hits)
+                    });
+                    self.acct.thread_data.thread_list_cache =
+                        Some(ListCache::new(list_key, rows.clone(), hits.clone(), std::time::Instant::now()));
+                    (rows, hits)
                 };
 
                 let mut clicked_thread: Option<(usize, String, bool)> =
@@ -2219,27 +1792,16 @@ impl ZaloGuiApp {
                                 ThreadFilter::All | ThreadFilter::Direct
                             )
                             && sidebar_stranger_box.count > 0;
-                        let mut stranger_box_drawn = !show_stranger_box_row;
-                        for &i in &filtered_indices {
-                            // The latest-timestamp scan walks every message of the thread, so it
-                            // runs only until the stranger box has found its slot.
-                            let place_stranger_box = !stranger_box_drawn && {
-                                let t = &self.acct.thread_data.threads[i];
-                                !thread_is_pinned(t, &self.settings.pinned_threads)
-                                    && (sidebar_stranger_box.latest_ts == 0 || {
-                                        let row_latest_ts = t
-                                            .messages
-                                            .iter()
-                                            .map(|m| normalize_ts_ms(m.ts))
-                                            .max()
-                                            .unwrap_or(0)
-                                            .max(normalize_ts_ms(t.presentation.last_message_ts));
-                                        normalize_ts_ms(sidebar_stranger_box.latest_ts)
-                                            >= row_latest_ts
-                                    })
-                            };
-                            if place_stranger_box {
-                                stranger_box_drawn = true;
+                        let stranger_box_place = show_stranger_box_row.then(|| {
+                            inbox::stranger_box_place(
+                                &self.acct.thread_data.threads,
+                                &filtered_indices,
+                                &self.settings.pinned_threads,
+                                sidebar_stranger_box.latest_ts,
+                            )
+                        });
+                        for (place, &i) in filtered_indices.iter().enumerate() {
+                            if stranger_box_place == Some(place) {
                                 self.render_stranger_box_row(
                                     ui,
                                     pal,
@@ -2264,7 +1826,7 @@ impl ZaloGuiApp {
                                 continue;
                             }
                             // Per-row state is only needed for the rows actually painted.
-                            let is_user_pinned = thread_is_pinned(t, &self.settings.pinned_threads);
+                            let is_user_pinned = inbox::is_pinned(t, &self.settings.pinned_threads);
                             let is_pinned_cloud = is_user_pinned;
                             let is_muted = crate::unread::is_thread_muted(
                                 &self.settings.muted_threads,
@@ -2395,7 +1957,7 @@ impl ZaloGuiApp {
                                 } else {
                                     text_left
                                 };
-                                let row_time = format_sidebar_time(
+                                let row_time = thread_row::row_time(
                                     t.messages.last().map(|m| m.ts).unwrap_or(0),
                                     now_unix,
                                     &t.time,
@@ -2496,8 +2058,6 @@ impl ZaloGuiApp {
                                 let is_hidden_locked = is_hidden
                                     && self.is_thread_hidden_locked(&t.id, t.presentation.hidden)
                                     && !pin_query_matched;
-                                let last_outgoing =
-                                    t.messages.last().map(|m| m.is_outgoing).unwrap_or(false);
                                 let typing_label = (!is_hidden_locked
                                     && self.settings.show_typing_indicator)
                                     .then(|| {
@@ -2513,49 +2073,8 @@ impl ZaloGuiApp {
                                         std::time::Duration::from_millis(500),
                                     );
                                 }
-                                let (preview_call_icon, raw_preview) = if is_hidden_locked {
-                                    (None, "Cuộc trò chuyện đã ẩn · Nhập PIN để mở".to_string())
-                                } else if let Some(label) = typing_label {
-                                    (None, label)
-                                } else if t.preview.is_empty() {
-                                    (
-                                        None,
-                                        if t.is_group {
-                                            "Nhóm trò chuyện".to_string()
-                                        } else {
-                                            "Chưa có tin nhắn".to_string()
-                                        },
-                                    )
-                                } else {
-                                    let resolved_prev = crate::chat::resolve_thread_preview_source(
-                                        &t.preview,
-                                        t.messages.last(),
-                                    );
-                                    let base_prev = if last_outgoing
-                                        && (resolved_prev.trim() == "[Tin nhắn đã thu hồi]"
-                                            || resolved_prev.trim().starts_with("[Đã thu hồi]"))
-                                    {
-                                        "Tin nhắn đã được thu hồi".to_string()
-                                    } else if resolved_prev.starts_with("[Hình ảnh] ")
-                                        && [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]
-                                            .iter()
-                                            .any(|ext| {
-                                                resolved_prev.to_ascii_lowercase().ends_with(ext)
-                                            }) {
-                                        "[Hình ảnh]".to_string()
-                                    } else {
-                                        resolved_prev
-                                    };
-                                    let (call_ic, clean_prev) =
-                                        sanitize_sidebar_preview(&base_prev);
-                                    let formatted =
-                                        if last_outgoing && !clean_prev.starts_with("Bạn:") {
-                                            format!("Bạn: {clean_prev}")
-                                        } else {
-                                            clean_prev
-                                        };
-                                    (call_ic, formatted)
-                                };
+                                let (preview_call_icon, raw_preview) =
+                                    thread_row::row_preview(t, is_hidden_locked, typing_label);
                                 a11y_preview.clone_from(&raw_preview);
                                 let unread_n = self.acct.thread_data.unread_counts.get(&t.id).copied().unwrap_or(0);
                                 let react_n =
@@ -3038,7 +2557,7 @@ impl ZaloGuiApp {
                                 clicked_thread = Some((i, t.id.clone(), t.is_group));
                             }
                         }
-                        if !stranger_box_drawn {
+                        if stranger_box_place == Some(filtered_indices.len()) {
                             self.render_stranger_box_row(
                                 ui,
                                 pal,
@@ -3065,7 +2584,7 @@ impl ZaloGuiApp {
                                 );
                             });
                             ui.add_space(4.0);
-                            for crate::gui::MsgHit {
+                            for inbox::MsgHit {
                                 thread_id: hit_tid,
                                 msg_id: hit_msg_id,
                                 thread_name: t_name,
@@ -3130,7 +2649,7 @@ impl ZaloGuiApp {
                                     .on_hover_text_named(m_text)
                                     .clicked()
                                 {
-                                    clicked_msg_hit = Some((hit_tid.clone(), query.clone()));
+                                    clicked_msg_hit = Some((hit_tid.clone(), query.text().to_string()));
                                     clicked_msg_hit_id = hit_msg_id.clone();
                                 }
                             }
@@ -3248,32 +2767,12 @@ impl ZaloGuiApp {
                         if switched_thread {
                             self.switch_thread_with_draft(resolved_idx);
                         }
-                        self.acct.thread_data.reaction_unread_counts.remove(&tid);
-                        if self.acct.thread_data.unread_counts.remove(&tid).is_some() {
-                            let total_unread: usize = self.acct.thread_data.unread_counts.values().sum();
-                            let title = if total_unread > 0 {
-                                format!("({total_unread}) 1807zalo")
-                            } else {
-                                "1807zalo".to_string()
-                            };
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
-                        }
+                        let had_unread = self.acct.thread_data.unread_counts.contains_key(&tid);
                         // Lưu read-point để mở app lại không đếm lại (#119, #146).
-                        if let Some(t) = self.acct.thread_data.threads.get_mut(resolved_idx) {
-                            for m in &t.messages {
-                                if !m.id.is_empty() {
-                                    self.acct.thread_data.notified_msg_ids.insert(m.id.clone());
-                                }
-                            }
-                            if let Some(mid) = crate::gui::advance_thread_read_point(t) {
-                                let tid_c = tid.clone();
-                                let db = crate::store::db_path_for_account(&self.user_uin);
-                                crate::store_jobs::shared().submit(
-                                    db,
-                                    "gui::set_thread_read",
-                                    move |st| st.set_thread_read(&tid_c, &mid),
-                                );
-                            }
+                        self.acct.thread_data.mark_read(&tid, &self.user_uin);
+                        if had_unread {
+                            let title = thread_row::window_title(self.acct.thread_data.total_unread());
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                         }
                         let current_len = self
                             .acct.thread_data.threads
@@ -3390,12 +2889,7 @@ impl ZaloGuiApp {
                             } else {
                                 self.mark_thread_read(&tid);
                             }
-                            let total_unread: usize = self.acct.thread_data.unread_counts.values().sum();
-                            let title = if total_unread > 0 {
-                                format!("({total_unread}) 1807zalo")
-                            } else {
-                                "1807zalo".to_string()
-                            };
+                            let title = thread_row::window_title(self.acct.thread_data.total_unread());
                             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                             if let Some(tx) = WORKER_TX.get() {
                                 let _ = tx.send(WorkerCmd::MarkThreadUnread {
@@ -12572,7 +12066,7 @@ impl ZaloGuiApp {
         } else {
             let text_left = row_rect.left() + 60.0;
             let row_time =
-                format_sidebar_time(box_summary.latest_ts, now_unix, &box_summary.latest_time);
+                thread_row::row_time(box_summary.latest_ts, now_unix, &box_summary.latest_time);
             let tw = if row_time.is_empty() {
                 0.0
             } else {
@@ -13120,65 +12614,6 @@ impl ZaloGuiApp {
     }
 
     // ── Chat Folders (WaveA3) ─────────────────────────────────────
-    /// `true` khi thread lọt qua rule của folder đang active ("": mọi thread).
-    pub(super) fn thread_passes_active_folder(&self, t: &crate::chat::Thread) -> bool {
-        let name = self.settings.active_chat_folder.trim();
-        if name.is_empty() {
-            return true;
-        }
-        let Some(f) = self.settings.chat_folders.iter().find(|f| f.name == name) else {
-            return true;
-        };
-        self.thread_matches_folder(t, f)
-    }
-
-    /// Rule match thuần (test được): label/direct/group/unread/thread_ids.
-    /// Rỗng rule (`is_empty_rule`) = mọi thread.
-    pub(super) fn thread_matches_folder(
-        &self,
-        t: &crate::chat::Thread,
-        f: &crate::app_core::settings::ChatFolder,
-    ) -> bool {
-        let label_ids = self.acct.profile.shared_labels.folders.get(&f.name).map(Vec::as_slice).unwrap_or(&[]);
-        let has_label_filter = if self.acct.profile.shared_labels.ready { !label_ids.is_empty() } else { !f.labels.is_empty() };
-        if !has_label_filter && f.thread_ids.is_empty()
-            && !f.only_direct && !f.only_groups && !f.only_unread {
-            return true;
-        }
-        if !f.thread_ids.is_empty() && f.thread_ids.iter().any(|id| id == &t.id) {
-            return true;
-        }
-        if f.only_direct && t.is_group {
-            return false;
-        }
-        if f.only_groups && !t.is_group {
-            return false;
-        }
-        if f.only_unread && self.acct.thread_data.unread_counts.get(&t.id).copied().unwrap_or(0) == 0 {
-            return false;
-        }
-        let matches_labels = if self.acct.profile.shared_labels.ready {
-            crate::labels::matches_any(self.thread_label_ids(&t.id), label_ids)
-        } else {
-            f.labels.is_empty() || self.settings.thread_labels.get(&t.id)
-                .is_some_and(|label| f.labels.contains(label))
-        };
-        if !matches_labels {
-            return false;
-        }
-        // Có ít nhất 1 rule loại trừ pass → lọt.
-        f.only_direct || f.only_groups || f.only_unread || has_label_filter
-    }
-
-    /// Tổng unread của mọi thread lọt folder (badge trên tab).
-    pub(super) fn folder_unread_count(&self, f: &crate::app_core::settings::ChatFolder) -> usize {
-        self.acct.thread_data.threads
-            .iter()
-            .filter(|t| self.thread_matches_folder(t, f))
-            .map(|t| self.acct.thread_data.unread_counts.get(&t.id).copied().unwrap_or(0))
-            .sum()
-    }
-
     /// 1 chip tab folder: tên + badge unread. Trả `true` khi được bấm.
     pub(super) fn folder_tab_chip(
         ui: &mut egui::Ui,
@@ -13518,32 +12953,6 @@ impl ZaloGuiApp {
             }
         }
     }
-}
-
-/// Whether a sidebar row shows as pinned (server flag or local pin list).
-fn thread_is_pinned(t: &crate::chat::Thread, pinned_ids: &[String]) -> bool {
-    t.presentation.pinned
-        || pinned_ids.contains(&t.id)
-        || crate::chat::is_pinned_in_list(&t.id, t.is_group, pinned_ids)
-}
-
-/// Width of the left navigation column for the current breakpoint.
-pub fn left_nav_width(wide_nav: bool, is_narrow_w: bool) -> f32 {
-    if wide_nav {
-        212.0
-    } else if is_narrow_w {
-        52.0
-    } else {
-        62.0
-    }
-}
-
-/// Column width while the nav slides between the icon rail (`t = 0`) and the source list (`t = 1`).
-pub fn animated_left_nav_width(t: f32, is_narrow_w: bool) -> f32 {
-    let t = if t.is_finite() { t.max(0.0).clamp(0.0, 1.0) } else { 1.0 };
-    let rail = left_nav_width(false, is_narrow_w);
-    let wide = left_nav_width(true, is_narrow_w);
-    (rail + (wide - rail) * t).round()
 }
 
 /// "Sidebar" glyph: a rounded frame with a filled left pane.

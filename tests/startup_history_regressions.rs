@@ -141,7 +141,7 @@ fn late_local_history_cannot_replace_a_more_recent_selection() {
 #[test]
 fn startup_selects_the_most_recent_visible_conversation_without_message_bodies() {
     use std::collections::HashSet;
-    use zalo_rust::gui::startup_selected_thread_index;
+    use zalo_rust::app_core::model::inbox::startup_selected_thread_index;
 
     let mut hidden = fixture_thread("1000000000000000001", "fixture-1");
     let mut recent = fixture_thread("1000000000000000002", "fixture-2");

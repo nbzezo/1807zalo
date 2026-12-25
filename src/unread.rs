@@ -2,7 +2,7 @@
 use crate::chat::{ChatMessage, Thread};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnreadState {
@@ -906,4 +906,88 @@ pub fn tray_unread_message(message: &crate::chat::ChatMessage, seen: &str) -> bo
         && message.unread_policy.counts_unread()
         && (seen.is_empty()
             || compare_ids(&message.id, seen) == Some(std::cmp::Ordering::Greater))
+}
+
+/// Advance a thread's local read-point monotonically using visible numeric IDs,
+/// falling back to the last non-empty message ID when no numeric ID exists.
+pub fn advance_thread_read_point(thread: &mut Thread) -> Option<String> {
+    let before = thread.unread.last_seen_id.clone();
+    thread.unread.read_visible(&thread.messages);
+    if thread.unread.last_seen_id.is_none() {
+        if let Some(last_id) = thread
+            .messages
+            .iter()
+            .rev()
+            .find(|m| !m.id.is_empty() && !crate::outgoing::is_unconfirmed(m))
+            .map(|m| m.id.clone())
+        {
+            thread.unread.last_seen_id = Some(last_id);
+        }
+    }
+    if thread.unread.last_seen_id.is_some() {
+        thread.unread.last_seen_id.clone()
+    } else {
+        before
+    }
+}
+
+/// Filter incoming unread messages added to an existing thread after `merge_thread_into`.
+///
+/// Ignores outgoing/system messages, messages already present before merge, older backfilled
+/// messages (`ts < old_max_ts`), non-orderable IDs when a read-point exists, and anything
+/// at or behind `seen` (#146).
+pub fn collect_fresh_incoming_unread<'a>(
+    messages: &'a [ChatMessage],
+    seen: &str,
+    old_ids: &HashSet<String>,
+    old_max_ts: i64,
+) -> Vec<&'a ChatMessage> {
+    messages
+        .iter()
+        .filter(|m| {
+            if m.is_outgoing
+                || m.kind == crate::message_model::MessageKind::System
+                || !m.unread_policy.counts_unread()
+            {
+                return false;
+            }
+            if m.id.is_empty() || old_ids.contains(&m.id) {
+                return false;
+            }
+            if old_max_ts > 0 && m.ts < old_max_ts {
+                return false;
+            }
+            if seen.is_empty() {
+                old_max_ts > 0 && m.ts > old_max_ts
+            } else {
+                compare_ids(&m.id, seen) == Some(std::cmp::Ordering::Greater)
+            }
+        })
+        .collect()
+}
+
+/// Count incoming messages newer than each thread's read-point.
+///
+/// Threads without a read-point, and message ids that cannot be ordered against it,
+/// count as read: a freshly loaded history must not light up as unread (#1445).
+pub fn unread_counts_from_read_points(threads: &[Thread]) -> HashMap<String, usize> {
+    let mut counts = HashMap::new();
+    for thread in threads {
+        let Some(seen) = thread.unread.last_seen_id.as_deref().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let unread = thread
+            .messages
+            .iter()
+            .filter(|m| {
+                !m.is_outgoing
+                    && compare_ids(&m.id, seen)
+                        == Some(std::cmp::Ordering::Greater)
+            })
+            .count();
+        if unread > 0 {
+            counts.insert(thread.id.clone(), unread);
+        }
+    }
+    counts
 }
