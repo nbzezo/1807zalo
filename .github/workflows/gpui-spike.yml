@@ -1,0 +1,77 @@
+name: GPUI spike (Windows)
+
+# Temporary: builds the throwaway spike for docs/adr/0005-gpui-frontend.md so it can be tried on a
+# real Windows desktop. Lives only on the spike branch and is deleted with it.
+on:
+  push:
+    branches: [claude/gpui-s0-1-adr-spike]
+    paths: ["spikes/gpui/**", ".github/workflows/gpui-spike.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and measure (${{ matrix.resources }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # app-resources embeds the app's icon, version info and manifest through its own build.rs,
+        # which shows whether they collide with the manifest GPUI embeds.
+        resources: [plain, app-resources]
+    defaults:
+      run:
+        working-directory: spikes/gpui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spikes/gpui
+      - name: Provide the app icon to build.rs
+        if: matrix.resources == 'app-resources'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force src/assets | Out-Null
+          Copy-Item ../../src/assets/app_icon.* src/assets/
+      - name: Build release
+        run: cargo build --release --locked
+      - name: Run, measure and capture
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item target/release/1807zalo.exe out/gpui-spike.exe
+          $p = Start-Process out/gpui-spike.exe -PassThru
+          Start-Sleep 10
+          $p.Refresh()
+          if ($p.HasExited) { Write-Error "Spike exited with code $($p.ExitCode)"; exit 1 }
+          $cpu = $p.TotalProcessorTime.TotalSeconds
+          Start-Sleep 20
+          $p.Refresh()
+          $report = @(
+            "exe bytes: $((Get-Item out/gpui-spike.exe).Length)"
+            "working set MB: $([math]::Round($p.WorkingSet64 / 1MB, 1))"
+            "private MB: $([math]::Round($p.PrivateMemorySize64 / 1MB, 1))"
+            "idle CPU seconds in 20 s: $([math]::Round($p.TotalProcessorTime.TotalSeconds - $cpu, 2))"
+            "window title: $($p.MainWindowTitle)"
+            "gpu: $((Get-CimInstance Win32_VideoController).Name -join ', ')"
+          )
+          $report | Tee-Object out/report.txt
+          $report | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD/out/screen.png")
+          Stop-Process -Id $p.Id
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpui-spike-${{ matrix.resources }}
+          path: spikes/gpui/out
+          retention-days: 14

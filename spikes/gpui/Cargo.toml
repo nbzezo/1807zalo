@@ -1,0 +1,21 @@
+# Throwaway feasibility spike for docs/adr/0005-gpui-frontend.md. Never merged; the branch is
+# deleted after session S0.2. The binary is named like the app so the app's own build.rs applies.
+[package]
+name = "gpui-spike"
+version = "0.0.0"
+edition = "2021"
+publish = false
+build = "../../build.rs"
+
+[[bin]]
+name = "1807zalo"
+path = "src/main.rs"
+
+[dependencies]
+gpui-kit = "=1.1.0"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+[workspace]
