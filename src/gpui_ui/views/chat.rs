@@ -17,9 +17,8 @@ use super::workspace::{Slide, Workspace, WorkspaceEvent};
 use crate::account_bind::result_applies;
 use crate::account_manager::{account_epoch, AccountStamp};
 use crate::app_core::events::LocalHistoryRequest;
-use crate::app_core::model::delivery::{Delivery, Reader};
 use crate::app_core::model::inbox::is_hidden_locked;
-use crate::app_core::model::threads::{save_read_point, JumpTarget, QuoteJump};
+use crate::app_core::model::threads::{JumpTarget, QuoteJump};
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
 use crate::chat::{ChatMessage, OaRichCard, Thread};
 use crate::chat_motion::{Follow, Motion, FOLLOW_SECS, JUMP_BUTTON_SECS};
@@ -84,7 +83,7 @@ enum Top {
 /// The message list of the open conversation.
 pub(super) struct Chat {
     /// Id of the conversation, and how many of its newest messages are drawn.
-    shown: (String, usize),
+    pub(super) shown: (String, usize),
     /// One per bubble or notice, oldest first. The list has an item before and one after them.
     pub rows: Vec<RowSpec>,
     top: Top,
@@ -571,35 +570,6 @@ impl Workspace {
         }
         self.refresh(cx);
         !self.data.local_history_failed
-    }
-
-    /// Older messages came for the account `uin`. `focused`: the user has the window in front of
-    /// them, unlocked.
-    pub fn history_loaded(
-        &mut self,
-        uin: &str,
-        epoch: u64,
-        threads: Vec<Thread>,
-        how: Delivery,
-        focused: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if uin != self.account.uin || epoch != account_epoch() {
-            return;
-        }
-        let reader = Reader {
-            uin,
-            settings: self.settings.read(cx),
-            unlocked_hidden: &self.unlocked,
-            focused,
-            parked: false,
-            masked: false,
-        };
-        let merged = self.data.merge_batch(threads, how, &reader, &mut self.chat.shown, &mut |_, _| false);
-        if let Some((thread_id, message_id)) = merged.read_point {
-            save_read_point(uin, &thread_id, message_id);
-        }
-        self.refresh(cx);
     }
 
     /// A request for older messages of a conversation of `uin` ended. `completed`: it need not be

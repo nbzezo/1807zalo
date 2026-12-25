@@ -4841,19 +4841,18 @@ impl ZaloGuiApp {
         }
     }
 
+    /// The user has the messages of the open conversation in front of them.
+    fn reads_open_thread(&self, ctx: &egui::Context) -> bool {
+        let open = self.acct.thread_data.selected();
+        matches!(self.page, Page::Messages | Page::Cloud)
+            && self.effective_window_focused(ctx)
+            && open.is_some_and(|t| !self.is_thread_hidden_locked(&t.id, t.presentation.hidden))
+    }
+
     /// Clear active thread's unread badge and advance its read-point when focused (#146).
     fn mark_active_thread_read_if_focused(&mut self, ctx: &egui::Context) {
-        if !self.effective_window_focused(ctx) {
-            return;
-        }
-        let Some((tid, hidden)) = self
-            .acct.thread_data.threads
-            .get(self.acct.thread_data.selected_thread_index)
-            .map(|t| (t.id.clone(), t.presentation.hidden))
-        else {
-            return;
-        };
-        if self.is_thread_hidden_locked(&tid, hidden) {
+        let Some(tid) = self.acct.thread_data.selected().map(|t| t.id.clone()) else { return };
+        if !self.reads_open_thread(ctx) {
             return;
         }
         let data = &mut self.acct.thread_data;
@@ -5293,15 +5292,8 @@ impl ZaloGuiApp {
             GuiEvent::FriendsLoaded { ids, .. } => {
                 if !ids.is_empty() {
                     self.acct.profile.friend_ids = ids;
-                    for t in &mut self.acct.thread_data.threads {
-                        if !t.is_group
-                            && !crate::chat::is_cloud_thread(t, &self.acct.profile.send2me_id)
-                            && !crate::chat::is_oa_or_system_thread(t)
-                        {
-                            t.presentation.is_friend = Some(self.acct.profile.friend_ids.contains(&t.id));
-                        }
-                    }
-                    self.acct.thread_data.thread_list_cache = None;
+                    let account_state::AccountState { thread_data, profile, .. } = &mut self.acct;
+                    thread_data.set_friends(&profile.friend_ids, &profile.send2me_id);
                 }
             }
             #[cfg(windows)]
@@ -6091,25 +6083,11 @@ impl ZaloGuiApp {
                 online,
                 is_oa,
             } => {
-                self.acct.thread_data.checking_friend_status.remove(&user_id);
-                if is_oa {
-                    for t in &mut self.acct.thread_data.threads {
-                        if t.id == user_id {
-                            t.presentation.is_oa = Some(true);
-                        }
-                    }
-                    self.acct.thread_data.friend_status_map.remove(&user_id);
-                } else {
-                    self.acct.thread_data.friend_status_map.insert(user_id.clone(), status);
-                    if let Some(onl) = online {
-                        self.acct.thread_data.user_online_map.insert(user_id.clone(), onl);
-                    }
-                    if let Some(ref mut prof) = self.acct.dialogs.phone_lookup_result {
-                        if prof.user_id == user_id {
-                            prof.friendship = status;
-                        }
-                    }
+                let looked_up = self.acct.dialogs.phone_lookup_result.as_mut();
+                if let Some(profile) = looked_up.filter(|profile| !is_oa && profile.user_id == user_id) {
+                    profile.friendship = status;
                 }
+                self.acct.thread_data.set_friend_status(user_id, status, online, is_oa);
             }
             GuiEvent::PhoneLookupSuccess(res) => {
                 self.acct.dialogs.phone_lookup_loading = false;
@@ -7338,7 +7316,7 @@ impl ZaloGuiApp {
     /// Apply reaction events to the open messages, the unread counters and the reaction inbox.
     fn apply_reaction_events(&mut self, ctx: &egui::Context, events: Vec<crate::reactions::ReactionEvent>) {
         let parked = self.is_parked_in_windows_tray();
-        let reading = !parked && self.effective_window_focused(ctx);
+        let reading = !parked && self.reads_open_thread(ctx);
         let Reacted { changed, notices, mark } =
             self.acct.thread_data.take_reactions(&events, &self.user_uin, &self.settings, reading);
         if !changed.is_empty() {
@@ -7427,7 +7405,7 @@ impl ZaloGuiApp {
                 uin: &self.user_uin,
                 settings: &self.settings,
                 unlocked_hidden: &self.acct.dialogs.unlocked_hidden_threads,
-                focused: false,
+                reading: false,
                 parked,
                 masked: true,
             };
@@ -7444,7 +7422,7 @@ impl ZaloGuiApp {
                 uin: &self.user_uin,
                 settings: &self.settings,
                 unlocked_hidden: &self.acct.dialogs.unlocked_hidden_threads,
-                focused: is_focused,
+                reading: !parked && self.reads_open_thread(ctx),
                 parked,
                 masked: mask_notifications,
             };

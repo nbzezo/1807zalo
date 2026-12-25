@@ -80,7 +80,7 @@ impl Fixture {
             uin: UIN,
             settings: &self.settings,
             unlocked_hidden: &self.unlocked,
-            focused: self.focused,
+            reading: self.focused,
             parked: self.parked,
             masked: self.masked,
         };

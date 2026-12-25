@@ -22,6 +22,7 @@ use super::theme::{self, palette};
 use super::title_bar::TitleBar;
 use super::toasts::Toasts;
 use super::views::hidden_pin::{HiddenPin, HiddenPinEvent};
+use super::views::incoming::Seat;
 use super::views::lock::{LockEvent, LockView};
 use super::views::login::{LoginEvent, LoginView};
 use super::views::quick_switch::{Picked, QuickSwitch};
@@ -30,7 +31,6 @@ use super::{main_window, pictures, shortcut_sheet};
 use crate::account_bind;
 use crate::account_manager::{account_epoch, has_any_saved_credentials};
 use crate::app_core::events::{accept_login_attempt_event, BackupImageError, GuiEvent};
-use crate::app_core::model::delivery::Delivery;
 use crate::app_core::model::lock::LockModel;
 use crate::app_core::model::stored_list::{Account, StoredList};
 use crate::app_core::settings::AppSettings;
@@ -202,6 +202,7 @@ impl Shell {
             WorkspaceEvent::Missing => shell.toast(MISSING, ToastKind::Info, cx),
             WorkspaceEvent::Told(text) => shell.toast(text.clone(), ToastKind::Info, cx),
             WorkspaceEvent::Warned(text) => shell.toast(*text, ToastKind::Warning, cx),
+            WorkspaceEvent::Failed(text) => shell.toast(text.clone(), ToastKind::Error, cx),
             WorkspaceEvent::AskPin(id) => shell.ask_pin(id.clone(), window, cx),
         })
         .detach();
@@ -399,14 +400,6 @@ impl Shell {
                     self.toast(text, ToastKind::Warning, cx);
                 }
             }
-            GuiEvent::HistoryThreadsLoaded { threads, account_uin, epoch, user_initiated, window_edge_ts } => {
-                let how =
-                    Delivery { history: true, user_initiated, window_edge: window_edge_ts, ..Delivery::default() };
-                let focused = window.is_window_active() && !self.is_locked(cx);
-                if let Some(view) = &self.workspace {
-                    view.update(cx, |view, cx| view.history_loaded(&account_uin, epoch, threads, how, focused, cx));
-                }
-            }
             GuiEvent::HistoryReachedStart { thread_id, account_uin } => {
                 let ours = self
                     .workspace
@@ -424,7 +417,14 @@ impl Shell {
             }
             #[cfg(windows)]
             GuiEvent::SettingsSaveFailed => self.show_error("Không thể lưu cài đặt.", cx),
-            _ => {}
+            event => {
+                let lock = self.lock.read(cx).model();
+                let seat =
+                    Seat { focused: window.is_window_active() && !lock.locked, masked: lock.masks_notifications() };
+                if let Some(view) = &self.workspace {
+                    view.update(cx, |view, cx| view.receive(event, seat, window, cx));
+                }
+            }
         }
     }
 

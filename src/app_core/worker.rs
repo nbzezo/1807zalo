@@ -3145,7 +3145,7 @@ pub(crate) fn spawn_login_worker(session: Session, gui_tx: GuiTx) {
 }
 
 /// Commands of a worker that never receives or sends messages: signing in, pictures, cards,
-/// polls and translations, and reading the messages stored on this machine.
+/// polls and translations, and reading and writing the messages stored on this machine.
 #[must_use]
 pub fn is_login_command(cmd: &WorkerCmd) -> bool {
     matches!(
@@ -3165,6 +3165,7 @@ pub fn is_login_command(cmd: &WorkerCmd) -> bool {
             | WorkerCmd::FetchZInstantCard { .. }
             | WorkerCmd::CopyImageToClipboard { .. }
             | WorkerCmd::TranslateMessage { .. }
+            | WorkerCmd::PersistThreads(_)
     )
 }
 

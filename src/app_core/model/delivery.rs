@@ -41,8 +41,9 @@ pub struct Reader<'a> {
     pub settings: &'a AppSettings,
     /// Hidden conversations opened with the PIN.
     pub unlocked_hidden: &'a HashSet<String>,
-    /// The window has the focus and is not locked.
-    pub focused: bool,
+    /// The open conversation is in front of them: its messages are drawn, not covered by a lock,
+    /// in a window that has the focus.
+    pub reading: bool,
     /// The window is away in the Windows tray, where nothing is read or announced one by one.
     pub parked: bool,
     /// Notifications name neither the sender nor the text.
@@ -197,7 +198,7 @@ struct Pass<'a> {
 
 impl Pass<'_> {
     fn reads(&self, thread_id: &str) -> bool {
-        thread_id == self.open && self.reader.focused
+        thread_id == self.open && self.reader.reading
     }
 
     fn muted(&self, thread: &Thread) -> bool {

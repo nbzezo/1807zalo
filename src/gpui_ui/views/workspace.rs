@@ -12,6 +12,9 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::VirtualListScrollHandle;
 
+use crate::account_manager::account_epoch;
+use crate::app_core::events::GuiEvent;
+use crate::app_core::model::arrivals::{publish_known_threads, watch_vanishing, DeleteMarks, Turn};
 use crate::app_core::model::inbox::{
     is_hidden, is_hidden_locked, is_phone_query, startup_selected_thread_index, Inbox, Labels, ThreadFilter,
 };
@@ -19,7 +22,10 @@ use crate::app_core::model::stored_list::{apply_settings, friend_ids, Account, S
 use crate::app_core::model::threads::ThreadDataState;
 use crate::app_core::model::translations::Translations;
 use crate::app_core::settings::AppSettings;
-use crate::chat::{cloud_thread_position, resolve_split_priority_inbox_for_uin, ArchivedMembershipState};
+use crate::chat::{
+    cloud_thread_position, resolve_split_priority_inbox_for_uin, ArchivedMembershipState, SplitPriorityOptimisticState,
+    Thread,
+};
 use crate::gpui_ui::components::context_menu::MenuState;
 use crate::gpui_ui::components::notice::empty_state;
 use crate::gpui_ui::components::press::ClickHandler;
@@ -29,6 +35,7 @@ use crate::history_jump::JumpState;
 use crate::labels::LabelSet;
 use crate::login::unix_now;
 use crate::message_search::{search_store, DEBOUNCE_SECS};
+use crate::persist_queue::PersistLedger;
 use crate::ui_core::lucide;
 use crate::ui_core::navigation::{animated_left_nav_width, next_conversation, thread_steps_allowed, Direction, Page};
 use crate::ui_core::thread_row::window_title;
@@ -38,6 +45,7 @@ use crate::unread::{reconcile_muted_threads_with_threads, unread_counts_from_rea
 use super::chat::Chat;
 use super::chat_search::ChatSearch;
 use super::inbox::ListContent;
+use super::incoming::Seat;
 
 /// Time the navigation takes to open at normal animation speed.
 const NAV_SLIDE_SECS: f32 = 0.16;
@@ -51,8 +59,10 @@ pub enum WorkspaceEvent {
     Missing,
     /// Something the user did, in words for them.
     Told(String),
-    /// Something that went wrong.
+    /// Something that may surprise the user.
     Warned(&'static str),
+    /// Something that did not work.
+    Failed(String),
     /// The conversation with this id opens only with the PIN of hidden ones.
     AskPin(String),
 }
@@ -111,8 +121,21 @@ pub struct Workspace {
     pub(super) picked_labels: Vec<i64>,
     /// Conversations with an unsent draft.
     pub(super) drafts: HashSet<String>,
-    friend_ids: HashSet<String>,
+    pub(super) friend_ids: HashSet<String>,
     pub(super) archived: ArchivedMembershipState,
+    /// Whether the list is split into "Ưu tiên" and "Khác", as the server knows it.
+    pub(super) split_priority: SplitPriorityOptimisticState,
+    /// Messages deleted here, which must not come back with a later batch.
+    pub(super) delete_marks: DeleteMarks,
+    /// What of the conversations was already written.
+    pub(super) ledger: PersistLedger,
+    /// The stored list is shown.
+    pub(super) loaded: bool,
+    /// What came before it, to apply afterwards: saving earlier would put a partial list in the
+    /// place of the stored one.
+    pub(super) early: Vec<(GuiEvent, Seat)>,
+    /// Redraws when nobody is typing any more.
+    pub(super) typing_ends: Option<Task<()>>,
     /// Hidden conversations opened with the PIN in this session.
     pub(super) unlocked: HashSet<String>,
     /// Last text checked against that PIN, and the answer.
@@ -180,6 +203,12 @@ impl Workspace {
             drafts: HashSet::new(),
             friend_ids: HashSet::new(),
             archived: ArchivedMembershipState::default(),
+            split_priority: SplitPriorityOptimisticState::default(),
+            delete_marks: DeleteMarks::default(),
+            ledger: PersistLedger::default(),
+            loaded: false,
+            early: Vec::new(),
+            typing_ends: None,
             unlocked: HashSet::new(),
             pin_checked: Default::default(),
             filter: ThreadFilter::All,
@@ -218,8 +247,16 @@ impl Workspace {
         self.account = account;
         self.labels = labels;
         self.drafts = drafts;
+        self.ledger.reset();
+        let turn = Turn::new(&self.account.uin, account_epoch(), false, true);
+        publish_known_threads(&turn, &self.data.threads);
+        watch_vanishing(&turn, &self.data.threads);
         self.show_unread(window);
         self.refresh(cx);
+        self.loaded = true;
+        for (event, seat) in std::mem::take(&mut self.early) {
+            self.receive(event, seat, window, cx);
+        }
     }
 
     /// Tell in the window title how much is unread.
@@ -248,6 +285,10 @@ impl Workspace {
     /// Name of the open conversation.
     pub fn selected(&self) -> Option<&str> {
         self.data.selected().map(|thread| thread.name.as_str())
+    }
+
+    pub fn thread(&self, id: &str) -> Option<&Thread> {
+        self.data.threads.iter().find(|thread| thread.id == id)
     }
 
     /// How many messages of all conversations are unread.

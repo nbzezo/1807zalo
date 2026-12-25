@@ -5,6 +5,7 @@ mod chat_header;
 mod chat_search;
 pub mod hidden_pin;
 mod inbox;
+pub mod incoming;
 pub mod lock;
 pub mod login;
 mod message_actions;

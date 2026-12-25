@@ -9,14 +9,14 @@ use gpui::{
     TestAppContext, VisualTestContext,
 };
 use gpui_component::Root;
-use zalo_rust::account_manager::account_epoch;
+use zalo_rust::account_manager::{account_epoch, AccountStamp};
 use zalo_rust::app_core::events::{GuiEvent, GuiTx};
 use zalo_rust::app_core::model::inbox::ThreadFilter;
 use zalo_rust::app_core::model::lock::LockModel;
 use zalo_rust::app_core::model::stored_list::{Account, StoredList};
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_lock::{create_hidden_pin_digest, AppLockConfig, PasscodeMode};
-use zalo_rust::chat::{ChatMessage, MediaGroupLayout, Thread};
+use zalo_rust::chat::{ArchivedChatItem, ChatMessage, MediaGroupLayout, MuteControlEvent, SeenEvent, Thread};
 use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::shortcuts::{
@@ -26,6 +26,8 @@ use zalo_rust::gpui_ui::shortcuts::{
 use zalo_rust::gpui_ui::theme::Palette;
 use zalo_rust::gpui_ui::views::workspace::Workspace;
 use zalo_rust::login::unix_now;
+use zalo_rust::message_model::DeliveryState;
+use zalo_rust::reactions::ReactionEvent;
 use zalo_rust::ui_core::navigation::Page;
 use zalo_rust::ui_core::overlay::Overlay;
 
@@ -1368,4 +1370,200 @@ fn locking_the_app_ends_the_search_of_the_conversation(cx: &mut TestAppContext) 
     assert_eq!((app.chat_search(), app.reading().1), (None, 10));
     app.keys(SEARCH_CHAT_KEYS);
     assert_eq!(app.chat_search(), Some((String::new(), 0)));
+}
+
+/// Events of the signed-in account's present turn.
+fn live(thread_id: &str, name: &str, messages: Vec<ChatMessage>) -> GuiEvent {
+    let mut update = thread(thread_id, name, 500);
+    update.messages = messages;
+    GuiEvent::LiveThreadsUpdated { account: UIN.into(), epoch: account_epoch(), threads: vec![update] }
+}
+
+fn origin() -> AccountStamp {
+    AccountStamp::new(UIN, account_epoch())
+}
+
+/// A message that comes now, from someone else.
+fn arriving(id: &str) -> ChatMessage {
+    ChatMessage { id: id.into(), text: format!("Tin mới {id}"), ts: unix_now() * 1000, ..ChatMessage::default() }
+}
+
+impl App<'_> {
+    fn message(&self, thread_id: &str, id: &str) -> Option<ChatMessage> {
+        self.read(|workspace, _| {
+            let messages = &workspace.thread(thread_id).expect("listed").messages;
+            messages.iter().find(|message| message.id == id).cloned()
+        })
+    }
+}
+
+#[gpui::test]
+fn new_messages_reach_the_open_conversation_and_count_in_the_others(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 6, cx);
+    app.send(live("101", "An", vec![arriving("9001")]));
+    app.settle();
+    assert_eq!((app.reading().1, app.read(|view, _| view.unread())), (7, 0), "the user is reading it");
+    app.send(live("102", "Bình", vec![arriving("9002")]));
+    assert_eq!(app.read(|view, _| view.unread()), 0, "the first messages of a conversation are history");
+    app.send(live("102", "Bình", vec![ChatMessage { ts: unix_now() * 1000 + 1000, ..arriving("9004") }]));
+    assert_eq!(app.read(|view, _| view.unread()), 1);
+    assert_eq!(app.selected(), "An");
+    app.send(live("103", "Chi", vec![arriving("9003")]));
+    assert!(app.listed().contains(&"Chi".to_owned()), "a new conversation is listed");
+}
+
+#[gpui::test]
+fn messages_of_another_account_or_turn_are_ignored(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 6, cx);
+    for (account, epoch) in [("1000000000002", account_epoch()), (UIN, account_epoch() + 1)] {
+        let mut update = thread("101", "An", 500);
+        update.messages = vec![arriving("9001")];
+        app.send(GuiEvent::LiveThreadsUpdated { account: account.into(), epoch, threads: vec![update] });
+    }
+    let stranger = AccountStamp::new("1000000000002", account_epoch());
+    app.send(GuiEvent::MessageDeleted { origin: stranger, thread_id: "101".into(), msg_id: "1001".into(), ts: 0 });
+    app.settle();
+    assert_eq!(app.reading().1, 6);
+}
+
+#[gpui::test]
+fn a_deleted_message_does_not_come_back_with_a_later_batch(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 6, cx);
+    let deleted = message(3);
+    app.send(GuiEvent::MessageDeleted {
+        origin: origin(),
+        thread_id: "101".into(),
+        msg_id: deleted.id.clone(),
+        ts: deleted.ts,
+    });
+    assert!(app.message("101", "1003").is_none());
+    app.send(live("101", "An", vec![deleted, arriving("9001")]));
+    app.settle();
+    assert!(app.message("101", "1003").is_none());
+    assert_eq!(app.reading().1, 6, "one went and one came");
+}
+
+#[gpui::test]
+fn recalls_edits_receipts_and_reactions_change_loaded_messages(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 6, cx);
+    let (origin, thread_id) = (origin(), "101".to_owned());
+    app.send(GuiEvent::MessageRecalled {
+        origin: origin.clone(),
+        thread_id: thread_id.clone(),
+        msg_id: "1005".into(),
+        ts: 0,
+    });
+    assert!(app.message("101", "1005").unwrap().text.contains("thu hồi"));
+    assert_eq!(app.toasts(), ["Đã thu hồi tin nhắn với mọi người"], "it was one of the user");
+
+    app.send(GuiEvent::MessageEdited {
+        origin: origin.clone(),
+        thread_id: thread_id.clone(),
+        old_msg_id: "1000".into(),
+        old_text: "Tin số 0".into(),
+        new_text: "Đã sửa".into(),
+        new_msg_id: "2000".into(),
+        new_ts: message(0).ts,
+        mentions: Vec::new(),
+    });
+    let edited = app.message("101", "2000").unwrap();
+    assert!(edited.edited && edited.text == "Đã sửa");
+
+    let seen = SeenEvent { thread_id: thread_id.clone(), uid: "101".into(), seen_ts: 0 };
+    app.send(GuiEvent::SeenEventsReceived { origin, events: vec![seen] });
+    assert_eq!(app.message("101", "2000").unwrap().delivery, DeliveryState::Read);
+
+    app.send(GuiEvent::ReactionEventsReceived(vec![ReactionEvent {
+        message_id: "1001".into(),
+        thread_id,
+        sender_id: "101".into(),
+        event_id: "r1".into(),
+        r_type: 5,
+        emoji: "❤️".into(),
+        ts: unix_now() * 1000,
+        ..ReactionEvent::default()
+    }]));
+    assert!(!app.message("101", "1001").unwrap().reactions.is_empty());
+}
+
+#[gpui::test]
+fn mutes_pins_and_friends_follow_the_server(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    let (account, epoch) = (UIN.to_owned(), account_epoch());
+    let presentation = |app: &App, id: &str| app.read(|view, _| view.thread(id).unwrap().presentation.clone());
+    app.send(GuiEvent::MuteSnapshotSynced {
+        account: account.clone(),
+        epoch,
+        mute_map: [("102".to_owned(), -1)].into(),
+    });
+    assert!(presentation(&app, "102").muted && !presentation(&app, "101").muted);
+    app.send(GuiEvent::MuteEventsReceived {
+        account: account.clone(),
+        epoch,
+        events: vec![MuteControlEvent {
+            thread_id: "102".into(),
+            is_group: false,
+            muted: false,
+            muted_until: None,
+            settings_until: None,
+        }],
+    });
+    assert!(!presentation(&app, "102").muted, "unmuted on another device");
+    app.send(GuiEvent::PinnedSnapshotSynced { account: account.clone(), epoch, pinned_ids: vec!["102".into()] });
+    assert_eq!(app.listed().first().map(String::as_str), Some("Bình"));
+    app.send(GuiEvent::FriendsLoaded { account, epoch, ids: ["101".to_owned()].into() });
+    assert_eq!(presentation(&app, "102").is_friend, Some(false));
+    assert_eq!(presentation(&app, "101").is_friend, Some(true));
+}
+
+#[gpui::test]
+fn archived_conversations_move_to_their_own_tab(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    let (uin, activation_gen) = (UIN.to_owned(), account_epoch());
+    app.send(GuiEvent::ArchivedChatStatusSynced { uin: uin.clone(), activation_gen, enabled: true });
+    let items = Some(vec![ArchivedChatItem { id: "102".into(), item_type: 0 }]);
+    app.send(GuiEvent::ArchivedChatListSynced { uin: uin.clone(), activation_gen, items, version: 7 });
+    assert!(!app.listed().contains(&"Bình".to_owned()), "{:?}", app.listed());
+    app.send(GuiEvent::ArchivedChatStatusSynced { uin, activation_gen, enabled: false });
+    assert!(app.listed().contains(&"Bình".to_owned()));
+}
+
+#[gpui::test]
+fn what_comes_before_the_stored_list_is_added_to_it(cx: &mut TestAppContext) {
+    let mut app = open(Some(account(UIN)), AppSettings::default(), cx);
+    app.send(live("103", "Chi", vec![arriving("9003")]));
+    assert!(app.listed().is_empty(), "a list with one conversation would replace the stored one");
+    app.send(list(UIN));
+    let listed = app.listed();
+    assert!(listed.contains(&"Chi".to_owned()) && listed.contains(&"An".to_owned()), "{listed:?}");
+}
+
+#[gpui::test]
+fn messages_nobody_sees_stay_unread(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 6, cx);
+    app.keys(PAGE_KEYS[4]);
+    app.send(live("101", "An", vec![arriving("9001")]));
+    assert_eq!(app.read(|view, _| view.unread()), 1, "another page is open");
+    app.keys(PAGE_KEYS[0]);
+    app.settle();
+    assert_eq!(app.read(|view, _| view.unread()), 0);
+}
+
+#[gpui::test]
+fn messages_behind_the_pin_stay_unread(cx: &mut TestAppContext) {
+    let lock =
+        AppLockConfig { idle_timeout_secs: 0, ..AppLockConfig::create_enabled(PasscodeMode::Pin4, "2580").unwrap() };
+    let mut app = open_with_lock(Some(account(UIN)), with_hidden_thread(), lock, cx);
+    let GuiEvent::StoredListLoaded(mut stored) = list(UIN) else { unreachable!() };
+    stored.threads[1].messages = (0..5).map(message).collect();
+    app.send(GuiEvent::StoredListLoaded(stored));
+    app.type_search("1357");
+    app.click(330.0, 206.0);
+    app.keys("escape");
+    app.keys(LOCK_KEYS);
+    app.type_text("2580");
+    assert_eq!(app.selected(), "Bình");
+    app.send(live("102", "Bình", vec![arriving("9001")]));
+    app.settle();
+    assert_eq!(app.read(|view, _| view.unread()), 1);
 }

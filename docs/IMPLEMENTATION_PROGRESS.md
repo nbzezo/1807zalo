@@ -30,6 +30,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S5.7 | Bôi đen chữ trong tin nhắn bằng chuột trên GPUI: kéo qua nhiều tin, nhấp đúp chọn từ, nhấp ba chọn dòng, Shift nối thêm, Ctrl+C sao chép, Esc bỏ chọn | Xong 25/12/2026 |
 | S5.8 | Tìm tin nhắn trong hội thoại trên GPUI (Ctrl+F hoặc nút kính lúp), gồm cả tin cũ lưu trên máy; bấm tin tìm được ở danh sách bên trái thì nhảy tới đúng tin. Cách tìm và chữ dùng chung với egui | Xong 25/12/2026 |
 | S5.9 | Chuyển vào lõi dùng chung các bước lọc trước khi nhận tin: bỏ gói tin của tài khoản hoặc lượt cũ, giữ gói tin khi đang đổi tài khoản, bỏ tin đã xoá, giữ hội thoại đang chờ xoá, ghi xuống máy. egui dùng luôn | Xong 25/12/2026 |
+| S5.10 | GPUI nhận và ghi xuống máy: tin mới, cảm xúc, thu hồi, sửa, xoá, đã xem, đang gõ, tin tự xoá, bạn bè, thành viên nhóm, tắt thông báo, ghim, lưu trữ và mục Ưu tiên/Khác. Kết nối thật vẫn tắt, bật ở S5.11 | Xong 25/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -39,6 +40,7 @@ Tính năng egui mới cần làm trên GPUI:
 
 - v0.28.2: báo "đã xem" cho tin mới nhất khi hội thoại đang mở và cửa sổ đang được dùng (`send_seen_for_active_thread` trong `src/gui.rs`; phần chọn tin ở `src/seen_receipt.rs` dùng chung được). Làm cùng khung chat (S5).
 - v0.28.3: xác nhận "đã xem" gồm mọi tin mới, và menu "Đánh dấu đã đọc" cũng gửi xác nhận (`report_thread_seen`, `mark_thread_read` trong `src/gui.rs`). Phần chọn tin, đánh dấu và gửi đã dùng chung (`src/app_core/model/threads.rs`, `src/app_core/worker.rs`); mục này đã có trong menu chuột phải của GPUI, phần gửi làm ở S5.
+- Chưa vào `main` (nhánh `claude/kind-turing-9ye13t`, `0ef5aae`): khi đã hết tin lưu trên máy, khung chat hiện "— Đã hết tin nhắn lưu trên máy —" và liên kết lấy tin cũ hơn từ điện thoại hoặc Zalo PC (`GuiEvent::HistoryLocalEnd`). Làm trên GPUI khi nhánh đó vào `main`.
 
 Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào thì đánh dấu mục đó; S11.1 không được gỡ egui khi còn mục trống):
 
@@ -64,6 +66,9 @@ Ghi nhớ cho phiên sau:
 - S5.6: menu ở `ui_core/message_menu.rs`, thanh và bảng cảm xúc ở `ui_core/hover_bar.rs`, dịch ở `app_core/model/translations.rs`; GPUI vẽ ở `views/message_actions.rs`. Đã nối xong (dịch và sao chép ảnh chưa thử với mạng thật): sao chép chữ và ảnh, mở và sao chép vị trí, dịch và ẩn bản dịch. Các mục còn lại (thả cảm xúc, trả lời, chia sẻ, ghim, thu hồi…) mới báo chưa có. Worker chỉ đăng nhập nhận thêm `CopyImageToClipboard`, `TranslateMessage`.
 - S5.7: quy tắc chọn và ghép chữ ở `ui_core/text_selection.rs` (theo đúng egui), phần vẽ và chuột ở `views/selected_text.rs`. Chữ mới trong bong bóng phải vẽ qua `MessageTexts` (`written`, `linked` trong liên kết, `passed` trong khối trích dẫn) thì mới chọn được. Tên người gửi, nút, cảm xúc và chữ trong ô phương án bình chọn không chọn được, như egui. Vùng chọn mất khi một đầu cuộn khỏi màn hình, như egui, và cả khi tin ở một đầu bị sửa hay thu hồi. Hai dòng nhắc ở đầu danh sách ("tin nhắn cũ nhất đã lưu", "chưa có tin nhắn") chưa chọn được, để nguyên vì không phải nội dung tin. `Press` nay bỏ qua cú nhấp đã kéo quá 6 điểm.
 - S5.8: thanh tìm và danh sách tin cũ ở `views/chat_search.rs`, phần đọc tin trên máy ở `in_chat_db_search.rs` (dùng chung). Như egui, thanh tìm vẫn mở khi sang hội thoại khác và đóng khi nhảy tới một tin. Chữ gợi ý dài hơn ô ở cửa sổ rất hẹp bị cắt ngang thay vì có dấu "…" (ô nhập của gpui-component).
+- S5.10: mọi sự kiện về hội thoại và tin nhắn vào GPUI qua `Workspace::receive` (`views/incoming.rs`). Còn thiếu trước khi bật nhận tin thật (S5.11): thông báo của hệ thống và âm báo (`Merged::alert`, `banners`, `Reacted::notices`), gửi "đã xem", hết phiên trong lúc dùng, `GuiEvent` của tin gửi đi.
+- S7: khi có menu đổi tài khoản, `Workspace::receive` phải giữ gói tin trong lúc đổi (`Admitted::Hold`, `switch_held`) như egui; hiện chỉ đổi tài khoản được từ màn hình đăng nhập nên chưa cần. Xoá hội thoại trên GPUI phải dùng `hold_deleting`.
+- S7: script chạy khi có tin mới (`Merged::script_messages`) chưa chạy trên GPUI.
 - S7: lọc tin đánh dấu sao và dải "Đang lọc tin nhắn đã đánh dấu sao" làm cùng khung thông tin hội thoại, vì nút "Đánh dấu" bật nó nằm trong khung đó. `in_chat_filter` và `SearchKey` đã nhận sẵn cờ lọc sao.
 - Trên Windows, GPUI không báo cho phần tử khi chuột rời cửa sổ: thứ gì hiện khi rê chuột phải xem thêm `window.is_window_hovered()`, như `components/tooltip.rs`.
 - S5: bong bóng GPUI còn thiếu: mở hồ sơ từ tên người gửi và thẻ nhắc tên (`clicked_mention_uid`), danh sách người thả cảm xúc, gửi lại và bỏ tin lỗi, gọi lại, bấm đúp để trả lời. Các nút đã vẽ mới báo chưa có.

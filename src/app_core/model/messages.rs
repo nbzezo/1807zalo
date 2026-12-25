@@ -7,7 +7,7 @@ use std::time::Instant;
 use super::threads::ThreadDataState;
 use crate::app_core::events::LocalHistoryRequest;
 use crate::app_core::settings::AppSettings;
-use crate::chat::{ChatMessage, MuteControlEvent, SeenEvent, SidebarMember, Thread, TypingEvent, VanishSetting};
+use crate::chat::{ChatMessage, FriendshipStatus, MuteControlEvent, SeenEvent, SidebarMember, Thread, TypingEvent, VanishSetting};
 use crate::reactions::{banner_seq, BannerMark, ReactionEvent};
 use crate::tombstone::MessageKey;
 use crate::unread::{active_mute_until, is_thread_muted};
@@ -288,6 +288,39 @@ impl ThreadDataState {
                 }
             }
         }
+    }
+
+    /// Mark which people of the list are friends.
+    pub fn set_friends(&mut self, friends: &HashSet<String>, send2me_id: &str) {
+        let is_person = |t: &&mut Thread| {
+            !t.is_group && !crate::chat::is_cloud_thread(t, send2me_id) && !crate::chat::is_oa_or_system_thread(t)
+        };
+        for t in self.threads.iter_mut().filter(is_person) {
+            t.presentation.is_friend = Some(friends.contains(&t.id));
+        }
+        self.thread_list_cache = None;
+    }
+
+    /// Whether `user_id` is a friend and online, or an official account.
+    pub fn set_friend_status(
+        &mut self,
+        user_id: String,
+        status: FriendshipStatus,
+        online: Option<(bool, String)>,
+        is_oa: bool,
+    ) {
+        self.checking_friend_status.remove(&user_id);
+        if is_oa {
+            if let Some(t) = self.thread_mut(&user_id) {
+                t.presentation.is_oa = Some(true);
+            }
+            self.friend_status_map.remove(&user_id);
+            return;
+        }
+        if let Some(online) = online {
+            self.user_online_map.insert(user_id.clone(), online);
+        }
+        self.friend_status_map.insert(user_id, status);
     }
 
     pub fn set_members(&mut self, group_id: String, members: Vec<SidebarMember>) {

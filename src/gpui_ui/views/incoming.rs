@@ -1,0 +1,304 @@
+//! What the worker reports about conversations and messages, applied to the main screen.
+
+use std::collections::HashSet;
+
+use gpui::{Context, Window};
+
+use super::workspace::{Workspace, WorkspaceEvent};
+use crate::account_bind::result_applies;
+use crate::account_manager::{account_epoch, AccountStamp};
+use crate::app_core::events::GuiEvent;
+use crate::app_core::model::arrivals::{admit, batch_mut, save_threads, watch_vanishing, Admitted, Turn};
+use crate::app_core::model::delivery::{Delivery, Reader};
+use crate::app_core::model::messages::{apply_mute_events, apply_mute_snapshot, EditedMessage};
+use crate::app_core::model::threads::save_read_point;
+use crate::app_core::settings::AppSettings;
+use crate::chat::{
+    apply_pinned_threads, is_clear_reaction, matches_account_activation, sanitize_pinned_thread_ids,
+    SplitPriorityUpdateEffect, Thread,
+};
+use crate::reactions::{save_banner_mark_later, ReactionEvent};
+use crate::typing_state::TYPING_TTL;
+
+/// How the window is while something arrives.
+#[derive(Clone, Copy)]
+pub struct Seat {
+    /// The user has the window in front of them, unlocked.
+    pub focused: bool,
+    /// Notices name neither the sender nor the text.
+    pub masked: bool,
+}
+
+/// The conversations that changed, to be written.
+enum Changed {
+    Nothing,
+    One(String),
+    These(HashSet<String>),
+    All,
+}
+
+impl Changed {
+    fn one(id: String, changed: bool) -> Self {
+        if changed {
+            Self::One(id)
+        } else {
+            Self::Nothing
+        }
+    }
+}
+
+impl Workspace {
+    /// Apply an event about conversations or messages; any other is ignored, and so is one that is
+    /// not for the account on screen.
+    pub fn receive(&mut self, event: GuiEvent, seat: Seat, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.loaded {
+            return self.early.push((event, seat));
+        }
+        let delivery = Delivery::of(&event);
+        let turn = Turn::new(&self.account.uin, account_epoch(), false, true);
+        let Admitted::Take(mut event) = admit(event, &turn) else { return };
+        if let Some(batch) = batch_mut(&mut event) {
+            self.delete_marks.load(&self.account.uin, account_epoch());
+            self.delete_marks.drop_deleted(batch, &self.data.threads);
+        }
+        let Some(changed) = self.apply(event, delivery, seat, cx) else { return };
+        self.save(changed);
+        self.show_unread(window);
+        self.refresh(cx);
+    }
+
+    /// Returns what has to be written, or `None` when the event is of no concern here.
+    fn apply(&mut self, event: GuiEvent, delivery: Delivery, seat: Seat, cx: &mut Context<Self>) -> Option<Changed> {
+        let (uin, epoch) = (self.account.uin.clone(), account_epoch());
+        let ours = |origin: &AccountStamp| result_applies(origin, &uin, epoch);
+        let same_turn = |of: &str, turn: u64| matches_account_activation(of, turn, &uin, epoch);
+        Some(match event {
+            GuiEvent::ThreadsUpdated { threads, .. }
+            | GuiEvent::LiveThreadsUpdated { threads, .. }
+            | GuiEvent::HistoryThreadsLoaded { threads, .. } => self.merge(threads, delivery, seat, cx),
+            GuiEvent::ReactionEventsReceived(events) => self.reacted(&events, seat, cx),
+            GuiEvent::Reacted { origin, thread_id, msg_id, ts, reaction }
+                if ours(&origin) && is_clear_reaction(&reaction) =>
+            {
+                let changed = self.data.clear_reaction(&uin, &thread_id, &msg_id, ts);
+                Changed::one(thread_id, changed)
+            }
+            GuiEvent::MessageDeleted { origin, thread_id, msg_id, ts } if ours(&origin) => {
+                self.delete_marks.load(&uin, epoch);
+                self.delete_marks.add_keys(&self.data.deleted_keys(&thread_id, &msg_id));
+                let changed = self.data.delete_message(&thread_id, &msg_id, ts);
+                Changed::one(thread_id, changed)
+            }
+            GuiEvent::MessageRecalled { origin, thread_id, msg_id, ts } if ours(&origin) => {
+                let recalled = self.data.recall_message(&thread_id, &msg_id, ts);
+                if recalled == Some(true) {
+                    cx.emit(WorkspaceEvent::Told("Đã thu hồi tin nhắn với mọi người".to_owned()));
+                }
+                Changed::one(thread_id, recalled.is_some())
+            }
+            GuiEvent::MessageEdited {
+                origin,
+                thread_id,
+                old_msg_id,
+                old_text,
+                new_text,
+                new_msg_id,
+                new_ts,
+                mentions,
+            } if ours(&origin) => {
+                let edited = EditedMessage { id: new_msg_id.clone(), ts: new_ts, text: new_text, mentions: &mentions };
+                let changed = self.data.edit_message(&thread_id, &old_msg_id, edited);
+                let (db, thread) = (crate::store::db_path_for_account(&uin), thread_id.clone());
+                crate::store_jobs::shared().submit(db, "gpui::save_message_edit", move |store| {
+                    store.replace_edited_message(&old_msg_id, &new_msg_id, &thread, &old_text, new_ts)?;
+                    Ok(())
+                });
+                Changed::one(thread_id, changed)
+            }
+            GuiEvent::VanishExpired { thread_id, expired_ids } => {
+                let changed = self.data.expire_messages(&thread_id, &expired_ids);
+                Changed::one(thread_id, changed)
+            }
+            GuiEvent::VanishSettingChanged { origin, thread_id, duration_sec, started_at_sec } if ours(&origin) => {
+                self.data.set_vanish(&thread_id, duration_sec, started_at_sec);
+                watch_vanishing(&Turn::new(&uin, epoch, false, true), &self.data.threads);
+                Changed::Nothing
+            }
+            GuiEvent::TypingEventsReceived { origin, events } if ours(&origin) => {
+                self.data.take_typing(events, &uin, cx.background_executor().now());
+                self.typing_ends = Some(cx.spawn(async move |view, cx| {
+                    cx.background_executor().timer(TYPING_TTL).await;
+                    let _ = view.update(cx, |view, cx| view.refresh(cx));
+                }));
+                Changed::Nothing
+            }
+            GuiEvent::SeenEventsReceived { origin, events } if ours(&origin) => {
+                self.data.take_seen(&events);
+                Changed::Nothing
+            }
+            GuiEvent::GroupMembersLoaded { group_id, members } => {
+                self.data.set_members(group_id, members);
+                Changed::Nothing
+            }
+            GuiEvent::FriendsLoaded { ids, .. } if !ids.is_empty() => {
+                self.data.set_friends(&ids, &self.account.send2me_id);
+                self.friend_ids = ids;
+                Changed::Nothing
+            }
+            GuiEvent::FriendStatusChecked { origin, user_id, status, online, is_oa } if ours(&origin) => {
+                self.data.set_friend_status(user_id, status, online, is_oa);
+                Changed::Nothing
+            }
+            GuiEvent::MuteSnapshotSynced { mute_map, .. } => {
+                self.change_settings(cx, |settings, threads| apply_mute_snapshot(settings, threads, mute_map));
+                Changed::All
+            }
+            GuiEvent::MuteEventsReceived { events, .. } if !events.is_empty() => {
+                self.change_settings(cx, |settings, threads| apply_mute_events(settings, threads, events));
+                Changed::All
+            }
+            GuiEvent::PinnedSnapshotSynced { pinned_ids, .. } => {
+                self.change_settings(cx, |settings, threads| {
+                    settings.pinned_threads = sanitize_pinned_thread_ids(&pinned_ids);
+                    apply_pinned_threads(threads, &settings.pinned_threads);
+                });
+                Changed::All
+            }
+            GuiEvent::ArchivedChatStatusSynced { uin: of, activation_gen, enabled }
+                if same_turn(&of, activation_gen) =>
+            {
+                let effect = self.split_priority.on_synced(enabled);
+                self.split_inbox(effect, cx);
+                Changed::Nothing
+            }
+            GuiEvent::ArchivedChatStatusUpdated { uin: of, activation_gen, enabled, previous, op_seq, error }
+                if same_turn(&of, activation_gen) =>
+            {
+                let effect = self.split_priority.on_update_result(op_seq, enabled, previous, error.is_none());
+                self.split_inbox(effect, cx);
+                if let Some(why) = error {
+                    cx.emit(WorkspaceEvent::Failed(format!("Không thể đồng bộ mục Ưu tiên/Khác: {why}")));
+                }
+                Changed::Nothing
+            }
+            GuiEvent::ArchivedChatListSynced { uin: of, activation_gen, items, version }
+                if same_turn(&of, activation_gen) =>
+            {
+                self.archived.apply_synced_list(items, version);
+                Changed::Nothing
+            }
+            GuiEvent::ArchivedThreadUpdated {
+                uin: of,
+                activation_gen,
+                thread_id,
+                is_group,
+                archived,
+                previous_archived,
+                op_seq,
+                version,
+                synced_snapshot,
+                error,
+            } if same_turn(&of, activation_gen) => {
+                self.archived.apply_thread_updated(
+                    &thread_id,
+                    is_group,
+                    archived,
+                    previous_archived,
+                    op_seq,
+                    version,
+                    synced_snapshot,
+                    error.is_none(),
+                );
+                if let Some(why) = error {
+                    cx.emit(WorkspaceEvent::Failed(format!("Không thể chuyển mục hội thoại: {why}")));
+                }
+                Changed::Nothing
+            }
+            _ => return None,
+        })
+    }
+
+    /// Merge a batch of conversations and their messages into the list.
+    fn merge(&mut self, threads: Vec<Thread>, how: Delivery, seat: Seat, cx: &mut Context<Self>) -> Changed {
+        if threads.is_empty() {
+            return Changed::Nothing;
+        }
+        if how.live {
+            self.data.end_typing(&threads);
+        }
+        let reader = Reader {
+            uin: &self.account.uin,
+            settings: self.settings.read(cx),
+            unlocked_hidden: &self.unlocked,
+            reading: seat.focused && self.shows_messages(cx),
+            parked: false,
+            masked: seat.masked,
+        };
+        let merged = self.data.merge_batch(threads, how, &reader, &mut self.chat.shown, &mut |_, _| false);
+        if let Some((thread_id, message_id)) = merged.read_point {
+            save_read_point(&self.account.uin, &thread_id, message_id);
+        }
+        watch_vanishing(&Turn::new(&self.account.uin, account_epoch(), false, true), &self.data.threads);
+        if seat.masked && !merged.watch_toasts.is_empty() {
+            cx.emit(WorkspaceEvent::Told("🔔 Bạn có thông báo mới".to_owned()));
+        } else {
+            for toast in merged.watch_toasts {
+                cx.emit(WorkspaceEvent::Told(toast));
+            }
+        }
+        if how.history || how.startup {
+            Changed::Nothing
+        } else if merged.rewrite_all {
+            Changed::All
+        } else {
+            Changed::These(merged.touched)
+        }
+    }
+
+    fn reacted(&mut self, events: &[ReactionEvent], seat: Seat, cx: &Context<Self>) -> Changed {
+        let reading = seat.focused && self.shows_messages(cx);
+        let reacted = self.data.take_reactions(events, &self.account.uin, self.settings.read(cx), reading);
+        if let Some(mark) = reacted.mark {
+            save_banner_mark_later(&self.account.uin, mark);
+        }
+        Changed::These(reacted.changed)
+    }
+
+    /// Take over settings from the server or another device.
+    fn change_settings<R>(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut AppSettings, &mut Vec<Thread>) -> R,
+    ) {
+        let threads = &mut self.data.threads;
+        self.settings.update(cx, |settings, cx| {
+            change(settings, threads);
+            settings.save();
+            cx.notify();
+        });
+    }
+
+    fn split_inbox(&mut self, effect: SplitPriorityUpdateEffect, cx: &mut Context<Self>) {
+        let SplitPriorityUpdateEffect::Apply(split) = effect else { return };
+        let uin = self.account.uin.clone();
+        let settings = self.settings.read(cx);
+        if settings.split_priority_inbox != split || settings.split_priority_inbox_by_uin.get(&uin) != Some(&split) {
+            self.change_settings(cx, |settings, _| {
+                settings.split_priority_inbox = split;
+                settings.split_priority_inbox_by_uin.insert(uin, split);
+            });
+        }
+    }
+
+    /// Queue what changed to be written.
+    fn save(&mut self, changed: Changed) {
+        let changed = match changed {
+            Changed::Nothing => return,
+            Changed::One(id) => Some(HashSet::from([id])),
+            Changed::These(ids) => Some(ids),
+            Changed::All => None,
+        };
+        let turn = Turn::new(&self.account.uin, account_epoch(), false, true);
+        save_threads(&mut self.ledger, &turn, &mut self.data.threads, changed.as_ref());
+    }
+}

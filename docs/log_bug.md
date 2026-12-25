@@ -107,3 +107,8 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Nguyên nhân: khi rời hội thoại, ứng dụng chỉ giữ 80 tin mới nhất trong bộ nhớ nhưng không báo cho phần đọc lịch sử, nên nó đọc tiếp từ dưới đoạn vừa bỏ.
   - Vị trí: `trim_inactive_threads` trong `src/mem_compact.rs`, egui và GPUI dùng chung.
   - Trạng thái: **đã sửa** ở nhánh này từ S5.5 (25/12/2026), S5.9 thêm test riêng. v0.28.3 và v0.29.0-beta.1 còn lỗi. Bản sửa cho `main` nằm ở nhánh `claude/kind-turing-9ye13t`, chưa gộp; khi đồng bộ có thể trùng một dòng.
+- [x] **Tin mới bị tính là đã đọc khi chưa xem** (ghi 25/12/2026, S5.10)
+  - Hiện tượng: đang ở trang khác (Ghi chú, Công việc, Danh bạ…) hoặc hội thoại ẩn đang bị che bởi mã PIN, tin mới của hội thoại mở sau cùng không hiện số chưa đọc và không có thông báo.
+  - Nguyên nhân: ứng dụng chỉ xét cửa sổ đang được dùng, không xét tin nhắn có đang hiện trên màn hình không.
+  - Vị trí: `Reader` trong `src/app_core/model/delivery.rs`, `mark_active_thread_read_if_focused` và `merge_thread_batch` trong `src/gui.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026 ở egui, GPUI không lặp lại.
