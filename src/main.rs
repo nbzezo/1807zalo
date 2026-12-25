@@ -399,7 +399,7 @@ fn main() -> Result<()> {
             Box::new(move |cc| {
                 if let Some(guard) = show_target {
                     let ctx = cc.egui_ctx.clone();
-                    guard.spawn_show_listener(move || single_instance::show_window(&ctx));
+                    guard.spawn_show_listener(move || gui::show_main_window(&ctx));
                 }
                 Ok(Box::new(gui::ZaloGuiApp::new(
                     cc,

@@ -27,7 +27,7 @@ fn every_worker_event_wakes_the_gui() {
     let gui = src("src/gui.rs");
     let send = between(&gui, "    pub fn send(&self, ev: GuiEvent)", "\n    }\n");
     let sent = send.find("self.tx.send(ev)").expect("send");
-    let wake = send.find("self.ctx.request_repaint()").expect("every send must wake the GUI");
+    let wake = send.find("self.waker.wake()").expect("every send must wake the GUI");
     assert!(sent < wake, "wake after the event is queued: {send}");
 }
 

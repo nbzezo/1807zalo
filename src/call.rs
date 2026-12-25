@@ -2564,7 +2564,6 @@ impl CallBridge {
     pub fn spawn(
         session: Arc<Mutex<Session>>,
         gui_tx: crate::gui::GuiTx,
-        egui_ctx: eframe::egui::Context,
         live_turn: fn() -> u64,
     ) -> Self {
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<CallEngineCmd>();
@@ -2596,7 +2595,6 @@ impl CallBridge {
                                 code: -403,
                                 reason: e.to_string(),
                             });
-                            egui_ctx.request_repaint();
                             continue;
                         }
 
@@ -2634,7 +2632,6 @@ impl CallBridge {
                         let call_id = (now_ms % 1_800_000_000) + 100_000_000;
 
                         let gui_tx_clone = gui_tx.clone();
-                        let ctx_clone = egui_ctx.clone();
                         let active_clone = active_call.clone();
                         let dial_gen_c = dial_gen.clone();
                         let dial_gen_at = dial_gen.load(std::sync::atomic::Ordering::SeqCst);
@@ -3015,7 +3012,6 @@ impl CallBridge {
                                                 0,
                                                 is_video,
                                                 Some(gui_tx_clone.clone()),
-                                                Some(ctx_clone.clone()),
                                             )
                                             .ok();
                                         let media_handle_recording = media_handle.as_ref().and_then(|_| {
@@ -3063,7 +3059,6 @@ impl CallBridge {
                                         let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
                                             "🔔 Đang gọi nhóm {grp_name} (ID #{real_call_id})…"
                                         )));
-                                        ctx_clone.request_repaint();
                                         return;
                                     }
                                 }
@@ -3077,7 +3072,6 @@ impl CallBridge {
                                             "Không tìm thấy thành viên khả dụng trong nhóm để gọi"
                                                 .into(),
                                     });
-                                    ctx_clone.request_repaint();
                                     return;
                                 }
                                 group_candidates = partners_vec;
@@ -3309,7 +3303,6 @@ impl CallBridge {
                                     },
                                     msg_id: format!("call_{}", crate::login::unix_now()),
                                 });
-                                ctx_clone.request_repaint();
                                 return;
                             }
 
@@ -3364,7 +3357,6 @@ impl CallBridge {
                                 )
                             };
                             let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(status_txt));
-                            ctx_clone.request_repaint();
                         });
                     }
 
@@ -3404,7 +3396,6 @@ impl CallBridge {
                         };
                         let active_clone = active_call.clone();
                         let gui_tx_clone = gui_tx.clone();
-                        let ctx_clone = egui_ctx.clone();
                         tokio::spawn(async move {
                             if accept {
                                 // Passive ringing: probe + 407 chỉ chạy KHI user bấm Nghe
@@ -3649,7 +3640,6 @@ impl CallBridge {
                                         0,
                                         st.is_video,
                                         Some(gui_tx_clone.clone()),
-                                        Some(ctx_clone.clone()),
                                     ) {
                                         Ok(m) => {
                                             if cam_start_off {
@@ -3691,7 +3681,7 @@ impl CallBridge {
                                     });
                                 }
                                 drop(guard);
-                                ctx_clone.request_repaint();
+                                gui_tx_clone.wake();
 
                                 if is_group {
                                     let clean_gid = thread_id
@@ -3834,7 +3824,6 @@ impl CallBridge {
                                     0,
                                     true,
                                     Some(gui_tx.clone()),
-                                    Some(egui_ctx.clone()),
                                 )
                                 .ok();
                                 st.ensure_recording();
@@ -3948,7 +3937,6 @@ impl CallBridge {
                             st.group_partners_str = serde_json::to_string(&existing_partners)
                                 .unwrap_or_else(|_| "[]".into());
                             let gui_tx_clone = gui_tx.clone();
-                            let ctx_clone = egui_ctx.clone();
                             drop(guard);
 
                             tokio::spawn(async move {
@@ -3996,7 +3984,6 @@ impl CallBridge {
                                     "📨 Đã mời thêm {} thành viên vào cuộc gọi nhóm",
                                     user_ids.len()
                                 )));
-                                ctx_clone.request_repaint();
                             });
                         }
                     }
@@ -4059,7 +4046,6 @@ impl CallBridge {
                                 });
                             }
                             let _ = gui_tx.send(GuiEvent::CallStateChanged("free".into()));
-                            egui_ctx.request_repaint();
 
                             tokio::spawn(async move {
                                 if is_group {
@@ -4202,7 +4188,6 @@ impl CallBridge {
                                     let _ = gui_tx.send(GuiEvent::StatusUpdate(
                                         "🔔 Thiết bị của người nhận đang đổ chuông…".into(),
                                     ));
-                                    egui_ctx.request_repaint();
                                 }
                             }
                             "answer" | "group_answer" => {
@@ -4424,7 +4409,6 @@ impl CallBridge {
                                         "Cuộc gọi đã kết thúc từ thiết bị khác"
                                     };
                                     let _ = gui_tx.send(GuiEvent::StatusUpdate(msg.into()));
-                                    egui_ctx.request_repaint();
                                     continue;
                                 }
 
@@ -4479,7 +4463,6 @@ impl CallBridge {
                                                         (idx as u16) + 1,
                                                         is_vid,
                                                         Some(gui_tx.clone()),
-                                                        Some(egui_ctx.clone()),
                                                     )
                                                     .ok();
                                                 let l_cid = leg.call_id;
@@ -4494,7 +4477,7 @@ impl CallBridge {
                                                         dispatch_send_signal(&s_cl, 408, &req_408)
                                                             .await;
                                                 });
-                                                egui_ctx.request_repaint();
+                                                gui_tx.wake();
                                                 continue;
                                             }
                                         }
@@ -4603,7 +4586,6 @@ impl CallBridge {
                                                 0,
                                                 st.is_video,
                                                 Some(gui_tx.clone()),
-                                                Some(egui_ctx.clone()),
                                             ) {
                                                 Ok(m) => {
                                                     if !st.cam_enabled {
@@ -4743,7 +4725,7 @@ impl CallBridge {
                                         });
                                     }
                                 }
-                                egui_ctx.request_repaint();
+                                gui_tx.wake();
                             }
                             "group_broadcast" => {
                                 let mut guard = active_call.lock().await;
@@ -4796,7 +4778,6 @@ impl CallBridge {
                                         "🟢 Đang trong cuộc gọi nhóm {}",
                                         st.partner_name
                                     )));
-                                    egui_ctx.request_repaint();
                                 }
                             }
                             // Caller confirms the pick-up; still ringing here means another device took it.
@@ -4817,7 +4798,6 @@ impl CallBridge {
                                     let _ = gui_tx.send(GuiEvent::StatusUpdate(
                                         "Cuộc gọi đã được trả lời trên thiết bị khác".into(),
                                     ));
-                                    egui_ctx.request_repaint();
                                 }
                             }
                             "end_call" | "cancel" | "group_end_call" | "group_cancel" => {
@@ -4881,7 +4861,6 @@ impl CallBridge {
                                                 let _ = gui_tx.send(GuiEvent::StatusUpdate(format!(
                                                     "🟢 Thành viên #{leaver_uid} đã rời — Cuộc gọi nhóm vẫn tiếp tục"
                                                 )));
-                                                egui_ctx.request_repaint();
                                                 continue;
                                             }
                                         }
@@ -4920,7 +4899,6 @@ impl CallBridge {
                                 let _ = gui_tx.send(GuiEvent::StatusUpdate(
                                     "Cuộc gọi đã kết thúc từ phía đối phương".into(),
                                 ));
-                                egui_ctx.request_repaint();
                             }
                             "request" | "group_request" => {
                                 if dismissed_by_peer.contains(&ev_call_id) {
@@ -5077,7 +5055,6 @@ impl CallBridge {
                                     .to_string();
 
                                 let gui_tx_clone = gui_tx.clone();
-                                let ctx_clone = egui_ctx.clone();
                                 let relay_source = if media.is_object() {
                                     media.clone()
                                 } else {
@@ -5153,7 +5130,6 @@ impl CallBridge {
                                         is_video,
                                         is_group,
                                     });
-                                    ctx_clone.request_repaint();
                                 }
 
                                 // Tự dismiss chuông sau 60s nếu không ai bấm gì và không
@@ -5161,7 +5137,6 @@ impl CallBridge {
                                 {
                                     let active_timeout = active_call.clone();
                                     let gui_tx_timeout = gui_tx.clone();
-                                    let ctx_timeout = egui_ctx.clone();
                                     tokio::spawn(async move {
                                         tokio::time::sleep(std::time::Duration::from_secs(60))
                                             .await;
@@ -5181,7 +5156,6 @@ impl CallBridge {
                                                         "Cuộc gọi đến đã kết thúc (hết chuông)"
                                                             .into(),
                                                     ));
-                                                ctx_timeout.request_repaint();
                                             }
                                         }
                                     });

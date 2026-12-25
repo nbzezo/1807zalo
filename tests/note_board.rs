@@ -86,7 +86,7 @@ fn reopened_previews_use_worker_and_check_owner_nonce_and_live_attachment() {
         .unwrap_or_default();
     assert!(load.contains("permit.run"));
     assert!(load.contains("crate::note_image::thumbnail"));
-    assert!(load.contains("ctx_clone.request_repaint()"));
+    assert!(load.contains("gui_tx_clone.send(GuiEvent::"));
     let labels = editor.find("controls::icon_popover(ui, pal, lucide::TAG, \"Nhãn\"");
     let scroll = editor.find("egui::ScrollArea::vertical()");
     assert!(labels.is_some_and(|labels| scroll.is_some_and(|scroll| scroll < labels)));

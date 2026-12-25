@@ -1,3 +1,15 @@
+# Tiến độ chuyển giao diện sang GPUI
+
+Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tích hợp: `claude/ecstatic-volta-wgrxhp`. Chỉ phát hành beta cho tới khi có yêu cầu bản chính thức.
+
+| Phiên | Nội dung | Trạng thái |
+| :--- | :--- | :--- |
+| S0.1, S0.2 | ADR, bản thử trên Linux và Windows | Xong 25/12/2026 |
+| S1.1 | `UiWaker` thay `egui::Context` trong worker, cuộc gọi, media, tray | Xong 25/12/2026 |
+| S1.2 | Kiểu ảnh trung lập thay `egui::ColorImage` | Tiếp theo |
+
+Nợ tạm: không có.
+
 # Tiến độ triển khai NOTES_PLAN
 
 Kế hoạch gốc: [NOTES_PLAN.md](NOTES_PLAN.md). Cập nhật: 17/12/2026.

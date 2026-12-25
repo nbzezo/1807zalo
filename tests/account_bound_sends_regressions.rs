@@ -135,7 +135,7 @@ fn round_two_fixes() {
     let voice = between(&worker, "stale_origin(&s, &origin, \"voice send\") {", "let path_clone");
     assert!(voice.contains("Đang tải lên và gửi tin nhắn thoại"), "voice progress after the check");
     assert_eq!(worker.matches("stale_send_failure(&origin, ").count(), 3, "text (before and after the preview wait) and quote settle their echo");
-    let sched = between(&worker, "let mut settled = Vec::new();", "ctx_sched.request_repaint();");
+    let sched = between(&worker, "let mut settled = Vec::new();", "let origin = crate::account_manager::active_stamp();");
     assert!(sched.contains("GuiEvent::ScheduledListUpdated"));
     let api = src("src/api_mcp.rs");
     for arm in ["\"zalo_send_message\" => {\n", "\"zalo_send_file\" => {\n"] {

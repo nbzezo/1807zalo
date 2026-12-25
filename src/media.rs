@@ -597,7 +597,6 @@ impl MediaHandle {
             local_port,
             false,
             None,
-            None,
         )
     }
 
@@ -614,7 +613,6 @@ impl MediaHandle {
         local_port: u16,
         is_video: bool,
         gui_tx: Option<crate::gui::GuiTx>,
-        egui_ctx: Option<eframe::egui::Context>,
     ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let mic_muted = Arc::new(AtomicBool::new(false));
@@ -653,7 +651,6 @@ impl MediaHandle {
                 slot_idx,
                 is_video,
                 gui_tx,
-                egui_ctx,
             );
         });
         threads.push(t);
@@ -1962,7 +1959,6 @@ fn spawn_camera_capture_thread(
     want_keyframe: Arc<AtomicBool>,
     cam_au_tx: std::sync::mpsc::SyncSender<Vec<u8>>,
     gui_tx: Option<crate::gui::GuiTx>,
-    egui_ctx: Option<eframe::egui::Context>,
 ) {
     thread::spawn(move || {
         use std::io::Read;
@@ -1978,10 +1974,10 @@ fn spawn_camera_capture_thread(
 
         // Optional local preview decoder (`ffmpeg` H.264 -> 240x180 RGBA)
         let (prev_tx, prev_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(15);
-        if let (Some(gtx), Some(ctx)) = (gui_tx.clone(), egui_ctx.clone()) {
+        if let Some(gtx) = gui_tx.clone() {
             let stop_p = stop.clone();
             thread::spawn(move || {
-                run_local_preview_decoder(stop_p, prev_rx, gtx, ctx);
+                run_local_preview_decoder(stop_p, prev_rx, gtx);
             });
         }
 
@@ -2007,9 +2003,6 @@ fn spawn_camera_capture_thread(
                             "⚠️ Không tìm thấy ffmpeg trong PATH để bật Camera (cài bằng: winget install Gyan.FFmpeg)".into(),
                         ));
                     }
-                    if let Some(ref ctx) = egui_ctx {
-                        ctx.request_repaint();
-                    }
                 }
                 thread::sleep(Duration::from_millis(500));
                 continue;
@@ -2032,9 +2025,6 @@ fn spawn_camera_capture_thread(
                         let _ = gtx.send(crate::gui::GuiEvent::StatusUpdate(
                             "⚠️ Không tìm thấy thiết bị Camera khả dụng trên máy".into(),
                         ));
-                    }
-                    if let Some(ref ctx) = egui_ctx {
-                        ctx.request_repaint();
                     }
                 }
                 thread::sleep(Duration::from_millis(250));
@@ -2365,12 +2355,10 @@ pub(crate) type VideoFrameTx = crate::gui::GuiTx;
 
 fn emit_sticker_image_ready(
     gui_tx: &VideoFrameTx,
-    egui_ctx: &eframe::egui::Context,
     key: String,
     image: eframe::egui::ColorImage,
 ) {
     let _ = gui_tx.send(crate::gui::GuiEvent::StickerImageReady { key, image });
-    egui_ctx.request_repaint();
 }
 
 fn emit_sticker_image_failed(gui_tx: &Option<VideoFrameTx>, key: String) {
@@ -2386,7 +2374,6 @@ fn run_local_preview_decoder(
     stop: Arc<AtomicBool>,
     rx: std::sync::mpsc::Receiver<Vec<u8>>,
     gui_tx: VideoFrameTx,
-    egui_ctx: eframe::egui::Context,
 ) {
     let Ok(mut decoder) = ctdozlite_native_video_codec::VideoDecoder::new() else {
         crate::voip_log::line("LPDEC", "native OpenH264 local preview init failed");
@@ -2411,7 +2398,7 @@ fn run_local_preview_decoder(
                         [frame.width, frame.height],
                         &frame.rgba,
                     );
-                    emit_sticker_image_ready(&gui_tx, &egui_ctx, "call_local_video".to_string(), img);
+                    emit_sticker_image_ready(&gui_tx, "call_local_video".to_string(), img);
                 }
                 Ok(None) => {}
                 Err(_) => {
@@ -2538,7 +2525,6 @@ fn run_media_loop(
     slot_idx: u16,
     is_video: bool,
     gui_tx: Option<crate::gui::GuiTx>,
-    egui_ctx: Option<eframe::egui::Context>,
 ) {
     let primary_video_queue = Arc::new(ctdozlite_native_video_ingress::decode_queue::DecodeQueue::default());
     let video_synced = primary_video_queue.synced.clone();
@@ -2550,16 +2536,15 @@ fn run_media_loop(
     } else {
         format!("call_remote_video_{slot_idx}")
     };
-    if let (Some(tx), Some(ctx)) = (gui_tx.clone(), egui_ctx.clone()) {
+    if let Some(tx) = gui_tx.clone() {
         let stop_v = stop.clone();
         let queue_v = primary_video_queue.clone();
         decoder_active = true;
         thread::spawn(move || {
-            run_h264_native_decoder(stop_v, queue_v, tx, ctx, tex_key);
+            run_h264_native_decoder(stop_v, queue_v, tx, tex_key);
         });
     }
     let gui_tx_extra = gui_tx.clone();
-    let egui_ctx_extra = egui_ctx.clone();
     if slot_idx == 0 {
         spawn_camera_capture_thread(
             stop.clone(),
@@ -2567,7 +2552,6 @@ fn run_media_loop(
             want_keyframe.clone(),
             cam_au_tx,
             gui_tx,
-            egui_ctx,
         );
     }
     let mut primary_video_ingress = ctdozlite_native_video_ingress::ingress::VideoIngress::new();
@@ -3468,9 +3452,7 @@ fn run_media_loop(
                         let idx = if let Some(pos) = stream_pos {
                             Some(pos)
                         } else if extra_vid_streams.len() < 5 {
-                            if let (Some(tx), Some(ctx)) =
-                                (gui_tx_extra.clone(), egui_ctx_extra.clone())
-                            {
+                            if let Some(tx) = gui_tx_extra.clone() {
                                 let stream_num = extra_vid_streams.len() + 1;
                                 let tex_key = format!("call_remote_video_{stream_num}");
                                 let tex_key_cl = tex_key.clone();
@@ -3484,7 +3466,6 @@ fn run_media_loop(
                                         stop_vn,
                                         queue_n_bg,
                                         tx,
-                                        ctx,
                                         tex_key_cl,
                                     );
                                 });
@@ -3639,7 +3620,6 @@ fn run_h264_native_decoder(
     stop: Arc<AtomicBool>,
     queue: Arc<ctdozlite_native_video_ingress::decode_queue::DecodeQueue>,
     gui_tx: VideoFrameTx,
-    egui_ctx: eframe::egui::Context,
     tex_key: String,
 ) {
     let Ok(mut decoder) = ctdozlite_native_video_codec::VideoDecoder::new() else {
@@ -3676,7 +3656,6 @@ fn run_h264_native_decoder(
                     );
                     emit_sticker_image_ready(
                         &gui_tx,
-                        &egui_ctx,
                         tex_key.clone(),
                         color_img,
                     );

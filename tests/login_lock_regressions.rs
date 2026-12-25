@@ -19,7 +19,7 @@ fn check(body: &str, what: &str) {
     assert!(!body.contains("session_clone.lock().await;"), "{what}: a guard held across the login");
     assert!(body.contains("let mut s = session_clone.lock().await.clone();"), "{what}: works on a copy");
     assert!(
-        body.contains("install_login(&session_clone, ticket, s.clone(), &gui_tx_clone, &ctx_clone).await"),
+        body.contains("install_login(&session_clone, ticket, s.clone(), &gui_tx_clone).await"),
         "{what}: publish"
     );
     assert!(!body.contains("GuiEvent::LoginSuccess"), "{what}: success is sent only inside install_login");
@@ -76,7 +76,7 @@ fn password_login_without_login_info_reports_failure() {
     let pw = arm(&w, "WorkerCmd::LoginPassword { phone, pass } => {", "            }));");
     let missing = pw.find("let Some(cfg) = cfg else {\n").expect("missing login info handled");
     let report = pw[missing..]
-        .find("report_login_info_missing(ticket, &gui_tx_clone, &ctx_clone);")
+        .find("report_login_info_missing(ticket, &gui_tx_clone);")
         .expect("reported");
     let install = pw.find("install_login(").expect("install");
     assert!(missing + report < install, "the failure path leaves the session and generation untouched");
@@ -85,7 +85,7 @@ fn password_login_without_login_info_reports_failure() {
     assert!(helper.contains("GuiEvent::LoginFailed("), "LoginFailed sent");
     let send = arm(&w, "fn send_login_event(", "\n}\n");
     let gate = send.find("if LOGIN_ATTEMPTS.is_current(ticket) {").expect("events gated by the attempt");
-    assert!(gate < send.find("gui_tx.send(GuiEvent::ForLoginAttempt").expect("send") && send.contains("ctx.request_repaint();"), "gated send repaints");
+    assert!(gate < send.find("gui_tx.send(GuiEvent::ForLoginAttempt").expect("send"), "gated send");
     assert!(pw.contains("crate::login::login_info_data(&info)"), "only an object `data` is applied");
     assert!(helper.contains("LoginFailure::account_info_missing()"), "fixed Vietnamese message (see login_error)");
     assert!(!helper.contains("{e}") && !helper.contains("to_string()"), "no server text reaches the GUI");

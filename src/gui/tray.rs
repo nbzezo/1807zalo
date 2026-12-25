@@ -4,7 +4,6 @@
 //! The tray runs on its own thread with a current-thread Tokio runtime, so D-Bus traffic never
 //! touches the UI thread. The UI only pushes the unread total through a non-blocking channel.
 
-use eframe::egui;
 use ksni::TrayMethods;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::mpsc;
@@ -47,7 +46,10 @@ impl TrayHandle {
 
 /// Start the tray thread. Returns `None` when the thread cannot be spawned; a desktop without
 /// a tray host is not an error, the icon simply never shows.
-pub fn spawn(ctx: egui::Context) -> Option<TrayHandle> {
+pub fn spawn(
+    show_window: impl Fn() + Send + Sync + 'static,
+    close_window: impl Fn() + Send + Sync + 'static,
+) -> Option<TrayHandle> {
     let (tx, mut rx) = mpsc::unbounded_channel::<usize>();
     std::thread::Builder::new()
         .name("1807zalo-tray".into())
@@ -62,7 +64,8 @@ pub fn spawn(ctx: egui::Context) -> Option<TrayHandle> {
                 let tray = AppTray {
                     unread: 0,
                     icons: render_icons(),
-                    ctx,
+                    show_window: Box::new(show_window),
+                    close_window: Box::new(close_window),
                 };
                 // `assume_sni_available` keeps the service alive when the tray host (e.g. the
                 // GNOME AppIndicator extension) starts after us or is restarted.
@@ -101,16 +104,8 @@ struct TrayIcons {
 struct AppTray {
     unread: usize,
     icons: TrayIcons,
-    ctx: egui::Context,
-}
-
-impl AppTray {
-    fn show_window(&self) {
-        self.ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-        self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-        self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        self.ctx.request_repaint();
-    }
+    show_window: Box<dyn Fn() + Send + Sync>,
+    close_window: Box<dyn Fn() + Send + Sync>,
 }
 
 impl ksni::Tray for AppTray {
@@ -148,7 +143,7 @@ impl ksni::Tray for AppTray {
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
-        self.show_window();
+        (self.show_window)();
     }
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
@@ -168,7 +163,7 @@ impl ksni::Tray for AppTray {
             ksni::MenuItem::Separator,
             StandardItem {
                 label: "Mở 1807zalo".into(),
-                activate: Box::new(|t: &mut Self| t.show_window()),
+                activate: Box::new(|t: &mut Self| (t.show_window)()),
                 ..Default::default()
             }
             .into(),
@@ -177,8 +172,7 @@ impl ksni::Tray for AppTray {
                 icon_name: "application-exit".into(),
                 activate: Box::new(|t: &mut Self| {
                     QUIT_REQUESTED.store(true, Ordering::Release);
-                    t.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    t.ctx.request_repaint();
+                    (t.close_window)();
                 }),
                 ..Default::default()
             }
@@ -194,7 +188,7 @@ impl ksni::Tray for AppTray {
         // No host shows the icon: closing the window must quit again, or the user could
         // not bring it back. If the window is hidden right now, show it.
         HOST_ONLINE.store(false, Ordering::Release);
-        self.show_window();
+        (self.show_window)();
         // Keep running: the host may come back (extension reload, shell restart).
         true
     }

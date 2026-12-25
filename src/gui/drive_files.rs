@@ -47,7 +47,7 @@ static SWEEP_NOW: AtomicBool = AtomicBool::new(false);
 static INBOX: Mutex<Option<Inbox>> = Mutex::new(None);
 static UPLOADING: Mutex<Option<Uploading>> = Mutex::new(None);
 static FETCHING: Mutex<Vec<Fetching>> = Mutex::new(Vec::new());
-static REPAINT: OnceLock<egui::Context> = OnceLock::new();
+static REPAINT: OnceLock<crate::app_core::UiWaker> = OnceLock::new();
 
 /// A file on its way back from Drive.
 struct Fetching {
@@ -96,8 +96,8 @@ impl Drop for Listed {
 }
 
 fn repaint() {
-    if let Some(ctx) = REPAINT.get() {
-        ctx.request_repaint();
+    if let Some(waker) = REPAINT.get() {
+        waker.wake();
     }
 }
 
@@ -414,9 +414,8 @@ fn ready(origin: &AccountStamp) -> Option<(FileStore, Inbox)> {
 pub(super) async fn run(
     session: Arc<tokio::sync::Mutex<Session>>,
     tx: GuiTx,
-    ctx: egui::Context,
 ) {
-    let _ = REPAINT.set(ctx.clone());
+    let _ = REPAINT.set(tx.waker.clone());
     let mut wait = TICK;
     let mut swept = (String::new(), 0);
     loop {
@@ -431,7 +430,7 @@ pub(super) async fn run(
         }
         CANCEL.store(false, Ordering::SeqCst);
         let all = RUN_ALL.swap(false, Ordering::SeqCst);
-        let (session, events, repaint) = (session.clone(), tx.clone(), ctx.clone());
+        let (session, events) = (session.clone(), tx.clone());
         let runtime = tokio::runtime::Handle::current();
         let account = origin.uin.clone();
         let now = crate::login::unix_now();
@@ -440,13 +439,12 @@ pub(super) async fn run(
             swept = (account.clone(), now);
         }
         let pass = tokio::task::spawn_blocking(move || {
-            let sent = upload_waiting(&origin, all, &runtime, &session, &events, &repaint);
+            let sent = upload_waiting(&origin, all, &runtime, &session, &events);
             if sweep {
                 match sweep_copies(&origin, &runtime) {
                     Ok(Some(done)) => {
                         let event = DriveFilesEvent::Swept(done);
                         let _ = events.send(GuiEvent::DriveFiles { uin: origin.uin.clone(), event });
-                        repaint.request_repaint();
                     }
                     Ok(None) => {}
                     Err(e) => crate::logger::log_error("gui::drive_files", &format!("copies kept: {}", crate::local_backup::user_message(&e))),
@@ -470,7 +468,6 @@ pub(super) async fn run(
             uin: account,
             event: DriveFilesEvent::Changed(error.filter(|_| !stopped)),
         });
-        ctx.request_repaint();
     }
 }
 
@@ -502,7 +499,6 @@ fn upload_waiting(
     runtime: &tokio::runtime::Handle,
     session: &tokio::sync::Mutex<Session>,
     tx: &GuiTx,
-    ctx: &egui::Context,
 ) -> anyhow::Result<bool> {
     let uin = origin.uin.as_str();
     let db = PathBuf::from(crate::store::db_path_for_account(uin));
@@ -522,7 +518,7 @@ fn upload_waiting(
                 let event = DriveFilesEvent::Changed(None);
                 let _ = tx.send(GuiEvent::DriveFiles { uin: uin.to_owned(), event });
             }
-            ctx.request_repaint();
+            tx.wake();
         }
     };
     runtime.block_on(

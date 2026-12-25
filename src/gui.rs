@@ -16,6 +16,7 @@ use eframe::egui::{
     CornerRadius, Sense, Stroke, TextureHandle, TextureOptions, Vec2,
 };
 
+use crate::app_core::UiWaker;
 use crate::chat::{ChatMessage, Thread};
 use crate::logger::{self, FindingLevel, LogEntry, ScanFinding};
 use crate::qr::QrLogin;
@@ -2933,12 +2934,37 @@ pub(crate) struct ActiveDownload {
 #[derive(Clone)]
 pub struct GuiTx {
     tx: Sender<GuiEvent>,
-    ctx: egui::Context,
+    waker: UiWaker,
+}
+
+impl From<&egui::Context> for UiWaker {
+    fn from(ctx: &egui::Context) -> Self {
+        let ctx = ctx.clone();
+        Self::new(move || ctx.request_repaint())
+    }
+}
+
+/// Bring the main window back from the tray, a minimized state, or behind other windows.
+pub fn show_main_window(ctx: &egui::Context) {
+    #[cfg(windows)]
+    crate::single_instance::request_show();
+    #[cfg(not(windows))]
+    {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+    ctx.request_repaint();
 }
 
 impl GuiTx {
-    pub fn new(tx: Sender<GuiEvent>, ctx: egui::Context) -> Self {
-        Self { tx, ctx }
+    pub fn new(tx: Sender<GuiEvent>, waker: UiWaker) -> Self {
+        Self { tx, waker }
+    }
+
+    /// Wake the GUI for a change it reads from shared state rather than from an event.
+    pub fn wake(&self) {
+        self.waker.wake();
     }
 
     /// Same contract as `Sender::send` (callers already `let _ =` it), plus the wake-up.
@@ -2946,7 +2972,7 @@ impl GuiTx {
     pub fn send(&self, ev: GuiEvent) -> Result<(), std::sync::mpsc::SendError<GuiEvent>> {
         crate::ui_perf::mark_event_sent();
         let res = self.tx.send(ev);
-        self.ctx.request_repaint();
+        self.waker.wake();
         res
     }
 }
@@ -4005,7 +4031,16 @@ impl ZaloGuiApp {
             folder_modal_open: false,
             last_synced_icon_unread: None,
             #[cfg(target_os = "linux")]
-            tray: tray::spawn(cc.egui_ctx.clone()),
+            tray: {
+                let (show, quit) = (cc.egui_ctx.clone(), cc.egui_ctx.clone());
+                tray::spawn(
+                    move || show_main_window(&show),
+                    move || {
+                        quit.send_viewport_cmd(egui::ViewportCommand::Close);
+                        quit.request_repaint();
+                    },
+                )
+            },
             event_rx: rx,
             event_tx: tx.clone(),
             repaint_ctx: cc.egui_ctx.clone(),
@@ -4088,14 +4123,11 @@ impl ZaloGuiApp {
         }
 
         app.publish_known_threads();
-        let gui_tx = GuiTx {
-            tx,
-            ctx: cc.egui_ctx.clone(),
-        };
+        let gui_tx = GuiTx::new(tx, UiWaker::from(&cc.egui_ctx));
         #[cfg(windows)]
         worker::start_settings_writer(&gui_tx);
         worker::set_receive_beta_updates(app.settings.receive_beta_updates);
-        spawn_session_worker(session, gui_tx, cc.egui_ctx.clone());
+        spawn_session_worker(session, gui_tx);
         ensure_cjk_font(&cc.egui_ctx, thread_texts(&app.acct.thread_data.threads));
 
         if let Some(wtx) = WORKER_TX.get() {
@@ -6741,7 +6773,7 @@ impl ZaloGuiApp {
         let last_dir = self.settings.last_save_dir.clone();
         let download_dir = self.settings.download_dir.clone();
         let origin = self.stamp();
-        let tx = GuiTx::new(self.event_tx.clone(), ctx.clone());
+        let tx = GuiTx::new(self.event_tx.clone(), ctx.into());
         let spawned = std::thread::Builder::new().name("save-file-dialog".into()).spawn(move || {
             let fallback = crate::storage_manager::ensure_user_download_dir(&download_dir)
                 .unwrap_or_else(|_| crate::account_manager::os_downloads_dir());
@@ -11029,6 +11061,7 @@ impl ZaloGuiApp {
         );
 
         let started = crate::ui_perf::start();
+        crate::app_core::set_max_texture_side(ctx.input(|i| i.max_texture_side));
         self.check_events(ctx);
         self.frame_log.stage("events", started.elapsed());
         let parked = self.is_parked_in_windows_tray();
@@ -14105,7 +14138,7 @@ impl ZaloGuiApp {
                 }
                 WindowsCloseAction::Park if self.windows_tray.is_none() => {
                     let hwnd = self.resolve_windows_hwnd();
-                    match windows_tray::Tray::new(ctx, hwnd) {
+                    match windows_tray::Tray::new(ctx.into(), hwnd) {
                         Ok(tray) => {
                             self.windows_tray = Some(tray);
                             self.acct.thread_data.incoming_popup = None;

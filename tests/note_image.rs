@@ -70,7 +70,7 @@ fn note_viewer_is_local_guarded_and_does_not_close_editor_on_escape() {
     assert!(load.find("permit.run").is_some_and(|spawn| load
         .find("crate::note_image::decode")
         .is_some_and(|decode| spawn < decode)));
-    assert!(load.contains("ctx_clone.request_repaint()"));
+    assert!(load.contains("gui_tx_clone.send(GuiEvent::"));
     let editor = ui
         .split("fn render_note_editor(")
         .nth(1)

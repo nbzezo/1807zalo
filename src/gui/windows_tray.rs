@@ -2,7 +2,7 @@
 
 use std::{cell::Cell, io, mem::size_of, ptr::null_mut, rc::Rc};
 
-use eframe::egui;
+use crate::app_core::UiWaker;
 use windows_sys::{
     core::w,
     Win32::{
@@ -30,7 +30,7 @@ pub(super) enum Action {
 }
 
 struct Callbacks {
-    ctx: egui::Context,
+    waker: UiWaker,
     main_window: HWND,
     taskbar_created: u32,
     action: Cell<Option<Action>>,
@@ -136,7 +136,7 @@ impl Tray {
     ///
     /// # Errors
     /// Returns an error if the callback window or shell icon cannot be created.
-    pub(super) fn new(ctx: &egui::Context, hwnd: usize) -> io::Result<Self> {
+    pub(super) fn new(waker: UiWaker, hwnd: usize) -> io::Result<Self> {
         let parked_window = ParkedWindow::capture(hwnd as HWND)?;
         // SAFETY: The GUI thread owns the class and keeps callbacks alive until DestroyWindow.
         unsafe {
@@ -161,7 +161,7 @@ impl Tray {
                 return Err(io::Error::last_os_error());
             }
             let callbacks = Rc::new(Callbacks {
-                ctx: ctx.clone(),
+                waker,
                 main_window: parked_window.hwnd,
                 taskbar_created,
                 action: Cell::new(None),
@@ -353,7 +353,7 @@ fn queue_action(callbacks: &Callbacks, action: Action) {
                 RDW_INTERNALPAINT,
             );
         }
-        callbacks.ctx.request_repaint();
+        callbacks.waker.wake();
     }
 }
 

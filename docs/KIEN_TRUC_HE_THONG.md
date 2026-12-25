@@ -64,7 +64,7 @@ Phần giao diện đồ họa gồm `src/gui.rs` và **13 module con** phân t�
 
 ### 3.1. Tách biệt luồng UI và Shared Tokio Runtime
 - Luồng giao diện (UI thread) không bao giờ gọi trực tiếp hàm mạng chặn hoặc `std::thread::sleep`. Mọi lệnh được gửi qua `tokio::sync::mpsc::unbounded_channel` (`WorkerCmd`).
-- Chế độ GUI sử dụng một Tokio runtime dùng chung (giảm số thread nền), xử lý WebSocket `zpw_ws` (kèm bộ đệm gói trước khi `authed`), HTTP fallback, Dual Sync và giải mã ảnh nền. Kết quả trả về qua `GuiTx` tự động gọi `egui_ctx.request_repaint()`.
+- Chế độ GUI sử dụng một Tokio runtime dùng chung (giảm số thread nền), xử lý WebSocket `zpw_ws` (kèm bộ đệm gói trước khi `authed`), HTTP fallback, Dual Sync và giải mã ảnh nền. Kết quả trả về qua `GuiTx` tự động đánh thức giao diện qua `UiWaker` (`src/app_core/`, không phụ thuộc egui).
 - **Ghi và đọc SQLite ngoài luồng giao diện:**
   - `src/store_jobs.rs` là một luồng ghi tuần tự (`store-jobs`). Việc gửi qua `submit` hoặc `submit_with_reply` chạy theo thứ tự gửi; phản hồi về giao diện cũng theo thứ tự đó.
   - `src/store_reads.rs` gom các lần đọc chỉ để hiển thị (tin hẹn giờ, Đã lưu, mục tới hạn, số mục mỗi nhãn). Kết quả mang `AccountStamp` lúc gửi việc và chỉ được áp khi còn đúng lượt tài khoản.

@@ -126,8 +126,8 @@ fn generation_changes_never_await_a_poll_lock() {
         between(&w, "WorkerCmd::SwitchAccount { target_uin, seq } => {", "WorkerCmd::WipeLocalData => {"),
         between(&w, "WorkerCmd::Logout => {", "WorkerCmd::ForgetLockAndSignOutAll => {"),
         between(between(&w, "async fn request_qr_login(", "\n}\n"), "\n    let handle = tokio::spawn(async move {\n", "crate::qr::request_qr("),
-        between(&w, "match crate::qr::confirm(&s_snap, &q).await {", "install_login(&session_clone, ticket, s.clone(), &gui_tx_clone, &ctx_clone)"),
-        between(&w, "WorkerCmd::LoginPassword { phone, pass } => {", "install_login(&session_clone, ticket, s.clone(), &gui_tx_clone, &ctx_clone)"),
+        between(&w, "match crate::qr::confirm(&s_snap, &q).await {", "install_login(&session_clone, ticket, s.clone(), &gui_tx_clone)"),
+        between(&w, "WorkerCmd::LoginPassword { phone, pass } => {", "install_login(&session_clone, ticket, s.clone(), &gui_tx_clone)"),
     ];
     for body in bodies {
         assert!(!body.contains("GENERATION_CELL") && !body.contains("POLL_STATE.current()"), "a generation change touches a poll generation");
@@ -201,7 +201,7 @@ fn every_generation_change_replaces_both_states_inside_the_session_lock() {
     }
     for (start, what) in [("match crate::qr::confirm(&s_snap, &q).await {", "QR login"), ("WorkerCmd::LoginPassword { phone, pass } => {", "password login")] {
         let login = between(&w, start, "let mut list: Vec<Thread> = Vec::new();");
-        assert!(login.contains("install_login(&session_clone, ticket, s.clone(), &gui_tx_clone, &ctx_clone).await"), "{what}: publishes through install_login");
+        assert!(login.contains("install_login(&session_clone, ticket, s.clone(), &gui_tx_clone).await"), "{what}: publishes through install_login");
         for outside in ["replace_poll_generation", "set_active_uin", "save_to_file", "*session_clone.lock().await =", "GuiEvent::LoginSuccess", "save_current_account_snapshot", "reset_for_account_switch"] {
             assert!(!login.contains(outside), "{what}: `{outside}` outside the install section");
         }

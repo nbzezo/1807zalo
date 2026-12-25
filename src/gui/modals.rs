@@ -2774,13 +2774,13 @@ impl ZaloGuiApp {
         let uin = self.user_uin.clone();
         let epoch = crate::account_manager::account_epoch();
         let tx = self.event_tx.clone();
-        let ctx = self.repaint_ctx.clone();
+        let waker = UiWaker::from(&self.repaint_ctx);
         self.show_toast(format!(
             "Đang nhập lịch sử từ {}… Bạn vẫn có thể dùng ứng dụng trong lúc chờ.",
             src.display()
         ));
         crate::history_import::spawn(src, db_path, move |result| {
-            let _ = GuiTx::new(tx, ctx).send(GuiEvent::HistoryImportFinished { uin, epoch, result });
+            let _ = GuiTx::new(tx, waker).send(GuiEvent::HistoryImportFinished { uin, epoch, result });
         });
     }
 
@@ -7213,7 +7213,7 @@ impl ZaloGuiApp {
         }
         if acts.pick_dl_dir && !self.settings_pick_in_flight {
             self.settings_pick_in_flight = true;
-            let tx = GuiTx::new(self.event_tx.clone(), ctx.clone());
+            let tx = GuiTx::new(self.event_tx.clone(), ctx.into());
             let uin = self.user_uin.clone();
             let epoch = crate::account_manager::account_epoch();
             std::thread::spawn(move || {
@@ -7236,7 +7236,7 @@ impl ZaloGuiApp {
         }
         if acts.pick_storage_root && !self.settings_pick_in_flight {
             self.settings_pick_in_flight = true;
-            let tx = GuiTx::new(self.event_tx.clone(), ctx.clone());
+            let tx = GuiTx::new(self.event_tx.clone(), ctx.into());
             let uin = self.user_uin.clone();
             let epoch = crate::account_manager::account_epoch();
             std::thread::spawn(move || {
@@ -7275,7 +7275,7 @@ impl ZaloGuiApp {
 
         if acts.pick_migrate_file && !self.settings_pick_in_flight && !self.history_import_in_flight {
             self.settings_pick_in_flight = true;
-            let tx = GuiTx::new(self.event_tx.clone(), ctx.clone());
+            let tx = GuiTx::new(self.event_tx.clone(), ctx.into());
             let uin = self.user_uin.clone();
             let epoch = crate::account_manager::account_epoch();
             std::thread::spawn(move || {
@@ -7294,7 +7294,7 @@ impl ZaloGuiApp {
 
         if acts.pick_migrate_dir && !self.settings_pick_in_flight && !self.history_import_in_flight {
             self.settings_pick_in_flight = true;
-            let tx = GuiTx::new(self.event_tx.clone(), ctx.clone());
+            let tx = GuiTx::new(self.event_tx.clone(), ctx.into());
             let uin = self.user_uin.clone();
             let epoch = crate::account_manager::account_epoch();
             std::thread::spawn(move || {

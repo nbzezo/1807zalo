@@ -247,7 +247,7 @@ fn pr213_settings_flush_persists_latest_snapshot_without_session_runtime() {
     assert!(requests_tx.send(SettingsRequest::Flush).is_ok());
     write_app_settings(
         requests_rx,
-        GuiTx::new(events_tx, eframe::egui::Context::default()),
+        GuiTx::new(events_tx, zalo_rust::app_core::UiWaker::new(|| {})),
         &path,
     );
     let saved = std::fs::read_to_string(&path);
@@ -284,7 +284,7 @@ fn pr213_save_app_settings_persists_before_writer_start_and_is_idempotent_across
     );
 
     let (events_tx, events_rx) = std::sync::mpsc::channel();
-    let gui_tx = GuiTx::new(events_tx, eframe::egui::Context::default());
+    let gui_tx = GuiTx::new(events_tx, zalo_rust::app_core::UiWaker::new(|| {}));
     start_settings_writer_with(&slot, &gui_tx, path.clone());
     let Some(first_sender) = slot.get().cloned() else {
         panic!("writer sender initialized");

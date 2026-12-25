@@ -255,7 +255,7 @@ fn refresh_results_are_stamped_and_never_a_login() {
 #[test]
 fn scheduler_checks_the_stamp_before_claiming() {
     let worker = src("src/gui/worker.rs");
-    let tick = between(&worker, "let mut unreleased: Vec<(String, Vec<i64>)> = Vec::new();", "GuiEvent::ScheduledListUpdated { origin: origin.clone() });\n                            ctx_sched.request_repaint();\n                        }");
+    let tick = between(&worker, "let mut unreleased: Vec<(String, Vec<i64>)> = Vec::new();", "GuiEvent::ScheduledListUpdated { origin: origin.clone() });\n                        }");
     let check = tick.find("stale_origin(&s, &origin, \"scheduled tick\")").unwrap();
     let claim = tick.find("claim_due_scheduled_messages(").unwrap();
     assert!(check < claim, "{tick}");

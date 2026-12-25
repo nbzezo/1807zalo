@@ -1,6 +1,8 @@
 pub mod account_bind;
 pub mod account_manager;
 pub mod account_reset;
+/// State and background work shared by every frontend; free of UI-framework types.
+pub mod app_core;
 /// Application passcode lock config, PBKDF2-HMAC-SHA256 verification, and sleep/idle policy.
 pub mod app_lock;
 pub mod audio;
