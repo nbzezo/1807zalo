@@ -13,11 +13,13 @@ use zalo_rust::account_manager::{account_epoch, AccountStamp};
 use zalo_rust::app_core::events::{GuiEvent, GuiTx};
 use zalo_rust::app_core::model::inbox::ThreadFilter;
 use zalo_rust::app_core::model::lock::LockModel;
+use zalo_rust::app_core::model::stickers::StickerTab;
 use zalo_rust::app_core::model::stored_list::{Account, StoredList};
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_lock::{create_hidden_pin_digest, AppLockConfig, PasscodeMode};
 use zalo_rust::chat::{
-    ArchivedChatItem, ChatMessage, MediaGroupLayout, MuteControlEvent, SeenEvent, SidebarMember, Thread, TypingEvent,
+    ArchivedChatItem, ChatMessage, MediaGroupLayout, MuteControlEvent, SeenEvent, SidebarMember, StickerItem, Thread,
+    TypingEvent,
 };
 use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
@@ -1857,4 +1859,77 @@ fn closing_the_window_stores_what_is_typed(cx: &mut TestAppContext) {
     let store = MessageStore::open(&db_path_for_account(uin)).unwrap();
     let texts: Vec<_> = LoadedDrafts::read(&store).drafts.into_iter().map(|draft| draft.text).collect();
     assert!(texts.iter().any(|text| text == "Đóng giữa chừng"), "{texts:?}");
+}
+
+/// Open the sticker panel with its button in the tool row.
+fn open_stickers(app: &mut App) {
+    let is_open = |app: &App| app.read(|workspace, _| workspace.stickers().open);
+    app.click(724.0, 666.0);
+    assert!(is_open(app));
+    app.settle();
+}
+
+#[gpui::test]
+fn emoji_are_added_while_the_panel_stays_open(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    let typed = |app: &App| app.read(|workspace, _| workspace.compose_text().to_owned());
+    let state = |app: &App| app.read(|workspace, _| (workspace.stickers().open, workspace.stickers().tab));
+    app.click(BOX.0, BOX.1);
+    app.type_text("Chào ");
+    open_stickers(&mut app);
+    assert_eq!(state(&app).1, StickerTab::Popular);
+    app.click(704.0, 199.0);
+    assert_eq!(state(&app).1, StickerTab::Emoji);
+    app.click(609.0, 282.0);
+    app.click(609.0, 282.0);
+    assert_eq!(typed(&app), "Chào 😀😀");
+    app.type_text("!");
+    assert_eq!(typed(&app), "Chào 😀😀!", "the box has the keys");
+    assert!(state(&app).0);
+    app.keys("escape");
+    assert!(!state(&app).0);
+    open_stickers(&mut app);
+    app.click(724.0, 666.0);
+    assert!(!state(&app).0, "its button closes it");
+    open_stickers(&mut app);
+    app.click(BOX.0, BOX.1);
+    assert!(!state(&app).0, "so does a click elsewhere");
+}
+
+#[gpui::test]
+fn suggested_stickers_give_way_to_the_text(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    let shown = |app: &App| app.read(|workspace, _| workspace.suggested_stickers().len());
+    let typed = |app: &App| app.read(|workspace, _| workspace.compose_text().to_owned());
+    app.click(BOX.0, BOX.1);
+    app.type_text("haha");
+    assert_eq!(shown(&app), 0, "typing goes on");
+    app.settle();
+    assert!(shown(&app) > 0);
+    app.keys("escape");
+    assert_eq!(shown(&app), 0);
+    app.settle();
+    assert_eq!((shown(&app), typed(&app).as_str()), (0, "haha"));
+    app.keys("backspace");
+    app.type_text("a");
+    app.keys("backspace");
+    app.type_text("a :)");
+    app.settle();
+    app.click(BOX.0, BOX.1);
+    open_stickers(&mut app);
+    assert_eq!(shown(&app), 0, "the panel covers them");
+}
+
+#[gpui::test]
+fn sticker_packs_outlive_the_screen_of_the_account(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    let item = StickerItem { sticker_id: 1, cate_id: 7_000, sticker_type: 7, label: "Mẫu".into() };
+    app.send(GuiEvent::StickerPackItemsLoaded { cate_id: 7_000, name: "Tết vui".into(), items: vec![item] });
+    open_stickers(&mut app);
+    app.send(GuiEvent::LoginSuccess { name: "Người dùng thử".into(), uin: UIN.into(), avatar: None });
+    app.send(list(UIN));
+    app.read(|workspace, _| {
+        assert_eq!(workspace.stickers().pack_name(7_000), "Tết vui");
+        assert!(!workspace.stickers().open);
+    });
 }

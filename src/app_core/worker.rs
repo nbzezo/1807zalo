@@ -7956,9 +7956,9 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                             "gui::fetch_sticker_pack",
                             &e.to_string(),
                         );
-                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(format!(
-                            "Không tải được bộ nhãn \"{name}\": {e}"
-                        )));
+                        let status = format!("Không tải được bộ nhãn \"{name}\": {e}");
+                        let _ = gui_tx_clone.send(GuiEvent::StickerPackItemsLoaded { cate_id, name, items: Vec::new() });
+                        let _ = gui_tx_clone.send(GuiEvent::StatusUpdate(status));
                     }
                 }
                 gui_tx_clone.wake();

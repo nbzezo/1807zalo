@@ -7289,7 +7289,7 @@ impl ZaloGuiApp {
             }
         }
         if acts.reload_sticker_json {
-            let n = self.reload_custom_sticker_packs();
+            let n = self.stickers.reload_custom_packs();
             self.show_toast(format!(
                 "Đã nạp {n} bộ Sticker Pack tùy chỉnh từ custom_stickers.json"
             ));

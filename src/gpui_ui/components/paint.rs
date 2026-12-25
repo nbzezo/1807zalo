@@ -64,22 +64,22 @@ pub(super) fn check_ring(size: f32, radius: f32) -> Div {
 }
 
 /// Side of the spinner shown while something loads.
-const SPINNER: f32 = 20.0;
+pub(in crate::gpui_ui) const SPINNER: f32 = 20.0;
 const SPINNER_TURNS: u8 = 6;
 
 /// Turning arc that grows and shrinks, for work whose progress is unknown.
-pub(super) fn spinner(id: impl Into<ElementId>, color: Hsla) -> impl IntoElement {
+pub(in crate::gpui_ui) fn spinner(id: impl Into<ElementId>, side: f32, color: Hsla) -> impl IntoElement {
     let cycle = Animation::new(Duration::from_secs(SPINNER_TURNS.into())).repeat();
-    let area = div().flex_none().size(pt(SPINNER));
-    area.with_animation(id, cycle, move |area, progress| area.child(arc(progress, color)))
+    let area = div().flex_none().size(pt(side));
+    area.with_animation(id, cycle, move |area, progress| area.child(arc(progress, side, color)))
 }
 
-fn arc(progress: f32, color: Hsla) -> impl IntoElement {
+fn arc(progress: f32, side: f32, color: Hsla) -> impl IntoElement {
     const POINTS: u8 = 24;
     let start = progress * f32::from(SPINNER_TURNS) * TAU;
     let sweep = 240_f32.to_radians() * (progress * TAU).sin();
     let paint = move |bounds: gpui::Bounds<gpui::Pixels>, (), window: &mut Window, _: &mut gpui::App| {
-        let radius = pt_px(SPINNER * 0.5 - 2.0, window);
+        let radius = pt_px(side * 0.5 - 2.0, window);
         let at = |index: u8| {
             let angle = start + sweep * f32::from(index) / f32::from(POINTS);
             bounds.center() + point(radius * angle.cos(), radius * angle.sin())
@@ -153,6 +153,19 @@ fn drawn(size: f32, draw: impl Fn(&mut Pen) + 'static) -> Div {
         draw(&mut Pen { middle: bounds.center(), window });
     };
     div().flex_none().size(pt(size)).child(canvas(|_, _, _| (), paint).size_full())
+}
+
+/// Arrows that point out of a panel to widen it, or into it.
+pub(in crate::gpui_ui) fn expand_icon(expanded: bool) -> Div {
+    drawn(12.0, move |pen| {
+        let (tip, tail) = if expanded { (1.5, 5.0) } else { (5.0, 1.5) };
+        for side in [1.0, -1.0] {
+            let at = |x: f32, y: f32| (side * x, -side * y);
+            pen.stroke(at(5.0, 5.0), if expanded { at(1.5, 1.5) } else { at(0.0, 0.0) }, 1.4);
+            pen.stroke(at(tip, tip), at(tail, tip), 1.4);
+            pen.stroke(at(tip, tip), at(tip, tail), 1.4);
+        }
+    })
 }
 
 /// "Nhật ký": a card with three lines of text.

@@ -49,6 +49,7 @@ use super::chat_search::ChatSearch;
 use super::composer::ComposeBox;
 use super::inbox::ListContent;
 use super::incoming::{Alert, Seat};
+use super::stickers::StickerBox;
 
 /// Time the navigation takes to open at normal animation speed.
 const NAV_SLIDE_SECS: f32 = 0.16;
@@ -128,6 +129,7 @@ pub struct Workspace {
     pub(super) picked_labels: Vec<i64>,
     /// The message box, and the drafts of the other conversations.
     pub(super) compose: ComposeBox,
+    pub(super) stickers: StickerBox,
     /// Drafts of this account from the screen before this one, newer than the stored ones.
     pub(super) kept_drafts: Option<LoadedDrafts>,
     pub(super) friend_ids: HashSet<String>,
@@ -226,6 +228,7 @@ impl Workspace {
             labels: None,
             picked_labels: Vec::new(),
             compose: ComposeBox::new(window, cx),
+            stickers: StickerBox::new(window, cx),
             kept_drafts: None,
             friend_ids: HashSet::new(),
             archived: ArchivedMembershipState::default(),

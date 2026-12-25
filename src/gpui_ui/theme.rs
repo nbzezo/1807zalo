@@ -180,6 +180,11 @@ pub(super) fn link_card_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow>
     vec![shadow(if pal.is_dark { 85 } else { 24 }, -3.0, 12.0, window)]
 }
 
+/// The same for the sticker panel and the suggested stickers.
+pub(super) fn sticker_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
+    vec![shadow(if pal.is_dark { 100 } else { 32 }, 4.0, 14.0, window)]
+}
+
 /// Elevation of floating windows: the light falls from the upper left.
 pub(super) fn window_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
     let mut shadow = shadow(if pal.is_dark { 96 } else { 25 }, 20.0, 15.0, window);

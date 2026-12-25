@@ -434,7 +434,7 @@ impl ZaloGuiApp {
             if library {
                 self.acct.dialogs.in_chat_search_open = false;
                 self.acct.dialogs.in_chat_search_query.clear();
-                self.sticker_picker_open = false;
+                self.stickers.open = false;
             }
         }
     }

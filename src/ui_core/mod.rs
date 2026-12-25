@@ -34,6 +34,7 @@ pub mod popup_state;
 pub mod reaction_pictures;
 pub mod scroll_motion;
 pub mod settings_search;
+pub mod sticker_panel;
 pub mod task_board;
 pub mod task_quick_add;
 pub mod text_selection;

@@ -9,10 +9,13 @@ use gpui::{
     FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ObjectFit, ParentElement,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window,
 };
-use gpui_component::input::{Enter, Escape, IndentInline, MoveDown, MoveUp, OutdentInline, Paste, Textarea};
+use gpui_component::input::{
+    Enter, Escape, IndentInline, MoveDown, MoveLeft, MoveRight, MoveUp, OutdentInline, Paste, Textarea,
+};
 use gpui_component::{Selectable, Sizable};
 
 use super::composer::PastedBy;
+use super::stickers::StripKey;
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::app_core::attachments::{is_image_path, is_video_path, PickMode, MAX_PENDING_ATTACHMENTS};
 use crate::chat::LinkMetadata;
@@ -51,7 +54,7 @@ const NAME_ROW: f32 = 36.0;
 /// Names shown before their list scrolls.
 const NAMES_SHOWN: f32 = 6.0;
 /// Over the messages, under menus.
-const FLOAT_PRIORITY: usize = 50;
+pub(super) const FLOAT_PRIORITY: usize = 50;
 
 /// Button of the tool row.
 #[derive(IntoElement)]
@@ -180,7 +183,10 @@ impl Workspace {
         });
         self.sync_field(hint, window, cx);
         let names = self.name_list(width, window, cx);
-        let link = self.composed_link().filter(|_| self.compose.names.is_empty());
+        let panel = self.sticker_panel(window, cx);
+        let strip = self.sticker_strip(width, window, cx);
+        let covered = names.is_some() || strip.is_some() || self.stickers.model.open;
+        let link = self.composed_link().filter(|_| !covered);
         let link = link.map(|link| self.link_card(&link, width, window, cx));
         let float = |card: Div| deferred(card.absolute().bottom_full()).with_priority(FLOAT_PRIORITY);
         div()
@@ -193,7 +199,11 @@ impl Workspace {
             .children(self.edit_banner(window, cx))
             .children(self.voice_banner(window, cx))
             .child(
-                self.compose_frame(width, window, cx).relative().children(names.map(float)).children(link.map(float)),
+                self.compose_frame(width, window, cx)
+                    .relative()
+                    .child(self.mark_box(cx))
+                    .children(names.or(strip).or(link).map(float))
+                    .children(panel),
             )
     }
 
@@ -319,15 +329,19 @@ impl Workspace {
         let pal = palette(cx);
         let input = Textarea::new(&self.compose.field).xsmall().appearance(false).aria_label("Nội dung tin nhắn");
         let input = input.role_text(TextRole::Body).text_color(pal.text_primary);
-        let steps = |up: bool| {
+        let steps = |key: StripKey| {
             move |view: &mut Self, cx: &mut Context<Self>| {
-                if view.names_take_keys(cx) {
+                let vertical = matches!(key, StripKey::Up | StripKey::Down);
+                if vertical && view.names_take_keys(cx) {
                     cx.stop_propagation();
-                    view.step_names(up, cx);
+                    view.step_names(key == StripKey::Up, cx);
+                } else if view.step_strip(key, cx) {
+                    cx.stop_propagation();
                 }
             }
         };
-        let (up, down) = (steps(true), steps(false));
+        let (up, down) = (steps(StripKey::Up), steps(StripKey::Down));
+        let (left, right) = (steps(StripKey::Left), steps(StripKey::Right));
         div()
             .id("composer-text")
             .flex()
@@ -337,10 +351,17 @@ impl Workspace {
             .py(pt(7.0))
             .capture_action(cx.listener(move |view, _: &MoveUp, _, cx| up(view, cx)))
             .capture_action(cx.listener(move |view, _: &MoveDown, _, cx| down(view, cx)))
+            .capture_action(cx.listener(move |view, _: &MoveLeft, _, cx| left(view, cx)))
+            .capture_action(cx.listener(move |view, _: &MoveRight, _, cx| right(view, cx)))
             .capture_action(cx.listener(|view, enter: &Enter, _, cx| {
                 if !enter.shift && view.names_take_keys(cx) {
                     cx.stop_propagation();
                     view.tag_name(view.compose.model.composer_mention_selected, cx);
+                    return;
+                }
+                let sends = if view.sends_with_ctrl(cx) { enter.secondary } else { !enter.shift };
+                if sends && view.send_stepped_sticker(cx) {
+                    cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|view, _: &IndentInline, window, cx| {
@@ -615,9 +636,13 @@ impl Workspace {
                     .on_click(Self::on_click(cx, |view, _, cx| view.take_screenshot(cx)))
                     .into_any_element()
             }
-            ComposerTool::Sticker => Tool::glyph("composer-sticker", "Nhãn dán & Emoji", lucide::SMILE)
-                .on_click(Self::missing(cx))
-                .into_any_element(),
+            ComposerTool::Sticker => {
+                let (pal, open) = (palette(cx), self.stickers.model.open);
+                let mut tool = Tool::glyph("composer-sticker", "Nhãn dán & Emoji", lucide::SMILE);
+                tool.active = open.then_some((pal.bg_selected, pal.primary));
+                let tool = tool.on_click(Self::on_click(cx, |view, _, cx| view.toggle_stickers(cx)));
+                div().relative().flex_none().child(tool).child(self.mark_sticker_button()).into_any_element()
+            }
             ComposerTool::Voice => {
                 let recording = self.compose.model.voice_recorder.is_some();
                 let name =
@@ -638,7 +663,10 @@ impl Workspace {
         let rows: Vec<(&'static str, &'static str, &'static str, ClickHandler)> = tools
             .iter()
             .flat_map(|tool| match tool {
-                ComposerTool::Sticker => vec![("more-sticker", "Nhãn dán & Emoji", lucide::SMILE, Self::missing(cx))],
+                ComposerTool::Sticker => {
+                    let open = Self::on_click(cx, |view, _, cx| view.toggle_stickers(cx));
+                    vec![("more-sticker", "Nhãn dán & Emoji", lucide::SMILE, open)]
+                }
                 ComposerTool::Image => vec![("more-image", "Gửi hình ảnh", lucide::IMAGE, picks(PickMode::Images))],
                 ComposerTool::Attach => vec![
                     ("more-file", "Đính kèm File", lucide::FILE_TEXT, picks(PickMode::Files)),

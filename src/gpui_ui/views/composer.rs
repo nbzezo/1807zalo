@@ -97,7 +97,11 @@ impl ComposeBox {
                     view.submit(cx);
                 }
             }
-            InputEvent::Focus | InputEvent::Blur => cx.notify(),
+            InputEvent::Blur => {
+                view.compose.model.composer_sticker_selected = None;
+                cx.notify();
+            }
+            InputEvent::Focus => cx.notify(),
         });
         let moved = cx.observe(&field, |view, field, cx| {
             if view.compose.drawn_cursor != field.read(cx).cursor() {
@@ -147,7 +151,7 @@ fn hand_over(command: WorkerCmd) -> bool {
 
 impl Workspace {
     /// The open conversation: its id and whether it is a group.
-    fn open_chat(&self) -> Option<(String, bool)> {
+    pub(super) fn open_chat(&self) -> Option<(String, bool)> {
         self.data.selected().filter(|open| !open.id.is_empty()).map(|open| (open.id.clone(), open.is_group))
     }
 
@@ -177,7 +181,7 @@ impl Workspace {
 
     /// Take the word that an input method is still putting together: the text is about to be sent,
     /// kept or replaced, and the field does not report that word before it is done.
-    fn take_marked(&mut self, cx: &App) {
+    pub(super) fn take_marked(&mut self, cx: &App) {
         let compose = &mut self.compose;
         let field = compose.field.read(cx);
         if field.is_composing() && compose.shown.as_ref() == Some(&compose.model.input_message) {
@@ -238,6 +242,7 @@ impl Workspace {
             window.defer(cx, move |window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
         }
         self.find_names(cx);
+        self.suggest_stickers(cx);
         self.drop_previews(cx);
     }
 
@@ -297,7 +302,7 @@ impl Workspace {
     }
 
     /// Put the text cursor into the box with the next frame.
-    fn focus_box(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn focus_box(&mut self, cx: &mut Context<Self>) {
         self.compose.wants_focus = true;
         cx.notify();
     }
@@ -352,6 +357,8 @@ impl Workspace {
             compose.shown = None;
             compose.cursor = None;
             compose.wants_focus = false;
+            self.stickers.model.forget_dismissed();
+            self.stickers.model.compact();
         }
         self.data.selected_thread_index = index;
     }
@@ -386,6 +393,9 @@ impl Workspace {
         self.take_marked(cx);
         let Some((id, is_group)) = self.open_chat() else { return };
         let submitted = self.compose.model.submit(&self.account.uin, &self.data, &id);
+        if !matches!(submitted, Submit::Nothing) {
+            self.stickers.model.forget_dismissed();
+        }
         match submitted {
             Submit::Nothing => return,
             Submit::EditEnded => {}
@@ -492,13 +502,23 @@ impl Workspace {
         }
     }
 
-    /// Esc in the box: end an edit and drop the waiting files. Returns whether there was any.
+    /// Esc in the box: close what floats over it, else end an edit and drop the waiting files.
+    /// Returns whether there was any.
     pub fn escape_composer(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.can_compose(cx) {
             return false;
         }
+        if self.stickers.model.open {
+            self.close_stickers(cx);
+            self.focus_box(cx);
+            return true;
+        }
         if !self.compose.names.is_empty() {
             self.close_names(cx);
+            return true;
+        }
+        if self.shows_strip() {
+            self.hide_strip(cx);
             return true;
         }
         let model = &mut self.compose.model;
@@ -559,6 +579,12 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Take the whole text out of the box.
+    pub(super) fn clear_box(&mut self) {
+        self.compose.model.input_message.clear();
+        self.compose.shown = None;
     }
 
     /// Put `text` where the text cursor is.

@@ -4,11 +4,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, Global, RenderImage};
+use gpui::{App, Global, RenderImage, Window};
 
 use crate::app_core::textures::{avatar_key, backup_media_scope, fetch_avatar};
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
 use crate::chat::OaRichCard;
+use crate::gpui_ui::theme::pt_px;
 use crate::location::LocationData;
 use crate::media_resources::{ResourceLru, TEXTURE_BUDGET};
 use crate::ui_core::location_card::{inline_map_key, INLINE_MAP_SIZE, INLINE_MAP_ZOOM};
@@ -17,6 +18,8 @@ use crate::ui_core::reaction_pictures::{emoji_to_tex_key, PICTURES};
 /// Pause before a photo that did not load is asked for again, and how often that happens.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 const TRIES: u8 = 3;
+/// Pictures this many times larger than their place are drawn from a smaller copy.
+const MUCH_LARGER: f32 = 1.25;
 
 enum Picture {
     /// Asked for this many times.
@@ -81,6 +84,47 @@ pub(super) fn picture(key: String, url: &str, cx: &mut App) -> Shown {
         None => WorkerCmd::FetchStickerImage { scope, key: name, url: url.to_owned() },
     };
     request(key, command, cx)
+}
+
+/// The same for a picture shown `side` points large at most. GPUI has no smaller copies of a
+/// texture to draw from, so a much larger picture would get jagged edges.
+pub(super) fn fitted(key: String, url: &str, side: f32, window: &mut Window, cx: &mut App) -> Shown {
+    let side = (pt_px(side, window).as_f32() * window.scale_factor()).ceil() as u32;
+    let name = format!("{key}@{side}");
+    let large = match picture(key, url, cx) {
+        Shown::Ready(image) if pixels(&image).iter().any(|edge| *edge as f32 > side as f32 * MUCH_LARGER) => image,
+        shown => return shown,
+    };
+    let all = pictures(cx);
+    if let Some(Picture::Ready(image)) = all.kept.get(&name) {
+        all.used.touch(&name);
+        all.drawn.insert(name);
+        return Shown::Ready(image.clone());
+    }
+    let Some(small) = shrunk(&large, side) else { return Shown::Ready(large) };
+    let bytes = small.as_raw().len() as u64;
+    let small = Arc::new(RenderImage::new(vec![image::Frame::new(small)]));
+    for old in keep(name, small.clone(), bytes, cx) {
+        cx.drop_image(old, Some(window));
+    }
+    Shown::Ready(small)
+}
+
+/// `image` with its longer edge `side` pixels long, in the byte order of the graphics card.
+fn shrunk(image: &RenderImage, side: u32) -> Option<image::RgbaImage> {
+    let [width, height] = pixels(image).map(|edge| edge as u32);
+    let mut copy = image::RgbaImage::from_raw(width, height, image.as_bytes(0)?.to_vec())?;
+    // Clear pixels have a color too, which must not mix into the edges.
+    let weigh = |pixel: &mut image::Rgba<u8>, by: fn(u32, u32) -> u32| {
+        let alpha = u32::from(pixel.0[3]);
+        pixel.0[..3].iter_mut().for_each(|part| *part = by(u32::from(*part), alpha).min(255) as u8);
+    };
+    copy.pixels_mut().for_each(|pixel| weigh(pixel, |part, alpha| part * alpha / 255));
+    let scale = side as f32 / width.max(height) as f32;
+    let [width, height] = [width, height].map(|edge| ((edge as f32 * scale).round() as u32).max(1));
+    let mut small = image::imageops::resize(&copy, width, height, image::imageops::FilterType::Triangle);
+    small.pixels_mut().for_each(|pixel| weigh(pixel, |part, alpha| part * 255 / alpha.max(1)));
+    Some(small)
 }
 
 /// A frame of the video at `url`, kept as `key`. It costs a part of the video, so it is asked for
@@ -202,16 +246,22 @@ pub(super) fn drawable(mut pixels: image::RgbaImage) -> Arc<RenderImage> {
 
 pub(super) fn loaded(key: String, pixels: image::RgbaImage, cx: &mut App) {
     let bytes = pixels.as_raw().len() as u64;
-    let image = drawable(pixels);
+    for old in keep(key, drawable(pixels), bytes, cx) {
+        cx.drop_image(old, None);
+    }
+    cx.refresh_windows();
+}
+
+/// Keep `image` as `key`. Returns the pictures that had to go for it.
+fn keep(key: String, image: Arc<RenderImage>, bytes: u64, cx: &mut App) -> Vec<Arc<RenderImage>> {
     let Pictures { kept, used, drawn, .. } = pictures(cx);
     let mut dropped = vec![kept.insert(key.clone(), Picture::Ready(image))];
     dropped.extend(used.insert_until_painted(key, bytes, drawn).iter().map(|old| kept.remove(old)));
-    for old in dropped.into_iter().flatten() {
-        if let Picture::Ready(image) = old {
-            cx.drop_image(image, None);
-        }
-    }
-    cx.refresh_windows();
+    let pictures = dropped.into_iter().flatten().filter_map(|old| match old {
+        Picture::Ready(image) => Some(image),
+        _ => None,
+    });
+    pictures.collect()
 }
 
 /// Ask again for what did not load: the worker drops requests made for another account.

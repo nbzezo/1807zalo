@@ -35,6 +35,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S5.12 | Phần còn lại của khung chat trên GPUI: dải báo mất kết nối, dải kết bạn, bong bóng "Đang soạn tin" kiểu mới (chữ và ba chấm chung một bong bóng, đổi ở cả egui theo yêu cầu người dùng), ba chấm trên ảnh đại diện trong danh sách thay cho dòng "✍ … đang soạn thảo…" (cả hai bản), chuyển động khi có tin mới, "Đã xem" sáng dần, thông tin xem trước của liên kết, nhãn tin tự xoá tự đếm lùi. Menu chuột phải của hội thoại ghim, chuyển mục Ưu tiên/Khác, tắt thông báo và ẩn thật. Cách ghim, tắt thông báo và ẩn dùng chung với egui | Xong 25/12/2026 |
 | S6.1 | Chuyển phần lõi của ô soạn tin và việc gửi tin ra khỏi egui để hai giao diện dùng chung: chữ đang gõ, trả lời, sửa tin, nhắc tên, tệp chờ gửi, bản nháp khi đổi hội thoại; tin hiện ngay khi gửi, xác nhận, báo lỗi, gửi lại, trả chữ chưa gửi được về ô soạn. Bản egui dùng luôn, không đổi cách hoạt động | Xong 25/12/2026 |
 | S6.2 | Ô soạn tin trên GPUI, trông và chạy như bản egui: gõ và gửi, trả lời, sửa, nhắc tên, ảnh và tệp (chọn, dán, kéo thả, chụp màn hình), tin thoại, thẻ xem trước liên kết, báo đang gõ, bản nháp, gửi lại và bỏ tin lỗi, gửi nốt tin còn chờ khi mở máy. Bố cục và chữ của ô soạn dùng chung với egui. Chưa thử với tài khoản thật | Xong 25/12/2026 |
+| S6.3 | Nhãn dán và emoji trên GPUI, trông và chạy như bản egui: bảng Sticker, Emoji, Kho, thanh bộ nhãn, tìm nhãn dán, phóng to, dải gợi ý khi gõ (chuột và phím ↑ ← → ↓ Enter Esc). Bộ nhãn, tìm và gợi ý dùng chung với egui. Kho và tìm kiếm chưa thử với tài khoản thật | Xong 25/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -58,7 +59,7 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S5: các mục menu chuột phải của hội thoại không cần hộp thoại: ghim, Ưu tiên/Khác, đã đọc/chưa đọc, tắt thông báo, ẩn (S5.11, S5.12).
 - [ ] S7: các mục menu hội thoại cần hộp thoại: phân loại, hẹn giờ, xoá, rời nhóm. "Báo xấu": hỏi người dùng làm thật hay bỏ.
 - [x] S6: trả lời, sửa, gửi lại và bỏ tin lỗi, chuyển động của tin vừa gửi (`Appear::Sent`), cùng ô soạn tin (S6.2).
-- [ ] S6.3: bảng nhãn dán và emoji, dải gợi ý nhãn dán khi gõ. Nút mặt cười mới báo chưa có.
+- [x] S6.3: bảng nhãn dán và emoji, dải gợi ý nhãn dán khi gõ.
 - [ ] S7: hẹn giờ gửi: nút đồng hồ, bấm chuột phải vào nút Gửi, dải "Hẹn giờ gửi … Tiếp theo lúc …" trên ô soạn. Hiện báo chưa có.
 - [ ] S7: menu tin nhắn còn báo chưa có: thả cảm xúc, chia sẻ, ghim và dải "Tin ghim", đánh dấu sao, chọn nhiều, lịch sử sửa, thu hồi, xoá, lưu, in; danh sách người thả cảm xúc; mở hồ sơ từ tên người gửi và thẻ nhắc tên; trình xem ảnh, video, tệp, bản đồ; dòng "Đang tìm tin nhắn gốc trên máy…" và báo tải tệp. Nhắc hẹn từ tin nhắn cũng ở S7; ghi chú và công việc từ tin nhắn ở S8; gọi lại ở S9.
 - [ ] S7: bật lại trong worker của GPUI (`messages_only` trong `src/app_core/worker.rs`) các việc nền đang tắt vì chưa có màn hình: nhắc hẹn và nhắc ghi chú, script theo giờ, tải lên Drive, thông báo của tài khoản khác. Từ giờ tới đó, nhắc hẹn chỉ hiện ở bản egui.
@@ -95,7 +96,7 @@ Ghi nhớ cho phiên sau:
 - S5: hàng trong khung chat được vẽ khi `ListState` đang bị mượn, nên mã vẽ hàng không được gọi `self.chat.list`. Hàng đổi nội dung thì phải đổi `signature` trong `ui_core/chat_rows.rs`, nếu không danh sách giữ chiều cao cũ.
 - S5.12: hai dải và bong bóng đang gõ ở `views/chat_strips.rs`; mọi thứ trong khung chat tự đổi theo giờ dùng chung một hẹn giờ (`wake_chat`). Các nút trên đầu trang, trừ tìm kiếm, mới báo chưa có. Chưa thử với tài khoản thật.
 - S6.2: trạng thái và việc gửi của ô soạn tin GPUI ở `views/composer.rs`, phần vẽ ở `views/composer_view.rs`, bố cục và chữ dùng chung ở `ui_core/composer_bar.rs`. Chữ trong ô (`TextareaState`) và `input_message` chỉ đồng bộ qua `sync_field`; không so với `field.value()`, vì chữ bộ gõ đang ghép chưa báo thay đổi và sẽ bị xoá mất. Phím Enter mà ô nhập không xử lý phải dừng ở khung quanh ô, nếu không sẽ thành dấu xuống dòng.
-- S6.3: chỗ mở bảng nhãn dán là `ComposerTool::Sticker` trong `views/composer_view.rs` (nút và menu "…"). Khi bảng mở thì ẩn thẻ xem trước liên kết như egui.
+- S6.3: trạng thái bộ nhãn, tìm và gợi ý ở `app_core/model/stickers.rs` (`Stickers`), bộ nhãn có sẵn ở `app_core/sticker_packs.rs`, kích thước và chữ ở `ui_core/sticker_panel.rs`; GPUI xử lý ở `views/stickers.rs`, vẽ ở `views/sticker_panel.rs`. GPUI không tự tạo bản thu nhỏ của ảnh, nên ảnh lớn hơn chỗ hiện phải lấy qua `pictures::fitted`, nếu không viền bị răng cưa.
 - S10.1: trên Linux, khung hình đầu của GPUI hẹp hơn vì chừa chỗ cho bóng đổ, nên cột danh sách mở ra hẹp hơn egui khoảng 11 điểm.
 - Khi so ảnh lúc không có mạng, egui không hiện nhãn "nháp" vì chỉ đọc nháp sau khi đăng nhập; GPUI đọc cùng danh sách đã lưu.
 

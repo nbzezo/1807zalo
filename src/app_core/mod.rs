@@ -11,6 +11,7 @@ pub mod exit;
 pub(crate) mod feed_lifecycle;
 pub mod model;
 pub mod settings;
+pub mod sticker_packs;
 pub(crate) mod textures;
 #[cfg(target_os = "linux")]
 pub mod tray;

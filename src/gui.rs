@@ -22,7 +22,7 @@ use crate::app_core::events::{accept_login_attempt_event,
 };
 use crate::app_core::{hd_cache_key, thumb_cache_key};
 use crate::app_core::textures::{backup_media_scope, set_backup_media_scope};
-use crate::app_core::ami_stickers::{AMI_FAT_CAT_CATE_ID, AMI_FAT_CAT_ITEMS};
+use crate::app_core::sticker_packs::export_custom_stickers_template;
 use crate::app_core::desktop::*;
 use crate::app_core::settings::{format_simple_tray_notification, AppSettings, ChatFolder, TrayBubbleMode};
 use crate::app_core::model::arrivals::{self, Admitted, Turn};
@@ -33,6 +33,7 @@ use crate::app_core::model::login::{self as login_model, LoginModel, LoginTab, Q
 use crate::app_core::model::delivery::{mask_notification, Delivery, Reader};
 use crate::app_core::model::messages::{apply_mute_events, apply_mute_snapshot, EditedMessage, Reacted};
 use crate::app_core::model::sending::{self, Outgoing};
+use crate::app_core::model::stickers::Stickers;
 use crate::app_core::model::threads::{save_read_point, QuoteJump, SeenReport, ThreadDataState};
 use crate::app_core::{attachments, exit, feed_lifecycle, worker, UiWaker};
 #[cfg(target_os = "linux")]
@@ -99,7 +100,6 @@ pub use theme::{keep_card_above_scrim, show_banner_area};
 pub use messages::cover_uv_for;
 use messages::*;
 use poll_card::*;
-use stickers::*;
 use theme::*;
 use tokens::fixed;
 use type_scale::TextRole;
@@ -1364,10 +1364,7 @@ pub struct ZaloGuiApp {
     /// Picker chọn thời gian tin nhắn tự xoá ở thread header (local-only).
     vanish_picker_open: bool,
     // Sticker picker & image cache state
-    sticker_picker_open: bool,
-    sticker_tab: StickerTab,
-    sticker_picker_expanded: bool,
-    sticker_emoji_category: usize,
+    stickers: Stickers,
     sticker_dock_scroll_delta: f32,
     sticker_picker_last_rect: Option<Rect>,
     sticker_textures: HashMap<String, TextureHandle>,
@@ -1384,23 +1381,7 @@ pub struct ZaloGuiApp {
     emoji_textures: HashMap<String, TextureHandle>,
     app_logo_texture: Option<TextureHandle>,
     app_logo_small_texture: Option<TextureHandle>,
-    sticker_store_packs: Vec<crate::chat::StickerPackInfo>,
-    sticker_store_loading: bool,
-    sticker_store_attempted: bool,
-    sticker_store_filter: String,
-    sticker_pack_items: HashMap<u64, Vec<crate::chat::StickerItem>>,
-    loading_sticker_packs: HashSet<u64>,
-    failed_sticker_packs: HashSet<u64>,
-    pinned_sticker_packs: Vec<(u64, String)>,
-    sticker_search_query: String,
-    sticker_search_results: Vec<crate::chat::StickerItem>,
-    sticker_search_loading: bool,
-    last_sticker_search_dispatched: String,
     last_sticker_search_edit_at: std::time::Instant,
-    sticker_suggest_keywords: HashSet<String>,
-    composer_sticker_cache: HashMap<String, Vec<crate::chat::StickerItem>>,
-    composer_sticker_loading: HashSet<String>,
-    dismissed_sticker_suggest_for: String,
     last_composer_text: String,
     last_composer_edit_at: std::time::Instant,
     composer_focus_pending: bool,
@@ -1779,10 +1760,7 @@ impl ZaloGuiApp {
             phone_modal_input: String::new(),
             in_chat_search_focus_pending: false,
             vanish_picker_open: false,
-            sticker_picker_open: false,
-            sticker_tab: StickerTab::Popular,
-            sticker_picker_expanded: false,
-            sticker_emoji_category: 0,
+            stickers: Stickers::default(),
             sticker_dock_scroll_delta: 0.0,
             sticker_picker_last_rect: None,
             sticker_textures: HashMap::new(),
@@ -1797,29 +1775,7 @@ impl ZaloGuiApp {
             emoji_textures: load_default_emoji_textures(&cc.egui_ctx),
             app_logo_texture: load_app_logo_texture(&cc.egui_ctx),
             app_logo_small_texture: theme::load_app_logo_small_texture(&cc.egui_ctx),
-            sticker_store_packs: Vec::new(),
-            sticker_store_loading: false,
-            sticker_store_attempted: false,
-            sticker_store_filter: String::new(),
-            sticker_pack_items: FEATURED_PACK_TABS
-                .iter()
-                .filter_map(|&(cid, _)| builtin_pack_stickers(cid).map(|items| (cid, items)))
-                .collect(),
-            loading_sticker_packs: HashSet::new(),
-            failed_sticker_packs: HashSet::new(),
-            pinned_sticker_packs: FEATURED_PACK_TABS
-                .iter()
-                .map(|&(cid, title)| (cid, title.to_string()))
-                .collect(),
-            sticker_search_query: String::new(),
-            sticker_search_results: Vec::new(),
-            sticker_search_loading: false,
-            last_sticker_search_dispatched: String::new(),
             last_sticker_search_edit_at: std::time::Instant::now(),
-            sticker_suggest_keywords: HashSet::new(),
-            composer_sticker_cache: HashMap::new(),
-            composer_sticker_loading: HashSet::new(),
-            dismissed_sticker_suggest_for: String::new(),
             last_composer_text: String::new(),
             last_composer_edit_at: std::time::Instant::now(),
             composer_focus_pending: false,
@@ -1988,7 +1944,6 @@ impl ZaloGuiApp {
         if session.proxy_blocked() {
             app.show_toast_kind(format!("⚠️ Lỗi cấu hình Proxy: {}", crate::session::PROXY_BLOCKED_NOTICE), toast::ToastKind::Warning);
         }
-        let _ = app.reload_custom_sticker_packs();
 
         // Clean up any leftover `.old` executable from a previous in-place self-update
         if let Ok(exe_path) = std::env::current_exe() {
@@ -2595,24 +2550,6 @@ impl ZaloGuiApp {
             self.settings.animations_enabled,
             self.settings.normalized_animation_speed(),
         )
-    }
-
-    pub(super) fn reload_custom_sticker_packs(&mut self) -> usize {
-        let packs = load_custom_sticker_packs();
-        let count = packs.len();
-        for p in packs {
-            if !self
-                .pinned_sticker_packs
-                .iter()
-                .any(|(cid, _)| *cid == p.cate_id)
-            {
-                self.pinned_sticker_packs.push((p.cate_id, p.name.clone()));
-            }
-            if let Some(items) = builtin_pack_stickers(p.cate_id) {
-                self.sticker_pack_items.insert(p.cate_id, items);
-            }
-        }
-        count
     }
 
     pub(super) fn refresh_scheduled_items(&mut self) {
@@ -3357,7 +3294,7 @@ impl ZaloGuiApp {
         if let Some(row) = left {
             self.write_draft(DraftWrite::leaving(row, &self.outbox_recovery));
         }
-        self.dismissed_sticker_suggest_for.clear();
+        self.stickers.forget_dismissed();
         self.composer_focus_pending = false;
         self.filter_starred_only = false;
         self.force_scroll_to_bottom = true;
@@ -3389,8 +3326,7 @@ impl ZaloGuiApp {
             self.acct.thread_data.history_local_end.remove(&thread_id);
         }
         crate::mem_compact::cap_hash_map(&mut self.link_metadata_cache, 192, None);
-        crate::mem_compact::cap_hash_map(&mut self.composer_sticker_cache, 48, None);
-        crate::mem_compact::cap_hash_map(&mut self.sticker_pack_items, 16, None);
+        self.stickers.compact();
         crate::mem_compact::cap_hash_map(&mut self.acct.thread_data.group_members_map, 48, active_tid.as_ref());
         crate::mem_compact::cap_hash_map(&mut self.acct.workspace.group_stats_cache, 24, active_tid.as_ref());
         crate::mem_compact::cap_hash_map(&mut self.acct.thread_data.edit_history_cache, 48, None);
@@ -3664,7 +3600,7 @@ impl ZaloGuiApp {
         self.acct.dialogs.edit_history_open = None;
         self.acct.dialogs.remind_pick_msg = None;
         self.vanish_picker_open = false;
-        self.sticker_picker_open = false;
+        self.stickers.open = false;
         self.sticker_picker_last_rect = None;
         self.acct.dialogs.in_chat_search_open = false;
         self.acct.dialogs.unlocked_hidden_threads.clear();
@@ -4774,7 +4710,7 @@ impl ZaloGuiApp {
                     self.publish_known_threads();
                 }
                 self.login.in_progress = false;
-                self.composer_sticker_cache.retain(|_, v| !v.is_empty());
+                self.stickers.retry_suggestions();
                 self.status_msg = "Trực tuyến · Đồng bộ thời gian thực".into();
                 if !self.lock.locked {
                     self.lock.note_activity(ctx.input(|i| i.time));
@@ -5389,55 +5325,27 @@ impl ZaloGuiApp {
                 ctx.request_repaint();
             }
             GuiEvent::StickerStoreLoaded(packs) => {
-                self.sticker_store_loading = false;
-                self.sticker_store_attempted = true;
-                let count = packs.len();
-                self.sticker_store_packs = packs;
-                if count > 0 {
-                    self.status_msg = format!("Đã tải Kho Nhãn Dán Zalo ({count} bộ nhãn)");
-                } else {
-                    self.status_msg = "Chưa tải được Kho Nhãn Dán Zalo (thử bấm Tải lại kho)".into();
-                }
+                self.status_msg = match packs.len() {
+                    0 => "Chưa tải được Kho Nhãn Dán Zalo (thử bấm Tải lại kho)".into(),
+                    count => format!("Đã tải Kho Nhãn Dán Zalo ({count} bộ nhãn)"),
+                };
+                self.stickers.store_came(packs);
             }
-            GuiEvent::StickerPackItemsLoaded {
-                cate_id,
-                name,
-                items,
-            } => {
-                self.loading_sticker_packs.remove(&cate_id);
-                let count = items.len();
-                if items.is_empty() {
-                    self.failed_sticker_packs.insert(cate_id);
-                    self.status_msg = format!("Chưa tải được bộ nhãn \"{name}\"");
-                } else {
-                    self.failed_sticker_packs.remove(&cate_id);
-                    if !self
-                        .pinned_sticker_packs
-                        .iter()
-                        .any(|(id, _)| *id == cate_id)
-                    {
-                        self.pinned_sticker_packs.insert(0, (cate_id, name.clone()));
-                    }
-                    self.sticker_pack_items.insert(cate_id, items);
-                    self.status_msg = format!("Đã mở bộ nhãn \"{name}\" ({count} nhãn dán)");
-                }
+            GuiEvent::StickerPackItemsLoaded { cate_id, name, items } => {
+                self.status_msg = match items.len() {
+                    0 => format!("Chưa tải được bộ nhãn \"{name}\""),
+                    count => format!("Đã mở bộ nhãn \"{name}\" ({count} nhãn dán)"),
+                };
+                self.stickers.pack_came(cate_id, name, items);
             }
             GuiEvent::StickerSearchResults { keyword, items } => {
-                self.sticker_search_loading = false;
                 let count = items.len();
-                self.sticker_search_results = items;
-                self.status_msg =
-                    format!("Tìm thấy {count} nhãn dán cho từ khóa \"{keyword}\"");
-            }
-            GuiEvent::StickerSuggestKeywordsLoaded(kws) => {
-                for k in kws {
-                    self.sticker_suggest_keywords.insert(k);
+                if self.stickers.found(&keyword, items) {
+                    self.status_msg = format!("Tìm thấy {count} nhãn dán cho từ khóa \"{keyword}\"");
                 }
             }
-            GuiEvent::ComposerStickerSuggestions { keyword, items } => {
-                self.composer_sticker_loading.remove(&keyword);
-                self.composer_sticker_cache.insert(keyword, items);
-            }
+            GuiEvent::StickerSuggestKeywordsLoaded(keywords) => self.stickers.keywords_came(keywords),
+            GuiEvent::ComposerStickerSuggestions { keyword, items } => self.stickers.suggestions_came(keyword, items),
             GuiEvent::LinkPreviewReady { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
             GuiEvent::LinkPreviewReady { origin: _, meta } => {
                 self.acct.composer.loading_link_previews.remove(&meta.url);

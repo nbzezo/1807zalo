@@ -88,7 +88,9 @@ fn gui_and_background_producers_stamp_their_sends() {
             }
         }
     }
-    assert!(sites >= 15, "GUI send sites found: {sites}");
+    let stickers = src("src/app_core/model/stickers.rs");
+    assert!(stickers.contains("WorkerCmd::SendSticker {\n        origin,"));
+    assert!(sites >= 13, "GUI send sites found: {sites}");
     let sending = src("src/app_core/model/sending.rs");
     assert!(sending.contains("Some(quoted) => WorkerCmd::SendQuote { origin, client_id"));
     let worker = src("src/app_core/worker.rs");

@@ -21,6 +21,8 @@ mod nav;
 pub mod quick_switch;
 mod rich_text;
 mod selected_text;
+mod sticker_panel;
+mod stickers;
 mod thread_menu;
 mod thread_row;
 pub mod workspace;

@@ -1,868 +1,7 @@
 use super::*;
-
-// ---------------------------------------------------------------------------
-// Sticker Presets & State Types
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum StickerTab {
-    Popular,
-    Onion,
-    Pack(u64),
-    Search,
-    Store,
-    Emoji,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(super) struct PresetSticker {
-    pub(super) sticker_id: u64,
-    pub(super) cate_id: u64,
-    pub(super) sticker_type: u32,
-    pub(super) label: &'static str,
-}
-
-pub(super) const FEATURED_PACK_TABS: &[(u64, &str)] = &[
-    (AMI_FAT_CAT_CATE_ID, "Mèo Ami Bụng Bự (GIF)"),
-    (61900, "Zapy Dô Tri"),
-    (12815, "Bé Hai"),
-    (12748, "Cò Lõ Đi Làm"),
-    (12705, "Mèo Meon"),
-    (12718, "Gấu Cay"),
-    (12045, "Zameo"),
-    (11150, "Bé Dúi"),
-    (10186, "Đậu Đỏ"),
-    (10177, "Heo Luci"),
-    (10117, "Chó Toto"),
-];
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub(super) struct CustomStickerPack {
-    pub(super) cate_id: u64,
-    pub(super) name: String,
-    pub(super) sticker_ids: Vec<u64>,
-    #[serde(default = "default_sticker_type_7")]
-    pub(super) sticker_type: u32,
-}
-
-fn default_sticker_type_7() -> u32 {
-    7
-}
-
-pub(super) fn load_custom_sticker_packs() -> Vec<CustomStickerPack> {
-    std::fs::read_to_string("custom_stickers.json")
-        .ok()
-        .and_then(|s| serde_json::from_str::<Vec<CustomStickerPack>>(&s).ok())
-        .unwrap_or_default()
-}
-
-pub(super) fn export_custom_stickers_template(path: &str) -> std::io::Result<()> {
-    let sample = vec![CustomStickerPack {
-        cate_id: 99001,
-        name: "Custom Pack Mẫu".into(),
-        sticker_ids: vec![98930, 98931, 98932, 101001, 101002],
-        sticker_type: 7,
-    }];
-    let text = serde_json::to_string_pretty(&sample).unwrap_or_default();
-    std::fs::write(path, text)
-}
-
-pub(super) fn builtin_pack_stickers(cate_id: u64) -> Option<Vec<crate::chat::StickerItem>> {
-    if cate_id == AMI_FAT_CAT_CATE_ID {
-        return Some(
-            AMI_FAT_CAT_ITEMS
-                .iter()
-                .map(|&(sid, label, _, _)| crate::chat::StickerItem {
-                    sticker_id: sid,
-                    cate_id: AMI_FAT_CAT_CATE_ID,
-                    sticker_type: 7,
-                    label: label.to_string(),
-                })
-                .collect(),
-        );
-    }
-    for custom in load_custom_sticker_packs() {
-        if custom.cate_id == cate_id {
-            return Some(
-                custom
-                    .sticker_ids
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, sid)| crate::chat::StickerItem {
-                        sticker_id: sid,
-                        cate_id: custom.cate_id,
-                        sticker_type: custom.sticker_type,
-                        label: format!("{} #{}", custom.name, i + 1),
-                    })
-                    .collect(),
-            );
-        }
-    }
-    let (name, ids): (&str, Vec<u64>) = match cate_id {
-        61900 => ("Zapy Dô Tri", (98930..=98941).collect()),
-        12815 => ("Bé Hai", (101001..=101030).collect()),
-        12748 => ("Cò Lõ Đi Làm", (99978..=99997).collect()),
-        12705 => ("Mèo Meon", (99278..=99293).collect()),
-        12718 => ("Gấu Cay", (99486..=99501).collect()),
-        12045 => (
-            "Zameo Rốn Lồi",
-            (47614..=47624).chain(47626..=47633).collect(),
-        ),
-        11150 => ("Bé Dúi", (34107..=34110).chain(34827..=34837).collect()),
-        10186 => ("Đậu Đỏ", (18974..=18995).collect()),
-        10177 => ("Heo Luci", (18847..=18871).collect()),
-        10117 => ("Chó Toto", (17745..=17764).collect()),
-        _ => return None,
-    };
-    Some(
-        ids.into_iter()
-            .enumerate()
-            .map(|(i, sid)| crate::chat::StickerItem {
-                sticker_id: sid,
-                cate_id,
-                sticker_type: 7,
-                label: format!("{name} #{}", i + 1),
-            })
-            .collect(),
-    )
-}
-
-pub(super) const POPULAR_STICKERS: &[PresetSticker] = &[
-    PresetSticker { sticker_id: 999001, cate_id: AMI_FAT_CAT_CATE_ID, sticker_type: 7, label: "Mèo Ami Múa bụng" },
-    PresetSticker { sticker_id: 999006, cate_id: AMI_FAT_CAT_CATE_ID, sticker_type: 7, label: "Mèo Ami Bắn tim" },
-    PresetSticker { sticker_id: 999007, cate_id: AMI_FAT_CAT_CATE_ID, sticker_type: 7, label: "Mèo Ami Khóc" },
-    PresetSticker { sticker_id: 999015, cate_id: AMI_FAT_CAT_CATE_ID, sticker_type: 7, label: "Mèo Ami Lắc mông" },
-    PresetSticker { sticker_id: 18009, cate_id: 10130, sticker_type: 7, label: "Xin chào" },
-    PresetSticker { sticker_id: 21458, cate_id: 10302, sticker_type: 7, label: "Vẫy tay" },
-    PresetSticker { sticker_id: 21459, cate_id: 10302, sticker_type: 7, label: "Vui vẻ" },
-    PresetSticker { sticker_id: 21460, cate_id: 10302, sticker_type: 7, label: "Thả tim" },
-    PresetSticker { sticker_id: 21461, cate_id: 10302, sticker_type: 7, label: "Cười lớn" },
-    PresetSticker { sticker_id: 21462, cate_id: 10302, sticker_type: 7, label: "Hóng" },
-    PresetSticker { sticker_id: 21463, cate_id: 10302, sticker_type: 7, label: "Ngạc nhiên" },
-    PresetSticker { sticker_id: 21464, cate_id: 10302, sticker_type: 7, label: "Cảm ơn" },
-    PresetSticker { sticker_id: 16713, cate_id: 10047, sticker_type: 7, label: "Hello" },
-    PresetSticker { sticker_id: 18869, cate_id: 10177, sticker_type: 7, label: "OK" },
-    PresetSticker { sticker_id: 19773, cate_id: 10233, sticker_type: 7, label: "Tuyệt" },
-    PresetSticker { sticker_id: 17751, cate_id: 10117, sticker_type: 7, label: "Yêu thương" },
-    PresetSticker { sticker_id: 18910, cate_id: 10183, sticker_type: 7, label: "Haha" },
-    PresetSticker { sticker_id: 20695, cate_id: 10275, sticker_type: 7, label: "Chơi game" },
-    PresetSticker { sticker_id: 19949, cate_id: 10242, sticker_type: 7, label: "Mèo con" },
-    PresetSticker { sticker_id: 394, cate_id: 14, sticker_type: 7, label: "Chào bạn" },
-    PresetSticker { sticker_id: 98930, cate_id: 61900, sticker_type: 7, label: "Zapy Xin chào" },
-    PresetSticker { sticker_id: 101001, cate_id: 12815, sticker_type: 7, label: "Bé Hai #1" },
-    PresetSticker { sticker_id: 99978, cate_id: 12748, sticker_type: 7, label: "Cò Lõ #1" },
-    PresetSticker { sticker_id: 99278, cate_id: 12705, sticker_type: 7, label: "Mèo Meon #1" },
-    PresetSticker { sticker_id: 99486, cate_id: 12718, sticker_type: 7, label: "Gấu Cay #1" },
-    PresetSticker { sticker_id: 47614, cate_id: 12045, sticker_type: 7, label: "Zameo #1" },
-    PresetSticker { sticker_id: 34107, cate_id: 11150, sticker_type: 7, label: "Bé Dúi #1" },
-    PresetSticker { sticker_id: 18974, cate_id: 10186, sticker_type: 7, label: "Đậu Đỏ #1" },
-];
-
-pub(super) const ONION_STICKERS: &[PresetSticker] = &[
-    PresetSticker { sticker_id: 1, cate_id: 0, sticker_type: 7, label: "Củ hành #1" },
-    PresetSticker { sticker_id: 2, cate_id: 0, sticker_type: 7, label: "Củ hành #2" },
-    PresetSticker { sticker_id: 3, cate_id: 0, sticker_type: 7, label: "Củ hành #3" },
-    PresetSticker { sticker_id: 4, cate_id: 0, sticker_type: 7, label: "Củ hành #4" },
-    PresetSticker { sticker_id: 5, cate_id: 0, sticker_type: 7, label: "Củ hành #5" },
-    PresetSticker { sticker_id: 6, cate_id: 0, sticker_type: 7, label: "Củ hành #6" },
-    PresetSticker { sticker_id: 7, cate_id: 0, sticker_type: 7, label: "Củ hành #7" },
-    PresetSticker { sticker_id: 8, cate_id: 0, sticker_type: 7, label: "Củ hành #8" },
-    PresetSticker { sticker_id: 9, cate_id: 0, sticker_type: 7, label: "Củ hành #9" },
-    PresetSticker { sticker_id: 10, cate_id: 0, sticker_type: 7, label: "Củ hành #10" },
-    PresetSticker { sticker_id: 11, cate_id: 0, sticker_type: 7, label: "Củ hành #11" },
-    PresetSticker { sticker_id: 12, cate_id: 0, sticker_type: 7, label: "Củ hành #12" },
-    PresetSticker { sticker_id: 13, cate_id: 0, sticker_type: 7, label: "Củ hành #13" },
-    PresetSticker { sticker_id: 14, cate_id: 0, sticker_type: 7, label: "Củ hành #14" },
-    PresetSticker { sticker_id: 15, cate_id: 0, sticker_type: 7, label: "Củ hành #15" },
-    PresetSticker { sticker_id: 16, cate_id: 0, sticker_type: 7, label: "Củ hành #16" },
-    PresetSticker { sticker_id: 17, cate_id: 0, sticker_type: 7, label: "Củ hành #17" },
-    PresetSticker { sticker_id: 18, cate_id: 0, sticker_type: 7, label: "Củ hành #18" },
-    PresetSticker { sticker_id: 19, cate_id: 0, sticker_type: 7, label: "Củ hành #19" },
-    PresetSticker { sticker_id: 20, cate_id: 0, sticker_type: 7, label: "Củ hành #20" },
-    PresetSticker { sticker_id: 21, cate_id: 0, sticker_type: 7, label: "Củ hành #21" },
-    PresetSticker { sticker_id: 22, cate_id: 0, sticker_type: 7, label: "Củ hành #22" },
-    PresetSticker { sticker_id: 23, cate_id: 0, sticker_type: 7, label: "Củ hành #23" },
-    PresetSticker { sticker_id: 24, cate_id: 0, sticker_type: 7, label: "Củ hành #24" },
-    PresetSticker { sticker_id: 25, cate_id: 0, sticker_type: 7, label: "Củ hành #25" },
-    PresetSticker { sticker_id: 26, cate_id: 0, sticker_type: 7, label: "Củ hành #26" },
-    PresetSticker { sticker_id: 27, cate_id: 0, sticker_type: 7, label: "Củ hành #27" },
-    PresetSticker { sticker_id: 28, cate_id: 0, sticker_type: 7, label: "Củ hành #28" },
-    PresetSticker { sticker_id: 29, cate_id: 0, sticker_type: 7, label: "Củ hành #29" },
-    PresetSticker { sticker_id: 30, cate_id: 0, sticker_type: 7, label: "Củ hành #30" },
-];
-
-/// Instant contextual sticker suggestions mapped from Vietnamese/English keywords, emoticons, and emojis.
-/// Returns `(canonical_api_keyword, instant_preset_stickers)`.
-pub(super) fn instant_contextual_stickers(raw_input: &str) -> Option<(&'static str, Vec<crate::chat::StickerItem>)> {
-    let trimmed = raw_input.trim();
-    if trimmed.is_empty() || trimmed.contains('\n') {
-        return None;
-    }
-    if let Some(hit) = instant_contextual_stickers_exact(trimmed) {
-        return Some(hit);
-    }
-    let words: Vec<&str> = trimmed.split_whitespace().collect();
-    if words.len() >= 2 && words.len() <= 6 {
-        let tail2 = format!("{} {}", words[words.len() - 2], words[words.len() - 1]);
-        if let Some(hit) = instant_contextual_stickers_exact(&tail2) {
-            return Some(hit);
-        }
-        if let Some(hit) = instant_contextual_stickers_exact(words[words.len() - 1]) {
-            return Some(hit);
-        }
-        let head2 = format!("{} {}", words[0], words[1]);
-        if let Some(hit) = instant_contextual_stickers_exact(&head2) {
-            return Some(hit);
-        }
-        if let Some(hit) = instant_contextual_stickers_exact(words[0]) {
-            return Some(hit);
-        }
-    }
-    None
-}
-
-pub(super) fn instant_contextual_stickers_exact(trimmed: &str) -> Option<(&'static str, Vec<crate::chat::StickerItem>)> {
-    let low = trimmed.to_lowercase();
-    let folded = fold_vn_search(trimmed);
-    let has_vn_diacritics = low != folded;
-
-    // Match Zalo PC's `getSuggestionFromSentencesV2`:
-    // - If input contains Vietnamese diacritics (`has_vn_diacritics == true`), only match exact accented
-    //   Vietnamese phrases (`low`) so unfinished Telex states like `"buôn"` (before pressing `f` -> `"buồn"`)
-    //   never prematurely trigger `"buon"`.
-    // - If input is plain ASCII (`has_vn_diacritics == false`), match unaccented ASCII keywords (`low`).
-    let (api_kw, label_prefix, pairs): (&'static str, &'static str, &[(u64, u64)]) = match low.as_str() {
-        "🙂" | "😊" | "☺️" | "🙃" | ":)" | ":-)" | ":3" | "^^" | ":>" => (
-            ":)",
-            "Mỉm cười",
-            &[
-                (12685, 98981),
-                (12815, 101002),
-                (12748, 99980),
-                (12705, 99279),
-                (11978, 46575),
-                (11954, 46182),
-                (11934, 45835),
-                (11870, 44809),
-                (11807, 43863),
-                (11659, 41251),
-                (11150, 34827),
-                (10302, 21459),
-            ],
-        ),
-        "🙁" | "☹️" | "☹" | "😢" | "😭" | "😞" | "😔" | "🥺" | "🥹" | ":(" | ":((" | ":-(( "
-        | ":-(" | "t_t" => (
-            "buon",
-            "Buồn",
-            &[
-                (12815, 101012),
-                (12748, 99985),
-                (12556, 50348),
-                (12334, 49778),
-                (12238, 49500),
-                (12013, 47156),
-                (11978, 46576),
-                (11955, 46210),
-                (11938, 45902),
-                (11917, 45594),
-                (10302, 21456),
-            ],
-        ),
-        "😂" | "🤣" | "😆" | "😄" | "😁" | "=))" | "=)))" | ":))" | ":)))" | ":v" => (
-            "haha",
-            "Haha",
-            &[
-                (12686, 99001),
-                (12685, 98981),
-                (12334, 49787),
-                (12244, 49561),
-                (12059, 47856),
-                (12048, 47668),
-                (12045, 47617),
-                (12022, 47275),
-                (12017, 47228),
-                (12013, 47154),
-                (10302, 21461),
-                (10183, 18910),
-            ],
-        ),
-        "❤️" | "❤" | "💕" | "💖" | "💘" | "💗" | "💓" | "😍" | "🥰" | "😘" | "<3" | ":*"
-        | ":-*" => (
-            "yêu",
-            "Yêu thương",
-            &[
-                (12556, 50344),
-                (12334, 49774),
-                (12017, 47227),
-                (12013, 47147),
-                (11986, 46709),
-                (10939, 30474),
-                (10751, 27695),
-                (10302, 21460),
-                (10117, 17751),
-            ],
-        ),
-        "👍" | "👌" | "✅" | "💯" | "🤝" | "/-strong" => (
-            "ok",
-            "OK",
-            &[
-                (61900, 98936),
-                (12778, 100425),
-                (12748, 99981),
-                (12676, 50745),
-                (12646, 50589),
-                (12556, 50345),
-                (12334, 49789),
-                (12238, 49497),
-                (10233, 19773),
-                (10177, 18869),
-            ],
-        ),
-        "😠" | "😡" | "🤬" | "😤" | ":-h" => (
-            "giận",
-            "Giận",
-            &[
-                (61900, 98933),
-                (12686, 98993),
-                (12052, 47748),
-                (11917, 45599),
-                (11906, 45422),
-                (11454, 38359),
-            ],
-        ),
-        "..." | "...." | "....." | "......" | "-_-" | "==" | "=.=" | "😐" | "😑" | "🙄"
-        | "😒" => (
-            "....",
-            "Cạn lời",
-            &[
-                (12740, 99857),
-                (12334, 49777),
-                (12013, 47155),
-                (11917, 45601),
-                (11788, 43550),
-                (10398, 23044),
-                (10313, 21646),
-            ],
-        ),
-        "?" | "??" | "???" | "🤔" | "😮" | "😲" | "😯" | "@@" | "👀" => (
-            "??",
-            "Thắc mắc",
-            &[
-                (12748, 99990),
-                (12738, 99830),
-                (12686, 98999),
-                (12676, 50751),
-                (12616, 50519),
-                (12334, 49780),
-                (12238, 49515),
-                (12013, 47158),
-                (10302, 21463),
-            ],
-        ),
-        "😴" | "😪" | "🥱" | "💤" => (
-            "ngu ngon",
-            "Ngủ ngon",
-            &[
-                (12778, 100431),
-                (11986, 46713),
-                (11962, 46332),
-                (11956, 46226),
-                (11949, 46092),
-                (11819, 44048),
-                (11659, 41263),
-                (10233, 19792),
-            ],
-        ),
-        "🙏" => (
-            "cam on",
-            "Cảm ơn",
-            &[
-                (12778, 100433),
-                (12694, 99120),
-                (61900, 98932),
-                (12238, 49507),
-                (12013, 47153),
-                (11986, 46706),
-                (10302, 21464),
-            ],
-        ),
-        "👋" => (
-            "hi",
-            "Xin chào",
-            &[
-                (61900, 98930),
-                (12778, 100421),
-                (12713, 99407),
-                (12676, 50746),
-                (12238, 49510),
-                (12045, 47621),
-                (12013, 47160),
-                (10302, 21458),
-            ],
-        ),
-        "🥳" | "🎉" | "🎊" | "🎂" => (
-            "chuc mung",
-            "Chúc mừng",
-            &[
-                (12713, 99406),
-                (12694, 99113),
-                (12238, 49511),
-                (12048, 47666),
-                (12013, 47161),
-                (11978, 46570),
-                (11954, 46193),
-                (10233, 19787),
-            ],
-        ),
-        _ if has_vn_diacritics => match low.as_str() {
-            "chào" | "xin chào" | "chào bạn" | "chào anh" | "chào chị" | "chào em"
-            | "hế lô" => (
-                "hi",
-                "Xin chào",
-                &[
-                    (61900, 98930),
-                    (12778, 100421),
-                    (12713, 99407),
-                    (12676, 50746),
-                    (12646, 50594),
-                    (12238, 49510),
-                    (12045, 47621),
-                    (12013, 47160),
-                    (10302, 21458),
-                    (10130, 18009),
-                ],
-            ),
-            "cười" | "vui quá" | "mắc cười" | "buồn cười" => (
-                "haha",
-                "Haha",
-                &[
-                    (12686, 99001),
-                    (12685, 98981),
-                    (12334, 49787),
-                    (12244, 49561),
-                    (12059, 47856),
-                    (12048, 47668),
-                    (12045, 47617),
-                    (12017, 47228),
-                    (12013, 47154),
-                    (10302, 21461),
-                    (10183, 18910),
-                ],
-            ),
-            "ừ" | "ờ" | "vâng" | "dạ" | "ok chị" | "oke chị" | "tuyệt" | "chuẩn"
-            | "được" => (
-                "ok",
-                "OK",
-                &[
-                    (61900, 98936),
-                    (12778, 100425),
-                    (12748, 99981),
-                    (12676, 50745),
-                    (12646, 50589),
-                    (12556, 50345),
-                    (12334, 49789),
-                    (12238, 49497),
-                    (10233, 19773),
-                    (10177, 18869),
-                ],
-            ),
-            "cảm ơn" | "cám ơn" | "cảm ơn bạn" | "cảm ơn anh" | "cảm ơn chị"
-            | "cảm ơn em" | "cảm ơn nhiều" => (
-                "cam on",
-                "Cảm ơn",
-                &[
-                    (12778, 100433),
-                    (12694, 99120),
-                    (61900, 98932),
-                    (12238, 49507),
-                    (12017, 47226),
-                    (12013, 47153),
-                    (11986, 46706),
-                    (10302, 21464),
-                ],
-            ),
-            "yêu" | "thương" | "nhớ" | "nhớ quá" | "thả tim" => (
-                "yêu",
-                "Yêu thương",
-                &[
-                    (12556, 50344),
-                    (12334, 49774),
-                    (12017, 47227),
-                    (12013, 47147),
-                    (11986, 46709),
-                    (10939, 30474),
-                    (10751, 27695),
-                    (10302, 21460),
-                    (10117, 17751),
-                ],
-            ),
-            "buồn" | "buồn quá" | "khóc" | "chán" | "chán quá" | "tủi thân" => (
-                "buon",
-                "Buồn",
-                &[
-                    (12815, 101012),
-                    (12748, 99985),
-                    (12556, 50348),
-                    (12334, 49778),
-                    (12238, 49500),
-                    (12013, 47156),
-                    (11978, 46576),
-                    (11955, 46210),
-                    (11938, 45902),
-                    (10302, 21456),
-                ],
-            ),
-            "xin lỗi" => (
-                "xin loi",
-                "Xin lỗi",
-                &[
-                    (61900, 98931),
-                    (10601, 25586),
-                    (10398, 23046),
-                    (10233, 19779),
-                ],
-            ),
-            "giận" | "tức" | "bực" | "bực mình" | "giận dỗi" => (
-                "giận",
-                "Giận",
-                &[
-                    (61900, 98933),
-                    (12686, 98993),
-                    (12052, 47748),
-                    (11917, 45599),
-                    (11454, 38359),
-                ],
-            ),
-            "ngủ" | "ngủ ngon" | "ngủ ngon nha" | "ngủ ngon nhé" | "buồn ngủ"
-            | "đi ngủ" => (
-                "ngu ngon",
-                "Ngủ ngon",
-                &[
-                    (12778, 100431),
-                    (11986, 46713),
-                    (11962, 46332),
-                    (11956, 46226),
-                    (11949, 46092),
-                    (11819, 44048),
-                    (11659, 41263),
-                    (10233, 19792),
-                ],
-            ),
-            "tạm biệt" | "tạm biệt nhé" => (
-                "tam biet",
-                "Tạm biệt",
-                &[
-                    (12045, 47622),
-                    (11986, 46710),
-                    (11969, 46452),
-                    (11960, 46294),
-                    (11956, 46225),
-                    (11949, 46100),
-                    (11901, 45345),
-                    (10233, 19791),
-                ],
-            ),
-            "ngạc nhiên" | "hóng" | "ảo thật" => (
-                "wow",
-                "Ngạc nhiên",
-                &[
-                    (11786, 43523),
-                    (11482, 38578),
-                    (11150, 34109),
-                    (10939, 30474),
-                    (10606, 25682),
-                    (10302, 21462),
-                    (10302, 21463),
-                    (10117, 17757),
-                ],
-            ),
-            "chúc mừng" | "sinh nhật" | "tết" => (
-                "chuc mung",
-                "Chúc mừng",
-                &[
-                    (12713, 99406),
-                    (12694, 99113),
-                    (12238, 49511),
-                    (12048, 47666),
-                    (12013, 47161),
-                    (11978, 46570),
-                    (11954, 46193),
-                    (10233, 19787),
-                ],
-            ),
-            "đói" | "đói bụng" | "đói quá" | "ăn" | "ăn cơm" | "nhậu" | "đi nhậu"
-            | "cà phê" => (
-                "đói",
-                "Ăn uống",
-                &[
-                    (12778, 100422),
-                    (11819, 44039),
-                    (11454, 38361),
-                    (10939, 30489),
-                    (10799, 28642),
-                    (10786, 28362),
-                    (10655, 26307),
-                    (10653, 26271),
-                    (10242, 20065),
-                ],
-            ),
-            "mèo" | "mèo ami" | "mèo béo" | "mèo bụng bự" => (
-                "mèo",
-                "Mèo Ami",
-                &[
-                    (AMI_FAT_CAT_CATE_ID, 999001),
-                    (AMI_FAT_CAT_CATE_ID, 999002),
-                    (AMI_FAT_CAT_CATE_ID, 999003),
-                    (AMI_FAT_CAT_CATE_ID, 999004),
-                    (AMI_FAT_CAT_CATE_ID, 999005),
-                    (AMI_FAT_CAT_CATE_ID, 999006),
-                    (AMI_FAT_CAT_CATE_ID, 999007),
-                    (AMI_FAT_CAT_CATE_ID, 999008),
-                    (AMI_FAT_CAT_CATE_ID, 999009),
-                    (AMI_FAT_CAT_CATE_ID, 999010),
-                    (AMI_FAT_CAT_CATE_ID, 999011),
-                    (AMI_FAT_CAT_CATE_ID, 999012),
-                    (AMI_FAT_CAT_CATE_ID, 999013),
-                    (AMI_FAT_CAT_CATE_ID, 999014),
-                    (AMI_FAT_CAT_CATE_ID, 999015),
-                ],
-            ),
-            _ => return None,
-        },
-        _ => match low.as_str() {
-            "hi" | "hii" | "hiii" | "hello" | "helo" | "he lo" | "chao" | "xin chao"
-            | "chao ban" | "hi ban" | "hi anh" | "hi chi" | "hi em" | "hello anh"
-            | "hello chi" | "hello em" | "alo" => (
-                "hi",
-                "Xin chào",
-                &[
-                    (61900, 98930),
-                    (12778, 100421),
-                    (12713, 99407),
-                    (12676, 50746),
-                    (12646, 50594),
-                    (12238, 49510),
-                    (12045, 47621),
-                    (12013, 47160),
-                    (10302, 21458),
-                    (10130, 18009),
-                ],
-            ),
-            "haha" | "hahaha" | "hihi" | "hihihi" | "hehe" | "hoho" | "kaka" | "cuoi"
-            | "vui" | "vui qua" | "mac cuoi" | "buon cuoi" => (
-                "haha",
-                "Haha",
-                &[
-                    (12686, 99001),
-                    (12685, 98981),
-                    (12334, 49787),
-                    (12244, 49561),
-                    (12059, 47856),
-                    (12048, 47668),
-                    (12045, 47617),
-                    (12017, 47228),
-                    (12013, 47154),
-                    (10302, 21461),
-                    (10183, 18910),
-                ],
-            ),
-            "ok" | "oke" | "okay" | "oki" | "okie" | "uk" | "uh" | "uhm" | "um" | "vang"
-            | "da" | "ok anh" | "ok chi" | "ok em" | "oke anh" | "oke em" | "tuyet"
-            | "chuan" | "duoc" => (
-                "ok",
-                "OK",
-                &[
-                    (61900, 98936),
-                    (12778, 100425),
-                    (12748, 99981),
-                    (12676, 50745),
-                    (12646, 50589),
-                    (12556, 50345),
-                    (12334, 49789),
-                    (12238, 49497),
-                    (10233, 19773),
-                    (10177, 18869),
-                ],
-            ),
-            "cam on" | "cam on ban" | "cam on anh" | "cam on chi" | "cam on em"
-            | "cam on nhieu" | "thank" | "thanks" | "thank you" | "tks" | "tkss"
-            | "thank kiu" => (
-                "cam on",
-                "Cảm ơn",
-                &[
-                    (12778, 100433),
-                    (12694, 99120),
-                    (61900, 98932),
-                    (12238, 49507),
-                    (12017, 47226),
-                    (12013, 47153),
-                    (11986, 46706),
-                    (10302, 21464),
-                ],
-            ),
-            "yeu" | "iu" | "love" | "love u" | "love you" | "thuong" | "nho" | "nho qua"
-            | "tha tim" | "tim" => (
-                "yêu",
-                "Yêu thương",
-                &[
-                    (12556, 50344),
-                    (12334, 49774),
-                    (12017, 47227),
-                    (12013, 47147),
-                    (11986, 46709),
-                    (10939, 30474),
-                    (10751, 27695),
-                    (10302, 21460),
-                    (10117, 17751),
-                ],
-            ),
-            "buon" | "buon qua" | "khoc" | "huhu" | "hic" | "chan" | "chan qua" | "tui than" => (
-                "buon",
-                "Buồn",
-                &[
-                    (12815, 101012),
-                    (12748, 99985),
-                    (12556, 50348),
-                    (12334, 49778),
-                    (12238, 49500),
-                    (12013, 47156),
-                    (11978, 46576),
-                    (11955, 46210),
-                    (11938, 45902),
-                    (10302, 21456),
-                ],
-            ),
-            "xin loi" | "sorry" | "sr" | "so ry" => (
-                "xin loi",
-                "Xin lỗi",
-                &[
-                    (61900, 98931),
-                    (10601, 25586),
-                    (10398, 23046),
-                    (10233, 19779),
-                ],
-            ),
-            "gian" | "tuc" | "buc" | "buc minh" | "gian doi" | "cay" => (
-                "giận",
-                "Giận",
-                &[
-                    (61900, 98933),
-                    (12686, 98993),
-                    (12052, 47748),
-                    (11917, 45599),
-                    (11454, 38359),
-                ],
-            ),
-            "ngu" | "ngu ngon" | "ngu ngon nha" | "ngu ngon nhe" | "good night" | "gn"
-            | "buon ngu" | "di ngu" => (
-                "ngu ngon",
-                "Ngủ ngon",
-                &[
-                    (12778, 100431),
-                    (11986, 46713),
-                    (11962, 46332),
-                    (11956, 46226),
-                    (11949, 46092),
-                    (11819, 44048),
-                    (11659, 41263),
-                    (10233, 19792),
-                ],
-            ),
-            "bye" | "byebye" | "good bye" | "goodbye" | "tam biet" | "tam biet nhe"
-            | "bibi" | "pp" => (
-                "tam biet",
-                "Tạm biệt",
-                &[
-                    (12045, 47622),
-                    (11986, 46710),
-                    (11969, 46452),
-                    (11960, 46294),
-                    (11956, 46225),
-                    (11949, 46100),
-                    (11901, 45345),
-                    (10233, 19791),
-                ],
-            ),
-            "wow" | "ngac nhien" | "hong" | "ao that" => (
-                "wow",
-                "Ngạc nhiên",
-                &[
-                    (11786, 43523),
-                    (11482, 38578),
-                    (11150, 34109),
-                    (10939, 30474),
-                    (10606, 25682),
-                    (10302, 21462),
-                    (10302, 21463),
-                    (10117, 17757),
-                ],
-            ),
-            "chuc mung" | "hpbd" | "sinh nhat" | "happy birthday" | "tet" => (
-                "chuc mung",
-                "Chúc mừng",
-                &[
-                    (12713, 99406),
-                    (12694, 99113),
-                    (12238, 49511),
-                    (12048, 47666),
-                    (12013, 47161),
-                    (11978, 46570),
-                    (11954, 46193),
-                    (10233, 19787),
-                ],
-            ),
-            "doi" | "doi bung" | "doi qua" | "an" | "an com" | "nhau" | "di nhau" | "cf"
-            | "cafe" | "ca phe" => (
-                "đói",
-                "Ăn uống",
-                &[
-                    (12778, 100422),
-                    (11819, 44039),
-                    (11454, 38361),
-                    (10939, 30489),
-                    (10799, 28642),
-                    (10786, 28362),
-                    (10655, 26307),
-                    (10653, 26271),
-                    (10242, 20065),
-                ],
-            ),
-            "ami" | "meo" | "meo ami" | "meo beo" | "cat" => (
-                "mèo",
-                "Mèo Ami",
-                &[
-                    (AMI_FAT_CAT_CATE_ID, 999001),
-                    (AMI_FAT_CAT_CATE_ID, 999002),
-                    (AMI_FAT_CAT_CATE_ID, 999003),
-                    (AMI_FAT_CAT_CATE_ID, 999004),
-                    (AMI_FAT_CAT_CATE_ID, 999005),
-                    (AMI_FAT_CAT_CATE_ID, 999006),
-                    (AMI_FAT_CAT_CATE_ID, 999007),
-                    (AMI_FAT_CAT_CATE_ID, 999008),
-                    (AMI_FAT_CAT_CATE_ID, 999009),
-                    (AMI_FAT_CAT_CATE_ID, 999010),
-                    (AMI_FAT_CAT_CATE_ID, 999011),
-                    (AMI_FAT_CAT_CATE_ID, 999012),
-                    (AMI_FAT_CAT_CATE_ID, 999013),
-                    (AMI_FAT_CAT_CATE_ID, 999014),
-                    (AMI_FAT_CAT_CATE_ID, 999015),
-                ],
-            ),
-            _ => return None,
-        },
-    };
-    let items = pairs
-        .iter()
-        .enumerate()
-        .map(|(idx, &(cate_id, sticker_id))| crate::chat::StickerItem {
-            sticker_id,
-            cate_id,
-            sticker_type: 7,
-            label: format!("{label_prefix} #{}", idx + 1),
-        })
-        .collect();
-    Some((api_kw, items))
-}
+use crate::app_core::model::stickers::{is_featured, preset_tab, send_command, store_picture, Pack, StickerTab};
+use crate::ui_core::message_text::sticker_address;
+use crate::ui_core::sticker_panel::{self, StickerPanel};
 
 impl ZaloGuiApp {
     pub(super) fn render_sticker_picker_popover(
@@ -874,24 +13,15 @@ impl ZaloGuiApp {
         is_group: bool,
         pal: &ThemePalette,
     ) {
-        if !self.sticker_store_attempted
-            && self.sticker_store_packs.is_empty()
-            && !self.sticker_store_loading
-        {
-            self.sticker_store_loading = true;
-            if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::FetchStickerStore);
-            }
-        }
-
+        self.stickers.want_store();
 
         let open_t = self.anim_bool(
             ui_ctx_or(ctx),
             Id::unique("sticker_picker_open_anim"),
-            self.sticker_picker_open,
+            self.stickers.open,
             0.14,
         );
-        if open_t <= 0.01 && !self.sticker_picker_open {
+        if open_t <= 0.01 && !self.stickers.open {
             self.sticker_picker_last_rect = None;
             return;
         }
@@ -899,7 +29,7 @@ impl ZaloGuiApp {
         let layout = compute_sticker_popover_layout(
             ctx.content_rect(),
             composer_rect,
-            self.sticker_picker_expanded,
+            self.stickers.expanded,
         );
         let y_offset = (1.0 - open_t) * 10.0;
         let anchor_pos = Pos2::new(layout.rect.left(), layout.rect.top() + y_offset);
@@ -935,8 +65,8 @@ impl ZaloGuiApp {
                         );
                         ui.add_space(1.0);
 
-                        let is_store_mode = self.sticker_tab == StickerTab::Store;
-                        let is_emoji_mode = self.sticker_tab == StickerTab::Emoji;
+                        let is_store_mode = self.stickers.tab == StickerTab::Store;
+                        let is_emoji_mode = self.stickers.tab == StickerTab::Emoji;
                         let footer_h = if !is_store_mode && !is_emoji_mode { 46.0 } else { 0.0 };
                         let body_h = (ui.available_height() - footer_h).max(120.0);
 
@@ -975,10 +105,10 @@ impl ZaloGuiApp {
         let actual_rect = area_resp.response.rect;
         self.sticker_picker_last_rect = Some(actual_rect);
 
-        if self.sticker_picker_open && ctx.input(|i| i.pointer.primary_pressed()) {
+        if self.stickers.open && ctx.input(|i| i.pointer.primary_pressed()) {
             if let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) {
                 if !actual_rect.contains(pos) && !toggle_btn_rect.contains(pos) {
-                    self.sticker_picker_open = false;
+                    self.stickers.open = false;
                 }
             }
         }
@@ -991,14 +121,14 @@ impl ZaloGuiApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let sticker_active = matches!(
-                        self.sticker_tab,
+                        self.stickers.tab,
                         StickerTab::Popular
                             | StickerTab::Onion
                             | StickerTab::Pack(_)
                             | StickerTab::Search
                     );
-                    let emoji_active = self.sticker_tab == StickerTab::Emoji;
-                    let store_active = self.sticker_tab == StickerTab::Store;
+                    let emoji_active = self.stickers.tab == StickerTab::Emoji;
+                    let store_active = self.stickers.tab == StickerTab::Store;
 
                     if sticker_mode_tab_btn(
                         ui,
@@ -1010,21 +140,21 @@ impl ZaloGuiApp {
                     .clicked()
                         && !sticker_active
                     {
-                        self.sticker_tab = StickerTab::Popular;
+                        self.stickers.back_to_stickers();
                     }
                     if sticker_mode_tab_btn(ui, lucide::SMILE, "Emoji", emoji_active, pal).clicked()
                     {
-                        self.sticker_tab = StickerTab::Emoji;
+                        self.stickers.tab = StickerTab::Emoji;
                     }
-                    let store_lbl = if self.sticker_store_packs.is_empty() {
+                    let store_lbl = if self.stickers.store.is_empty() {
                         "Kho nhãn".to_string()
                     } else {
-                        format!("Kho ({})", self.sticker_store_packs.len())
+                        format!("Kho ({})", self.stickers.store.len())
                     };
                     if sticker_mode_tab_btn(ui, lucide::STORE, &store_lbl, store_active, pal)
                         .clicked()
                     {
-                        self.sticker_tab = StickerTab::Store;
+                        self.stickers.tab = StickerTab::Store;
                     }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1054,7 +184,7 @@ impl ZaloGuiApp {
                             .on_hover_text_named("Đóng (Esc)")
                             .clicked()
                         {
-                            self.sticker_picker_open = false;
+                            self.stickers.open = false;
                             self.composer_focus_pending = true;
                         }
 
@@ -1070,7 +200,7 @@ impl ZaloGuiApp {
                         draw_expand_arrows_icon(
                             ui.painter(),
                             exp_rect.center(),
-                            self.sticker_picker_expanded,
+                            self.stickers.expanded,
                             if exp_resp.hovered() {
                                 pal.text_primary
                             } else {
@@ -1079,14 +209,14 @@ impl ZaloGuiApp {
                         );
                         if exp_resp
                             .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text_named(if self.sticker_picker_expanded {
+                            .on_hover_text_named(if self.stickers.expanded {
                                 "Thu gọn khung nhãn dán"
                             } else {
                                 "Mở rộng khung nhãn dán"
                             })
                             .clicked()
                         {
-                            self.sticker_picker_expanded = !self.sticker_picker_expanded;
+                            self.stickers.expanded = !self.stickers.expanded;
                         }
                     });
                 });
@@ -1101,7 +231,7 @@ impl ZaloGuiApp {
         is_group: bool,
         pal: &ThemePalette,
     ) {
-        let mut trigger_kw: Option<String> = None;
+        let mut search_now = false;
         let mut clear_search = false;
         let search_outer_w = ui.available_width();
 
@@ -1118,33 +248,23 @@ impl ZaloGuiApp {
                     let (ic_r, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
                     draw_lucide_icon(ui.painter(), ic_r.center(), lucide::SEARCH, 13.0, pal.text_muted);
 
-                    let has_q = !self.sticker_search_query.is_empty();
+                    let has_q = !self.stickers.query.is_empty();
                     let edit_w = (ui.available_width() - if has_q { 22.0 } else { 4.0 }).max(80.0);
-                    let te = egui::TextEdit::singleline(&mut self.sticker_search_query)
+                    let te = egui::TextEdit::singleline(&mut self.stickers.query)
                         .frame(PLAIN_TEXT_FRAME)
-                        .hint_text("Tìm nhãn dán (xin chào, cảm ơn, buồn…)")
+                        .hint_text(sticker_panel::SEARCH_HINT)
                         .text_color(pal.text_primary)
                         .font(role_font(TextRole::Label))
                         .desired_width(edit_w);
                     let resp = ui.add(te);
                     if resp.changed() {
                         self.last_sticker_search_edit_at = std::time::Instant::now();
-                        if self.sticker_search_query.trim().is_empty() {
-                            if self.sticker_tab == StickerTab::Search {
-                                self.sticker_tab = StickerTab::Popular;
-                            }
-                            self.sticker_search_results.clear();
-                            self.last_sticker_search_dispatched.clear();
-                            self.sticker_search_loading = false;
-                        } else {
-                            self.sticker_tab = StickerTab::Search;
-                        }
+                        self.stickers.query_typed(self.stickers.query.clone());
                     }
                     let enter = (resp.lost_focus() || resp.has_focus())
                         && ui.input(|i| i.key_pressed(Key::Enter));
-                    if enter && !self.sticker_search_query.trim().is_empty() {
-                        self.sticker_tab = StickerTab::Search;
-                        trigger_kw = Some(self.sticker_search_query.trim().to_string());
+                    if enter && !self.stickers.query.trim().is_empty() {
+                        search_now = true;
                     }
 
                     if has_q {
@@ -1177,106 +297,34 @@ impl ZaloGuiApp {
             });
 
         if clear_search {
-            self.sticker_search_query.clear();
-            self.sticker_search_results.clear();
-            self.last_sticker_search_dispatched.clear();
-            self.sticker_search_loading = false;
-            if self.sticker_tab == StickerTab::Search {
-                self.sticker_tab = StickerTab::Popular;
+            self.stickers.query_typed(String::new());
+        }
+        if self.stickers.unsearched().is_some() && !search_now {
+            let elapsed = self.last_sticker_search_edit_at.elapsed();
+            let debounce = sticker_panel::SEARCH_PAUSE;
+            search_now = elapsed >= debounce;
+            if !search_now {
+                ui.ctx().request_repaint_after(debounce - elapsed + Duration::from_millis(10));
             }
         }
-
-        let q_trimmed = self.sticker_search_query.trim().to_string();
-        if !q_trimmed.is_empty() {
-            if self.sticker_tab != StickerTab::Search {
-                self.sticker_tab = StickerTab::Search;
-            }
-            if trigger_kw.is_none() && q_trimmed != self.last_sticker_search_dispatched {
-                let elapsed = self.last_sticker_search_edit_at.elapsed();
-                let debounce = Duration::from_millis(200);
-                if elapsed >= debounce {
-                    trigger_kw = Some(q_trimmed);
-                } else {
-                    ui.ctx()
-                        .request_repaint_after(debounce - elapsed + Duration::from_millis(10));
-                }
-            }
-        }
-
-        if let Some(kw) = trigger_kw {
-            self.last_sticker_search_dispatched = kw.clone();
-            self.sticker_search_loading = true;
-            if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::SearchStickers { keyword: kw });
-            }
+        if search_now {
+            self.stickers.search();
+        } else if !self.stickers.query.trim().is_empty() {
+            self.stickers.tab = StickerTab::Search;
         }
 
         ui.add_space(6.0);
 
-        match self.sticker_tab {
+        match self.stickers.tab {
             StickerTab::Search => {
-                if self.sticker_search_query.trim().is_empty() {
-                    egui::ScrollArea::horizontal()
-                        .id_salt("sticker_search_quick_chips")
-                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 5.0;
-                                for chip in [
-                                    "xin chào",
-                                    "cảm ơn",
-                                    "haha",
-                                    "ok",
-                                    "yêu",
-                                    "buồn",
-                                    "cố lên",
-                                    "ngủ ngon",
-                                ] {
-                                    let btn = egui::Button::new(
-                                        RichText::new(chip).role(TextRole::Label).color(pal.text_secondary),
-                                    )
-                                    .fill(pal.bg_input_track)
-                                    .stroke(NO_BUTTON_OUTLINE)
-                                    .corner_radius(CornerRadius::same(11))
-                                    .min_size(Vec2::new(0.0, 24.0));
-                                    if ui
-                                        .add(btn)
-                                        .on_hover_cursor(CursorIcon::PointingHand)
-                                        .clicked()
-                                    {
-                                        self.sticker_search_query = chip.to_string();
-                                        self.last_sticker_search_dispatched = chip.to_string();
-                                        self.sticker_search_loading = true;
-                                        if let Some(tx) = WORKER_TX.get() {
-                                            let _ = tx.send(WorkerCmd::SearchStickers {
-                                                keyword: chip.to_string(),
-                                            });
-                                        }
-                                    }
-                                }
-                            });
-                        });
-                    ui.add_space(6.0);
-                }
-                let items = self.sticker_search_results.clone();
-                if self.sticker_search_loading {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(48.0);
-                        ui.spinner();
-                        ui.add_space(6.0);
-                        ui.label(
-                            RichText::new("Đang tìm nhãn dán phù hợp…")
-                                .role(TextRole::Label)
-                                .color(pal.text_muted),
-                        );
-                    });
+                let items = self.stickers.results.clone();
+                if self.stickers.searching {
+                    render_loading_note(ui, sticker_panel::SEARCHING, pal);
                 } else if items.is_empty() {
                     ui.vertical_centered(|ui| {
                         ui.add_space(48.0);
                         ui.label(
-                            RichText::new(
-                                "Nhập từ khóa hoặc chọn gợi ý phía trên để tìm nhãn dán Zalo.",
-                            )
+                            RichText::new(sticker_panel::NOTHING_FOUND)
                             .role(TextRole::Label)
                             .color(pal.text_muted),
                         );
@@ -1293,22 +341,9 @@ impl ZaloGuiApp {
                 }
             }
             StickerTab::Popular | StickerTab::Onion => {
-                let (title, presets) = if self.sticker_tab == StickerTab::Popular {
-                    ("Phổ biến", POPULAR_STICKERS)
-                } else {
-                    ("Củ hành", ONION_STICKERS)
-                };
-                render_pack_subheader(ui, title, presets.len(), false, pal);
+                let Some((title, items)) = preset_tab(self.stickers.tab) else { return };
+                render_pack_subheader(ui, title, items.len(), false, pal);
                 ui.add_space(4.0);
-                let items: Vec<crate::chat::StickerItem> = presets
-                    .iter()
-                    .map(|p| crate::chat::StickerItem {
-                        sticker_id: p.sticker_id,
-                        cate_id: p.cate_id,
-                        sticker_type: p.sticker_type,
-                        label: p.label.to_string(),
-                    })
-                    .collect();
                 self.render_sticker_items_grid_columns(
                     ui,
                     &items,
@@ -1319,83 +354,23 @@ impl ZaloGuiApp {
                 );
             }
             StickerTab::Pack(cid) => {
-                let pack_name = self
-                    .pinned_sticker_packs
-                    .iter()
-                    .find(|(id, _)| *id == cid)
-                    .map(|(_, n)| n.clone())
-                    .unwrap_or_else(|| format!("Bộ #{cid}"));
-                let is_builtin_pack = FEATURED_PACK_TABS.iter().any(|&(id, _)| id == cid);
-                if let Some(items) = self.sticker_pack_items.get(&cid).cloned() {
-                    if render_pack_subheader(ui, &pack_name, items.len(), !is_builtin_pack, pal) {
-                        self.pinned_sticker_packs.retain(|(id, _)| *id != cid);
-                        self.sticker_tab = StickerTab::Popular;
-                        return;
-                    }
+                let pack_name = self.stickers.pack_name(cid);
+                let (items, loading) = match self.stickers.pack(cid) {
+                    Pack::Ready(items) => (items.to_vec(), false),
+                    Pack::Loading => (Vec::new(), true),
+                    Pack::Failed => (Vec::new(), false),
+                };
+                if render_pack_subheader(ui, &pack_name, items.len(), !is_featured(cid), pal) {
+                    self.stickers.remove_pack(cid);
+                    return;
+                }
+                if !items.is_empty() {
                     ui.add_space(4.0);
-                    self.render_sticker_items_grid_columns(
-                        ui,
-                        &items,
-                        layout,
-                        thread_id,
-                        is_group,
-                        pal,
-                    );
-                } else if self.loading_sticker_packs.contains(&cid) {
-                    if render_pack_subheader(ui, &pack_name, 0, !is_builtin_pack, pal) {
-                        self.pinned_sticker_packs.retain(|(id, _)| *id != cid);
-                        self.sticker_tab = StickerTab::Popular;
-                        return;
-                    }
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(48.0);
-                        ui.spinner();
-                        ui.add_space(6.0);
-                        ui.label(
-                            RichText::new("Đang tải bộ nhãn dán từ máy chủ Zalo…")
-                                .role(TextRole::Label)
-                                .color(pal.text_muted),
-                        );
-                    });
-                } else {
-                    if render_pack_subheader(ui, &pack_name, 0, !is_builtin_pack, pal) {
-                        self.pinned_sticker_packs.retain(|(id, _)| *id != cid);
-                        self.sticker_tab = StickerTab::Popular;
-                        return;
-                    }
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(40.0);
-                        ui.label(
-                            RichText::new("Không tải được bộ nhãn dán này.")
-                                .role(TextRole::Label)
-                                .color(pal.text_muted),
-                        );
-                        ui.add_space(8.0);
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new(format!("{} Thử tải lại", lucide::REFRESH))
-                                        .role(TextRole::Label)
-                                        .color(pal.text_primary),
-                                )
-                                .fill(pal.bg_input)
-                                .stroke(Stroke::new(1.0_f32, pal.border))
-                                .corner_radius(CornerRadius::same(8)),
-                            )
-                            .on_hover_cursor(CursorIcon::PointingHand)
-                            .clicked()
-                        {
-                            self.failed_sticker_packs.remove(&cid);
-                            if self.loading_sticker_packs.insert(cid) {
-                                if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::FetchStickerPack {
-                                        cate_id: cid,
-                                        name: pack_name,
-                                    });
-                                }
-                            }
-                        }
-                    });
+                    self.render_sticker_items_grid_columns(ui, &items, layout, thread_id, is_group, pal);
+                } else if loading {
+                    render_loading_note(ui, sticker_panel::PACK_LOADING, pal);
+                } else if render_retry_note(ui, sticker_panel::PACK_FAILED, "Thử tải lại", pal) {
+                    self.stickers.retry_pack(cid);
                 }
             }
             StickerTab::Store | StickerTab::Emoji => {}
@@ -1430,12 +405,12 @@ impl ZaloGuiApp {
                             13.0,
                             pal.text_muted,
                         );
-                        let has_q = !self.sticker_store_filter.is_empty();
+                        let has_q = !self.stickers.store_filter.is_empty();
                         let edit_w = (ui.available_width() - if has_q { 22.0 } else { 4.0 }).max(60.0);
                         ui.add(
-                            egui::TextEdit::singleline(&mut self.sticker_store_filter)
+                            egui::TextEdit::singleline(&mut self.stickers.store_filter)
                                 .frame(PLAIN_TEXT_FRAME)
-                                .hint_text("Tìm trong kho nhãn dán Zalo (VD: Zapy, Mèo, Tết…)")
+                                .hint_text(sticker_panel::STORE_HINT)
                                 .text_color(pal.text_primary)
                                 .font(role_font(TextRole::Label))
                                 .desired_width(edit_w),
@@ -1458,7 +433,7 @@ impl ZaloGuiApp {
                                 .on_hover_cursor(CursorIcon::PointingHand)
                                 .clicked()
                             {
-                                self.sticker_store_filter.clear();
+                                self.stickers.store_filter.clear();
                             }
                         }
                     });
@@ -1488,74 +463,27 @@ impl ZaloGuiApp {
                 .on_hover_text_named("Tải lại kho nhãn dán")
                 .clicked()
             {
-                self.sticker_store_loading = true;
-                self.sticker_store_attempted = true;
-                if let Some(tx) = WORKER_TX.get() {
-                    let _ = tx.send(WorkerCmd::FetchStickerStore);
-                }
+                self.stickers.fetch_store();
             }
         });
         ui.add_space(8.0);
 
-        if self.sticker_store_loading && self.sticker_store_packs.is_empty() {
-            ui.vertical_centered(|ui| {
-                ui.add_space(48.0);
-                ui.spinner();
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new("Đang tải danh mục Kho Nhãn Dán Zalo…")
-                        .role(TextRole::Label)
-                        .color(pal.text_muted),
-                );
-            });
-            return;
-        }
-        if self.sticker_store_packs.is_empty() {
-            ui.vertical_centered(|ui| {
-                ui.add_space(40.0);
-                ui.label(
-                    RichText::new("Không tải được danh mục Kho Nhãn Dán Zalo.")
-                        .role(TextRole::Label)
-                        .color(pal.text_muted),
-                );
-                ui.add_space(8.0);
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new(format!("{} Thử tải lại kho", lucide::REFRESH))
-                                .role(TextRole::Label)
-                                .color(pal.text_primary),
-                        )
-                        .fill(pal.bg_input)
-                        .stroke(Stroke::new(1.0_f32, pal.border))
-                        .corner_radius(CornerRadius::same(8)),
-                    )
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    self.sticker_store_loading = true;
-                    if let Some(tx) = WORKER_TX.get() {
-                        let _ = tx.send(WorkerCmd::FetchStickerStore);
-                    }
-                }
-            });
+        if self.stickers.store.is_empty() {
+            if self.stickers.store_loading {
+                render_loading_note(ui, sticker_panel::STORE_LOADING, pal);
+            } else if render_retry_note(ui, sticker_panel::STORE_FAILED, "Thử tải lại kho", pal) {
+                self.stickers.fetch_store();
+            }
             return;
         }
 
-        let q = self.sticker_store_filter.trim().to_lowercase();
-        let packs_snapshot: Vec<crate::chat::StickerPackInfo> = self
-            .sticker_store_packs
-            .iter()
-            .filter(|p| q.is_empty() || p.name.to_lowercase().contains(&q))
-            .take(120)
-            .cloned()
-            .collect();
+        let packs_snapshot = self.stickers.shown_store();
 
         if packs_snapshot.is_empty() {
             ui.vertical_centered(|ui| {
                 ui.add_space(40.0);
                 ui.label(
-                    RichText::new("Không tìm thấy bộ nhãn phù hợp.")
+                    RichText::new(sticker_panel::NO_PACK_FOUND)
                         .role(TextRole::Label)
                         .color(pal.text_muted),
                 );
@@ -1564,11 +492,8 @@ impl ZaloGuiApp {
         }
 
         let inner_w = ui.available_width().max(200.0);
-        let store_cols: usize = if popover_w >= 490.0 { 2 } else { 1 };
         let gap = 8.0_f32;
-        let card_w = ((inner_w - gap * (store_cols.saturating_sub(1) as f32) - 8.0)
-            / store_cols as f32)
-            .max(160.0);
+        let (store_cols, card_w) = sticker_panel::store_grid(popover_w, inner_w, gap);
 
         let mut open_pack: Option<(u64, String)> = None;
         egui::ScrollArea::vertical()
@@ -1580,15 +505,11 @@ impl ZaloGuiApp {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = gap;
                         for pack in row {
-                            let icon_key = format!("pack_ic_{}", pack.id);
-                            if !pack.icon_url.is_empty() {
-                                self.request_sticker_image(
-                                    icon_key.clone(),
-                                    pack.icon_url.clone(),
-                                );
+                            let (icon_key, icon_url) = store_picture(pack);
+                            if !icon_url.is_empty() {
+                                self.request_sticker_image(icon_key.clone(), icon_url);
                             }
-                            let is_pinned =
-                                self.pinned_sticker_packs.iter().any(|(id, _)| *id == pack.id);
+                            let is_pinned = self.stickers.is_pinned(pack.id);
 
                             let (card_rect, card_resp) =
                                 ui.allocate_exact_size(Vec2::new(card_w, 56.0), Sense::click());
@@ -1671,21 +592,7 @@ impl ZaloGuiApp {
             });
 
         if let Some((cid, pname)) = open_pack {
-            if !self.pinned_sticker_packs.iter().any(|(id, _)| *id == cid) {
-                self.pinned_sticker_packs.insert(0, (cid, pname.clone()));
-            }
-            self.sticker_tab = StickerTab::Pack(cid);
-            if !self.sticker_pack_items.contains_key(&cid)
-                && !self.failed_sticker_packs.contains(&cid)
-                && self.loading_sticker_packs.insert(cid)
-            {
-                if let Some(tx) = WORKER_TX.get() {
-                    let _ = tx.send(WorkerCmd::FetchStickerPack {
-                        cate_id: cid,
-                        name: pname,
-                    });
-                }
-            }
+            self.stickers.open_pack(cid, pname);
         }
     }
 
@@ -1696,8 +603,8 @@ impl ZaloGuiApp {
         pal: &ThemePalette,
     ) {
         let active_cat = self
-            .sticker_emoji_category
-            .min(EMOJI_CATEGORIES.len().saturating_sub(1));
+            .stickers.emoji_category
+            .min(sticker_panel::EMOJI_CATEGORIES.len().saturating_sub(1));
 
         egui::ScrollArea::horizontal()
             .id_salt("sticker_emoji_cat_scroll")
@@ -1705,7 +612,7 @@ impl ZaloGuiApp {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
-                    for (idx, &(cat_name, _)) in EMOJI_CATEGORIES.iter().enumerate() {
+                    for (idx, &(cat_name, _)) in sticker_panel::EMOJI_CATEGORIES.iter().enumerate() {
                         let is_sel = idx == active_cat;
                         let btn = egui::Button::new(
                             RichText::new(cat_name)
@@ -1722,26 +629,17 @@ impl ZaloGuiApp {
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked()
                         {
-                            self.sticker_emoji_category = idx;
+                            self.stickers.emoji_category = idx;
                         }
                     }
                 });
             });
 
         ui.add_space(6.0);
-        let (_, emojis) = EMOJI_CATEGORIES[active_cat];
+        let (_, emojis) = sticker_panel::EMOJI_CATEGORIES[active_cat];
         let inner_w = ui.available_width().max(180.0);
-        let cols: usize = if popover_w >= 490.0 {
-            10
-        } else if popover_w >= 330.0 {
-            8
-        } else {
-            6
-        };
         let gap = 4.0_f32;
-        let cell_side =
-            ((inner_w - gap * (cols.saturating_sub(1) as f32) - 8.0) / cols as f32)
-                .clamp(32.0, 44.0);
+        let (cols, cell_side) = sticker_panel::emoji_grid(popover_w, inner_w, gap);
 
         let mut picked_emoji: Option<&'static str> = None;
         egui::ScrollArea::vertical()
@@ -1806,7 +704,7 @@ impl ZaloGuiApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
 
-                    let pop_active = self.sticker_tab == StickerTab::Popular;
+                    let pop_active = self.stickers.tab == StickerTab::Popular;
                     let (pop_r, pop_resp) =
                         ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
                     if pop_active {
@@ -1832,7 +730,7 @@ impl ZaloGuiApp {
                         .on_hover_text_named("Nhãn dán phổ biến")
                         .clicked()
                     {
-                        self.sticker_tab = StickerTab::Popular;
+                        self.stickers.open_tab(StickerTab::Popular);
                     }
 
                     let (left_r, left_resp) =
@@ -1858,7 +756,7 @@ impl ZaloGuiApp {
 
                     let scroll_w = (ui.available_width() - 62.0).max(60.0);
                     let pending_dock_delta = std::mem::take(&mut self.sticker_dock_scroll_delta);
-                    let pinned_snapshot = self.pinned_sticker_packs.clone();
+                    let pinned_snapshot = self.stickers.pinned.clone();
                     let wheel_y = ui.input(|i| i.smooth_scroll_delta.y);
 
                     egui::ScrollArea::horizontal()
@@ -1878,12 +776,13 @@ impl ZaloGuiApp {
                                 ui.scroll_with_delta(Vec2::new(wheel_y, 0.0));
                             }
 
+                            ui.spacing_mut().interact_size.y = 34.0;
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
 
-                                let onion_active = self.sticker_tab == StickerTab::Onion;
-                                let onion_key = "stk_0_1".to_string();
-                                self.request_sticker_image(onion_key.clone(), sticker_thumb_url(0, 1));
+                                let onion_active = self.stickers.tab == StickerTab::Onion;
+                                let (onion_key, onion_url) = sticker_address(0, 1);
+                                self.request_sticker_image(onion_key.clone(), onion_url);
                                 let (on_r, on_resp) =
                                     ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
                                 paint_dock_pack_tile(
@@ -1902,14 +801,15 @@ impl ZaloGuiApp {
                                     .on_hover_text_named("Củ hành (30)")
                                     .clicked()
                                 {
-                                    self.sticker_tab = StickerTab::Onion;
+                                    self.stickers.open_tab(StickerTab::Onion);
                                 }
 
                                 for (cid, pname) in pinned_snapshot {
                                     let tab = StickerTab::Pack(cid);
-                                    let active = self.sticker_tab == tab;
-                                    let (thumb_key, thumb_url) = self.resolve_pack_thumb(cid);
-                                    if let (Some(k), Some(u)) = (thumb_key.clone(), thumb_url) {
+                                    let active = self.stickers.tab == tab;
+                                    let thumb = self.stickers.pack_picture(cid);
+                                    let thumb_key = thumb.as_ref().map(|(key, _)| key.clone());
+                                    if let Some((k, u)) = thumb {
                                         self.request_sticker_image(k, u);
                                     }
                                     let tex = thumb_key
@@ -1936,18 +836,7 @@ impl ZaloGuiApp {
                                         .on_hover_text_named(&pname)
                                         .clicked()
                                     {
-                                        self.sticker_tab = tab;
-                                        if !self.sticker_pack_items.contains_key(&cid)
-                                            && !self.failed_sticker_packs.contains(&cid)
-                                            && self.loading_sticker_packs.insert(cid)
-                                        {
-                                            if let Some(tx) = WORKER_TX.get() {
-                                                let _ = tx.send(WorkerCmd::FetchStickerPack {
-                                                    cate_id: cid,
-                                                    name: pname,
-                                                });
-                                            }
-                                        }
+                                        self.stickers.open_pack(cid, pname);
                                     }
                                 }
                             });
@@ -1974,7 +863,7 @@ impl ZaloGuiApp {
                         self.sticker_dock_scroll_delta = -140.0;
                     }
 
-                    let store_active = self.sticker_tab == StickerTab::Store;
+                    let store_active = self.stickers.tab == StickerTab::Store;
                     let (add_r, add_resp) =
                         ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
                     if store_active || add_resp.hovered() {
@@ -1996,28 +885,10 @@ impl ZaloGuiApp {
                         .on_hover_text_named("Mở Kho Nhãn Dán Zalo")
                         .clicked()
                     {
-                        self.sticker_tab = StickerTab::Store;
+                        self.stickers.tab = StickerTab::Store;
                     }
                 });
             });
-    }
-
-    fn resolve_pack_thumb(&self, cate_id: u64) -> (Option<String>, Option<String>) {
-        if let Some(pack) = self.sticker_store_packs.iter().find(|p| p.id == cate_id) {
-            if !pack.icon_url.is_empty() {
-                return (Some(format!("pack_ic_{cate_id}")), Some(pack.icon_url.clone()));
-            }
-        }
-        if let Some(first) = self
-            .sticker_pack_items
-            .get(&cate_id)
-            .and_then(|items| items.first())
-        {
-            let key = format!("stk_{}_{}", first.cate_id, first.sticker_id);
-            let url = sticker_thumb_url(first.cate_id, first.sticker_id);
-            return (Some(key), Some(url));
-        }
-        (None, None)
     }
 
     fn render_sticker_items_grid_columns(
@@ -2043,8 +914,7 @@ impl ZaloGuiApp {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = gap;
                         for item in row {
-                            let key = format!("stk_{}_{}", item.cate_id, item.sticker_id);
-                            let url = sticker_thumb_url(item.cate_id, item.sticker_id);
+                            let (key, url) = sticker_address(item.cate_id, item.sticker_id);
                             self.request_sticker_image(key.clone(), url);
 
                             let (cell_rect, cell_resp) =
@@ -2085,17 +955,10 @@ impl ZaloGuiApp {
 
         let send_choice = if send_choice.is_some() && self.send_gate_closed() { None } else { send_choice };
         if let Some(item) = send_choice {
-            self.sticker_picker_open = false;
+            self.stickers.open = false;
             self.composer_focus_pending = true;
             if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::SendSticker {
-                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                    to_id: thread_id.to_string(),
-                    sticker_id: item.sticker_id,
-                    cate_id: item.cate_id,
-                    sticker_type: item.sticker_type,
-                    is_group,
-                });
+                let _ = tx.send(send_command(self.stamp(), thread_id, is_group, &item));
             }
         }
     }
@@ -2106,125 +969,27 @@ impl ZaloGuiApp {
         &mut self,
         ctx: &egui::Context,
     ) -> Vec<crate::chat::StickerItem> {
-        if !self.settings.suggest_stickers_while_typing
-            || !self.settings.enable_sticker_keyword_search
-        {
-            self.acct.composer.composer_sticker_selected = None;
-            return Vec::new();
-        }
         if self.acct.composer.input_message != self.last_composer_text {
             self.last_composer_text = self.acct.composer.input_message.clone();
             self.last_composer_edit_at = std::time::Instant::now();
             self.acct.composer.composer_sticker_selected = None;
         }
-
-        let trimmed = self.acct.composer.input_message.trim();
-        if trimmed.is_empty() {
-            self.dismissed_sticker_suggest_for.clear();
-            self.acct.composer.composer_sticker_selected = None;
-            return Vec::new();
-        }
-        if trimmed.contains('\n')
-            || trimmed.starts_with('#')
-            || trimmed.starts_with('@')
-            || trimmed.starts_with('/')
-            || trimmed.split_whitespace().count() > 5
-            || trimmed.chars().count() > 36
-        {
-            self.acct.composer.composer_sticker_selected = None;
-            return Vec::new();
-        }
-        if self.dismissed_sticker_suggest_for == trimmed {
-            return Vec::new();
-        }
-
-        let has_alpha = trimmed.chars().any(|c| c.is_alphabetic());
-        let low = crate::chat::normalize_sticker_keyword(trimmed);
-        let folded = fold_vn_search(&low);
-        let instant_match = instant_contextual_stickers(trimmed);
-        let word_count = low.split_whitespace().count();
-        let char_count = low.chars().count();
-        let digit_count = low.chars().filter(|c| c.is_ascii_digit()).count();
-        let is_url_like = low.contains("://")
-            || low.starts_with("www.")
-            || low.contains(".com")
-            || low.contains(".vn")
-            || low.contains(".net");
-
-        let query_kw = if !has_alpha {
-            // Pure emoji / emoticon (`:)`, `🙂`, `😂`, `....`, `???`) -> map to canonical emotion keyword
-            instant_match
-                .as_ref()
-                .map(|(api_kw, _)| (*api_kw).to_string())
-        } else if !is_url_like
-            && digit_count <= 2
-            && (1..=5).contains(&word_count)
-            && (2..=32).contains(&char_count)
-        {
-            // Alphabetic Vietnamese/English chat input: query the exact normalized phrase
-            // so Zalo's live `/suggest/stickers` + `/search` APIs return specific stickers
-            // for `"khóc"`, `"nhớ"`, `"cố lên"`, `"mệt quá"`, `"đi chơi"`, `"trà sữa"`, etc.
-            Some(low.clone())
-        } else if let Some((api_kw, _)) = &instant_match {
-            Some((*api_kw).to_string())
-        } else if self.sticker_suggest_keywords.contains(&low) {
-            Some(low.clone())
-        } else if !folded.is_empty() && self.sticker_suggest_keywords.contains(&folded) {
-            Some(folded)
-        } else {
-            None
-        };
-
-        let Some(kw) = query_kw else {
-            self.acct.composer.composer_sticker_selected = None;
-            return Vec::new();
-        };
-
-        // Debounce alphabetic typing by 145ms before firing network requests so Vietnamese
-        // Telex/VNI composition (`b-u-o-o-n-f` -> `"buồn"`) completes cleanly without API spam,
-        // while already-cached keywords and pure emojis/emoticons render at 0ms.
-        let already_cached = self.composer_sticker_cache.contains_key(&kw);
-        if has_alpha && !already_cached {
+        // Picking one would replace the edited text.
+        let suggested = if self.settings.suggests_stickers() && self.acct.composer.editing_message.is_none() {
             let elapsed = self.last_composer_edit_at.elapsed();
-            let debounce = Duration::from_millis(145);
-            if elapsed < debounce {
-                ctx.request_repaint_after(debounce - elapsed + Duration::from_millis(8));
-                return Vec::new();
+            let pause = sticker_panel::SUGGEST_PAUSE;
+            let suggested = self.stickers.suggest(&self.acct.composer.input_message, elapsed >= pause);
+            if suggested.waits {
+                ctx.request_repaint_after(pause.saturating_sub(elapsed) + Duration::from_millis(8));
             }
+            suggested.items
+        } else {
+            Vec::new()
+        };
+        if suggested.is_empty() {
+            self.acct.composer.composer_sticker_selected = None;
         }
-
-        if !already_cached && self.composer_sticker_loading.insert(kw.clone()) {
-            if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::SuggestComposerStickers {
-                    keyword: kw.clone(),
-                });
-            }
-        }
-
-        const EXCLUDED_PACKS: &[u64] = &[
-            0, 50, 10788, 11190, 11984, 11998, 12002, 12003, 12024, 12658,
-        ];
-        let mut out: Vec<crate::chat::StickerItem> = Vec::new();
-        let mut seen = HashSet::new();
-
-        // Prioritize live Zalo API stickers first once loaded; use curated presets as instant 0ms
-        // fallback while the live query is in flight or to top up sparse results.
-        if let Some(api_items) = self.composer_sticker_cache.get(&kw) {
-            for it in api_items.iter().take(18) {
-                if !EXCLUDED_PACKS.contains(&it.cate_id) && seen.insert(it.sticker_id) {
-                    out.push(it.clone());
-                }
-            }
-        }
-        if let Some((_, preset_items)) = instant_match {
-            for it in preset_items {
-                if !EXCLUDED_PACKS.contains(&it.cate_id) && seen.insert(it.sticker_id) {
-                    out.push(it);
-                }
-            }
-        }
-        out.truncate(16);
-        out
+        suggested
     }
 
     /// Render the floating contextual sticker suggestion popover (`egui::Area`) anchored directly
@@ -2239,7 +1004,7 @@ impl ZaloGuiApp {
         pal: &ThemePalette,
     ) {
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.dismissed_sticker_suggest_for = self.acct.composer.input_message.trim().to_string();
+            self.stickers.dismiss(&self.acct.composer.input_message);
             self.acct.composer.composer_sticker_selected = None;
             self.composer_focus_pending = true;
             return;
@@ -2252,7 +1017,7 @@ impl ZaloGuiApp {
         let mut send_item: Option<crate::chat::StickerItem> = None;
         let mut dismiss_clicked = false;
         let mut open_search_clicked = false;
-        let is_loading_live = !self.composer_sticker_loading.is_empty();
+        let is_loading_live = self.stickers.is_suggesting();
         let selected_idx = self.acct.composer.composer_sticker_selected;
 
         egui::Area::new(Id::unique("zalo_contextual_sticker_popover"))
@@ -2297,12 +1062,7 @@ impl ZaloGuiApp {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 10.0;
                                         for (idx, item) in items.iter().enumerate() {
-                                            let key = format!(
-                                                "stk_{}_{}",
-                                                item.cate_id, item.sticker_id
-                                            );
-                                            let url =
-                                                sticker_thumb_url(item.cate_id, item.sticker_id);
+                                            let (key, url) = sticker_address(item.cate_id, item.sticker_id);
 
                                             self.request_sticker_image(key.clone(), url);
 
@@ -2449,45 +1209,28 @@ impl ZaloGuiApp {
             });
 
         if open_search_clicked {
-            let q = crate::chat::normalize_sticker_keyword(self.acct.composer.input_message.trim());
-            if !q.is_empty() {
-                self.sticker_picker_open = true;
-                self.sticker_tab = StickerTab::Search;
-                self.sticker_search_query = q.clone();
-                self.last_sticker_search_dispatched = q.clone();
-                self.sticker_search_loading = true;
-                if let Some(tx) = WORKER_TX.get() {
-                    let _ = tx.send(WorkerCmd::SearchStickers { keyword: q });
-                }
-            }
+            self.stickers.search_typed(&self.acct.composer.input_message);
         }
         if dismiss_clicked {
-            self.dismissed_sticker_suggest_for = self.acct.composer.input_message.trim().to_string();
+            self.stickers.dismiss(&self.acct.composer.input_message);
             self.acct.composer.composer_sticker_selected = None;
             self.composer_focus_pending = true;
         }
         let send_item = if send_item.is_some() && self.send_gate_closed() { None } else { send_item };
         if let Some(chosen) = send_item {
             self.acct.composer.input_message.clear();
-            self.dismissed_sticker_suggest_for.clear();
+            self.stickers.forget_dismissed();
             self.acct.composer.composer_sticker_selected = None;
             self.composer_focus_pending = true;
             if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::SendSticker {
-                    origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                    to_id: thread_id.to_string(),
-                    sticker_id: chosen.sticker_id,
-                    cate_id: chosen.cate_id,
-                    sticker_type: chosen.sticker_type,
-                    is_group,
-                });
+                let _ = tx.send(send_command(self.stamp(), thread_id, is_group, &chosen));
             }
         }
     }
 
 
     pub(super) fn sticker_tab_salt(&self) -> u64 {
-        match self.sticker_tab {
+        match self.stickers.tab {
             StickerTab::Popular => 1,
             StickerTab::Onion => 2,
             StickerTab::Search => 3,
@@ -2513,53 +1256,41 @@ pub(super) fn compute_sticker_popover_layout(
     composer_rect: Rect,
     expanded: bool,
 ) -> StickerPopoverLayout {
-    let max_w = (screen_rect.width() - 16.0).max(260.0);
-    let target_w: f32 = if expanded { 540.0 } else { 384.0 };
-    let width = target_w.min(max_w);
-
-    let max_h = (composer_rect.top() - screen_rect.top() - 50.0).max(220.0);
-    let target_h: f32 = if expanded { 468.0 } else { 408.0 };
-    let height = target_h.min(max_h);
-
-    let min_left = screen_rect.left() + 8.0;
-    let max_left = (screen_rect.right() - 8.0 - width).max(min_left);
-    let left = composer_rect.left().clamp(min_left, max_left);
-
-    let min_top = screen_rect.top() + 44.0;
-    let top = (composer_rect.top() - 6.0 - height).max(min_top);
-    let rect = Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, height));
-
-    let inner_grid_w = (width - 28.0).max(180.0);
-    let grid_gap = 8.0_f32;
-    let cols: usize = if width >= 490.0 {
-        6
-    } else if width >= 330.0 {
-        4
-    } else {
-        3
-    };
-    let cell_max = 82.0_f32;
-    let raw_cell = (inner_grid_w - grid_gap * (cols.saturating_sub(1) as f32) - 8.0) / (cols as f32);
-    let cell_size = raw_cell.clamp(52.0_f32.min(cell_max), cell_max);
-
+    let screen = (screen_rect.width(), screen_rect.height());
+    let composer = composer_rect.left_top() - screen_rect.min;
+    let panel = StickerPanel::fit(screen, (composer.x, composer.y), expanded);
+    let corner = screen_rect.min + Vec2::new(panel.left, panel.top);
     StickerPopoverLayout {
-        rect,
-        cols,
-        cell_size,
-        grid_gap,
+        rect: Rect::from_min_size(corner, Vec2::new(panel.width, panel.height)),
+        cols: panel.cols,
+        cell_size: panel.cell,
+        grid_gap: panel.gap,
     }
 }
 
-fn sticker_thumb_url(cate_id: u64, sticker_id: u64) -> String {
-    if cate_id == 0 && (1..=30).contains(&sticker_id) {
-        format!(
-            "https://stc-chat.zdn.vn/images/stickers/default/thumb/{sticker_id}.png"
-        )
-    } else {
-        format!(
-            "https://api.zaloapp.com/api/emoticon/sticker/webpc?eid={sticker_id}&size=130"
-        )
-    }
+fn render_loading_note(ui: &mut egui::Ui, text: &str, pal: &ThemePalette) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(48.0);
+        ui.spinner();
+        ui.add_space(6.0);
+        ui.label(RichText::new(text).role(TextRole::Label).color(pal.text_muted));
+    });
+}
+
+/// Say that something did not load. Returns whether to try again.
+fn render_retry_note(ui: &mut egui::Ui, text: &str, retry: &str, pal: &ThemePalette) -> bool {
+    let clicked = ui.vertical_centered(|ui| {
+        ui.add_space(40.0);
+        ui.label(RichText::new(text).role(TextRole::Label).color(pal.text_muted));
+        ui.add_space(8.0);
+        let label = RichText::new(format!("{} {retry}", lucide::REFRESH)).role(TextRole::Label).color(pal.text_primary);
+        let button = egui::Button::new(label)
+            .fill(pal.bg_input)
+            .stroke(Stroke::new(1.0_f32, pal.border))
+            .corner_radius(CornerRadius::same(8));
+        ui.add(button).on_hover_cursor(CursorIcon::PointingHand).clicked()
+    });
+    clicked.inner
 }
 
 fn ui_ctx_or(ctx: &egui::Context) -> &egui::Context {
@@ -2741,85 +1472,5 @@ fn draw_expand_arrows_icon(painter: &egui::Painter, center: Pos2, expanded: bool
             [Pos2::new(center.x - d, center.y + 1.5), Pos2::new(center.x - d, center.y + d)],
             s,
         );
-    }
-}
-
-const EMOJI_CATEGORIES: &[(&str, &[&str])] = &[
-    (
-        "Cảm xúc",
-        &[
-            "😀", "😃", "😄", "😁", "😆", "😅", "😂", "🤣",
-            "😊", "😇", "🙂", "🙃", "😉", "😌", "😍", "🥰",
-            "😘", "😗", "😙", "😋", "😛", "😜", "🤪", "🤨",
-            "🧐", "🤓", "😎", "🥳", "😏", "😒", "😞", "😔",
-            "😢", "😭", "😡", "🤔",
-        ],
-    ),
-    (
-        "Cử chỉ & Tim",
-        &[
-            "👍", "👎", "👌", "✌️", "🤞", "🤟", "🤘", "👏",
-            "🙌", "🙏", "🤝", "👋", "💪", "🫡", "🫶", "❤️",
-            "🧡", "💛", "💚", "💙", "💜", "🔥", "✨", "💯",
-        ],
-    ),
-    (
-        "Động vật & Đồ ăn",
-        &[
-            "🐱", "🐶", "🐭", "🐹", "🐰", "🦊", "🐻", "🐼",
-            "🐸", "🐥", "🌸", "🌹", "🍀", "🌈", "☕", "🧋",
-            "🍺", "🍰", "🍕", "🍜", "🍙", "🍓", "🍉", "🍊",
-        ],
-    ),
-    (
-        "Công việc",
-        &[
-            "✅", "❌", "⭐", "🎉", "🎊", "🚀", "💡", "📌",
-            "📎", "📝", "📅", "⏰", "💻", "📱", "🎧", "📷",
-            "🔍", "🔒", "🔔", "💬", "⚡", "🏆", "🎯", "💼",
-        ],
-    ),
-];
-
-#[cfg(test)]
-mod sticker_popover_layout_tests {
-    use super::compute_sticker_popover_layout;
-    use eframe::egui::{Pos2, Rect, Vec2};
-
-    #[test]
-    fn compact_layout_uses_4_cols_inside_standard_window() {
-        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1020.0, 700.0));
-        let composer = Rect::from_min_size(Pos2::new(362.0, 616.0), Vec2::new(658.0, 84.0));
-        let layout = compute_sticker_popover_layout(screen, composer, false);
-        assert_eq!(layout.cols, 4);
-        assert!(layout.rect.bottom() <= composer.top());
-        assert!(layout.rect.left() >= screen.left() + 8.0);
-        assert!(layout.rect.right() <= screen.right() - 8.0);
-        assert!(layout.rect.top() >= screen.top() + 44.0);
-    }
-
-    #[test]
-    fn expanded_layout_uses_6_cols_and_grows_within_screen() {
-        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1020.0, 700.0));
-        let composer = Rect::from_min_size(Pos2::new(362.0, 616.0), Vec2::new(658.0, 84.0));
-        let compact = compute_sticker_popover_layout(screen, composer, false);
-        let expanded = compute_sticker_popover_layout(screen, composer, true);
-        assert_eq!(expanded.cols, 6);
-        assert!(expanded.rect.width() > compact.rect.width());
-        assert!(expanded.rect.height() >= compact.rect.height());
-        assert!(expanded.rect.right() <= screen.right() - 8.0);
-        assert!(expanded.rect.top() >= screen.top() + 44.0);
-    }
-
-    #[test]
-    fn narrow_pane_layout_never_clips_or_overflows() {
-        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(480.0, 360.0));
-        let composer = Rect::from_min_size(Pos2::new(68.0, 286.0), Vec2::new(412.0, 74.0));
-        let layout = compute_sticker_popover_layout(screen, composer, false);
-        assert!(layout.rect.left() >= screen.left() + 8.0);
-        assert!(layout.rect.right() <= screen.right() - 8.0);
-        assert!(layout.rect.top() >= screen.top() + 44.0);
-        assert!(layout.cols >= 3);
-        assert!(layout.cell_size >= 52.0);
     }
 }

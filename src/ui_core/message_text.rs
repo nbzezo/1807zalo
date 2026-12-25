@@ -270,12 +270,17 @@ pub fn shown_text(text: &str) -> String {
 /// Cache key and address of the picture of a sticker.
 pub fn sticker_picture(msg: &ChatMessage) -> Option<(String, String)> {
     let (id, set) = is_sticker_message(msg)?;
+    Some(sticker_address(set, id))
+}
+
+/// [`sticker_picture`] of the sticker `id` in the pack `set`.
+pub fn sticker_address(set: u64, id: u64) -> (String, String) {
     let url = if set == 0 && (1..=30).contains(&id) {
         format!("https://stc-chat.zdn.vn/images/stickers/default/thumb/{id}.png")
     } else {
         crate::endpoints::sticker_picture(id)
     };
-    Some((format!("stk_{set}_{id}"), url))
+    (format!("stk_{set}_{id}"), url)
 }
 
 /// What the card of a link says, besides what the sender wrote with it.

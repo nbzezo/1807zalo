@@ -140,3 +140,31 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: chọn ảnh hoặc ghi âm ở hội thoại A, chưa gửi mà mở hội thoại B rồi bấm gửi thì chúng được gửi cho B. Phát hiện khi đọc mã.
   - Vị trí: `Composer::switch` trong `src/app_core/model/composer.rs`, egui và GPUI giống nhau.
   - Trạng thái: **chưa sửa**, vì sửa sẽ đổi cách dùng: cần người dùng chọn giữ tệp lại ở A hay vẫn đi theo như hiện nay.
+- [x] **Kết quả tìm nhãn dán cũ đè lên kết quả mới** (ghi 25/12/2026, S6.3)
+  - Hiện tượng: gõ tiếp từ khoá khi lần tìm trước chưa xong, nếu câu trả lời cũ về sau thì bảng hiện nhãn dán của từ khoá cũ. Phát hiện khi đọc mã.
+  - Vị trí: `StickerSearchResults` trong `src/gui.rs`, nay là `Stickers::found` trong `src/app_core/model/stickers.rs`. Test: `tests/sticker_model.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026.
+- [x] **Bộ nhãn có sẵn có thể biến mất khỏi bộ nhớ** (ghi 25/12/2026, S6.3)
+  - Hiện tượng: khi đã mở hơn 16 bộ nhãn, lúc dọn bộ nhớ ứng dụng bỏ bất kỳ bộ nào, kể cả bộ đi kèm và bộ tự thêm. Phát hiện khi đọc mã.
+  - Vị trí: `Stickers::compact` trong `src/app_core/model/stickers.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026. Chỉ bỏ bộ tải từ Kho, trừ bộ đang mở.
+- [x] **Phím mũi tên và Enter gửi nhãn dán gợi ý không nhìn thấy** (ghi 25/12/2026, S6.3)
+  - Hiện tượng: bảng nhãn dán đang mở thì dải gợi ý bị ẩn, nhưng bấm ↑ rồi Enter trong ô soạn vẫn chọn và gửi một nhãn trong dải đó. Phát hiện khi đọc mã.
+  - Vị trí: phần xử lý phím của ô soạn trong `src/gui/workspace.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026.
+- [x] **Gợi ý nhãn dán khi đang sửa tin làm mất chữ đang sửa** (ghi 25/12/2026, S6.3)
+  - Hiện tượng: đang sửa một tin mà chữ hợp với nhãn dán thì dải gợi ý hiện ra; bấm vào là gửi nhãn dán mới và xoá chữ đang sửa. Phát hiện khi đọc mã.
+  - Vị trí: phần gợi ý nhãn dán của ô soạn trong `src/gui/workspace.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026. Không gợi ý trong lúc sửa tin.
+- [x] **Biểu tượng bộ nhãn nằm thấp hơn các nút bên cạnh** (ghi 25/12/2026, S6.3)
+  - Hiện tượng: ở thanh dưới của bảng nhãn dán, các biểu tượng bộ nhãn lệch xuống khoảng 6 điểm so với nút mũi tên và dấu cộng.
+  - Vị trí: `src/gui/stickers.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026.
+- [x] **Mạng lỗi thì bộ nhãn quay mãi "Đang tải"** (ghi 25/12/2026, S6.3)
+  - Hiện tượng: mở một bộ nhãn trong Kho mà mạng lỗi thì vòng quay không dừng và không có nút "Thử tải lại". Phát hiện khi đọc mã.
+  - Vị trí: `FetchStickerPack` trong `src/app_core/worker.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026, ở cả egui và GPUI.
+- [x] **Đang có từ khoá tìm thì không mở được bộ nhãn nào** (ghi 25/12/2026, S6.3)
+  - Hiện tượng: ô tìm nhãn dán còn chữ thì bấm biểu tượng bộ nhãn ở thanh dưới không có tác dụng, bảng vẫn ở kết quả tìm. Phát hiện khi đọc mã.
+  - Vị trí: `src/gui/stickers.rs`, nay là `Stickers::open_pack` và `open_tab`. Test: `tests/sticker_model.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026. Mở bộ nhãn thì xoá từ khoá.

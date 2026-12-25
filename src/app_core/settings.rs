@@ -367,6 +367,11 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    /// Whether stickers are suggested for the text being typed.
+    pub fn suggests_stickers(&self) -> bool {
+        self.suggest_stickers_while_typing && self.enable_sticker_keyword_search
+    }
+
     pub(crate) fn normalized_font_scale(&self) -> f32 {
         if self.font_scale.is_nan() || self.font_scale.is_infinite() || self.font_scale <= 0.0 {
             1.0

@@ -124,7 +124,7 @@ impl ZaloGuiApp {
     fn submit_composer(&mut self, thread_id: &str, is_group: bool) {
         let submit = self.acct.composer.submit(&self.user_uin, &self.acct.thread_data, thread_id);
         if !matches!(submit, Submit::Nothing) {
-            self.dismissed_sticker_suggest_for.clear();
+            self.stickers.forget_dismissed();
         }
         match submit {
             Submit::Nothing | Submit::EditEnded => {}
@@ -9266,7 +9266,7 @@ impl ZaloGuiApp {
                                                 chosen_mention = Some((cand.name.clone(), cand.uid.clone()));
                                             }
                                         }
-                                    } else if !contextual_stickers.is_empty() && response.has_focus() {
+                                    } else if !contextual_stickers.is_empty() && !self.stickers.open && response.has_focus() {
                                         let len = contextual_stickers.len();
                                         if ui.input(|i| i.key_pressed(Key::ArrowUp)) {
                                             self.acct.composer.composer_sticker_selected = Some(0);
@@ -9312,7 +9312,7 @@ impl ZaloGuiApp {
                                     }
                                     if let Some(chosen) = send_selected_sticker {
                                         self.acct.composer.input_message.clear();
-                                        self.dismissed_sticker_suggest_for.clear();
+                                        self.stickers.forget_dismissed();
                                         self.acct.composer.composer_sticker_selected = None;
                                         response.request_focus();
                                         if let Some(tx) = WORKER_TX.get() {
@@ -9354,7 +9354,7 @@ impl ZaloGuiApp {
                         ) {
                             click_chosen_mention = Some(chosen);
                         }
-                    } else if !contextual_stickers.is_empty() && !self.sticker_picker_open {
+                    } else if !contextual_stickers.is_empty() && !self.stickers.open {
                         self.render_contextual_sticker_popover(
                             ctx,
                             composer_frame.response.rect,
@@ -9375,7 +9375,7 @@ impl ZaloGuiApp {
                     if let Some(ref link_meta) = composer_link_preview {
                         if mention_candidates.is_empty()
                             && contextual_stickers.is_empty()
-                            && !self.sticker_picker_open
+                            && !self.stickers.open
                         {
                             self.render_composer_link_preview_popover(
                                 ctx,
@@ -10904,11 +10904,11 @@ impl ZaloGuiApp {
                                 Stroke::new(1.0_f32, pal.border),
                             );
                         }
-                        let active = self.sticker_picker_open.then_some((pal.bg_selected, pal.primary));
+                        let active = self.stickers.open.then_some((pal.bg_selected, pal.primary));
                         let resp = composer_tool_button(ui, pal, "Nhãn dán & Emoji", active, draw_icon_sticker);
                         *sticker_btn_rect = resp.rect;
                         if resp.clicked() {
-                            self.sticker_picker_open = !self.sticker_picker_open;
+                            self.stickers.open = !self.stickers.open;
                         }
                     }
                     ComposerTool::Voice => {
@@ -11221,7 +11221,7 @@ impl ZaloGuiApp {
                     match tool {
                         ComposerTool::Sticker => {
                             if ui.button(format!("{}  Nhãn dán & Emoji", lucide::SMILE)).clicked() {
-                                self.sticker_picker_open = !self.sticker_picker_open;
+                                self.stickers.open = !self.stickers.open;
                             }
                         }
                         ComposerTool::Image => {
@@ -12805,7 +12805,7 @@ impl ZaloGuiApp {
         let on_chat = matches!(self.page, Page::Messages | Page::Cloud);
         [
             (on_chat && self.info_drawer_open && self.drawer_overlay_last == Some(true), Overlay::InfoDrawer),
-            (on_chat && self.sticker_picker_open, Overlay::StickerPicker),
+            (on_chat && self.stickers.open, Overlay::StickerPicker),
             (self.profile_menu_open, Overlay::ProfileMenu),
             (self.sync_popover_open, Overlay::SyncPopover),
             (d.phone_modal_open, Overlay::PhoneLookup),
@@ -12860,7 +12860,7 @@ impl ZaloGuiApp {
         match overlay {
             Overlay::InfoDrawer => self.info_drawer_open = false,
             Overlay::StickerPicker => {
-                self.sticker_picker_open = false;
+                self.stickers.open = false;
                 self.composer_focus_pending = true;
             }
             Overlay::ProfileMenu => self.profile_menu_open = false,

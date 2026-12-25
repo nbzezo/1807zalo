@@ -33,6 +33,7 @@ use crate::account_bind;
 use crate::account_manager::{account_epoch, has_any_saved_credentials, AccountStamp};
 use crate::app_core::events::{accept_login_attempt_event, BackupImageError, GuiEvent};
 use crate::app_core::model::lock::LockModel;
+use crate::app_core::model::stickers::Stickers;
 use crate::app_core::model::stored_list::{Account, StoredList};
 use crate::app_core::settings::AppSettings;
 use crate::app_core::textures::set_backup_media_scope;
@@ -75,6 +76,8 @@ pub struct Shell {
     /// The stored conversations of an account that is still being opened.
     early_list: Option<Box<StoredList>>,
     expired: Option<String>,
+    /// Sticker packs of the last screen, for the next one.
+    stickers: Option<Stickers>,
     /// Shown while nobody is signed in.
     login: Option<Entity<LoginView>>,
     lock: Entity<LockView>,
@@ -135,6 +138,7 @@ impl Shell {
             workspace: None,
             early_list: None,
             expired,
+            stickers: None,
             login: None,
             lock,
             has_accounts,
@@ -222,6 +226,9 @@ impl Shell {
         if let Some(drafts) = self.leave_workspace(cx).filter(|(uin, _)| *uin == workspace.read(cx).account().uin) {
             workspace.update(cx, |workspace, _| workspace.keep_drafts(drafts.1));
         }
+        if let Some(stickers) = self.stickers.take() {
+            workspace.update(cx, |workspace, _| workspace.keep_stickers(stickers));
+        }
         if let Some(tx) = WORKER_TX.get().filter(|_| !stored_only) {
             // Sends that a closed app left behind.
             let origin = AccountStamp::new(workspace.read(cx).account().uin.clone(), account_epoch());
@@ -236,6 +243,7 @@ impl Shell {
     /// Store what was typed on the main screen before it closes. Returns the account and its drafts.
     fn leave_workspace(&mut self, cx: &mut App) -> Option<(String, LoadedDrafts)> {
         let workspace = self.workspace.as_ref()?;
+        self.stickers = Some(workspace.update(cx, |view, _| view.take_stickers()));
         workspace.update(cx, |view, cx| Some((view.account().uin.clone(), view.put_drafts_aside(cx)?)))
     }
 
@@ -438,6 +446,13 @@ impl Shell {
                 self.on_loaded(cx, |view, cx| view.history_at_local_end(&account_uin, thread_id, cx));
             }
             GuiEvent::StoredListLoaded(list) => self.stored_list(list, window, cx),
+            event @ (GuiEvent::StickerStoreLoaded(_)
+            | GuiEvent::StickerPackItemsLoaded { .. }
+            | GuiEvent::StickerSearchResults { .. }
+            | GuiEvent::StickerSuggestKeywordsLoaded(_)
+            | GuiEvent::ComposerStickerSuggestions { .. }) => {
+                self.on_loaded(cx, |view, cx| view.stickers_came(event, cx));
+            }
             GuiEvent::StickerImageReady { key, image } => pictures::loaded(key, image, cx),
             GuiEvent::StickerImageFailed { key, permanent } => pictures::failed(&key, permanent, cx),
             GuiEvent::BackupImageFetched { scope, key, result } if scope.is_current() => match result {

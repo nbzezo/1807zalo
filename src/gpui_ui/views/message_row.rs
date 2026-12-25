@@ -139,7 +139,7 @@ impl Workspace {
         let mut content = Content::of(msg);
         let mut sticker = None;
         if let Content::Sticker(key, url) = &content {
-            match pictures::picture(key.clone(), url, cx) {
+            match pictures::fitted(key.clone(), url, STICKER, window, cx) {
                 Shown::Ready(picture) => sticker = Some(picture),
                 Shown::Waiting => {}
                 Shown::Missing => content = Content::Text,

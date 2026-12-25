@@ -95,7 +95,6 @@ ALLOW_ATTR_RE = re.compile(r"#!?\[allow\(([^)]+)\)\]")
 LEGACY_HARDCODED_HOST_RATCHET: dict[str, int] = {
     "src/call.rs": 1,
     "src/chat.rs": 17,
-    "src/gui/stickers.rs": 2,
     "src/app_core/worker.rs": 4,
     "src/login.rs": 2,
     "src/session.rs": 51,

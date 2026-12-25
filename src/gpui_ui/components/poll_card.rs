@@ -10,7 +10,7 @@ use gpui::{
     SharedString, Styled, Window,
 };
 
-use super::paint::{check_ring, spinner};
+use super::paint::{check_ring, spinner, SPINNER};
 use super::press::{ClickHandler, Press};
 use crate::gpui_ui::text::{icon, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, transparent, Palette};
@@ -141,7 +141,7 @@ impl PollCard {
         let current = detail.my_choices(&self.viewer.uid);
         let changed = selection_changed(&view.selection, &current);
         let end: Vec<AnyElement> = if self.state.voting {
-            vec![spinner((self.id.clone(), "voting"), pal.text_primary).into_any_element()]
+            vec![spinner((self.id.clone(), "voting"), SPINNER, pal.text_primary).into_any_element()]
         } else if let Some(block) = block {
             let glyph = if block == VoteBlock::Closed { lucide::LOCK } else { lucide::CLOCK };
             let reason = caption(&pal).flex().items_center().gap(pt(3.0)).child(icon(glyph, 11.0)).child(self.text(block.label()));
@@ -235,7 +235,7 @@ impl RenderOnce for PollCard {
                 .items_center()
                 .gap(pt(8.0))
                 .text_color(pal.text_secondary)
-                .child(spinner((self.id.clone(), "loading"), pal.text_primary))
+                .child(spinner((self.id.clone(), "loading"), SPINNER, pal.text_primary))
                 .child(self.text("Đang tải bình chọn…")),
         };
         div()

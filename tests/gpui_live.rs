@@ -18,7 +18,7 @@ use zalo_rust::app_core::model::stored_list::{Account, StoredList};
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_core::worker::{WorkerCmd, WORKER_TX};
 use zalo_rust::app_lock::AppLockConfig;
-use zalo_rust::chat::{ChatMessage, FriendshipStatus, LinkMetadata, Thread};
+use zalo_rust::chat::{ChatMessage, FriendshipStatus, LinkMetadata, StickerItem, Thread};
 use zalo_rust::connection_state::{board, ConnEvent};
 use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
@@ -429,4 +429,83 @@ fn a_start_looks_after_the_messages_left_unsent(cx: &mut TestAppContext) {
         _ => None,
     };
     assert_eq!(sent(&mut commands, asks), [UIN]);
+}
+
+/// Ids of the stickers sent and how many text messages were.
+fn stickers_sent(commands: &mut UnboundedReceiver<WorkerCmd>) -> (Vec<u64>, usize) {
+    let (mut stickers, mut texts) = (Vec::new(), 0);
+    while let Ok(command) = commands.try_recv() {
+        match command {
+            WorkerCmd::SendSticker { origin, to_id, sticker_id, is_group, .. } => {
+                assert_eq!((origin, to_id.as_str(), is_group), (stamp(), "101", false));
+                stickers.push(sticker_id);
+            }
+            WorkerCmd::SendMessage { .. } => texts += 1,
+            _ => {}
+        }
+    }
+    (stickers, texts)
+}
+
+#[gpui::test]
+fn the_keys_send_a_suggested_sticker_in_the_place_of_the_text(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (events, cx) = open(AppSettings::default(), cx);
+    type_text(cx, "haha");
+    cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    let asked = sent(&mut commands, |command| match command {
+        WorkerCmd::SuggestComposerStickers { keyword } => Some(keyword),
+        _ => None,
+    });
+    assert_eq!(asked, ["haha"], "asked once, when typing paused");
+    let item = |sticker_id| StickerItem { sticker_id, cate_id: 7_000, sticker_type: 7, label: "Haha".into() };
+    let items = vec![item(1), item(2), item(3)];
+    assert!(events.send(GuiEvent::ComposerStickerSuggestions { keyword: "haha".into(), items }).is_ok());
+    cx.run_until_parked();
+    ["up", "right", "right", "left", "enter"].into_iter().for_each(|key| press(cx, key));
+    assert_eq!(stickers_sent(&mut commands), (vec![2], 0));
+    press(cx, "enter");
+    assert_eq!(stickers_sent(&mut commands), (Vec::new(), 0), "the text is gone");
+    type_text(cx, "haha");
+    ["up", "down", "enter"].into_iter().for_each(|key| press(cx, key));
+    assert_eq!(stickers_sent(&mut commands), (Vec::new(), 1), "nothing was chosen");
+}
+
+#[gpui::test]
+fn a_click_sends_a_sticker_of_the_panel_once(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (_, cx) = open(AppSettings::default(), cx);
+    let click = |cx: &mut VisualTestContext, x: f32, y: f32| {
+        cx.simulate_click(point(px(x), px(y)), Modifiers::none());
+        cx.run_until_parked();
+    };
+    click(cx, 724.0, 666.0);
+    let asked = sent(&mut commands, |command| matches!(command, WorkerCmd::FetchStickerStore).then_some(()));
+    assert_eq!(asked.len(), 1);
+    click(cx, 634.0, 330.0);
+    click(cx, 634.0, 330.0);
+    assert_eq!(stickers_sent(&mut commands).0.len(), 1, "the panel closed");
+}
+
+#[gpui::test]
+fn the_search_of_stickers_waits_for_a_pause(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (_, cx) = open(AppSettings::default(), cx);
+    for (x, y) in [(724.0, 666.0), (744.0, 250.0)] {
+        cx.simulate_click(point(px(x), px(y)), Modifiers::none());
+        cx.run_until_parked();
+    }
+    let mut searched = |cx: &mut VisualTestContext, text: &str, wait: u64| {
+        cx.simulate_input(text);
+        cx.executor().advance_clock(std::time::Duration::from_millis(wait));
+        cx.run_until_parked();
+        sent(&mut commands, |command| match command {
+            WorkerCmd::SearchStickers { keyword } => Some(keyword),
+            _ => None,
+        })
+    };
+    assert!(searched(cx, "xin", 100).is_empty());
+    assert_eq!(searched(cx, " chào", 300), ["xin chào"]);
+    assert!(searched(cx, "", 300).is_empty());
 }
