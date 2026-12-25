@@ -13,6 +13,13 @@ Bản thử nghiệm đầu tiên của đợt thay nền giao diện. Màn hìn
 
 - **Tách phần xử lý khỏi phần vẽ màn hình**: Tin nhắn, đồng bộ, cuộc gọi, ảnh, bảng màu và quy tắc giao diện nay chạy độc lập với thư viện đồ họa, để chuẩn bị cho giao diện mới. Dữ liệu và phiên đăng nhập không đổi định dạng.
 
+## [0.28.3] - 2026-12-25
+
+### Sửa lỗi
+
+- **Điện thoại vẫn báo chưa đọc sau khi đọc trên ứng dụng**: Xác nhận "đã xem" nay gồm mọi tin mới nhận và đủ thông tin của từng tin, thay vì chỉ tin cuối.
+- **Menu "Đánh dấu đã đọc" chỉ có tác dụng trên máy**: Nay cũng báo "đã xem" lên Zalo, và hội thoại không hiện lại là chưa đọc sau khi mở lại ứng dụng.
+
 ## [0.28.2] - 2026-12-25
 
 ### Sửa lỗi

@@ -1267,7 +1267,7 @@ pub enum WorkerCmd {
         origin: crate::account_manager::AccountStamp,
         thread_id: String,
         is_group: bool,
-        target: crate::seen_receipt::SeenTarget,
+        targets: Vec<crate::seen_receipt::SeenTarget>,
     },
     SwitchAccount {
         target_uin: String,
@@ -2125,6 +2125,29 @@ pub(crate) fn stale_origin(s: &Session, origin: &crate::account_manager::Account
         crate::logger::log_error("worker::stale_account", &format!("warning: dropped {what}: account changed"));
     }
     !ok
+}
+
+/// Add the sender uid kept in SQLite to rows restored without one; a group receipt names it.
+async fn fill_seen_senders(
+    uin: &str,
+    thread_id: String,
+    targets: Vec<crate::seen_receipt::SeenTarget>,
+) -> Vec<crate::seen_receipt::SeenTarget> {
+    let db = crate::store::db_path_for_account(uin);
+    let kept = targets.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut targets = targets;
+        if let Ok(store) = crate::store::MessageStore::open(&db) {
+            for t in targets.iter_mut().filter(|t| t.sender_id.is_empty()) {
+                if let Ok(Some(row)) = store.seen_target(&thread_id, Some(&t.msg_id)) {
+                    t.sender_id = row.sender_id;
+                }
+            }
+        }
+        targets
+    })
+    .await
+    .unwrap_or(kept)
 }
 
 pub(crate) fn resp_error_code(resp: &serde_json::Value) -> Option<i64> {
@@ -9873,25 +9896,31 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
             origin,
             thread_id,
             is_group,
-            target,
+            mut targets,
         } => {
             let session_clone = session.clone();
             tokio::spawn(async move {
+                if is_group && targets.iter().any(|t| t.sender_id.is_empty()) {
+                    targets = fill_seen_senders(&origin.uin, thread_id.clone(), targets).await;
+                }
                 for wait_secs in [0, 3, 15] {
                     tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
                     let s = session_clone.lock().await.clone();
                     if stale_origin(&s, &origin, "send seen") {
                         return;
                     }
-                    match crate::chat::send_seen_v2(&s, &thread_id, is_group, &target)
+                    match crate::chat::send_seen_v2(&s, &thread_id, is_group, &targets)
                         .await
                         .and_then(crate::session::Session::check_api_error)
                     {
-                        Ok(_) => return,
-                        Err(e) => crate::logger::log_error(
-                            "worker::send_seen",
-                            &format!("seen receipt failed (group={is_group}): {e}"),
-                        ),
+                        Ok(_) => {
+                            crate::logger::log_sync(&format!(
+                                "seen: accepted group={is_group} messages={}",
+                                targets.len()
+                            ));
+                            return;
+                        }
+                        Err(e) => crate::logger::log_sync(&format!("seen: failed group={is_group}: {e}")),
                     }
                 }
             });

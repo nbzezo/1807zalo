@@ -12351,6 +12351,8 @@ pub async fn set_unread_mark(
         .trim_start_matches('g')
         .trim_start_matches('G')
         .trim();
+    let cleared = json!([{ "id": clean, "ts": crate::login::unix_now() * 1000 }]);
+    let (group_data, user_data) = if is_group { (cleared, json!([])) } else { (json!([]), cleared) };
     let (convs_group, convs_user) = if is_group {
         (vec![clean], Vec::<&str>::new())
     } else {
@@ -12371,8 +12373,8 @@ pub async fn set_unread_mark(
             json!({
                 "convsGroup": convs_group,
                 "convsUser": convs_user,
-                "convsGroupData": [],
-                "convsUserData": []
+                "convsGroupData": group_data,
+                "convsUserData": user_data
             }),
         )
     };
@@ -12857,7 +12859,7 @@ pub async fn send_seen_v2(
     s: &Session,
     thread_id: &str,
     is_group: bool,
-    target: &crate::seen_receipt::SeenTarget,
+    targets: &[crate::seen_receipt::SeenTarget],
 ) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
@@ -12871,10 +12873,10 @@ pub async fn send_seen_v2(
         .trim_start_matches('G')
         .trim_start_matches('u')
         .trim();
-    if clean.is_empty() || target.msg_id.trim().is_empty() {
+    if clean.is_empty() || targets.is_empty() {
         return Ok(json!({"error_code": 0, "data": {}}));
     }
-    let body = crate::seen_receipt::body(clean, is_group, target, &s.imei);
+    let body = crate::seen_receipt::body(clean, is_group, targets, &s.imei);
     let (endpoint, path) = if is_group {
         ("group", "/api/group/seenv2")
     } else {
