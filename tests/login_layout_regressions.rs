@@ -1,5 +1,5 @@
 use image::{Rgba, RgbaImage};
-use zalo_rust::gui::{
+use zalo_rust::ui_core::login::{
     blur_qr_image, compute_login_layout, format_qr_error_summary, format_qr_remaining,
 };
 

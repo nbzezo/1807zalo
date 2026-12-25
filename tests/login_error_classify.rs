@@ -118,8 +118,7 @@ fn the_gui_shows_the_kind_message_and_copies_the_detail() {
     assert!(!gui.contains("format!(\"Lỗi đăng nhập: {err}\")"), "raw error string is gone");
     let arm = gui.split_once("GuiEvent::LoginFailed(failure) => {").expect("typed failure arm").1;
     let arm = arm.split_once("\n            }\n").expect("arm end").0;
-    assert!(arm.contains("self.login_status_msg = failure.message();"), "{arm}");
-    assert!(arm.contains("self.login_failure = Some(failure);"), "{arm}");
+    assert!(arm.contains("self.login.failed(failure);"), "{arm}");
     assert!(gui.contains("\"Sao chép chi tiết kỹ thuật\""), "copy button");
     assert!(gui.contains(".copy_text("), "detail goes to the clipboard");
     let worker = src("src/app_core/worker.rs");

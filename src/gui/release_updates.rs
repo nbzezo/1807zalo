@@ -113,7 +113,7 @@ impl ZaloGuiApp {
         if !self.current_release_open && !auto {
             return false;
         }
-        if self.app_locked
+        if self.lock.locked
             || self.account_switch_in_flight
             || (!self.current_release_open
                 && auto
@@ -154,7 +154,7 @@ impl ZaloGuiApp {
         if self.render_current_release(ctx, pal) {
             return;
         }
-        if !self.update_modal_open || self.app_locked || self.account_switch_in_flight {
+        if !self.update_modal_open || self.lock.locked || self.account_switch_in_flight {
             return;
         }
         if self.update_modal_deferred && (self.ime_active || ctx.egui_wants_keyboard_input()) {

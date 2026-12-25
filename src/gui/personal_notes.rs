@@ -354,7 +354,7 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn poll_note_reminders(&mut self, account: &str, epoch: u64) {
-        if !cfg!(windows) || self.app_locked || !self.settings.enable_notifications
+        if !cfg!(windows) || self.lock.locked || !self.settings.enable_notifications
             || self.settings.tray_bubble_mode == super::TrayBubbleMode::Off { return; }
         if !self.note_reminder_request_current(&self.notes_ui.reminder_work.request(account, epoch)) { return; }
         let identity = (account.to_owned(), epoch);
@@ -379,7 +379,7 @@ impl ZaloGuiApp {
         request: crate::note_reminder_work::ReminderRequest, job: crate::note_reminder_work::ReminderJob,
         result: Result<crate::note_reminder_work::ReminderReply, String>) {
         use crate::note_reminder_work::{ReminderJob, ReminderReply};
-        if !self.note_reminder_request_current(&request) || self.app_locked { return; }
+        if !self.note_reminder_request_current(&request) || self.lock.locked { return; }
         match &job {
             ReminderJob::Poll => self.notes_ui.reminder_work.polling = false,
             ReminderJob::Open(_) | ReminderJob::OpenTask(_) => {
@@ -497,7 +497,7 @@ impl ZaloGuiApp {
             }
         }
         let Some(mut popup) = self.notes_ui.reminder_popup.take() else { return; };
-        if !self.note_reminder_request_current(&popup.request) || self.app_locked
+        if !self.note_reminder_request_current(&popup.request) || self.lock.locked
             || !self.settings.enable_notifications || self.settings.tray_bubble_mode == super::TrayBubbleMode::Off
             || (activation.is_none() && !self.notes_ui.reminder_work.opening && ctx.input(|i| i.time) - popup.created_at >= 6.5) { return; }
         if !self.is_parked_in_windows_tray() && self.acct.thread_data.incoming_popup.is_some() {
@@ -618,7 +618,7 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn accept_resolved_local_note(&mut self, account: String, nonce: u64, relative: String, result: Result<std::path::PathBuf, String>) {
-        if !self.is_logged_in || self.app_locked || self.account_switch_in_flight || account != self.user_uin
+        if !self.is_logged_in || self.lock.locked || self.account_switch_in_flight || account != self.user_uin
             || !self.notes_ui.editor_open || nonce != self.notes_ui.editor_nonce
             || account != crate::account_manager::active_uin() || self.active_account_epoch != crate::account_manager::account_epoch()
             || self.notes_ui.file_loading.as_deref() != Some(relative.as_str()) { return; }
@@ -997,18 +997,18 @@ impl ZaloGuiApp {
 
     pub(super) fn tick_personal_notes(&mut self, ctx: &egui::Context) {
         let now = ui_now_ms(ctx);
-        let suspended = !self.is_logged_in || self.account_switch_in_flight || self.app_locked
+        let suspended = !self.is_logged_in || self.account_switch_in_flight || self.lock.locked
             || !self.settings.enable_notifications || self.settings.tray_bubble_mode == super::TrayBubbleMode::Off;
         if suspended && !self.notes_ui.reminder_suspended {
             self.notes_ui.reminder_work.cancel_activation();
             self.invalidate_note_reminder_reads();
         }
         self.notes_ui.reminder_suspended = suspended;
-        if (self.app_locked || self.account_switch_in_flight || !self.is_logged_in)
+        if (self.lock.locked || self.account_switch_in_flight || !self.is_logged_in)
             && (self.notes_ui.image_loading.is_some() || self.notes_ui.file_loading.is_some() || self.notes_ui.previews_loading || self.notes_ui.image_view.is_some()) {
             self.cancel_note_media();
         }
-        if self.app_locked && self.notes_ui.file_chooser.as_ref().is_some_and(|chooser| chooser.loading) {
+        if self.lock.locked && self.notes_ui.file_chooser.as_ref().is_some_and(|chooser| chooser.loading) {
             self.notes_ui.history_work.cancel();
             if let Some(chooser) = self.notes_ui.file_chooser.as_mut() {
                 chooser.loading = false;
@@ -1372,7 +1372,7 @@ impl ZaloGuiApp {
         let ctx = &root.ctx().clone();
         let note_open = self.notes_ui.editor_open && self.notes_ui.drafts.contains_key(&self.user_uin);
         ctx.data_mut(|data| data.insert_temp(Id::unique(NOTE_OPEN_FLAG), note_open && self.is_logged_in));
-        if !self.is_logged_in || self.account_switch_in_flight || self.app_locked {
+        if !self.is_logged_in || self.account_switch_in_flight || self.lock.locked {
             return;
         }
         if let Some(source) = self.notes_ui.blocks_ui.open_source.take() {
@@ -2323,7 +2323,7 @@ impl ZaloGuiApp {
         result: Result<crate::note_history::HistoryReply, String>) {
         let Some(chooser) = self.notes_ui.file_chooser.as_ref() else { return; };
         let current = if chooser.task { self.task_image_current(&request.account, request.nonce) }
-            else { self.is_logged_in && !self.app_locked && !self.account_switch_in_flight && self.notes_ui.editor_open && request.nonce == self.notes_ui.editor_nonce };
+            else { self.is_logged_in && !self.lock.locked && !self.account_switch_in_flight && self.notes_ui.editor_open && request.nonce == self.notes_ui.editor_nonce };
         if !current || !self.notes_ui.history_work.accepts(&request, &self.user_uin, chooser.nonce) { return; }
         if chooser.account != request.account || chooser.nonce != request.nonce { return; }
         let Some(mut chooser) = self.notes_ui.file_chooser.take() else { return; };
@@ -2377,7 +2377,7 @@ impl ZaloGuiApp {
     pub(super) fn render_note_file_chooser(&mut self, ctx: &egui::Context) {
         let Some(mut chooser) = self.notes_ui.file_chooser.take() else { return; };
         let current = if chooser.task { self.task_image_current(&chooser.account, chooser.nonce) }
-            else { self.is_logged_in && !self.app_locked && !self.account_switch_in_flight && chooser.account == self.user_uin && chooser.nonce == self.notes_ui.editor_nonce && self.notes_ui.editor_open };
+            else { self.is_logged_in && !self.lock.locked && !self.account_switch_in_flight && chooser.account == self.user_uin && chooser.nonce == self.notes_ui.editor_nonce && self.notes_ui.editor_open };
         if !current {
             self.notes_ui.history_work.cancel();
             return;

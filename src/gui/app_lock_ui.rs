@@ -11,11 +11,20 @@ use super::theme::{
 };
 use super::theme::{FrameStrokeExt, NO_BUTTON_OUTLINE, PLAIN_TEXT_FRAME};
 use super::type_scale::TextRole;
+use crate::app_core::model::lock::persist as persist_app_lock_config;
 use crate::ui_core::lucide;
+use crate::ui_core::passcode::{
+    active_pin4_box_index, change_readiness_hint, classify_pin4_submit, disable_readiness_hint,
+    evaluate_confirm_field_status, evaluate_current_field_status, evaluate_new_field_status,
+    format_verify_error, idle_timeout_label, quick_defaults_summary, resolve_settings_error_text,
+    sanitize_passcode_draft, sanitize_pin4_input, setup_readiness_hint, should_auto_advance_pin4,
+    validate_change_submit, validate_disable_submit, validate_setup_submit, FieldStatus,
+    Pin4SubmitAction, ValidationTone,
+};
 use super::worker::{set_idle_lock_timeout_secs, WorkerCmd, WORKER_TX};
 use super::{AppLockSettingsAction, ZaloGuiApp};
 use crate::app_lock::{
-    validate_passcode, AppLockConfig, ChangePasscodeOutcome, PasscodeMode, VerifyOutcome,
+    AppLockConfig, ChangePasscodeOutcome, PasscodeMode, VerifyOutcome,
     IDLE_PRESETS_SECS,
 };
 
@@ -32,22 +41,6 @@ const APP_LOCK_CHANGE_CURRENT_ID: &str = "app_lock_change_current";
 const APP_LOCK_CHANGE_NEW_ID: &str = "app_lock_change_new";
 const APP_LOCK_CHANGE_CONFIRM_ID: &str = "app_lock_change_confirm";
 const APP_LOCK_DISABLE_CURRENT_ID: &str = "app_lock_disable_current";
-
-/// Visual tone for live field validation pills.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ValidationTone {
-    Muted,
-    Pending,
-    Ok,
-    Warn,
-}
-
-/// Live validation indicator rendered beside a persistent field label.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct FieldStatus {
-    text: String,
-    tone: ValidationTone,
-}
 
 /// Result returned by rendering a single passcode or PIN input row.
 #[derive(Debug, Clone, Copy, Default)]
@@ -101,371 +94,6 @@ struct AppLockSettingsFormUi {
     show_passcode: bool,
     focus_step: Option<u8>,
     last_focused_step: Option<u8>,
-}
-
-/// Human-readable Vietnamese label for an idle auto-lock timeout preset in seconds.
-pub(super) fn idle_timeout_label(secs: u64) -> &'static str {
-    match secs {
-        0 => "Tắt",
-        300 => "5 phút",
-        900 => "15 phút",
-        1800 => "30 phút",
-        _ => "Tuỳ chỉnh",
-    }
-}
-
-/// Filter a 4-digit PIN input string to ASCII digits only, capped at 4 digits.
-pub(super) fn sanitize_pin4_input(raw: &str) -> String {
-    raw.chars().filter(char::is_ascii_digit).take(4).collect()
-}
-
-/// Sanitize a passcode draft according to [`PasscodeMode`].
-fn sanitize_passcode_draft(mode: PasscodeMode, raw: &str) -> String {
-    match mode {
-        PasscodeMode::Pin4 => sanitize_pin4_input(raw),
-        PasscodeMode::Custom => raw.chars().take(32).collect(),
-    }
-}
-
-/// Submission decision for a 4-digit PIN entry frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Pin4SubmitAction {
-    None,
-    Incomplete,
-    Submit,
-}
-
-/// Classify a `PasscodeMode::Pin4` unlock field frame without calling `verify_attempt` on short input.
-fn classify_pin4_submit(input: &str, enter_pressed: bool) -> Pin4SubmitAction {
-    if input.len() == 4 {
-        Pin4SubmitAction::Submit
-    } else if enter_pressed && !input.is_empty() {
-        Pin4SubmitAction::Incomplete
-    } else {
-        Pin4SubmitAction::None
-    }
-}
-
-/// Return which of the 4 PIN boxes is the active next digit slot while focused (`0..=3`).
-fn active_pin4_box_index(entered_len: usize, has_focus: bool) -> Option<usize> {
-    if has_focus && entered_len < 4 {
-        Some(entered_len)
-    } else {
-        None
-    }
-}
-
-/// Return `true` only when a `Pin4` draft just reached 4 digits on this edit frame.
-fn should_auto_advance_pin4(mode: PasscodeMode, prev_chars: usize, current_val: &str) -> bool {
-    mode == PasscodeMode::Pin4 && prev_chars < 4 && current_val.chars().count() == 4
-}
-
-/// Compute live validation pill text and tone for an existing-passcode input field.
-fn evaluate_current_field_status(mode: PasscodeMode, current: &str) -> FieldStatus {
-    let len = current.chars().count();
-    match mode {
-        PasscodeMode::Pin4 => {
-            if len == 0 {
-                FieldStatus {
-                    text: "0/4 chữ số".to_string(),
-                    tone: ValidationTone::Muted,
-                }
-            } else if len < 4 {
-                FieldStatus {
-                    text: format!("{len}/4 chữ số"),
-                    tone: ValidationTone::Pending,
-                }
-            } else {
-                FieldStatus {
-                    text: "✓ Đủ 4 số".to_string(),
-                    tone: ValidationTone::Ok,
-                }
-            }
-        }
-        PasscodeMode::Custom => {
-            if len == 0 {
-                FieldStatus {
-                    text: "Bắt buộc".to_string(),
-                    tone: ValidationTone::Muted,
-                }
-            } else if len < 4 {
-                FieldStatus {
-                    text: format!("{len}/4+ ký tự"),
-                    tone: ValidationTone::Pending,
-                }
-            } else {
-                FieldStatus {
-                    text: "✓ Đủ độ dài".to_string(),
-                    tone: ValidationTone::Ok,
-                }
-            }
-        }
-    }
-}
-
-/// Compute live validation pill text and tone for a new-passcode input field.
-fn evaluate_new_field_status(mode: PasscodeMode, new_val: &str) -> FieldStatus {
-    let len = new_val.chars().count();
-    match mode {
-        PasscodeMode::Pin4 => {
-            if len == 0 {
-                FieldStatus {
-                    text: "0/4 chữ số".to_string(),
-                    tone: ValidationTone::Muted,
-                }
-            } else if len < 4 {
-                FieldStatus {
-                    text: format!("{len}/4 chữ số"),
-                    tone: ValidationTone::Pending,
-                }
-            } else {
-                FieldStatus {
-                    text: "✓ Đủ 4 số".to_string(),
-                    tone: ValidationTone::Ok,
-                }
-            }
-        }
-        PasscodeMode::Custom => {
-            if len == 0 {
-                FieldStatus {
-                    text: "4–32 ký tự".to_string(),
-                    tone: ValidationTone::Muted,
-                }
-            } else if len < 4 {
-                FieldStatus {
-                    text: format!("{len}/4+ ký tự"),
-                    tone: ValidationTone::Pending,
-                }
-            } else {
-                FieldStatus {
-                    text: format!("✓ Hợp lệ ({len}/32)"),
-                    tone: ValidationTone::Ok,
-                }
-            }
-        }
-    }
-}
-
-/// Compute live confirmation status comparing `confirm_val` against `new_val`.
-fn evaluate_confirm_field_status(
-    mode: PasscodeMode,
-    new_val: &str,
-    confirm_val: &str,
-) -> FieldStatus {
-    let new_ok = validate_passcode(mode, new_val).is_ok();
-    if confirm_val.is_empty() {
-        return FieldStatus {
-            text: if new_ok {
-                "Đang chờ xác nhận…".to_string()
-            } else {
-                "Nhập mã mới trước".to_string()
-            },
-            tone: ValidationTone::Muted,
-        };
-    }
-    if new_val.is_empty() {
-        return FieldStatus {
-            text: "Nhập mã mới trước".to_string(),
-            tone: ValidationTone::Warn,
-        };
-    }
-    let confirm_len = confirm_val.chars().count();
-    if mode == PasscodeMode::Pin4 && confirm_len < 4 {
-        if new_val.starts_with(confirm_val) {
-            FieldStatus {
-                text: format!("{confirm_len}/4 chữ số"),
-                tone: ValidationTone::Pending,
-            }
-        } else {
-            FieldStatus {
-                text: "Chưa khớp mã PIN".to_string(),
-                tone: ValidationTone::Warn,
-            }
-        }
-    } else if new_ok && new_val == confirm_val {
-        FieldStatus {
-            text: "✓ Khớp mã khoá".to_string(),
-            tone: ValidationTone::Ok,
-        }
-    } else if new_val == confirm_val {
-        FieldStatus {
-            text: "Mã mới chưa đủ hợp lệ".to_string(),
-            tone: ValidationTone::Pending,
-        }
-    } else {
-        FieldStatus {
-            text: "Chưa khớp mã khoá".to_string(),
-            tone: ValidationTone::Warn,
-        }
-    }
-}
-
-/// Localized prompt when the new passcode field is submitted empty.
-fn empty_new_passcode_msg(mode: PasscodeMode) -> &'static str {
-    match mode {
-        PasscodeMode::Pin4 => "Vui lòng nhập mã PIN mới (4 chữ số)",
-        PasscodeMode::Custom => "Vui lòng nhập mật khẩu mới (4-32 ký tự)",
-    }
-}
-
-/// Validate Setup form inputs in field order, returning `(failing_step_index, message)`.
-fn validate_setup_submit(
-    mode: PasscodeMode,
-    new_val: &str,
-    confirm_val: &str,
-) -> Result<(), (u8, &'static str)> {
-    if new_val.is_empty() {
-        return Err((0, empty_new_passcode_msg(mode)));
-    }
-    if let Err(msg) = validate_passcode(mode, new_val) {
-        return Err((0, msg));
-    }
-    if confirm_val.is_empty() {
-        return Err((1, "Vui lòng nhập lại mã khoá để xác nhận"));
-    }
-    if new_val != confirm_val {
-        return Err((1, "Mã xác nhận không khớp"));
-    }
-    Ok(())
-}
-
-/// Validate Change form inputs in field order, returning `(failing_step_index, message)`.
-fn validate_change_submit(
-    current_mode: PasscodeMode,
-    current_val: &str,
-    new_mode: PasscodeMode,
-    new_val: &str,
-    confirm_val: &str,
-) -> Result<(), (u8, &'static str)> {
-    if current_val.is_empty() {
-        return Err((0, "Vui lòng nhập mã khoá hiện tại"));
-    }
-    if validate_passcode(current_mode, current_val).is_err() {
-        return Err((
-            0,
-            match current_mode {
-                PasscodeMode::Pin4 => "Mã PIN hiện tại phải gồm đúng 4 chữ số",
-                PasscodeMode::Custom => "Mật khẩu hiện tại phải có từ 4 đến 32 ký tự",
-            },
-        ));
-    }
-    if new_val.is_empty() {
-        return Err((1, empty_new_passcode_msg(new_mode)));
-    }
-    if let Err(msg) = validate_passcode(new_mode, new_val) {
-        return Err((1, msg));
-    }
-    if confirm_val.is_empty() {
-        return Err((2, "Vui lòng nhập lại mã khoá mới để xác nhận"));
-    }
-    if new_val != confirm_val {
-        return Err((2, "Mã xác nhận không khớp"));
-    }
-    Ok(())
-}
-
-/// Validate Disable form current-passcode input before verifying against stored hash.
-fn validate_disable_submit(current_mode: PasscodeMode, current_val: &str) -> Result<(), &'static str> {
-    if current_val.is_empty() {
-        return Err("Vui lòng nhập mã khoá hiện tại");
-    }
-    if validate_passcode(current_mode, current_val).is_err() {
-        return Err(match current_mode {
-            PasscodeMode::Pin4 => "Mã PIN hiện tại phải gồm đúng 4 chữ số",
-            PasscodeMode::Custom => "Mật khẩu hiện tại phải có từ 4 đến 32 ký tự",
-        });
-    }
-    Ok(())
-}
-
-/// Return `None` when Setup submit is ready, or a concise Vietnamese tooltip hint when incomplete.
-fn setup_readiness_hint(
-    mode: PasscodeMode,
-    new_val: &str,
-    confirm_val: &str,
-) -> Option<&'static str> {
-    validate_setup_submit(mode, new_val, confirm_val)
-        .err()
-        .map(|(_, msg)| msg)
-}
-
-/// Return `None` when Change submit is ready, or a concise Vietnamese tooltip hint when incomplete.
-fn change_readiness_hint(
-    current_mode: PasscodeMode,
-    current_val: &str,
-    new_mode: PasscodeMode,
-    new_val: &str,
-    confirm_val: &str,
-) -> Option<&'static str> {
-    validate_change_submit(current_mode, current_val, new_mode, new_val, confirm_val)
-        .err()
-        .map(|(_, msg)| msg)
-}
-
-/// Return `None` when Disable submit is ready, or a concise Vietnamese tooltip hint when incomplete.
-fn disable_readiness_hint(current_mode: PasscodeMode, current_val: &str) -> Option<&'static str> {
-    validate_disable_submit(current_mode, current_val).err()
-}
-
-/// Summarize quick auto-lock preferences for the collapsible setup modal defaults bar.
-fn quick_defaults_summary(
-    lock_on_sleep: bool,
-    idle_timeout_secs: u64,
-    hide_notifications: bool,
-) -> String {
-    format!(
-        "Ngủ: {} · Chờ: {} · Thông báo: {}",
-        if lock_on_sleep { "Bật" } else { "Tắt" },
-        idle_timeout_label(idle_timeout_secs),
-        if hide_notifications { "Ẩn" } else { "Hiện" },
-    )
-}
-
-/// Persist `app_lock.json` atomically and log any storage failure without panicking.
-fn persist_app_lock_config(cfg: &AppLockConfig) -> Result<(), String> {
-    cfg.save_default().map_err(|err| {
-        let msg = err.to_string();
-        crate::logger::log_error("app_lock", &msg);
-        msg
-    })
-}
-
-/// Format a user-facing verification failure message for both lock screen and Settings prompts.
-fn format_verify_error(outcome: VerifyOutcome) -> String {
-    match outcome {
-        VerifyOutcome::Unlocked => String::new(),
-        VerifyOutcome::Wrong { remaining_attempts } => {
-            format!("Mã khoá không đúng (còn {remaining_attempts} lần thử)")
-        }
-        VerifyOutcome::LockedOut { remaining_secs } => {
-            format!("Quá nhiều lần nhập sai — thử lại sau {remaining_secs} giây")
-        }
-    }
-}
-
-/// Resolve inline Settings error text while keeping lockout countdowns live and clearing
-/// stale lockout notices once the cooldown expires.
-fn resolve_settings_error_text(
-    cfg: &AppLockConfig,
-    settings_error: &mut Option<String>,
-    now_unix: i64,
-) -> Option<(String, bool)> {
-    let lockout_rem = cfg.remaining_lockout_secs(now_unix);
-    if lockout_rem > 0 {
-        let msg = format_verify_error(VerifyOutcome::LockedOut {
-            remaining_secs: lockout_rem,
-        });
-        *settings_error = Some(msg.clone());
-        Some((msg, true))
-    } else {
-        if settings_error
-            .as_deref()
-            .is_some_and(|s| s.starts_with("Quá nhiều lần nhập sai"))
-        {
-            *settings_error = None;
-        }
-        settings_error.clone().map(|msg| (msg, false))
-    }
 }
 
 /// Load a typed temporary UI state from `egui::Context` data store without holding nested locks.
@@ -1282,7 +910,7 @@ impl ZaloGuiApp {
     /// Open the dedicated centered quick-setup modal for enabling App Lock.
     pub(super) fn open_app_lock_setup_modal(&mut self, ctx: &egui::Context) {
         self.app_lock_ui.reset_settings_drafts();
-        if self.app_lock_config.enabled || self.app_locked {
+        if self.lock.config.enabled || self.lock.locked {
             return;
         }
         let next = AppLockSetupModalState {
@@ -1291,9 +919,9 @@ impl ZaloGuiApp {
             new_passcode: String::new(),
             confirm_passcode: String::new(),
             show_passcode: false,
-            lock_on_sleep: self.app_lock_config.lock_on_sleep,
-            idle_timeout_secs: self.app_lock_config.idle_timeout_secs,
-            hide_notifications_when_locked: self.app_lock_config.hide_notifications_when_locked,
+            lock_on_sleep: self.lock.config.lock_on_sleep,
+            idle_timeout_secs: self.lock.config.idle_timeout_secs,
+            hide_notifications_when_locked: self.lock.config.hide_notifications_when_locked,
             auto_options_expanded: false,
             error: None,
             focus_step: Some(0),
@@ -1307,8 +935,8 @@ impl ZaloGuiApp {
     /// Whether the app-lock quick-setup window is open (it reads its own Esc).
     pub(super) fn app_lock_setup_open(&self, ctx: &egui::Context) -> bool {
         load_ctx_temp::<AppLockSetupModalState>(ctx, APP_LOCK_SETUP_STATE_KEY).open
-            && !self.app_locked
-            && !self.app_lock_config.enabled
+            && !self.lock.locked
+            && !self.lock.config.enabled
     }
 
     pub(super) fn render_app_lock_setup_modal(
@@ -1320,7 +948,7 @@ impl ZaloGuiApp {
         if !state.open {
             return;
         }
-        if self.app_locked || self.app_lock_config.enabled {
+        if self.lock.locked || self.lock.config.enabled {
             scrub_transient_ctx_state(ctx);
             return;
         }
@@ -1535,11 +1163,11 @@ impl ZaloGuiApp {
                                                             "Không thể lưu app_lock.json: {err}"
                                                         ));
                                                     } else {
-                                                        self.app_lock_config = cfg;
+                                                        self.lock.config = cfg;
                                                         set_idle_lock_timeout_secs(
-                                                            self.app_lock_config.idle_timeout_secs,
+                                                            self.lock.config.idle_timeout_secs,
                                                         );
-                                                        self.app_lock_ui.corrupted_config = false;
+                                                        self.lock.corrupted = false;
                                                         self.app_lock_ui.reset_settings_drafts();
                                                         self.show_toast(
                                                             "Đã bật khoá bảo mật ứng dụng",
@@ -1585,7 +1213,7 @@ impl ZaloGuiApp {
             "Ctrl+L"
         };
         let now = crate::login::unix_now();
-        let lockout_rem = self.app_lock_config.remaining_lockout_secs(now);
+        let lockout_rem = self.lock.config.remaining_lockout_secs(now);
         let mut submit_candidate: Option<String> = None;
         let mut show_unlock_passcode: bool = load_ctx_temp(ctx, APP_LOCK_UNLOCK_SHOW_KEY);
 
@@ -1642,7 +1270,7 @@ impl ZaloGuiApp {
                                         );
                                         ui.add_space(16.0);
 
-                                        if self.app_lock_ui.corrupted_config {
+                                        if self.lock.corrupted {
                                             egui::Frame::new()
                                                 .fill(pal.danger.linear_multiply(0.10))
                                                 .stroke(Stroke::new(1.0_f32, pal.danger_text))
@@ -1678,7 +1306,7 @@ impl ZaloGuiApp {
                                                     );
                                                 });
                                             ui.add_space(12.0);
-                                            if self.app_lock_config.mode == PasscodeMode::Pin4 {
+                                            if self.lock.config.mode == PasscodeMode::Pin4 {
                                                 render_pin4_lockout_boxes(ui, pal);
                                             } else {
                                                 ui.add_enabled_ui(false, |ui| {
@@ -1689,7 +1317,7 @@ impl ZaloGuiApp {
                                                         pal,
                                                         "app_lock_unlock_disabled",
                                                         &mut disabled_buf,
-                                                        (self.app_lock_config.mode, "Đang tạm khoá…"),
+                                                        (self.lock.config.mode, "Đang tạm khoá…"),
                                                         &mut disabled_show,
                                                         false,
                                                     );
@@ -1697,47 +1325,46 @@ impl ZaloGuiApp {
                                             }
                                             ui.add_space(12.0);
                                         } else {
-                                            let req_focus = self.app_lock_ui.focus_requested;
-                                            self.app_lock_ui.focus_requested = false;
-                                            match self.app_lock_config.mode {
+                                            let req_focus = self.lock.focus_requested;
+                                            self.lock.focus_requested = false;
+                                            match self.lock.config.mode {
                                                 PasscodeMode::Pin4 => {
                                                     let out = render_pin4_entry(
                                                         ui,
                                                         pal,
                                                         APP_LOCK_UNLOCK_PIN4_ID,
-                                                        &mut self.app_lock_ui.unlock_input,
+                                                        &mut self.lock.input,
                                                         &mut show_unlock_passcode,
                                                         req_focus,
                                                         true,
                                                     );
                                                     if out.toggle_clicked {
-                                                        self.app_lock_ui.focus_requested = true;
+                                                        self.lock.focus_requested = true;
                                                     }
                                                     if out.changed {
-                                                        self.app_lock_ui.unlock_error = None;
+                                                        self.lock.error = None;
                                                     }
                                                     match classify_pin4_submit(
-                                                        &self.app_lock_ui.unlock_input,
+                                                        &self.lock.input,
                                                         out.enter_pressed,
                                                     ) {
                                                         Pin4SubmitAction::Submit => {
                                                             submit_candidate = Some(
-                                                                self.app_lock_ui
-                                                                    .unlock_input
+                                                                self.lock.input
                                                                     .clone(),
                                                             );
                                                         }
                                                         Pin4SubmitAction::Incomplete => {
-                                                            self.app_lock_ui.unlock_error = Some(
+                                                            self.lock.error = Some(
                                                                 "Vui lòng nhập đủ 4 chữ số PIN"
                                                                     .to_string(),
                                                             );
-                                                            self.app_lock_ui.focus_requested = true;
+                                                            self.lock.focus_requested = true;
                                                             ctx.request_repaint();
                                                         }
                                                         Pin4SubmitAction::None => {
                                                             if out.enter_pressed {
-                                                                self.app_lock_ui.focus_requested =
+                                                                self.lock.focus_requested =
                                                                     true;
                                                             }
                                                         }
@@ -1753,23 +1380,21 @@ impl ZaloGuiApp {
                                                                 APP_LOCK_UNLOCK_CUSTOM_ID,
                                                                 "Mật khẩu mở khoá",
                                                                 None,
-                                                                &mut self.app_lock_ui.unlock_input,
+                                                                &mut self.lock.input,
                                                                 PasscodeMode::Custom,
                                                                 "Nhập mật khẩu mở khoá",
                                                                 &mut show_unlock_passcode,
                                                                 req_focus,
                                                             );
                                                             if out.toggle_clicked {
-                                                                self.app_lock_ui.focus_requested =
+                                                                self.lock.focus_requested =
                                                                     true;
                                                             }
                                                             if out.changed {
-                                                                self.app_lock_ui.unlock_error = None;
+                                                                self.lock.error = None;
                                                             }
                                                             ui.add_space(10.0);
-                                                            let ready = !self
-                                                                .app_lock_ui
-                                                                .unlock_input
+                                                            let ready = !self.lock.input
                                                                 .is_empty();
                                                             let unlock_btn = egui::Button::new(
                                                                 RichText::new("Mở khoá")
@@ -1811,28 +1436,27 @@ impl ZaloGuiApp {
                                                                 && ready
                                                             {
                                                                 submit_candidate = Some(
-                                                                    self.app_lock_ui
-                                                                        .unlock_input
+                                                                    self.lock.input
                                                                         .clone(),
                                                                 );
                                                             } else if out.enter_pressed
                                                                 || btn_clicked
                                                             {
                                                                 if btn_clicked {
-                                                                    self.app_lock_ui.unlock_error =
+                                                                    self.lock.error =
                                                                         Some(
                                                                             "Vui lòng nhập mật khẩu"
                                                                                 .to_string(),
                                                                         );
                                                                 }
-                                                                self.app_lock_ui.focus_requested =
+                                                                self.lock.focus_requested =
                                                                     true;
                                                             }
                                                         },
                                                     );
                                                 }
                                             }
-                                            if let Some(ref err) = self.app_lock_ui.unlock_error {
+                                            if let Some(ref err) = self.lock.error {
                                                 ui.add_space(8.0);
                                                 ui.label(
                                                     RichText::new(err)
@@ -1962,11 +1586,11 @@ impl ZaloGuiApp {
                                             )
                                             .on_hover_cursor(CursorIcon::PointingHand);
                                         if forgot_resp.clicked() {
-                                            self.app_lock_ui.confirm_forgot_open =
-                                                !self.app_lock_ui.confirm_forgot_open;
+                                            self.lock.confirm_forgot =
+                                                !self.lock.confirm_forgot;
                                         }
 
-                                        if self.app_lock_ui.confirm_forgot_open {
+                                        if self.lock.confirm_forgot {
                                             ui.add_space(8.0);
                                             egui::Frame::new()
                                                 .fill(pal.bg_chat_canvas)
@@ -2004,7 +1628,7 @@ impl ZaloGuiApp {
                                                                     WorkerCmd::ForgetLockAndSignOutAll,
                                                                 );
                                                             }
-                                                            self.app_lock_ui.confirm_forgot_open =
+                                                            self.lock.confirm_forgot =
                                                                 false;
                                                             self.status_msg =
                                                                 "Đang đăng xuất toàn bộ tài khoản…"
@@ -2021,7 +1645,7 @@ impl ZaloGuiApp {
                                                             )
                                                             .clicked()
                                                         {
-                                                            self.app_lock_ui.confirm_forgot_open =
+                                                            self.lock.confirm_forgot =
                                                                 false;
                                                         }
                                                     });
@@ -2035,26 +1659,10 @@ impl ZaloGuiApp {
             });
 
         if let Some(candidate) = submit_candidate {
-            let outcome = self.app_lock_config.verify_attempt(&candidate, now);
-            let _ = persist_app_lock_config(&self.app_lock_config);
-            self.app_lock_ui.unlock_input.clear();
-            match outcome {
-                VerifyOutcome::Unlocked => {
-                    self.app_locked = false;
-                    self.app_lock_ui.unlock_error = None;
-                    self.app_lock_ui.corrupted_config = false;
-                    self.app_lock_ui.confirm_forgot_open = false;
-                    self.app_lock_ui.focus_requested = false;
-                    self.app_lock_ui.last_activity_ui_time = ctx.input(|i| i.time);
-                    show_unlock_passcode = false;
-                    ctx.request_repaint();
-                }
-                VerifyOutcome::Wrong { .. } | VerifyOutcome::LockedOut { .. } => {
-                    self.app_lock_ui.unlock_error = Some(format_verify_error(outcome));
-                    self.app_lock_ui.focus_requested = true;
-                    ctx.request_repaint();
-                }
+            if self.lock.submit(&candidate, ctx.input(|i| i.time), now) {
+                show_unlock_passcode = false;
             }
+            ctx.request_repaint();
         }
 
         save_ctx_temp(ctx, APP_LOCK_UNLOCK_SHOW_KEY, show_unlock_passcode);
@@ -2118,7 +1726,7 @@ impl ZaloGuiApp {
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
 
-                if !self.app_lock_config.enabled {
+                if !self.lock.config.enabled {
                     if self.app_lock_ui.settings_action != AppLockSettingsAction::Enabling {
                         let desc_w = (ui.available_width() - 156.0).max(140.0);
                         ui.horizontal(|ui| {
@@ -2188,7 +1796,7 @@ impl ZaloGuiApp {
                             ui,
                             ctx,
                             pal,
-                            &self.app_lock_config,
+                            &self.lock.config,
                             &mut self.app_lock_ui.settings_error,
                         );
                         ui.add_space(10.0);
@@ -2220,11 +1828,11 @@ impl ZaloGuiApp {
                                                     "Không thể lưu app_lock.json: {err}"
                                                 ));
                                             } else {
-                                                self.app_lock_config = cfg;
+                                                self.lock.config = cfg;
                                                 set_idle_lock_timeout_secs(
-                                                    self.app_lock_config.idle_timeout_secs,
+                                                    self.lock.config.idle_timeout_secs,
                                                 );
-                                                self.app_lock_ui.corrupted_config = false;
+                                                self.lock.corrupted = false;
                                                 self.app_lock_ui.reset_settings_drafts();
                                                 form_ui = AppLockSettingsFormUi::default();
                                                 self.show_toast("Đã bật khoá bảo mật ứng dụng");
@@ -2257,7 +1865,7 @@ impl ZaloGuiApp {
                         });
                     }
                 } else {
-                    let mode_label = match self.app_lock_config.mode {
+                    let mode_label = match self.lock.config.mode {
                         PasscodeMode::Pin4 => "Đang bật · PIN 4 số",
                         PasscodeMode::Custom => "Đang bật · Mật khẩu tuỳ chỉnh",
                     };
@@ -2324,7 +1932,7 @@ impl ZaloGuiApp {
                             .clicked()
                         {
                             self.app_lock_ui.reset_settings_drafts();
-                            self.app_lock_ui.draft_mode = self.app_lock_config.mode;
+                            self.app_lock_ui.draft_mode = self.lock.config.mode;
                             self.app_lock_ui.settings_action = AppLockSettingsAction::Changing;
                             form_ui = AppLockSettingsFormUi {
                                 last_action: AppLockSettingsAction::Changing,
@@ -2382,11 +1990,11 @@ impl ZaloGuiApp {
                         ui.add_space(10.0);
 
                         let cur_status = evaluate_current_field_status(
-                            self.app_lock_config.mode,
+                            self.lock.config.mode,
                             &self.app_lock_ui.draft_current,
                         );
                         let req_cur = form_ui.focus_step.take_if(|s| *s == 0).is_some();
-                        let cur_hint = match self.app_lock_config.mode {
+                        let cur_hint = match self.lock.config.mode {
                             PasscodeMode::Pin4 => "Nhập 4 chữ số PIN hiện tại",
                             PasscodeMode::Custom => "Nhập mật khẩu hiện tại",
                         };
@@ -2397,7 +2005,7 @@ impl ZaloGuiApp {
                             "Mã khoá hiện tại",
                             Some(&cur_status),
                             &mut self.app_lock_ui.draft_current,
-                            self.app_lock_config.mode,
+                            self.lock.config.mode,
                             cur_hint,
                             &mut form_ui.show_passcode,
                             req_cur,
@@ -2451,12 +2059,12 @@ impl ZaloGuiApp {
                             ui,
                             ctx,
                             pal,
-                            &self.app_lock_config,
+                            &self.lock.config,
                             &mut self.app_lock_ui.settings_error,
                         );
                         ui.add_space(10.0);
                         let readiness = change_readiness_hint(
-                            self.app_lock_config.mode,
+                            self.lock.config.mode,
                             &self.app_lock_ui.draft_current,
                             self.app_lock_ui.draft_mode,
                             &self.app_lock_ui.draft_new,
@@ -2467,7 +2075,7 @@ impl ZaloGuiApp {
                                 render_submit_button(ui, pal, "Xác nhận đổi mã", false, readiness);
                             if clicked || confirm_enter {
                                 match validate_change_submit(
-                                    self.app_lock_config.mode,
+                                    self.lock.config.mode,
                                     &self.app_lock_ui.draft_current,
                                     self.app_lock_ui.draft_mode,
                                     &self.app_lock_ui.draft_new,
@@ -2479,7 +2087,7 @@ impl ZaloGuiApp {
                                     }
                                     Ok(()) => {
                                         let now = crate::login::unix_now();
-                                        let mut next_cfg = self.app_lock_config.clone();
+                                        let mut next_cfg = self.lock.config.clone();
                                         let res = next_cfg.change_passcode(
                                             &self.app_lock_ui.draft_current,
                                             self.app_lock_ui.draft_mode,
@@ -2495,7 +2103,7 @@ impl ZaloGuiApp {
                                                             "Không thể lưu app_lock.json: {err}"
                                                         ));
                                                 } else {
-                                                    self.app_lock_config = next_cfg;
+                                                    self.lock.config = next_cfg;
                                                     self.app_lock_ui.reset_settings_drafts();
                                                     form_ui = AppLockSettingsFormUi::default();
                                                     self.show_toast("Đã đổi mã khoá ứng dụng");
@@ -2507,14 +2115,14 @@ impl ZaloGuiApp {
                                                 form_ui.focus_step = Some(1);
                                             }
                                             Ok(ChangePasscodeOutcome::VerifyFailed(outcome)) => {
-                                                self.app_lock_config = next_cfg;
+                                                self.lock.config = next_cfg;
                                                 let _ =
-                                                    persist_app_lock_config(&self.app_lock_config);
+                                                    persist_app_lock_config(&self.lock.config);
                                                 self.app_lock_ui.draft_current.clear();
                                                 self.app_lock_ui.settings_error =
                                                     Some(format_verify_error(outcome));
                                                 form_ui.focus_step = Some(0);
-                                                if self.app_lock_config.remaining_lockout_secs(now)
+                                                if self.lock.config.remaining_lockout_secs(now)
                                                     > 0
                                                 {
                                                     ctx.request_repaint_after(
@@ -2560,11 +2168,11 @@ impl ZaloGuiApp {
                         );
                         ui.add_space(8.0);
                         let cur_status = evaluate_current_field_status(
-                            self.app_lock_config.mode,
+                            self.lock.config.mode,
                             &self.app_lock_ui.draft_current,
                         );
                         let req_cur = form_ui.focus_step.take_if(|s| *s == 0).is_some();
-                        let cur_hint = match self.app_lock_config.mode {
+                        let cur_hint = match self.lock.config.mode {
                             PasscodeMode::Pin4 => "Nhập 4 chữ số PIN hiện tại",
                             PasscodeMode::Custom => "Nhập mật khẩu hiện tại",
                         };
@@ -2575,7 +2183,7 @@ impl ZaloGuiApp {
                             "Mã khoá hiện tại",
                             Some(&cur_status),
                             &mut self.app_lock_ui.draft_current,
-                            self.app_lock_config.mode,
+                            self.lock.config.mode,
                             cur_hint,
                             &mut form_ui.show_passcode,
                             req_cur,
@@ -2596,12 +2204,12 @@ impl ZaloGuiApp {
                             ui,
                             ctx,
                             pal,
-                            &self.app_lock_config,
+                            &self.lock.config,
                             &mut self.app_lock_ui.settings_error,
                         );
                         ui.add_space(10.0);
                         let readiness = disable_readiness_hint(
-                            self.app_lock_config.mode,
+                            self.lock.config.mode,
                             &self.app_lock_ui.draft_current,
                         );
                         ui.horizontal(|ui| {
@@ -2609,14 +2217,14 @@ impl ZaloGuiApp {
                                 render_submit_button(ui, pal, "Xác nhận tắt", true, readiness);
                             if clicked || cur_out.enter_pressed {
                                 if let Err(msg) = validate_disable_submit(
-                                    self.app_lock_config.mode,
+                                    self.lock.config.mode,
                                     &self.app_lock_ui.draft_current,
                                 ) {
                                     self.app_lock_ui.settings_error = Some(msg.to_string());
                                     form_ui.focus_step = Some(0);
                                 } else {
                                     let now = crate::login::unix_now();
-                                    let mut next_cfg = self.app_lock_config.clone();
+                                    let mut next_cfg = self.lock.config.clone();
                                     let outcome = next_cfg
                                         .verify_attempt(&self.app_lock_ui.draft_current, now);
                                     self.app_lock_ui.draft_current.clear();
@@ -2631,9 +2239,9 @@ impl ZaloGuiApp {
                                                     "Không thể xoá app_lock.json: {err}"
                                                 ));
                                             } else {
-                                                self.app_lock_config = AppLockConfig::default();
+                                                self.lock.config = AppLockConfig::default();
                                                 set_idle_lock_timeout_secs(0);
-                                                self.app_lock_ui.corrupted_config = false;
+                                                self.lock.corrupted = false;
                                                 self.app_lock_ui.reset_settings_drafts();
                                                 form_ui = AppLockSettingsFormUi::default();
                                                 self.show_toast("Đã tắt khoá bảo mật");
@@ -2641,12 +2249,12 @@ impl ZaloGuiApp {
                                         }
                                         VerifyOutcome::Wrong { .. }
                                         | VerifyOutcome::LockedOut { .. } => {
-                                            self.app_lock_config = next_cfg;
-                                            let _ = persist_app_lock_config(&self.app_lock_config);
+                                            self.lock.config = next_cfg;
+                                            let _ = persist_app_lock_config(&self.lock.config);
                                             self.app_lock_ui.settings_error =
                                                 Some(format_verify_error(outcome));
                                             form_ui.focus_step = Some(0);
-                                            if self.app_lock_config.remaining_lockout_secs(now) > 0
+                                            if self.lock.config.remaining_lockout_secs(now) > 0
                                             {
                                                 ctx.request_repaint_after(Duration::from_millis(
                                                     500,
@@ -2675,7 +2283,7 @@ impl ZaloGuiApp {
                         });
                     }
 
-                    if self.app_lock_config.enabled {
+                    if self.lock.config.enabled {
                         ui.add_space(10.0);
                         ui.separator();
                         ui.add_space(8.0);
@@ -2691,7 +2299,7 @@ impl ZaloGuiApp {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if render_toggle_switch(
                                     ui,
-                                    &mut self.app_lock_config.lock_on_sleep,
+                                    &mut self.lock.config.lock_on_sleep,
                                     "Tự khoá khi máy ở chế độ ngủ",
                                     pal,
                                 )
@@ -2711,7 +2319,7 @@ impl ZaloGuiApp {
                                     .role(TextRole::Body),
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let prev_idle = self.app_lock_config.idle_timeout_secs;
+                                let prev_idle = self.lock.config.idle_timeout_secs;
                                 egui::ComboBox::from_id_salt("app_lock_idle_timeout_combo")
                                     .selected_text(idle_timeout_label(prev_idle))
                                     .width(136.0)
@@ -2719,13 +2327,13 @@ impl ZaloGuiApp {
                                     .show_ui(ui, |ui| {
                                         for &preset in &IDLE_PRESETS_SECS {
                                             ui.selectable_value(
-                                                &mut self.app_lock_config.idle_timeout_secs,
+                                                &mut self.lock.config.idle_timeout_secs,
                                                 preset,
                                                 idle_timeout_label(preset),
                                             );
                                         }
                                     });
-                                if self.app_lock_config.idle_timeout_secs != prev_idle {
+                                if self.lock.config.idle_timeout_secs != prev_idle {
                                     prefs_changed = true;
                                 }
                             });
@@ -2742,7 +2350,7 @@ impl ZaloGuiApp {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if render_toggle_switch(
                                     ui,
-                                    &mut self.app_lock_config.hide_notifications_when_locked,
+                                    &mut self.lock.config.hide_notifications_when_locked,
                                     "Ẩn nội dung thông báo khi đang khoá",
                                     pal,
                                 )
@@ -2754,8 +2362,8 @@ impl ZaloGuiApp {
                         });
 
                         if prefs_changed {
-                            let _ = persist_app_lock_config(&self.app_lock_config);
-                            set_idle_lock_timeout_secs(self.app_lock_config.idle_timeout_secs);
+                            let _ = persist_app_lock_config(&self.lock.config);
+                            set_idle_lock_timeout_secs(self.lock.config.idle_timeout_secs);
                         }
                     }
                 }

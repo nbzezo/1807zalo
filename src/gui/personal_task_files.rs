@@ -46,7 +46,7 @@ impl ZaloGuiApp {
 
     pub(in crate::gui) fn task_image_current(&self, account: &str, nonce: u64) -> bool {
         self.is_logged_in
-            && !self.app_locked
+            && !self.lock.locked
             && !self.account_switch_in_flight
             && account == self.user_uin
             && nonce == self.tasks_ui.editor_nonce
@@ -279,7 +279,7 @@ impl ZaloGuiApp {
     ) -> bool {
         if self.task_files_busy()
             || self.tasks_ui.loading
-            || self.app_locked
+            || self.lock.locked
             || !self.is_logged_in
             || self.account_switch_in_flight
         {
@@ -361,7 +361,7 @@ impl ZaloGuiApp {
             .remove(&(account.clone(), nonce));
         let active = requested
             && self.is_logged_in
-            && !self.app_locked
+            && !self.lock.locked
             && !self.account_switch_in_flight
             && account == self.user_uin
             && nonce == self.tasks_ui.editor_nonce

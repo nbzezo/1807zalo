@@ -47,7 +47,7 @@ Phần giao diện đồ họa gồm `src/gui.rs` và các module con phân tác
 - `src/gui/workspace.rs`: Bố cục 3 cột gồm thanh điều hướng, danh sách hội thoại, vùng khung chat chính và ngăn thông tin chi tiết bên phải.
 - `src/gui/messages.rs`: Render bong bóng tin nhắn, kích thước media giữ tỷ lệ (`photo_display_size`, `media_source_size`), nút thả tim nhanh `❤️`, highlight `@mention` theo UTF-16 `pos`/`len`, trích dẫn, reaction và menu chuột phải.
 - `src/gui/modals.rs`: Các màn hình & modal phụ: Danh bạ, Nhật ký Social, Hẹn giờ, Cài đặt, Trình quản lý bộ nhớ 3 tầng, Quản lý tài khoản, Cuộc gọi, `ImageViewerModal` và Dev Inspector.
-- `src/gui/app_lock_ui.rs`: Màn hình khóa mã PIN 4 số, modal thiết lập nhanh PIN4, khóa nhanh `Ctrl+L` và theo dõi idle/sleep.
+- `src/gui/app_lock_ui.rs`: Màn hình khóa mã PIN 4 số, modal thiết lập nhanh PIN4 và khóa nhanh `Ctrl+L`.
 - `src/gui/stickers.rs`: Bảng chọn nhãn dán (`StickerPicker`), gợi ý nhãn dán theo thời gian thực và bộ lọc sticker.
 - `src/gui/launch.rs`: Mở cửa sổ chính và chạy vòng lặp eframe. Toàn bộ `src/gui*` nằm sau tính năng build `ui-egui` (mặc định bật); `cargo build --no-default-features` cho bản chỉ có TUI, MCP, agent và API.
 - `src/gui/theme.rs`: Áp bảng màu của `src/ui_core/palette.rs` vào egui, khử răng cưa avatar và nạp font tiếng Việt/CJK/`Open Sans`.
@@ -64,6 +64,7 @@ Không nhắc tới egui hay `crate::gui`, để mọi giao diện dùng chung (
 - `exit.rs`: Chờ ghi xong dữ liệu sau khi cửa sổ đóng và báo người dùng nếu có phần chưa kịp lưu.
 - `worker.rs`: Định nghĩa `WorkerCmd`, luồng nền Tokio thống nhất (`spawn_session_worker`), ghi `app_settings.json` bất đồng bộ trên Windows và tải trước sticker/thumbnail.
 - `events.rs`: `GuiEvent` (kết quả gửi về giao diện) và `GuiTx` (kênh gửi, tự đánh thức giao diện qua `UiWaker` trong `waker.rs`).
+- `model/`: Trạng thái và cách xử lý của từng màn hình, chưa có phần vẽ: `login.rs` (mã QR, mật khẩu), `lock.rs` (khoá ứng dụng: khi nào khoá, thử mật mã).
 - `settings.rs`: Cài đặt của người dùng trong `app_settings.json`, theo từng tài khoản khi cần, và bảng màu sau khi áp màu tuỳ chọn.
 - `desktop.rs`: Mở liên kết, hộp thoại chọn thư mục, đọc ảnh từ clipboard (`CF_DIB`, `NSImage` + `Cmd+V` trên macOS `#273`).
 - `attachments.rs`: Hộp thoại chọn nhiều tệp, danh sách tệp trong clipboard và ảnh xem trước của tệp chờ gửi.
@@ -79,6 +80,7 @@ Cùng ràng buộc với `src/app_core/`: màu, cỡ chữ, câu chữ và quy t
 - `type_scale.rs`, `appearance.rs`: Thang cỡ chữ, lựa chọn phông và mật độ hội thoại.
 - `navigation.rs`, `overlay.rs`, `focus.rs`, `a11y.rs`: Chuyển trang và phím tắt, thứ tự đóng của các lớp phủ, vòng focus, nhãn cho trình đọc màn hình.
 - `toast.rs`, `popup_state.rs`, `settings_search.rs`: Thông báo trong ứng dụng, popup tin mới, tìm trong Cài đặt.
+- `login.rs`, `passcode.rs`: Bố cục và câu chữ màn hình đăng nhập; quy tắc nhập mật mã, gợi ý và báo lỗi.
 - `scroll_motion.rs`: Phân biệt touchpad với con lăn, tốc độ và độ mượt khi cuộn; `src/gui/scroll_input.rs` nối vào sự kiện của egui.
 - `task_board.rs`, `task_quick_add.rs`, `date_pick.rs`, `note_board.rs`: Bảng công việc, thêm nhanh, ngày giờ, phân trang ghi chú.
 - `mention_draft.rs`, `thread_visibility.rs`: Nhắc tên trong ô soạn, hội thoại được hiện ở danh sách.

@@ -143,7 +143,7 @@ impl ZaloGuiApp {
     /// Draw every desktop note. Hidden while the app is locked or switching accounts; the
     /// windows come back on their own afterwards.
     pub(super) fn render_note_stickies(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
-        if !self.is_logged_in || self.account_switch_in_flight || self.app_locked {
+        if !self.is_logged_in || self.account_switch_in_flight || self.lock.locked {
             return;
         }
         self.load_note_stickies(ctx);

@@ -79,7 +79,7 @@ fn live_pass_fixed_cost_and_login_screen_work() {
     eprintln!(
         "qr_blur_57px_us={}",
         median_us(|| {
-            std::hint::black_box(zalo_rust::gui::blur_qr_image(&qr));
+            std::hint::black_box(zalo_rust::ui_core::login::blur_qr_image(&qr));
         })
     );
 

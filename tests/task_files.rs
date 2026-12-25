@@ -210,7 +210,7 @@ fn task_file_ui_reuses_worker_and_freezes_pending_payload() {
     assert!(files.contains("WorkerCmd::PickNoteAttachments"));
     assert!(files.contains(".remove(&(account.clone(), nonce))"));
     assert!(files.contains("editor.operation.is_none()"));
-    assert!(files.contains("!self.app_locked"));
+    assert!(files.contains("!self.lock.locked"));
     assert!(files.contains("self.note_live_files(&self.user_uin)"));
     assert!(files.contains("self.tasks_ui.recovery.live_files(&self.user_uin)"));
     assert!(!files.contains("MessageStore::"));

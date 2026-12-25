@@ -168,6 +168,6 @@ fn round_three_fixes() {
     assert!(worker.contains("GuiEvent::ScheduledListUpdated { origin });"), "a retry reports with its own stamp");
     let df = between(&worker, "fn dropped_send_failure(cmd: &WorkerCmd)", "\n}\n");
     assert!(df.contains("client_id.unwrap_or_else(crate::chat::next_client_message_id)"), "sends without echo still return their text");
-    let failed = between(&gui, "GuiEvent::AccountSwitchFailed { message, current } => {", "if self.login_in_progress");
+    let failed = between(&gui, "GuiEvent::AccountSwitchFailed { message, current } => {", "self.login.switch_failed();");
     assert!(failed.contains("self.acct.composer.loading_link_previews.clear();"));
 }

@@ -1685,7 +1685,7 @@ impl ZaloGuiApp {
 
     pub(super) fn render_toast_overlay(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         self.render_note_reminder_popup(ctx, pal);
-        let is_locked = self.app_locked;
+        let is_locked = self.lock.locked;
         let mask_avatar = self.should_mask_notifications();
         let allow_interact = crate::app_lock::popup_allows_interaction(is_locked);
         fn get_desktop_bottom_right_pos(ctx: &egui::Context, popup_w: f32, popup_h: f32) -> Pos2 {
@@ -7103,7 +7103,7 @@ impl ZaloGuiApp {
             self.acct.dialogs.logout_confirm_open = true;
         }
         if acts.lock_now_requested
-            && self.app_lock_config.enabled
+            && self.lock.config.enabled
             && (self.is_logged_in || crate::account_manager::has_any_saved_credentials())
         {
             self.settings_modal_open = false;
@@ -11371,14 +11371,14 @@ impl ZaloGuiApp {
             self.user_name.clear();
             self.user_uin.clear();
             self.qr_texture = None;
-            self.login_status_msg.clear();
-            self.qr_status = "Đang xin mã QR mới…".into();
+            self.login.qr.has_code = false;
+            self.login.status.clear();
+            self.login.qr.status = super::REQUESTING_QR.into();
             self.status_msg = "Đã đăng xuất".into();
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::Logout);
-                crate::login_attempt::ATTEMPTS.invalidate_discarding_installed();
-                let _ = tx.send(WorkerCmd::RequestQr);
             }
+            crate::app_core::model::login::send_request_qr();
         } else if cancel || !open {
             self.acct.dialogs.logout_confirm_open = false;
         }

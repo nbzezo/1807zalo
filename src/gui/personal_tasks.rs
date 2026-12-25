@@ -434,7 +434,7 @@ impl ZaloGuiApp {
     }
 
     fn task_request_current(&self, request: &TaskRequest) -> bool {
-        !self.app_locked
+        !self.lock.locked
             && self.tasks_ui.work.accepts(
                 request,
                 &self.user_uin,
@@ -450,7 +450,7 @@ impl ZaloGuiApp {
         if self.tasks_ui.loading
             || !self.is_logged_in
             || self.account_switch_in_flight
-            || self.app_locked
+            || self.lock.locked
         {
             return;
         }
@@ -476,7 +476,7 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn tick_personal_tasks(&mut self) {
-        if !self.is_logged_in || self.account_switch_in_flight || self.app_locked {
+        if !self.is_logged_in || self.account_switch_in_flight || self.lock.locked {
             self.clear_task_images();
             if self.tasks_ui.loading {
                 self.invalidate_tasks();
@@ -2141,7 +2141,7 @@ impl ZaloGuiApp {
     /// Ctrl+J from anywhere: open (or close) the quick-add box. The conversation open in the
     /// chat, when it is not hidden, is offered as the task's related conversation.
     pub(in crate::gui) fn handle_task_capture_shortcut(&mut self, ctx: &egui::Context) {
-        if self.app_locked || !self.is_logged_in || self.account_switch_in_flight || self.ime_active {
+        if self.lock.locked || !self.is_logged_in || self.account_switch_in_flight || self.ime_active {
             return;
         }
         if !ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::J)) {
@@ -2169,7 +2169,7 @@ impl ZaloGuiApp {
         let Some(mut capture) = self.tasks_ui.capture.take() else {
             return;
         };
-        if self.app_locked || !self.is_logged_in {
+        if self.lock.locked || !self.is_logged_in {
             return;
         }
         let now = chrono::Local::now().naive_local();

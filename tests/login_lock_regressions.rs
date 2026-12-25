@@ -111,9 +111,16 @@ fn stale_attempts_cannot_send_progress_or_failure() {
     assert!(pw.contains("let failure = crate::login_error::LoginFailure::classify(&e);"), "auth failure classified");
     let failed = pw.find("GuiEvent::LoginFailed(failure)").expect("auth failure");
     assert!(pw[..failed].rfind("send_login_event(").is_some_and(|s| failed - s < 400), "password failure gated");
+}
+
+#[test]
+fn a_retired_code_leaves_the_screen() {
     let gui = src("src/gui.rs");
-    let submit = arm(&gui, "if submit_requested {", "WorkerCmd::LoginPassword {");
-    assert!(submit.contains("self.qr_texture = None;") && submit.contains("self.qr_state = QrVisualState::ExpiredOrFailed;"), "the old QR code is retired");
+    for retire in ["self.login.submit_password();", "self.login.switch_failed();"] {
+        let after = gui.split_once(retire).unwrap_or_else(|| panic!("{retire}")).1;
+        assert!(after.trim_start().starts_with("self.drop_retired_qr();"), "{retire} frees the picture");
+    }
+    assert!(arm(&gui, "fn drop_retired_qr(", "\n    }\n").contains("self.qr_texture = None;"));
 }
 
 #[test]
@@ -131,20 +138,25 @@ fn login_events_carry_their_attempt_and_the_gui_checks_it_first() {
         .find("let Some(event) = accept_login_attempt_event(&crate::login_attempt::ATTEMPTS, event) else {")
         .expect("the GUI checks the attempt");
     assert!(!gui[recv..recv + filter].contains("self."), "checked before any state changes");
-    for path in ["src/gui.rs", "src/gui/modals.rs"] {
+    let model = "src/app_core/model/login.rs";
+    let mut sends = 0;
+    for path in ["src/gui.rs", "src/gui/modals.rs", model] {
         let text = src(path);
         for (at, _) in text.match_indices("send(WorkerCmd::RequestQr)").chain(text.match_indices("send(WorkerCmd::LoginPassword {")) {
             let before = &text[..at];
             let line_start = before.rfind('\n').unwrap_or(0);
             let prev = before[..line_start].rsplit('\n').next().unwrap_or_default();
             let want = if text[at..].starts_with("send(WorkerCmd::RequestQr)") {
-                "crate::login_attempt::ATTEMPTS.invalidate_discarding_installed();"
+                "ATTEMPTS.invalidate_discarding_installed();"
             } else {
-                "crate::login_attempt::ATTEMPTS.invalidate();"
+                "ATTEMPTS.invalidate();"
             };
             assert_eq!(prev.trim(), want, "{path}: a new login retires queued events first");
+            assert_eq!(path, model, "logins are requested in one place");
+            sends += 1;
         }
     }
+    assert_eq!(sends, 2, "one QR request and one password login");
 }
 
 #[test]

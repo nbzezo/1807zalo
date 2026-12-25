@@ -55,13 +55,15 @@ fn shared_code_does_not_depend_on_egui() {
     let mut files: Vec<_> = ["src/call.rs", "src/media.rs", "src/single_instance.rs"]
         .map(|file| root.join(file))
         .into();
-    for folder in ["src/app_core", "src/ui_core"] {
+    for folder in ["src/app_core", "src/app_core/model", "src/ui_core"] {
         let Ok(shared) = std::fs::read_dir(root.join(folder)) else {
             panic!("missing {folder}");
         };
-        files.extend(shared.flatten().map(|entry| entry.path()));
+        files.extend(shared.flatten().map(|entry| entry.path()).filter(|path| path.is_file()));
     }
-    assert!(files.iter().any(|file| file.ends_with("app_core/worker.rs")));
+    for expected in ["app_core/worker.rs", "app_core/model/lock.rs"] {
+        assert!(files.iter().any(|file| file.ends_with(expected)));
+    }
     for file in files {
         let Ok(text) = std::fs::read_to_string(&file) else {
             panic!("cannot read {}", file.display());

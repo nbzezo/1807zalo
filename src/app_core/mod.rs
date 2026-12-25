@@ -9,6 +9,7 @@ pub(crate) mod drive_files;
 pub mod events;
 pub mod exit;
 pub(crate) mod feed_lifecycle;
+pub mod model;
 pub mod settings;
 pub(crate) mod textures;
 #[cfg(target_os = "linux")]

@@ -295,7 +295,7 @@ fn failed_switch_reconciles_and_stale_switched_ends_the_switch() {
     let gui = src("src/gui.rs");
     let failed = between(&gui, "GuiEvent::AccountSwitchFailed { message, current } => {", "GuiEvent::AccountSwitched {");
     assert!(failed.contains("self.reconcile_after_failed_switch(current);"));
-    assert!(failed.contains("self.qr_state = QrVisualState::ExpiredOrFailed;"));
+    assert!(failed.contains("self.login.switch_failed();"));
     let rec = between(&gui, "fn reconcile_after_failed_switch(", "\n    }\n");
     assert!(rec.contains("self.queue_switch(current.uin);") && rec.contains("self.switch_reconcile_tried"));
     let switched = between(&gui, "GuiEvent::AccountSwitched {\n                uin,", "let prev_uin = self.user_uin.clone();");
@@ -346,5 +346,5 @@ fn round_two_wiring() {
     assert!(rec.contains("current.uin == self.user_uin && self.is_logged_in"));
     assert_eq!(rec.matches("self.sign_out_ui_and_request_qr();").count(), 2);
     let so = between(&gui, "fn sign_out_ui_and_request_qr(", "\n    }\n");
-    assert!(so.contains("WorkerCmd::RequestQr"));
+    assert!(so.contains("login_model::send_request_qr();"));
 }

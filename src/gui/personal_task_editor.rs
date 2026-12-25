@@ -115,7 +115,7 @@ impl ZaloGuiApp {
 
     pub(super) fn render_task_editor(&mut self, root: &mut egui::Ui, pal: &ThemePalette) {
         let ctx = &root.ctx().clone();
-        if self.app_locked || !self.is_logged_in || self.account_switch_in_flight {
+        if self.lock.locked || !self.is_logged_in || self.account_switch_in_flight {
             return;
         }
         if self.task_history_open() { self.render_note_file_chooser(ctx); return; }

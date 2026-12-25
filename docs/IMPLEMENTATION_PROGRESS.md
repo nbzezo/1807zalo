@@ -16,6 +16,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S2.1 | Khởi động cửa sổ GPUI, cầu nối sự kiện, giao diện sáng/tối, phông chữ, cỡ chữ | Xong 25/12/2026 |
 | S2.2 | Thanh tiêu đề tự vẽ, khay hệ thống, một cửa sổ duy nhất, đóng xuống khay | Xong 25/12/2026 |
 | S2.3 | Bảng phím tắt dùng chung, chồng lớp nổi và phím Esc, hàng đợi thông báo, CI cho GPUI | Xong 25/12/2026 |
+| S3.1 | Trạng thái đăng nhập và khoá ứng dụng vào lõi dùng chung, egui dùng luôn | Xong 25/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -36,6 +37,8 @@ Ghi nhớ cho phiên sau:
 - Khi có nút đầu tiên trên thông báo ("Thử lại", "Hoàn tác", "Mở thư mục"): thay `Infallible` trong `gpui_ui/toasts.rs` bằng kiểu hành động.
 - CI chỉ tự chạy với `main`; trước mỗi bản beta phải chạy tay workflow `CI` trên nhánh tích hợp để có kết quả Windows và Ubuntu.
 - S3, khi có ô nhập đầu tiên: Esc trong lúc bộ gõ đang ghép chữ không được đóng lớp nổi.
+- S3.2: dùng `app_core/model/login.rs` và `lock.rs`; giờ truyền vào là giây theo đồng hồ của giao diện. Gọi `LockModel::tick` đều đặn (egui gọi mỗi khung hình) và `note_activity` khi có thao tác. Ảnh QR do giao diện giữ, bỏ đi khi `qr.has_code` là `false`; bản làm mờ giữ lại phía sau thông báo hết hạn, chỉ bỏ khi xin mã mới. Cấu hình khoá hỏng (`corrupted`) thì không hiện ô mật mã.
+- S7: phần nhập mật mã trong Cài đặt vẫn ở `AppLockUiState` của egui.
 - S3: khoá ứng dụng phải chặn phím tắt và ẩn các lớp nổi, thông báo theo cài đặt.
 - S3, S4, S9: thanh tiêu đề GPUI còn thiếu nút khoá (S3), tên người dùng và nút "Xem lịch sử đã lưu" (S4), nút cập nhật (S9.4).
 - S4: số tin chưa đọc trên biểu tượng khay Linux và biểu tượng thanh tác vụ, thông báo từ khay Windows.

@@ -25,11 +25,16 @@ use crate::app_core::textures::{backup_media_scope, set_backup_media_scope};
 use crate::app_core::ami_stickers::{AMI_FAT_CAT_CATE_ID, AMI_FAT_CAT_ITEMS};
 use crate::app_core::desktop::*;
 use crate::app_core::settings::{format_simple_tray_notification, AppSettings, ChatFolder, TrayBubbleMode};
+use crate::app_core::model::lock::LockModel;
+use crate::app_core::model::login::{self as login_model, LoginModel, LoginTab, QrVisualState, REQUESTING_QR};
 use crate::app_core::{attachments, exit, feed_lifecycle, worker, UiWaker};
 #[cfg(target_os = "linux")]
 use crate::app_core::tray;
 #[cfg(windows)]
 use crate::app_core::windows_tray::{self, tray_notification_body, windows_close_action, WindowsCloseAction};
+use crate::ui_core::login::{
+    blur_qr_image, compute_login_layout, format_qr_error_summary, format_qr_remaining, LoginLayoutMetrics,
+};
 use crate::ui_core::{
     a11y, appearance, count_pill, date_pick, focus, lucide, mention_draft, navigation, note_board, overlay, popup_state,
     settings_search, task_board, task_quick_add, thread_visibility, title_bar, toast, tokens, type_scale,
@@ -1458,41 +1463,25 @@ pub(super) enum AppLockSettingsAction {
     Disabling,
 }
 
-/// Ephemeral UI state for the passcode lock screen, activity tracking, and settings drafts.
+/// Passcode form of the Settings page.
 pub(super) struct AppLockUiState {
-    pub(super) unlock_input: String,
-    pub(super) unlock_error: Option<String>,
-    pub(super) focus_requested: bool,
-    pub(super) confirm_forgot_open: bool,
-    pub(super) corrupted_config: bool,
     pub(super) settings_action: AppLockSettingsAction,
     pub(super) draft_mode: crate::app_lock::PasscodeMode,
     pub(super) draft_current: String,
     pub(super) draft_new: String,
     pub(super) draft_confirm: String,
     pub(super) settings_error: Option<String>,
-    pub(super) last_activity_ui_time: f64,
-    pub(super) last_frame_wall_unix: i64,
-    pub(super) last_frame_ui_time: f64,
 }
 
 impl Default for AppLockUiState {
     fn default() -> Self {
         Self {
-            unlock_input: String::new(),
-            unlock_error: None,
-            focus_requested: false,
-            confirm_forgot_open: false,
-            corrupted_config: false,
             settings_action: AppLockSettingsAction::Idle,
             draft_mode: crate::app_lock::PasscodeMode::Pin4,
             draft_current: String::new(),
             draft_new: String::new(),
             draft_confirm: String::new(),
             settings_error: None,
-            last_activity_ui_time: 0.0,
-            last_frame_wall_unix: crate::login::unix_now(),
-            last_frame_ui_time: 0.0,
         }
     }
 }
@@ -1506,36 +1495,11 @@ impl AppLockUiState {
         self.draft_confirm.clear();
         self.settings_error = None;
     }
-
-    /// Scrub ephemeral unlock inputs, forgot-passcode confirmation, and plaintext settings drafts on lock.
-    pub(super) fn clear_sensitive_on_lock(&mut self) {
-        self.unlock_input.clear();
-        self.unlock_error = None;
-        self.confirm_forgot_open = false;
-        self.focus_requested = true;
-        self.reset_settings_drafts();
-    }
 }
 
 /// Compute effective window focus, always treating a locked window as unfocused.
 fn combine_effective_focus(os_focused: bool, app_locked: bool) -> bool {
     os_focused && !app_locked
-}
-
-/// Decide whether a lock trigger may lock the app given persisted config, lock state, and credentials.
-fn should_trigger_lock_with_creds(
-    cfg: &crate::app_lock::AppLockConfig,
-    app_locked: bool,
-    has_creds: bool,
-) -> bool {
-    !app_locked && cfg.enabled && has_creds
-}
-
-/// Refresh `last_activity_ui_time` when user input is observed in the current frame.
-fn record_activity_if_input(last_activity_ui_time: &mut f64, now_ui: f64, has_user_input: bool) {
-    if has_user_input {
-        *last_activity_ui_time = now_ui;
-    }
 }
 
 /// Format sender title and truncated 96-char preview for an incoming chat alert.
@@ -1814,14 +1778,7 @@ pub struct ZaloGuiApp {
     /// Cached flag indicating saved session credentials exist on disk, avoiding per-frame scans.
     has_saved_credentials_cached: bool,
 
-    login_tab: LoginTab,
-    phone_input: String,
-    password_input: String,
-    login_in_progress: bool,
-    login_status_msg: String,
-    /// Last classified password-login failure; its copy button shows only while
-    /// `login_status_msg` still holds its message.
-    login_failure: Option<crate::login_error::LoginFailure>,
+    login: LoginModel,
 
     qr_texture: Option<TextureHandle>,
     /// Engine call id of the incoming call on screen; answers name it so they never reach another call.
@@ -1831,11 +1788,6 @@ pub struct ZaloGuiApp {
     /// A reconcile switch after a failed switch was already tried; a second failure signs out.
     switch_reconcile_tried: bool,
     qr_blurred_texture: Option<TextureHandle>,
-    qr_state: QrVisualState,
-    qr_scanned_name: String,
-    qr_expires_at_ui_time: Option<f64>,
-    qr_timeout_secs: u64,
-    qr_status: String,
 
     notes_ui: personal_notes::NotesUi,
     tasks_ui: personal_tasks::TasksUi,
@@ -2092,11 +2044,8 @@ pub struct ZaloGuiApp {
     win_restore_rect: Option<WinRect>,
     #[cfg(target_os = "windows")]
     win_resize_drag: Option<WinResizeDrag>,
-    /// Persisted application lock configuration loaded from `app_lock.json`.
-    pub(super) app_lock_config: crate::app_lock::AppLockConfig,
-    /// Whether the lock screen gate currently hides workspace and login content.
-    pub(super) app_locked: bool,
-    /// Ephemeral UI state for passcode entry, activity tracking, and settings drafts.
+    pub(super) lock: LockModel,
+    /// Passcode form of the Settings page.
     pub(super) app_lock_ui: AppLockUiState,
     /// Per-account archived ("Khác") membership, version, and optimistic rollback baselines.
     pub(super) archived_state: crate::chat::ArchivedMembershipState,
@@ -2133,12 +2082,6 @@ pub(super) struct HiddenPinModalState {
     pub(super) confirm_pin: String,
     pub(super) error: Option<String>,
     pub(super) focus_pending: bool,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum LoginTab {
-    QrCode,
-    Password,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -2296,22 +2239,12 @@ impl ZaloGuiApp {
             outbox_recovery: crate::outbox::RecoveryBook::default(),
             account_menu_accounts: Vec::new(),
             has_saved_credentials_cached: has_creds,
-            login_tab: LoginTab::QrCode,
-            phone_input: String::new(),
-            password_input: String::new(),
-            login_in_progress: false,
-            login_status_msg: String::new(),
-            login_failure: None,
+            login: LoginModel::default(),
             switch_reconcile_tried: false,
             ringing_call_id: None,
             deferred_incoming_call: None,
             qr_texture: None,
             qr_blurred_texture: None,
-            qr_state: QrVisualState::Loading,
-            qr_scanned_name: String::new(),
-            qr_expires_at_ui_time: None,
-            qr_timeout_secs: 180,
-            qr_status: "Đang tạo mã QR đăng nhập…".into(),
             notes_ui: personal_notes::NotesUi::default(),
             tasks_ui: personal_tasks::TasksUi::default(),
             thread_filter: ThreadFilter::All,
@@ -2526,13 +2459,8 @@ impl ZaloGuiApp {
             win_restore_rect: None,
             #[cfg(target_os = "windows")]
             win_resize_drag: None,
-            app_lock_config,
-            app_locked: start_locked,
-            app_lock_ui: AppLockUiState {
-                focus_requested: start_locked,
-                corrupted_config: corrupted,
-                ..Default::default()
-            },
+            lock: LockModel::new(app_lock_config, start_locked, corrupted, crate::login::unix_now()),
+            app_lock_ui: AppLockUiState::default(),
             archived_state: crate::chat::ArchivedMembershipState::default(),
             archived_ui_rev: 0,
             split_priority_state: crate::chat::SplitPriorityOptimisticState::default(),
@@ -2585,8 +2513,7 @@ impl ZaloGuiApp {
                 let _ = wtx.send(WorkerCmd::ReconcileOutbox { origin: app.stamp() });
                 let _ = wtx.send(WorkerCmd::RefreshThreads);
             } else {
-                crate::login_attempt::ATTEMPTS.invalidate_discarding_installed();
-                let _ = wtx.send(WorkerCmd::RequestQr);
+                login_model::send_request_qr();
             }
             let _ = wtx.send(WorkerCmd::CheckForUpdates { silent: true });
         }
@@ -4725,7 +4652,7 @@ impl ZaloGuiApp {
 
     /// Activate the application lock screen and close transient modals, popovers, and viewers.
     pub(super) fn lock_now(&mut self, ctx: &egui::Context) {
-        self.app_locked = true;
+        self.lock.close();
         self.acct.thread_data.incoming_popup = None;
         self.clear_toast();
         self.settings_modal_open = false;
@@ -4768,7 +4695,7 @@ impl ZaloGuiApp {
         self.acct.dialogs.unlocked_hidden_threads.clear();
         self.acct.dialogs.hidden_pin_modal = None;
         self.acct.dialogs.hidden_pin_search_cache = (String::new(), false);
-        self.app_lock_ui.clear_sensitive_on_lock();
+        self.app_lock_ui.reset_settings_drafts();
         self.compact_session_memory();
         self.release_idle_memory();
         ctx.request_repaint();
@@ -4938,11 +4865,10 @@ impl ZaloGuiApp {
 
     /// Evaluate in-memory lock preconditions before checking saved credentials on disk.
     fn try_trigger_lock(&mut self, ctx: &egui::Context) -> bool {
-        if self.app_locked || !self.app_lock_config.enabled {
+        if self.lock.locked || !self.lock.config.enabled {
             return false;
         }
-        let has_creds = crate::account_manager::has_any_saved_credentials();
-        if should_trigger_lock_with_creds(&self.app_lock_config, self.app_locked, has_creds) {
+        if self.lock.may_close(crate::account_manager::has_any_saved_credentials()) {
             self.lock_now(ctx);
             true
         } else {
@@ -4952,12 +4878,12 @@ impl ZaloGuiApp {
 
     /// Return whether the window is effectively focused (always false while locked).
     pub(super) fn effective_window_focused(&self, ctx: &egui::Context) -> bool {
-        combine_effective_focus(ctx.input(|i| i.focused), self.app_locked)
+        combine_effective_focus(ctx.input(|i| i.focused), self.lock.locked)
     }
 
     /// Return whether notification previews and toast text must be masked while locked.
     pub(super) fn should_mask_notifications(&self) -> bool {
-        self.app_locked && self.app_lock_config.hide_notifications_when_locked
+        self.lock.masks_notifications()
     }
 
     /// Return `(title, body, avatar_url)` masked according to `self.should_mask_notifications()`.
@@ -4980,8 +4906,8 @@ impl ZaloGuiApp {
     /// Mask a transient toast message when lock-screen notification hiding is active.
     fn mask_toast_if_locked(&self, fallback: &str, text: String) -> String {
         crate::app_lock::mask_toast_text(
-            self.app_locked,
-            self.app_lock_config.hide_notifications_when_locked,
+            self.lock.locked,
+            self.lock.config.hide_notifications_when_locked,
             fallback,
             text,
         )
@@ -5089,7 +5015,7 @@ impl ZaloGuiApp {
             *watch = (String::new(), 0, Vec::new());
         }
         self.reset_archived_chat_state(None);
-        self.reset_qr_loading("Đang xin mã QR mới…");
+        self.reset_qr_loading(REQUESTING_QR);
         self.status_msg = "Đã đăng xuất".into();
         self.publish_known_threads();
     }
@@ -6007,27 +5933,14 @@ impl ZaloGuiApp {
                     Some(ctx.load_texture("qr_code_tex", egui_image(&qr_image), TextureOptions::NEAREST));
                 self.qr_blurred_texture =
                     Some(ctx.load_texture("qr_code_blur_tex", egui_image(&blurred), TextureOptions::LINEAR));
-                self.qr_state = QrVisualState::Ready;
-                self.qr_scanned_name.clear();
-                let timeout = qr_login.qr_timeout.max(10);
-                self.qr_timeout_secs = timeout;
-                self.qr_expires_at_ui_time = Some(ctx.input(|i| i.time) + timeout as f64);
-                self.qr_status = "Mở ứng dụng Zalo trên điện thoại và quét mã".into();
-                self.login_in_progress = false;
+                self.login.qr_ready(qr_login.qr_timeout, ctx.input(|i| i.time));
             }
             GuiEvent::QrScanned { name } => {
-                self.qr_state = QrVisualState::Scanned;
-                self.qr_scanned_name = name.clone();
-                self.qr_expires_at_ui_time = None;
-                self.qr_status =
-                    format!("Đã quét bởi {name} — Vui lòng bấm Đăng nhập trên điện thoại…");
+                self.login.qr.scanned(name);
             }
             GuiEvent::ForLoginAttempt { .. } => {}
             GuiEvent::QrFailed(err) => {
-                self.login_in_progress = false;
-                self.qr_state = QrVisualState::ExpiredOrFailed;
-                self.qr_expires_at_ui_time = None;
-                self.qr_status = err;
+                self.login.qr_failed(err);
             }
             GuiEvent::LoginSuccess { .. } if self.account_switch_in_flight => {
             }
@@ -6098,20 +6011,18 @@ impl ZaloGuiApp {
                     self.refresh_saved_items();
                     self.publish_known_threads();
                 }
-                self.login_in_progress = false;
+                self.login.in_progress = false;
                 self.composer_sticker_cache.retain(|_, v| !v.is_empty());
                 self.status_msg = "Trực tuyến · Đồng bộ thời gian thực".into();
-                if !self.app_locked {
-                    self.app_lock_ui.last_activity_ui_time = ctx.input(|i| i.time);
+                if !self.lock.locked {
+                    self.lock.note_activity(ctx.input(|i| i.time));
                 }
             }
             GuiEvent::LoginFailed(failure) => {
-                self.login_in_progress = false;
                 if self.status_msg == crate::login_error::AUTHENTICATING_STATUS {
                     self.status_msg.clear();
                 }
-                self.login_status_msg = failure.message();
-                self.login_failure = Some(failure);
+                self.login.failed(failure);
             }
             GuiEvent::FriendsLoaded { ids, .. } => {
                 if !ids.is_empty() {
@@ -6199,7 +6110,7 @@ impl ZaloGuiApp {
                 self.acct.profile.shared_labels = shared_labels::SharedLabelsUi::default();
                 self.acct.profile.forward_category.clear();
                 self.map_viewer = None;
-                if was_logged_in || self.qr_texture.is_none() {
+                if was_logged_in || !self.login.qr.has_code {
                     self.reset_qr_loading(format!(
                         "{reason} — Quét mã QR bên dưới để khôi phục phiên trực tuyến."
                     ));
@@ -6225,7 +6136,7 @@ impl ZaloGuiApp {
             GuiEvent::LocalDataWiped => {
                 self.tombstones.0 = None;
                 self.local_wipe_pending = false;
-                self.login_in_progress = false;
+                self.login.in_progress = false;
                 self.reset_backup_ui();
                 self.phone_sync_progress = 0.0;
                 self.phone_sync_status.clear();
@@ -6247,13 +6158,8 @@ impl ZaloGuiApp {
                 self.account_switch_in_flight = false;
                 self.acct.composer.loading_link_previews.clear();
                 self.deferred_incoming_call = None;
-                if self.login_in_progress || self.qr_texture.is_some() {
-                    self.login_in_progress = false;
-                    self.qr_texture = None;
-                    self.qr_state = QrVisualState::ExpiredOrFailed;
-                    self.qr_status = "Mã QR cũ đã hết hiệu lực, vui lòng tạo mã mới.".into();
-                    self.login_status_msg = self.qr_status.clone();
-                }
+                self.login.switch_failed();
+                self.drop_retired_qr();
                 self.status_msg = message.clone();
                 self.show_toast(message);
                 self.reconcile_after_failed_switch(current);
@@ -6344,8 +6250,8 @@ impl ZaloGuiApp {
                 if let Some(tx) = WORKER_TX.get() {
                     let _ = tx.send(WorkerCmd::RefreshThreads);
                 }
-                if !self.app_locked {
-                    self.app_lock_ui.last_activity_ui_time = ctx.input(|i| i.time);
+                if !self.lock.locked {
+                    self.lock.note_activity(ctx.input(|i| i.time));
                 }
             }
             GuiEvent::MessageSent { ref origin, .. } if !crate::account_bind::result_applies(origin, &self.user_uin, self.active_account_epoch) => {}
@@ -7293,7 +7199,7 @@ impl ZaloGuiApp {
                     .map(|t| t.name.clone())
                     .unwrap_or(caller_name);
                 self.status_msg =
-                    incoming_call_status_text(self.app_locked, &resolved_name, is_video);
+                    incoming_call_status_text(self.lock.locked, &resolved_name, is_video);
                 let cam_enabled = if is_video && crate::media::is_ffmpeg_available() {
                     let (_, cams, scanning) =
                         crate::media::list_media_devices_nonblocking(false);
@@ -8361,45 +8267,28 @@ impl ZaloGuiApp {
                 self.acct.workspace.script_logs_cache.insert(thread_id, logs);
             }
             GuiEvent::SystemWakeDetected { .. } => {
-                if self.app_lock_config.lock_on_sleep {
+                if self.lock.config.lock_on_sleep {
                     self.try_trigger_lock(ctx);
                 }
             }
             GuiEvent::LockWatchdogTick => {
                 let now_ui = ctx.input(|i| i.time);
-                if !self.app_locked
-                    && self.app_lock_config.enabled
-                    && crate::app_lock::is_idle_expired(
-                        self.app_lock_ui.last_activity_ui_time,
-                        now_ui,
-                        self.app_lock_config.idle_timeout_secs,
-                        is_live_active_call(self.active_call.as_ref()),
-                    )
-                {
+                if self.lock.idle_expired(now_ui, is_live_active_call(self.active_call.as_ref())) {
                     self.try_trigger_lock(ctx);
                 }
             }
             GuiEvent::ForgotLockSignedOut => {
                 self.reset_session_ui_after_logout();
                 self.pending_add_account_uin = None;
-                self.reset_qr_loading("Đang xin mã QR mới…");
-                self.login_in_progress = false;
+                self.reset_qr_loading(REQUESTING_QR);
+                self.login.in_progress = false;
                 self.account_menu_accounts.clear();
                 self.has_saved_credentials_cached = false;
                 self.active_call = None;
-                self.app_lock_config = crate::app_lock::AppLockConfig::default();
-                self.app_locked = false;
-                let now_ui = ctx.input(|i| i.time);
-                self.app_lock_ui = AppLockUiState {
-                    last_activity_ui_time: now_ui,
-                    last_frame_ui_time: now_ui,
-                    ..Default::default()
-                };
+                self.lock.forget(ctx.input(|i| i.time), crate::login::unix_now());
+                self.app_lock_ui = AppLockUiState::default();
                 worker::set_idle_lock_timeout_secs(0);
-                if let Some(tx) = WORKER_TX.get() {
-                    crate::login_attempt::ATTEMPTS.invalidate_discarding_installed();
-                    let _ = tx.send(WorkerCmd::RequestQr);
-                }
+                login_model::send_request_qr();
             }
         }
         EventFlow::Next
@@ -9411,8 +9300,8 @@ impl ZaloGuiApp {
         if let Some(tray) = self.tray.as_mut() {
             tray.set_unread(self.acct.thread_data.unread_counts.values().sum());
         }
-        if !self.app_locked
-            && self.app_lock_config.enabled
+        if !self.lock.locked
+            && self.lock.config.enabled
             && ctx.input(|i| {
                 (i.modifiers.ctrl || (cfg!(target_os = "macos") && i.modifiers.command))
                     && !i.modifiers.shift
@@ -9422,7 +9311,7 @@ impl ZaloGuiApp {
         {
             self.try_trigger_lock(ctx);
         }
-        if !self.app_locked
+        if !self.lock.locked
             && ctx.input(|i| {
                 (i.modifiers.ctrl || i.modifiers.command)
                     && i.modifiers.shift
@@ -9466,11 +9355,9 @@ impl ZaloGuiApp {
                 || i.pointer.delta() != Vec2::ZERO;
             (i.time, active)
         });
-        record_activity_if_input(
-            &mut self.app_lock_ui.last_activity_ui_time,
-            now_ui,
-            has_user_input,
-        );
+        if has_user_input {
+            self.lock.note_activity(now_ui);
+        }
 
         let started = crate::ui_perf::start();
         crate::app_core::set_max_texture_side(ctx.input(|i| i.max_texture_side));
@@ -9482,24 +9369,8 @@ impl ZaloGuiApp {
         }
 
         let now_wall = crate::login::unix_now();
-        let wall_delta = now_wall.saturating_sub(self.app_lock_ui.last_frame_wall_unix);
-        let ui_delta = (now_ui - self.app_lock_ui.last_frame_ui_time).max(0.0);
-        self.app_lock_ui.last_frame_wall_unix = now_wall;
-        self.app_lock_ui.last_frame_ui_time = now_ui;
-
-        if !self.app_locked && self.app_lock_config.enabled {
-            let sleep_jumped = self.app_lock_config.lock_on_sleep
-                && wall_delta >= crate::app_lock::SLEEP_JUMP_THRESHOLD_SECS
-                && (wall_delta as f64 - ui_delta) >= 30.0;
-            let idle_expired = crate::app_lock::is_idle_expired(
-                self.app_lock_ui.last_activity_ui_time,
-                now_ui,
-                self.app_lock_config.idle_timeout_secs,
-                is_live_active_call(self.active_call.as_ref()),
-            );
-            if sleep_jumped || idle_expired {
-                self.try_trigger_lock(ctx);
-            }
+        if self.lock.tick(now_ui, now_wall, is_live_active_call(self.active_call.as_ref())) {
+            self.try_trigger_lock(ctx);
         }
 
         #[cfg(windows)]
@@ -9645,7 +9516,7 @@ impl ZaloGuiApp {
 
         self.handle_frameless_resize(ctx);
         self.render_custom_title_bar(root, &pal);
-        if !self.app_locked && self.dev_mode && self.dev_panel_open {
+        if !self.lock.locked && self.dev_mode && self.dev_panel_open {
             egui::Panel::bottom("dev_inspector")
                 .resizable(true)
                 .default_size(250.0)
@@ -9688,7 +9559,7 @@ impl ZaloGuiApp {
                 });
         }
 
-        if self.app_locked {
+        if self.lock.locked {
             self.render_lock_screen(root, &pal);
             if self.acct.thread_data.incoming_popup.is_some() && self.settings.enable_notifications {
                 self.render_toast_overlay(ctx, &pal);
@@ -9722,7 +9593,7 @@ impl ZaloGuiApp {
         self.flush_settings_if_due(ctx);
 
         // Auto-notification modal for new GitHub Releases (works on both Login & Chat screens)
-        if !self.app_locked {
+        if !self.lock.locked {
             self.render_update_notification_modal(ctx, &pal);
         }
 
@@ -9969,9 +9840,9 @@ impl ZaloGuiApp {
         // Keep the top-right window control buttons (Close / Max / Min / Theme / Lock)
         // clickable even right up to the top-right corner of the frameless window.
         let reserve_w = title_bar_controls_reserve_width(title_bar_shows_lock_button(
-            self.app_locked,
+            self.lock.locked,
             self.is_logged_in || self.has_saved_credentials_cached,
-            self.app_lock_config.enabled,
+            self.lock.config.enabled,
         ));
         if pos.y < screen.top() + 34.0 && pos.x >= screen.right() - reserve_w {
             return;
@@ -10147,7 +10018,7 @@ impl ZaloGuiApp {
                     if title_bar_shows_user_name(
                         compact_title_bar,
                         self.is_logged_in,
-                        self.app_locked,
+                        self.lock.locked,
                         &self.user_name,
                     ) {
                         ui.add_space(6.0);
@@ -10309,9 +10180,9 @@ impl ZaloGuiApp {
                         buttons_left_x = th_rect.left();
 
                         if title_bar_shows_lock_button(
-                            self.app_locked,
+                            self.lock.locked,
                             self.is_logged_in || self.has_saved_credentials_cached,
-                            self.app_lock_config.enabled,
+                            self.lock.config.enabled,
                         ) {
                             let (lock_rect, lock_resp) =
                                 ui.allocate_exact_size(Vec2::new(title_bar::TOOL_WIDTH, title_bar::HEIGHT), Sense::click());
@@ -10319,7 +10190,7 @@ impl ZaloGuiApp {
                                 ui.painter()
                                     .rect_filled(lock_rect, CornerRadius::ZERO, pal.bg_hover);
                             }
-                            let (lock_color, lock_tip) = if self.app_lock_config.enabled {
+                            let (lock_color, lock_tip) = if self.lock.config.enabled {
                                 (
                                     if lock_resp.hovered() {
                                         pal.primary_hover
@@ -10354,7 +10225,7 @@ impl ZaloGuiApp {
                                 .on_hover_text_named(lock_tip)
                                 .clicked()
                             {
-                                if self.app_lock_config.enabled {
+                                if self.lock.config.enabled {
                                     self.refresh_saved_credentials_cache();
                                     if self.is_logged_in || self.has_saved_credentials_cached {
                                         self.lock_now(ctx);
@@ -10368,10 +10239,10 @@ impl ZaloGuiApp {
                             buttons_left_x = lock_rect.left();
                         }
 
-                        if !self.app_locked {
+                        if !self.lock.locked {
                             if let Some(ref upd) = self.update_info {
                                 if title_bar_shows_update_pill(
-                                    self.app_locked,
+                                    self.lock.locked,
                                     upd.has_update,
                                     compact_title_bar,
                                 ) {
@@ -10413,7 +10284,7 @@ impl ZaloGuiApp {
                         }
 
                         if title_bar_shows_saved_history_btn(
-                            self.app_locked,
+                            self.lock.locked,
                             self.is_logged_in,
                             !self.acct.thread_data.threads.is_empty(),
                         ) {
@@ -10469,199 +10340,6 @@ impl ZaloGuiApp {
 fn background_send_allowed(origin: &crate::account_manager::AccountStamp) -> bool {
     !worker::SWITCH_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst)
         && crate::account_manager::active_stamp() == *origin
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum QrVisualState {
-    Loading,
-    Ready,
-    Scanned,
-    ExpiredOrFailed,
-}
-
-/// Produces an optically blurred, camera-unscannable copy of a QR image using a 3-pass separable box blur.
-pub fn blur_qr_image(src: &image::RgbaImage) -> image::RgbaImage {
-    let (w, h) = (src.width() as usize, src.height() as usize);
-    if w == 0 || h == 0 {
-        return image::RgbaImage::default();
-    }
-    let radius = ((w.min(h) as f32 * 0.085).round() as usize).max(3).clamp(3, 18);
-    let mut buf: Vec<[f32; 3]> = src
-        .pixels()
-        .map(|c| [c[0] as f32, c[1] as f32, c[2] as f32])
-        .collect();
-    let mut tmp = vec![[0.0_f32; 3]; buf.len()];
-    let r_i = radius as isize;
-    let win = (radius * 2 + 1) as f32;
-
-    for _ in 0..3 {
-        let w_max = (w - 1) as isize;
-        for y in 0..h {
-            let row = y * w;
-            let mut acc = [0.0_f32; 3];
-            for k in -r_i..=r_i {
-                let sx = k.max(0).min(w_max) as usize;
-                let p = buf[row + sx];
-                acc[0] += p[0];
-                acc[1] += p[1];
-                acc[2] += p[2];
-            }
-            for x in 0..w {
-                tmp[row + x] = [acc[0] / win, acc[1] / win, acc[2] / win];
-                let x_i = x as isize;
-                let sub_x = (x_i - r_i).max(0).min(w_max) as usize;
-                let add_x = (x_i + r_i + 1).max(0).min(w_max) as usize;
-                let p_sub = buf[row + sub_x];
-                let p_add = buf[row + add_x];
-                acc[0] += p_add[0] - p_sub[0];
-                acc[1] += p_add[1] - p_sub[1];
-                acc[2] += p_add[2] - p_sub[2];
-            }
-        }
-
-        let h_max = (h - 1) as isize;
-        for x in 0..w {
-            let mut acc = [0.0_f32; 3];
-            for k in -r_i..=r_i {
-                let sy = k.max(0).min(h_max) as usize;
-                let p = tmp[sy * w + x];
-                acc[0] += p[0];
-                acc[1] += p[1];
-                acc[2] += p[2];
-            }
-            for y in 0..h {
-                buf[y * w + x] = [acc[0] / win, acc[1] / win, acc[2] / win];
-                let y_i = y as isize;
-                let sub_y = (y_i - r_i).max(0).min(h_max) as usize;
-                let add_y = (y_i + r_i + 1).max(0).min(h_max) as usize;
-                let p_sub = tmp[sub_y * w + x];
-                let p_add = tmp[add_y * w + x];
-                acc[0] += p_add[0] - p_sub[0];
-                acc[1] += p_add[1] - p_sub[1];
-                acc[2] += p_add[2] - p_sub[2];
-            }
-        }
-    }
-
-    image::RgbaImage::from_fn(src.width(), src.height(), |x, y| {
-        let p = buf[y as usize * w + x as usize];
-        let r = (p[0] * 0.72 + 248.0 * 0.28).round().max(0.0).clamp(0.0, 255.0) as u8;
-        let g = (p[1] * 0.72 + 250.0 * 0.28).round().max(0.0).clamp(0.0, 255.0) as u8;
-        let b = (p[2] * 0.72 + 252.0 * 0.28).round().max(0.0).clamp(0.0, 255.0) as u8;
-        image::Rgba([r, g, b, 255])
-    })
-}
-
-/// Classifies a raw QR error into a calm overlay headline, subtitle, and clean detail line.
-pub fn format_qr_error_summary(raw: &str) -> (&'static str, &'static str, String) {
-    let stripped = raw.trim().trim_start_matches("⚠️").trim();
-    let stripped = stripped
-        .strip_prefix("Quét QR thất bại hoặc hết hạn:")
-        .or_else(|| stripped.strip_prefix("Xác nhận đăng nhập QR thất bại:"))
-        .unwrap_or(stripped)
-        .trim();
-    let detail = if stripped.is_empty() {
-        "Mã QR không còn hiệu lực.".to_string()
-    } else {
-        let mut chars = stripped.chars();
-        match chars.next() {
-            Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-            None => "Mã QR không còn hiệu lực.".to_string(),
-        }
-    };
-    let lower = detail.to_lowercase();
-    if lower.contains("18012") || lower.contains("giới hạn") || lower.contains("quá nhiều") {
-        ("Tạm giới hạn tạo mã", "Vui lòng đợi rồi thử lại", detail)
-    } else if lower.contains("hết thời gian")
-        || lower.contains("hết hạn")
-        || lower.contains("hết hiệu lực")
-        || lower.contains("timeout")
-        || lower.contains("expired")
-    {
-        ("Mã QR đã hết hạn", "Tải mã mới để tiếp tục quét", detail)
-    } else {
-        ("Không thể quét mã QR", "Tải mã mới để thử lại", detail)
-    }
-}
-
-/// Formats remaining QR validity seconds as `MM:SS`.
-pub fn format_qr_remaining(secs: u64) -> String {
-    let mins = secs / 60;
-    let rem = secs % 60;
-    format!("{mins:02}:{rem:02}")
-}
-
-/// Pure layout geometry for the login screen across desktop 2-column and narrow 1-column widths.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LoginLayoutMetrics {
-    pub two_column: bool,
-    pub shell_w: f32,
-    pub left_w: f32,
-    pub right_w: f32,
-    pub pane_pad_x: f32,
-    pub pane_pad_y: f32,
-    pub qr_img_side: f32,
-    pub qr_box_side: f32,
-    pub top_pad: f32,
-}
-
-/// Computes responsive geometry for the login split shell without unchecked dynamic clamps.
-pub fn compute_login_layout(avail_w: f32, avail_h: f32) -> LoginLayoutMetrics {
-    let w = if avail_w.is_finite() && avail_w > 0.0 {
-        avail_w
-    } else {
-        480.0
-    };
-    let h = if avail_h.is_finite() && avail_h > 0.0 {
-        avail_h
-    } else {
-        360.0
-    };
-    let two_column = w >= 740.0;
-    if two_column {
-        let max_shell = (w - 48.0).max(320.0);
-        let shell_w = max_shell.min(820.0).max(660.0_f32.min(max_shell));
-        let left_w = (shell_w * 0.45).round().max(260.0);
-        let right_w = (shell_w - left_w - 1.0).max(280.0);
-        let pane_pad_x = if shell_w < 740.0 { 22.0 } else { 28.0 };
-        let pane_pad_y = 26.0;
-        let right_inner_w = (right_w - pane_pad_x * 2.0).max(180.0);
-        let qr_box_side = (right_inner_w - 16.0).min(244.0).clamp(176.0, 244.0);
-        let qr_img_side = (qr_box_side - 24.0).max(152.0);
-        let top_pad = ((h - 470.0) * 0.42).max(18.0);
-        LoginLayoutMetrics {
-            two_column: true,
-            shell_w,
-            left_w,
-            right_w,
-            pane_pad_x,
-            pane_pad_y,
-            qr_img_side,
-            qr_box_side,
-            top_pad,
-        }
-    } else {
-        let outer_margin = if w < 420.0 { 16.0 } else { 32.0 };
-        let max_shell = (w - outer_margin).max(180.0);
-        let shell_w = max_shell.min(420.0);
-        let pane_pad_x = if shell_w < 340.0 { 16.0 } else { 24.0 };
-        let pane_pad_y = 20.0;
-        let inner_w = (shell_w - pane_pad_x * 2.0).max(140.0);
-        let qr_box_side = (inner_w - 8.0).min(244.0).clamp(140.0, 244.0);
-        let qr_img_side = (qr_box_side - 24.0).max(116.0);
-        let top_pad = ((h - 520.0) * 0.30).max(14.0);
-        LoginLayoutMetrics {
-            two_column: false,
-            shell_w,
-            left_w: shell_w,
-            right_w: shell_w,
-            pane_pad_x,
-            pane_pad_y,
-            qr_img_side,
-            qr_box_side,
-            top_pad,
-        }
-    }
 }
 
 impl ZaloGuiApp {
@@ -10984,7 +10662,7 @@ impl ZaloGuiApp {
     }
 
     fn render_login_quick_guide(&self, ui: &mut egui::Ui, pal: &ThemePalette, inner_w: f32) {
-        let heading = match self.login_tab {
+        let heading = match self.login.tab {
             LoginTab::QrCode => "Cách đăng nhập nhanh",
             LoginTab::Password => "Bảo mật phiên cục bộ",
         };
@@ -10995,7 +10673,7 @@ impl ZaloGuiApp {
         );
         ui.add_space(10.0);
 
-        let items: [(&str, &str); 3] = match self.login_tab {
+        let items: [(&str, &str); 3] = match self.login.tab {
             LoginTab::QrCode => [
                 ("1", "Mở ứng dụng Zalo trên điện thoại."),
                 ("2", "Chọn biểu tượng quét mã QR ở thanh tìm kiếm."),
@@ -11038,7 +10716,7 @@ impl ZaloGuiApp {
                     egui::Align2::CENTER_CENTER,
                     *badge,
                     FontId::new(
-                        if self.login_tab == LoginTab::QrCode {
+                        if self.login.tab == LoginTab::QrCode {
                             11.5
                         } else {
                             12.5
@@ -11106,7 +10784,7 @@ impl ZaloGuiApp {
                 let slide_t = self.anim_bool(
                     ui.ctx(),
                     Id::unique("login_tab_slide"),
-                    self.login_tab == LoginTab::Password,
+                    self.login.tab == LoginTab::Password,
                     0.16,
                 );
                 let track_w = (inner_w - 8.0).max(120.0);
@@ -11134,7 +10812,7 @@ impl ZaloGuiApp {
                         Id::unique(("login_tab_btn", title)),
                         Sense::click(),
                     );
-                    let active = self.login_tab == tab;
+                    let active = self.login.tab == tab;
                     let label_col = if active {
                         pal.primary_fg
                     } else if resp.hovered() {
@@ -11150,36 +10828,23 @@ impl ZaloGuiApp {
                         label_col,
                     );
                     if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                        self.login_tab = tab;
+                        self.login.tab = tab;
                     }
                 }
             });
 
         ui.add_space(18.0);
 
-        match self.login_tab {
+        match self.login.tab {
             LoginTab::QrCode => {
-                let mut remaining_secs: Option<u64> = None;
-                if self.qr_state == QrVisualState::Ready {
-                    if let Some(expires_at) = self.qr_expires_at_ui_time {
-                        let rem = expires_at - ui.input(|i| i.time);
-                        if rem <= 0.0 {
-                            self.qr_state = QrVisualState::ExpiredOrFailed;
-                            self.qr_expires_at_ui_time = None;
-                            self.qr_status = format!(
-                                "hết thời gian chờ quét QR ({}s)",
-                                self.qr_timeout_secs
-                            );
-                        } else {
-                            remaining_secs = Some(rem.ceil() as u64);
-                            ui.ctx().request_repaint_after(Duration::from_secs(1));
-                        }
-                    }
+                let remaining_secs = self.login.qr.remaining_secs(ui.input(|i| i.time));
+                if remaining_secs.is_some() {
+                    ui.ctx().request_repaint_after(Duration::from_secs(1));
                 }
 
                 let mut request_new_qr = false;
                 ui.vertical_centered(|ui| {
-                    match self.qr_state {
+                    match self.login.qr.state {
                         QrVisualState::Ready if self.qr_texture.is_some() => {
                             if let Some(tex) = &self.qr_texture {
                                 egui::Frame::new()
@@ -11196,7 +10861,7 @@ impl ZaloGuiApp {
                             ui.add_space(12.0);
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(&self.qr_status)
+                                    RichText::new(&self.login.qr.status)
                                         .color(pal.text_secondary)
                                         .role(TextRole::Label),
                                 )
@@ -11230,7 +10895,7 @@ impl ZaloGuiApp {
                             .corner_radius(CornerRadius::same(8))
                             .min_size(Vec2::new(inner_w.min(220.0), 36.0));
                             if ui
-                                .add_enabled(!self.login_in_progress, refresh_btn)
+                                .add_enabled(!self.login.in_progress, refresh_btn)
                                 .on_hover_cursor(CursorIcon::PointingHand)
                                 .clicked()
                             {
@@ -11275,7 +10940,7 @@ impl ZaloGuiApp {
                             );
 
                             let (overlay_title, overlay_sub, clean_detail) =
-                                format_qr_error_summary(&self.qr_status);
+                                format_qr_error_summary(&self.login.qr.status);
                             ui.scope_builder(
                                 egui::UiBuilder::new().max_rect(qr_box_rect),
                                 |ui| {
@@ -11328,7 +10993,7 @@ impl ZaloGuiApp {
                                                     .min_size(Vec2::new(card_inner_w, 34.0));
                                                     if ui
                                                         .add_enabled(
-                                                            !self.login_in_progress,
+                                                            !self.login.in_progress,
                                                             retry_btn,
                                                         )
                                                         .on_hover_cursor(CursorIcon::PointingHand)
@@ -11439,7 +11104,7 @@ impl ZaloGuiApp {
                                                         egui::Label::new(
                                                             RichText::new(format!(
                                                                 "Bấm Đăng nhập trên điện thoại ({})",
-                                                                self.qr_scanned_name
+                                                                self.login.qr.scanned_name
                                                             ))
                                                             .role(TextRole::Label)
                                                             .color(pal.text_secondary),
@@ -11463,7 +11128,7 @@ impl ZaloGuiApp {
                             .corner_radius(CornerRadius::same(8))
                             .min_size(Vec2::new(inner_w.min(220.0), 34.0));
                             if ui
-                                .add_enabled(!self.login_in_progress, other_btn)
+                                .add_enabled(!self.login.in_progress, other_btn)
                                 .on_hover_cursor(CursorIcon::PointingHand)
                                 .clicked()
                             {
@@ -11503,7 +11168,7 @@ impl ZaloGuiApp {
                             ui.add_space(12.0);
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(&self.qr_status)
+                                    RichText::new(&self.login.qr.status)
                                         .color(pal.text_secondary)
                                         .role(TextRole::Label),
                                 )
@@ -11512,13 +11177,9 @@ impl ZaloGuiApp {
                         }
                     }
 
-                    if request_new_qr && !self.login_in_progress {
-                        self.login_in_progress = true;
-                        self.reset_qr_loading("Đang xin mã QR mới…");
-                        if let Some(tx) = WORKER_TX.get() {
-                            crate::login_attempt::ATTEMPTS.invalidate_discarding_installed();
-                            let _ = tx.send(WorkerCmd::RequestQr);
-                        }
+                    if request_new_qr && self.login.request_qr() {
+                        self.qr_texture = None;
+                        self.qr_blurred_texture = None;
                     }
                 });
             }
@@ -11539,7 +11200,7 @@ impl ZaloGuiApp {
                     crate::gui::theme::styled_input_frame(pal, phone_focused).show(ui, |ui| {
                         ui.add_sized(
                             [ui.available_width(), 22.0],
-                            egui::TextEdit::singleline(&mut self.phone_input)
+                            egui::TextEdit::singleline(&mut self.login.phone)
                                 .id(phone_id)
                                 .frame(PLAIN_TEXT_FRAME)
                                 .hint_text("Ví dụ: 0912345678"),
@@ -11558,7 +11219,7 @@ impl ZaloGuiApp {
                             .show(ui, |ui| {
                                 ui.add_sized(
                                     [ui.available_width(), 22.0],
-                                    egui::TextEdit::singleline(&mut self.password_input)
+                                    egui::TextEdit::singleline(&mut self.login.password)
                                         .id(pass_id)
                                         .frame(PLAIN_TEXT_FRAME)
                                         .password(true)
@@ -11568,15 +11229,14 @@ impl ZaloGuiApp {
                             .inner;
                     if pass_resp.lost_focus()
                         && ui.input(|i| i.key_pressed(Key::Enter))
-                        && !self.login_in_progress
-                        && !self.phone_input.trim().is_empty()
+                        && self.login.enter_submits()
                     {
                         submit_requested = true;
                     }
                     ui.add_space(14.0);
 
-                    if !self.login_status_msg.is_empty() {
-                        let (fill, stroke, text_col) = if self.login_in_progress {
+                    if !self.login.status.is_empty() {
+                        let (fill, stroke, text_col) = if self.login.in_progress {
                             (pal.bg_input_track, pal.border, pal.text_secondary)
                         } else {
                             (
@@ -11585,15 +11245,7 @@ impl ZaloGuiApp {
                                 pal.danger_text,
                             )
                         };
-                        let copy_detail = self
-                            .login_failure
-                            .as_ref()
-                            .filter(|f| {
-                                !self.login_in_progress
-                                    && !f.detail.is_empty()
-                                    && f.message() == self.login_status_msg
-                            })
-                            .map(|f| f.detail.clone());
+                        let copy_detail = self.login.failure_detail().map(str::to_string);
                         egui::Frame::new()
                             .fill(fill)
                             .stroke(Stroke::new(1.0_f32, stroke))
@@ -11604,7 +11256,7 @@ impl ZaloGuiApp {
                                 ui.set_width((inner_w - 20.0).max(100.0));
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(&self.login_status_msg)
+                                        RichText::new(&self.login.status)
                                             .color(text_col)
                                             .role(TextRole::Label),
                                     )
@@ -11625,7 +11277,7 @@ impl ZaloGuiApp {
                     }
 
                     let btn = egui::Button::new(
-                        RichText::new(if self.login_in_progress {
+                        RichText::new(if self.login.in_progress {
                             "Đang đăng nhập…"
                         } else {
                             "Đăng nhập"
@@ -11639,7 +11291,7 @@ impl ZaloGuiApp {
                     .min_size(Vec2::new(inner_w, 38.0));
 
                     if ui
-                        .add_enabled(!self.login_in_progress, btn)
+                        .add_enabled(!self.login.in_progress, btn)
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .clicked()
                     {
@@ -11658,19 +11310,8 @@ impl ZaloGuiApp {
                 });
 
                 if submit_requested {
-                    self.login_in_progress = true;
-                    self.login_status_msg = "Đang kết nối…".into();
-                    self.qr_texture = None;
-                    self.qr_state = QrVisualState::ExpiredOrFailed;
-                    self.qr_expires_at_ui_time = None;
-                    self.qr_status = "Mã QR cũ đã hết hiệu lực, vui lòng tạo mã mới.".into();
-                    if let Some(tx) = WORKER_TX.get() {
-                        crate::login_attempt::ATTEMPTS.invalidate();
-                        let _ = tx.send(WorkerCmd::LoginPassword {
-                            phone: self.phone_input.clone(),
-                            pass: self.password_input.clone(),
-                        });
-                    }
+                    self.login.submit_password();
+                    self.drop_retired_qr();
                 }
             }
         }
@@ -11679,10 +11320,14 @@ impl ZaloGuiApp {
     fn reset_qr_loading(&mut self, status: impl Into<String>) {
         self.qr_texture = None;
         self.qr_blurred_texture = None;
-        self.qr_state = QrVisualState::Loading;
-        self.qr_scanned_name.clear();
-        self.qr_expires_at_ui_time = None;
-        self.qr_status = status.into();
+        self.login.qr.reset(status);
+    }
+
+    /// Free the picture of a code that no longer works; its blurred copy stays behind the notice.
+    fn drop_retired_qr(&mut self) {
+        if !self.login.qr.has_code {
+            self.qr_texture = None;
+        }
     }
 
     /// Raise OS banners and the menu badge for messages received by an inactive account.
@@ -11820,12 +11465,9 @@ impl ZaloGuiApp {
     fn sign_out_ui_and_request_qr(&mut self) {
         self.reset_session_ui_after_logout();
         self.refresh_saved_credentials_cache();
-        self.login_in_progress = true;
-        self.reset_qr_loading("Đang xin mã QR mới…");
-        if let Some(tx) = WORKER_TX.get() {
-            crate::login_attempt::ATTEMPTS.invalidate_discarding_installed();
-            let _ = tx.send(WorkerCmd::RequestQr);
-        }
+        self.login.in_progress = true;
+        self.reset_qr_loading(REQUESTING_QR);
+        login_model::send_request_qr();
     }
 
     /// After a failed switch the worker still holds `current`. When the GUI shows another
@@ -11902,18 +11544,15 @@ impl ZaloGuiApp {
             *watch = (String::new(), 0, Vec::new());
         }
         self.reset_archived_chat_state(None);
-        self.reset_qr_loading("Đang xin mã QR mới…");
-        self.login_tab = LoginTab::QrCode;
-        self.login_in_progress = true;
-        self.login_status_msg.clear();
-        self.phone_input.clear();
-        self.password_input.clear();
-        self.reset_qr_loading("Đang xin mã QR mới…");
+        self.reset_qr_loading(REQUESTING_QR);
+        self.login.tab = LoginTab::QrCode;
+        self.login.in_progress = true;
+        self.login.status.clear();
+        self.login.phone.clear();
+        self.login.password.clear();
+        self.reset_qr_loading(REQUESTING_QR);
         self.status_msg = "Đang xin mã QR đăng nhập tài khoản mới…".into();
-        if let Some(tx) = WORKER_TX.get() {
-            crate::login_attempt::ATTEMPTS.invalidate_discarding_installed();
-            let _ = tx.send(WorkerCmd::RequestQr);
-        }
+        login_model::send_request_qr();
     }
 
     /// Leave the add-account login screen and return to the account used before.
@@ -11922,10 +11561,10 @@ impl ZaloGuiApp {
         let Some(prev_uin) = self.pending_add_account_uin.take() else {
             return;
         };
-        self.login_in_progress = false;
+        self.login.in_progress = false;
         self.account_switch_in_flight = true;
-        self.login_status_msg.clear();
-        self.password_input.clear();
+        self.login.status.clear();
+        self.login.password.clear();
         self.status_msg = "Đã thoát thêm tài khoản".into();
         self.queue_switch(prev_uin);
     }
@@ -11973,8 +11612,8 @@ impl ZaloGuiApp {
     fn push_toast_with(&mut self, raw: String, kind: ToastKind, action: Option<ToastAction>, urgent: bool) {
         let mask = self.should_mask_notifications();
         let (text, action) = prepare_toast_payload(
-            self.app_locked,
-            self.app_lock_config.hide_notifications_when_locked,
+            self.lock.locked,
+            self.lock.config.hide_notifications_when_locked,
             raw.clone(),
             action,
         );
@@ -12410,8 +12049,8 @@ impl ZaloGuiApp {
     fn restore_windows_tray(&mut self, ctx: &egui::Context) {
         if let Some(tray) = self.windows_tray.take() {
             tray.restore_window();
-            if self.app_locked {
-                self.app_lock_ui.focus_requested = true;
+            if self.lock.locked {
+                self.lock.focus_requested = true;
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             ensure_cjk_font(ctx, thread_texts(&self.acct.thread_data.threads));
@@ -12443,8 +12082,8 @@ impl ZaloGuiApp {
             if self.windows_tray.is_some() {
                 self.restore_windows_tray(ctx);
             } else {
-                if self.app_locked {
-                    self.app_lock_ui.focus_requested = true;
+                if self.lock.locked {
+                    self.lock.focus_requested = true;
                 }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
