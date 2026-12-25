@@ -93,4 +93,4 @@ jobs:
       - name: Build the app
         run: cargo build --locked --features ui-gpui --bin 1807zalo
       - name: Run the GPUI tests
-        run: cargo test --locked --features gpui-tests --test gpui_bridge --test gpui_live --test gpui_login --test gpui_shell --test gpui_theme --test gpui_workspace
+        run: cargo test --locked --no-fail-fast --features gpui-tests --test gpui_bridge --test gpui_live --test gpui_login --test gpui_shell --test gpui_theme --test gpui_workspace

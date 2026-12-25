@@ -82,7 +82,7 @@ fn a_toast_stays_while_the_pointer_rests_on_it(cx: &mut TestAppContext) {
     toasts.update(cx, |toasts, cx| toasts.push("Đã lưu ảnh", ToastKind::Info, cx));
     cx.run_until_parked();
     let width = cx.update(|window, _| window.viewport_size().width);
-    cx.simulate_mouse_move(point(width - px(60.0), px(40.0)), None, Modifiers::none());
+    cx.simulate_mouse_move(point(width - px(60.0), px(52.0)), None, Modifiers::none());
     let wait = |cx: &mut VisualTestContext| {
         for _ in 0..200 {
             cx.executor().advance_clock(Duration::from_millis(60));
