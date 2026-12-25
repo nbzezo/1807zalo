@@ -3388,8 +3388,7 @@ impl ZaloGuiApp {
                                 self.acct.thread_data.unread_counts.insert(tid.clone(), 1);
                                 self.show_toast("Đã đánh dấu chưa đọc");
                             } else {
-                                self.acct.thread_data.unread_counts.remove(&tid);
-                                self.acct.thread_data.reaction_unread_counts.remove(&tid);
+                                self.mark_thread_read(&tid);
                             }
                             let total_unread: usize = self.acct.thread_data.unread_counts.values().sum();
                             let title = if total_unread > 0 {

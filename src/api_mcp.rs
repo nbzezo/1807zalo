@@ -1013,7 +1013,7 @@ async fn execute_tool_call(
             let seen_blocked = crate::session::privacy_blocker_state().2;
             let target = target.filter(|_| !seen_blocked);
             if let Some(target) = &target {
-                let receipt = chat::send_seen_v2(&s, tid, is_group, target)
+                let receipt = chat::send_seen_v2(&s, tid, is_group, std::slice::from_ref(target))
                     .await
                     .and_then(Session::check_api_error);
                 if let Err(error) = receipt {

@@ -5,6 +5,11 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- **Điện thoại vẫn báo chưa đọc sau khi đọc trên ứng dụng**: Xác nhận "đã xem" nay gồm mọi tin mới nhận và đủ thông tin của từng tin, thay vì chỉ tin cuối.
+- **Menu "Đánh dấu đã đọc" chỉ có tác dụng trên máy**: Nay cũng báo "đã xem" lên Zalo, và hội thoại không hiện lại là chưa đọc sau khi mở lại ứng dụng.
+
 ## [0.28.2] - 2026-12-25
 
 ### Sửa lỗi

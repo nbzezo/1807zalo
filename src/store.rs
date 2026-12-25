@@ -4480,7 +4480,8 @@ impl MessageStore {
                         msg_id: r.get(0)?,
                         cli_msg_id: cli,
                         sender_id: if numeric { sender } else { String::new() },
-                        msg_type: String::new(),
+                        ts: (ts > 0).then_some(ts),
+                        ..Default::default()
                     })
                 },
             )

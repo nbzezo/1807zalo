@@ -7070,26 +7070,52 @@ impl ZaloGuiApp {
         if self.is_thread_hidden_locked(&t.id, t.presentation.hidden) {
             return;
         }
-        let Some(target) = crate::seen_receipt::target(&t.messages) else {
-            return;
-        };
-        let sent = self.acct.thread_data.seen_sent.get(&t.id).map(String::as_str);
-        if !crate::seen_receipt::is_newer(&target.msg_id, sent) {
+        let tid = t.id.clone();
+        self.report_thread_seen(&tid);
+    }
+
+    /// Queue a receipt for the incoming messages of `tid` not reported yet in this session.
+    pub(super) fn report_thread_seen(&mut self, tid: &str) {
+        if self.settings.block_seen {
             return;
         }
-        let (thread_id, is_group, msg_id) = (t.id.clone(), t.is_group, target.msg_id.clone());
+        let Some(t) = self.acct.thread_data.threads.iter().find(|t| t.id == tid) else {
+            return;
+        };
+        let sent = self.acct.thread_data.seen_sent.get(tid).map(String::as_str);
+        let targets = crate::seen_receipt::targets(&t.messages, sent);
+        let Some(newest) = targets.last().map(|t| t.msg_id.clone()) else {
+            return;
+        };
+        let is_group = t.is_group;
         let queued = WORKER_TX.get().is_some_and(|tx| {
             tx.send(WorkerCmd::SendSeen {
                 origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                thread_id: thread_id.clone(),
+                thread_id: tid.to_owned(),
                 is_group,
-                target,
+                targets,
             })
             .is_ok()
         });
         if queued {
-            self.acct.thread_data.seen_sent.insert(thread_id, msg_id);
+            self.acct.thread_data.seen_sent.insert(tid.to_owned(), newest);
         }
+    }
+
+    /// "Đánh dấu đã đọc": move the read point to the newest message and report it to Zalo, again
+    /// if this session already did, so the menu also retries a receipt that had no effect.
+    pub(super) fn mark_thread_read(&mut self, tid: &str) {
+        self.acct.thread_data.unread_counts.remove(tid);
+        self.acct.thread_data.reaction_unread_counts.remove(tid);
+        if let Some(t) = self.acct.thread_data.threads.iter_mut().find(|t| t.id == tid) {
+            if let Some(mid) = advance_thread_read_point(t) {
+                let (tid, db) = (tid.to_owned(), crate::store::db_path_for_account(&self.user_uin));
+                crate::store_jobs::shared()
+                    .submit(db, "gui::set_thread_read", move |st| st.set_thread_read(&tid, &mid));
+            }
+        }
+        self.acct.thread_data.seen_sent.remove(tid);
+        self.report_thread_seen(tid);
     }
 
     /// Drops any pending non-call texture uploads and unblocks their keys in `loading_stickers`.

@@ -4,7 +4,7 @@
 use serde_json::{json, Value};
 use zalo_rust::chat::ChatMessage;
 use zalo_rust::message_model::{MessageKind, WireMessageRef};
-use zalo_rust::seen_receipt::{body, is_newer, target, SeenTarget};
+use zalo_rust::seen_receipt::{body, is_newer, targets, SeenTarget, MAX_PER_REQUEST};
 use zalo_rust::store::{MessageStore, StoredMessage};
 
 fn incoming(id: &str, cli: &str) -> ChatMessage {
@@ -21,65 +21,85 @@ fn infos(body: &Value) -> Value {
     serde_json::from_str(body["msgInfos"].as_str().unwrap()).unwrap()
 }
 
+fn ids(found: &[SeenTarget]) -> Vec<&str> {
+    found.iter().map(|t| t.msg_id.as_str()).collect()
+}
+
 #[test]
-fn target_is_the_newest_incoming_message() {
+fn targets_are_the_incoming_messages_not_reported_yet() {
     let own = ChatMessage { is_outgoing: true, ..incoming("300", "3") };
     let system = ChatMessage { kind: MessageKind::System, ..incoming("400", "4") };
     let local = incoming("local_5", "");
     let rows = [incoming("100", "1"), incoming("200", "2"), own.clone(), system, local];
-    let t = target(&rows).unwrap();
-    assert_eq!((t.msg_id.as_str(), t.cli_msg_id.as_str()), ("200", "2"));
-    assert_eq!(target(&[own]), None);
-    assert_eq!(target(&[]), None);
+    assert_eq!(ids(&targets(&rows, None)), ["100", "200"]);
+    assert_eq!(ids(&targets(&rows, Some("100"))), ["200"]);
+    assert!(targets(&rows, Some("200")).is_empty());
+    assert!(targets(&[own], None).is_empty());
+    let many: Vec<_> = (1000..1100).map(|n| incoming(&n.to_string(), "1")).collect();
+    let found = targets(&many, None);
+    assert_eq!(found.len(), MAX_PER_REQUEST);
+    assert_eq!(found.last().unwrap().msg_id, "1099");
 }
 
 #[test]
-fn target_uses_wire_fields_when_present() {
+fn target_keeps_the_wire_fields() {
     let mut m = incoming("200", "");
     m.wire_ref = WireMessageRef::from_raw(&json!({
-        "msgId": "200", "cliMsgId": "1780000000123", "uidFrom": "77", "msgType": "chat.photo"
+        "msgId": "200", "cliMsgId": "1780000000123", "uidFrom": "77", "msgType": "chat.photo",
+        "ts": "1780000000456", "st": 3, "at": 5, "cmd": 501
     }));
     assert_eq!(
-        target(&[m]),
-        Some(SeenTarget {
+        targets(&[m], None),
+        [SeenTarget {
             msg_id: "200".into(),
             cli_msg_id: "1780000000123".into(),
             sender_id: "77".into(),
             msg_type: "chat.photo".into(),
-        })
+            ts: Some(1_780_000_000_456),
+            st: Some(3),
+            at: Some(5),
+            cmd: Some(501),
+        }]
     );
 }
 
 #[test]
-fn direct_body_names_the_peer_and_the_real_client_id() {
-    let t = SeenTarget { msg_id: "200".into(), cli_msg_id: "2".into(), ..Default::default() };
-    let b = body("55", false, &t, "imei-x");
-    assert!(b.get("imei").is_none());
+fn direct_body_names_the_peer_and_the_device() {
+    let t = SeenTarget { msg_id: "200".into(), cli_msg_id: "2".into(), ts: Some(9), ..Default::default() };
+    let b = body("55", false, &[t], "imei-x");
+    assert_eq!(b["imei"], "imei-x");
     assert_eq!(
         infos(&b),
         json!({"senderId": "55", "data": [{
             "cmi": "2", "gmi": "200", "si": "55", "di": "0", "mt": "webchat",
-            "st": 0, "at": 0, "cmd": 0, "ts": 0
+            "st": -1, "at": -1, "cmd": -1, "ts": 9
         }]})
     );
 }
 
 #[test]
-fn group_body_names_the_group_and_the_sender() {
-    let t = SeenTarget {
-        msg_id: "200".into(),
+fn group_body_lists_every_message_with_its_sender() {
+    let t = |id: &str, si: &str| SeenTarget {
+        msg_id: id.into(),
         cli_msg_id: "2".into(),
-        sender_id: "77".into(),
+        sender_id: si.into(),
         msg_type: "chat.sticker".into(),
+        ts: Some(9),
+        st: Some(0),
+        at: Some(0),
+        cmd: Some(521),
     };
-    let b = body("900", true, &t, "imei-x");
+    let b = body("900", true, &[t("200", "77"), t("201", "78")], "imei-x");
     assert_eq!(b["imei"], "imei-x");
+    let infos = infos(&b);
+    assert_eq!(infos["grid"], "900");
+    assert_eq!(infos["data"].as_array().unwrap().len(), 2);
     assert_eq!(
-        infos(&b),
-        json!({"grid": "900", "data": [{
-            "cmi": "2", "gmi": "200", "si": "77", "di": "900", "mt": "chat.sticker",
-            "st": 0, "at": 0, "cmd": 0, "ts": 0
-        }]})
+        infos["data"][1],
+        json!({
+            "cmi": "2", "gmi": "201", "si": "78", "di": "900", "mt": "chat.sticker",
+            "st": 0, "at": 0, "cmd": 521, "ts": 9
+        })
     );
 }
 
@@ -128,5 +148,8 @@ fn the_open_thread_is_checked_every_frame_not_on_click() {
     for guard in ["block_seen", "Page::Messages", "effective_window_focused(ctx)", "is_thread_hidden_locked("] {
         assert!(f.contains(guard), "missing guard {guard}");
     }
-    assert!(!src("src/gui/workspace.rs").contains("WorkerCmd::SendSeen"));
+    let workspace = src("src/gui/workspace.rs");
+    assert!(!workspace.contains("WorkerCmd::SendSeen"));
+    let at = workspace.find("ThreadCtxAction::ToggleUnread(tid, is_group, unread) => {").unwrap();
+    assert!(workspace[at..at + 700].contains("self.mark_thread_read(&tid);"), "menu sends no receipt");
 }

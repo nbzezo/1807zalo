@@ -1,15 +1,20 @@
 # 51 — Xác nhận "đã xem" gửi đi (`seenv2`)
 
-Nguồn: mã `zca-js` 2.4.0 (`dist/apis/sendSeenEvent.js`), đọc ngày 2026-12-25.
+Nguồn:
+- mã `zca-js` 2.4.0 (`dist/apis/sendSeenEvent.js`, `removeUnreadMark.js`), đọc ngày 2026-12-25;
+- phần mô tả PR 72 và 75 của `linhsayshii/olazpc-rust` (chỉ đọc bản tóm tắt qua tìm kiếm, chưa đọc mã).
+
 Chưa đối chiếu với gói tin thật của Zalo PC.
 
-- Chat riêng: `POST {chat}/api/message/seenv2`, tham số `{msgInfos}`. Nhóm: `POST {group}/api/group/seenv2`,
-  tham số `{msgInfos, imei}`. `msgInfos` là **chuỗi JSON**.
+- Chat riêng: `POST {chat}/api/message/seenv2`. Nhóm: `POST {group}/api/group/seenv2`. Tham số
+  `{msgInfos, imei}`; `msgInfos` là **chuỗi JSON**. `zca-js` bỏ `imei` ở chat riêng, `olazpc-rust` thì gửi.
 - `msgInfos` = `{data: [...], senderId: <uid người kia>}` (chat riêng) hoặc `{data: [...], grid: <mã nhóm>}`.
 - Mỗi mục trong `data`: `cmi` = `cliMsgId` của tin, `gmi` = `msgId`, `si` = uid người gửi,
   `di` = `"0"` khi gửi cho mình, hoặc mã nhóm, `mt` = `msgType` (chuỗi, ví dụ `webchat`),
-  `st`/`at`/`cmd`/`ts` = `0`.
-- Tin được báo là tin **nhận được**, không phải tin mình gửi.
-- Máy chủ trả mốc đã đọc theo hội thoại trong `clearUnreads[]` (`idTo`, `lastMsgId`, `isGroup`), nên chỉ gửi
-  tin nhận mới nhất. Đây là suy luận từ dạng dữ liệu, chưa đo.
-- Trước đây ứng dụng gửi `cmi` bằng `gmi` và thiếu các trường còn lại.
+  `st`/`at`/`cmd`/`ts` = giá trị của tin, `-1` khi không có. `zca-js` gửi `0` cho cả bốn.
+- Tin được báo là tin **nhận được**. Mỗi tin một mục, tối đa 50 mục một lần (giới hạn của `zca-js`).
+- Bản 0.28.2 (theo `zca-js`: chỉ tin mới nhất, bốn trường bằng `0`, không `imei` ở chat riêng) **không** xóa
+  dấu chưa đọc trên điện thoại, theo người dùng báo ngày 2026-12-25.
+- Bỏ dấu chưa đọc đặt tay: `/api/conv/removeUnreadMark` cần thêm `convsUserData` / `convsGroupData` =
+  `[{id, ts}]`.
+- `sync_debug.log` có dòng `seen: accepted …` hoặc `seen: failed …`, không kèm mã người dùng.
