@@ -76,13 +76,14 @@ fn start(
     };
     settings.share_proxy_with(&mut session);
     let account = session.login.as_ref().filter(|_| is_signed_in(&session)).map(Account::from);
+    let expired = session.login.as_ref().filter(|_| account.is_none()).map(|login| login.uin.clone());
     let known_account = session.login.as_ref().map_or("", |login| login.uin.as_str());
     settings.switch_account_preferences(None, known_account, unix_now());
     let has_accounts = has_any_saved_credentials();
     let lock = LockModel::load(has_accounts, unix_now());
     let (events, source) = bridge::event_channel();
     let signed_in = account.is_some();
-    let start = Start { settings, account, lock, has_accounts };
+    let start = Start { settings, account, expired, lock, has_accounts };
     if session.proxy_blocked() {
         let _ = events.send(GuiEvent::ProxyUpdated(Err(PROXY_BLOCKED_NOTICE.to_owned())));
     }

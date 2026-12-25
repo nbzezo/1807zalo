@@ -21,6 +21,8 @@ use crate::ui_core::type_scale::TextRole;
 enum Kind {
     Popover,
     Context,
+    /// Row of a right-click menu in the text size of the page.
+    ContextButton,
     /// Label color, and whether it is the chosen one.
     ContextDot(Hsla, bool),
 }
@@ -60,6 +62,11 @@ impl MenuItem {
     /// Row of a right-click menu.
     pub fn context(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
         Self::of_kind(id, Kind::Context, text)
+    }
+
+    /// Row that ends a list of labels in a right-click menu ("Quản lý phân loại").
+    pub fn context_button(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Self::of_kind(id, Kind::ContextButton, text)
     }
 
     /// Row of a right-click menu that picks a label color.
@@ -134,6 +141,12 @@ impl RenderOnce for MenuItem {
                     .children(self.glyph.map(|glyph| icon(glyph, 13.0).mr(pt(8.5)).text_color(icon_color)))
                     .child(self.text)
             }
+            Kind::ContextButton => row
+                .h(pt(CONTEXT_MENU_ROW))
+                .pl(pt(8.0))
+                .role_text(TextRole::Body)
+                .hover(|style| style.bg(pal.bg_hover))
+                .child(self.text),
             Kind::ContextDot(color, checked) => row
                 .h(pt(CONTEXT_MENU_DOT_ROW))
                 .pl(pt(9.0))
@@ -221,13 +234,15 @@ impl RenderOnce for NavItem {
             .px(pt(8.0))
             .role_text(TextRole::Body)
             .text_color(pal.text_primary)
-            .map(|el| {
-                if self.selected {
-                    el.bg(pal.bg_selected).strong()
-                } else {
-                    el.hover(|style| style.bg(pal.bg_hover))
-                }
-            })
+            .map(
+                |el| {
+                    if self.selected {
+                        el.bg(pal.bg_selected).strong()
+                    } else {
+                        el.hover(|style| style.bg(pal.bg_hover))
+                    }
+                },
+            )
             .child(div().flex_none().w(pt(24.0)).child(mark))
             .child(div().flex_1().min_w_0().truncate().child(self.text))
             .children(self.count.map(|count| {

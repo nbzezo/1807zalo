@@ -2327,11 +2327,7 @@ impl ZaloGuiApp {
                                                     .chat_folders
                                                     .iter()
                                                     .find(|f| f.name == fname)
-                                                    .is_some_and(|f| {
-                                                        f.thread_ids
-                                                            .iter()
-                                                            .any(|id| id == &tid_cl)
-                                                    });
+                                                    .is_some_and(|f| f.contains(&tid_cl));
                                                 let txt = if has {
                                                     format!("{fname}  ✓")
                                                 } else {
@@ -2402,19 +2398,7 @@ impl ZaloGuiApp {
                                             .color(pal.text_primary),
                                         |ui| {
                                             style_context_menu(ui, pal, 184.0);
-                                            let rem_today = 86_400 - (now_unix % 86_400);
-                                            let dur_8am = (rem_today + 8 * 3600) % 86_400;
-                                            let dur_8am = if dur_8am < 600 {
-                                                dur_8am + 86_400
-                                            } else {
-                                                dur_8am
-                                            };
-                                            let opts: [(&str, i64); 4] = [
-                                                ("Trong 1 giờ", 3600),
-                                                ("Trong 4 giờ", 14_400),
-                                                ("Cho đến 8:00 AM", dur_8am),
-                                                ("Cho đến khi được mở lại", -1),
-                                            ];
+                                            let opts = thread_row::mute_choices(now_unix);
                                             for (opt_label, dur_s) in opts {
                                                 if context_menu_item(
                                                     ui, None, opt_label, pal, false,
@@ -2822,25 +2806,9 @@ impl ZaloGuiApp {
                             });
                         }
                         ThreadCtxAction::AssignFolder(tid, fname, add) => {
-                            if let Some(f) = self
-                                .settings
-                                .chat_folders
-                                .iter_mut()
-                                .find(|f| f.name == fname)
-                            {
-                                if add {
-                                    if !f.thread_ids.iter().any(|id| id == &tid) {
-                                        f.thread_ids.push(tid.clone());
-                                    }
-                                    self.show_toast(format!(
-                                        "Đã thêm vào thư mục hội thoại “{fname}”"
-                                    ));
-                                } else {
-                                    f.thread_ids.retain(|id| id != &tid);
-                                    self.show_toast(format!(
-                                        "Đã bỏ khỏi thư mục hội thoại “{fname}”"
-                                    ));
-                                }
+                            let folder = self.settings.chat_folders.iter_mut().find(|f| f.name == fname);
+                            if let Some(told) = folder.map(|f| f.assign(&tid, add)) {
+                                self.show_toast(told);
                             }
                             self.settings.save();
                         }

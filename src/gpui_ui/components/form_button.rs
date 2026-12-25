@@ -23,6 +23,8 @@ enum Look {
     Plain,
     /// Any other action, on a panel in the color of [`Self::Plain`].
     Raised,
+    /// Any other action, on a filled button.
+    Filled,
     /// The main action while the form is incomplete. It still answers a click.
     Unready,
 }
@@ -80,6 +82,10 @@ impl FormButton {
 
     pub fn raised(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
         Self::new(id, Look::Raised, text)
+    }
+
+    pub fn filled(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Self::new(id, Look::Filled, text)
     }
 
     /// As low as its text.
@@ -149,6 +155,7 @@ impl RenderOnce for FormButton {
             Look::Danger => (pal.danger, pal.primary_fg),
             Look::Plain => (pal.bg_input, pal.text_primary),
             Look::Raised => (pal.bg_elevated, pal.text_primary),
+            Look::Filled => (if pal.is_dark { pal.bg_hover } else { pal.bg_input_track }, pal.text_primary),
             Look::Unready => (pal.bg_hover, pal.text_secondary),
         };
         let size = type_scale::size(self.role);

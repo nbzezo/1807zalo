@@ -95,6 +95,7 @@ fn open<'a>(account: Option<&str>, lock: AppLockConfig, locked: bool, cx: &'a mu
         settings: AppSettings::default(),
         account: account.map(|uin| Account { uin: uin.to_owned(), ..Account::default() }),
         lock: LockModel::new(lock, locked, false, unix_now()),
+        expired: None,
         has_accounts: true,
     };
     let mut shell = None;

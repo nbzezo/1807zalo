@@ -1,28 +1,27 @@
-//! Floating surfaces: the shared card, popovers under a control and right-click menus.
+//! Floating surfaces: the shared card and popovers under a control.
 
 use std::rc::Rc;
 
-use gpui::prelude::FluentBuilder;
 use gpui::{
-    anchored, deferred, div, px, AnyElement, App, Div, ElementId, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement, Pixels, Point, RenderOnce, Styled, Window,
+    div, px, AnyElement, App, Div, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Styled, Window,
 };
 use gpui_component::popover::Popover;
 use gpui_component::{FocusTrapElement, Selectable};
 
 use crate::gpui_ui::shortcuts::OpenPage;
 use crate::gpui_ui::text::TextRoleExt;
-use crate::gpui_ui::theme::{palette, popup_shadow, pt, pt_px};
+use crate::gpui_ui::theme::{palette, popup_shadow, pt};
 use crate::ui_core::type_scale::TextRole;
 
 /// Closest a floating surface gets to the window edge.
 pub(super) const SCREEN_MARGIN: f32 = 4.0;
 /// Drawing order above the page: menus, then toasts, then tooltips.
 /// `gpui-component` draws its popovers at 100, and either can open inside one.
-const MENU_PRIORITY: usize = 110;
+pub(super) const MENU_PRIORITY: usize = 110;
 pub(in crate::gpui_ui) const TOAST_PRIORITY: usize = 115;
 pub(super) const TOOLTIP_PRIORITY: usize = 120;
-const BORDER: f32 = 1.0;
+pub(super) const BORDER: f32 = 1.0;
 /// Room around the rows of a popover, inside its border.
 pub(super) const POPOVER_PAD: f32 = 5.0;
 /// The same for right-click menus, dropdown lists and tooltips.
@@ -50,7 +49,7 @@ pub(super) fn surface(pad: f32, window: &Window, cx: &App) -> Div {
 }
 
 /// Up and Down move between the rows of `menu` and wrap around at its ends.
-fn arrow_keys(menu: &FocusHandle, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+pub(super) fn arrow_keys(menu: &FocusHandle, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
     let down = match event.keystroke.key.as_str() {
         "down" => true,
         "up" => false,
@@ -126,89 +125,4 @@ pub(super) fn padded_popover(
             .children(rows)
             .focus_trap("popover-trap", &focus)
     })
-}
-
-type Rows = Rc<dyn Fn(&Close, &mut Window, &mut App) -> Vec<AnyElement>>;
-
-/// An element with a menu that opens at the pointer on a right click.
-#[derive(IntoElement)]
-pub struct ContextMenu {
-    id: ElementId,
-    width: f32,
-    target: AnyElement,
-    rows: Rows,
-}
-
-struct MenuState {
-    at: Option<Point<Pixels>>,
-    focus: FocusHandle,
-    /// What had the focus before the menu took it.
-    focused_before: Option<FocusHandle>,
-}
-
-pub fn context_menu(
-    id: impl Into<ElementId>,
-    width: f32,
-    target: impl IntoElement,
-    rows: impl Fn(&Close, &mut Window, &mut App) -> Vec<AnyElement> + 'static,
-) -> ContextMenu {
-    ContextMenu { id: id.into(), width, target: target.into_any_element(), rows: Rc::new(rows) }
-}
-
-impl RenderOnce for ContextMenu {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let key = (self.id.clone(), "menu");
-        let state = window.use_keyed_state(key, cx, |_, cx| MenuState {
-            at: None,
-            focus: cx.focus_handle(),
-            focused_before: None,
-        });
-        let (at, focus) = (state.read(cx).at, state.read(cx).focus.clone());
-        let opened = state.clone();
-        let close: Close = Rc::new(move |window, cx| {
-            state.update(cx, |menu, cx| {
-                menu.at = None;
-                if let Some(focus) = menu.focused_before.take() {
-                    focus.focus(window, cx);
-                }
-                cx.notify();
-            });
-        });
-        div()
-            .id(self.id)
-            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                opened.update(cx, |menu, cx| {
-                    if menu.at.replace(event.position).is_none() {
-                        menu.focused_before = window.focused(cx);
-                    }
-                    menu.focus.focus(window, cx);
-                    cx.notify();
-                });
-                cx.stop_propagation();
-            })
-            .child(self.target)
-            .when_some(at, |el, at| {
-                let rows = (self.rows)(&close, window, cx);
-                let (outside, escape) = (close.clone(), close);
-                let menu = focus.clone();
-                let card = surface(MENU_PAD, window, cx)
-                    .occlude()
-                    .w(pt(self.width + 2.0 * (MENU_PAD + BORDER)))
-                    .gap(pt(1.0))
-                    .track_focus(&focus)
-                    .on_mouse_down_out(move |_, window, cx| outside(window, cx))
-                    .on_key_down(move |event, window, cx| {
-                        if event.keystroke.key == "escape" {
-                            cx.stop_propagation();
-                            return escape(window, cx);
-                        }
-                        arrow_keys(&menu, event, window, cx);
-                    })
-                    .children(rows)
-                    .focus_trap("menu-trap", &focus);
-                let popup =
-                    anchored().position(at).snap_to_window_with_margin(pt_px(SCREEN_MARGIN, window)).child(card);
-                el.child(deferred(popup).with_priority(MENU_PRIORITY))
-            })
-    }
 }

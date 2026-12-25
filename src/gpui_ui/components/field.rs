@@ -19,18 +19,25 @@ pub struct TextField {
     name: SharedString,
     search: bool,
     height: Option<f32>,
+    pad_x: f32,
     suffix: Option<AnyElement>,
 }
 
 impl TextField {
     /// `name` is what a screen reader says; the placeholder belongs to `state`.
     pub fn new(state: &Entity<InputState>, name: impl Into<SharedString>) -> Self {
-        Self { state: state.clone(), name: name.into(), search: false, height: None, suffix: None }
+        Self { state: state.clone(), name: name.into(), search: false, height: None, pad_x: 10.0, suffix: None }
     }
 
     /// Height of the frame, when it does not follow the text.
     pub fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
+        self
+    }
+
+    /// Text nearer to the frame, as in the dialogs of the main screen.
+    pub fn tight(mut self) -> Self {
+        self.pad_x = 6.0;
         self
     }
 
@@ -53,7 +60,7 @@ impl RenderOnce for TextField {
         let focused = self.state.focus_handle(cx).is_focused(window);
         let line = type_scale::size(TextRole::Body) * fonts::line_ratio();
         let border = if focused { 1.4 } else { 1.0 };
-        let (pad_x, pad_y) = if self.search { (8.0, 3.0) } else { (10.0, 6.0) };
+        let (pad_x, pad_y) = if self.search { (8.0, 3.0) } else { (self.pad_x, 6.0) };
         let input = Input::new(&self.state).appearance(false).aria_label(self.name);
         let input = Styled::h(input, pt(line + 4.0)).px(pt(4.0)).py(pt(2.0)).role_text(TextRole::Body);
         div()

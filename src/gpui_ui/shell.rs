@@ -13,12 +13,17 @@ use gpui::{
 use super::bridge::{self, EventSource};
 use super::components::floating_window::FloatingWindow;
 use super::components::press::ClickHandler;
-use super::shortcuts::{Lock, NextThread, NextUnread, OpenPage, PreviousThread, PreviousUnread, ToggleShortcutSheet};
+use super::scrolling::{self, Scrolling};
+use super::shortcuts::{
+    Lock, NextThread, NextUnread, OpenPage, PreviousThread, PreviousUnread, ToggleQuickSwitch, ToggleShortcutSheet,
+};
 use super::theme::{self, palette};
 use super::title_bar::TitleBar;
 use super::toasts::Toasts;
+use super::views::hidden_pin::{HiddenPin, HiddenPinEvent};
 use super::views::lock::{LockEvent, LockView};
 use super::views::login::{LoginEvent, LoginView};
+use super::views::quick_switch::{Picked, QuickSwitch};
 use super::views::workspace::{Workspace, WorkspaceEvent};
 use super::{main_window, pictures, shortcut_sheet};
 use crate::account_bind;
@@ -52,6 +57,8 @@ pub struct Start {
     pub settings: AppSettings,
     /// The account the last session left signed in.
     pub account: Option<Account>,
+    /// Id of the account whose login the server ended. Its stored messages can still be read.
+    pub expired: Option<String>,
     pub lock: LockModel,
     /// Whether this device keeps an account the lock could protect.
     pub has_accounts: bool,
@@ -63,6 +70,7 @@ pub struct Shell {
     workspace: Option<Entity<Workspace>>,
     /// The stored conversations of an account that is still being opened.
     early_list: Option<Box<StoredList>>,
+    expired: Option<String>,
     /// Shown while nobody is signed in.
     login: Option<Entity<LoginView>>,
     lock: Entity<LockView>,
@@ -74,6 +82,9 @@ pub struct Shell {
     held: Vec<(String, ToastKind)>,
     /// What Esc closes, and the order it is drawn in.
     overlays: OverlayStack,
+    quick_switch: Option<Entity<QuickSwitch>>,
+    hidden_pin: Option<Entity<HiddenPin>>,
+    scrolling: Entity<Scrolling>,
     toasts: Entity<Toasts>,
     /// Has the focus while no control does, so that shortcuts reach this view.
     focus: FocusHandle,
@@ -83,7 +94,7 @@ pub struct Shell {
 
 impl Shell {
     pub fn new(start: Start, source: EventSource, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let Start { settings, account, lock, has_accounts } = start;
+        let Start { settings, account, expired, lock, has_accounts } = start;
         let appearance = cx.observe_window_appearance(window, |shell, window, cx| {
             shell.apply_theme(window.appearance(), cx);
         });
@@ -105,16 +116,21 @@ impl Shell {
                 break;
             }
         });
+        let settings = cx.new(|_| settings);
         let mut shell = Self {
-            settings: cx.new(|_| settings),
+            scrolling: Scrolling::new(settings.clone(), cx),
+            settings,
             workspace: None,
             early_list: None,
+            expired,
             login: None,
             lock,
             has_accounts,
             switching: false,
             held: Vec::new(),
             overlays: OverlayStack::default(),
+            quick_switch: None,
+            hidden_pin: None,
             toasts: cx.new(|cx| Toasts::new(slide, cx)),
             focus,
             _tasks: [bridge::pump(source, Self::on_event, window, cx), clock],
@@ -160,7 +176,14 @@ impl Shell {
         cx.subscribe_in(&login, window, |shell, _, event, _, cx| match event {
             LoginEvent::Toast(text, kind) => shell.toast(text.clone(), *kind, cx),
             LoginEvent::OpenAccount(uin) => shell.open_account(uin.clone(), cx),
-            LoginEvent::AccountDeleted => shell.has_accounts = has_any_saved_credentials(),
+            LoginEvent::AccountDeleted(uin) => {
+                shell.has_accounts = has_any_saved_credentials();
+                if shell.expired.as_ref() == Some(uin) {
+                    shell.expired = None;
+                    shell.early_list = None;
+                }
+                cx.notify();
+            }
         })
         .detach();
         self.login = Some(login.clone());
@@ -173,8 +196,12 @@ impl Shell {
         let early = self.early_list.take().filter(|list| list.account.uin == account.uin);
         let settings = self.settings.clone();
         let workspace = cx.new(|cx| Workspace::new(account, settings, window, cx));
-        cx.subscribe(&workspace, |shell, _, WorkspaceEvent::Missing, cx| shell.toast(MISSING, ToastKind::Info, cx))
-            .detach();
+        cx.subscribe_in(&workspace, window, |shell, _, event, window, cx| match event {
+            WorkspaceEvent::Missing => shell.toast(MISSING, ToastKind::Info, cx),
+            WorkspaceEvent::Told(text) => shell.toast(text.clone(), ToastKind::Info, cx),
+            WorkspaceEvent::AskPin(id) => shell.ask_pin(id.clone(), window, cx),
+        })
+        .detach();
         self.workspace = Some(workspace);
         if let Some(list) = early {
             self.stored_list(list, window, cx);
@@ -182,19 +209,25 @@ impl Shell {
     }
 
     fn stored_list(&mut self, list: Box<StoredList>, window: &mut Window, cx: &mut Context<Self>) {
-        if list.epoch != account_epoch() {
+        // Asking for a login code starts a new turn, which must not take the history away.
+        let is_history = self.workspace.is_none() && self.expired.as_ref() == Some(&list.account.uin);
+        if list.epoch != account_epoch() && !is_history {
             return;
         }
-        match self.workspace.clone() {
-            Some(workspace) if workspace.read(cx).account().uin == list.account.uin => {
-                if list.labels.is_none() {
-                    let text = "Không đọc được đầy đủ dữ liệu đã lưu trên máy.";
-                    self.toast(text, ToastKind::Warning, cx);
-                }
-                workspace.update(cx, |workspace, cx| workspace.load(*list, window, cx));
-                cx.notify();
-            }
-            _ => self.early_list = Some(list),
+        if self.account(cx) == Some(list.account.uin.as_str()) {
+            self.load_list(list, window, cx);
+        } else {
+            self.early_list = Some(list);
+        }
+        cx.notify();
+    }
+
+    fn load_list(&mut self, list: Box<StoredList>, window: &mut Window, cx: &mut Context<Self>) {
+        if list.labels.is_none() {
+            self.toast("Không đọc được đầy đủ dữ liệu đã lưu trên máy.", ToastKind::Warning, cx);
+        }
+        if let Some(workspace) = &self.workspace {
+            workspace.update(cx, |workspace, cx| workspace.load(*list, window, cx));
         }
     }
 
@@ -233,8 +266,10 @@ impl Shell {
     }
 
     fn signed_in(&mut self, account: Account, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlays(window, cx);
         self.switching = false;
         self.has_accounts = true;
+        self.expired = None;
         self.login = None;
         self.keep_preferences(&account.uin, cx);
         self.show_workspace(account, window, cx);
@@ -256,6 +291,7 @@ impl Shell {
 
     /// Show the login screen again and ask for a new code.
     fn signed_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlays(window, cx);
         self.switching = false;
         if self.workspace.is_some() {
             self.keep_preferences("", cx);
@@ -264,6 +300,7 @@ impl Shell {
             window.set_window_title(&window_title(0));
         }
         self.early_list = None;
+        self.expired = None;
         let login = self.show_login(window, cx);
         login.update(cx, |login, cx| login.restart(window, cx));
         cx.notify();
@@ -364,9 +401,7 @@ impl Shell {
         if !self.lock.read(cx).model().may_close(self.has_accounts) {
             return;
         }
-        while let Some(overlay) = self.overlays.top() {
-            self.overlays.close(overlay);
-        }
+        self.close_overlays(window, cx);
         self.toasts.update(cx, |toasts, cx| toasts.clear(cx));
         if let Some(workspace) = &self.workspace {
             workspace.update(cx, |workspace, cx| workspace.lock(cx));
@@ -398,7 +433,7 @@ impl Shell {
         self.toast(text, ToastKind::Error, cx);
     }
 
-    fn toggle_shortcut_sheet(&mut self, _: &ToggleShortcutSheet, _: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_shortcut_sheet(&mut self, _: &ToggleShortcutSheet, window: &mut Window, cx: &mut Context<Self>) {
         if self.workspace.is_none() || self.is_locked(cx) {
             return;
         }
@@ -407,7 +442,74 @@ impl Shell {
         } else {
             self.overlays.open(Overlay::ShortcutSheet);
         }
+        self.close_overlay(Overlay::QuickSwitch, window, cx);
         cx.notify();
+    }
+
+    fn toggle_quick_switch(&mut self, _: &ToggleQuickSwitch, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(workspace) = self.workspace.clone().filter(|_| !self.is_locked(cx)) else { return };
+        if self.quick_switch.is_some() {
+            return self.close_overlay(Overlay::QuickSwitch, window, cx);
+        }
+        if self.hidden_pin.is_some() {
+            return;
+        }
+        self.overlays.close(Overlay::ShortcutSheet);
+        let switch = cx.new(|cx| QuickSwitch::new(workspace, window, cx));
+        cx.subscribe_in(&switch, window, |shell, _, Picked(id), window, cx| {
+            shell.close_overlay(Overlay::QuickSwitch, window, cx);
+            shell.on_workspace(cx, |workspace, cx| workspace.open_by_id(id, cx));
+        })
+        .detach();
+        self.quick_switch = Some(switch);
+        self.overlays.open(Overlay::QuickSwitch);
+        cx.notify();
+    }
+
+    fn ask_pin(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = self.settings.clone();
+        let ask = cx.new(|cx| HiddenPin::new(id, settings, window, cx));
+        cx.subscribe_in(&ask, window, |shell, _, event, window, cx| {
+            shell.close_overlay(Overlay::HiddenPin, window, cx);
+            match event {
+                HiddenPinEvent::Unlocked(id) => {
+                    shell.on_workspace(cx, |workspace, cx| workspace.unlock_thread(id.clone(), cx));
+                }
+                HiddenPinEvent::Forgotten => shell.toast(MISSING, ToastKind::Info, cx),
+                HiddenPinEvent::Closed => {}
+            }
+        })
+        .detach();
+        self.hidden_pin = Some(ask);
+        self.overlays.open(Overlay::HiddenPin);
+        cx.notify();
+    }
+
+    fn close_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
+        let held_focus = match overlay {
+            Overlay::QuickSwitch => self.quick_switch.take().is_some(),
+            Overlay::HiddenPin => self.hidden_pin.take().is_some(),
+            _ => false,
+        };
+        if held_focus {
+            self.focus.focus(window, cx);
+        }
+        self.overlays.close(overlay);
+        cx.notify();
+    }
+
+    fn close_overlays(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        while let Some(overlay) = self.overlays.top() {
+            self.close_overlay(overlay, window, cx);
+        }
+    }
+
+    pub fn quick_switch(&self) -> Option<&Entity<QuickSwitch>> {
+        self.quick_switch.as_ref()
+    }
+
+    pub fn hidden_pin(&self) -> Option<&Entity<HiddenPin>> {
+        self.hidden_pin.as_ref()
     }
 
     /// Esc closes the overlay opened last, then empties the search. An open menu or dialog takes the
@@ -420,8 +522,7 @@ impl Shell {
         }
         if let Some(top) = self.overlays.top() {
             cx.stop_propagation();
-            self.overlays.close(top);
-            cx.notify();
+            self.close_overlay(top, window, cx);
         } else {
             self.on_workspace(cx, |workspace, cx| {
                 if workspace.clear_search(window, cx) {
@@ -432,7 +533,7 @@ impl Shell {
     }
 
     /// Each screen adds its overlays when it moves here from egui.
-    fn overlay(overlay: Overlay, cx: &Context<Self>) -> Option<AnyElement> {
+    fn overlay(&self, overlay: Overlay, cx: &Context<Self>) -> Option<AnyElement> {
         let close = cx.listener(move |shell, _, _, cx| {
             shell.overlays.close(overlay);
             cx.notify();
@@ -443,7 +544,25 @@ impl Shell {
                     FloatingWindow::new("shortcut-sheet", CHEAT_SHEET_TITLE, shortcut_sheet::content(cx), close);
                 Some(sheet.into_any_element())
             }
+            Overlay::QuickSwitch => self.quick_switch.clone().map(IntoElement::into_any_element),
+            Overlay::HiddenPin => self.hidden_pin.clone().map(IntoElement::into_any_element),
             _ => None,
+        }
+    }
+
+    /// Whether messages of an account whose login ended can be shown.
+    fn has_history(&self) -> bool {
+        let list = self.early_list.as_ref().filter(|_| self.workspace.is_none());
+        list.is_some_and(|list| !list.threads.is_empty() && self.expired.as_ref() == Some(&list.account.uin))
+    }
+
+    fn show_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(list) = self.early_list.take() {
+            self.login = None;
+            self.show_workspace(list.account.clone(), window, cx);
+            self.load_list(list, window, cx);
+            self.focus.focus(window, cx);
+            cx.notify();
         }
     }
 
@@ -463,7 +582,9 @@ impl Shell {
     }
 
     fn step(&self, direction: Direction, unread_only: bool, cx: &mut Context<Self>) {
-        self.on_workspace(cx, |workspace, cx| workspace.step(direction, unread_only, cx));
+        if self.quick_switch.is_none() && self.hidden_pin.is_none() {
+            self.on_workspace(cx, |workspace, cx| workspace.step(direction, unread_only, cx));
+        }
     }
 
     fn open_page(&mut self, OpenPage(page): &OpenPage, _: &mut Window, cx: &mut Context<Self>) {
@@ -531,15 +652,20 @@ impl Render for Shell {
             to_tray: main_window::hides_to_tray(close_to_tray, cx),
             on_theme: Rc::new(cx.listener(|shell, _, window, cx| shell.toggle_theme(window, cx))),
             lock: lock_button,
+            on_history: (!locked && self.has_history()).then(|| {
+                let show: ClickHandler = Rc::new(cx.listener(|shell, _, window, cx| shell.show_history(window, cx)));
+                show
+            }),
             on_close: Rc::new(cx.listener(|shell, _, window, cx| {
                 let close_to_tray = shell.lock_before_hiding(window, cx);
                 main_window::close(close_to_tray, window, cx);
             })),
         };
-        let overlays = self.overlays.order().iter().filter_map(|overlay| Self::overlay(*overlay, cx));
+        let overlays = self.overlays.order().iter().filter_map(|overlay| self.overlay(*overlay, cx));
         div()
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::toggle_shortcut_sheet))
+            .on_action(cx.listener(Self::toggle_quick_switch))
             .on_action(cx.listener(Self::on_lock))
             .on_action(cx.listener(|shell, _: &PreviousThread, _, cx| shell.step(Direction::Prev, false, cx)))
             .on_action(cx.listener(|shell, _: &NextThread, _, cx| shell.step(Direction::Next, false, cx)))
@@ -553,6 +679,7 @@ impl Render for Shell {
             .flex_col()
             .size_full()
             .bg(palette(cx).bg_app)
+            .child(scrolling::follow(self.scrolling.clone()))
             .child(bar)
             .child(div().flex_1().min_h_0().child(screen))
             .children(overlays)

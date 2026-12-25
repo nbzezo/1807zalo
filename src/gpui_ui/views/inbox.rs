@@ -587,7 +587,10 @@ impl Workspace {
         let pal = palette(cx);
         let row = match item {
             Item::Top => None,
-            Item::Thread(index) => self.thread_row(index, shape, window, cx),
+            Item::Thread(index) => {
+                let row = self.thread_row(index, shape, window, cx);
+                row.zip(self.data.threads.get(index)).map(|(row, thread)| self.with_menu(&thread.id, row, cx))
+            }
             Item::Strangers => Some(self.stranger_row(shape, window, cx)),
             Item::Hit(index) => self.hit_row(index, shape, window, cx),
             Item::HitsHeading => {

@@ -51,6 +51,24 @@ pub struct ChatFolder {
     pub thread_ids: Vec<String>,
 }
 
+impl ChatFolder {
+    pub fn contains(&self, thread_id: &str) -> bool {
+        self.thread_ids.iter().any(|id| id == thread_id)
+    }
+
+    /// Add or remove a conversation by hand. Returns what to tell the user.
+    pub fn assign(&mut self, thread_id: &str, add: bool) -> String {
+        if !add {
+            self.thread_ids.retain(|id| id != thread_id);
+            return format!("Đã bỏ khỏi thư mục hội thoại “{}”", self.name);
+        }
+        if !self.contains(thread_id) {
+            self.thread_ids.push(thread_id.to_owned());
+        }
+        format!("Đã thêm vào thư mục hội thoại “{}”", self.name)
+    }
+}
+
 /// Display mode for the floating notification bubble near the system tray.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -365,7 +383,7 @@ impl AppSettings {
         }
     }
 
-    pub(crate) fn scroll_speeds(&self) -> ScrollSpeeds {
+    pub fn scroll_speeds(&self) -> ScrollSpeeds {
         ScrollSpeeds {
             wheel: normalized_speed(self.scroll_speed, default_scroll_speed()),
             trackpad: normalized_speed(self.trackpad_scroll_speed, default_trackpad_scroll_speed()),

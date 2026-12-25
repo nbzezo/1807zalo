@@ -3,7 +3,6 @@ use std::time::Duration;
 use super::ami_stickers::{get_ami_fat_cat_gif, AMI_FAT_CAT_CATE_ID};
 use super::events::*;
 use super::feed_lifecycle;
-use super::model::login::is_signed_in;
 use super::model::stored_list::{Account, StoredList};
 use super::settings::AppSettings;
 use crate::chat::{ChatMessage, Thread};
@@ -4630,7 +4629,7 @@ async fn run_worker(
                 if login_only {
                     let account = {
                         let session = session.lock().await;
-                        session.login.as_ref().filter(|_| is_signed_in(&session)).map(Account::from)
+                        session.login.as_ref().map(Account::from)
                     };
                     if let Some(account) = account {
                         crate::account_manager::set_active_uin(&account.uin);

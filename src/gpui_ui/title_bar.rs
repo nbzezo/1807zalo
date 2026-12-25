@@ -16,7 +16,7 @@ use super::components::paint::line;
 use super::components::press::{ClickHandler, Press};
 use super::main_window;
 use super::text::{icon, TextRoleExt};
-use super::theme::{palette, pt, pt_px, view_size, white, Palette};
+use super::theme::{palette, pt, pt_px, soft_stroke, soft_tint, view_size, white, Palette};
 use crate::app_core::app_icon::APP_ICON_SMALL_PNG;
 use crate::text_norm::truncate_chars;
 use crate::ui_core::title_bar::{
@@ -26,6 +26,7 @@ use crate::ui_core::tokens::fixed;
 use crate::ui_core::type_scale::TextRole;
 use crate::ui_core::{lucide, palette::PaletteColor};
 
+const HISTORY: &str = "Xem lịch sử đã lưu";
 /// How far the pointer moves with the button down before a click becomes a drag.
 const DRAG_START: f32 = 6.0;
 
@@ -42,6 +43,8 @@ pub(super) struct TitleBar {
     /// Whether a passcode is set up, and what the lock button does. `None` hides the button.
     pub lock: Option<(bool, ClickHandler)>,
     pub on_close: ClickHandler,
+    /// What the button that shows the stored messages without a login does. `None` hides it.
+    pub on_history: Option<ClickHandler>,
 }
 
 impl RenderOnce for TitleBar {
@@ -61,6 +64,23 @@ impl RenderOnce for TitleBar {
                 .hover(|style| style.bg(pal.bg_hover).text_color(hover))
                 .child(icon(lucide::LOCK, 13.5))
         });
+        let history = self.on_history.map(|on_click| {
+            Press::new("title-history", HISTORY)
+                .radius(5.0)
+                .on_click(Some(on_click))
+                .render(window, cx)
+                .flex_none()
+                .mr(pt(8.0))
+                .px(pt(10.0))
+                .py(pt(4.0))
+                .border(pt(1.0))
+                .border_color(soft_stroke(&pal, pal.primary))
+                .bg(soft_tint(&pal, pal.primary))
+                .role_text(TextRole::Label)
+                .strong()
+                .text_color(pal.primary_hover)
+                .child(HISTORY)
+        });
         div()
             .relative()
             .flex()
@@ -71,6 +91,7 @@ impl RenderOnce for TitleBar {
             .bg(pal.bg_app)
             .child(edge)
             .child(drag_area(self.account.as_deref(), &pal, window, cx))
+            .children(history)
             .children(lock)
             .child(theme)
             .when(draws_buttons(window), |bar| {

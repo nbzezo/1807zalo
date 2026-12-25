@@ -5,6 +5,7 @@ pub mod avatar;
 pub mod bubble;
 pub mod button;
 pub mod chip;
+pub mod context_menu;
 pub mod dialog;
 pub mod field;
 pub mod floating_window;

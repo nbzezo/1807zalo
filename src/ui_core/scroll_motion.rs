@@ -20,7 +20,7 @@ const FIRST_FRAME_SECS: f32 = 1.0 / 60.0;
 /// The last part of a notch smaller than this, in notches, is applied at once.
 const WHEEL_REST: f32 = 0.02;
 /// Lines per notch that Windows starts with; the wheel speed setting is tuned for it.
-const DEFAULT_LINES: f32 = 3.0;
+pub const DEFAULT_LINES: f32 = 3.0;
 /// Lines per notch above this, or "one screen at a time", count as this many.
 const MAX_LINES: f32 = 20.0;
 /// How long a reading of the system's lines per notch is trusted.
@@ -63,6 +63,21 @@ pub fn system_wheel_lines() -> Option<u32> {
 /// The user's "lines to scroll" mouse setting, where the system has one.
 #[cfg(not(windows))]
 pub fn system_wheel_lines() -> Option<u32> {
+    None
+}
+
+/// Characters a notch scrolls sideways, from the same settings.
+#[cfg(windows)]
+pub fn system_wheel_chars() -> Option<u32> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETWHEELSCROLLCHARS};
+    let mut chars: u32 = 0;
+    let ok = unsafe { SystemParametersInfoW(SPI_GETWHEELSCROLLCHARS, 0, (&mut chars as *mut u32).cast(), 0) };
+    (ok != 0).then_some(chars)
+}
+
+/// Characters a notch scrolls sideways, from the same settings.
+#[cfg(not(windows))]
+pub fn system_wheel_chars() -> Option<u32> {
     None
 }
 

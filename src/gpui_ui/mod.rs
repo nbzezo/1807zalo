@@ -7,6 +7,7 @@ pub mod fonts;
 pub mod launch;
 mod main_window;
 mod pictures;
+mod scrolling;
 pub mod shell;
 mod shortcut_sheet;
 pub mod shortcuts;

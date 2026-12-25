@@ -76,6 +76,11 @@ fn caret(pal: &Palette) -> Hsla {
     Hsla::from_rgba(if pal.is_dark { [192, 222, 255, 255] } else { [0, 83, 125, 255] })
 }
 
+/// Shade over the page behind a dialog of the main screen.
+pub(super) fn dim(pal: &Palette) -> Hsla {
+    Hsla::from_rgba([0, 0, 0, if pal.is_dark { 170 } else { 110 }])
+}
+
 /// Opaque color of a fixed token.
 pub(super) fn solid([r, g, b]: Rgb) -> Hsla {
     Hsla::from_rgba([r, g, b, u8::MAX])

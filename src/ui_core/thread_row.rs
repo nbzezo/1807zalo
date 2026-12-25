@@ -156,3 +156,17 @@ pub fn reserved_right(
     let mute_w = if is_muted { 16.0 } else { 0.0 };
     9.0 + time_w + 10.0 + pin_w + mute_w + 6.0
 }
+
+/// How long notifications of a conversation can be muted, in seconds from `now`; -1 is until they
+/// are turned on again.
+pub fn mute_choices(now: i64) -> [(&'static str, i64); 4] {
+    const DAY: i64 = 86_400;
+    let morning = (DAY - now % DAY + 8 * 3600) % DAY;
+    let morning = if morning < 600 { morning + DAY } else { morning };
+    [
+        ("Trong 1 giờ", 3600),
+        ("Trong 4 giờ", 14_400),
+        ("Cho đến 8:00 AM", morning),
+        ("Cho đến khi được mở lại", -1),
+    ]
+}

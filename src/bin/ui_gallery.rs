@@ -17,12 +17,13 @@ use zalo_rust::gpui_ui::components::avatar::{avatar, count_pill};
 use zalo_rust::gpui_ui::components::bubble::{bubble, bubble_palette};
 use zalo_rust::gpui_ui::components::button::{Button, IconButton, TextButton};
 use zalo_rust::gpui_ui::components::chip::{Badge, Chip};
+use zalo_rust::gpui_ui::components::context_menu::{context_menu, MenuRow, SubMenu};
 use zalo_rust::gpui_ui::components::dialog::Dialog;
 use zalo_rust::gpui_ui::components::field::TextField;
 use zalo_rust::gpui_ui::components::menu::{menu_divider, MenuItem, NavItem, NavMark};
 use zalo_rust::gpui_ui::components::notice::{empty_state, progress_bar, section_header, Notice, Tone};
 use zalo_rust::gpui_ui::components::poll_card::{PollCard, PollViewer};
-use zalo_rust::gpui_ui::components::popup::{context_menu, popover};
+use zalo_rust::gpui_ui::components::popup::popover;
 use zalo_rust::gpui_ui::components::segmented::Segmented;
 use zalo_rust::gpui_ui::components::select::Select;
 use zalo_rust::gpui_ui::components::tile::{AddFileTile, FileTile};
@@ -246,16 +247,23 @@ impl Gallery {
         let context = context_menu("context", 200.0, target, move |close, _, cx| {
             let done = |item: MenuItem| {
                 let close = close.clone();
-                item.on_click(move |_, window, cx| close(window, cx)).into_any_element()
+                item.on_click(move |_, window, cx| close(window, cx))
             };
+            let nested = ["Trong 1 giờ", "Trong 4 giờ"].map(|text| done(MenuItem::context(text, text)).into_any_element());
             vec![
-                done(MenuItem::context("reply", "Trả lời").icon(lucide::QUOTE)),
-                done(MenuItem::context("copy", "Sao chép").icon(lucide::COPY)),
-                menu_divider(cx).into_any_element(),
-                done(MenuItem::context_dot("family", "Gia đình", colors[0], true)),
-                done(MenuItem::context_dot("work", "Công việc", colors[1], false)),
-                menu_divider(cx).into_any_element(),
-                done(MenuItem::context("remove", "Xóa").icon(lucide::TRASH_2).danger()),
+                done(MenuItem::context("reply", "Trả lời").icon(lucide::QUOTE)).into(),
+                done(MenuItem::context("copy", "Sao chép").icon(lucide::COPY)).into(),
+                menu_divider(cx).into(),
+                done(MenuItem::context_dot("family", "Gia đình", colors[0], true)).into(),
+                done(MenuItem::context_dot("work", "Công việc", colors[1], false)).into(),
+                menu_divider(cx).into(),
+                MenuRow::Nested(SubMenu {
+                    glyph: lucide::BELL,
+                    text: "Tắt thông báo".into(),
+                    width: 184.0,
+                    rows: nested.into(),
+                }),
+                done(MenuItem::context("remove", "Xóa").icon(lucide::TRASH_2).danger()).into(),
             ]
         });
         row().child(menu).child(context)

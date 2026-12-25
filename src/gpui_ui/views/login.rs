@@ -48,7 +48,8 @@ pub enum LoginEvent {
     Toast(String, ToastKind),
     /// Sign in with an account saved on this device.
     OpenAccount(String),
-    AccountDeleted,
+    /// The saved account with this id is gone from this device.
+    AccountDeleted(String),
 }
 
 /// A QR code as received, and drawn at the size it has on screen.
@@ -266,11 +267,13 @@ impl LoginView {
 
     fn delete_account(&mut self, uin: &str, cx: &mut Context<Self>) {
         let (text, kind) = match account_manager::delete_saved_account(uin) {
-            Ok(()) => ("Đã xóa tài khoản đã lưu khỏi thiết bị".to_owned(), ToastKind::Info),
+            Ok(()) => {
+                cx.emit(LoginEvent::AccountDeleted(uin.to_owned()));
+                ("Đã xóa tài khoản đã lưu khỏi thiết bị".to_owned(), ToastKind::Info)
+            }
             Err(e) => (format!("⚠️ {e}"), ToastKind::Warning),
         };
         cx.emit(LoginEvent::Toast(text, kind));
-        cx.emit(LoginEvent::AccountDeleted);
         self.saved.invalidate();
         self.load_accounts(cx);
     }

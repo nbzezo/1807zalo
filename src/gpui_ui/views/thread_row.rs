@@ -98,7 +98,7 @@ fn avatar_box(rail: bool, radius: f32) -> Div {
 }
 
 impl Workspace {
-    fn labels_of(&self, thread_id: &str) -> Vec<&Label> {
+    pub(super) fn labels_of(&self, thread_id: &str) -> Vec<&Label> {
         let Some(labels) = &self.labels else { return Vec::new() };
         let ids = labels.threads.get(thread_id).map_or(&[][..], Vec::as_slice);
         labels.catalog.iter().filter(|label| ids.contains(&label.id)).collect()

@@ -4,7 +4,10 @@
 
 use std::sync::OnceLock;
 
-use gpui::{point, px, AppContext, Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{
+    point, px, AppContext, Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, ScrollDelta, ScrollEvent,
+    TestAppContext, VisualTestContext,
+};
 use gpui_component::Root;
 use zalo_rust::account_manager::account_epoch;
 use zalo_rust::app_core::events::{GuiEvent, GuiTx};
@@ -17,12 +20,14 @@ use zalo_rust::chat::Thread;
 use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::shortcuts::{
-    LOCK_KEYS, NEXT_THREAD_KEYS, NEXT_UNREAD_KEYS, PAGE_KEYS, PREVIOUS_THREAD_KEYS, SHORTCUT_SHEET_KEYS,
+    LOCK_KEYS, NEXT_THREAD_KEYS, NEXT_UNREAD_KEYS, PAGE_KEYS, PREVIOUS_THREAD_KEYS, QUICK_SWITCH_KEYS,
+    SHORTCUT_SHEET_KEYS,
 };
 use zalo_rust::gpui_ui::theme::Palette;
 use zalo_rust::gpui_ui::views::workspace::Workspace;
 use zalo_rust::login::unix_now;
 use zalo_rust::ui_core::navigation::Page;
+use zalo_rust::ui_core::overlay::Overlay;
 
 const UIN: &str = "1000000000001";
 const CLOUD: &str = "900";
@@ -65,13 +70,40 @@ impl App<'_> {
     }
 
     fn keys(&mut self, keys: &str) {
-        self.cx.simulate_keystrokes(keys);
+        let os = self.cx.read(|cx| cx.platform_info().os);
+        for key in keys.split(' ') {
+            self.cx.simulate_keystrokes(key);
+            let keystroke = Keystroke::parse_with_os(key, os).unwrap();
+            self.cx.simulate_event(KeyUpEvent { keystroke });
+        }
         self.cx.run_until_parked();
     }
 
     fn click(&mut self, x: f32, y: f32) {
         self.cx.simulate_click(point(px(x), px(y)), Modifiers::none());
         self.cx.run_until_parked();
+    }
+
+    fn right_click(&mut self, x: f32, y: f32) {
+        self.cx.simulate_mouse_down(point(px(x), px(y)), MouseButton::Right, Modifiers::none());
+        self.cx.simulate_mouse_up(point(px(x), px(y)), MouseButton::Right, Modifiers::none());
+        self.cx.run_until_parked();
+    }
+
+    fn type_text(&mut self, text: &str) {
+        self.cx.simulate_input(text);
+        self.cx.run_until_parked();
+    }
+
+    fn top(&self) -> Option<Overlay> {
+        self.cx.read(|cx| self.shell.read(cx).top_overlay())
+    }
+
+    fn found(&self) -> Vec<String> {
+        self.cx.read(|cx| {
+            let switch = self.shell.read(cx).quick_switch().expect("open").read(cx);
+            switch.names().map(str::to_owned).collect()
+        })
     }
 
     fn type_search(&mut self, text: &str) {
@@ -106,13 +138,14 @@ fn open_with_lock<'a>(
     cx.update(|cx| zalo_rust::gpui_ui::init(Palette::built_in(true), "", cx).unwrap());
     let (events, source) = event_channel();
     let lock = LockModel::new(lock, false, false, unix_now());
-    let start = Start { settings, account, lock, has_accounts: true };
+    let start = Start { settings, account, expired: Some(UIN.into()), lock, has_accounts: true };
     let mut shell = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
         let view = cx.new(|cx| Shell::new(start, source, window, cx));
         shell = Some(view.clone());
         Root::new(view, window, cx)
     });
+    cx.update(|window, _| window.activate_window());
     cx.simulate_resize(gpui::size(px(1020.0), px(700.0)));
     cx.run_until_parked();
     App { shell: shell.unwrap(), events, cx }
@@ -145,6 +178,15 @@ fn list(uin: &str) -> GuiEvent {
 
 fn settings(changes: serde_json::Value) -> AppSettings {
     serde_json::from_value(changes).unwrap()
+}
+
+/// "Bình" opens only with the PIN 1357.
+fn with_hidden_thread() -> AppSettings {
+    let (salt, hash) = create_hidden_pin_digest("1357").unwrap();
+    settings(serde_json::json!({
+        "hidden_threads": ["102"], "hidden_chat_pin_enabled": true,
+        "hidden_chat_pin_salt": salt, "hidden_chat_pin_hash": hash,
+    }))
 }
 
 fn open_with_list<'a>(settings: AppSettings, cx: &'a mut TestAppContext) -> App<'a> {
@@ -250,11 +292,7 @@ fn the_group_tab_lists_groups_and_opens_the_first(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn locking_the_app_asks_for_the_pin_of_hidden_conversations_again(cx: &mut TestAppContext) {
-    let (salt, hash) = create_hidden_pin_digest("1357").unwrap();
-    let settings = settings(serde_json::json!({
-        "hidden_threads": ["102"], "hidden_chat_pin_enabled": true,
-        "hidden_chat_pin_salt": salt, "hidden_chat_pin_hash": hash,
-    }));
+    let settings = with_hidden_thread();
     let lock =
         AppLockConfig { idle_timeout_secs: 0, ..AppLockConfig::create_enabled(PasscodeMode::Pin4, "2580").unwrap() };
     let mut app = open_with_lock(Some(account(UIN)), settings, lock, cx);
@@ -273,7 +311,9 @@ fn locking_the_app_asks_for_the_pin_of_hidden_conversations_again(cx: &mut TestA
     app.keys("escape");
     app.click(330.0, 206.0);
 
+    app.keys(QUICK_SWITCH_KEYS);
     app.keys(LOCK_KEYS);
+    assert_eq!(app.top(), None, "nothing stays open under the lock");
     app.cx.simulate_input("2580");
     app.cx.run_until_parked();
     app.type_search("an");
@@ -282,7 +322,7 @@ fn locking_the_app_asks_for_the_pin_of_hidden_conversations_again(cx: &mut TestA
     app.type_search("binh");
     app.click(330.0, 206.0);
     assert_eq!(app.selected(), "An");
-    assert_eq!(app.toasts(), ["Màn hình này chưa có trên giao diện mới"], "the PIN dialog is not here yet");
+    assert_eq!(app.top(), Some(Overlay::HiddenPin));
 }
 
 #[gpui::test]
@@ -316,4 +356,173 @@ fn what_only_egui_has_says_so(cx: &mut TestAppContext) {
     let mut app = open_with_list(AppSettings::default(), cx);
     app.click(66.0, 674.0);
     assert_eq!(app.toasts(), ["Màn hình này chưa có trên giao diện mới"]);
+}
+
+#[gpui::test]
+fn the_row_menu_puts_a_conversation_in_a_folder_and_takes_it_out(cx: &mut TestAppContext) {
+    let settings = settings(serde_json::json!({ "chat_folders": [{ "name": "Công việc" }] }));
+    let mut app = open_with_list(settings, cx);
+    let members =
+        |app: &App| app.read(|workspace, cx| workspace.settings().read(cx).chat_folders[0].thread_ids.clone());
+    for (expected, told) in [
+        (vec!["101".to_owned()], "Đã thêm vào thư mục hội thoại “Công việc”"),
+        (Vec::new(), "Đã bỏ khỏi thư mục hội thoại “Công việc”"),
+    ] {
+        app.right_click(330.0, 240.0);
+        app.keys("down down down right down enter");
+        assert_eq!(members(&app), expected);
+        assert_eq!(app.toasts().last().map(String::as_str), Some(told));
+    }
+    app.keys(NEXT_THREAD_KEYS);
+    assert_eq!(app.selected(), "Bình", "the menu closed and gave the keys back");
+}
+
+#[gpui::test]
+fn escape_closes_the_second_menu_before_the_first(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    app.type_search("an");
+    app.right_click(330.0, 206.0);
+    app.keys("down down right escape up enter");
+    assert_eq!(app.toasts(), ["Màn hình này chưa có trên giao diện mới"], "back on the first row of the menu");
+    assert_eq!(app.listed(), ["An"], "the search is still there");
+    app.right_click(330.0, 206.0);
+    app.keys("escape");
+    assert_eq!(app.listed(), ["An"]);
+    app.keys("escape");
+    assert_eq!(app.listed().len(), 3);
+}
+
+#[gpui::test]
+fn leaving_a_second_menu_returns_to_the_row_that_opened_it(cx: &mut TestAppContext) {
+    let settings = settings(serde_json::json!({ "chat_folders": [{ "name": "Công việc" }] }));
+    let mut app = open_with_list(settings, cx);
+    app.right_click(330.0, 240.0);
+    app.keys("down down right down escape down right down enter");
+    assert_eq!(app.toasts(), ["Đã thêm vào thư mục hội thoại “Công việc”"]);
+}
+
+#[gpui::test]
+fn an_open_row_menu_keeps_the_page_and_gives_way_to_the_switcher(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    app.right_click(330.0, 206.0);
+    app.keys(PAGE_KEYS[4]);
+    assert_eq!(app.page(), Page::Messages);
+    app.keys(QUICK_SWITCH_KEYS);
+    app.click(700.0, 600.0);
+    app.type_text("binh");
+    assert_eq!(app.found(), ["Bình"], "the click outside left the keys to the switcher");
+    app.keys("enter");
+    app.keys(PAGE_KEYS[4]);
+    assert_eq!((app.top(), app.page(), app.selected().as_str()), (None, Page::Notes, "Bình"), "no menu is left");
+}
+
+#[gpui::test]
+fn the_switcher_and_the_pin_dialog_do_not_outlive_their_account(cx: &mut TestAppContext) {
+    let mut app = open_with_list(with_hidden_thread(), cx);
+    let sign_in =
+        || GuiEvent::LoginSuccess { name: "Người khác".into(), uin: "1000000000002".into(), avatar: None };
+    app.keys(QUICK_SWITCH_KEYS);
+    app.send(sign_in());
+    assert_eq!(app.top(), None);
+    assert!(app.cx.read(|cx| app.shell.read(cx).quick_switch().is_none()));
+
+    app.send(sign_in());
+    app.keys(QUICK_SWITCH_KEYS);
+    app.type_text("an");
+    assert!(app.found().is_empty());
+    app.send(list("1000000000002"));
+    assert!(!app.found().is_empty(), "a list that comes later is searched too");
+}
+
+#[gpui::test]
+fn the_quick_switcher_opens_a_conversation_from_any_page(cx: &mut TestAppContext) {
+    let mut app = open_with_list(with_hidden_thread(), cx);
+    app.keys(PAGE_KEYS[4]);
+    app.keys(SHORTCUT_SHEET_KEYS);
+    app.keys(QUICK_SWITCH_KEYS);
+    assert_eq!(app.top(), Some(Overlay::QuickSwitch));
+    app.type_text("binh");
+    assert!(app.found().is_empty(), "hidden conversations are not offered");
+    app.keys("backspace backspace backspace backspace");
+    app.type_text("n");
+    let found = app.found();
+    assert!(found.len() > 1, "{found:?}");
+    app.keys("down enter");
+    assert_eq!((app.page(), app.selected()), (Page::Messages, found[1].clone()));
+    assert_eq!(app.top(), None);
+    app.keys(QUICK_SWITCH_KEYS);
+    app.keys(QUICK_SWITCH_KEYS);
+    assert_eq!(app.top(), None, "the same keys close it");
+    app.keys(QUICK_SWITCH_KEYS);
+    app.keys(SHORTCUT_SHEET_KEYS);
+    assert_eq!(app.top(), Some(Overlay::ShortcutSheet), "one replaces the other");
+    app.keys("escape");
+    assert_eq!(app.top(), None);
+}
+
+#[gpui::test]
+fn a_hidden_conversation_opens_with_its_pin(cx: &mut TestAppContext) {
+    let mut app = open_with_list(with_hidden_thread(), cx);
+    app.type_search("binh");
+    app.click(330.0, 206.0);
+    assert_eq!(app.top(), Some(Overlay::HiddenPin));
+    app.keys(QUICK_SWITCH_KEYS);
+    assert_eq!(app.top(), Some(Overlay::HiddenPin), "nothing opens over it");
+    app.type_text("12a34");
+    app.keys("enter");
+    let error = |app: &App| app.cx.read(|cx| app.shell.read(cx).hidden_pin().and_then(|pin| pin.read(cx).error()));
+    assert_eq!(error(&app), Some("Mã PIN không đúng"));
+    app.keys("backspace backspace backspace backspace");
+    assert_eq!(error(&app), None);
+    app.type_text("1357");
+    app.keys("enter");
+    assert_eq!((app.top(), app.selected().as_str()), (None, "Bình"));
+}
+
+#[gpui::test]
+fn stored_messages_can_be_read_after_the_login_ended(cx: &mut TestAppContext) {
+    let mut app = open(None, AppSettings::default(), cx);
+    let GuiEvent::StoredListLoaded(mut stored) = list(UIN) else { unreachable!() };
+    stored.epoch = stored.epoch.wrapping_sub(1);
+    app.send(GuiEvent::StoredListLoaded(stored));
+    let history = |app: &mut App| app.click(850.0, 16.0);
+    history(&mut app);
+    assert_eq!(app.listed().len(), 3);
+    assert!(app.cx.read(|cx| app.shell.read(cx).login().is_none()));
+
+    app.send(GuiEvent::ForgotLockSignedOut);
+    app.send(list(UIN));
+    history(&mut app);
+    assert!(app.workspace().is_none(), "nothing is left to read after signing out");
+}
+
+#[gpui::test]
+fn scrolling_follows_the_speeds_of_the_settings(cx: &mut TestAppContext) {
+    let GuiEvent::StoredListLoaded(mut long) = list(UIN) else { unreachable!() };
+    long.threads.extend((0..60).map(|i| thread(&format!("4{i:02}"), &format!("Bạn {i}"), 50 - i)));
+    let mut app = open(Some(account(UIN)), AppSettings::default(), cx);
+    app.send(GuiEvent::StoredListLoaded(long));
+    let speeds = AppSettings::default().scroll_speeds();
+    let top = |app: &App| app.read(|workspace, _| workspace.scrolled());
+    let scroll = |app: &mut App, delta, modifiers| {
+        let position = point(px(330.0), px(400.0));
+        app.cx.simulate_event(ScrollEvent { position, delta, modifiers, ..Default::default() });
+        app.cx.run_until_parked();
+    };
+    let points = ScrollDelta::Pixels(point(px(0.0), px(-100.5)));
+    scroll(&mut app, points, Modifiers::none());
+    let after_touchpad = top(&app);
+    assert!((after_touchpad - 100.5 * speeds.trackpad).abs() < 1.0, "{after_touchpad}");
+
+    scroll(&mut app, ScrollDelta::Lines(point(0.0, -3.0)), Modifiers::none());
+    let first = top(&app) - after_touchpad;
+    let notch = 40.0 * speeds.wheel;
+    assert!(first > 0.0 && first < notch * 0.9, "the notch is eased, not a jump: {first}");
+    for _ in 0..60 {
+        app.cx.executor().advance_clock(std::time::Duration::from_millis(16));
+        app.cx.update(|window, cx| window.simulate_next_frame(cx));
+        app.cx.run_until_parked();
+    }
+    let whole = top(&app) - after_touchpad;
+    assert!((whole - notch).abs() < 1.5, "{whole} instead of {notch}");
 }

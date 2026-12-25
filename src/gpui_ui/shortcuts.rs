@@ -5,7 +5,10 @@ use gpui::{actions, App, KeyBinding};
 
 use crate::ui_core::navigation::{page_for_digit, Page};
 
-actions!(app, [Quit, Lock, ToggleShortcutSheet, PreviousThread, NextThread, PreviousUnread, NextUnread]);
+actions!(
+    app,
+    [Quit, Lock, ToggleShortcutSheet, ToggleQuickSwitch, PreviousThread, NextThread, PreviousUnread, NextUnread]
+);
 
 /// Show a page of the main screen, by its place on the keyboard.
 #[derive(Clone, PartialEq, gpui::Action)]
@@ -17,6 +20,7 @@ pub const QUIT_KEYS: &str = "ctrl-q";
 pub const LOCK_KEYS: &str = if cfg!(target_os = "macos") { "cmd-l" } else { "ctrl-l" };
 pub const SHORTCUT_SHEET_KEYS: &str = if cfg!(target_os = "macos") { "cmd-/" } else { "ctrl-/" };
 
+pub const QUICK_SWITCH_KEYS: &str = if cfg!(target_os = "macos") { "cmd-k" } else { "ctrl-k" };
 pub const PREVIOUS_THREAD_KEYS: &str = "alt-up";
 pub const NEXT_THREAD_KEYS: &str = "alt-down";
 pub const PREVIOUS_UNREAD_KEYS: &str = "alt-shift-up";
@@ -35,6 +39,7 @@ pub(super) fn bind(cx: &mut App) {
         KeyBinding::new(LOCK_KEYS, Lock, None),
         KeyBinding::new("ctrl-l", Lock, None),
         KeyBinding::new(SHORTCUT_SHEET_KEYS, ToggleShortcutSheet, None),
+        KeyBinding::new(QUICK_SWITCH_KEYS, ToggleQuickSwitch, None),
         KeyBinding::new(PREVIOUS_THREAD_KEYS, PreviousThread, None),
         KeyBinding::new(NEXT_THREAD_KEYS, NextThread, None),
         KeyBinding::new(PREVIOUS_UNREAD_KEYS, PreviousUnread, None),

@@ -43,6 +43,10 @@ const GRIP: f32 = 8.0;
 pub enum WorkspaceEvent {
     /// The user asked for something that only the egui frontend has.
     Missing,
+    /// Something the user did, in words for them.
+    Told(String),
+    /// The conversation with this id opens only with the PIN of hidden ones.
+    AskPin(String),
 }
 
 /// The navigation opening from an icon rail to a labeled list, or closing.
@@ -194,6 +198,15 @@ impl Workspace {
         self.refresh(cx);
     }
 
+    pub fn settings(&self) -> &Entity<AppSettings> {
+        &self.settings
+    }
+
+    /// How far down the list is, in pixels.
+    pub fn scrolled(&self) -> f32 {
+        -f32::from(self.list_scroll.offset().y)
+    }
+
     pub fn account(&self) -> &Account {
         &self.account
     }
@@ -302,10 +315,25 @@ impl Workspace {
             self.unlocked.insert(id.clone());
         }
         if is_hidden_locked(settings, &self.unlocked, &id, marked_hidden) {
-            return cx.emit(WorkspaceEvent::Missing);
+            return cx.emit(WorkspaceEvent::AskPin(id));
         }
         self.data.selected_thread_index = index;
         self.refresh(cx);
+    }
+
+    /// Open a conversation by id from anywhere and scroll to it.
+    pub fn open_by_id(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(index) = self.data.threads.iter().position(|thread| thread.id == id) {
+            self.page = Page::Messages;
+            self.open_thread(index, cx);
+            self.reveal_selected();
+        }
+    }
+
+    /// Open a hidden conversation whose PIN was given.
+    pub fn unlock_thread(&mut self, id: String, cx: &mut Context<Self>) {
+        self.unlocked.insert(id.clone());
+        self.open_by_id(&id, cx);
     }
 
     /// Open the conversation above or below the open one.
@@ -399,6 +427,10 @@ impl Workspace {
             size.height += grow(height, ROOMY_WINDOW.1);
             window.resize(size);
         }
+    }
+
+    pub(super) fn click(handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> ClickHandler {
+        Rc::new(handler)
     }
 
     pub(super) fn on_click(
