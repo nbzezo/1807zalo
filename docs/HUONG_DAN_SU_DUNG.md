@@ -14,6 +14,7 @@ Tài liệu tóm tắt các tùy chọn dòng lệnh, thao tác trên giao diệ
 | `--profile <TÊN>` | Chạy hồ sơ dữ liệu riêng trong thư mục con `profiles/<tên>`. | `1807zalo --profile work --gui` |
 | `--print-data-dir` | Chuẩn bị và in thư mục dữ liệu rồi thoát, không mở giao diện hay kết nối mạng. | `1807zalo --print-data-dir` |
 | `--gui` | Chạy chế độ giao diện đồ họa (mặc định nếu không truyền tham số). | `1807zalo --gui` |
+| `--gpui` | Mở giao diện mới đang thử nghiệm (có trong bản beta cho Windows từ 0.29.0-beta.2). | `1807zalo --gpui` |
 | `--tui` | Chạy chế độ giao diện dòng lệnh trong terminal. | `1807zalo --tui` |
 | `--qr` | Yêu cầu tạo mã QR đăng nhập ngay khi khởi động TUI. | `1807zalo --tui --qr` |
 | `--dev` | Bật thanh công cụ Dev Inspector để xem log mạng và payload giải mã. | `1807zalo --gui --dev` |

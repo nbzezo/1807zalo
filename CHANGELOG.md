@@ -5,6 +5,38 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.29.0-beta.2] - 2026-12-25
+
+Bản thử nghiệm có giao diện mới để dùng thử trên Windows. Mở như bình thường thì vẫn là giao diện cũ. Gồm mọi thay đổi tới 0.28.4.
+
+### Thêm mới
+
+- **Giao diện mới, mở bằng `--gpui`**: Đăng nhập, khoá ứng dụng, danh sách hội thoại, đọc và gửi tin (chữ, ảnh, tệp, tin thoại, nhãn dán, emoji), trả lời, sửa tin, nhắc tên. Trông và dùng như giao diện cũ.
+
+**Cách dùng thử**
+
+1. Nên tạo một bản sao lưu trước. Hai giao diện dùng chung dữ liệu và phiên đăng nhập, nên quay lại lúc nào cũng được.
+2. Thoát hẳn ứng dụng: bấm chuột phải vào biểu tượng ở khay, chọn thoát.
+3. Bấm chuột phải vào lối tắt 1807zalo, chọn **Properties**, thêm một dấu cách và `--gpui` vào cuối ô **Target**, rồi mở lại. Với bản portable, tạo lối tắt cho tệp `.exe` trước.
+4. Muốn về giao diện cũ thì thoát hẳn rồi xoá `--gpui` khỏi lối tắt.
+
+**Giao diện mới chưa có**: gọi điện và nhận cuộc gọi, nhắc hẹn, tin hẹn giờ, thả cảm xúc, chia sẻ, thu hồi, xoá, ghim tin nhắn, xem ảnh phóng to, mở tệp và phát video, cài đặt, danh bạ, nhật ký, Kho, ghi chú, công việc, tự sao lưu và báo có bản cập nhật. Cần các phần này thì mở giao diện cũ.
+
+### Thay đổi
+
+- **Bong bóng "Đang soạn tin" gọn hơn**: Chữ và ba dấu chấm nằm chung một bong bóng. Trong danh sách hội thoại, ba dấu chấm hiện trên ảnh đại diện.
+
+### Sửa lỗi
+
+- **Mất chữ đang gõ**: Chữ gõ dở nay được giữ khi đổi tài khoản, đăng xuất hoặc thoát ứng dụng, và hiện lại khi mở lại.
+- **Thiếu tin cũ**: Không còn nhảy qua một đoạn tin khi tải tin cũ hoặc chuyển qua lại giữa các hội thoại. Kết quả tìm trong hội thoại không còn thiếu và bấm vào là mở đúng tin.
+- **Tài khoản đã hết phiên**: Xem được toàn bộ lịch sử đã lưu, và nút "Xem lịch sử đã lưu" hiện đúng khi mở ứng dụng.
+- **Tin mới bị tính là đã đọc khi chưa xem**.
+- **Lộ hội thoại ẩn**: Thông báo cảm xúc và từ khoá theo dõi không còn hiện nội dung của hội thoại ẩn.
+- **"Báo xấu"**: Không còn báo đã gửi trong khi chưa gửi gì; ứng dụng hướng dẫn báo xấu trên Zalo điện thoại.
+- **Nhãn dán**: Không gửi nhầm nhãn dán gợi ý đang bị che, không mất chữ khi đang sửa tin, mở được bộ nhãn khi còn từ khoá tìm, và có nút thử lại khi mạng lỗi.
+- **Hiển thị**: Chữ đậm hiện đậm thật; sửa album thiếu giờ gửi, video và ảnh hiện bong bóng trống, danh sách nhắc tên che chữ đang gõ, cùng một số lỗi ở khối code, bản đồ và thẻ Zalo OA.
+
 ## [0.29.0-beta.1] - 2026-12-25
 
 Bản thử nghiệm đầu tiên của đợt thay nền giao diện. Màn hình và cách dùng giữ nguyên; gồm mọi thay đổi tới 0.28.2.

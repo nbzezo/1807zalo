@@ -36,6 +36,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S6.1 | Chuyển phần lõi của ô soạn tin và việc gửi tin ra khỏi egui để hai giao diện dùng chung: chữ đang gõ, trả lời, sửa tin, nhắc tên, tệp chờ gửi, bản nháp khi đổi hội thoại; tin hiện ngay khi gửi, xác nhận, báo lỗi, gửi lại, trả chữ chưa gửi được về ô soạn. Bản egui dùng luôn, không đổi cách hoạt động | Xong 25/12/2026 |
 | S6.2 | Ô soạn tin trên GPUI, trông và chạy như bản egui: gõ và gửi, trả lời, sửa, nhắc tên, ảnh và tệp (chọn, dán, kéo thả, chụp màn hình), tin thoại, thẻ xem trước liên kết, báo đang gõ, bản nháp, gửi lại và bỏ tin lỗi, gửi nốt tin còn chờ khi mở máy. Bố cục và chữ của ô soạn dùng chung với egui. Chưa thử với tài khoản thật | Xong 25/12/2026 |
 | S6.3 | Nhãn dán và emoji trên GPUI, trông và chạy như bản egui: bảng Sticker, Emoji, Kho, thanh bộ nhãn, tìm nhãn dán, phóng to, dải gợi ý khi gõ (chuột và phím ↑ ← → ↓ Enter Esc). Bộ nhãn, tìm và gợi ý dùng chung với egui. Kho và tìm kiếm chưa thử với tài khoản thật | Xong 25/12/2026 |
+| β2 | Bản beta đầu tiên có `--gpui` trên Windows (đăng nhập, danh sách, đọc và gửi tin). Gói Windows nay build kèm `ui-gpui` | Người dùng đã duyệt 25/12/2026, đang phát hành v0.29.0-beta.2 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 

@@ -1,6 +1,6 @@
 [package]
 name = "zalo1807"
-version = "0.29.0-beta.1"
+version = "0.29.0-beta.2"
 edition = "2021"
 authors = ["TIPC1110 <tienichpc1110@gmail.com>", "Đỗ Thành (thanhdo1110) <https://github.com/thanhdo1110>"]
 description = "Lightweight, high-performance native Zalo PC client written in Rust (zero Node.js, zero Electron)"
@@ -164,7 +164,7 @@ assets = [
 default = ["ui-egui"]
 # The egui desktop window. Without a UI feature the app has only the terminal and headless modes.
 ui-egui = ["dep:eframe", "dep:egui"]
-# The GPUI desktop window that replaces egui (docs/adr/0005-gpui-frontend.md). Not usable yet.
+# The GPUI desktop window that replaces egui (docs/adr/0005-gpui-frontend.md), opened with `--gpui`.
 ui-gpui = ["dep:gpui", "dep:gpui-component", "dep:gpui_platform_linux", "dep:gpui_platform_windows", "dep:raw-window-handle", "dep:x11rb"]
 # Window tests of the GPUI frontend, without a display: `cargo test --features gpui-tests`.
 gpui-tests = ["ui-gpui", "gpui/test-support"]
