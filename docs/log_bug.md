@@ -1,36 +1,64 @@
-# Lỗi của bản egui cần sửa sau
+# Lỗi của bản egui
 
-Các lỗi có sẵn của bản egui, phát hiện trong lúc chuyển giao diện sang GPUI. Chưa sửa mục nào; để dành tới khi xong kế hoạch chuyển đổi. Sửa xong thì đánh dấu mục đó.
+Các lỗi có sẵn của bản egui, phát hiện trong lúc chuyển giao diện sang GPUI. Lỗi nào sửa được thì sửa ngay, và vẫn giữ lại ở đây kèm trạng thái. `[x]` là đã sửa, `[ ]` là chưa sửa hết.
 
-Tệp ở cột vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo chữ trên màn hình hoặc tên hàm.
+Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo chữ trên màn hình hoặc tên hàm.
 
 - [ ] **"Báo xấu" không gửi gì** (ghi 25/12/2026, S4.3)
   - Hiện tượng: bấm "Báo xấu" ở menu chuột phải hoặc khung thông tin hội thoại thì hiện "Đã gửi báo xấu … tới hệ thống Zalo", nhưng ứng dụng không gửi yêu cầu nào.
   - Vị trí: `ThreadCtxAction::ReportConv` và mục "Báo xấu" của khung thông tin trong `src/gui/workspace.rs`.
-  - Hướng sửa: gửi báo xấu thật, hoặc bỏ mục này. Người dùng chọn.
-- [ ] **Nút "Xem lịch sử đã lưu" gần như không hiện khi mở máy** (ghi 25/12/2026, S4.3)
+  - Trạng thái: **sửa một phần** 25/12/2026. Ứng dụng không còn báo đã gửi, mà nói rõ là chưa gửi được và nhắc báo xấu trên Zalo điện thoại. Chưa gửi báo xấu thật được vì chưa có bản ghi yêu cầu của Zalo (`docs/re-notes/`). Người dùng chọn: ghi lại yêu cầu để làm thật, hoặc bỏ mục này.
+- [x] **Nút "Xem lịch sử đã lưu" gần như không hiện khi mở máy** (ghi 25/12/2026, S4.3)
   - Hiện tượng: mở ứng dụng với phiên đã hết hạn thì chỉ thấy màn hình đăng nhập, không có nút.
   - Nguyên nhân: lệnh xin mã QR chạy cùng lúc đổi lượt tài khoản, nên danh sách đã lưu (`StartupThreadsLoaded`) bị coi là cũ và bị bỏ.
   - Vị trí: `check_events` trong `src/gui.rs`, `request_qr_login` trong `src/app_core/worker.rs`.
-  - Hướng sửa: giữ danh sách của tài khoản vừa hết hạn dù lượt đã đổi, như `Shell::stored_list` trong `src/gpui_ui/shell.rs`.
-- [ ] **Ô "Mật khẩu mở khoá" bị kéo cao hết màn hình khoá** (S3.2)
+  - Trạng thái: **đã sửa** 25/12/2026. Giữ danh sách đã lưu của tài khoản hết hạn, không báo tin mới và không đánh dấu đã đọc.
+- [x] **Ô "Mật khẩu mở khoá" bị kéo cao hết màn hình khoá** (S3.2)
   - Vị trí: `src/gui/app_lock_ui.rs`.
-- [ ] **Dòng báo lỗi và nút "Dùng mã QR khác" đè lên khung mã QR** khi mã hết hạn, lỗi hoặc đã quét (S3.2)
+  - Trạng thái: **đã sửa** 25/12/2026. Ô nhập chỉ cao một dòng.
+- [x] **Dòng báo lỗi và nút "Dùng mã QR khác" đè lên khung mã QR** khi mã hết hạn, lỗi hoặc đã quét (S3.2)
   - Vị trí: màn hình đăng nhập trong `src/gui.rs`.
-- [ ] **Chữ trên thẻ "Tìm Zalo qua SĐT" chạy xuống dưới nút** (S4.2)
+  - Trạng thái: **đã sửa** 25/12/2026. Phần sau khung mã QR luôn nằm dưới khung.
+- [x] **Chữ trên thẻ "Tìm Zalo qua SĐT" chạy xuống dưới nút** (S4.2)
   - Vị trí: `src/gui/workspace.rs`.
-- [ ] **Xem lịch sử của tài khoản đã hết hạn thì không tải được tin cũ hơn** (ghi 25/12/2026, S5.2)
+  - Trạng thái: **đã sửa** 25/12/2026. Chữ dài thì cắt bằng dấu "…" trước nút.
+- [x] **Xem lịch sử của tài khoản đã hết hạn thì không tải được tin cũ hơn** (ghi 25/12/2026, S5.2)
   - Hiện tượng: chỉ đọc được khoảng 20 tin mới nhất của mỗi hội thoại; "Tải thêm tin nhắn cũ" đứng mãi ở "Đang tải tin nhắn cũ…". Phát hiện khi đọc mã, chưa thử trên máy.
   - Nguyên nhân: xin mã QR đã đăng xuất phiên cũ, nên `load_group_history` kết thúc mà không báo gì về giao diện.
   - Vị trí: `load_group_history` trong `src/app_core/worker.rs`.
-  - Hướng sửa: đọc tin trên máy theo tài khoản đang xem, như `ask_older` trong `src/gpui_ui/views/chat.rs`.
-- [ ] **Dòng giờ dài tràn ra ngoài bong bóng ngắn khi cửa sổ hẹp** (ghi 25/12/2026, S5.3)
+  - Trạng thái: **đã sửa** 25/12/2026. Đọc từng trang tin lưu trên máy, tới tin đầu tiên.
+- [x] **Dòng giờ dài tràn ra ngoài bong bóng ngắn khi cửa sổ hẹp** (ghi 25/12/2026, S5.3)
   - Hiện tượng: tin mình gửi có chữ ngắn và dòng "giờ · Đã nhận · (đã sửa)" thì phần giờ nằm ngoài bong bóng, bong bóng lệch ra mép phải. Thấy ở cửa sổ rộng 620.
   - Vị trí: phần tính chiều rộng bong bóng trong `src/gui/messages.rs`.
-  - Hướng sửa: bong bóng rộng ít nhất bằng dòng giờ, như `message_bubble` trong `src/gpui_ui/views/message_row.rs`.
-- [ ] **Khối code mất thụt đầu dòng khi dòng dài phải xuống dòng** (ghi 25/12/2026, S5.3)
+  - Trạng thái: **đã sửa** 25/12/2026. Bong bóng rộng ít nhất bằng dòng giờ.
+- [x] **Khối code mất thụt đầu dòng khi dòng dài phải xuống dòng** (ghi 25/12/2026, S5.3)
   - Hiện tượng: dòng code có thụt đầu dòng bị đẩy hẳn xuống dòng dưới, để lại một dòng trống ở trên.
   - Vị trí: phần vẽ khối code trong `src/gui/messages.rs`.
-- [ ] **Chữ đậm trong tin nhắn không thật sự đậm** (ghi 25/12/2026, S5.3)
-  - Hiện tượng: `**chữ**` chỉ đổi sang màu trắng (hoặc màu chữ chính ở nền sáng) và to hơn 0,4 điểm. GPUI đang làm giống vậy.
+  - Trạng thái: **đã sửa** 25/12/2026. Dòng code dài được ngắt ở bất kỳ ký tự nào, nên giữ thụt đầu dòng.
+- [x] **Chữ đậm trong tin nhắn không thật sự đậm** (ghi 25/12/2026, S5.3)
+  - Hiện tượng: `**chữ**` chỉ đổi sang màu trắng (hoặc màu chữ chính ở nền sáng) và to hơn 0,4 điểm.
   - Vị trí: `InlineMdRun::Bold` trong `src/gui/messages.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026. Dùng phông đậm, ở cả egui và GPUI.
+- [x] **Khung "Ảnh đã hết hạn" rộng hơn bong bóng của nó** (ghi 25/12/2026, S5.4)
+  - Hiện tượng: phần lề hai bên (32 điểm) không được tính vào chiều rộng, nên khung rộng hơn chỗ đã dành cho nó.
+  - Vị trí: phần vẽ ảnh hết hạn trong `src/gui/messages.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026. Khung rộng đúng bằng chỗ của nó.
+- [x] **Album không có chữ kèm thì không hiện giờ gửi** (ghi 25/12/2026, S5.4)
+  - Hiện tượng: ảnh đơn có giờ ở góc, album thì không có chỗ nào ghi giờ.
+  - Vị trí: phần vẽ album trong `src/gui/messages.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026. Giờ hiện ở góc ảnh cuối, ở cả egui và GPUI.
+- [x] **Tin ảnh không có địa chỉ ảnh hiện thành chữ không có bong bóng** (ghi 25/12/2026, S5.4)
+  - Hiện tượng: tin mình gửi ở nền sáng là chữ trắng trên nền trắng, không đọc được.
+  - Vị trí: phần chọn có vẽ khung bong bóng hay không trong `src/gui/messages.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026. Chữ nằm trong bong bóng bình thường.
+- [x] **Video có ảnh bìa quá nhỏ hiện thành bong bóng trống** (ghi 25/12/2026, S5.4)
+  - Vị trí: phần vẽ video trong `src/gui/messages.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026. Hiện thẻ "Video · Bấm để xem".
+- [x] **Xoá tài khoản đã hết hạn ở màn hình đăng nhập mà vẫn xem được tin của nó** (ghi 25/12/2026, S5.4)
+  - Hiện tượng: phiên hết hạn, xoá tài khoản đó khỏi máy, nút "Xem lịch sử đã lưu" vẫn mở được danh sách và tin nhắn. Phát hiện khi đọc mã.
+  - Vị trí: danh sách tài khoản đã lưu trong `src/gui/modals.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026. Xoá tài khoản thì danh sách và tin đang giữ trong bộ nhớ cũng bị bỏ, nút biến mất.
+- [x] **Kho của tài khoản hết hạn đứng mãi ở "Đang tải tin cũ…"** (ghi 25/12/2026, S5.4)
+  - Nguyên nhân: Kho hỏi máy chủ trong khi đã đăng xuất. Phát hiện khi đọc mã, chưa thử trên cửa sổ thật.
+  - Vị trí: `KhoAction::LoadOlder` trong `src/gui/cloud_library.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026. Đọc tin lưu trên máy, như ở khung chat.

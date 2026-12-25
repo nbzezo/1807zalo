@@ -3155,6 +3155,8 @@ pub fn is_login_command(cmd: &WorkerCmd) -> bool {
             | WorkerCmd::SwitchAccount { .. }
             | WorkerCmd::ForgetLockAndSignOutAll
             | WorkerCmd::FetchStickerImage { .. }
+            | WorkerCmd::FetchBackupImage { .. }
+            | WorkerCmd::FetchVideoThumbnail { .. }
             | WorkerCmd::LoadLocalHistory(_)
     )
 }

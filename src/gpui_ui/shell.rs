@@ -28,7 +28,7 @@ use super::views::workspace::{Workspace, WorkspaceEvent};
 use super::{main_window, pictures, shortcut_sheet};
 use crate::account_bind;
 use crate::account_manager::{account_epoch, has_any_saved_credentials};
-use crate::app_core::events::{accept_login_attempt_event, GuiEvent};
+use crate::app_core::events::{accept_login_attempt_event, BackupImageError, GuiEvent};
 use crate::app_core::model::delivery::Delivery;
 use crate::app_core::model::lock::LockModel;
 use crate::app_core::model::stored_list::{Account, StoredList};
@@ -352,6 +352,11 @@ impl Shell {
             GuiEvent::StoredListLoaded(list) => self.stored_list(list, window, cx),
             GuiEvent::StickerImageReady { key, image } => pictures::loaded(key, image, cx),
             GuiEvent::StickerImageFailed { key, permanent } => pictures::failed(&key, permanent, cx),
+            GuiEvent::BackupImageFetched { scope, key, result } if scope.is_current() => match result {
+                Ok((image, _)) => pictures::loaded(key, image, cx),
+                Err(BackupImageError::Stale) => {}
+                Err(error) => pictures::failed(&key, matches!(error, BackupImageError::Permanent), cx),
+            },
             GuiEvent::QrReady { qr_login, qr_image } => {
                 self.on_login(cx, |login, cx| login.qr_ready(qr_login.qr_timeout, qr_image, window, cx));
             }

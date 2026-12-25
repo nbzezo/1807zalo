@@ -8,11 +8,9 @@ use gpui::{App, Global, RenderImage};
 
 use crate::app_core::textures::{avatar_key, backup_media_scope, fetch_avatar};
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
-use crate::media_resources::ResourceLru;
+use crate::media_resources::{ResourceLru, TEXTURE_BUDGET};
 use crate::ui_core::reaction_pictures::{emoji_to_tex_key, PICTURES};
 
-/// Most memory the photos take, in bytes.
-const BUDGET: u64 = 24 * 1024 * 1024;
 /// Pause before a photo that did not load is asked for again, and how often that happens.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 const TRIES: u8 = 3;
@@ -43,7 +41,7 @@ fn pictures(cx: &mut App) -> &mut Pictures {
     if !cx.has_global::<Pictures>() {
         cx.set_global(Pictures {
             kept: HashMap::new(),
-            used: ResourceLru::new(BUDGET),
+            used: ResourceLru::new(TEXTURE_BUDGET),
             drawn: HashSet::new(),
             reactions: HashMap::new(),
         });
@@ -72,10 +70,49 @@ pub(super) fn avatar(url: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
     }
 }
 
-/// The picture at `url`, kept as `key`.
+/// The picture at `url`, kept as `key`. It comes from the restored backup when the address says so.
 pub(super) fn picture(key: String, url: &str, cx: &mut App) -> Shown {
+    let (name, scope) = (key.clone(), backup_media_scope());
+    let command = || match url.strip_prefix("backup-media:") {
+        Some(id) => WorkerCmd::FetchBackupImage { scope, key: name, media_id: id.to_owned() },
+        None => WorkerCmd::FetchStickerImage { scope, key: name, url: url.to_owned() },
+    };
+    request(key, command, cx)
+}
+
+/// A frame of the video at `url`, kept as `key`. It costs a part of the video, so it is asked for
+/// only once.
+pub(super) fn video_frame(key: String, url: &str, cx: &mut App) -> Shown {
+    if matches!(pictures(cx).kept.get(&key), Some(Picture::Due(_))) {
+        return Shown::Missing;
+    }
     let (name, url) = (key.clone(), url.to_owned());
-    request(key, || WorkerCmd::FetchStickerImage { scope: backup_media_scope(), key: name, url }, cx)
+    request(key, || WorkerCmd::FetchVideoThumbnail { scope: backup_media_scope(), key: name, url }, cx)
+}
+
+/// Whether the picture kept as `key` is not asked for any more.
+pub(super) fn gave_up(key: &str, cx: &App) -> bool {
+    cx.try_global::<Pictures>().is_some_and(|all| matches!(all.kept.get(key), Some(Picture::Missing)))
+}
+
+/// Ask again for a picture that did not load.
+pub(super) fn ask_again(key: &str, cx: &mut App) {
+    let kept = &mut pictures(cx).kept;
+    if !matches!(kept.get(key), Some(Picture::Ready(_))) {
+        kept.remove(key);
+        cx.refresh_windows();
+    }
+}
+
+/// Width and height of a picture in pixels.
+pub(super) fn pixels(image: &RenderImage) -> [usize; 2] {
+    let size = RenderImage::size(image, 0);
+    [size.width.0, size.height.0].map(|side| usize::try_from(side).unwrap_or(0))
+}
+
+/// Servers answer with a tiny picture when they have none.
+pub(super) fn has_content(image: &RenderImage) -> bool {
+    pixels(image).iter().all(|side| *side > 2)
 }
 
 /// The first call asks for the picture; the windows are drawn again when it comes.

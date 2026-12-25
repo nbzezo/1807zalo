@@ -1,12 +1,11 @@
-use eframe::egui::Vec2;
 use serde_json::json;
 use zalo_rust::chat::{
     apply_vanish_expiry, photo_size_from_content, video_size_from_content, ChatMessage,
     VANISH_EXPIRED_TEXT,
 };
-use zalo_rust::gui::{
-    compute_video_thumb_size, cover_uv_for, image_file_preview_size, media_source_size,
-    photo_display_size,
+use zalo_rust::gui::cover_uv_for;
+use zalo_rust::ui_core::media::{
+    compute_video_thumb_size, image_file_preview_size, media_source_size, photo_display_size,
 };
 use zalo_rust::store::{MessageStore, StoredMessage, StoredThread, VANISH_TOMBSTONE_JSON};
 use zalo_rust::ui_core::markdown::{parse_inline_md_runs, parse_inline_md_runs_for_message, InlineMdRun};
@@ -54,29 +53,29 @@ fn pr192_content_dimensions_parse_photo_and_video_sizes() {
 #[test]
 fn pr192_media_source_size_keeps_declared_and_rejects_mismatched_aspect() {
     let msg = photo_msg("m1", Some([800, 1600]));
-    assert_eq!(media_source_size(&msg, None), Some(Vec2::new(800.0, 1600.0)));
+    assert_eq!(media_source_size(&msg, None), Some([800.0, 1600.0]));
     assert_eq!(
         media_source_size(&msg, Some([400, 800])),
-        Some(Vec2::new(800.0, 1600.0))
+        Some([800.0, 1600.0])
     );
     // >3% aspect ratio mismatch falls back to actual decoded texture dimensions.
     assert_eq!(
         media_source_size(&msg, Some([1600, 800])),
-        Some(Vec2::new(1600.0, 800.0))
+        Some([1600.0, 800.0])
     );
 
     let undeclared = photo_msg("m2", None);
     assert_eq!(media_source_size(&undeclared, None), None);
     assert_eq!(
         media_source_size(&undeclared, Some([640, 480])),
-        Some(Vec2::new(640.0, 480.0))
+        Some([640.0, 480.0])
     );
 }
 
 #[test]
 fn pr192_display_sizes_and_cover_uv_are_aspect_safe_and_narrow_clamped() {
-    let tall = photo_display_size(Vec2::new(900.0, 1800.0), 300.0);
-    assert!(tall.x <= 300.0 && tall.y <= 340.0);
+    let tall = photo_display_size([900.0, 1800.0], 300.0);
+    assert!(tall[0] <= 300.0 && tall[1] <= 340.0);
 
     let (vw, vh) = compute_video_thumb_size(1920, 1080, 90.0);
     assert!(vw <= 90.0 && vh <= 200.0);

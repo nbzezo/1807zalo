@@ -320,7 +320,9 @@ fn render_passcode_field(
     let frame_border_focus = had_focus || request_focus;
 
     styled_input_frame(pal, frame_border_focus).show(ui, |ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        // One row high: a centered layout alone takes all the height that is left on the screen.
+        let row = Vec2::new(ui.available_width(), ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
             let toggle_clicked = render_show_toggle_button(ui, pal, show_passcode);
             let input_w = ui.available_width().max(64.0);
             let r = ui.add(

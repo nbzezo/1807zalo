@@ -3,7 +3,7 @@
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, img, AnyElement, Context, Div, Hsla, InteractiveElement, IntoElement, ParentElement,
+    div, img, AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Stateful,
     StatefulInteractiveElement, Styled, Window,
 };
 
@@ -11,29 +11,31 @@ use super::message_cards::{
     call_card, call_width, contact_card, contact_width, link_card, link_width, translation, unsent_actions, Quote,
     Reactions, STICKER,
 };
+use super::message_media::{album, album_width, Bleed, FileCard, Ink, Photo};
 use super::rich_text::{RichText, TimePlace, GAP};
 use super::workspace::Workspace;
 use crate::chat::{text_emoticons_to_emoji, ChatMessage, Thread};
 use crate::clock::normalize_ts_ms;
-use crate::gpui_ui::components::avatar::photo;
+use crate::gpui_ui::components::avatar::photo as avatar_photo;
 use crate::gpui_ui::components::bubble::{bubble, bubble_palette};
 use crate::gpui_ui::components::press::Press;
 use crate::gpui_ui::components::tooltip;
 use crate::gpui_ui::pictures::{self, Shown};
-use crate::gpui_ui::text::{icon, measure, text_width, written, TextRoleExt};
+use crate::gpui_ui::text::{color_emoji, icon, measure_runs, text_width, written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, solid};
 use crate::message_model::DeliveryState;
 use crate::outgoing::can_retry;
 use crate::text_norm::{nfc, truncate_chars};
 use crate::ui_core::avatar;
 use crate::ui_core::bubble::{
-    has_card, max_width, shows_time, spoken_label, spoken_status, time_note, MEASURE_SIZE, TIME_GAP,
+    cluster_corners, has_card, max_width, shows_time, spoken_label, spoken_status, time_note, MEASURE_SIZE, TIME_GAP,
 };
 use crate::ui_core::chat_rows::{
     format_time_divider_label, is_system_notice_message, same_message_cluster, sender_fallback, sender_is_name,
 };
 use crate::ui_core::lucide;
 use crate::ui_core::markdown::{mention_names, strip_markdown_syntax_for_width, MdOptions};
+use crate::ui_core::media::photo_caption;
 use crate::ui_core::message_text::{
     is_end_to_end, kept_after_recall, shown_text, vanish_badge_label, without_recall_mark, Content,
 };
@@ -124,21 +126,37 @@ impl Workspace {
                 Shown::Missing => content = Content::Text,
             }
         }
+        // An album is one bubble.
+        let photos = thread.messages.get(shape.first + 1..shape.end).unwrap_or_default();
+        let mut photo = None;
+        if matches!(content, Content::Photo) {
+            photo = Photo::of(msg, cx);
+            if photo.is_none() && photos.is_empty() {
+                content = Content::Text;
+            }
+        }
+        let file = match content {
+            Content::File(kind) => Some(FileCard::of(msg, kind, cx)),
+            _ => None,
+        };
+        let is_photo = matches!(content, Content::Photo);
         let is_sticker = matches!(content, Content::Sticker(..));
         let is_call = matches!(content, Content::Call(_));
         let gone = matches!(content, Content::Gone(_));
         let card = match content {
-            Content::Call(_) | Content::Contact(_) | Content::Link(_) => true,
+            Content::Call(_) | Content::Contact(_) | Content::Link(_) | Content::Photo | Content::File(_) => true,
             Content::Text => has_card(msg),
             Content::Gone(_) | Content::Sticker(..) => false,
         };
-        // Bare content stands on the background of the conversation, a call on a card of its own.
-        let pal = if is_sticker || is_call { palette(cx) } else { bubble_palette(out, cx) };
-        let (ink, meta) =
-            if out { (pal.bubble_out_text, pal.bubble_out_meta) } else { (pal.bubble_in_text, pal.bubble_in_meta) };
         let kept = kept_after_recall(msg);
         let quoted = self.chat.quoted.get(&shape.first).and_then(|index| thread.messages.get(*index));
         let quote = Quote::of(msg, quoted, cx);
+        let caption = std::iter::once(msg).chain(photos).find_map(photo_caption).filter(|_| is_photo);
+        let bare = is_sticker || (is_photo && caption.is_none() && !kept && quote.is_none());
+        // Bare content stands on the background of the conversation, a call on a card of its own.
+        let pal = if bare || is_call { palette(cx) } else { bubble_palette(out, cx) };
+        let (ink, meta) =
+            if out { (pal.bubble_out_text, pal.bubble_out_meta) } else { (pal.bubble_in_text, pal.bubble_in_meta) };
         let quote_width = quote.as_ref().map_or(0.0, |quote| quote.width(widest, window));
         let reactions = Reactions::of(msg);
         let on_edge = !card && !is_sticker;
@@ -146,34 +164,43 @@ impl Workspace {
         let time = shows_time(msg, shape.continued, shape.latest, card);
         let unsettled =
             matches!(msg.delivery, DeliveryState::Pending | DeliveryState::Failed | DeliveryState::DeliveryUnknown);
-        let note =
-            ((time || (out && unsettled)) && !is_call && !is_sticker).then(|| time_note(msg, shape.latest, &pal));
-        let caption = type_scale::size(TextRole::Caption);
-        let note_width = note.as_ref().map(|(note, _)| text_width(note.clone(), caption, window).ceil() + TIME_GAP);
+        let note = ((time || (out && unsettled)) && !is_call && !bare).then(|| time_note(msg, shape.latest, &pal));
+        let small = type_scale::size(TextRole::Caption);
+        let note_width = note.as_ref().map(|(note, _)| text_width(note.clone(), small, window).ceil() + TIME_GAP);
 
         let named = sender_is_name(msg);
         let (fallback, picture) = sender_fallback(msg, thread, &self.chat.members);
         let sender = if named { msg.sender.as_str() } else { fallback };
         let shows_sender = !out && !shape.continues && thread.is_group && named;
         let label = truncate_chars(&msg.sender, 22).into_owned();
-        // An album is one bubble with a line per photo.
-        let photos = thread.messages.get(shape.first + 1..shape.end).unwrap_or_default();
-        let whole = |shown: fn(&str) -> String| {
-            let texts = std::iter::once(msg).chain(photos).map(|msg| shown(&msg.text));
-            texts.collect::<Vec<_>>().join("\n")
-        };
+        let secret = !gone && !is_sticker && !is_call && is_end_to_end(msg);
+        let over = (is_photo && !bare).then(|| Bleed {
+            pad: (pad_x, pad_y),
+            top: !shows_sender && quote.is_none() && !kept && !secret,
+            corners: cluster_corners(out, shape.continues).map(f32::from),
+        });
 
         let inside = match &content {
             Content::Sticker(..) => STICKER,
             Content::Call(_) => call_width(widest),
             Content::Contact(_) => contact_width(widest),
             Content::Link(link) => link_width(link, msg, widest, window, cx),
+            Content::Photo => match &photo {
+                Some(photo) if photos.is_empty() => photo.width(over, widest),
+                _ => album_width(photos.len() + 1, over, widest),
+            },
+            Content::File(_) => file.as_ref().map_or(widest, |file| file.width(widest, window)),
             Content::Text | Content::Gone(_) => {
                 let text = match content {
                     Content::Gone(text) => format!("{}  {text}", lucide::BAN),
-                    _ => strip_markdown_syntax_for_width(&nfc(&whole(|text| without_recall_mark(text).to_owned()))),
+                    _ => strip_markdown_syntax_for_width(&nfc(without_recall_mark(&msg.text))),
                 };
-                let size = measure(&text, MEASURE_SIZE, widest, window);
+                // Bold letters are wider, so text that may hold some is measured with them.
+                let mut run = window.text_style().to_run(text.len());
+                if !gone && msg.text.contains('*') {
+                    run.font.weight = FontWeight::SEMIBOLD;
+                }
+                let size = measure_runs(&text, &color_emoji(&text, vec![run]), MEASURE_SIZE, widest, window);
                 let beside = Some(size.last + note_width.unwrap_or(0.0)).filter(|width| *width <= widest);
                 let name = type_scale::size(TextRole::Label);
                 let name = if shows_sender { text_width(label.clone(), name, window) + 8.0 } else { 0.0 };
@@ -185,11 +212,16 @@ impl Workspace {
                 text.max(quote_width).max(name).max(marks).max(least).min(widest).ceil() + 4.0
             }
         };
-        let inside = inside.max(if kept { 160.0 } else { 0.0 }).max(quote_width).min(widest);
+        let inside =
+            inside.max(if kept { 160.0 } else { 0.0 }).max(if is_photo { 0.0 } else { quote_width }).min(widest);
         let left = if out { 0.0 } else { AVATAR + AVATAR_GAP };
-        let pad_x = if is_sticker { 2.0 } else { pad_x };
+        let pad_x = match (is_sticker, bare) {
+            (true, _) => 2.0,
+            (false, true) => 0.0,
+            (false, false) => pad_x,
+        };
         let inside = inside.min((shape.width - left - 2.0 * pad_x - 16.0).max(120.0));
-        let inner = if is_sticker { inside } else { inside + 2.0 };
+        let inner = if bare || is_photo { inside } else { inside + 2.0 };
 
         let head = shows_sender.then(|| {
             Press::new("sender", format!("Xem thông tin {sender}"))
@@ -197,7 +229,7 @@ impl Workspace {
                 .on_click(Some(missing.clone()))
                 .render(window, cx)
                 .self_start()
-                .mb(pt(2.0))
+                .mb(pt(if bare { 6.0 } else { 2.0 }))
                 .whitespace_nowrap()
                 .role_text(TextRole::Label)
                 .text_color(solid(avatar::color(sender, false)))
@@ -209,6 +241,11 @@ impl Workspace {
         let rich = RichText { pal: &pal, ink, options, names: mention_names(msg, source), on_person: missing.clone() };
         let rows = |rows: Vec<AnyElement>| div().w_full().flex().flex_col().gap(pt(GAP)).children(rows);
         let mut time_place = TimePlace::Foot;
+        let has_time = note.is_some();
+        let mut note = note;
+        let held = file.as_ref().filter(|file| file.holds_time()).and_then(|_| note.take());
+        let held = held.map(|(note, color)| time_text(note, color, TextRole::Caption, msg).into_any_element());
+        let paint = Ink { pal: &pal, text: ink, missing: missing.clone() };
         let body = match &content {
             Content::Gone(text) => div()
                 .w_full()
@@ -233,20 +270,33 @@ impl Workspace {
                 let link = link_card(link, msg, inner, (ink, meta, pal.link_text), window, cx);
                 div().w_full().flex().flex_col().children(caption).child(link)
             }
+            Content::Photo => {
+                let photo = match photo {
+                    Some(photo) if photos.is_empty() => photo.draw(inner, over, &paint, window, cx),
+                    _ => album(std::iter::once(msg).chain(photos).collect(), inner, over, &paint, window, cx),
+                };
+                let caption = caption.map(|caption| {
+                    let caption = text_emoticons_to_emoji(caption);
+                    let (lines, place) = rich.draw(&caption, inner, note_width, window, cx);
+                    time_place = place;
+                    rows(lines).pt(pt(GAP + 5.0))
+                });
+                div().w_full().flex().flex_col().child(photo).children(caption)
+            }
+            Content::File(_) => div().w_full().children(file.map(|file| file.draw(inner, held, &paint, window, cx))),
             Content::Text => {
-                let (lines, place) = rich.draw(&whole(shown_text), inner, note_width, window, cx);
+                let (lines, place) = rich.draw(&shown_text(&msg.text), inner, note_width, window, cx);
                 time_place = place;
                 rows(lines)
             }
         };
-        let safe = (!gone && !is_sticker && !is_call && is_end_to_end(msg)).then(|| {
+        let safe = secret.then(|| {
             let size = type_scale::size(TextRole::Label);
             let line = div().flex().items_center().gap(pt(size * 0.3)).pb(pt(GAP + 2.0));
             let line = line.role_text(TextRole::Label).text_color(meta).child(icon(lucide::LOCK, size));
             line.child("Mã hóa đầu cuối")
         });
         let foot = if card { GAP + 8.0 } else { GAP + 3.5 };
-        let has_time = note.is_some();
         let time = note.map(|(note, color)| time_line(note, color, time_place, foot, msg));
         let (time_beside, time_foot) = if time_place == TimePlace::Foot { (None, time) } else { (time, None) };
         let translated = translation(msg, &pal);
@@ -267,7 +317,7 @@ impl Workspace {
         let status = if is_call { None } else { spoken_status(msg, shape.latest) };
         let name = spoken_label(msg, thread.is_group, &thread.name, status);
         let hangs = edge_marks.is_some();
-        let frame = if is_sticker {
+        let frame = if bare {
             div().flex().flex_col().p(pt(pad_x))
         } else {
             let frame = bubble(out, shape.continues, density, window, cx);
@@ -282,7 +332,7 @@ impl Workspace {
         };
         let frame = frame
             .w(pt(inner + 2.0 * pad_x))
-            .when(kept && !is_sticker, |el| el.border(pt(1.2)).border_color(pal.warning))
+            .when(kept && !bare, |el| el.border(pt(1.2)).border_color(pal.warning))
             .when(hangs, |el| el.pb(pt(pad_y + GAP + EDGE_CLEARANCE)))
             .children(head)
             .children(quote)
@@ -314,7 +364,7 @@ impl Workspace {
             return line.justify_end().pr(pt(OUTGOING_MARGIN)).child(bubble);
         }
         let avatar = div().flex_none().w(pt(AVATAR)).mr(pt(AVATAR_GAP));
-        line.child(avatar.when(!shape.continues, |el| el.child(photo(sender, false, picture, AVATAR, cx))))
+        line.child(avatar.when(!shape.continues, |el| el.child(avatar_photo(sender, false, picture, AVATAR, cx))))
             .child(bubble)
     }
 }
@@ -334,15 +384,18 @@ struct BubbleShape {
     end: usize,
 }
 
+fn time_text(note: String, color: Hsla, role: TextRole, msg: &ChatMessage) -> Stateful<Div> {
+    const EDITED: &str = "Tin này đã được sửa (thu hồi + gửi lại). Mở menu chuột phải → Xem lịch sử sửa.";
+    let line = div().flex_none().whitespace_nowrap().role_text(role).text_color(color).child(note).id("time");
+    line.when(msg.is_outgoing && msg.edited, |el| {
+        el.tooltip(|_, cx| tooltip::card(|_| div().max_w(pt(420.0)).child(EDITED).into_any_element(), cx))
+    })
+}
+
 /// `foot`: space above a time that stands apart.
 fn time_line(note: String, color: Hsla, place: TimePlace, foot: f32, msg: &ChatMessage) -> Div {
-    const EDITED: &str = "Tin này đã được sửa (thu hồi + gửi lại). Mở menu chuột phải → Xem lịch sử sửa.";
-    let out = msg.is_outgoing;
-    let role = if place == TimePlace::Foot && out { TextRole::Label } else { TextRole::Caption };
-    let line = div().whitespace_nowrap().role_text(role).text_color(color).child(note).id("time");
-    let line = line.when(out && msg.edited, |el| {
-        el.tooltip(|_, cx| tooltip::card(|_| div().max_w(pt(420.0)).child(EDITED).into_any_element(), cx))
-    });
+    let role = if place == TimePlace::Foot && msg.is_outgoing { TextRole::Label } else { TextRole::Caption };
+    let line = time_text(note, color, role, msg);
     match place {
         TimePlace::Beside => div().relative().w_full().h_0().child(line.absolute().right_0().bottom(pt(2.0))),
         TimePlace::Below => div().w_full().flex().justify_end().pt(pt(GAP)).child(line),

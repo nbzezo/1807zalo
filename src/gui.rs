@@ -95,10 +95,8 @@ pub use messages::bubble_cluster_rounding;
 pub use theme::{keep_card_above_scrim, show_banner_area};
 pub use messages::{
     classify_oa_banner_state, compute_oa_banner_size, compute_oa_card_width,
-    compute_video_thumb_size, cover_uv_for, extract_oa_card_view, image_file_preview_size,
-    media_source_size, normalize_oa_card_copy, oa_card_has_banner,
-    photo_display_size, photo_frame_size,
-    resolve_oa_card_header, resolve_oa_card_primary_url, sharper_photo_url, OaBannerState,
+    cover_uv_for, extract_oa_card_view, normalize_oa_card_copy, oa_card_has_banner,
+    resolve_oa_card_header, resolve_oa_card_primary_url, OaBannerState,
 };
 use messages::*;
 use poll_card::*;
@@ -4073,6 +4071,28 @@ impl ZaloGuiApp {
         }
     }
 
+    /// The conversations on screen belong to an expired session: only what is stored on this
+    /// machine can be read.
+    pub(super) fn reads_stored_history(&self) -> bool {
+        self.is_logged_in && crate::account_manager::active_uin().is_empty()
+    }
+
+    /// Ask for older stored messages of the open conversation, one page at a time.
+    pub(super) fn load_older_stored_page(&mut self) {
+        let data = &mut self.acct.thread_data;
+        let epoch = crate::account_manager::account_epoch();
+        let step = crate::ui_core::chat_rows::CHAT_RENDER_STEP;
+        let Some(request) = data.older_local_history(&self.user_uin, epoch, step) else { return };
+        if data.hydrating_threads.contains(request.thread_id()) {
+            return;
+        }
+        let command = WorkerCmd::LoadLocalHistory(request.clone());
+        if WORKER_TX.get().is_some_and(|worker| worker.send(command).is_ok()) {
+            data.hydrating_threads.insert(request.thread_id().to_owned());
+            data.local_history_asked(request);
+        }
+    }
+
     pub(super) fn load_selected_local_history(&mut self) {
         if !self.is_logged_in {
             return;
@@ -4612,6 +4632,17 @@ impl ZaloGuiApp {
                 break;
             }
         }
+    }
+
+    /// The expired account on the login screen was deleted: its stored conversations go with it.
+    pub(super) fn forget_expired_account(&mut self) {
+        set_backup_media_scope("");
+        self.reset_account_scoped_state(crate::account_reset::ResetKind::SignedOut);
+        self.settings.switch_account_preferences(Some(&self.user_uin), "", crate::login::unix_now());
+        self.settings.save();
+        self.user_name.clear();
+        self.user_uin.clear();
+        self.user_avatar = None;
     }
 
     fn reset_session_ui_after_logout(&mut self) {
@@ -5241,11 +5272,11 @@ impl ZaloGuiApp {
                     epoch,
                     threads,
                 } => {
-                    if !event_matches_active
-                        || self.user_uin != account
-                        || self.active_account_epoch != epoch
-                        || cur_epoch != epoch
-                    {
+                    // Asking for a login code starts a new turn, which must not take the stored
+                    // conversations of the expired account away.
+                    let is_history = delivery.startup && !self.is_logged_in;
+                    let is_current = self.active_account_epoch == epoch && cur_epoch == epoch;
+                    if !event_matches_active || self.user_uin != account || !(is_history || is_current) {
                         continue;
                     }
                     GuiEvent::ThreadsUpdated {
@@ -5634,11 +5665,16 @@ impl ZaloGuiApp {
             GuiEvent::AroundMessageLoaded { request, outcome } => {
                 self.on_around_message_loaded(ctx, request, outcome);
             }
-            GuiEvent::LocalHistoryLoaded { request, thread, .. } => {
+            GuiEvent::LocalHistoryLoaded { request, thread, complete } => {
                 let epoch = crate::account_manager::account_epoch();
+                let is_stored = self.reads_stored_history();
                 let data = &mut self.acct.thread_data;
+                let was_older = is_stored && data.hydrating_threads.remove(request.thread_id());
                 if !data.take_local_history(&request, thread, &self.user_uin, epoch) {
                     return EventFlow::Next;
+                }
+                if was_older && complete {
+                    data.history_reached_start.insert(request.thread_id().to_owned());
                 }
                 if data.local_history_failed {
                     self.show_toast_kind(
@@ -7801,6 +7837,21 @@ impl ZaloGuiApp {
         if !parked {
             ensure_cjk_font(ctx, thread_texts(&updates));
         }
+        if delivery.startup && !self.is_logged_in {
+            // Kept for "Xem lịch sử đã lưu" on the login screen: nothing is announced or read.
+            let reader = Reader {
+                uin: &self.user_uin,
+                settings: &self.settings,
+                unlocked_hidden: &self.acct.dialogs.unlocked_hidden_threads,
+                focused: false,
+                parked,
+                masked: true,
+            };
+            let shown = &mut self.chat_render_window;
+            self.acct.thread_data.merge_batch(updates, delivery, &reader, shown, &mut |_, _| false);
+            self.acct.thread_data.incoming_popup = None;
+            return;
+        }
         if self.is_logged_in && !updates.is_empty() {
             self.flush_group_note_pending();
             let is_focused = !parked && self.effective_window_focused(ctx);
@@ -9772,6 +9823,8 @@ impl ZaloGuiApp {
                             ui.scope_builder(
                                 egui::UiBuilder::new().max_rect(qr_box_rect),
                                 |ui| {
+                                    // What comes next goes below the box, not below the card in it.
+                                    ui.expand_to_include_rect(qr_box_rect);
                                     ui.add_space(((metrics.qr_box_side - 124.0) * 0.5).max(12.0));
                                     let card_w =
                                         (metrics.qr_box_side - 36.0).min(196.0).clamp(148.0, 196.0);
@@ -9885,6 +9938,8 @@ impl ZaloGuiApp {
                             ui.scope_builder(
                                 egui::UiBuilder::new().max_rect(qr_box_rect),
                                 |ui| {
+                                    // What comes next goes below the box, not below the card in it.
+                                    ui.expand_to_include_rect(qr_box_rect);
                                     ui.add_space(((metrics.qr_box_side - 118.0) * 0.5).max(12.0));
                                     let card_w =
                                         (metrics.qr_box_side - 36.0).min(196.0).clamp(148.0, 196.0);

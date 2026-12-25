@@ -821,3 +821,76 @@ fn only_the_main_button_opens_what_a_text_points_to(cx: &mut TestAppContext) {
     assert_eq!(sweep(&mut app, |app, x, y| app.right_click(x, y)), 0, "the other button does nothing");
     assert_eq!(sweep(&mut app, |app, x, y| app.click(x, y)), 1);
 }
+
+/// A photo sent by someone else.
+fn photo_of(number: i64) -> ChatMessage {
+    ChatMessage {
+        kind: zalo_rust::message_model::MessageKind::Photo,
+        link_thumb: Some(format!("https://photo-stal-1.zdn.vn/{number}.jpg")),
+        ..from_an(number, "[Hình ảnh]")
+    }
+}
+
+/// Height of the only message of a conversation, from the end of the messages above it.
+fn height_of(message: ChatMessage, cx: &mut TestAppContext) -> f32 {
+    let filler = (0..30).map(|number| from_an(number, "Chào"));
+    let reach = |app: &mut App| {
+        app.scroll_messages(9000.0);
+        app.reading().0
+    };
+    let mut app = open_group_with(filler.clone().collect(), cx);
+    let before = reach(&mut app);
+    let mut app = open_group_with(filler.chain([message]).collect(), cx);
+    reach(&mut app) - before
+}
+
+#[gpui::test]
+fn a_photo_keeps_its_place_while_it_loads(cx: &mut TestAppContext) {
+    let sized = |size| ChatMessage { media_size: Some(size), ..photo_of(40) };
+    let (wide, tall) = (height_of(sized([600, 300]), cx), height_of(sized([300, 600]), cx));
+    assert!(tall > wide + 100.0, "{wide} {tall}");
+    let mut app = open_group_with(vec![sized([600, 300])], cx);
+    let loading = app.reading();
+    let picture = image::RgbaImage::new(120, 60);
+    let key = zalo_rust::app_core::thumb_cache_key("https://photo-stal-1.zdn.vn/40.jpg");
+    app.send(GuiEvent::StickerImageReady { key, image: picture });
+    app.settle();
+    assert_eq!(app.reading(), loading);
+}
+
+#[gpui::test]
+fn photos_and_files_answer_a_click(cx: &mut TestAppContext) {
+    use zalo_rust::message_model::MessageKind;
+    let album = |number, index| ChatMessage {
+        media_group: Some(MediaGroupLayout::new("7", index, 2)),
+        ts: photo_of(1).ts,
+        ..photo_of(number)
+    };
+    let file = |kind, name: &str| ChatMessage {
+        kind,
+        link_url: Some("https://files.zdn.vn/renewmedia/1".into()),
+        link_title: Some(name.into()),
+        ..from_an(1, "[Tập tin]")
+    };
+    let voice = ChatMessage { text: "[Tin nhắn thoại]".into(), ..file(MessageKind::File, "") };
+    // Below the name of the sender, which answers clicks too.
+    let cases = [
+        (vec![photo_of(1)], 660.0),
+        (vec![album(1, 0), album(2, 1)], 660.0),
+        (vec![album(1, 0), album(2, 1)], 880.0),
+        (vec![file(MessageKind::File, "Bảng.xlsx")], 750.0),
+        (vec![file(MessageKind::File, "ảnh.png")], 750.0),
+        (vec![file(MessageKind::Video, "Phim hè.mp4")], 675.0),
+        (vec![voice], 675.0),
+    ];
+    for (case, (messages, x)) in cases.into_iter().enumerate() {
+        let mut app = open_group_with(messages, cx);
+        assert_eq!(app.reading().1, 1, "case {case}: one row");
+        for row in 0..50 {
+            if app.toasts().is_empty() {
+                app.click(x, 215.0 + row as f32 * 5.0);
+            }
+        }
+        assert_eq!(app.toasts(), ["Màn hình này chưa có trên giao diện mới"], "case {case}");
+    }
+}

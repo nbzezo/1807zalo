@@ -6,6 +6,14 @@ use crate::ui_core::markdown::{
     strip_markdown_syntax_for_width, InlineMdRun, MdBlock, MdLine, MdOptions, CELL_SIZE, CODE_COPIED_FEEDBACK_SECS,
     CODE_COPIED_LABEL, CODE_COPY_TOOLTIP, LINE_SIZE, QUOTE_SIZE,
 };
+use crate::ui_core::media::{
+    album_columns, album_order, album_rendered_width, album_tile, attachment_color, attachment_kind_label, attachment_meta,
+    compute_video_thumb_size, image_file_preview_size, image_file_url, is_sharper, media_source_size, photo_caption,
+    photo_display_size, photo_expired_width, photo_frame_size, photo_open_target, photo_placeholder_size,
+    photo_time_fits_inside, photo_title, previewable_ext, save_button_size, sharper_photo_url, video_thumb_key,
+    video_thumb_url, video_title, voice_bars, voice_duration, voice_wave_width, ALBUM_GAP, PHOTO_LOADING,
+    PHOTO_MIN_BUBBLE_WIDTH, PHOTO_MIN_FRAME_WIDTH,
+};
 use crate::ui_core::reaction_pictures::emoji_to_tex_key;
 use crate::ui_core::message_text::{
     call_card, extract_clean_domain, extract_message_link_view, is_end_to_end, kept_after_recall, quoted_sender, reaction_counts, resolve_quote_view, shown_text,
@@ -471,7 +479,7 @@ fn append_md_run_to_job(
             s,
             0.0,
             egui::TextFormat {
-                font_id: FontId::proportional(base_size + 0.4),
+                font_id: FontId::new(base_size, font_family_semibold()),
                 color: if pal.is_dark {
                     Color32::WHITE
                 } else {
@@ -773,7 +781,15 @@ fn render_code_block(ui: &mut egui::Ui, lang: &str, body: &str, pal: &ThemePalet
                 });
             });
             ui.add_space(2.0);
-            ui.add(egui::Label::new(RichText::new(body).font(role_font(TextRole::Mono)).color(pal.primary_hover)).wrap());
+            // Broken anywhere: at spaces only, a long line loses its indentation to a row of its own.
+            let mut job = egui::text::LayoutJob::simple(
+                body.to_owned(),
+                role_font(TextRole::Mono),
+                pal.primary_hover,
+                ui.available_width(),
+            );
+            job.wrap.break_anywhere = true;
+            ui.add(egui::Label::new(job).wrap());
         });
 }
 
@@ -813,18 +829,6 @@ fn render_md_table(ui: &mut egui::Ui, headers: &[String], rows: &[Vec<String>], 
                 });
         });
     clicked_mention
-}
-
-/// Compute a bounded width for the single-photo loading placeholder so it never exceeds `max_text_width`.
-fn photo_placeholder_width(max_text_width: f32) -> f32 {
-    max_text_width
-        .min(280.0)
-        .max(110.0_f32.min(max_text_width))
-}
-
-/// Resolve the short single-line status text painted inside an unloaded photo placeholder box.
-fn photo_placeholder_status_label() -> &'static str {
-    "Đang tải hình ảnh..."
 }
 
 pub(super) struct MapCacheState<'a> {
@@ -1345,6 +1349,19 @@ pub(super) struct MessageBodyMedia<'a, 'b> {
     pub album: &'a [(usize, &'a ChatMessage)],
 }
 
+/// Send time over the bottom right corner of a photo without a bubble.
+fn paint_photo_time(ui: &egui::Ui, photo: Rect, msg: &ChatMessage) {
+    if msg.time.is_empty() {
+        return;
+    }
+    let text = if msg.edited { format!("{} · đã sửa", msg.time) } else { msg.time.clone() };
+    let galley = ui.fonts_mut(|f| f.layout_no_wrap(text, role_font(TextRole::Caption), Color32::WHITE));
+    let size = Vec2::new(galley.size().x + 12.0, (galley.size().y + 4.0).max(18.0));
+    let label = Rect::from_min_size(photo.right_bottom() - size - Vec2::new(8.0, 7.0), size);
+    ui.painter().rect_filled(label, CornerRadius::same(8), Color32::from_black_alpha(180));
+    ui.painter().galley(label.center() - galley.size() * 0.5, galley, Color32::WHITE);
+}
+
 pub(super) fn render_message_body(
     ui: &mut egui::Ui,
     msg: &ChatMessage,
@@ -1469,24 +1486,7 @@ pub(super) fn render_message_body(
                 thumb_url.to_string(),
             );
             let open_target = photo_open_target(msg, thumb_url);
-            let title_label = msg
-                .link_title
-                .as_deref()
-                .map(str::trim)
-                .filter(|t| {
-                    !t.is_empty()
-                        && !t.starts_with("http://")
-                        && !t.starts_with("https://")
-                        && !t.ends_with(".zdn.vn")
-                        && !t.ends_with(".zadn.vn")
-                        && !t.ends_with(".dlfl.vn")
-                        && !t.contains("zpcloud")
-                        && !t.contains("zpg-r")
-                        && !t.contains("photo-stal")
-                        && !t.contains("photo-zmp")
-                })
-                .unwrap_or("Hình ảnh")
-                .to_string();
+            let title_label = photo_title(msg).to_string();
 
             let (min_w, max_w) = match photo_bleed {
                 Some(bleed) => {
@@ -1502,7 +1502,7 @@ pub(super) fn render_message_body(
                 let [tw, th] = tex.resolution();
                 if (tw <= 2 || th <= 2) && !thumb_url.starts_with("backup-media:") {
                     // Expired or empty tombstone image on Zalo CDN (e.g. 1x1 jpeg)
-                    let ph_w = max_text_width.min(260.0).clamp(110.0, 260.0);
+                    let ph_w = photo_expired_width(max_text_width);
                     let ph_frame = egui::Frame::new()
                         .fill(text_col.linear_multiply(0.05))
                         .stroke(Stroke::new(1.0_f32, pal.border))
@@ -1510,7 +1510,7 @@ pub(super) fn render_message_body(
                         .inner_margin(Margin::symmetric(16, 14))
                         .stroke_inside()
                         .show(ui, |ui| {
-                            ui.set_min_width(ph_w);
+                            ui.set_min_width((ph_w - 32.0).max(0.0));
                             ui.vertical_centered(|ui| {
                                 let (ir, _) =
                                     ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
@@ -1541,9 +1541,11 @@ pub(super) fn render_message_body(
                         let _ = open_external_url(&open_target);
                     }
                 } else {
-                    let src = media_source_size(msg, Some([tw, th])).unwrap_or(Vec2::splat(1.0));
+                    let src = media_source_size(msg, Some([tw, th])).unwrap_or([1.0; 2]);
                     let image = photo_display_size(src, max_w);
-                    let frame = photo_frame_size(image, min_w, max_w);
+                    let time_inside = photo_time_fits_inside(photo_frame_size(image, min_w, max_w));
+                    let frame = Vec2::from(photo_frame_size(image, min_w, max_w));
+                    let image = Vec2::from(image);
                     let need = image * ui.ctx().pixels_per_point();
                     let shown = sharpest_photo_texture(
                         msg,
@@ -1584,42 +1586,9 @@ pub(super) fn render_message_body(
                     if shown.sharper_loading && (tw as f32) < need.x * 0.5 {
                         photo_corner_label(ui, resp.rect, "Đang tải ảnh nét…");
                     }
-                    time_below = !photo_time_fits_inside(frame);
-                    if photo_bleed.is_none() && !msg.time.is_empty() && !time_below {
-                        let ts_text = if msg.edited {
-                            format!("{} · đã sửa", msg.time)
-                        } else {
-                            msg.time.clone()
-                        };
-                        let ts_size = ui
-                            .fonts_mut(|f| {
-                                f.layout_no_wrap(
-                                    ts_text.clone(),
-                                    role_font(TextRole::Caption),
-                                    Color32::WHITE,
-                                )
-                                .size()
-                            });
-                        let pill_sz = Vec2::new(ts_size.x + 12.0, (ts_size.y + 4.0).max(18.0));
-                        let pill_rect = Rect::from_min_size(
-                            Pos2::new(
-                                resp.rect.right() - pill_sz.x - 8.0,
-                                resp.rect.bottom() - pill_sz.y - 7.0,
-                            ),
-                            pill_sz,
-                        );
-                        ui.painter().rect_filled(
-                            pill_rect,
-                            CornerRadius::same(8),
-                            Color32::from_black_alpha(180),
-                        );
-                        ui.painter().text(
-                            pill_rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            ts_text,
-                            role_font(TextRole::Caption),
-                            Color32::WHITE,
-                        );
+                    time_below = !time_inside;
+                    if photo_bleed.is_none() && !time_below {
+                        paint_photo_time(ui, resp.rect, msg);
                     }
                     if media_save_overlay(ui, resp.rect, Id::unique(("photo_save", &msg.id, msg.ts))) {
                         body_action = Some(BubbleAction::SaveMedia {
@@ -1643,9 +1612,9 @@ pub(super) fn render_message_body(
                     Some(src) => {
                         let frame = photo_frame_size(photo_display_size(src, max_w), min_w, max_w);
                         time_below = !photo_time_fits_inside(frame);
-                        frame
+                        Vec2::from(frame)
                     }
-                    None => Vec2::new(photo_placeholder_width(max_w).max(min_w).min(max_w), 150.0),
+                    None => Vec2::from(photo_placeholder_size(min_w, max_w)),
                 };
                 let (rect, resp) = allocate_photo_frame(ui, disp, photo_bleed);
                 let corners = photo_corners(photo_bleed);
@@ -1743,7 +1712,7 @@ pub(super) fn render_message_body(
                     clipped.text(
                         rect.center() + Vec2::new(0.0, 20.0),
                         egui::Align2::CENTER_CENTER,
-                        photo_placeholder_status_label(),
+                        PHOTO_LOADING,
                         role_font(TextRole::Label),
                         text_col.linear_multiply(0.7),
                     );
@@ -1765,7 +1734,7 @@ pub(super) fn render_message_body(
             if time_below && photo_bleed.is_none() && !msg.time.is_empty() {
                 photo_time_below(ui, msg, outgoing, max_text_width, pal);
             }
-            if let Some(cap) = extract_photo_user_caption(msg) {
+            if let Some(cap) = photo_caption(msg) {
                 ui.add_space(5.0);
                 let cap = crate::chat::text_emoticons_to_emoji(cap);
                 if let Some(name) =
@@ -3176,26 +3145,6 @@ fn render_oa_action_button(
     }
 }
 
-pub(super) fn attachment_kind_label(kind: AttachmentKind) -> (&'static str, &'static str) {
-    match kind {
-        AttachmentKind::Image => (crate::gui::lucide::IMAGE, "Hình ảnh"),
-        AttachmentKind::Video => (crate::gui::lucide::FILM, "Video"),
-        AttachmentKind::Voice => (crate::gui::lucide::MIC, "Tin nhắn thoại"),
-        AttachmentKind::Audio => (crate::gui::lucide::MIC, "Âm thanh"),
-        AttachmentKind::Pdf => (crate::gui::lucide::FILE_TEXT, "Tài liệu PDF"),
-        AttachmentKind::Word => (crate::gui::lucide::FILE_TEXT, "Tài liệu Word"),
-        AttachmentKind::Excel => (crate::gui::lucide::FILE_TEXT, "Bảng tính Excel"),
-        AttachmentKind::PowerPoint => (crate::gui::lucide::FILE_TEXT, "Bài thuyết trình"),
-        AttachmentKind::Archive => (crate::gui::lucide::FILE_TEXT, "Tập tin nén"),
-        AttachmentKind::Text => (crate::gui::lucide::FILE_TEXT, "Tập tin văn bản"),
-        AttachmentKind::GenericFile => (crate::gui::lucide::PAPERCLIP, "Tập tin"),
-    }
-}
-
-/// Cache key for a video-bubble thumbnail derived from the attachment URL.
-pub(super) fn video_thumb_key(url: &str) -> String {
-    format!("vid_{}", crate::crypto::md5_hex(url))
-}
 /// Render one classified attachment bubble: video w/ thumbnail, voice w/ play, doc/file card.
 #[allow(clippy::too_many_arguments)]
 fn render_attachment_card(
@@ -3298,10 +3247,7 @@ fn render_image_file_card(
     let preview_url = local_url.filter(|url| {
         !crate::gui::is_sticker_fetch_exhausted(failed_stickers, &crate::gui::thumb_cache_key(url))
     }).or_else(|| {
-        [msg.link_thumb.as_deref(), msg.link_url.as_deref()]
-            .into_iter()
-            .flatten()
-            .find(|u| !u.is_empty() && !u.to_ascii_lowercase().contains("/renewmedia"))
+        image_file_url(msg)
     });
 
     if let Some(url) = preview_url {
@@ -3398,19 +3344,8 @@ fn render_image_file_card(
                     .truncate(),
                 )
                 .on_hover_text_named(file_name);
-                let ext = file_name
-                    .rsplit('.')
-                    .next()
-                    .filter(|_| file_name.contains('.'))
-                    .unwrap_or_default()
-                    .to_ascii_uppercase();
-                let meta = if ext.is_empty() || "Hình ảnh".to_ascii_uppercase().contains(&ext) {
-                    "Hình ảnh".to_string()
-                } else {
-                    format!("Hình ảnh · {ext}")
-                };
                 ui.label(
-                    RichText::new(meta)
+                    RichText::new(attachment_meta(AttachmentKind::Image, file_name))
                         .role(TextRole::Caption)
                         .color(text_col.linear_multiply(0.7)),
                 );
@@ -3466,28 +3401,6 @@ fn render_image_file_card(
     )
 }
 
-pub fn compute_video_thumb_size(tw: usize, th: usize, max_text_width: f32) -> (f32, f32) {
-    let tw_f = (tw.max(1)) as f32;
-    let th_f = (th.max(1)) as f32;
-    if th_f > tw_f {
-        // Portrait / vertical video (e.g. 9:16 or 3:4)
-        let max_h = 260.0_f32;
-        let max_w = max_text_width.max(1.0).clamp(1.0, 220.0);
-        let scale = (max_w / tw_f).min(max_h / th_f);
-        let w = (tw_f * scale).clamp(140.0_f32.min(max_w), max_w).ceil();
-        let h = (th_f * scale).clamp(160.0_f32.min(max_h), max_h).ceil();
-        (w, h)
-    } else {
-        // Landscape / horizontal video (e.g. 16:9 or 4:3)
-        let max_w = max_text_width.max(1.0).clamp(1.0, 280.0);
-        let max_h = 180.0_f32;
-        let scale = (max_w / tw_f).min(max_h / th_f);
-        let w = (tw_f * scale).clamp(160.0_f32.min(max_w), max_w).ceil();
-        let h = (th_f * scale).clamp(100.0_f32.min(max_h), max_h).ceil();
-        (w, h)
-    }
-}
-
 /// Round download button over the top-right corner of a photo or video, shown while the
 /// pointer is over `media_rect`. Registered after the media widget so it wins the click.
 /// Returns `true` when it was clicked.
@@ -3495,7 +3408,7 @@ fn media_save_overlay(ui: &mut egui::Ui, media_rect: Rect, id: Id) -> bool {
     if !ui.rect_contains_pointer(media_rect) {
         return false;
     }
-    let size = (media_rect.width().min(media_rect.height()) * 0.4).clamp(18.0, 30.0);
+    let size = save_button_size(media_rect.size().into());
     let btn = Rect::from_min_size(
         Pos2::new(media_rect.right() - size - 6.0, media_rect.top() + 6.0),
         Vec2::splat(size),
@@ -3536,7 +3449,7 @@ pub(super) fn render_video_thumb_block(
         return None;
     }
     let src = media_source_size(msg, tex_size)?;
-    let (thumb_w, img_h) = compute_video_thumb_size(src.x as usize, src.y as usize, max_text_width);
+    let (thumb_w, img_h) = compute_video_thumb_size(src[0] as usize, src[1] as usize, max_text_width);
     let size = Vec2::new(thumb_w, img_h);
     let img_resp = match tex {
         Some(tex) => ui.add(
@@ -3608,30 +3521,8 @@ fn render_video_card(
     loading_stickers: &mut HashSet<String>,
     failed_stickers: &HashMap<String, (u8, std::time::Instant)>,
 ) -> Option<BubbleAction> {
-    let raw_title = msg
-        .link_title
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .unwrap_or(file_name);
-    let title_str = if raw_title.len() > 20 && !raw_title.contains(' ') && !raw_title.contains('.') {
-        "Video".to_string()
-    } else {
-        raw_title.to_string()
-    };
-    let thumb_url = msg
-        .link_thumb
-        .as_deref()
-        .filter(|u| {
-            !u.is_empty()
-                && (u.starts_with("http://") || u.starts_with("https://"))
-                && !u.to_ascii_lowercase().contains("/renewmedia")
-        })
-        .or_else(|| {
-            msg.link_url
-                .as_deref()
-                .filter(|u| !u.is_empty() && crate::chat::is_zalo_photo_cdn_url(u))
-        });
-    if let Some(thumb_url) = thumb_url {
+    let title_str = video_title(msg, file_name);
+    if let Some(thumb_url) = video_thumb_url(msg) {
         let key = crate::gui::thumb_cache_key(thumb_url);
         crate::gui::queue_sticker_fetch(
             sticker_textures,
@@ -3644,13 +3535,15 @@ fn render_video_card(
         if tex.is_some() {
             crate::gui::mark_texture_used(&key);
         }
-        if tex.is_some() || (msg.media_size.is_some() && !failed_stickers.contains_key(&key)) {
+        // Servers answer with a tiny picture when they have none.
+        let is_empty = tex.is_some_and(|tex| tex.resolution().iter().any(|side| *side <= 2));
+        if !is_empty && (tex.is_some() || (msg.media_size.is_some() && !failed_stickers.contains_key(&key))) {
             return render_video_thumb_block(
                 ui,
                 tex,
                 &key,
                 msg,
-                &title_str,
+                title_str,
                 text_col,
                 max_text_width,
             );
@@ -3674,23 +3567,25 @@ fn render_video_card(
         if tex.is_some() {
             crate::gui::mark_texture_used(&key);
         }
-        if tex.is_some()
-            || (msg.media_size.is_some()
-                && loading_stickers.contains(&key)
-                && !failed_stickers.contains_key(&key))
+        let is_empty = tex.is_some_and(|tex| tex.resolution().iter().any(|side| *side <= 2));
+        if !is_empty
+            && (tex.is_some()
+                || (msg.media_size.is_some()
+                    && loading_stickers.contains(&key)
+                    && !failed_stickers.contains_key(&key)))
         {
             return render_video_thumb_block(
                 ui,
                 tex,
                 &key,
                 msg,
-                &title_str,
+                title_str,
                 text_col,
                 max_text_width,
             );
         }
     }
-    render_video_fallback_card(ui, msg, &title_str, file_name, text_col, pal)
+    render_video_fallback_card(ui, msg, title_str, file_name, text_col, pal)
 }
 
 fn render_video_fallback_card(
@@ -3746,7 +3641,6 @@ fn render_voice_card(
     max_text_width: f32,
 ) -> Option<BubbleAction> {
     let (icon, kind_label) = attachment_kind_label(kind);
-    let duration = voice_duration_secs(msg);
     let mut action = None;
     ui.horizontal(|ui| {
         let play_resp = ui
@@ -3781,17 +3675,9 @@ fn render_voice_card(
                     .strong(),
             );
             // Vector waveform bars deterministically seeded by message id
-            let wave_w = (max_text_width - 52.0).clamp(56.0, 148.0);
-            let bar_count = ((wave_w / 5.0) as usize).clamp(8, 24);
+            let wave_w = voice_wave_width(max_text_width);
             let (wave_rect, _) = ui.allocate_exact_size(Vec2::new(wave_w, 16.0), Sense::hover());
-            let mut seed = msg
-                .id
-                .bytes()
-                .fold(0x9E37_79B9_7F4A_7C15_u64, |acc, b| acc.rotate_left(5) ^ (b as u64));
-            for i in 0..bar_count {
-                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-                let amp = 0.25 + ((seed >> 48) as f32 / 65535.0) * 0.72;
-                let bh = (14.0 * amp).max(3.5);
+            for (i, bh) in voice_bars(&msg.id, wave_w).into_iter().enumerate() {
                 let bx = wave_rect.left() + (i as f32) * 5.0 + 1.5;
                 if bx + 2.5 <= wave_rect.right() {
                     let bar_r = Rect::from_center_size(
@@ -3802,19 +3688,13 @@ fn render_voice_card(
                 }
             }
             ui.label(
-                RichText::new(format_duration_mmss(duration))
+                RichText::new(voice_duration(msg))
                     .role(TextRole::Label)
                     .color(text_col.linear_multiply(0.75)),
             );
         });
     });
     action
-}
-
-/// Extensions supported by the in-app universal previewer (`doc_preview::is_previewable_ext`).
-pub(super) fn previewable_ext(file_name: &str) -> bool {
-    let ext = crate::chat::attachment_file_extension(file_name);
-    crate::doc_preview::is_previewable_ext(&ext)
 }
 
 struct DocumentPreview<'a> {
@@ -3893,20 +3773,13 @@ fn render_doc_card(
     params: DocumentPreview<'_>,
 ) -> Option<BubbleAction> {
     let DocumentPreview { preview, preview_page, preview_loading, preview_error, saved_path, time_note } = params;
-    let (icon, kind_label) = attachment_kind_label(kind);
+    let (icon, _) = attachment_kind_label(kind);
     let mut action = None;
 
     // 1. Header: 40x40 Icon Badge on left + File Name & Metadata on right
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
-        let icon_col = match kind {
-            AttachmentKind::Pdf => rgb(fixed::ATTACH_PDF),
-            AttachmentKind::Word => rgb(fixed::ATTACH_WORD),
-            AttachmentKind::Excel => rgb(fixed::ATTACH_EXCEL),
-            AttachmentKind::PowerPoint => rgb(fixed::ATTACH_POWERPOINT),
-            AttachmentKind::Archive => rgb(fixed::ATTACH_ARCHIVE),
-            _ => pal.primary,
-        };
+        let icon_col = attachment_color(kind).map_or(pal.primary, rgb);
         let (badge_rect, _) = ui.allocate_exact_size(Vec2::new(40.0, 40.0), Sense::hover());
         ui.painter()
             .rect_filled(badge_rect, CornerRadius::same(8), pal.soft_tint(icon_col));
@@ -3932,14 +3805,6 @@ fn render_doc_card(
             )
             .on_hover_text_named(file_name);
 
-            let ext = crate::chat::attachment_file_extension(file_name).to_ascii_uppercase();
-            let meta = if ext.is_empty() || kind_label.to_ascii_uppercase().contains(&ext) {
-                kind_label.to_string()
-            } else if kind_label.eq_ignore_ascii_case("Bài thuyết trình") {
-                format!("{kind_label} {ext}")
-            } else {
-                format!("{kind_label} · {ext}")
-            };
             let line = Vec2::new(ui.available_width(), ui.text_style_height(&egui::TextStyle::Body));
             ui.allocate_ui_with_layout(line, Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
@@ -3951,7 +3816,7 @@ fn render_doc_card(
                     let saved_dir = saved_path.and_then(|p| p.parent());
                     let left = match saved_dir {
                         Some(dir) => format!("{} Đã lưu · {}", lucide::CHECK, dir.display()),
-                        None => meta,
+                        None => attachment_meta(kind, file_name),
                     };
                     let label = ui.add(
                         egui::Label::new(
@@ -4187,27 +4052,6 @@ fn render_doc_card(
     action
 }
 
-/// Best-effort voice duration in seconds from `history_source` params (`duration`, `fileSize`).
-/// Unknown durations render as `--:--`; never fabricates a value.
-fn voice_duration_secs(msg: &ChatMessage) -> Option<u64> {
-    let from_src = msg.history_source.as_ref().and_then(|v| {
-        v.get("meta")
-            .and_then(|m| m.get("attachsList"))
-            .and_then(|a| a.as_array())
-            .and_then(|a| a.first())
-            .or(Some(v))
-    });
-    from_src.and_then(crate::chat::voice_duration_secs_from_value)
-}
-
-fn format_duration_mmss(secs: Option<u64>) -> String {
-    match secs {
-        Some(s) => format!("{:02}:{:02}", s / 60, s % 60),
-        None => "--:--".to_string(),
-    }
-}
-
-
 /// Picture behind "Sao chép tin nhắn" for an image message: `(url, fallback_url)`. Copying such
 /// a message's text would only put the "[Hình ảnh]" placeholder on the clipboard.
 pub(super) fn message_copy_image_target(msg: &ChatMessage) -> Option<(String, Option<String>)> {
@@ -4226,77 +4070,12 @@ pub(super) fn message_copy_image_target(msg: &ChatMessage) -> Option<(String, Op
     None
 }
 
-/// Full-size URL the image viewer opens for a photo message (falls back to the thumb).
-pub(super) fn photo_open_target(msg: &ChatMessage, thumb_url: &str) -> String {
-    if let Some(url) = &msg.backup_media_ref {
-        return url.clone();
-    }
-    msg.link_url
-        .as_deref()
-        .filter(|u| !u.is_empty() && crate::chat::is_safe_external_image_url(u))
-        .or(Some(thumb_url).filter(|u| crate::chat::is_safe_external_image_url(u)))
-        .unwrap_or(thumb_url)
-        .to_string()
-}
-
+/// Address of the photo to show, given the pictures that did not load.
 pub(super) fn photo_effective_url<'a>(
     msg: &'a ChatMessage,
     failed_stickers: &HashMap<String, (u8, std::time::Instant)>,
 ) -> Option<&'a str> {
-    let original = msg
-        .photo_original_url
-        .as_deref()
-        .filter(|url| crate::chat::is_safe_external_image_url(url));
-    let primary = photo_primary_url(msg).or(original)?;
-    let mut current = primary;
-    for candidate in [msg.link_url.as_deref(), original].into_iter().flatten() {
-        let key = crate::gui::thumb_cache_key(current);
-        if !crate::gui::is_sticker_fetch_exhausted(failed_stickers, &key) {
-            break;
-        }
-        if candidate != primary
-            && (crate::chat::is_zalo_photo_cdn_url(candidate)
-                || crate::chat::is_safe_external_image_url(candidate))
-        {
-            current = candidate;
-        }
-    }
-    Some(current)
-}
-
-/// Widest a single photo is drawn.
-const PHOTO_MAX_WIDTH: f32 = 420.0;
-/// Tallest a single photo is drawn.
-const PHOTO_MAX_HEIGHT: f32 = 340.0;
-/// Narrowest frame around a photo sent on its own, so it stays easy to click.
-const PHOTO_MIN_FRAME_WIDTH: f32 = 140.0;
-/// Narrowest bubble around a photo with a caption, so the caption stays readable.
-const PHOTO_MIN_BUBBLE_WIDTH: f32 = 280.0;
-/// Below this height the time label would hide too much of the photo, so it goes underneath.
-const PHOTO_TIME_INSIDE_MIN_HEIGHT: f32 = 120.0;
-
-/// On-screen size of a single photo whose source is `src` pixels: at most 420 pt wide (never
-/// past `max_width`) and 340 pt tall, never upscaled and always in the source's own shape.
-/// [`photo_frame_size`] gives small or very narrow photos a box that is easy to click.
-pub fn photo_display_size(src: Vec2, max_width: f32) -> Vec2 {
-    let max_w = max_width.clamp(1.0, PHOTO_MAX_WIDTH.max(1.0));
-    let (w, h) = (src.x.max(1.0), src.y.max(1.0));
-    let scale = (max_w / w).min(PHOTO_MAX_HEIGHT / h).min(1.0);
-    Vec2::new(
-        (w * scale).ceil().min(max_w),
-        (h * scale).ceil().min(PHOTO_MAX_HEIGHT),
-    )
-}
-
-/// Box a photo drawn at `image` size is centred in. It is larger than the photo only when the
-/// photo is narrower than `min_width` or too short to click; the photo is never stretched.
-pub fn photo_frame_size(image: Vec2, min_width: f32, max_width: f32) -> Vec2 {
-    let min_h = if image.x >= PHOTO_MIN_FRAME_WIDTH { 48.0 } else { 90.0 };
-    Vec2::new(image.x.max(min_width.min(max_width)), image.y.max(min_h))
-}
-
-fn photo_time_fits_inside(frame: Vec2) -> bool {
-    frame.y >= PHOTO_TIME_INSIDE_MIN_HEIGHT && frame.x >= 84.0
+    crate::ui_core::media::photo_effective_url(msg, |key| crate::gui::is_sticker_fetch_exhausted(failed_stickers, key))
 }
 
 /// How a photo extends over the padding of the bubble around it, to touch the bubble's sides.
@@ -4403,36 +4182,6 @@ fn photo_time_below(
     ui.painter().galley(Pos2::new(x, slot.top()), galley, pal.text_muted);
 }
 
-/// Larger version of a photo to download when the `have` pixels on screen are fewer than the
-/// `need` pixels it covers. `None` when `have` is enough, or nothing larger is known. `need` is
-/// capped at the size previews are decoded to, which no download could exceed.
-pub fn sharper_photo_url<'a>(
-    msg: &'a ChatMessage,
-    shown_url: &str,
-    have: [usize; 2],
-    need: Vec2,
-    exhausted: impl Fn(&str) -> bool,
-) -> Option<&'a str> {
-    let decode_cap = crate::gui::worker::target_decode_max_dim("thumb_") as f32;
-    let need = need * (decode_cap / need.max_elem().max(1.0)).min(1.0);
-    let enough = have[0] as f32 >= need.x * 0.95 && have[1] as f32 >= need.y * 0.95;
-    let nothing_larger = msg
-        .media_size
-        .is_some_and(|[w, h]| w > 0 && h > 0 && w as usize <= have[0] && h as usize <= have[1]);
-    if enough || nothing_larger || msg.backup_media_ref.is_some() {
-        return None;
-    }
-    let shown_key = crate::gui::thumb_cache_key(shown_url);
-    [msg.link_url.as_deref(), msg.photo_original_url.as_deref()]
-        .into_iter()
-        .flatten()
-        .filter(|url| crate::chat::is_safe_external_image_url(url))
-        .find(|url| {
-            let key = crate::gui::thumb_cache_key(url);
-            key != shown_key && !exhausted(&key)
-        })
-}
-
 struct ShownPhoto<'a> {
     texture: &'a TextureHandle,
     key: String,
@@ -4455,16 +4204,14 @@ fn sharpest_photo_texture<'a>(
     let mut shown =
         ShownPhoto { texture: thumb, key: thumb_key.to_string(), sharper_loading: false };
     let exhausted = |key: &str| crate::gui::is_sticker_fetch_exhausted(failed, key);
-    let Some(url) = sharper_photo_url(msg, thumb_url, have, need, exhausted) else {
+    let Some(url) = sharper_photo_url(msg, thumb_url, have, need.into(), exhausted) else {
         return shown;
     };
     let key = crate::gui::thumb_cache_key(url);
     crate::gui::queue_sticker_fetch(textures, loading, failed, key.clone(), url.to_string());
     match textures.get(&key) {
         Some(larger) => {
-            let [w, h] = larger.resolution().map(|v| v as f32);
-            let [tw, th] = have.map(|v| v as f32);
-            if w > tw && h > th && ((w * th) / (h * tw) - 1.0).abs() <= 0.03 {
+            if is_sharper(larger.resolution(), have) {
                 shown.texture = larger;
                 shown.key = key;
             }
@@ -4472,48 +4219,6 @@ fn sharpest_photo_texture<'a>(
         None => shown.sharper_loading = loading.contains(&key),
     }
     shown
-}
-
-/// Source size to lay out a single photo or video with. The sender's declared size wins, so the
-/// loading placeholder and the loaded thumbnail take the same space. Once the thumbnail (`texture` pixels)
-/// is loaded, the declared size is kept only if its aspect ratio matches the thumbnail's, so a
-/// wrong or rotated declaration never stretches the image. `None` when neither is known.
-pub fn media_source_size(msg: &ChatMessage, texture: Option<[usize; 2]>) -> Option<Vec2> {
-    let declared = msg
-        .media_size
-        .filter(|&[w, h]| w > 0 && h > 0)
-        .map(|[w, h]| Vec2::new(w as f32, h as f32));
-    let texture = texture
-        .filter(|&[tw, th]| tw > 0 && th > 0)
-        .map(|[tw, th]| Vec2::new(tw as f32, th as f32));
-    match (declared, texture) {
-        (Some(d), Some(t)) if ((d.x / d.y) / (t.x / t.y) - 1.0).abs() > 0.03 => Some(t),
-        (Some(d), _) => Some(d),
-        (None, t) => t,
-    }
-}
-
-/// Width of an album grid: up to 360 pt, never wider than the bubble's text area.
-fn album_grid_width(max_text_width: f32) -> f32 {
-    max_text_width.min(360.0).floor()
-}
-
-/// Pre-measure exact rendered width of an album grid: sum of tile widths plus gaps.
-pub(super) fn album_rendered_width(count: usize, max_text_width: f32) -> f32 {
-    let cols = album_columns(count);
-    let gap = 3.0_f32;
-    let grid_w = album_grid_width(max_text_width);
-    let tile = ((grid_w - gap * (cols as f32 - 1.0)) / cols as f32).floor();
-    let actual_cols = count.min(cols);
-    (tile * actual_cols as f32 + gap * (actual_cols.saturating_sub(1) as f32)).min(grid_w)
-}
-
-/// Columns for an album grid: pairs and quads read best two-wide, everything else three-wide.
-fn album_columns(count: usize) -> usize {
-    match count {
-        0..=2 | 4 => 2,
-        _ => 3,
-    }
 }
 
 /// UV sub-rectangle that center-crops a `tw`×`th` texture to a square tile ("cover").
@@ -4546,11 +4251,6 @@ fn link_thumb_box_size(max_text_width: f32) -> Vec2 {
     Vec2::new(w, (w * 0.56).min(132.0).round())
 }
 
-/// Size of an image file's preview: a fixed 4:3 box, since files carry no image size.
-pub fn image_file_preview_size(max_text_width: f32) -> (f32, f32) {
-    compute_video_thumb_size(4, 3, max_text_width)
-}
-
 /// Draw an album as a grid of square, center-cropped thumbnails; clicking a tile opens it.
 #[allow(clippy::too_many_arguments)]
 fn render_photo_album_grid(
@@ -4570,16 +4270,17 @@ fn render_photo_album_grid(
 ) -> Option<BubbleAction> {
     let mut action = None;
     let mut members: Vec<(usize, &ChatMessage)> = album.to_vec();
-    members.sort_by_key(|(_, m)| m.media_group.as_ref().map(|g| g.index).unwrap_or(0));
+    album_order(&mut members, |(_, m)| *m);
+    let last_drawn = members.iter().rposition(|(_, m)| photo_effective_url(m, failed_stickers).is_some());
     let cols = album_columns(members.len());
-    let gap = 3.0_f32;
-    let grid_w = album_grid_width(max_text_width + bleed.map_or(0.0, |b| b.pad.x * 2.0));
-    let tile = ((grid_w - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+    let gap = ALBUM_GAP;
+    let widest = max_text_width + bleed.map_or(0.0, |b| b.pad.x * 2.0);
+    let tile = album_tile(members.len(), widest);
     let need = Vec2::splat(tile * ui.ctx().pixels_per_point());
 
     let mut over_padding = bleed.map(|b| {
         let rows = members.len().div_ceil(cols) as f32;
-        let size = Vec2::new(grid_w, rows * tile + (rows - 1.0) * gap);
+        let size = Vec2::new(widest.min(360.0).floor(), rows * tile + (rows - 1.0) * gap);
         let (rect, _) = allocate_photo_frame(ui, size, Some(b));
         ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Min)))
     });
@@ -4662,6 +4363,9 @@ fn render_photo_album_grid(
                         resp
                     }
                 };
+                if bleed.is_none() && last_drawn == Some(row_idx * cols + col_idx) {
+                    paint_photo_time(ui, resp.rect, m);
+                }
                 if resp.hovered() {
                     ui.painter().rect_stroke(
                         resp.rect,
@@ -4722,7 +4426,7 @@ fn render_photo_album_grid(
             }
         });
     }
-    if let Some(cap) = members.iter().find_map(|(_, m)| extract_photo_user_caption(m)) {
+    if let Some(cap) = members.iter().find_map(|(_, m)| photo_caption(m)) {
         ui.add_space(5.0);
         let cap = crate::chat::text_emoticons_to_emoji(cap);
         if let Some(name) =
@@ -4734,51 +4438,6 @@ fn render_photo_album_grid(
         }
     }
     action
-}
-
-pub(super) fn extract_photo_user_caption(msg: &ChatMessage) -> Option<&str> {
-    let is_valid_caption = |s: &str| -> bool {
-        let t = s.trim();
-        if t.is_empty() || t == "[Hình ảnh]" {
-            return false;
-        }
-        let lower = t.to_ascii_lowercase();
-        if [
-            ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".jfif", ".tiff",
-        ]
-        .iter()
-        .any(|ext| lower.ends_with(ext))
-        {
-            return false;
-        }
-        !t.starts_with("http://")
-            && !t.starts_with("https://")
-            && !t.ends_with(".zdn.vn")
-            && !t.ends_with(".zadn.vn")
-            && !t.ends_with(".dlfl.vn")
-            && !t.contains("photo-stal")
-            && !t.contains("zpcloud")
-            && !t.contains("zpg-r")
-            && Some(t) != msg.link_src.as_deref()
-    };
-    if let Some(desc) = msg.link_desc.as_deref().map(str::trim) {
-        if is_valid_caption(desc) {
-            return Some(desc);
-        }
-    }
-    let mut trimmed = msg.text.trim();
-    if let Some(s) = trimmed.strip_prefix("[Đã thu hồi]") {
-        trimmed = s.trim();
-    }
-    let stripped = trimmed
-        .strip_prefix("[Hình ảnh]")
-        .map(str::trim)
-        .unwrap_or(trimmed);
-    if is_valid_caption(stripped) {
-        Some(stripped)
-    } else {
-        None
-    }
 }
 
 /// Detect primary double-click on a bubble without nesting `egui::Context` locks.
@@ -4982,7 +4641,12 @@ pub(super) fn render_chat_bubble(
         call_card(msg)
     };
     let is_call_card = call_card_opt.is_some();
-    let is_photo_card = !suppress_cards && !has_sticker && !is_call_card && is_zalo_photo_message(msg);
+    // A photo without any address is drawn as text, which needs a bubble.
+    let is_photo_card = !suppress_cards
+        && !has_sticker
+        && !is_call_card
+        && is_zalo_photo_message(msg)
+        && (album.len() >= 2 || photo_effective_url(msg, failed_stickers).is_some());
     let is_file_card =
         !suppress_cards && !has_sticker && !is_call_card && is_zalo_file_or_video_message(msg);
     let oa_card_opt =
@@ -5063,8 +4727,8 @@ pub(super) fn render_chat_bubble(
     };
 
     let photo_caption = if is_photo_card {
-        extract_photo_user_caption(msg)
-            .or_else(|| album.iter().find_map(|(_, m)| extract_photo_user_caption(m)))
+        photo_caption(msg)
+            .or_else(|| album.iter().find_map(|(_, m)| photo_caption(m)))
     } else {
         None
     };
@@ -5113,19 +4777,19 @@ pub(super) fn render_chat_bubble(
         let tkey = crate::gui::thumb_cache_key(thumb_u);
         let max_w = max_text_width + photo_over_pad;
         let min_w = if photo_bleed.is_some() { PHOTO_MIN_BUBBLE_WIDTH } else { PHOTO_MIN_FRAME_WIDTH };
-        let framed = |src| photo_frame_size(photo_display_size(src, max_w), min_w, max_w).x;
+        let framed = |src| photo_frame_size(photo_display_size(src, max_w), min_w, max_w)[0];
         let photo_w = if let Some(tex) = sticker_textures.get(&tkey) {
             crate::gui::mark_texture_used(&tkey);
             let [tw, th] = tex.resolution();
             if tw <= 2 || th <= 2 {
-                max_text_width.min(260.0).max(110.0_f32.min(max_text_width)) + photo_over_pad
+                photo_expired_width(max_text_width) + photo_over_pad
             } else {
-                framed(media_source_size(msg, Some([tw, th])).unwrap_or(Vec2::splat(1.0)))
+                framed(media_source_size(msg, Some([tw, th])).unwrap_or([1.0; 2]))
             }
         } else if let Some(src) = media_source_size(msg, None) {
             framed(src)
         } else {
-            photo_placeholder_width(max_w).max(min_w).min(max_w)
+            photo_placeholder_size(min_w, max_w)[0]
         };
         photo_w - photo_over_pad
     } else if is_file_card || has_link_card {
@@ -5182,7 +4846,7 @@ pub(super) fn render_chat_bubble(
                 None
             } else {
                 media_source_size(msg, tex_size).map(|src| {
-                    compute_video_thumb_size(src.x as usize, src.y as usize, max_text_width)
+                    compute_video_thumb_size(src[0] as usize, src[1] as usize, max_text_width)
                 })
             }
         } else {
@@ -5273,16 +4937,19 @@ pub(super) fn render_chat_bubble(
         };
         let measure_sz = if recalled_plain { 13.8 } else { bubble::MEASURE_SIZE };
         let galley = ui.fonts_mut(|f| {
-            f.layout(display_str, FontId::proportional(measure_sz), Color32::WHITE, max_text_width)
+            // Bold letters are wider, so text that may hold some is measured with them.
+            let bold = !recalled_plain && msg.text.contains('*');
+            let family = if bold { font_family_semibold() } else { egui::FontFamily::Proportional };
+            f.layout(display_str, FontId::new(measure_sz, family), Color32::WHITE, max_text_width)
         });
         let mut text_w = galley.size().x;
         if show_timestamp || (msg.is_outgoing && is_pending_or_failed) {
             let note = bubble::time_note(msg, is_latest_outgoing, pal).0;
             let last_row = galley.rows.last().map_or(0.0, |r| r.rect().width());
             let inline = last_row + TimeNote::inline_width(ui, &note);
-            if inline <= max_text_width {
-                text_w = text_w.max(inline);
-            }
+            // A time that does not fit beside the text still needs a row as wide as itself.
+            let needed = if inline <= max_text_width { inline } else { inline - last_row };
+            text_w = text_w.max(needed);
         }
         let sender_w = if show_group_sender {
             ui.fonts_mut(|f| {

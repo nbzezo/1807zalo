@@ -38,6 +38,11 @@ impl Hint {
             self.shown = true;
             return cx.notify();
         }
+        self.wait(cx);
+    }
+
+    /// Show the hint after a while.
+    fn wait(&mut self, cx: &mut Context<Self>) {
         self.waiting = Some(cx.spawn(async move |hint, cx| {
             cx.background_executor().timer(SHOW_DELAY).await;
             let _ = hint.update(cx, |hint, cx| {
@@ -45,6 +50,14 @@ impl Hint {
                 cx.notify();
             });
         }));
+    }
+
+    /// The control moves under the pointer: the hint would only be in the way.
+    fn scrolled(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.shown) {
+            cx.notify();
+        }
+        self.wait(cx);
     }
 
     fn hide(&mut self, cx: &mut Context<Self>) {
@@ -77,11 +90,13 @@ pub(super) fn attach(
     cx: &mut App,
 ) -> Stateful<Div> {
     let hint = window.use_keyed_state((id, "hint"), cx, |_, _| Hint::default());
-    let shown = hint.read(cx).shown;
-    let pressed = hint.clone();
+    // Windows does not tell the element that the pointer left the window.
+    let shown = hint.read(cx).shown && window.is_window_hovered();
+    let (pressed, scrolled) = (hint.clone(), hint.clone());
     element
         .on_hover(move |hovered, _, cx| hint.update(cx, |hint, cx| hint.hover(*hovered, cx)))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| pressed.update(cx, |hint, cx| hint.hide(cx)))
+        .on_scroll(move |_, _, cx| scrolled.update(cx, |hint, cx| hint.scrolled(cx)))
         .when(shown, |el| {
             let card = surface(MENU_PAD, window, cx).child(text);
             let room_below = window.viewport_size().height - window.mouse_position().y;

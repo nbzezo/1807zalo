@@ -17,7 +17,7 @@ use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::menu::MenuItem;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::components::tooltip;
-use crate::gpui_ui::pictures::{self, Shown};
+use crate::gpui_ui::pictures::{self, has_content, Shown};
 use crate::gpui_ui::text::{icon, measure, measure_runs, text_width, written, Measured, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, pt_px, shade, transparent, white, Palette};
 use crate::text_norm::truncate_chars;
@@ -33,12 +33,6 @@ pub(super) const STICKER: f32 = 116.0;
 
 fn size_of(role: TextRole) -> f32 {
     type_scale::size(role)
-}
-
-/// Servers answer with a tiny picture when they have none.
-fn has_content(image: &RenderImage) -> bool {
-    let size = RenderImage::size(image, 0);
-    size.width.0 > 2 && size.height.0 > 2
 }
 
 /// The message a bubble answers.

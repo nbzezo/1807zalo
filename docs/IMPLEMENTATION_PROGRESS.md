@@ -24,6 +24,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S5.1 | Gộp tin mới, số chưa đọc, thông báo, cảm xúc, thu hồi, sửa, xoá, đã xem, đang gõ và đọc tin đã lưu vào lõi dùng chung, egui dùng luôn | Xong 25/12/2026 |
 | S5.2 | Khung chat trên GPUI: đầu trang, tin nhắn chữ đã lưu trên máy, tải thêm tin cũ, nút xuống cuối, che hội thoại ẩn. Cách xếp hàng, đầu trang và ghi giờ dùng chung với egui | Xong 25/12/2026 |
 | S5.3 | Bong bóng trên GPUI: định dạng chữ, danh sách, code, bảng, trích dẫn, cảm xúc, nhãn dán, thẻ liên kết, danh thiếp, cuộc gọi, tin thu hồi, bản dịch, tin gửi lỗi. Cách đọc nội dung tin dùng chung với egui | Xong 25/12/2026 |
+| S5.4 | Ảnh, album, tệp, video và tin thoại trên GPUI, trông như bản egui. Cách tính kích thước, chữ và địa chỉ của chúng dùng chung với egui ở `ui_core/media.rs` | Xong 25/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -52,7 +53,9 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 Ghi nhớ cho phiên sau:
 
 - S5.3: nội dung bong bóng lấy từ `Content::of` (`ui_core/message_text.rs`) và `ui_core/markdown.rs`; GPUI vẽ ở `views/message_row.rs`, `message_cards.rs`, `rich_text.rs`. Mã phần tử và `use_keyed_state` trong bong bóng phải nằm trong `window.with_id(("bubble", place))`, nếu không các hàng dùng chung trạng thái.
-- S5.4: ảnh, album, tệp, video, tin thoại trên GPUI còn hiện bằng chữ. Phiên sau đó: bình chọn, vị trí, thẻ OA.
+- S5.4: ảnh và tệp vẽ ở `views/message_media.rs`. Còn thiếu: xem ảnh phóng to, xem trước tệp, phát video và tin thoại, lưu về máy (gồm dòng "Đã lưu" và mở thư mục), dòng "Trên Drive", menu của từng ảnh trong album. Các nút đã vẽ mới báo chưa có.
+- S5: bình chọn, vị trí, thẻ OA trên GPUI còn hiện bằng chữ.
+- Trên Windows, GPUI không báo cho phần tử khi chuột rời cửa sổ: thứ gì hiện khi rê chuột phải xem thêm `window.is_window_hovered()`, như `components/tooltip.rs`.
 - S5: bong bóng GPUI còn thiếu: bấm trích dẫn để nhảy tới tin gốc, mở hồ sơ từ tên người gửi và thẻ nhắc tên (`clicked_mention_uid`), danh sách người thả cảm xúc, gửi lại và bỏ tin lỗi, gọi lại, thanh cảm xúc khi rê chuột, bấm đúp để trả lời. Các nút đã vẽ mới báo chưa có.
 - S5: **bôi đen chữ trong tin nhắn bằng chuột** (egui có, chữ của GPUI chưa chọn được). Phải xong trước β2.
 - S5: `ParseLinkPreview` (lấy tiêu đề, ảnh cho liên kết), hiệu ứng sáng dần của "Đã xem" và việc tự đếm lùi của nhãn tin tự xoá chưa có trên GPUI.
@@ -60,7 +63,6 @@ Ghi nhớ cho phiên sau:
 - S5: hàng trong khung chat được vẽ khi `ListState` đang bị mượn, nên mã vẽ hàng không được gọi `self.chat.list`. Hàng đổi nội dung thì phải đổi `signature` trong `ui_core/chat_rows.rs`, nếu không danh sách giữ chiều cao cũ.
 - S5: khung chat còn thiếu menu chuột phải trên tin nhắn, tìm trong hội thoại, lọc tin đánh dấu sao, dải báo mất kết nối, dải kết bạn, dòng "đang gõ" và hiệu ứng tin mới. Các nút trên đầu trang mới báo chưa có. Trạng thái bạn bè, trực tuyến và số thành viên chỉ có khi nhận dữ liệu máy chủ.
 - S5: khi worker nhận tin thật, khung chat phải đổi `ask_older` (`views/chat.rs`) từ đọc tin trên máy (`LoadLocalHistory`) sang `LoadGroupHistory`, xử lý `HistoryStatusUpdate`, và trả lại chữ của egui ở nút "Tải thêm tin nhắn cũ" và dòng đầu cuộc trò chuyện. Tài khoản hết hạn vẫn phải đọc bằng `LoadLocalHistory`.
-- S5.4: album ảnh trên GPUI mới hiện mỗi ảnh một dòng chữ trong cùng bong bóng.
 - S6: dải "Chưa soạn tin được trên giao diện mới" (`composer_place` trong `views/chat.rs`) phải thay bằng ô soạn tin.
 - S10.1: trên Linux, khung hình đầu của GPUI hẹp hơn vì chừa chỗ cho bóng đổ, nên cột danh sách mở ra hẹp hơn egui khoảng 11 điểm.
 - Khi so ảnh lúc không có mạng, egui không hiện nhãn "nháp" vì chỉ đọc nháp sau khi đăng nhập; GPUI đọc cùng danh sách đã lưu.
@@ -84,7 +86,7 @@ Ghi nhớ cho phiên sau:
 - S7: phần nhập mật mã trong Cài đặt vẫn ở `AppLockUiState` của egui; nút khoá trên thanh tiêu đề GPUI mới chỉ khoá, chưa mở được hộp thoại đặt mật mã.
 - S5: bỏ chế độ chỉ đăng nhập của worker thì `Shell` phải xử lý thêm lời mời khôi phục bản sao lưu sau khi đăng nhập (`OfferRestore`).
 - S7: màn hình đăng nhập GPUI mới có chữ cái đầu thay ảnh đại diện (dùng được `components/avatar.rs::photo`); chưa có chế độ thêm tài khoản, dải cuộc gọi đến (S9.1).
-- Lỗi có sẵn của bản egui ghi ở [log_bug.md](log_bug.md), sửa khi xong kế hoạch; GPUI không lặp lại các lỗi đó. Phát hiện thêm thì ghi tiếp vào đó.
+- Lỗi có sẵn của bản egui: sửa được thì sửa ngay trong phiên, và ghi vào [log_bug.md](log_bug.md) kèm trạng thái đã sửa hay chưa. GPUI không lặp lại các lỗi đó.
 - S9.4: thanh tiêu đề GPUI còn thiếu nút cập nhật.
 - S5: số tin chưa đọc trên biểu tượng khay Linux và biểu tượng thanh tác vụ, thông báo từ khay Windows.
 - S9.1: đang gọi thì nút đóng chỉ thu nhỏ cửa sổ (Windows) và thoát hẳn thì kết thúc cuộc gọi trước.

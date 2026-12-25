@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, AnyElement, App, ClickEvent, ClipboardItem, Div, Entity, FontStyle, Hsla, InteractiveElement, InteractiveText,
-    IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, StrikethroughStyle, Styled,
-    StyledText, TextRun, UnderlineStyle, Window,
+    div, AnyElement, App, ClickEvent, ClipboardItem, Div, Entity, FontStyle, FontWeight, Hsla, InteractiveElement,
+    InteractiveText, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement,
+    StrikethroughStyle, Styled, StyledText, TextRun, UnderlineStyle, Window,
 };
 use gpui_component::ActiveTheme;
 
@@ -205,6 +205,7 @@ impl RichText<'_> {
             let (label, spot) = match part {
                 InlineMdRun::Plain(label) => (label, None),
                 InlineMdRun::Bold(label) => {
+                    run.font.weight = FontWeight::SEMIBOLD;
                     run.color = if pal.is_dark { white() } else { pal.text_primary };
                     (label, None)
                 }

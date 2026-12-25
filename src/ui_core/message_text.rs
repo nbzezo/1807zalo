@@ -1,8 +1,8 @@
 //! Words of a message bubble besides its own text: links, quotes and notes.
 
 use super::message_kind::{
-    classify_attachment, is_sticker_message, is_zalo_file_or_video_message, is_zalo_photo_message, photo_primary_url,
-    strip_recall_prefix, AttachmentKind,
+    classify_attachment, is_sticker_message, is_zalo_photo_message, photo_primary_url, strip_recall_prefix,
+    AttachmentKind,
 };
 use crate::call_card::CallCardView;
 use crate::chat::{ChatMessage, VANISH_EXPIRED_TEXT};
@@ -380,6 +380,9 @@ pub enum Content {
     Call(CallCardView),
     Contact(ContactCard),
     Link(LinkCard),
+    /// A photo, or an album of them.
+    Photo,
+    File(AttachmentKind),
     Text,
 }
 
@@ -401,10 +404,14 @@ impl Content {
         if msg.kind == MessageKind::Contact {
             return Self::Contact(ContactCard::of(msg));
         }
-        let plain = is_zalo_photo_message(msg)
-            || is_zalo_file_or_video_message(msg)
-            || msg.oa_card.is_some()
-            || msg.resolved_location().is_some();
+        if is_zalo_photo_message(msg) {
+            let known = photo_primary_url(msg).is_some() || msg.photo_original_url.is_some();
+            return if known { Self::Photo } else { Self::Text };
+        }
+        if let Some(kind) = classify_attachment(msg) {
+            return Self::File(kind);
+        }
+        let plain = msg.oa_card.is_some() || msg.resolved_location().is_some();
         LinkCard::of(msg).filter(|_| !plain).map_or(Self::Text, Self::Link)
     }
 }

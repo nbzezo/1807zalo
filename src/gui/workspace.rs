@@ -1624,18 +1624,24 @@ impl ZaloGuiApp {
                                     16.0,
                                     pal.primary_hover,
                                 );
+                                let button_w = ui.fonts_mut(|f| {
+                                    f.layout_no_wrap("Tìm SĐT".to_owned(), role_font(TextRole::Label), Color32::WHITE)
+                                        .size()
+                                        .x
+                                }) + ui.spacing().button_padding.x * 2.0
+                                    + ui.spacing().item_spacing.x;
+                                let text_w = (ui.available_width() - button_w).max(0.0);
                                 ui.vertical(|ui| {
-                                    ui.label(
-                                        RichText::new(format!("Tìm Zalo qua SĐT: {raw_q}"))
-                                            .role(TextRole::Label)
-                                            .color(pal.text_primary)
-                                            .strong(),
-                                    );
-                                    ui.label(
-                                        RichText::new("Nhấn nút Tìm hoặc phím Enter để tra cứu")
-                                            .role(TextRole::Caption)
-                                            .color(pal.text_secondary),
-                                    );
+                                    ui.set_max_width(text_w);
+                                    let title = RichText::new(format!("Tìm Zalo qua SĐT: {raw_q}"))
+                                        .role(TextRole::Label)
+                                        .color(pal.text_primary)
+                                        .strong();
+                                    ui.add(egui::Label::new(title).truncate());
+                                    let hint = RichText::new("Nhấn nút Tìm hoặc phím Enter để tra cứu")
+                                        .role(TextRole::Caption)
+                                        .color(pal.text_secondary);
+                                    ui.add(egui::Label::new(hint).truncate());
                                 });
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     let btn = egui::Button::new(
@@ -2733,7 +2739,8 @@ impl ZaloGuiApp {
                                 || self.acct.thread_data.hydrating_threads.contains(&tid),
                             self.acct.thread_data.history_reached_start.contains(&tid),
                         );
-                        if needs_history {
+                        // Stored messages of an expired session come with `load_selected_local_history`.
+                        if needs_history && !self.reads_stored_history() {
                             if let Some(tx) = WORKER_TX.get() {
                                 if tx
                                     .send(WorkerCmd::LoadGroupHistory {
@@ -2918,9 +2925,7 @@ impl ZaloGuiApp {
                             self.acct.dialogs.pending_leave_group = Some((idx, tid, tname));
                         }
                         ThreadCtxAction::ReportConv(tname) => {
-                            self.show_toast(format!(
-                                "🚩 Đã gửi báo xấu hội thoại \"{tname}\" tới hệ thống Zalo"
-                            ));
+                            self.explain_missing_report(&tname);
                         }
                     }
                 }
@@ -3089,7 +3094,7 @@ impl ZaloGuiApp {
                                     .or(m.link_thumb.as_deref())
                                     .or(m.link_url.as_deref())
                                     .filter(|u| !u.is_empty())?;
-                                let full = photo_open_target(m, thumb);
+                                let full = crate::ui_core::media::photo_open_target(m, thumb);
                                 let title = m
                                     .link_title
                                     .clone()
@@ -5676,9 +5681,7 @@ impl ZaloGuiApp {
                                     );
                                 });
                                 if rep_resp.clicked() {
-                                    self.show_toast(format!(
-                                        "🚩 Đã gửi báo xấu hội thoại \"{d_name}\" tới hệ thống Zalo"
-                                    ));
+                                    self.explain_missing_report(d_name);
                                 }
 
                                 ui.add_space(4.0);
@@ -7753,16 +7756,6 @@ impl ZaloGuiApp {
                                                                 let new_count = (render_limit + CHAT_RENDER_STEP).min(thread.messages.len());
                                                                 custom_toast = Some(format!("Đã hiển thị thêm tin nhắn cũ ({new_count}/{})", thread.messages.len()));
                                                             } else {
-                                                                if let Some(tx) = WORKER_TX.get() {
-                                                                    let _ = tx.send(
-                                                                        WorkerCmd::LoadGroupHistory {
-                                                                            group_id: thread_id.clone(),
-                                                                            is_group,
-                                                                            have: thread.messages.len(),
-                                                                            user_initiated: true,
-                                                                        },
-                                                                    );
-                                                                }
                                                                 load_older_clicked = true;
                                                             }
                                                         }
@@ -8292,7 +8285,10 @@ impl ZaloGuiApp {
                     if let Some(msg) = custom_toast {
                         self.show_toast(msg);
                     } else if load_older_clicked {
-                        self.show_toast("Đang kiểm tra tin nhắn cũ từ máy chủ Zalo…");
+                        self.load_older_page(&thread_id, is_group);
+                        if !self.reads_stored_history() {
+                            self.show_toast("Đang kiểm tra tin nhắn cũ từ máy chủ Zalo…");
+                        }
                     }
                     if !selection_toggles.is_empty() {
                         if let (Some(sel), Some(t)) = (
@@ -10832,7 +10828,10 @@ impl ZaloGuiApp {
     }
 
     /// Asks the worker for an older page of the open conversation, as "Tải thêm" does.
-    fn load_older_page(&mut self, thread_id: &str, is_group: bool) {
+    pub(super) fn load_older_page(&mut self, thread_id: &str, is_group: bool) {
+        if self.reads_stored_history() {
+            return self.load_older_stored_page();
+        }
         let data = &mut self.acct.thread_data;
         let have = data.threads.get(data.selected_thread_index).map_or(0, |t| t.messages.len());
         let queued = WORKER_TX.get().is_some_and(|tx| {
@@ -12824,6 +12823,14 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Reports are not sent by this app, and the reader has to know.
+    fn explain_missing_report(&mut self, name: &str) {
+        self.show_toast_kind(
+            format!("Ứng dụng này chưa gửi được báo xấu. Hãy báo xấu \"{name}\" trên Zalo điện thoại."),
+            super::toast::ToastKind::Warning,
+        );
+    }
+
     /// "Cloud của tôi" is highlighted only on the Cloud page while the selected thread is the
     /// account's own cloud thread (`send2me_id`).
     fn cloud_nav_selected(&self) -> bool {
@@ -12843,7 +12850,7 @@ impl ZaloGuiApp {
         let cur_len = cthread.messages.len();
         self.switch_thread_with_draft(cidx);
         self.page = Page::Cloud;
-        if let Some(tx) = WORKER_TX.get() {
+        if let Some(tx) = WORKER_TX.get().filter(|_| !self.reads_stored_history()) {
             let _ = tx.send(WorkerCmd::LoadGroupHistory {
                 group_id: cid,
                 is_group: false,

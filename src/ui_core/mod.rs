@@ -16,6 +16,7 @@ pub mod login;
 pub mod lucide;
 pub mod markdown;
 pub(crate) mod mention_draft;
+pub mod media;
 pub mod message_kind;
 pub mod message_text;
 pub mod navigation;

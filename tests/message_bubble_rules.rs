@@ -5,6 +5,7 @@ use zalo_rust::message_model::MessageKind;
 use zalo_rust::reactions::ReactionSummary;
 use zalo_rust::ui_core::emoji::emoji_ranges;
 use zalo_rust::ui_core::markdown::{parse_named_md_runs, InlineMdRun, MdLine};
+use zalo_rust::ui_core::message_kind::AttachmentKind;
 use zalo_rust::ui_core::message_text::{
     is_end_to_end, kept_after_recall, quoted_sender, reaction_counts, shown_text, sticker_picture, ContactCard,
     Content, LinkCard,
@@ -59,7 +60,11 @@ fn the_content_of_a_bubble_follows_its_message() {
     assert!(matches!(Content::of(&contact), Content::Contact(_)));
     assert!(matches!(Content::of(&link("https://example.com/a", "Tin", "")), Content::Link(_)));
     let photo = ChatMessage { kind: MessageKind::Photo, ..link("https://example.com/a.jpg", "", "") };
-    assert_eq!(Content::of(&photo), Content::Text);
+    assert_eq!(Content::of(&photo), Content::Photo);
+    let lost = ChatMessage { kind: MessageKind::Photo, ..message("[Hình ảnh]") };
+    assert_eq!(Content::of(&lost), Content::Text, "nothing to draw");
+    let file = ChatMessage { kind: MessageKind::File, ..link("https://example.com/a", "Bảng.xlsx", "") };
+    assert_eq!(Content::of(&file), Content::File(AttachmentKind::Excel));
 }
 
 #[test]

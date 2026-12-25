@@ -11591,7 +11591,12 @@ impl ZaloGuiApp {
         }
         if let Some(uin) = delete_uin {
             match crate::account_manager::delete_saved_account(&uin) {
-                Ok(()) => self.show_toast("Đã xóa tài khoản đã lưu khỏi thiết bị"),
+                Ok(()) => {
+                    if !self.is_logged_in && self.user_uin == uin {
+                        self.forget_expired_account();
+                    }
+                    self.show_toast("Đã xóa tài khoản đã lưu khỏi thiết bị");
+                }
                 Err(e) => self.show_toast_kind(format!("⚠️ {e}"), super::toast::ToastKind::Warning),
             }
             self.refresh_saved_credentials_cache();
@@ -13437,7 +13442,7 @@ impl ZaloGuiApp {
                 Some(GalleryPhoto {
                     tex_key: crate::gui::thumb_cache_key(thumb),
                     thumb_url: thumb.to_string(),
-                    full_url: photo_open_target(m, thumb),
+                    full_url: crate::ui_core::media::photo_open_target(m, thumb),
                     title: m.link_title.clone().unwrap_or_else(|| "Hình ảnh".to_string()),
                     sender: if m.is_outgoing { "Bạn".to_string() } else { m.sender.clone() },
                     time: m.time.clone(),

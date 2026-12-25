@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use crate::app_core::cloud_items::{CloudItem, CloudLibraryEvent, ItemKind, OpenTarget, Tile};
 
 use super::controls::{self, NavItem, NavMark};
-use super::messages::photo_open_target;
+use crate::ui_core::media::photo_open_target;
 use crate::ui_core::message_kind::{
     attachment_download_target, classify_attachment, is_sticker_message, is_zalo_file_or_video_message,
     is_zalo_photo_message, photo_primary_url, AttachmentKind,
@@ -1048,15 +1048,8 @@ impl ZaloGuiApp {
                 lib.read_for = None;
             }
             KhoAction::LoadOlder => {
-                let have = self
-                    .acct.thread_data.threads
-                    .get(self.acct.thread_data.selected_thread_index)
-                    .map_or(0, |t| t.messages.len());
-                let sent = WORKER_TX.get().is_some_and(|tx| {
-                    tx.send(WorkerCmd::LoadGroupHistory { group_id: thread_id.to_owned(), is_group: false, have, user_initiated: true }).is_ok()
-                });
-                if sent {
-                    self.acct.thread_data.hydrating_threads.insert(thread_id.to_owned());
+                self.load_older_page(thread_id, false);
+                if !self.reads_stored_history() && self.acct.thread_data.hydrating_threads.contains(thread_id) {
                     self.show_toast("Đang kiểm tra tin nhắn cũ từ máy chủ Zalo…");
                 }
             }
