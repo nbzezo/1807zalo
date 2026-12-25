@@ -23,6 +23,62 @@ pub struct SystemFontFiles {
     pub semibold_index: u32,
 }
 
+/// One face of a font file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FontFace {
+    pub path: PathBuf,
+    /// Position inside a `.ttc` collection.
+    pub index: u32,
+}
+
+/// Typeface behind the font the user chose in the settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChosenFont {
+    /// Be Vietnam Pro, bundled with the app.
+    BeVietnam,
+    /// Open Sans, bundled with the app.
+    OpenSans,
+    Files { regular: FontFace, semibold: Option<FontFace> },
+}
+
+/// Files an installed font is looked for in, best first.
+fn installed_font_files(choice: &str) -> Option<&'static [&'static str]> {
+    match choice {
+        "segoe_ui" | "segoe" => Some(&["C:\\Windows\\Fonts\\segoeui.ttf", "/usr/share/fonts/truetype/segoeui.ttf"]),
+        "arial" => Some(&[
+            "C:\\Windows\\Fonts\\arial.ttf",
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/Library/Fonts/Arial.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        ]),
+        "tahoma" => Some(&["C:\\Windows\\Fonts\\tahoma.ttf", "/System/Library/Fonts/Supplemental/Tahoma.ttf"]),
+        _ => None,
+    }
+}
+
+/// Resolve a stored font choice: a known key, or the path of a font file. A font that is not
+/// there falls back to the bundled one.
+pub fn chosen_font(choice: &str) -> ChosenFont {
+    let key = choice.trim().to_lowercase();
+    let face = |path: &Path, index| FontFace { path: path.to_owned(), index };
+    let files = match key.as_str() {
+        "default" | "" => None,
+        "open_sans" => return ChosenFont::OpenSans,
+        "system" => system_ui_font().map(|files| ChosenFont::Files {
+            regular: face(&files.regular, files.regular_index),
+            semibold: files.semibold.as_deref().map(|path| face(path, files.semibold_index)),
+        }),
+        key => {
+            let custom = [choice.trim()];
+            let paths = installed_font_files(key).unwrap_or(&custom);
+            let found = paths.iter().map(Path::new).find(|path| std::fs::File::open(path).is_ok_and(|file| file.metadata().is_ok_and(|m| m.is_file())));
+            found.map(|path| ChosenFont::Files { regular: face(path, 0), semibold: None })
+        }
+    };
+    files.unwrap_or(ChosenFont::BeVietnam)
+}
+
 /// Well-known Windows UI faces and their regular / semibold files under `%WINDIR%\Fonts`.
 const KNOWN_WINDOWS_FACES: &[(&str, &str, Option<&str>)] = &[
     ("segoe ui", "segoeui.ttf", Some("seguisb.ttf")),

@@ -142,7 +142,7 @@ fn update_ui_reuses_checker_defers_input_and_caches_before_install() {
     assert!(!ui.contains("Instant::"));
     assert!(ui.contains("self.settings.save_global()"));
     assert!(!ui.contains("self.settings.save()"));
-    let global_save = gui
+    let global_save = include_str!("../src/app_core/settings.rs")
         .split("fn save_global(&self)")
         .nth(1)
         .unwrap_or_default()
@@ -162,7 +162,7 @@ fn release_cache_and_seen_versions_are_app_wide_across_account_switches() -> Res
         "viewed_release_versions": ["0.5.0"], "skipped_update_version":"0.6.0"
     });
     let switched =
-        zalo_rust::gui::switch_account_settings_json(&settings.to_string(), None, "1002", 100)?;
+        zalo_rust::app_core::settings::switch_account_settings_json(&settings.to_string(), None, "1002", 100)?;
     let switched: serde_json::Value = serde_json::from_str(&switched)?;
     assert_eq!(
         switched["release_notes_cache"],

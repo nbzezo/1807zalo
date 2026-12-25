@@ -7,6 +7,7 @@ pub(crate) mod desktop;
 pub(crate) mod drive_files;
 pub mod events;
 pub(crate) mod feed_lifecycle;
+pub mod settings;
 pub(crate) mod textures;
 mod waker;
 pub mod worker;

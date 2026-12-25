@@ -5671,7 +5671,7 @@ impl ZaloGuiApp {
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if settings_btn_secondary(ui, "Khôi phục mặc định", pal).clicked() {
-                    self.settings.font_family = crate::gui::DEFAULT_FONT_CHOICE.into();
+                    self.settings.font_family = crate::ui_core::appearance::DEFAULT_FONT_CHOICE.into();
                     self.settings.font_scale = 1.0;
                     self.settings.conversation_density = ConversationDensity::Standard;
                     self.settings.custom_primary_color = None;
@@ -5679,7 +5679,7 @@ impl ZaloGuiApp {
                     self.settings.custom_bubble_out_bg = None;
                     self.settings.custom_bubble_in_bg = None;
                     ui.ctx().set_zoom_factor(1.0);
-                    crate::gui::theme::setup_custom_fonts_with_choice(ui.ctx(), crate::gui::DEFAULT_FONT_CHOICE);
+                    crate::gui::theme::setup_custom_fonts_with_choice(ui.ctx(), crate::ui_core::appearance::DEFAULT_FONT_CHOICE);
                     self.theme_dirty = true;
                     self.save_settings_soon(ui.ctx());
                     ui.ctx().request_repaint();
@@ -6069,7 +6069,7 @@ impl ZaloGuiApp {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if settings_btn_secondary(ui, "Khôi phục mặc định", pal).clicked() {
                         self.settings.quick_reply_items =
-                            crate::gui::default_quick_reply_items();
+                            crate::app_core::settings::default_quick_reply_items();
                         self.save_settings_soon(ui.ctx());
                     }
                 });

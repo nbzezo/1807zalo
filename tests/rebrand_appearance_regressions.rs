@@ -10,6 +10,7 @@ use zalo_rust::gui::responsive::{
 };
 use zalo_rust::ui_core::appearance::{ConversationDensity, DEFAULT_FONT_CHOICE};
 use zalo_rust::system_font::{
+    chosen_font, ChosenFont,
     known_windows_font_files, parse_fc_match_file, parse_gsettings_font_family,
     pick_registry_font_files, registry_value_face_index, resolve_registry_font_path,
 };
@@ -203,4 +204,17 @@ fn tab_labels_fold_to_icons_before_overflowing() {
     assert_eq!(tab_label_mode(110.0 + TAB_ICON_W * 2.0 + 16.0, &widths, 0), TabLabelMode::ActiveOnly);
     assert_eq!(tab_label_mode(100.0, &widths, 2), TabLabelMode::IconsOnly);
     assert_eq!(tab_label_mode(10.0, &[], 0), TabLabelMode::Full);
+}
+
+#[test]
+fn a_stored_font_choice_resolves_to_a_typeface() {
+    assert_eq!(chosen_font("default"), ChosenFont::BeVietnam);
+    assert_eq!(chosen_font("  "), ChosenFont::BeVietnam);
+    assert_eq!(chosen_font("Open_Sans"), ChosenFont::OpenSans);
+    assert_eq!(chosen_font("/no/such/font.ttf"), ChosenFont::BeVietnam);
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/src/assets/fonts/OpenSans-Regular.ttf");
+    let ChosenFont::Files { regular, semibold } = chosen_font(&format!(" {file} ")) else {
+        panic!("an existing font file must be used");
+    };
+    assert_eq!((regular.path.as_path(), regular.index, semibold), (Path::new(file), 0, None));
 }

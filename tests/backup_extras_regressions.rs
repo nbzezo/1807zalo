@@ -112,7 +112,7 @@ fn a_new_machine_gets_settings_contacts_stickers_and_theme() {
     assert_eq!(threads[1]["name"], "Người lạ");
     assert!(threads[0].get("unread").is_none());
     // The app can read what was written.
-    zalo_rust::gui::switch_account_settings_json(&settings.to_string(), None, UIN, 0).unwrap();
+    zalo_rust::app_core::settings::switch_account_settings_json(&settings.to_string(), None, UIN, 0).unwrap();
     serde_json::from_value::<Vec<zalo_rust::chat::Thread>>(threads).unwrap();
 }
 
@@ -209,7 +209,7 @@ fn settings_from_before_the_account_maps_belong_to_the_only_account() {
 /// A new setting must be put on one of the lists, or it would silently be missing after a restore.
 #[test]
 fn every_setting_is_either_carried_or_kept_local() {
-    let all = zalo_rust::gui::switch_account_settings_json("{}", None, UIN, 0).unwrap();
+    let all = zalo_rust::app_core::settings::switch_account_settings_json("{}", None, UIN, 0).unwrap();
     let all: serde_json::Map<String, Value> = serde_json::from_str(&all).unwrap();
     let mut listed: Vec<&str> = [SHARED_KEYS, PIN_KEYS, LOCAL_KEYS].concat();
     for (map, open) in ACCOUNT_KEYS {
@@ -224,10 +224,10 @@ fn every_setting_is_either_carried_or_kept_local() {
 #[test]
 fn a_setting_value_from_a_newer_app_falls_back_alone() {
     let raw = json!({"tray_bubble_mode": "FromTheFuture", "theme_mode": "light", "hidden_threads": ["h"]});
-    let read = zalo_rust::gui::switch_account_settings_json(&raw.to_string(), None, UIN, 0).unwrap();
+    let read = zalo_rust::app_core::settings::switch_account_settings_json(&raw.to_string(), None, UIN, 0).unwrap();
     let read: Value = serde_json::from_str(&read).unwrap();
     assert_eq!((&read["theme_mode"], &read["hidden_threads"]), (&json!("light"), &json!(["h"])));
-    assert!(zalo_rust::gui::switch_account_settings_json("{cut", None, UIN, 0).is_err());
+    assert!(zalo_rust::app_core::settings::switch_account_settings_json("{cut", None, UIN, 0).is_err());
 }
 
 #[test]

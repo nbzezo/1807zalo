@@ -1,4 +1,5 @@
 use super::*;
+use crate::system_font::{ChosenFont, FontFace};
 use crate::ui_core::control_metrics;
 
 // ---------------------------------------------------------------------------
@@ -1502,75 +1503,9 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
 
     // 3. Optional user-selected system or custom font family (Requirement R2)
     let mut selected_font_loaded = false;
-    let choice_norm = font_choice.trim().to_lowercase();
-    match choice_norm.as_str() {
-        "system" => {
-            if let Some(files) = crate::system_font::system_ui_font() {
-                if let Ok(bytes) = std::fs::read(&files.regular) {
-                    let data = icon_safe_font_data(bytes, files.regular_index);
-                    fonts.font_data.insert("selected_font".to_owned(), data.into());
-                    selected_font_loaded = true;
-                    if let Some(bold) = files.semibold.as_ref().and_then(|p| std::fs::read(p).ok()) {
-                        let data = icon_safe_font_data(bold, files.semibold_index);
-                        fonts
-                            .font_data
-                            .insert("selected_font_semibold".to_owned(), data.into());
-                    }
-                }
-            }
-        }
-        "segoe_ui" | "segoe" => {
-            let candidates = [
-                "C:\\Windows\\Fonts\\segoeui.ttf",
-                "/usr/share/fonts/truetype/segoeui.ttf",
-            ];
-            for path in candidates {
-                if let Ok(font_data) = std::fs::read(path) {
-                    fonts.font_data.insert(
-                        "selected_font".to_owned(),
-                        icon_safe_font_data(font_data, 0).into(),
-                    );
-                    selected_font_loaded = true;
-                    break;
-                }
-            }
-        }
-        "arial" => {
-            let candidates = [
-                "C:\\Windows\\Fonts\\arial.ttf",
-                "/System/Library/Fonts/Supplemental/Arial.ttf",
-                "/Library/Fonts/Arial.ttf",
-                "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            ];
-            for path in candidates {
-                if let Ok(font_data) = std::fs::read(path) {
-                    fonts.font_data.insert(
-                        "selected_font".to_owned(),
-                        icon_safe_font_data(font_data, 0).into(),
-                    );
-                    selected_font_loaded = true;
-                    break;
-                }
-            }
-        }
-        "tahoma" => {
-            let candidates = [
-                "C:\\Windows\\Fonts\\tahoma.ttf",
-                "/System/Library/Fonts/Supplemental/Tahoma.ttf",
-            ];
-            for path in candidates {
-                if let Ok(font_data) = std::fs::read(path) {
-                    fonts.font_data.insert(
-                        "selected_font".to_owned(),
-                        icon_safe_font_data(font_data, 0).into(),
-                    );
-                    selected_font_loaded = true;
-                    break;
-                }
-            }
-        }
-        "open_sans" => {
+    match crate::system_font::chosen_font(font_choice) {
+        ChosenFont::BeVietnam => {}
+        ChosenFont::OpenSans => {
             /// Bundled Open Sans (OFL), the face Telegram Desktop uses; covers Vietnamese.
             const OPEN_SANS: &[u8] = include_bytes!("../assets/fonts/OpenSans-Regular.ttf");
             const OPEN_SANS_SEMIBOLD: &[u8] =
@@ -1585,16 +1520,14 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
             );
             selected_font_loaded = true;
         }
-        "default" | "" => {
-            // Uses bundled_sans directly at priority index 0
-        }
-        _custom_path => {
-            if let Ok(font_data) = std::fs::read(font_choice.trim()) {
-                fonts.font_data.insert(
-                    "selected_font".to_owned(),
-                    icon_safe_font_data(font_data, 0).into(),
-                );
+        ChosenFont::Files { regular, semibold } => {
+            let read = |face: &FontFace| Some(icon_safe_font_data(std::fs::read(&face.path).ok()?, face.index));
+            if let Some(data) = read(&regular) {
+                fonts.font_data.insert("selected_font".to_owned(), data.into());
                 selected_font_loaded = true;
+                if let Some(bold) = semibold.as_ref().and_then(read) {
+                    fonts.font_data.insert("selected_font_semibold".to_owned(), bold.into());
+                }
             }
         }
     }

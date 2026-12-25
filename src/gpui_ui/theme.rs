@@ -6,7 +6,6 @@
 use gpui::{point, px, rems, App, BoxShadow, Global, Hsla, Pixels, Rems, Window};
 use gpui_component::{Theme, ThemeMode};
 
-use super::fonts;
 use crate::ui_core::palette::{PaletteColor, ThemePalette};
 use crate::ui_core::tokens::Rgba;
 
@@ -49,9 +48,10 @@ pub fn palette(cx: &App) -> Palette {
 pub fn apply(pal: Palette, cx: &mut App) {
     cx.set_global(ActivePalette(pal));
     let mode = if pal.is_dark { ThemeMode::Dark } else { ThemeMode::Light };
+    let family = Theme::global(cx).font_family.clone();
     Theme::change(mode, None, cx);
     let theme = Theme::global_mut(cx);
-    theme.font_family = fonts::SANS.into();
+    theme.font_family = family;
     theme.background = pal.bg_app;
     theme.foreground = pal.text_primary;
     theme.muted_foreground = pal.text_primary.opacity(0.6);

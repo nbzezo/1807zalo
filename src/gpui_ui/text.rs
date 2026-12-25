@@ -14,7 +14,7 @@ pub trait TextRoleExt: Styled {
 
     /// Text whose size follows another measure, such as an avatar's initials.
     fn sized_text(self, size: f32) -> Self {
-        self.text_size(pt(size)).line_height(pt(size * fonts::SANS_LINE))
+        self.text_size(pt(size)).line_height(pt(size * fonts::line_ratio()))
     }
 
     /// The one emphasis weight of the interface.

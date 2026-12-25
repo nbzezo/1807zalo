@@ -3,7 +3,7 @@
 //! Protocol reimplemented from Zalo PC 26.10.11.
 
 #![cfg_attr(
-    all(target_os = "windows", not(debug_assertions), feature = "ui-egui"),
+    all(target_os = "windows", not(debug_assertions), any(feature = "ui-egui", feature = "ui-gpui")),
     windows_subsystem = "windows"
 )]
 
@@ -20,7 +20,7 @@ pub use zalo_rust::{
 pub use zalo_rust::gui;
 
 /// Whether this build has a desktop window; without one the default mode is the terminal.
-const HAS_WINDOW: bool = cfg!(feature = "ui-egui");
+const HAS_WINDOW: bool = cfg!(any(feature = "ui-egui", feature = "ui-gpui"));
 
 pub const POLL_SECS: u64 = 4;
 
@@ -94,21 +94,8 @@ fn main() -> Result<()> {
         return Ok(());
     }
     std::panic::set_hook(Box::new(|info| {
-        use std::io::Write;
-        let ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
         let bt = std::backtrace::Backtrace::force_capture();
-        let msg = format!("[{ts}] PANIC: {info}\n{bt}\n");
-        eprint!("{msg}");
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open("crash.log")
-        {
-            let _ = f.write_all(msg.as_bytes());
-        }
+        eprint!("{}", logger::append_crash_log(&format!("PANIC: {info}\n{bt}\n")));
     }));
     let dev_mode = args
         .iter()
@@ -116,7 +103,11 @@ fn main() -> Result<()> {
     let dump = args.iter().any(|a| a == "-d" || a == "--dump");
     let dump_raw = args.iter().any(|a| a == "--dump-raw");
     let force_tui = args.iter().any(|a| a == "--tui");
-    let force_gui = args.iter().any(|a| a == "--gui");
+    let force_gpui = args.iter().any(|a| a == "--gpui");
+    if force_gpui && !cfg!(feature = "ui-gpui") {
+        anyhow::bail!("Bản này chưa có giao diện mới. Hãy chạy lại không kèm --gpui.");
+    }
+    let force_gui = force_gpui || args.iter().any(|a| a == "--gui");
     let force_qr = args.iter().any(|a| a == "--qr");
     let force_logout = args.iter().any(|a| a == "--logout");
     let force_mcp = args.iter().any(|a| a == "--mcp");
@@ -367,9 +358,9 @@ fn main() -> Result<()> {
     if force_gui && !HAS_WINDOW {
         anyhow::bail!("Bản này không có giao diện cửa sổ. Hãy chạy lại không kèm --gui.");
     }
-    #[cfg(feature = "ui-egui")]
+    #[cfg(any(feature = "ui-egui", feature = "ui-gpui"))]
     if launch_gui {
-        println!("🚀 Đang khởi chạy giao diện đồ họa 1807zalo (egui)…");
+        println!("🚀 Đang khởi chạy giao diện đồ họa 1807zalo…");
         #[cfg(target_os = "windows")]
         if dev_mode {
             #[link(name = "kernel32")]
@@ -387,11 +378,18 @@ fn main() -> Result<()> {
             let _ = account_manager::save_current_account_snapshot(startup_uin);
         }
 
-        let res = gui::run(s, dev_mode, instance_guard.as_mut());
-        if res.is_ok() {
-            std::process::exit(0);
+        #[cfg(feature = "ui-gpui")]
+        if force_gpui || !cfg!(feature = "ui-egui") {
+            return zalo_rust::gpui_ui::launch::run();
         }
-        return res;
+        #[cfg(feature = "ui-egui")]
+        {
+            let res = gui::run(s, dev_mode, instance_guard.as_mut());
+            if res.is_ok() {
+                std::process::exit(0);
+            }
+            return res;
+        }
     }
 
     run_async(async move {

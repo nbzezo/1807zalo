@@ -282,3 +282,15 @@ pub fn scan_logs() -> Vec<ScanFinding> {
 
     findings
 }
+
+/// Add a time-stamped entry to `crash.log`, which outlives the process and needs no console.
+/// Returns the entry.
+pub fn append_crash_log(text: &str) -> String {
+    use std::io::Write;
+    let since_epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let entry = format!("[{}] {text}", since_epoch.map_or(0, |d| d.as_secs()));
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open("crash.log") {
+        let _ = file.write_all(entry.as_bytes());
+    }
+    entry
+}

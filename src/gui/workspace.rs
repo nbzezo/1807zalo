@@ -13137,7 +13137,7 @@ impl ZaloGuiApp {
     pub(super) fn thread_matches_folder(
         &self,
         t: &crate::chat::Thread,
-        f: &crate::gui::ChatFolder,
+        f: &crate::app_core::settings::ChatFolder,
     ) -> bool {
         let label_ids = self.acct.profile.shared_labels.folders.get(&f.name).map(Vec::as_slice).unwrap_or(&[]);
         let has_label_filter = if self.acct.profile.shared_labels.ready { !label_ids.is_empty() } else { !f.labels.is_empty() };
@@ -13171,7 +13171,7 @@ impl ZaloGuiApp {
     }
 
     /// Tổng unread của mọi thread lọt folder (badge trên tab).
-    pub(super) fn folder_unread_count(&self, f: &crate::gui::ChatFolder) -> usize {
+    pub(super) fn folder_unread_count(&self, f: &crate::app_core::settings::ChatFolder) -> usize {
         self.acct.thread_data.threads
             .iter()
             .filter(|t| self.thread_matches_folder(t, f))

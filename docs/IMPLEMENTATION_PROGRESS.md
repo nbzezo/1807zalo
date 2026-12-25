@@ -13,7 +13,8 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S1.6 | egui thành phần tuỳ chọn khi build; bỏ `pub use` tạm | Xong 25/12/2026 |
 | β1 | Xin phát hành bản beta đầu tiên (vẫn là egui) | Đã phát hành v0.29.0-beta.1 ngày 25/12/2026, chờ phản hồi |
 | S1.7 | Gallery GPUI và các nút, ô nhập khớp với egui | Xong 25/12/2026 |
-| S2.1 | Khởi động cửa sổ GPUI, cầu nối sự kiện, giao diện sáng/tối, phông chữ, cỡ chữ | Tiếp theo |
+| S2.1 | Khởi động cửa sổ GPUI, cầu nối sự kiện, giao diện sáng/tối, phông chữ, cỡ chữ | Xong 25/12/2026 |
+| S2.2 | Thanh tiêu đề tự vẽ, khay hệ thống, một cửa sổ duy nhất, đóng xuống khay | Tiếp theo |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -28,12 +29,15 @@ Ghi nhớ cho phiên sau:
 
 - S5: chữ xuống dòng làm bong bóng GPUI giãn hết chiều rộng tối đa, còn egui ôm sát dòng dài nhất. Cần đo dòng rồi đặt chiều rộng.
 
+- S10.1: khi chọn giao diện "Hệ thống" trên Linux mà máy không khai báo sáng/tối, GPUI dùng nền sáng còn egui dùng nền tối.
+
 Nợ tạm:
 
 | Khoản tạm | Tạo ở | Phải xoá ở |
 | :--- | :--- | :--- |
 | Tính năng build `ui-egui` trong `Cargo.toml` | S1.6 | S11.1 |
 | Tính năng build `ui-gpui` trong `Cargo.toml` | S1.7 | S11.1 |
+| Cờ `--gpui` trong `src/main.rs` | S2.1 | S11.1 |
 | Chương trình xem mẫu `src/bin/ui_gallery.rs` | S1.7 | S11.1 |
 
 # Tiến độ triển khai NOTES_PLAN

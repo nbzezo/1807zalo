@@ -37,18 +37,7 @@ pub fn run(session: Session, dev_mode: bool, instance: Option<&mut InstanceGuard
     )
     .map_err(|e| anyhow::anyhow!("Không thể khởi chạy GUI: {e}"));
     if let Err(ref e) = res {
-        use std::io::Write;
-        let ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open("crash.log")
-        {
-            let _ = writeln!(f, "[{ts}] EFRAME_EXIT_ERR: {e}");
-        }
+        crate::logger::append_crash_log(&format!("EFRAME_EXIT_ERR: {e}\n"));
     }
     res
 }

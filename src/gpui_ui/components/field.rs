@@ -35,7 +35,7 @@ impl RenderOnce for TextField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let pal = palette(cx);
         let focused = self.state.focus_handle(cx).is_focused(window);
-        let line = type_scale::size(TextRole::Body) * fonts::SANS_LINE;
+        let line = type_scale::size(TextRole::Body) * fonts::line_ratio();
         let border = if focused { 1.4 } else { 1.0 };
         let (pad_x, pad_y) = if self.search { (8.0, 3.0) } else { (10.0, 6.0) };
         let input = Input::new(&self.state).appearance(false).aria_label(self.name);

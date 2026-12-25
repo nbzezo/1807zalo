@@ -428,15 +428,15 @@ impl Render for Gallery {
     }
 }
 
-fn main() {
+fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |word: &str| args.iter().any(|arg| arg == word);
     let (dark, dialog) = (!has("light"), has("dialog"));
     let zoom = args.iter().find_map(|arg| arg.parse::<f32>().ok()).unwrap_or(1.0);
-    zalo_rust::gpui_ui::application().run(move |cx: &mut App| {
-        if let Err(e) = zalo_rust::gpui_ui::init(dark, cx) {
+    zalo_rust::gpui_ui::application()?.run(move |cx: &mut App| {
+        if let Err(e) = zalo_rust::gpui_ui::init(Palette::built_in(dark), "default", cx) {
             eprintln!("[gallery] cannot load the bundled fonts: {e:#}");
-            return cx.quit();
+            return zalo_rust::gpui_ui::quit_soon(cx);
         }
         theme::set_zoom(zoom, cx);
         let bounds = Bounds::centered(None, size(px(1020.0), px(700.0)), cx);
@@ -459,4 +459,5 @@ fn main() {
         .detach();
         cx.on_window_closed(|cx, _| cx.quit()).detach();
     });
+    Ok(())
 }
