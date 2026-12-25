@@ -11,6 +11,7 @@ pub(crate) mod note_board;
 pub mod overlay;
 pub mod palette;
 pub mod popup_state;
+pub mod scroll_motion;
 pub mod settings_search;
 pub mod task_board;
 pub mod task_quick_add;

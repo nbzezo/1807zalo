@@ -396,20 +396,6 @@ pub fn startup_line(info: &StartupInfo<'_>) -> String {
     )
 }
 
-/// `GL_RENDERER` and `GL_VERSION` of the current context.
-///
-/// The `unsafe` block holds only two `glGetString` queries on the context eframe made
-/// current for the frame or the app's creation.
-pub fn gl_strings(gl: &eframe::glow::Context) -> (String, String) {
-    use eframe::glow::HasContext;
-    unsafe {
-        (
-            gl.get_parameter_string(eframe::glow::RENDERER),
-            gl.get_parameter_string(eframe::glow::VERSION),
-        )
-    }
-}
-
 static EVENT_EPOCH: OnceLock<Instant> = OnceLock::new();
 /// Send time of the oldest event not yet drained, in µs since [`EVENT_EPOCH`] plus one; 0 = none.
 static OLDEST_SENT: AtomicU64 = AtomicU64::new(0);

@@ -243,7 +243,7 @@ Bố cục desktop ba cột (chế độ rộng >= 880px): **sidebar nguồn** (
 - **Bong bóng:** rộng tối đa 72% vùng chat, kẹp trong 140–520px. Đệm trong 12px ngang, 8.5px dọc. Sticker và ảnh không khung dùng đệm 2px và rộng cố định (sticker 116px).
 - **Ảnh đơn:** tối đa 420×340px, luôn giữ tỉ lệ và không phóng to quá cỡ gốc. Ảnh hẹp hoặc nhỏ nằm giữa khung `bg-app` rộng ít nhất 140px. Ảnh có chú thích hoặc trích dẫn tràn qua đệm tới mép bong bóng; bong bóng rộng theo ảnh (280–420px) và chữ xuống dòng theo bề rộng đó. Khung cao từ 120px thì giờ nằm trong ảnh, thấp hơn thì nằm dưới ảnh.
 - **Nhóm tin liền nhau:** cùng người gửi thì cách 2.5px; đổi người cách 9px. Avatar 30px chỉ hiện ở tin đầu của cụm.
-- **Cuộn:** thanh cuộn đặc rộng 6px. Một nấc lăn chuột đi 90% quãng đường trong 50ms (`src/scroll_input.rs`), trên Windows nhân theo số dòng mỗi nấc của hệ điều hành; trackpad đi ngay theo ngón tay. Tin cũ tự tải khi còn cách đầu danh sách dưới 2 lần chiều cao khung chat (`history_sync::OLDER_REACH`).
+- **Cuộn:** thanh cuộn đặc rộng 6px. Một nấc lăn chuột đi 90% quãng đường trong 50ms (`src/ui_core/scroll_motion.rs`), trên Windows nhân theo số dòng mỗi nấc của hệ điều hành; trackpad đi ngay theo ngón tay. Tin cũ tự tải khi còn cách đầu danh sách dưới 2 lần chiều cao khung chat (`history_sync::OLDER_REACH`).
 
 ### Named Rules
 **The No-Clip Rule.** Một hàng phần tử (pill, nút, chip) không được rộng hơn bong bóng chứa nó. Gom lại thành một phần tử, hoặc cho xuống dòng. (Lỗi thật đã gặp: bốn pill cảm xúc riêng lẻ rộng hơn bubble sticker và bị cắt ở mép phải.)

@@ -15,6 +15,7 @@ Native Rust Zalo client (`ctdozlite`). Commands: `python -B scripts/check_invari
 | :--- | :--- |
 | Panic-free `.unwrap()`/`.expect()` & `.clamp()` (`R1`, `R2`); boundaries, timers & popup (`R3`–`R8`) | `scripts/check_invariants.py` |
 | `endpoints.rs` hosts (`R9`), `allow` ratchet (`R10`), no `re-notes/` (`R11`), `group_wire_id` (`R12`) | `scripts/check_invariants.py` |
-| No hard-coded font sizes in `src/gui*` outside `theme.rs`/`type_scale.rs`: use `TextRole` (`R13`) | `scripts/check_invariants.py` |
-| No hard-coded `Color32::from_rgb*` in `src/gui*` outside `theme.rs`/`tokens.rs`: use the palette or `tokens::fixed` (`R14`) | `scripts/check_invariants.py` |
+| No hard-coded font sizes in `src/gui*` outside `theme.rs`: use `TextRole` (`R13`) | `scripts/check_invariants.py` |
+| No hard-coded `Color32::from_rgb*` in `src/gui*` outside `theme.rs`: use the palette or `tokens::fixed` (`R14`) | `scripts/check_invariants.py` |
 | SQLite opens reachable from the UI thread only go down: queue reads/writes through `store_jobs` (`R15`, `--list-ui-db-opens`) | `scripts/check_invariants.py` |
+| Code shared by the frontends (all of `src/` except `gui*`, `gpui_ui/`, `main.rs`, `lib.rs`, `bin/`) names no egui/GPUI, and `gui`/`gpui_ui` never import each other (`R3`); no `_old`/`_new`/`_v2`/`_tmp`/`_bak` modules (`R16`); re-exports of moved modules only go down (`R17`) | `scripts/check_invariants.py` |

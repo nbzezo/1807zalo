@@ -58,7 +58,7 @@ Phần giao diện đồ họa gồm `src/gui.rs` và các module con phân tác
 
 ### Lõi dùng chung (`src/app_core/`)
 
-Không nhắc tới egui hay `crate::gui`, để mọi giao diện dùng chung ([ADR 0005](adr/0005-gpui-frontend.md)). Ràng buộc này do `R3` và `tests/ui_waker_regressions.rs` kiểm tra.
+Không nhắc tới egui hay `crate::gui`, để mọi giao diện dùng chung ([ADR 0005](adr/0005-gpui-frontend.md)). Ràng buộc này do luật `R3` (cấm cả việc hai giao diện gọi chéo nhau) và `tests/ui_waker_regressions.rs` kiểm tra.
 
 - `worker.rs`: Định nghĩa `WorkerCmd`, luồng nền Tokio thống nhất (`spawn_session_worker`), ghi `app_settings.json` bất đồng bộ trên Windows và tải trước sticker/thumbnail.
 - `events.rs`: `GuiEvent` (kết quả gửi về giao diện) và `GuiTx` (kênh gửi, tự đánh thức giao diện qua `UiWaker` trong `waker.rs`).
@@ -76,6 +76,7 @@ Cùng ràng buộc với `src/app_core/`: màu, cỡ chữ, câu chữ và quy t
 - `type_scale.rs`, `appearance.rs`: Thang cỡ chữ, lựa chọn phông và mật độ hội thoại.
 - `navigation.rs`, `overlay.rs`, `focus.rs`, `a11y.rs`: Chuyển trang và phím tắt, thứ tự đóng của các lớp phủ, vòng focus, nhãn cho trình đọc màn hình.
 - `toast.rs`, `popup_state.rs`, `settings_search.rs`: Thông báo trong ứng dụng, popup tin mới, tìm trong Cài đặt.
+- `scroll_motion.rs`: Phân biệt touchpad với con lăn, tốc độ và độ mượt khi cuộn; `src/gui/scroll_input.rs` nối vào sự kiện của egui.
 - `task_board.rs`, `task_quick_add.rs`, `date_pick.rs`, `note_board.rs`: Bảng công việc, thêm nhanh, ngày giờ, phân trang ghi chú.
 - `mention_draft.rs`, `thread_visibility.rs`: Nhắc tên trong ô soạn, hội thoại được hiện ở danh sách.
 
@@ -113,7 +114,7 @@ Cùng ràng buộc với `src/app_core/`: màu, cỡ chữ, câu chữ và quy t
 3. **Bảo mật & cô lập trạng thái**: `src/session_vault.rs` mã hoá tệp phiên khi lưu (Windows DPAPI; macOS/Linux AEAD gắn theo máy/user); luồng UI/worker lọc sự kiện theo cặp `(account, epoch)` và tách `AppSettings` (ghim, nhãn, thư mục tải) theo từng UIN.
 4. **Storage Manager (`src/storage_manager.rs`)**: Thống kê dung lượng root / media / cache / system, hỗ trợ dọn dẹp và di chuyển thư mục dữ liệu (`relocate_storage_root`).
 5. **Invariants & Testing (`scripts/check_invariants.py`, `tests/`)**:
-   - 15 luật tự động `R1`–`R15`. Bảng luật nằm trong `AGENTS.md`; `R15` là ratchet số chỗ mở SQLite trên luồng giao diện.
+   - 17 luật tự động `R1`–`R17`. Bảng luật nằm trong `AGENTS.md`; `R15` là ratchet số chỗ mở SQLite trên luồng giao diện.
    - **164 tệp integration tests**, đặt tập trung trong `tests/`.
    - Bài đo hiệu năng (bị bỏ qua theo mặc định) nằm trong `tests/*_baseline.rs`. Công cụ `db_stats` đọc DB ở chế độ chỉ đọc và in số liệu không kèm nội dung.
 

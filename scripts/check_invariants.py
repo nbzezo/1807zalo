@@ -21,7 +21,12 @@ LEGACY_GUI_RATCHET: dict[str, int] = {
 }
 
 def discover_gui_files() -> list[pathlib.Path]:
-    return [ROOT / "src/gui.rs", *sorted((ROOT / "src/gui").rglob("*.rs"))]
+    """Both frontends: egui in `src/gui*` and GPUI in `src/gpui_ui/`."""
+    return [
+        ROOT / "src/gui.rs",
+        *sorted((ROOT / "src/gui").rglob("*.rs")),
+        *sorted((ROOT / "src/gpui_ui").rglob("*.rs")),
+    ]
 
 
 def discover_shared_files() -> list[pathlib.Path]:
@@ -116,6 +121,14 @@ MAX_GUI_MANUAL_TIMERS = 33
 # ratchet now works as a ban; theme.rs and type_scale.rs own the only numeric sizes.
 MAX_FONT_SIZE_LITERALS = 0
 FONT_SIZE_EXEMPT_FILES = {"src/gui/theme.rs"}
+# R16: names that leave two versions of one module side by side.
+STALE_NAME_RE = re.compile(r"(?:^|_)(?:old|new|v2|tmp|bak)$")
+# R17: re-exports of moved modules under their old `gui` paths; they go away with S1.6.
+MAX_MOVED_REEXPORTS = 5
+MOVED_REEXPORT_RE = re.compile(
+    r"^\s*pub(?:\([^)]*\))? use (?:crate::(?:\{.*)?(?:app_core|ui_core)|worker)\b"
+)
+UI_FRAMEWORK_RE = re.compile(r"\b(?:egui\w*|eframe|gpui\w*)\b")
 # R14: hard-coded colors in GUI code. Every color outside theme.rs / tokens.rs comes from the
 # palette or a named `tokens::fixed` constant; the migration brought this to 0 (a ban).
 MAX_HARDCODED_COLORS = 0
@@ -341,6 +354,74 @@ def check_r3_architecture_boundaries() -> list[Violation]:
                 )
             )
     return violations
+
+
+def check_r3_framework_boundaries() -> list[Violation]:
+    """Shared code names no UI framework, and the two frontends do not reach into each other."""
+    violations: list[Violation] = []
+    egui_files = [p for p in GUI_FILES if "gpui_ui" not in p.parts]
+    gpui_files = [p for p in GUI_FILES if "gpui_ui" in p.parts]
+    # `main.rs` starts a frontend and `lib.rs` declares them.
+    entry_points = {ROOT / "src/main.rs", ROOT / "src/lib.rs"}
+    shared = [
+        p
+        for p in sorted((ROOT / "src").rglob("*.rs"))
+        if p not in entry_points and p not in GUI_FILES and "bin" not in p.parts
+    ]
+    for files, banned, fix in [
+        (
+            shared,
+            UI_FRAMEWORK_RE,
+            "FIX ROOT CAUSE: Keep toolkit types in `src/gui*` or `src/gpui_ui/`; pass plain values "
+            "or `app_core::UiWaker` through shared code.",
+        ),
+        (egui_files, re.compile(r"\bgpui_ui\b"), "FIX ROOT CAUSE: Put what both frontends need in `src/ui_core/`."),
+        (gpui_files, re.compile(r"\bgui\b"), "FIX ROOT CAUSE: Put what both frontends need in `src/ui_core/`."),
+    ]:
+        for path in files:
+            for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+                if banned.search(strip_strings_and_comments(raw)):
+                    violations.append(
+                        Violation(
+                            rule="R3:framework-boundary",
+                            location=f"{path.relative_to(ROOT)}:{lineno}",
+                            snippet=raw.strip(),
+                            fix_hint=fix,
+                        )
+                    )
+    return violations
+
+
+def check_r16_stale_names() -> list[Violation]:
+    return [
+        Violation(
+            rule="R16:stale-name",
+            location=path.relative_to(ROOT).as_posix(),
+            snippet=path.stem,
+            fix_hint="FIX ROOT CAUSE: Replace the old module instead of keeping a second version beside it.",
+        )
+        for path in ALL_PROD_RS_FILES
+        if STALE_NAME_RE.search(path.stem) or STALE_NAME_RE.search(path.parent.name)
+    ]
+
+
+def check_r17_moved_reexports() -> list[Violation]:
+    hits = [
+        (f"{path.relative_to(ROOT)}:{lineno}", raw.strip())
+        for path in GUI_FILES
+        for lineno, raw in split_prod_lines(path)
+        if MOVED_REEXPORT_RE.search(raw)
+    ]
+    if len(hits) <= MAX_MOVED_REEXPORTS:
+        return []
+    return [
+        Violation(
+            rule="R17:moved-reexports",
+            location=f"{hits[-1][0]} (found {len(hits)} > limit {MAX_MOVED_REEXPORTS})",
+            snippet=hits[-1][1],
+            fix_hint="FIX ROOT CAUSE: Import the item from `crate::app_core` or `crate::ui_core` where it is used.",
+        )
+    ]
 
 
 def check_r4_fragile_patterns_and_workaround_comments() -> list[Violation]:
@@ -916,6 +997,7 @@ def main() -> int:
         ("R1 Panic-free GUI (.unwrap/.expect)", check_r1_no_gui_unwrap),
         ("R2 Safe dynamic .clamp(min, max)", check_r2_safe_clamp),
         ("R3 Layer boundaries (non-GUI -> GUI)", check_r3_architecture_boundaries),
+        ("R3 UI framework boundaries (shared code, egui <-> GPUI)", check_r3_framework_boundaries),
         (
             "R4 No UI sleep & no HACK/WORKAROUND comments",
             check_r4_fragile_patterns_and_workaround_comments,
@@ -931,6 +1013,8 @@ def main() -> int:
         (f"R13 Font size literal ratchet (<= {MAX_FONT_SIZE_LITERALS})", check_r13_font_size_literals),
         (f"R14 Palette-only colors ratchet (<= {MAX_HARDCODED_COLORS})", check_r14_palette_only),
         (f"R15 UI-thread SQLite open ratchet (<= {MAX_UI_THREAD_DB_OPENS})", check_r15_ui_thread_db_opens),
+        ("R16 No second versions of a module (_old/_new/_v2/_tmp/_bak)", check_r16_stale_names),
+        (f"R17 Moved-module re-export ratchet (<= {MAX_MOVED_REEXPORTS})", check_r17_moved_reexports),
     ]
 
     all_violations: list[Violation] = []

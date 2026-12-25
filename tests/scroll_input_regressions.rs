@@ -1,8 +1,9 @@
 //! Touchpad scrolling follows the fingers at once; a mouse wheel is eased over a few frames.
 
 use egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, RawInput, TouchPhase, Vec2, vec2};
-use zalo_rust::scroll_input::{
-    DEFAULT_TRACKPAD_SPEED, DEFAULT_WHEEL_SPEED, ScrollInput, ScrollSpeeds, normalized_speed, notch_scale,
+use zalo_rust::gui::scroll_input::ScrollInput;
+use zalo_rust::ui_core::scroll_motion::{
+    DEFAULT_TRACKPAD_SPEED, DEFAULT_WHEEL_SPEED, ScrollSpeeds, normalized_speed, notch_scale,
 };
 
 const SPEEDS: ScrollSpeeds = ScrollSpeeds { wheel: 1.8, trackpad: 1.3 };

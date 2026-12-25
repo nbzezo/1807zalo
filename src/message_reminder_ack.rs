@@ -7,27 +7,6 @@
 //! are claimed again after `REMINDER_RECLAIM_SECS`.
 
 use crate::account_manager::AccountStamp;
-use eframe::egui;
-
-/// Show the reminder banner in a foreground `Area` at `pos` and return true only when this
-/// frame really painted it: not the invisible sizing pass of a newly created area, not an
-/// invisible UI, not a frame egui will discard.
-pub fn show_banner_area(
-    ctx: &egui::Context,
-    id: egui::Id,
-    pos: egui::Pos2,
-    contents: impl FnOnce(&mut egui::Ui),
-) -> bool {
-    let mut painted = false;
-    egui::Area::new(id)
-        .order(egui::Order::Foreground)
-        .fixed_pos(pos)
-        .show(ctx, |ui| {
-            contents(ui);
-            painted = ui.is_visible() && !ui.is_sizing_pass();
-        });
-    painted && !ctx.will_discard()
-}
 
 /// Reminder ids of one account waiting to be drawn before they are acknowledged.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]

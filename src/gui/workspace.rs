@@ -13303,7 +13303,7 @@ impl ZaloGuiApp {
                 String::new()
             };
             let screen = ctx.content_rect();
-            let painted = crate::message_reminder_ack::show_banner_area(
+            let painted = show_banner_area(
                 ctx,
                 egui::Id::unique("reminder_due_banner"),
                 Pos2::new((screen.right() - 360.0).max(80.0), screen.bottom() - 92.0),

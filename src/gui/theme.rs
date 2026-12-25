@@ -2052,6 +2052,40 @@ pub fn keep_card_above_scrim(
     ctx.set_sublayer(scrim.layer_id, card.layer_id);
 }
 
+/// Show the reminder banner in a foreground `Area` at `pos` and return true only when this
+/// frame really painted it: not the invisible sizing pass of a newly created area, not an
+/// invisible UI, not a frame egui will discard.
+pub fn show_banner_area(
+    ctx: &egui::Context,
+    id: egui::Id,
+    pos: egui::Pos2,
+    contents: impl FnOnce(&mut egui::Ui),
+) -> bool {
+    let mut painted = false;
+    egui::Area::new(id)
+        .order(egui::Order::Foreground)
+        .fixed_pos(pos)
+        .show(ctx, |ui| {
+            contents(ui);
+            painted = ui.is_visible() && !ui.is_sizing_pass();
+        });
+    painted && !ctx.will_discard()
+}
+
+/// `GL_RENDERER` and `GL_VERSION` of the current context.
+///
+/// The `unsafe` block holds only two `glGetString` queries on the context eframe made
+/// current for the frame or the app's creation.
+pub(super) fn gl_strings(gl: &eframe::glow::Context) -> (String, String) {
+    use eframe::glow::HasContext;
+    unsafe {
+        (
+            gl.get_parameter_string(eframe::glow::RENDERER),
+            gl.get_parameter_string(eframe::glow::VERSION),
+        )
+    }
+}
+
 /// egui temp-memory key of the active conversation density.
 const DENSITY_KEY: &str = "conversation_density";
 

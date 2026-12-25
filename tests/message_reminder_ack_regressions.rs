@@ -113,7 +113,7 @@ fn the_banner_counts_as_drawn_only_after_its_sizing_pass() {
     let frame = |ctx: &egui::Context| {
         let mut painted = false;
         ctx.run_pass(egui::RawInput::default(), |ctx| {
-            painted = zalo_rust::message_reminder_ack::show_banner_area(
+            painted = zalo_rust::gui::show_banner_area(
                 ctx,
                 egui::Id::unique("reminder_due_banner"),
                 egui::pos2(100.0, 100.0),

@@ -38,6 +38,7 @@ pub mod chat_culling;
 pub mod cloud_library;
 pub mod connection_banner;
 pub mod responsive;
+pub mod scroll_input;
 mod app_lock_ui;
 mod backup_page;
 mod drive_files;
@@ -72,7 +73,7 @@ pub use messages::{
     clicked_mention_uid, bubble_cluster_rounding, code_copy_label, CODE_COPIED_FEEDBACK_SECS, CODE_COPIED_LABEL,
     CODE_COPY_LABEL, CODE_COPY_TOOLTIP,
 };
-pub use theme::keep_card_above_scrim;
+pub use theme::{keep_card_above_scrim, show_banner_area};
 pub use messages::{
     classify_oa_banner_state, compute_oa_banner_size, compute_oa_card_width,
     compute_video_thumb_size, cover_uv_for, extract_oa_card_view, image_file_preview_size,
@@ -1603,9 +1604,9 @@ impl AppSettings {
         }
     }
 
-    pub(crate) fn scroll_speeds(&self) -> crate::scroll_input::ScrollSpeeds {
-        use crate::scroll_input::normalized_speed;
-        crate::scroll_input::ScrollSpeeds {
+    pub(crate) fn scroll_speeds(&self) -> crate::ui_core::scroll_motion::ScrollSpeeds {
+        use crate::ui_core::scroll_motion::normalized_speed;
+        crate::ui_core::scroll_motion::ScrollSpeeds {
             wheel: normalized_speed(self.scroll_speed, default_scroll_speed()),
             trackpad: normalized_speed(self.trackpad_scroll_speed, default_trackpad_scroll_speed()),
         }
@@ -2435,7 +2436,7 @@ pub struct ZaloGuiApp {
     /// egui input clock (`InputState::time`) at the start of the current frame; dates toasts
     /// raised from code that has no `egui::Context` at hand.
     ui_clock_secs: f64,
-    scroll_input: crate::scroll_input::ScrollInput,
+    scroll_input: scroll_input::ScrollInput,
     /// The window was closed while hidden, when only `logic` ran.
     close_requested_while_hidden: bool,
     hidden_pass_asked: bool,
@@ -2906,7 +2907,7 @@ impl ZaloGuiApp {
             sync_btn_rect: None,
             toasts: Default::default(),
             ui_clock_secs: 0.0,
-            scroll_input: crate::scroll_input::ScrollInput::default(),
+            scroll_input: scroll_input::ScrollInput::default(),
             close_requested_while_hidden: false,
             hidden_pass_asked: false,
             phone_modal_input: String::new(),
@@ -9898,7 +9899,7 @@ impl ZaloGuiApp {
     fn log_frame_startup(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let (renderer, gl_version) = frame
             .gl()
-            .map(|gl| crate::ui_perf::gl_strings(gl))
+            .map(|gl| gl_strings(gl))
             .unwrap_or_default();
         let window = ctx.content_rect().size();
         self.frame_log.log_startup(&crate::ui_perf::StartupInfo {
@@ -12782,11 +12783,11 @@ fn settings_default_animation_speed() -> f32 {
 }
 
 fn default_scroll_speed() -> f32 {
-    crate::scroll_input::DEFAULT_WHEEL_SPEED
+    crate::ui_core::scroll_motion::DEFAULT_WHEEL_SPEED
 }
 
 fn default_trackpad_scroll_speed() -> f32 {
-    crate::scroll_input::DEFAULT_TRACKPAD_SPEED
+    crate::ui_core::scroll_motion::DEFAULT_TRACKPAD_SPEED
 }
 
 pub(super) fn resolve_dark_mode(theme_mode: &str, ctx: &egui::Context) -> bool {
