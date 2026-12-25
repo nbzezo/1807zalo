@@ -12,7 +12,7 @@ pub mod notice;
 mod paint;
 pub mod poll_card;
 pub mod popup;
-mod press;
+pub(super) mod press;
 pub mod segmented;
 pub mod select;
 pub mod tile;

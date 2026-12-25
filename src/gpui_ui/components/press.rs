@@ -18,7 +18,7 @@ pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// Strength of a control inside a disabled block.
 const DISABLED_OPACITY: f32 = 0.5;
 
-pub(super) struct Press {
+pub(in crate::gpui_ui) struct Press {
     id: ElementId,
     name: SharedString,
     role: Role,

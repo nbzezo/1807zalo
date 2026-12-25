@@ -25,10 +25,14 @@ use crate::app_core::textures::{backup_media_scope, set_backup_media_scope};
 use crate::app_core::ami_stickers::{AMI_FAT_CAT_CATE_ID, AMI_FAT_CAT_ITEMS};
 use crate::app_core::desktop::*;
 use crate::app_core::settings::{format_simple_tray_notification, AppSettings, ChatFolder, TrayBubbleMode};
-use crate::app_core::{attachments, feed_lifecycle, worker, UiWaker};
+use crate::app_core::{attachments, exit, feed_lifecycle, worker, UiWaker};
+#[cfg(target_os = "linux")]
+use crate::app_core::tray;
+#[cfg(windows)]
+use crate::app_core::windows_tray::{self, tray_notification_body, windows_close_action, WindowsCloseAction};
 use crate::ui_core::{
     a11y, appearance, count_pill, date_pick, focus, lucide, mention_draft, navigation, note_board, overlay, popup_state,
-    settings_search, task_board, task_quick_add, thread_visibility, toast, tokens, type_scale,
+    settings_search, task_board, task_quick_add, thread_visibility, title_bar, toast, tokens, type_scale,
 };
 use crate::chat::{ChatMessage, Thread};
 use crate::logger::{self, FindingLevel, LogEntry, ScanFinding};
@@ -53,10 +57,6 @@ mod reactions_dialog;
 mod group_invite;
 mod stickers;
 mod theme;
-#[cfg(target_os = "linux")]
-mod tray;
-#[cfg(windows)]
-mod windows_tray;
 pub(crate) mod workspace;
 mod shared_labels;
 mod personal_notes;
@@ -8746,7 +8746,7 @@ impl ZaloGuiApp {
                         nt.messages
                             .iter()
                             .filter(|m| {
-                                tray_unread_message(m, seen)
+                                crate::unread::tray_unread_message(m, seen)
                                     && (seen.is_empty() || !old_ids.contains(&m.id))
                             })
                             .map(|m| (m.id.clone(), m.sender.clone(), m.text.clone()))
@@ -9305,67 +9305,24 @@ impl eframe::App for ZaloGuiApp {
         self.flush_pending_settings();
         self.reset_backup_ui();
         if !self.allow_quit {
-            use std::io::Write;
-            let ts = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("crash.log")
-            {
-                let _ = writeln!(
-                    f,
-                    "[{ts}] UNEXPECTED_EXIT: eframe on_exit called while allow_quit=false"
-                );
-            }
+            crate::logger::append_crash_log("UNEXPECTED_EXIT: eframe on_exit called while allow_quit=false\n");
         }
         #[cfg(windows)]
         drop(self.windows_tray.take());
         #[cfg(not(windows))]
         self.settings.save();
-        let threads_settled = crate::persist_queue::wait_settled(std::time::Duration::from_secs(3));
-        let jobs_flushed = crate::store_jobs::shared().flush(std::time::Duration::from_secs(5));
-        if let Some(line) = crate::store_jobs::exit_report(threads_settled, jobs_flushed) {
-            crate::logger::log_error("gui::exit", line);
-            warn_unsaved_on_exit(crate::store_jobs::EXIT_UNSAVED_TEXT);
-        }
+        exit::settle_writes();
         if self.relaunch_on_exit {
             let program = self.updated_program.as_deref();
             if let Err(e) = crate::single_instance::relaunch(program) {
                 crate::logger::log_error("gui::relaunch", &e.to_string());
                 let restored = program.is_some_and(crate::updater::restore_previous_portable);
                 if !(restored && crate::single_instance::relaunch(program).is_ok()) {
-                    warn_on_exit("Chưa mở lại được", "Chưa tự mở lại được 1807zalo. Hãy mở lại ứng dụng.");
+                    exit::warn("Chưa mở lại được", "Chưa tự mở lại được 1807zalo. Hãy mở lại ứng dụng.");
                 }
             }
         }
         std::process::exit(0);
-    }
-}
-
-/// Tell the user, once the window is gone, that some writes did not land before exit.
-fn warn_unsaved_on_exit(text: &str) {
-    warn_on_exit(crate::store_jobs::EXIT_UNSAVED_TITLE, text);
-}
-
-/// Show `text` after the window is gone. On Windows a modal message box (both UTF-16 buffers
-/// are NUL terminated and outlive the call); elsewhere a line on stderr.
-fn warn_on_exit(title: &str, text: &str) {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING};
-        let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-        let (message, title) = (wide(text), wide(title));
-        unsafe {
-            MessageBoxW(std::ptr::null_mut(), message.as_ptr(), title.as_ptr(), MB_ICONWARNING);
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        eprintln!("{title}");
-        eprintln!("{text}");
     }
 }
 
@@ -10120,7 +10077,7 @@ impl ZaloGuiApp {
         }
 
         egui::Panel::top("custom_title_bar")
-            .exact_size(32.0)
+            .exact_size(title_bar::HEIGHT)
             .frame(
                 egui::Frame::new()
                     .fill(pal.bg_app)
@@ -10177,7 +10134,7 @@ impl ZaloGuiApp {
                             .strong(),
                     );
 
-                    let compact_title_bar = bar_rect.width() < 560.0;
+                    let compact_title_bar = bar_rect.width() < title_bar::COMPACT_BELOW;
                     if !compact_title_bar {
                         ui.add_space(4.0);
                         ui.label(
@@ -10206,7 +10163,7 @@ impl ZaloGuiApp {
 
                         if !mac_controls {
                             let (close_rect, close_resp) =
-                                ui.allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
+                                ui.allocate_exact_size(Vec2::new(title_bar::CAPTION_WIDTH, title_bar::HEIGHT), Sense::click());
                             if close_resp.hovered() {
                                 ui.painter().rect_filled(
                                     close_rect,
@@ -10230,17 +10187,13 @@ impl ZaloGuiApp {
                                 Stroke::new(1.4_f32, close_fg),
                             );
                             let to_tray = self.hides_to_tray();
-                            let close_resp = close_resp.on_hover_text_named(if to_tray {
-                                "Ẩn xuống khay hệ thống (thoát: menu icon khay hoặc Ctrl+Q)"
-                            } else {
-                                "Đóng ứng dụng (Ctrl+Q)"
-                            });
+                            let close_resp = close_resp.on_hover_text_named(title_bar::close_hint(to_tray));
                             if close_resp.clicked() {
                                 self.handle_title_bar_close(ctx);
                             }
 
                             let (max_rect, max_resp) =
-                                ui.allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
+                                ui.allocate_exact_size(Vec2::new(title_bar::CAPTION_WIDTH, title_bar::HEIGHT), Sense::click());
                             if max_resp.hovered() {
                                 ui.painter()
                                     .rect_filled(max_rect, CornerRadius::ZERO, pal.bg_hover);
@@ -10279,18 +10232,14 @@ impl ZaloGuiApp {
                                     .rect_stroke(sq, CornerRadius::same(1), Stroke::new(1.3_f32, max_fg), egui::StrokeKind::Middle);
                             }
                             if max_resp
-                                .on_hover_text_named(if is_maximized {
-                                    "Khôi phục kích thước"
-                                } else {
-                                    "Phóng to toàn màn hình"
-                                })
+                                .on_hover_text_named(title_bar::maximize_hint(is_maximized))
                                 .clicked()
                             {
                                 toggle_max_requested = true;
                             }
 
                             let (min_rect, min_resp) =
-                                ui.allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
+                                ui.allocate_exact_size(Vec2::new(title_bar::CAPTION_WIDTH, title_bar::HEIGHT), Sense::click());
                             if min_resp.hovered() {
                                 ui.painter()
                                     .rect_filled(min_rect, CornerRadius::ZERO, pal.bg_hover);
@@ -10305,7 +10254,7 @@ impl ZaloGuiApp {
                                 [Pos2::new(mnc.x - 5.0, mnc.y), Pos2::new(mnc.x + 5.0, mnc.y)],
                                 Stroke::new(1.4_f32, min_fg),
                             );
-                            if min_resp.on_hover_text_named("Thu nhỏ").clicked() {
+                            if min_resp.on_hover_text_named(title_bar::MINIMIZE_HINT).clicked() {
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                             }
 
@@ -10321,7 +10270,7 @@ impl ZaloGuiApp {
                         }
 
                         let (th_rect, th_resp) =
-                            ui.allocate_exact_size(Vec2::new(36.0, 32.0), Sense::click());
+                            ui.allocate_exact_size(Vec2::new(title_bar::TOOL_WIDTH, title_bar::HEIGHT), Sense::click());
                         if th_resp.hovered() {
                             ui.painter()
                                 .rect_filled(th_rect, CornerRadius::ZERO, pal.bg_hover);
@@ -10344,7 +10293,7 @@ impl ZaloGuiApp {
                         );
                         if th_resp
                             .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text_named("Chuyển đổi giao diện Sáng / Tối")
+                            .on_hover_text_named(title_bar::THEME_HINT)
                             .clicked()
                         {
                             self.dark_mode = !self.dark_mode;
@@ -10365,7 +10314,7 @@ impl ZaloGuiApp {
                             self.app_lock_config.enabled,
                         ) {
                             let (lock_rect, lock_resp) =
-                                ui.allocate_exact_size(Vec2::new(36.0, 32.0), Sense::click());
+                                ui.allocate_exact_size(Vec2::new(title_bar::TOOL_WIDTH, title_bar::HEIGHT), Sense::click());
                             if lock_resp.hovered() {
                                 ui.painter()
                                     .rect_filled(lock_rect, CornerRadius::ZERO, pal.bg_hover);
@@ -12389,47 +12338,6 @@ fn collect_fresh_incoming_unread<'a>(
         .collect()
 }
 
-fn tray_unread_message(message: &ChatMessage, seen: &str) -> bool {
-    !message.id.is_empty()
-        && !message.is_outgoing
-        && message.kind != crate::message_model::MessageKind::System
-        && message.unread_policy.counts_unread()
-        && (seen.is_empty()
-            || crate::unread::compare_ids(&message.id, seen) == Some(std::cmp::Ordering::Greater))
-}
-
-/// Message alerts already requested during the current stay in the tray.
-#[cfg(windows)]
-#[derive(Default)]
-struct TrayMessageAlerts {
-    delivered: HashSet<(String, String, String)>,
-}
-
-#[cfg(windows)]
-impl TrayMessageAlerts {
-    fn record(
-        &mut self,
-        account: &str,
-        thread: &str,
-        messages: &[ChatMessage],
-        seen: &str,
-        since_ms: i64,
-    ) -> bool {
-        let mut should_alert = false;
-        for message in messages.iter().filter(|message| {
-            tray_unread_message(message, seen)
-                && crate::clock::normalize_ts_ms(message.ts) >= since_ms
-        }) {
-            should_alert |= self.delivered.insert((
-                account.to_owned(),
-                thread.to_owned(),
-                message.id.clone(),
-            ));
-        }
-        should_alert
-    }
-}
-
 /// Count incoming messages newer than each thread's read-point.
 ///
 /// Threads without a read-point, and message ids that cannot be ordered against it,
@@ -12456,15 +12364,6 @@ fn unread_counts_from_read_points(threads: &[Thread]) -> HashMap<String, usize> 
     counts
 }
 
-
-#[cfg(windows)]
-pub fn tray_notification_body(mask_notifications: bool, body: &str) -> &str {
-    if mask_notifications {
-        "Bạn có thông báo mới"
-    } else {
-        body
-    }
-}
 
 impl ZaloGuiApp {
     #[cfg(windows)]
@@ -12640,11 +12539,7 @@ impl ZaloGuiApp {
     fn hides_to_tray(&self) -> bool {
         #[cfg(target_os = "linux")]
         {
-            // winit cannot hide a window on Wayland (set_visible is a no-op), so X must quit there.
-            self.settings.close_to_tray
-                && self.tray.is_some()
-                && tray::host_online()
-                && std::env::var_os("WAYLAND_DISPLAY").is_none()
+            self.settings.close_to_tray && self.tray.is_some() && tray::can_hide_window()
         }
         #[cfg(windows)]
         {
@@ -12674,25 +12569,6 @@ impl ZaloGuiApp {
     }
 }
 
-
-#[cfg(windows)]
-#[derive(Debug, PartialEq, Eq)]
-pub enum WindowsCloseAction {
-    Quit,
-    Minimize,
-    Park,
-}
-
-#[cfg(windows)]
-pub fn windows_close_action(quit: bool, close_to_tray: bool, active_call: bool) -> WindowsCloseAction {
-    if quit || !close_to_tray {
-        WindowsCloseAction::Quit
-    } else if active_call {
-        WindowsCloseAction::Minimize
-    } else {
-        WindowsCloseAction::Park
-    }
-}
 
 #[cfg(test)]
 mod tray_bubble_tests {

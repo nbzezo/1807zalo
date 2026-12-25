@@ -38,7 +38,8 @@ fn every_path_settles_and_exit_and_switch_wait() {
     let gui = src("src/gui.rs");
     assert_eq!(gui.matches("WorkerCmd::PersistThreads(").count(), 1, "only through submit_persist_batch");
     let exit = gui.split("fn on_exit(").nth(1).and_then(|r| r.split("std::process::exit(0);").next()).expect("exit");
-    assert!(exit.contains("crate::persist_queue::wait_settled("));
+    assert!(exit.contains("exit::settle_writes();"));
+    assert!(src("src/app_core/exit.rs").contains("persist_queue::wait_settled("));
     let w = src("src/app_core/worker.rs");
     let arm = w.split("WorkerCmd::PersistThreads(batch) => {").nth(1).and_then(|r| r.split("WorkerCmd::DeleteThreadLocal").next()).expect("arm");
     assert_eq!(arm.matches("note_settled(tickets)").count(), 2, "dropped or unsendable batches settle");
@@ -63,7 +64,7 @@ fn every_quit_path_goes_through_on_exit() {
     let gui = src("src/gui.rs");
     assert_eq!(gui.matches("std::process::exit(").count(), 1);
     let exit = gui.split("fn on_exit(").nth(1).expect("on_exit");
-    let wait = exit.find("crate::persist_queue::wait_settled(").expect("wait");
+    let wait = exit.find("exit::settle_writes();").expect("wait");
     let quit = exit.find("std::process::exit(0);").expect("exit");
     assert!(wait < quit);
 }

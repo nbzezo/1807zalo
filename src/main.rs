@@ -380,7 +380,7 @@ fn main() -> Result<()> {
 
         #[cfg(feature = "ui-gpui")]
         if force_gpui || !cfg!(feature = "ui-egui") {
-            return zalo_rust::gpui_ui::launch::run();
+            return zalo_rust::gpui_ui::launch::run(instance_guard.as_mut());
         }
         #[cfg(feature = "ui-egui")]
         {

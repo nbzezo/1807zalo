@@ -38,6 +38,7 @@ eframe = { version = "0.38.1", optional = true, default-features = false, featur
 egui = { version = "0.38.1", optional = true, default-features = false, features = ["monochrome_emoji_fonts"] }
 gpui = { version = "=0.3.0", optional = true, default-features = false, features = ["font-kit", "wayland", "windows-manifest", "x11"] }
 gpui-component = { version = "=1.1.0", optional = true }
+raw-window-handle = { version = "0.6", optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "tga", "qoi", "pnm"] }
 ratatui = "0.29"
 crossterm = "0.28"
@@ -72,6 +73,8 @@ sonora = "0.3"
 ksni = "0.3"
 # Not through `gpui_platform`: its web part pins a crate version that egui cannot share.
 gpui_platform_linux = { version = "=0.3.0", optional = true }
+# Hides the main window while it is in the tray, which GPUI cannot do.
+x11rb = { version = "0.13", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 # `flock` for the single-instance GUI lock (already in the tree via other crates).
@@ -161,7 +164,7 @@ default = ["ui-egui"]
 # The egui desktop window. Without a UI feature the app has only the terminal and headless modes.
 ui-egui = ["dep:eframe", "dep:egui"]
 # The GPUI desktop window that replaces egui (docs/adr/0005-gpui-frontend.md). Not usable yet.
-ui-gpui = ["dep:gpui", "dep:gpui-component", "dep:gpui_platform_linux", "dep:gpui_platform_windows"]
+ui-gpui = ["dep:gpui", "dep:gpui-component", "dep:gpui_platform_linux", "dep:gpui_platform_windows", "dep:raw-window-handle", "dep:x11rb"]
 wasm-zproto = ["dep:wasmtime"]
 
 [profile.release]

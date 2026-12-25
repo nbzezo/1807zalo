@@ -81,7 +81,7 @@ fn a_close_while_hidden_is_decided_by_the_ui_pass() {
 
 #[test]
 fn the_windows_tray_keeps_the_window_iconic_not_hidden() {
-    let tray = src("src/gui/windows_tray.rs");
+    let tray = src("src/app_core/windows_tray.rs");
     let park = between(&tray, "    fn park(&self) -> io::Result<()> {", "\n    }\n");
     let hide = park.find("ShowWindow(self.hwnd, SW_HIDE)").expect("hide first");
     let iconic = park

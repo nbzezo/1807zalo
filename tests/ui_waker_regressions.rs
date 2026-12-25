@@ -52,7 +52,7 @@ fn decoders_follow_the_texture_limit_of_the_frontend() {
 #[test]
 fn shared_code_does_not_depend_on_egui() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files: Vec<_> = ["src/call.rs", "src/media.rs", "src/single_instance.rs", "src/gui/tray.rs", "src/gui/windows_tray.rs"]
+    let mut files: Vec<_> = ["src/call.rs", "src/media.rs", "src/single_instance.rs"]
         .map(|file| root.join(file))
         .into();
     for folder in ["src/app_core", "src/ui_core"] {
@@ -67,7 +67,6 @@ fn shared_code_does_not_depend_on_egui() {
             panic!("cannot read {}", file.display());
         };
         assert!(!text.contains("egui"), "{} depends on egui", file.display());
-        let tray = file.starts_with(root.join("src/gui"));
-        assert!(tray || !text.contains("crate::gui"), "{} depends on the GUI", file.display());
+        assert!(!text.contains("crate::gui"), "{} depends on the GUI", file.display());
     }
 }

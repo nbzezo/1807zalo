@@ -52,15 +52,16 @@ Phần giao diện đồ họa gồm `src/gui.rs` và các module con phân tác
 - `src/gui/launch.rs`: Mở cửa sổ chính và chạy vòng lặp eframe. Toàn bộ `src/gui*` nằm sau tính năng build `ui-egui` (mặc định bật); `cargo build --no-default-features` cho bản chỉ có TUI, MCP, agent và API.
 - `src/gui/theme.rs`: Áp bảng màu của `src/ui_core/palette.rs` vào egui, khử răng cưa avatar và nạp font tiếng Việt/CJK/`Open Sans`.
 - `src/gui/poll_card.rs`: Thẻ hiển thị và tương tác bình chọn nhóm (Group Polls).
-- `src/gui/windows_tray.rs`: Icon & menu khay hệ thống thuần Win32 (`windows-sys`), khôi phục `WINDOWPLACEMENT` khi ẩn/hiện cửa sổ.
 - `src/gui/color_emoji.rs`: Giải mã và render bộ emoji màu Twemoji (`twemoji72.pack`).
-- `src/gui/tray.rs`: Tích hợp khay hệ thống Linux qua giao thức D-Bus StatusNotifierItem (`ksni`).
 - `src/gui/reactions_dialog.rs`: Hộp thoại chi tiết danh sách người thả cảm xúc.
 
 ### Lõi dùng chung (`src/app_core/`)
 
 Không nhắc tới egui hay `crate::gui`, để mọi giao diện dùng chung ([ADR 0005](adr/0005-gpui-frontend.md)). Ràng buộc này do luật `R3` (cấm cả việc hai giao diện gọi chéo nhau) và `tests/ui_waker_regressions.rs` kiểm tra.
 
+- `windows_tray.rs`: Icon & menu khay hệ thống thuần Win32 (`windows-sys`), khôi phục `WINDOWPLACEMENT` khi ẩn/hiện cửa sổ.
+- `tray.rs`: Tích hợp khay hệ thống Linux qua giao thức D-Bus StatusNotifierItem (`ksni`).
+- `exit.rs`: Chờ ghi xong dữ liệu sau khi cửa sổ đóng và báo người dùng nếu có phần chưa kịp lưu.
 - `worker.rs`: Định nghĩa `WorkerCmd`, luồng nền Tokio thống nhất (`spawn_session_worker`), ghi `app_settings.json` bất đồng bộ trên Windows và tải trước sticker/thumbnail.
 - `events.rs`: `GuiEvent` (kết quả gửi về giao diện) và `GuiTx` (kênh gửi, tự đánh thức giao diện qua `UiWaker` trong `waker.rs`).
 - `settings.rs`: Cài đặt của người dùng trong `app_settings.json`, theo từng tài khoản khi cần, và bảng màu sau khi áp màu tuỳ chọn.
@@ -88,6 +89,8 @@ Cùng ràng buộc với `src/app_core/`: màu, cỡ chữ, câu chữ và quy t
 Đang làm, nằm sau tính năng build `ui-gpui` (mặc định tắt); tiến độ ở `docs/IMPLEMENTATION_PROGRESS.md`. Phải giống hệt bản egui.
 
 - `launch.rs`, `shell.rs`: Mở cửa sổ chính bằng `--gpui`; view gốc giữ cài đặt và luồng sự kiện. Màn hình chưa chuyển hiện thông báo thay thế.
+- `main_window.rs`, `x11.rs`: Đóng xuống khay, hiện lại khi bấm khay hoặc mở ứng dụng lần nữa, thoát hẳn (Ctrl+Q). Trên Windows, mọi lời gọi khay nằm ngoài lượt cập nhật của GPUI.
+- `title_bar.rs`: Thanh tiêu đề tự vẽ; kích thước và lời gợi ý lấy từ `src/ui_core/title_bar.rs`.
 - `bridge.rs`: Đưa `GuiEvent` từ worker vào luồng giao diện, mỗi lượt tối đa 8 ms.
 - `theme.rs`, `text.rs`, `fonts.rs`: Bảng màu, độ phóng, bóng đổ, cỡ chữ, icon và phông người dùng chọn.
 - `components/`: Nút, ô nhập, menu, hộp thoại, toast, thẻ bình chọn và các phần dùng chung khác. Màn hình không gọi thẳng `gpui-component`.

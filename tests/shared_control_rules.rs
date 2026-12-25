@@ -1,10 +1,10 @@
-//! Rules of the shared controls that both frontends draw from: avatars, chat bubbles, toasts
-//! and poll cards.
+//! Rules of the shared controls that both frontends draw from: avatars, chat bubbles, toasts,
+//! poll cards and the title bar.
 
 use zalo_rust::poll::PollDetail;
 use zalo_rust::ui_core::poll_card::{flags_line, summary, PollCardState};
 use zalo_rust::ui_core::toast::{ToastKind, ToastLook, ToastTone};
-use zalo_rust::ui_core::{avatar, bubble};
+use zalo_rust::ui_core::{avatar, bubble, title_bar};
 
 #[test]
 fn avatar_initials_use_the_first_and_last_word() {
@@ -70,4 +70,17 @@ fn a_poll_card_shows_the_draft_over_the_saved_votes() {
     assert_eq!(state.shown_selection("1"), [2]);
     assert!(PollCardState::default().needs_fetch(0));
     assert!(!state.needs_fetch(0));
+}
+
+#[test]
+fn title_bar_hints_say_what_the_buttons_will_do() {
+    assert!(title_bar::close_hint(true).starts_with("Ẩn xuống khay hệ thống"));
+    assert!(title_bar::close_hint(false).starts_with("Đóng ứng dụng"));
+    assert_ne!(title_bar::maximize_hint(true), title_bar::maximize_hint(false));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_window_hides_only_while_a_tray_shows_the_icon() {
+    assert!(!zalo_rust::app_core::tray::can_hide_window(), "no tray was started");
 }

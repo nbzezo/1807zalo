@@ -1,8 +1,10 @@
 //! Native Windows notification-area icon and message callbacks on the GUI thread.
 
-use std::{cell::Cell, io, mem::size_of, ptr::null_mut, rc::Rc};
+use std::{cell::Cell, collections::HashSet, io, mem::size_of, ptr::null_mut, rc::Rc};
 
-use crate::app_core::UiWaker;
+use super::UiWaker;
+use crate::chat::ChatMessage;
+use crate::unread::tray_unread_message;
 use windows_sys::{
     core::w,
     Win32::{
@@ -23,7 +25,7 @@ const CLASS: windows_sys::core::PCWSTR = w!("1807zalo.NotificationArea");
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 /// A user action or lifecycle event from the Windows shell.
-pub(super) enum Action {
+pub enum Action {
     Open,
     Quit,
     ExplorerRestarted,
@@ -37,13 +39,13 @@ struct Callbacks {
 }
 
 /// Owns the icon and the hidden window that receives its callbacks.
-pub(super) struct Tray {
+pub struct Tray {
     hwnd: HWND,
     icon: HICON,
     callbacks: Rc<Callbacks>,
     parked_window: ParkedWindow,
     parked_since_ms: i64,
-    message_alerts: super::TrayMessageAlerts,
+    message_alerts: TrayMessageAlerts,
 }
 
 /// The main window stays iconic for repaint events, with an empty region to hide its minimized bar.
@@ -136,7 +138,7 @@ impl Tray {
     ///
     /// # Errors
     /// Returns an error if the callback window or shell icon cannot be created.
-    pub(super) fn new(waker: UiWaker, hwnd: usize) -> io::Result<Self> {
+    pub fn new(waker: UiWaker, hwnd: usize) -> io::Result<Self> {
         let parked_window = ParkedWindow::capture(hwnd as HWND)?;
         // SAFETY: The GUI thread owns the class and keeps callbacks alive until DestroyWindow.
         unsafe {
@@ -206,16 +208,16 @@ impl Tray {
     }
 
     /// Return the main window to its normal taskbar style and placement.
-    pub(super) fn restore_window(self) {
+    pub fn restore_window(self) {
         self.parked_window.restore();
     }
 
     /// Record eligible live delivery separately from the unread and message stores.
-    pub(super) fn record_message_alerts(
+    pub fn record_message_alerts(
         &mut self,
         account: &str,
         thread: &str,
-        messages: &[super::ChatMessage],
+        messages: &[ChatMessage],
         seen: &str,
     ) -> bool {
         self.message_alerts
@@ -223,7 +225,7 @@ impl Tray {
     }
 
     /// Reinstall the icon after Explorer has discarded its notification area.
-    pub(super) fn register(&self) -> bool {
+    pub fn register(&self) -> bool {
         let mut add_data = icon_data(self.hwnd);
         add_data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         add_data.hIcon = self.icon;
@@ -248,12 +250,12 @@ impl Tray {
     }
 
     /// Take the action queued by the shell callback.
-    pub(super) fn take_action(&self) -> Option<Action> {
+    pub fn take_action(&self) -> Option<Action> {
         self.callbacks.action.take()
     }
 
     /// Ask Windows to show a private message alert under the tray icon.
-    pub(super) fn notify(&self, body: &str) -> bool {
+    pub fn notify(&self, body: &str) -> bool {
         let mut data = icon_data(self.hwnd);
         data.uFlags = NIF_INFO;
         data.szInfoTitle = wide_text("1807zalo");
@@ -398,5 +400,60 @@ fn tray_menu(hwnd: HWND, anchor: WPARAM) -> Option<Action> {
         };
         DestroyMenu(menu);
         result
+    }
+}
+
+/// Message alerts already requested during the current stay in the tray.
+#[derive(Default)]
+struct TrayMessageAlerts {
+    delivered: HashSet<(String, String, String)>,
+}
+
+impl TrayMessageAlerts {
+    fn record(
+        &mut self,
+        account: &str,
+        thread: &str,
+        messages: &[ChatMessage],
+        seen: &str,
+        since_ms: i64,
+    ) -> bool {
+        let mut should_alert = false;
+        for message in messages.iter().filter(|message| {
+            tray_unread_message(message, seen)
+                && crate::clock::normalize_ts_ms(message.ts) >= since_ms
+        }) {
+            should_alert |= self.delivered.insert((
+                account.to_owned(),
+                thread.to_owned(),
+                message.id.clone(),
+            ));
+        }
+        should_alert
+    }
+}
+
+pub fn tray_notification_body(mask_notifications: bool, body: &str) -> &str {
+    if mask_notifications {
+        "Bạn có thông báo mới"
+    } else {
+        body
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum WindowsCloseAction {
+    Quit,
+    Minimize,
+    Park,
+}
+
+pub fn windows_close_action(quit: bool, close_to_tray: bool, active_call: bool) -> WindowsCloseAction {
+    if quit || !close_to_tray {
+        WindowsCloseAction::Quit
+    } else if active_call {
+        WindowsCloseAction::Minimize
+    } else {
+        WindowsCloseAction::Park
     }
 }

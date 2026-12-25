@@ -428,7 +428,6 @@ fn serve(listener: std::os::unix::net::UnixListener, on_show: impl Fn()) {
 }
 
 /// Ask the GUI thread to bring its window back; it picks this up in [`take_show_request`].
-#[cfg(windows)]
 pub fn request_show() {
     SHOW_REQUESTED.store(true, Ordering::Release);
 }

@@ -1,0 +1,264 @@
+//! The window's own title bar.
+
+use std::rc::Rc;
+use std::sync::{Arc, LazyLock};
+
+use gpui::accesskit::Action;
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    canvas, div, img, outline, point, px, size, AnyElement, App, BorderStyle, Bounds, ClickEvent, Decorations,
+    DispatchPhase, Entity, Hsla, Image, ImageFormat, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
+    ParentElement, PathBuilder, Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
+    WindowControlArea,
+};
+
+use super::components::press::{ClickHandler, Press};
+use super::main_window;
+use super::text::{icon, TextRoleExt};
+use super::theme::{palette, pt, pt_px, white, Palette};
+use crate::app_core::app_icon::APP_ICON_SMALL_PNG;
+use crate::ui_core::title_bar::{
+    close_hint, maximize_hint, CAPTION_WIDTH, COMPACT_BELOW, HEIGHT, MINIMIZE_HINT, THEME_HINT, TOOL_WIDTH,
+};
+use crate::ui_core::tokens::fixed;
+use crate::ui_core::type_scale::TextRole;
+use crate::ui_core::{lucide, palette::PaletteColor};
+
+/// How far the pointer moves with the button down before a click becomes a drag.
+const DRAG_START: f32 = 6.0;
+
+static LOGO: LazyLock<Arc<Image>> =
+    LazyLock::new(|| Arc::new(Image::from_bytes(ImageFormat::Png, APP_ICON_SMALL_PNG.to_vec())));
+
+#[derive(IntoElement)]
+pub(super) struct TitleBar {
+    /// Whether the close button keeps the app in the tray.
+    pub to_tray: bool,
+    pub on_theme: ClickHandler,
+    pub on_close: ClickHandler,
+}
+
+impl RenderOnce for TitleBar {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let pal = palette(cx);
+        let edge = div().absolute().inset_0().border_1().border_color(pal.border);
+        let theme_glyph = if pal.is_dark { lucide::SUN } else { lucide::MOON };
+        let theme = Press::new("title-theme", THEME_HINT)
+            .tooltip(Some(THEME_HINT.into()))
+            .radius(0.0)
+            .on_click(Some(self.on_theme))
+            .render(window, cx)
+            .justify_center()
+            .h_full()
+            .w(pt(TOOL_WIDTH))
+            .text_color(pal.text_muted)
+            .hover(|style| style.bg(pal.bg_hover).text_color(pal.text_primary))
+            .child(icon(theme_glyph, 13.5));
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .w_full()
+            .h(pt(HEIGHT))
+            .bg(pal.bg_app)
+            .child(edge)
+            .child(drag_area(&pal, window, cx))
+            .child(theme)
+            .when(draws_buttons(window), |bar| {
+                bar.children(window_buttons(self.to_tray, self.on_close, &pal, window, cx))
+            })
+    }
+}
+
+/// A window manager that draws its own title bar also draws the window buttons.
+fn draws_buttons(window: &Window) -> bool {
+    cfg!(windows) || matches!(window.window_decorations(), Decorations::Client { .. })
+}
+
+/// Logo and name; dragging here moves the window and a double click maximizes it. Windows does both
+/// itself in an area marked as a caption.
+fn drag_area(pal: &Palette, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    let compact = window.viewport_size().width < pt_px(COMPACT_BELOW, window);
+    let area = div()
+        .id("title-drag")
+        .flex()
+        .flex_1()
+        .items_center()
+        .min_w_0()
+        .h_full()
+        .pl(pt(12.0))
+        .child(img(LOGO.clone()).flex_none().size(pt(20.0)))
+        .child(
+            div()
+                .pl(pt(14.0))
+                .flex_none()
+                .role_text(TextRole::Body)
+                .strong()
+                .text_color(pal.text_primary)
+                .child("1807zalo"),
+        )
+        .when(!compact, |area| {
+            area.child(
+                div()
+                    .pl(pt(12.0))
+                    .flex_none()
+                    .role_text(TextRole::Label)
+                    .text_color(pal.text_secondary)
+                    .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+            )
+        })
+        .window_control_area(WindowControlArea::Drag);
+    if cfg!(windows) {
+        return area;
+    }
+    let held = window.use_keyed_state("title-held", cx, |_, _| None::<Point<Pixels>>);
+    let pressed = held.clone();
+    area.child(move_when_dragged(held)).on_mouse_down(MouseButton::Left, move |event, window, cx| {
+        pressed.update(cx, |held, _| *held = (event.click_count == 1).then_some(event.position));
+        if event.click_count == 2 {
+            main_window::toggle_maximized(window, cx);
+        }
+    })
+}
+
+/// Moves the window once the pointer is dragged away from `held`, where the button went down. It
+/// listens on the whole window: a quick drag leaves the bar with its first step.
+fn move_when_dragged(held: Entity<Option<Point<Pixels>>>) -> impl IntoElement {
+    let follow = canvas(
+        |_, _, _| (),
+        move |_, (), window, _| {
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                let Some(from) = *held.read(cx) else { return };
+                let dragging = event.pressed_button == Some(MouseButton::Left);
+                if phase != DispatchPhase::Capture || (dragging && !dragged(from, event.position, window)) {
+                    return;
+                }
+                held.update(cx, |held, _| *held = None);
+                if dragging {
+                    window.start_window_move();
+                }
+            });
+        },
+    );
+    follow.absolute().size_0()
+}
+
+/// Whether the pointer moved further than a click may wobble.
+fn dragged(from: Point<Pixels>, to: Point<Pixels>, window: &Window) -> bool {
+    (to - from).magnitude() > f64::from(f32::from(pt_px(DRAG_START, window)))
+}
+
+fn window_buttons(
+    to_tray: bool,
+    on_close: ClickHandler,
+    pal: &Palette,
+    window: &mut Window,
+    cx: &mut App,
+) -> [AnyElement; 4] {
+    let maximized = window.is_maximized();
+    let divider =
+        div().flex().flex_none().justify_center().w(pt(11.0)).child(div().w(pt(1.0)).h(pt(14.0)).bg(pal.border));
+    let minimize = Caption { area: WindowControlArea::Min, hint: MINIMIZE_HINT, maximized };
+    let maximize = Caption { area: WindowControlArea::Max, hint: maximize_hint(maximized), maximized };
+    let close = Caption { area: WindowControlArea::Close, hint: close_hint(to_tray), maximized };
+    [
+        divider.into_any_element(),
+        minimize.render(Rc::new(|_, window, _| window.minimize_window()), pal, window, cx),
+        maximize.render(Rc::new(|_, window, cx| main_window::toggle_maximized(window, cx)), pal, window, cx),
+        close.render(on_close, pal, window, cx),
+    ]
+}
+
+fn close_fill() -> Hsla {
+    let [r, g, b] = fixed::WINDOW_CLOSE_HOVER_WIN;
+    Hsla::from_rgba([r, g, b, 255])
+}
+
+struct Caption {
+    area: WindowControlArea,
+    hint: &'static str,
+    maximized: bool,
+}
+
+impl Caption {
+    /// Windows acts on mouse clicks in these areas by itself. A screen reader's click must not be
+    /// taken for one of those.
+    fn render(self, run: ClickHandler, pal: &Palette, window: &mut Window, cx: &mut App) -> AnyElement {
+        let id = match self.area {
+            WindowControlArea::Min => "title-minimize",
+            WindowControlArea::Max => "title-maximize",
+            _ => "title-close",
+        };
+        let (fill, ink) = match self.area {
+            WindowControlArea::Close => (close_fill(), white()),
+            _ => (pal.bg_hover, pal.text_primary),
+        };
+        let invoke = run.clone();
+        let click: ClickHandler = Rc::new(move |event: &ClickEvent, window, cx| {
+            let handled_by_windows = cfg!(windows) && matches!(event, ClickEvent::Mouse(_));
+            if !handled_by_windows {
+                run(event, window, cx);
+            }
+        });
+        let button = Press::new(id, self.hint)
+            .tooltip(Some(SharedString::from(self.hint)))
+            .radius(0.0)
+            .on_click(Some(click))
+            .render(window, cx);
+        button
+            .window_control_area(self.area)
+            .on_a11y_action(Action::Click, move |_, window, cx| invoke(&ClickEvent::default(), window, cx))
+            .cursor_default()
+            .justify_center()
+            .h_full()
+            .w(pt(CAPTION_WIDTH))
+            .text_color(pal.text_secondary)
+            .hover(|style| style.bg(fill).text_color(ink))
+            .child(glyph(self.area, self.maximized))
+            .into_any_element()
+    }
+}
+
+/// Mark of a window button, in the text color of the button around it.
+fn glyph(area: WindowControlArea, maximized: bool) -> impl IntoElement {
+    let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        let color = window.text_style().color;
+        let unit = pt_px(1.0, window);
+        let at = |x: f32, y: f32| bounds.center() + point(unit * x, unit * y);
+        match area {
+            WindowControlArea::Min => line(&[at(-5.0, 0.0), at(5.0, 0.0)], unit * 1.4, color, window),
+            WindowControlArea::Max if maximized => {
+                // The window behind shows only where the one in front does not cover it.
+                let behind = [at(-2.7, -2.7), at(-2.7, -5.1), at(5.1, -5.1), at(5.1, 2.7), at(2.7, 2.7)];
+                line(&behind, unit * 1.25, color, window);
+                square(at(-1.2, 1.2), unit * 7.8, unit * 1.25, color, window);
+            }
+            WindowControlArea::Max => square(at(0.0, 0.0), unit * 9.5, unit * 1.3, color, window),
+            _ => {
+                line(&[at(-4.6, -4.6), at(4.6, 4.6)], unit * 1.4, color, window);
+                line(&[at(4.6, -4.6), at(-4.6, 4.6)], unit * 1.4, color, window);
+            }
+        }
+    };
+    canvas(|_, _, _| (), paint).size_full()
+}
+
+fn line(points: &[Point<Pixels>], width: Pixels, color: Hsla, window: &mut Window) {
+    let mut path = PathBuilder::stroke(width);
+    if let Some((first, rest)) = points.split_first() {
+        path.move_to(*first);
+        rest.iter().for_each(|point| path.line_to(*point));
+    }
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
+/// Outline whose stroke straddles the square's edge.
+fn square(center: Point<Pixels>, side: Pixels, width: Pixels, color: Hsla, window: &mut Window) {
+    let outer = side + width;
+    let bounds = Bounds::centered_at(center, size(outer, outer));
+    let frame = outline(bounds, color, BorderStyle::Solid).corner_radii(px(1.0)).border_widths(width);
+    window.paint_quad(frame);
+}

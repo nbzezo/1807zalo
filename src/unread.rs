@@ -897,3 +897,13 @@ pub fn classify_message_mention(message: &ChatMessage, account: &str) -> Mention
         MentionDetection::NoMention
     }
 }
+
+/// Whether `message` is news to somebody who read the conversation up to `seen`.
+pub fn tray_unread_message(message: &crate::chat::ChatMessage, seen: &str) -> bool {
+    !message.id.is_empty()
+        && !message.is_outgoing
+        && message.kind != crate::message_model::MessageKind::System
+        && message.unread_policy.counts_unread()
+        && (seen.is_empty()
+            || compare_ids(&message.id, seen) == Some(std::cmp::Ordering::Greater))
+}

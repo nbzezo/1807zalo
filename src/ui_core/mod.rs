@@ -22,6 +22,7 @@ pub mod settings_search;
 pub mod task_board;
 pub mod task_quick_add;
 pub(crate) mod thread_visibility;
+pub mod title_bar;
 pub mod toast;
 pub mod tokens;
 pub mod type_scale;

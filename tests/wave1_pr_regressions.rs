@@ -200,7 +200,7 @@ fn pr174_mention_fallback_keeps_5_word_vietnamese_names_without_wire_data() {
 #[cfg(windows)]
 #[test]
 fn pr213_tray_masking_and_windows_close_action() {
-    use zalo_rust::gui::{tray_notification_body, windows_close_action, WindowsCloseAction};
+    use zalo_rust::app_core::windows_tray::{tray_notification_body, windows_close_action, WindowsCloseAction};
 
     assert_eq!(
         tray_notification_body(true, "Nội dung bí mật"),

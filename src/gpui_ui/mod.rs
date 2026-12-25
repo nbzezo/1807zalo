@@ -3,11 +3,17 @@
 
 pub mod bridge;
 pub mod components;
+mod main_window;
 pub mod fonts;
 pub mod launch;
 mod shell;
 pub mod text;
 pub mod theme;
+mod title_bar;
+#[cfg(windows)]
+mod win32;
+#[cfg(target_os = "linux")]
+mod x11;
 
 use std::rc::Rc;
 

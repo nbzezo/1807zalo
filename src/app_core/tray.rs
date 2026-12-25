@@ -27,6 +27,12 @@ pub fn host_online() -> bool {
     HOST_ONLINE.load(Ordering::Acquire)
 }
 
+/// Whether closing the window may hide it. A hidden window cannot be shown again through winit on
+/// Wayland (`set_visible` is a no-op), so closing quits there.
+pub fn can_hide_window() -> bool {
+    host_online() && std::env::var_os("WAYLAND_DISPLAY").is_none()
+}
+
 /// UI-side handle; dropping it shuts the tray thread down.
 pub struct TrayHandle {
     tx: mpsc::UnboundedSender<usize>,
@@ -67,15 +73,13 @@ pub fn spawn(
                     show_window: Box::new(show_window),
                     close_window: Box::new(close_window),
                 };
-                // `assume_sni_available` keeps the service alive when the tray host (e.g. the
-                // GNOME AppIndicator extension) starts after us or is restarted.
+                // The service outlives a tray host (e.g. the GNOME AppIndicator extension) that starts
+                // late or restarts. `spawn` calls `watcher_offline` at once when there is none.
+                HOST_ONLINE.store(true, Ordering::Release);
                 let handle = match tray.assume_sni_available(true).spawn().await {
-                    Ok(handle) => {
-                        // `watcher_offline` flips this back when no host is running.
-                        HOST_ONLINE.store(true, Ordering::Release);
-                        handle
-                    }
+                    Ok(handle) => handle,
                     Err(err) => {
+                        HOST_ONLINE.store(false, Ordering::Release);
                         crate::logger::log_error("gui::tray::spawn", &err.to_string());
                         return;
                     }
@@ -195,7 +199,7 @@ impl ksni::Tray for AppTray {
 }
 
 fn render_icons() -> TrayIcons {
-    let base = image::load_from_memory(crate::gui::theme::APP_ICON_SMALL_PNG)
+    let base = image::load_from_memory(super::app_icon::APP_ICON_SMALL_PNG)
         .map(|img| img.into_rgba8())
         .ok();
     let render = |with_dot: bool| -> Vec<ksni::Icon> {

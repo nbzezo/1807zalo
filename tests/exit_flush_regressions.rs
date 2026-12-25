@@ -29,16 +29,15 @@ fn on_exit_checks_both_queues_and_warns() {
         .replace("\r\n", "\n");
     let start = gui.find("    fn on_exit(").unwrap();
     let end = start + gui[start..].find("std::process::exit(0);").unwrap();
-    let exit = &gui[start..end];
-    let settled = exit.find("let threads_settled = crate::persist_queue::wait_settled(").unwrap();
-    let flushed = exit.find("let jobs_flushed = crate::store_jobs::shared().flush(").unwrap();
+    assert!(gui[start..end].contains("exit::settle_writes();"));
+    let exit = include_str!("../src/app_core/exit.rs").replace("\r\n", "\n");
+    let settled = exit.find("let threads_settled = persist_queue::wait_settled(").unwrap();
+    let flushed = exit.find("let jobs_flushed = store_jobs::shared().flush(").unwrap();
     assert!(settled < flushed, "thread writes settle first: they may submit store jobs");
-    assert!(exit.contains("if let Some(line) = crate::store_jobs::exit_report(threads_settled, jobs_flushed) {"));
+    assert!(exit.contains("if let Some(line) = store_jobs::exit_report(threads_settled, jobs_flushed) {"));
     assert!(exit.contains("crate::logger::log_error(\"gui::exit\", line);"));
-    assert!(exit.contains("warn_unsaved_on_exit(crate::store_jobs::EXIT_UNSAVED_TEXT);"));
-    assert!(!exit.contains("crate::store_jobs::shared().flush(std::time::Duration::from_secs(2));"), "the flush result is no longer dropped");
-    assert!(gui.contains("warn_on_exit(crate::store_jobs::EXIT_UNSAVED_TITLE, text);"));
-    let warn = &gui[gui.find("fn warn_on_exit(").unwrap()..];
+    assert!(exit.contains("warn(store_jobs::EXIT_UNSAVED_TITLE, store_jobs::EXIT_UNSAVED_TEXT);"));
+    let warn = &exit[exit.find("pub fn warn(").unwrap()..];
     let warn = &warn[..warn.find("\n}\n").unwrap()];
     assert!(warn.contains("MessageBoxW(") && warn.contains("MB_ICONWARNING") && warn.contains("eprintln!(\"{text}\")"));
 }
