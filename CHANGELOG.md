@@ -5,9 +5,13 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.28.2] - 2026-12-25
+
 ### Sửa lỗi
 
 - **Đã đọc trên ứng dụng nhưng điện thoại vẫn báo chưa đọc**: Ứng dụng nay báo "đã xem" lên Zalo cho cả tin đến khi hội thoại đang mở, và khi mở hội thoại từ phím tắt, thông báo hay tìm kiếm; trước đây chỉ báo khi bấm vào danh sách. Xác nhận cũng gửi đúng mã tin và được gửi lại khi lỗi. Nếu bật **Không gửi trạng thái "Đã xem"** thì điện thoại vẫn giữ trạng thái chưa đọc.
+- **Ứng dụng tắt hẳn sau khi cập nhật**: Bản mới nay tự mở lại sau khi bản cũ đóng xong. Nếu không mở được trên Windows, tệp chạy của bản cũ được khôi phục.
+- **Tin bạn gửi trong nhóm hiện "đã xem" sai**: Thông báo có người vào, rời hoặc bị mời khỏi nhóm không còn làm các tin trước đó chuyển sang "đã xem", không kích hoạt cảnh báo từ khóa và giữ đúng thời gian.
 
 ## [0.28.1] - 2026-12-24
 
