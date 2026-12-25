@@ -5,6 +5,11 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Cải tiến
+
+- **Biết khi nào đã hết tin lưu trên máy**: Trong chat 1-1, khi đã hiện mọi tin có trên máy, đầu hội thoại ghi rõ điều đó và có lối tắt để lấy tin cũ hơn từ điện thoại hoặc Zalo PC.
+- **Nút "Tải thêm tin nhắn cũ" giải thích đúng hơn**: Chú thích nay nói rõ ứng dụng đọc tin trên máy trước, hết mới tải từ Zalo.
+
 ### Sửa lỗi
 
 - **Mất một đoạn tin nhắn khi bấm "Tải thêm tin nhắn cũ"**: Sau khi chuyển sang hội thoại khác rồi quay lại, nút này có thể nhảy qua một đoạn ở giữa dù tin vẫn còn trên máy. Nay tin được tải lại liền mạch.

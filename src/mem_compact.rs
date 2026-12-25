@@ -285,7 +285,9 @@ impl CompressedTextCache {
 
 /// Trim inactive threads to at most `max_inactive_msgs` newest messages in RAM and shrink
 /// their backing vectors. Returns the IDs of trimmed threads so callers can clear
-/// `history_reached_start` and reload older pages from SQLite on demand.
+/// `history_reached_start` and reload older pages from SQLite on demand. Each trim is recorded in
+/// [`crate::history_coverage`]: the history worker's cursor lies below the dropped rows, so paging
+/// from it would skip them.
 pub fn trim_inactive_threads(
     threads: &mut [crate::chat::Thread],
     active_thread_id: Option<&str>,
@@ -300,7 +302,6 @@ pub fn trim_inactive_threads(
             let drop_count = thread.messages.len() - max_inactive_msgs;
             thread.messages.drain(..drop_count);
             thread.messages.shrink_to_fit();
-            // The history worker's cursor lies below the dropped rows; paging from it would skip them.
             crate::history_coverage::note_changed(&thread.id);
             trimmed_ids.push(thread.id.clone());
         } else if thread.messages.capacity() > max_inactive_msgs.saturating_mul(2).max(64) {
