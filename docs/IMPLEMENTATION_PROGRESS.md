@@ -29,6 +29,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S5.6 | Menu chuột phải của tin nhắn, thanh cảm xúc khi rê chuột, bảng chọn cảm xúc, dịch tin và sao chép chữ/ảnh trên GPUI. Nội dung menu và vị trí thanh dùng chung với egui | Xong 25/12/2026 |
 | S5.7 | Bôi đen chữ trong tin nhắn bằng chuột trên GPUI: kéo qua nhiều tin, nhấp đúp chọn từ, nhấp ba chọn dòng, Shift nối thêm, Ctrl+C sao chép, Esc bỏ chọn | Xong 25/12/2026 |
 | S5.8 | Tìm tin nhắn trong hội thoại trên GPUI (Ctrl+F hoặc nút kính lúp), gồm cả tin cũ lưu trên máy; bấm tin tìm được ở danh sách bên trái thì nhảy tới đúng tin. Cách tìm và chữ dùng chung với egui | Xong 25/12/2026 |
+| S5.9 | Chuyển vào lõi dùng chung các bước lọc trước khi nhận tin: bỏ gói tin của tài khoản hoặc lượt cũ, giữ gói tin khi đang đổi tài khoản, bỏ tin đã xoá, giữ hội thoại đang chờ xoá, ghi xuống máy. egui dùng luôn | Xong 25/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -90,7 +91,7 @@ Ghi nhớ cho phiên sau:
 - S7: từ màn hình chính còn thiếu menu tài khoản, đồng bộ, cài đặt, tra số điện thoại, quản lý thư mục và phân loại (`WorkspaceEvent::Missing`). S8: số việc quá hạn trên nút Công việc.
 - `InputState::set_value` không phát `InputEvent::Change`; muốn theo dõi chữ trong ô nhập thì `observe` rồi so chữ, như `Workspace`.
 - S10: khi mở rộng từ khung hẹp, egui trên Windows kéo cửa sổ vào trong màn hình nếu tràn mép; GPUI mới chỉ đổi kích thước.
-- S5: GPUI nhận tin bằng `ThreadDataState::merge_batch` (`app_core/model/delivery.rs`) và các hàm trong `app_core/model/messages.rs`; việc còn lại sau khi gộp nằm trong `Merged`. Trước khi nhận tin thật phải dời nốt khỏi `src/gui.rs`: bước bỏ gói tin của tài khoản hoặc lượt cũ (`handle_events`), lọc tin đã xoá (`drop_tombstoned`, `active_tombstones`), giữ hội thoại đang chờ xoá (`without_pending_deletes`) và ghi xuống máy (`persist_planned`).
+- S5: GPUI nhận tin bằng `ThreadDataState::merge_batch` (`app_core/model/delivery.rs`) và các hàm trong `app_core/model/messages.rs`; việc còn lại sau khi gộp nằm trong `Merged`. Lọc gói tin, tin đã xoá, hội thoại đang chờ xoá và ghi xuống máy ở `app_core/model/arrivals.rs` (`admit`, `DeleteMarks`, `hold_deleting`, `save_threads`).
 - S6: Esc trong lúc bộ gõ đang ghép chữ không được đóng lớp nổi.
 - S7: phần nhập mật mã trong Cài đặt vẫn ở `AppLockUiState` của egui; nút khoá trên thanh tiêu đề GPUI mới chỉ khoá, chưa mở được hộp thoại đặt mật mã.
 - S5: bỏ chế độ chỉ đăng nhập của worker thì `Shell` phải xử lý thêm lời mời khôi phục bản sao lưu sau khi đăng nhập (`OfferRestore`).

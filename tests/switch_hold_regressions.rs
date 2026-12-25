@@ -44,9 +44,7 @@ fn gui() -> String {
 #[test]
 fn gui_holds_during_switch_and_replays_only_when_the_switch_did_not_happen() {
     let g = gui();
-    let hold_at = g.find("self.acct.thread_data.switch_held.push(event);").expect("batches are held");
-    let match_at = g.find("let event_matches_active = !self.account_switch_in_flight").expect("drop check");
-    assert!(hold_at < match_at, "held before the in-flight check drops them");
+    assert!(g.contains("Admitted::Hold(event) => {\n                    self.acct.thread_data.switch_held.push(event);"));
     let failed = g.split("GuiEvent::AccountSwitchFailed { message, current } => {").nth(1).expect("failed arm");
     let failed = &failed[..failed.find("GuiEvent::AccountSwitched {\n                uin,").expect("next arm")];
     assert!(failed.contains("if !self.account_switch_in_flight {\n                    self.replay_switch_held();"));
@@ -54,5 +52,4 @@ fn gui_holds_during_switch_and_replays_only_when_the_switch_did_not_happen() {
     let stale_end = switched.find("return EventFlow::Next;\n                }").expect("stale branch");
     assert!(switched[..stale_end].contains("self.replay_switch_held();"), "a stale success keeps the shown account");
     assert!(switched[stale_end..stale_end + 120].contains("self.acct.thread_data.switch_held.clear();"), "a real switch discards them");
-    assert!(g.contains("fn held_batch_owner(event: &GuiEvent)"));
 }

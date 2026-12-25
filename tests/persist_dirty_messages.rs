@@ -356,13 +356,15 @@ fn the_reconciling_write_repairs_rows_the_store_lost() {
 #[test]
 fn gui_and_worker_wire_the_ledger_and_the_retry() {
     let gui = std::fs::read_to_string("src/gui.rs").unwrap();
-    let persist = gui.split("fn persist_threads_async(&mut self)").nth(1).expect("persist fn");
-    let persist = persist.split("fn persist_thread(").next().expect("persist body");
-    let plan = persist.find("persist_ledger").expect("the ledger plans the batch");
+    let arrivals = std::fs::read_to_string("src/app_core/model/arrivals.rs").unwrap();
+    let persist = arrivals.split("pub fn save_threads(").nth(1).expect("save fn");
+    let plan = persist.find("ledger.plan_now(").expect("the ledger plans the batch");
     let submit = persist.find("submit_persist_batch(batch)").expect("submit");
     let commit = persist.find(".commit(").expect("commit");
     assert!(plan < submit && submit < commit, "fingerprints are remembered only after the queue took the batch");
     assert!(persist.contains("if submit_persist_batch(batch)"));
+    let planned = gui.split("fn persist_planned(").nth(1).expect("persist fn");
+    assert!(planned[..500].contains("arrivals::save_threads(&mut self.persist_ledger,"));
 
     let reset = gui.split("fn reset_account_scoped_state").nth(1).expect("reset");
     assert!(reset[..reset.find("\n    }\n").unwrap_or(reset.len())].contains("persist_ledger.reset()"));

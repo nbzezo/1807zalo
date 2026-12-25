@@ -102,3 +102,8 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Nguyên nhân: ứng dụng nhớ là đã tìm chữ này rồi nên không đọc lại, dù kết quả cũ đã bị bỏ.
   - Vị trí: `InChatDbSearch::reset` trong `src/in_chat_db_search.rs`.
   - Trạng thái: **đã sửa** 25/12/2026.
+- [x] **"Tải thêm tin nhắn cũ" nhảy qua một đoạn tin ở giữa** (ghi 25/12/2026, S5.9)
+  - Hiện tượng: mở hội thoại dài, sang hội thoại khác, quay lại rồi bấm "Tải thêm tin nhắn cũ" thì thiếu một đoạn tin. Tin vẫn còn trên máy, chỉ không hiện.
+  - Nguyên nhân: khi rời hội thoại, ứng dụng chỉ giữ 80 tin mới nhất trong bộ nhớ nhưng không báo cho phần đọc lịch sử, nên nó đọc tiếp từ dưới đoạn vừa bỏ.
+  - Vị trí: `trim_inactive_threads` trong `src/mem_compact.rs`, egui và GPUI dùng chung.
+  - Trạng thái: **đã sửa** ở nhánh này từ S5.5 (25/12/2026), S5.9 thêm test riêng. v0.28.3 và v0.29.0-beta.1 còn lỗi. Bản sửa cho `main` nằm ở nhánh `claude/kind-turing-9ye13t`, chưa gộp; khi đồng bộ có thể trùng một dòng.

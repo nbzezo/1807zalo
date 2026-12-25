@@ -25,6 +25,7 @@ use crate::app_core::textures::{backup_media_scope, set_backup_media_scope};
 use crate::app_core::ami_stickers::{AMI_FAT_CAT_CATE_ID, AMI_FAT_CAT_ITEMS};
 use crate::app_core::desktop::*;
 use crate::app_core::settings::{format_simple_tray_notification, AppSettings, ChatFolder, TrayBubbleMode};
+use crate::app_core::model::arrivals::{self, Admitted, Turn};
 use crate::app_core::model::inbox::{self, startup_selected_thread_index, Inbox, ListCache, ListQuery, ThreadFilter};
 use crate::app_core::model::lock::LockModel;
 use crate::app_core::model::login::{self as login_model, LoginModel, LoginTab, QrVisualState, REQUESTING_QR};
@@ -1179,109 +1180,12 @@ pub(crate) struct EditingMessage {
     /// Tags of `draft`, put back with it.
     pub draft_tags: Vec<mention_draft::Tag>,
 }
-/// Events that merge message data into `threads`; their handling is timed as `merge`.
-/// Fold the live batch `next` into `into` when both are raw `LiveThreadsUpdated` of the same
-/// account turn and every conversation of `next` is already listed under its exact id
-/// (`listed`), and return `None`. Otherwise `next` is handed back unchanged.
-///
-/// The id rule keeps a folded pass equal to handling the batches one by one: a batch with a new
-/// or aliased conversation would reach the alias and new-thread branches of the merge, whose
-/// outcome depends on the ids of the whole batch (`update_ids`), so it is never folded.
-pub fn fold_live_batch(
-    into: &mut GuiEvent,
-    next: GuiEvent,
-    listed: impl Fn(&str) -> bool,
-) -> Option<GuiEvent> {
-    let GuiEvent::LiveThreadsUpdated {
-        account,
-        epoch,
-        threads,
-    } = into
-    else {
-        return Some(next);
-    };
-    if !live_batch_is_listed(threads, &listed) {
-        return Some(next);
-    }
-    match next {
-        GuiEvent::LiveThreadsUpdated {
-            account: next_account,
-            epoch: next_epoch,
-            threads: more,
-        } if next_account == *account
-            && next_epoch == *epoch
-            && live_batch_is_listed(&more, &listed) =>
-        {
-            threads.extend(more);
-            None
-        }
-        other => Some(other),
-    }
-}
-
-fn live_batch_is_listed(threads: &[Thread], listed: &impl Fn(&str) -> bool) -> bool {
-    threads
-        .iter()
-        .all(|t| !t.id.is_empty() && t.id != "0" && listed(&t.id))
-}
-
-fn is_thread_merge_event(event: &GuiEvent) -> bool {
-    matches!(
-        event,
-        GuiEvent::ThreadsUpdated { .. }
-            | GuiEvent::LiveThreadsUpdated { .. }
-            | GuiEvent::HistoryThreadsLoaded { .. }
-            | GuiEvent::StartupThreadsLoaded { .. }
-            | GuiEvent::SyncThreadsUpdated { .. }
-            | GuiEvent::LocalHistoryLoaded { .. }
-            | GuiEvent::AroundMessageLoaded { .. }
-    )
-}
-
 /// The key of a draft recovery: the send's client id, or the thread for a send without one.
 fn recovery_key(client_id: &str, thread_id: &str) -> String {
     if client_id.is_empty() {
         format!("~{thread_id}")
     } else {
         client_id.to_owned()
-    }
-}
-
-/// Events that change loaded messages; each bumps the open conversation's data version.
-fn changes_message_data(event: &GuiEvent) -> bool {
-    is_thread_merge_event(event)
-        || matches!(
-            event,
-            GuiEvent::MessageSent { .. }
-                | GuiEvent::AttachmentSent { .. }
-                | GuiEvent::StickerSent { .. }
-                | GuiEvent::QuoteSent { .. }
-                | GuiEvent::SendFailed { .. }
-                | GuiEvent::MessageDeleted { .. }
-                | GuiEvent::MessageRecalled { .. }
-                | GuiEvent::MessageEdited { .. }
-                | GuiEvent::EditFailed { stage: crate::message_edit::EditFailStage::ResendFailed, .. }
-                | GuiEvent::MessageTranslated { .. }
-                | GuiEvent::MessagePinResult { .. }
-                | GuiEvent::Reacted { .. }
-                | GuiEvent::ReactionEventsReceived(..)
-                | GuiEvent::VanishExpired { .. }
-                | GuiEvent::BackupImportFinished { .. }
-                | GuiEvent::HistoryImportFinished { .. }
-                | GuiEvent::LocalDataWiped
-                | GuiEvent::AccountSwitched { .. }
-        )
-}
-
-/// Account and epoch of a thread batch that an account switch holds (see [`crate::switch_hold`]).
-fn held_batch_owner(event: &GuiEvent) -> Option<(&str, u64)> {
-    match event {
-        GuiEvent::StartupThreadsLoaded { account, epoch, .. }
-        | GuiEvent::SyncThreadsUpdated { account, epoch, .. }
-        | GuiEvent::ThreadsUpdated { account, epoch, .. }
-        | GuiEvent::LiveThreadsUpdated { account, epoch, .. } => Some((account.as_str(), *epoch)),
-        GuiEvent::HistoryThreadsLoaded { account_uin, epoch, .. } => Some((account_uin.as_str(), *epoch)),
-        _ => None,
     }
 }
 
@@ -1715,7 +1619,7 @@ pub struct ZaloGuiApp {
     next_clear_op: u64,
     /// Delete marks of the active account (`(uin, epoch)` they were loaded for), mirroring the
     /// SQLite triggers so deleted messages never come back into RAM.
-    tombstones: (Option<(String, u64)>, crate::tombstone::Tombstones),
+    delete_marks: arrivals::DeleteMarks,
     /// Board pin calls in flight, one per message.
     pin_tracker: crate::pin_pending::PinTracker,
     /// Xem trước tài liệu (session-only): msg_id → text đã trích.
@@ -2130,7 +2034,7 @@ impl ZaloGuiApp {
             local_wipe_pending: false,
             next_thread_delete_op: 0,
             next_clear_op: 0,
-            tombstones: (None, crate::tombstone::Tombstones::default()),
+            delete_marks: arrivals::DeleteMarks::default(),
             pin_tracker: crate::pin_pending::PinTracker::default(),
             doc_previews: crate::mem_compact::CompressedTextCache::new(32, 1024 * 1024),
             memory_compact_ticks: 0,
@@ -3859,54 +3763,16 @@ impl ZaloGuiApp {
     ///
     /// Deleted messages (see [`crate::tombstone`]) are dropped first, so neither the list nor a
     /// held copy ever gets them back.
-    fn without_pending_deletes(&mut self, mut threads: Vec<Thread>) -> Vec<Thread> {
-        self.drop_tombstoned(&mut threads);
-        if self.acct.dialogs.pending_thread_deletes.is_empty() {
-            return threads;
-        }
-        let mut kept = Vec::with_capacity(threads.len());
-        for thread in threads {
-            match self.acct.dialogs.pending_thread_deletes.values_mut().find(|p| p.thread.id == thread.id) {
-                Some(pending) => crate::thread_delete::fold_incoming(&mut pending.thread, thread),
-                None => kept.push(thread),
-            }
-        }
-        kept
-    }
-
-    /// Delete marks of the active account, loaded from its database once per activation.
-    fn active_tombstones(&mut self) -> &crate::tombstone::Tombstones {
-        let key = (self.user_uin.clone(), self.active_account_epoch);
-        if self.tombstones.0.as_ref() != Some(&key) {
-            let path = crate::store::db_path_for_account(&self.user_uin);
-            let loaded = if self.user_uin.is_empty() || !std::path::Path::new(&path).exists() {
-                crate::tombstone::Tombstones::default()
-            } else {
-                match crate::store::MessageStore::open_read_only(&path).and_then(|s| s.tombstones()) {
-                    Ok(t) => t,
-                    Err(e) => {
-                        crate::logger::log_error("tombstones", &format!("load failed: {e}"));
-                        crate::tombstone::Tombstones::default()
-                    }
-                }
-            };
-            self.tombstones = (Some(key), loaded);
-        }
-        &self.tombstones.1
+    fn admit_batch(&mut self, batch: &mut Vec<Thread>) {
+        self.drop_deleted(batch);
+        let deleting = self.acct.dialogs.pending_thread_deletes.values_mut();
+        arrivals::hold_deleting(batch, deleting.map(|pending| &mut pending.thread));
     }
 
     /// Drop deleted messages (and closed conversations the list does not show) from a batch.
-    fn drop_tombstoned(&mut self, threads: &mut Vec<Thread>) {
-        if self.active_tombstones().is_empty() {
-            return;
-        }
-        let shown: HashSet<String> = self.acct.thread_data.threads.iter().map(|t| t.id.clone()).collect();
-        let dropped = self
-            .active_tombstones()
-            .filter_batch(threads, |id| shown.contains(id));
-        if dropped > 0 {
-            crate::logger::log_sync(&format!("tombstones: dropped {dropped} deleted messages from a batch"));
-        }
+    fn drop_deleted(&mut self, batch: &mut Vec<Thread>) {
+        self.delete_marks.load(&self.user_uin, self.active_account_epoch);
+        self.delete_marks.drop_deleted(batch, &self.acct.thread_data.threads);
     }
 
     /// Fold in the marks of a finished delete, then drop what they cover from the list.
@@ -3914,20 +3780,8 @@ impl ZaloGuiApp {
         if record.thread_ids.is_empty() && record.keys.is_empty() {
             return;
         }
-        self.active_tombstones();
-        self.tombstones.1.absorb(record);
-        let marks = &self.tombstones.1;
-        let mut changed = false;
-        for t in self.acct.thread_data.threads.iter_mut().filter(|t| record.thread_ids.contains(&t.id)) {
-            let before = t.messages.len();
-            let id = t.id.clone();
-            t.messages.retain(|m| marks.admits_message(&id, m));
-            if t.messages.len() != before {
-                crate::tombstone::rebuild_preview(t);
-                crate::history_coverage::note_changed(&t.id);
-                changed = true;
-            }
-        }
+        self.delete_marks.load(&self.user_uin, self.active_account_epoch);
+        let changed = self.delete_marks.absorb(record, &mut self.acct.thread_data.threads);
         if changed {
             self.chat_data_version.bump();
         }
@@ -4122,35 +3976,19 @@ impl ZaloGuiApp {
         self.open_message(thread_id, msg_id.to_string(), None, 5);
     }
 
-    /// Hand the worker's poll timer the thread ids/names it maps incoming messages onto.
-    fn publish_known_threads(&self) {
-        if let Ok(mut known) = KNOWN_THREADS.lock() {
-            *known = (
-                self.user_uin.clone(),
-                self.active_account_epoch,
-                self.acct.thread_data.threads
-                    .iter()
-                    .map(|t| (t.id.clone(), t.name.clone(), t.is_group))
-                    .collect(),
-            );
-        }
+    /// The account turn on screen, for the checks shared with the other frontend.
+    fn turn(&self) -> Turn<'_> {
+        Turn::new(&self.user_uin, self.active_account_epoch, self.account_switch_in_flight, self.is_logged_in)
     }
-    /// Rebuild `VANISH_THREADS` from the current RAM threads (gui.rs:875).
-    /// Called after account switch / hydrate / ThreadsUpdated replace, and to
-    /// clear on logout / wipe. Keep in `gui.rs` (not worker) so GUI and sweep
-    /// always agree on the watched set.
+
+    /// See [`arrivals::publish_known_threads`].
+    fn publish_known_threads(&self) {
+        arrivals::publish_known_threads(&self.turn(), &self.acct.thread_data.threads);
+    }
+
+    /// See [`arrivals::watch_vanishing`].
     fn refresh_vanish_watch(&self) {
-        if let Ok(mut watch) = VANISH_THREADS.lock() {
-            *watch = (
-                self.user_uin.clone(),
-                self.active_account_epoch,
-                self.acct.thread_data.threads
-                    .iter()
-                    .filter(|t| t.vanish.as_ref().is_some_and(|v| v.enabled()))
-                    .map(|t| t.id.clone())
-                    .collect(),
-            );
-        }
+        arrivals::watch_vanishing(&self.turn(), &self.acct.thread_data.threads);
     }
 
     /// Re-read the pinned board of the open thread, throttled.
@@ -4171,26 +4009,11 @@ impl ZaloGuiApp {
         self.persist_planned(Some(changed));
     }
 
-    /// Queue the threads in `changed` (all when `None`) with only their messages that changed
-    /// since the last queued batch; the ledger decides when a batch reconciles everything
-    /// (first batch of an account turn, then every 200 batches or 10 minutes). The ledger
-    /// remembers the batch only once the queue took it; otherwise its messages stay dirty.
+    /// See [`arrivals::save_threads`].
     fn persist_planned(&mut self, changed: Option<&HashSet<String>>) {
-        self.publish_known_threads();
-        if self.account_switch_in_flight || !crate::account_manager::is_safe_uin(&self.user_uin) {
-            return;
-        }
-        let Some((batch, update)) = self.persist_ledger.plan_now(
-            &self.user_uin,
-            self.active_account_epoch,
-            &mut self.acct.thread_data.threads,
-            changed,
-        ) else {
-            return;
-        };
-        if submit_persist_batch(batch) {
-            self.persist_ledger.commit(update);
-        }
+        let turn =
+            Turn::new(&self.user_uin, self.active_account_epoch, self.account_switch_in_flight, self.is_logged_in);
+        arrivals::save_threads(&mut self.persist_ledger, &turn, &mut self.acct.thread_data.threads, changed);
     }
 
     fn persist_thread(&mut self, thread_id: String) {
@@ -5211,17 +5034,17 @@ impl ZaloGuiApp {
                 let (folded, refused) = crate::event_budget::coalesce_following(
                     &mut event,
                     || rx.try_recv().ok(),
-                    |into, next| fold_live_batch(into, next, |id| threads.iter().any(|t| t.id == id)),
+                    |into, next| arrivals::fold_live_batch(into, next, |id| threads.iter().any(|t| t.id == id)),
                     crate::event_budget::MAX_COALESCED,
                 );
                 self.deferred_event = refused;
                 handled += folded as u64;
                 coalesced += folded as u64;
             }
-            if changes_message_data(&event) {
+            if arrivals::changes_message_data(&event) {
                 self.chat_data_version.bump();
             }
-            if is_thread_merge_event(&event) {
+            if arrivals::is_thread_merge_event(&event) {
                 let received = crate::ui_perf::start();
                 self.frame_log.mark_received(received);
                 merge_started = Some(received);
@@ -5232,183 +5055,18 @@ impl ZaloGuiApp {
             {
                 continue;
             }
-            let delivery = match &event {
-                GuiEvent::StartupThreadsLoaded { .. } => Delivery { startup: true, ..Delivery::default() },
-                GuiEvent::LiveThreadsUpdated { .. } => Delivery { live: true, ..Delivery::default() },
-                GuiEvent::HistoryThreadsLoaded { user_initiated, window_edge_ts, .. } => Delivery {
-                    history: true,
-                    user_initiated: *user_initiated,
-                    window_edge: *window_edge_ts,
-                    ..Delivery::default()
-                },
-                _ => Delivery::default(),
+            let delivery = Delivery::of(&event);
+            let mut event = match arrivals::admit(event, &self.turn()) {
+                Admitted::Take(event) => event,
+                Admitted::Hold(event) => {
+                    self.acct.thread_data.switch_held.push(event);
+                    continue;
+                }
+                Admitted::Drop => continue,
             };
-            let cur_epoch = crate::account_manager::account_epoch();
-            if self.account_switch_in_flight
-                && held_batch_owner(&event).is_some_and(|(account, epoch)| {
-                    crate::switch_hold::holds(account, epoch, &self.user_uin, self.active_account_epoch, cur_epoch)
-                })
-            {
-                self.acct.thread_data.switch_held.push(event);
-                continue;
+            if let Some(batch) = arrivals::batch_mut(&mut event) {
+                self.admit_batch(batch);
             }
-            let event_matches_active = !self.account_switch_in_flight && !self.user_uin.is_empty();
-            let event = match event {
-                GuiEvent::StartupThreadsLoaded {
-                    account,
-                    epoch,
-                    threads,
-                }
-                | GuiEvent::SyncThreadsUpdated {
-                    account,
-                    epoch,
-                    threads,
-                } => {
-                    // Asking for a login code starts a new turn, which must not take the stored
-                    // conversations of the expired account away.
-                    let is_history = delivery.startup && !self.is_logged_in;
-                    let is_current = self.active_account_epoch == epoch && cur_epoch == epoch;
-                    if !event_matches_active || self.user_uin != account || !(is_history || is_current) {
-                        continue;
-                    }
-                    GuiEvent::ThreadsUpdated {
-                        account,
-                        epoch,
-                        threads: self.without_pending_deletes(threads),
-                    }
-                }
-                GuiEvent::ThreadsUpdated {
-                    account,
-                    epoch,
-                    threads,
-                } => {
-                    if !event_matches_active
-                        || self.user_uin != account
-                        || self.active_account_epoch != epoch
-                        || cur_epoch != epoch
-                    {
-                        continue;
-                    }
-                    GuiEvent::ThreadsUpdated {
-                        account,
-                        epoch,
-                        threads: self.without_pending_deletes(threads),
-                    }
-                }
-                GuiEvent::LiveThreadsUpdated {
-                    account,
-                    epoch,
-                    threads,
-                } => {
-                    if !event_matches_active
-                        || self.user_uin != account
-                        || self.active_account_epoch != epoch
-                        || cur_epoch != epoch
-                    {
-                        continue;
-                    }
-                    GuiEvent::LiveThreadsUpdated {
-                        account,
-                        epoch,
-                        threads: self.without_pending_deletes(threads),
-                    }
-                }
-                GuiEvent::HistoryThreadsLoaded {
-                    threads,
-                    account_uin,
-                    epoch,
-                    user_initiated,
-                    window_edge_ts,
-                } => {
-                    if !event_matches_active
-                        || self.user_uin != account_uin
-                        || self.active_account_epoch != epoch
-                        || cur_epoch != epoch
-                    {
-                        continue;
-                    }
-                    GuiEvent::HistoryThreadsLoaded {
-                        threads: self.without_pending_deletes(threads),
-                        account_uin,
-                        epoch,
-                        user_initiated,
-                        window_edge_ts,
-                    }
-                }
-                GuiEvent::FriendsLoaded {
-                    account,
-                    epoch,
-                    ids,
-                } => {
-                    if !event_matches_active
-                        || self.user_uin != account
-                        || self.active_account_epoch != epoch
-                        || cur_epoch != epoch
-                    {
-                        continue;
-                    }
-                    GuiEvent::FriendsLoaded {
-                        account,
-                        epoch,
-                        ids,
-                    }
-                }
-                GuiEvent::MuteSnapshotSynced {
-                    account,
-                    epoch,
-                    mute_map,
-                } => {
-                    if !event_matches_active
-                        || self.user_uin != account
-                        || self.active_account_epoch != epoch
-                        || cur_epoch != epoch
-                    {
-                        continue;
-                    }
-                    GuiEvent::MuteSnapshotSynced {
-                        account,
-                        epoch,
-                        mute_map,
-                    }
-                }
-                GuiEvent::PinnedSnapshotSynced {
-                    account,
-                    epoch,
-                    pinned_ids,
-                } => {
-                    if !event_matches_active
-                        || self.user_uin != account
-                        || self.active_account_epoch != epoch
-                        || cur_epoch != epoch
-                    {
-                        continue;
-                    }
-                    GuiEvent::PinnedSnapshotSynced {
-                        account,
-                        epoch,
-                        pinned_ids,
-                    }
-                }
-                GuiEvent::MuteEventsReceived {
-                    account,
-                    epoch,
-                    events,
-                } => {
-                    if !event_matches_active
-                        || self.user_uin != account
-                        || self.active_account_epoch != epoch
-                        || cur_epoch != epoch
-                    {
-                        continue;
-                    }
-                    GuiEvent::MuteEventsReceived {
-                        account,
-                        epoch,
-                        events,
-                    }
-                }
-                event => event,
-            };
             match self.handle_gui_event(ctx, event, delivery) {
                 EventFlow::Next => {}
                 #[cfg(windows)]
@@ -5509,7 +5167,7 @@ impl ZaloGuiApp {
                 }
             }
             GuiEvent::BackupImportFinished { operation, result } => {
-                self.tombstones.0 = None;
+                self.delete_marks.forget();
                 if !self.matches_backup_operation(&operation) {
                     return EventFlow::Next;
                 }
@@ -5735,7 +5393,7 @@ impl ZaloGuiApp {
                 );
             }
             GuiEvent::LocalDataWiped => {
-                self.tombstones.0 = None;
+                self.delete_marks.forget();
                 self.local_wipe_pending = false;
                 self.login.in_progress = false;
                 self.reset_backup_ui();
@@ -5991,10 +5649,8 @@ impl ZaloGuiApp {
                 ts,
             } => {
                 let removed = self.acct.thread_data.deleted_keys(&thread_id, &msg_id);
-                self.active_tombstones();
-                for key in &removed {
-                    self.tombstones.1.add_key(key);
-                }
+                self.delete_marks.load(&self.user_uin, self.active_account_epoch);
+                self.delete_marks.add_keys(&removed);
                 if self.acct.thread_data.delete_message(&thread_id, &msg_id, ts) {
                     self.persist_thread(thread_id.clone());
                 }
@@ -7207,7 +6863,7 @@ impl ZaloGuiApp {
                     self.acct.thread_data.hydrating_threads.clear();
                 }
                 let mut threads = threads;
-                self.drop_tombstoned(&mut threads);
+                self.drop_deleted(&mut threads);
                 if !threads.is_empty() {
                     for mut nt in threads {
                         let is_pinned = crate::chat::is_valid_pinned_conversation_id(&nt.id)
@@ -8049,18 +7705,6 @@ impl eframe::App for ZaloGuiApp {
         }
         std::process::exit(0);
     }
-}
-
-/// Hand a thread write to the worker with its ticket (E7/W5); a batch that never reaches the
-/// queue is settled at once so exit and switch do not wait for it.
-fn submit_persist_batch(batch: crate::persist_queue::PersistBatch) -> bool {
-    let tickets = batch.tickets;
-    crate::persist_queue::note_submitted(tickets);
-    let queued = WORKER_TX.get().is_some_and(|wtx| wtx.send(WorkerCmd::PersistThreads(batch)).is_ok());
-    if !queued {
-        crate::persist_queue::note_settled(tickets);
-    }
-    queued
 }
 
 impl ZaloGuiApp {

@@ -393,7 +393,6 @@ fn gui_deletes_locally_first_and_never_by_stale_index() {
         "a list emptied by overlapping deletes reopens the restored conversation with its composer"
     );
     assert!(restore.contains("self.persist_threads_async();"), "the thread-list file is corrected after a rollback");
-    assert_eq!(gui.matches("threads: self.without_pending_deletes(threads),").count(), 4, "incoming copies of a deleting conversation are dropped");
     let handler = between(&gui, "GuiEvent::LocalThreadDeleted {", "GuiEvent::ThreadServerDeleteFailed");
     assert!(handler.contains("crate::thread_delete::after_local("));
     let server = handler.find("WorkerCmd::DeleteThread {").expect("server delete after local success");
@@ -414,8 +413,8 @@ fn gui_deletes_locally_first_and_never_by_stale_index() {
             "{event} from another account is dropped"
         );
     }
-    let hold = between(&gui, "fn without_pending_deletes(", "\n    }\n");
-    assert!(hold.contains("crate::thread_delete::fold_incoming(&mut pending.thread, thread)"), "incoming messages are held, not dropped");
+    let hold = between(&gui, "fn admit_batch(", "\n    }\n");
+    assert!(hold.contains("arrivals::hold_deleting(batch,"), "incoming copies of a deleting conversation are held");
 }
 
 #[test]

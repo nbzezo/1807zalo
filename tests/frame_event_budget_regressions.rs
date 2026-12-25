@@ -150,7 +150,7 @@ fn cache_retries_after_a_lost_load() {
 
 use zalo_rust::chat::Thread;
 use zalo_rust::app_core::events::GuiEvent;
-use zalo_rust::gui::fold_live_batch;
+use zalo_rust::app_core::model::arrivals::fold_live_batch;
 
 fn live(account: &str, epoch: u64, ids: &[&str]) -> GuiEvent {
     GuiEvent::LiveThreadsUpdated {

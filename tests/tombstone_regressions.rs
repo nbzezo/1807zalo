@@ -347,12 +347,16 @@ fn filter_batch_rebuilds_previews_keeps_live_messages_and_drops_closed_threads()
 #[test]
 fn gui_wires_the_filter_into_every_batch_and_absorbs_results() {
     let gui = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui.rs")).unwrap().replace("\r\n", "\n");
-    let wrapper = gui.split("fn without_pending_deletes(").nth(1).unwrap();
-    assert!(wrapper[..400].contains("self.drop_tombstoned(&mut threads);"), "every normalised batch is filtered first");
-    assert!(gui.contains("let mut threads = threads;\n                self.drop_tombstoned(&mut threads);"), "phone sync results are filtered");
+    let wrapper = gui.split("fn admit_batch(").nth(1).unwrap();
+    assert!(wrapper[..400].contains("self.drop_deleted(batch);"), "every normalised batch is filtered first");
+    let drain = gui.split("fn handle_events(").nth(1).unwrap();
+    let place = |text: &str| drain.find(text).unwrap_or_else(|| panic!("missing {text}"));
+    assert!(place("arrivals::admit(event,") < place("                self.admit_batch(batch);"));
+    assert!(place("                self.admit_batch(batch);") < place("self.handle_gui_event(ctx, event, delivery)"));
+    assert!(gui.contains("let mut threads = threads;\n                self.drop_deleted(&mut threads);"), "phone sync results are filtered");
     assert!(gui.contains("GuiEvent::LocalThreadCleared { origin: _, op_id, kind: _, result, tombstone } => {\n                self.absorb_tombstone(&tombstone);"));
     assert!(gui.contains("GuiEvent::LocalThreadDeleted { origin, op_id, result, tombstone } => {\n                self.absorb_tombstone(&tombstone);"));
-    assert!(gui.contains("self.tombstones.0 = None;"), "a backup restore reloads the marks");
+    assert!(gui.contains("self.delete_marks.forget();"), "a backup restore reloads the marks");
 }
 
 #[test]
@@ -397,7 +401,7 @@ fn deletes_take_the_write_lock_first_and_gui_keeps_ram_marks_current() {
     }
     let gui = std::fs::read_to_string(root.join("src/gui.rs")).unwrap().replace("\r\n", "\n");
     let deleted = gui.split("GuiEvent::MessageDeleted {\n").nth(1).unwrap();
-    assert!(deleted[..1500].contains("self.tombstones.1.add_key(key);"), "a single delete reaches the RAM filter");
+    assert!(deleted[..1500].contains("self.delete_marks.add_keys(&removed);"), "a single delete reaches the RAM filter");
     let wiped = gui.split("GuiEvent::LocalDataWiped => {").nth(1).unwrap();
-    assert!(wiped[..200].contains("self.tombstones.0 = None;"), "a wipe drops the RAM marks");
+    assert!(wiped[..200].contains("self.delete_marks.forget();"), "a wipe drops the RAM marks");
 }

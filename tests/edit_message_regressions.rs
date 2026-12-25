@@ -154,8 +154,9 @@ fn edit_commit_no_longer_ignores_the_recall_result() {
 fn gui_wires_edit_failures() {
     let gui = src("src/gui.rs");
     assert!(gui.contains("GuiEvent::EditFailed {"));
-    let changes = gui.find("fn changes_message_data(").unwrap();
-    assert!(window(&gui, changes, 1500).contains("GuiEvent::EditFailed { stage: crate::message_edit::EditFailStage::ResendFailed, .. }"));
+    let arrivals = src("src/app_core/model/arrivals.rs");
+    let changes = arrivals.find("fn changes_message_data(").unwrap();
+    assert!(window(&arrivals, changes, 1500).contains("GuiEvent::EditFailed { stage: crate::message_edit::EditFailStage::ResendFailed, .. }"));
     let ws = src("src/gui/workspace.rs");
     let send = ws.find("tx.send(WorkerCmd::EditMessageCommit {").expect("edit commit send");
     let after = window(&ws, send, 2400);

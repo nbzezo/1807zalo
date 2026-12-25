@@ -36,7 +36,8 @@ fn src(path: &str) -> String {
 #[test]
 fn every_path_settles_and_exit_and_switch_wait() {
     let gui = src("src/gui.rs");
-    assert_eq!(gui.matches("WorkerCmd::PersistThreads(").count(), 1, "only through submit_persist_batch");
+    assert_eq!(gui.matches("WorkerCmd::PersistThreads(").count(), 0, "only through arrivals::save_threads");
+    assert_eq!(src("src/app_core/model/arrivals.rs").matches("WorkerCmd::PersistThreads(").count(), 1);
     let exit = gui.split("fn on_exit(").nth(1).and_then(|r| r.split("std::process::exit(0);").next()).expect("exit");
     assert!(exit.contains("exit::settle_writes();"));
     assert!(src("src/app_core/exit.rs").contains("persist_queue::wait_settled("));
