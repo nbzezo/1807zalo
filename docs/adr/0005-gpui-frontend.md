@@ -30,7 +30,7 @@ We move the desktop UI to GPUI 0.3.0 with `gpui-component` 1.1.0, screen by scre
 ## Consequences
 
 - Positive: redraw only on state change; native shaping, colour emoji and IME; smaller, testable views; behaviour tests against models instead of source text.
-- Negative: two frontends to keep building until cutover; GPUI is pre-1.0 and may break APIs between releases, so both crates are pinned exactly; rendering moves from OpenGL to DirectX 11 on Windows and `wgpu` (Vulkan/GLES) on Linux, which changes the minimum GPU requirements and the `.deb` runtime dependencies; about half of the test suite references `src/gui` paths and must move with the code; the binary grows substantially (see Feasibility Evidence), which works against the project's "lightweight" positioning; GPUI tracks the latest stable Rust with no MSRV promise, so the build toolchain must stay current.
+- Negative: two frontends to keep building until cutover; GPUI is pre-1.0 and may break APIs between releases, so both crates are pinned exactly; rendering moves from OpenGL to DirectX 11 on Windows and `wgpu` (Vulkan/GLES) on Linux, which changes the minimum GPU requirements and the `.deb` runtime dependencies; about half of the test suite references `src/gui` paths and must move with the code; the framework adds to the binary (about 23 MB for the Windows spike, 39 MB on Linux), and while both frontends are built in, a binary carries both; GPUI tracks the latest stable Rust with no MSRV promise, so the build toolchain must stay current.
 - Follow-ups: remove `text_norm.rs` (if the TUI does not need it), `color_emoji.rs`, the cmap rewriting and the Win32 frameless-window subclassing once the GPUI UI is the only one; extend `scripts/check_invariants.py` so its GUI rules cover `src/gpui_ui/`.
 
 ## Feasibility Evidence
@@ -41,16 +41,16 @@ Measured on 2026-12-25 with a throwaway spike (a window with a label, a `gpui-co
 | :--- | :--- |
 | Builds on Linux x86_64 | Yes. Needs Rust newer than 1.97 (`gpui` 0.3.0 uses `std::mem::DropGuard`; 1.97.0 fails, 1.101.0 builds) and the `libxkbcommon-dev` and `libxkbcommon-x11-dev` packages, which CI does not install today. |
 | Runs without a hardware GPU on Linux | Yes, under Xvfb with Mesa's software Vulkan driver. Vietnamese text with stacked diacritics renders correctly and typed text reaches the input. |
-| Binary size on Linux, stripped | Bare GPUI window: 28.7 MB. With `gpui-component`: 39.3 MB (60.1 MB unstripped). Dropping the bundled icon assets does not change it. The egui app was recorded at about 17.2 MB stripped in `docs/KE_HOACH_UI_UX.md`, an older figure, so treat the ratio as indicative only. The shipped Windows executable keeps its symbols and is 84 MB in v0.28.1 (37 MB as an installer). Windows uses DirectX 11 instead of `wgpu`; its spike has not been measured. |
+| Binary size on Linux, stripped | Bare GPUI window: 28.7 MB. With `gpui-component`: 39.3 MB (60.1 MB unstripped). Dropping the bundled icon assets does not change it. The egui app was recorded at about 17.2 MB stripped in `docs/KE_HOACH_UI_UX.md`, an older figure, so treat the ratio as indicative only. The shipped Windows executable keeps its symbols and is 84 MB in v0.28.1 (37 MB as an installer). Windows uses DirectX 11 instead of `wgpu` and is measured below. |
 | Memory and CPU on Linux, software rendering | 155 MB resident for the spike window; 0.5 s of CPU in 20 s with a focused input (blinking caret). Software rendering inflates both, so these are upper bounds, not a comparison with egui. |
-| Builds on Windows MSVC | Partly. `cargo check --target x86_64-pc-windows-msvc` passes from Linux in the dev profile. A release build compiles HLSL shaders with `fxc.exe` from the Windows SDK, so it can only be produced on Windows (or with prebuilt shaders via `GPUI_SHADERS_DIR`); linking and running on Windows are not yet verified. |
-| Windows manifest/icon conflict with `build.rs` | not yet verified |
+| Builds on Windows MSVC | Yes, on GitHub's `windows-latest` runner. A release build compiles HLSL shaders with `fxc.exe` from the Windows SDK, so release binaries must be built on Windows; from Linux only `cargo check` works. |
+| Windows manifest/icon conflict with `build.rs` | Conflict confirmed: `gpui-component` turns on GPUI's `windows-manifest` feature, and linking fails with `CVT1100: duplicate resource, type:MANIFEST`. The app must not embed its own manifest when `ui-gpui` is on. GPUI's manifest covers DPI awareness, `asInvoker` and Common Controls 6, but lacks the app's `activeCodePage` UTF-8 setting, so code that relies on ANSI Win32 or C runtime calls must be checked first. |
 | Vietnamese Telex/VNI and CJK IME in the multi-line input | not yet verified |
 | Frameless window, resize, hide-to-tray with the existing Win32 tray code | not yet verified |
 | Extra windows (call, corner notification, stickies) | not yet verified |
 | AccessKit tree exposed to screen readers | not yet verified |
-| Runs without a hardware GPU on Windows (RDP, VM) | not yet verified |
-| Binary size, idle RAM, idle CPU on Windows versus egui | not yet verified |
+| Runs without a hardware GPU on Windows (RDP, VM) | Starts and stays running on a Hyper-V VM with no hardware GPU. RDP is not yet verified. |
+| Binary size, idle RAM, idle CPU on Windows versus egui | Spike window on that VM: 23.0 MB executable, 46 MB working set (27 MB private), 0.02 s of CPU in 20 idle seconds. The egui app has not been measured on the same machine, so there is no comparison yet. |
 
 ## Alternatives Considered
 
