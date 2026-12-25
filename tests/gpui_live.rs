@@ -4,10 +4,14 @@
 
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use gpui::{point, px, AppContext, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use gpui::{
+    point, px, AppContext, ExternalPaths, FileDropEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+    MouseUpEvent, TestAppContext, VisualTestContext,
+};
 use gpui_component::Root;
 use tokio::sync::mpsc::UnboundedReceiver;
 use zalo_rust::account_manager::{account_epoch, AccountStamp};
+use zalo_rust::app_core::attachments::{PreparedAttachment, PreparedBatch};
 use zalo_rust::app_core::events::{GuiEvent, GuiTx};
 use zalo_rust::app_core::model::lock::LockModel;
 use zalo_rust::app_core::model::stored_list::{Account, StoredList};
@@ -20,6 +24,7 @@ use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::theme::Palette;
 use zalo_rust::login::unix_now;
+use zalo_rust::message_edit::EditFailStage;
 use zalo_rust::socket::LinkStatus;
 
 const UIN: &str = "1000000000001";
@@ -270,4 +275,158 @@ fn the_menu_of_a_conversation_tells_the_server(cx: &mut TestAppContext) {
     assert_eq!(choose(&mut commands, "down down down down right down enter", cx), ["mute true 3600"]);
     assert_eq!(choose(&mut commands, "down down down down enter", cx), ["mute false -1"]);
     assert_eq!(choose(&mut commands, "down down down down down enter", cx), ["hide true"]);
+}
+
+/// Where the text of the message box is.
+const BOX: (f32, f32) = (800.0, 630.0);
+
+fn texts(commands: &mut UnboundedReceiver<WorkerCmd>) -> Vec<String> {
+    sent(commands, |command| match command {
+        WorkerCmd::SendMessage { text, .. } => Some(text),
+        WorkerCmd::SendQuote { text, quoted, .. } => Some(format!("{text} > {}", quoted.id)),
+        WorkerCmd::EditMessageCommit { new_text, old_msg, .. } => Some(format!("{new_text} = {}", old_msg.id)),
+        WorkerCmd::SendAttachments { paths, caption, .. } => Some(format!("{caption} + {}", paths.len())),
+        _ => None,
+    })
+}
+
+fn type_text(cx: &mut VisualTestContext, text: &str) {
+    cx.simulate_click(point(px(BOX.0), px(BOX.1)), Modifiers::none());
+    cx.simulate_input(text);
+    cx.run_until_parked();
+}
+
+fn press(cx: &mut VisualTestContext, keys: &str) {
+    cx.simulate_keystrokes(keys);
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn enter_sends_the_text_once_and_shift_enter_starts_a_line(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (_events, cx) = open(AppSettings::default(), cx);
+    type_text(cx, "Chào");
+    let typing = |command| matches!(command, WorkerCmd::SendTyping { .. }).then_some(());
+    assert_eq!(sent(&mut commands, typing).len(), 1, "the other side sees it once, not for each letter");
+    press(cx, "shift-enter");
+    cx.simulate_input("An");
+    press(cx, "enter");
+    assert_eq!(texts(&mut commands), ["Chào\nAn"]);
+    press(cx, "enter");
+    assert!(texts(&mut commands).is_empty(), "the box is empty after sending");
+    cx.simulate_input("Tiếp");
+    press(cx, "ctrl-enter");
+    assert_eq!(texts(&mut commands), ["Tiếp"], "the box still takes the keys");
+}
+
+#[gpui::test]
+fn only_ctrl_enter_sends_when_the_user_wants_it(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let changes = serde_json::json!({ "send_message_key": "cmd_enter", "block_typing": true });
+    let (_events, cx) = open(serde_json::from_value(changes).unwrap(), cx);
+    type_text(cx, "Một");
+    press(cx, "enter");
+    cx.simulate_input("Hai");
+    let typing =
+        |command| matches!(command, WorkerCmd::SendTyping { .. } | WorkerCmd::SendMessage { .. }).then_some(());
+    assert!(sent(&mut commands, typing).is_empty());
+    press(cx, "ctrl-enter");
+    assert_eq!(texts(&mut commands), ["Một\nHai"]);
+}
+
+#[gpui::test]
+fn files_wait_until_they_are_sent_or_dropped(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (events, cx) = open(AppSettings::default(), cx);
+    let files = |cx: &mut VisualTestContext| {
+        let items = ["a.txt", "b.mp4"].map(|name| PreparedAttachment { path: name.into(), preview: None });
+        let batch = PreparedBatch { items: items.into(), truncated: 0 };
+        assert!(events.send(GuiEvent::AttachmentsPrepared { origin: stamp(), batch }).is_ok());
+        cx.run_until_parked();
+    };
+    files(cx);
+    press(cx, "escape");
+    press(cx, "enter");
+    assert!(texts(&mut commands).is_empty(), "Esc dropped them");
+    files(cx);
+    cx.simulate_input("Báo cáo");
+    press(cx, "enter");
+    assert_eq!(texts(&mut commands), ["Báo cáo + 2"], "adding files puts the cursor into the box");
+}
+
+#[gpui::test]
+fn a_double_click_answers_a_message(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (_events, cx) = open(AppSettings::default(), cx);
+    let mut y = 100.0;
+    let mut answered = Vec::new();
+    while y < 560.0 && answered.is_empty() {
+        let position = point(px(690.0), px(y));
+        cx.simulate_event(MouseDownEvent { position, button: MouseButton::Left, click_count: 2, ..Default::default() });
+        cx.simulate_event(MouseUpEvent { position, button: MouseButton::Left, click_count: 2, ..Default::default() });
+        cx.run_until_parked();
+        type_text(cx, "Ừ");
+        press(cx, "enter");
+        answered = texts(&mut commands).into_iter().filter(|text| text.contains('>')).collect();
+        y += 20.0;
+    }
+    assert_eq!(answered, ["Ừ > 1001"]);
+}
+
+#[gpui::test]
+fn an_edit_that_failed_comes_back_into_the_box(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (events, cx) = open(AppSettings::default(), cx);
+    let mut mine = incoming("1002");
+    mine.sender = "Bạn".into();
+    mine.is_outgoing = true;
+    let threads = vec![an(vec![mine])];
+    let live = GuiEvent::LiveThreadsUpdated { account: UIN.into(), epoch: account_epoch(), threads };
+    assert!(events.send(live).is_ok());
+    let failed = GuiEvent::EditFailed {
+        origin: stamp(),
+        thread_id: "101".into(),
+        old_msg_id: "1002".into(),
+        new_text: "Chào An".into(),
+        mentions: Vec::new(),
+        stage: EditFailStage::NotEditable,
+        reason: String::new(),
+    };
+    assert!(events.send(failed).is_ok());
+    cx.run_until_parked();
+    press(cx, "enter");
+    assert_eq!(texts(&mut commands), ["Chào An = 1002"]);
+}
+
+#[gpui::test]
+fn files_dropped_low_are_looked_at_first(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    let (_events, cx) = open(AppSettings::default(), cx);
+    let mut drop = |y: f32| {
+        let position = point(px(700.0), px(y));
+        let paths = ExternalPaths(vec!["a.txt".into()].into());
+        cx.simulate_event(FileDropEvent::Entered { position, paths });
+        cx.simulate_event(FileDropEvent::Pending { position });
+        cx.run_until_parked();
+        cx.simulate_event(FileDropEvent::Submit { position });
+        cx.run_until_parked();
+        sent(&mut commands, |command| match command {
+            WorkerCmd::SendAttachments { paths, .. } => Some(("send", paths.len())),
+            WorkerCmd::PrepareAttachments { paths, .. } => Some(("prepare", paths.len())),
+            _ => None,
+        })
+    };
+    assert_eq!(drop(300.0), [("send", 1)]);
+    assert_eq!(drop(640.0), [("prepare", 1)]);
+}
+
+#[gpui::test]
+fn a_start_looks_after_the_messages_left_unsent(cx: &mut TestAppContext) {
+    let mut commands = worker();
+    open(AppSettings::default(), cx);
+    let asks = |command| match command {
+        WorkerCmd::ReconcileOutbox { origin } => Some(origin.uin),
+        _ => None,
+    };
+    assert_eq!(sent(&mut commands, asks), [UIN]);
 }

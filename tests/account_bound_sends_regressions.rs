@@ -119,7 +119,7 @@ fn round_one_fixes() {
     for v in ["ScreenshotCaptured", "LinkPreviewReady"] {
         assert!(gui.contains(&format!("GuiEvent::{v} {{ ref origin, .. }} if !crate::account_bind::result_applies(")), "{v}");
     }
-    assert!(gui.contains("self.recover_unsent_text(ctx, origin, client_message_id, &thread_id, text)"), "text goes back to its own thread");
+    assert!(gui.contains("let unsent = sending::Unsent { origin, client_id: client_message_id, thread_id, text };"), "text goes back to its own thread");
     let api = src("src/api_mcp.rs");
     assert!(api.contains("if crate::account_manager::active_stamp() != *requested {"));
 }

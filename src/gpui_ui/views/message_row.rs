@@ -349,7 +349,12 @@ impl Workspace {
         let translated = translation(msg, &pal, words);
         let (marks, edge_marks) = if on_edge { (None, reactions) } else { (reactions, None) };
         let marks = marks.map(|marks| marks.draw(&pal, missing.clone(), window, cx).pt(pt(GAP + 3.0)));
-        let unsent = (out && can_retry(msg)).then(|| unsent_actions(&pal, missing.clone(), window, cx));
+        let unsent = (out && can_retry(msg)).then(|| {
+            let (first, second) = (msg.id.clone(), msg.id.clone());
+            let again = Self::on_click(cx, move |view, _, cx| view.send_again(&first, cx));
+            let discard = Self::on_click(cx, move |view, _, cx| view.drop_unsent(&second, cx));
+            unsent_actions(&pal, (again, discard), window, cx)
+        });
         let left = thread
             .vanish
             .as_ref()

@@ -7,6 +7,7 @@ pub mod avatar;
 pub mod bubble;
 pub mod chat_header;
 pub mod chat_rows;
+pub mod composer_bar;
 pub mod control_metrics;
 pub mod count_pill;
 pub mod date_pick;

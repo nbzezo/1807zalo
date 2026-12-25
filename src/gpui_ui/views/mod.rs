@@ -4,6 +4,8 @@ mod chat;
 mod chat_header;
 mod chat_search;
 mod chat_strips;
+pub mod composer;
+mod composer_view;
 pub mod hidden_pin;
 mod inbox;
 pub mod incoming;

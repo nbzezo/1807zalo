@@ -113,6 +113,14 @@ pub struct LoadedDrafts {
     pub drafts: Vec<crate::store::DraftEntry>,
 }
 
+impl LoadedDrafts {
+    pub fn read(store: &crate::store::MessageStore) -> Self {
+        let draft_threads = store.list_draft_threads();
+        let drafts = draft_threads.iter().filter_map(|tid| store.get_draft(tid)).collect();
+        Self { draft_threads, drafts }
+    }
+}
+
 /// Draft changes the GUI made (save, clear, removal), numbered, so a draft read queued before a
 /// change can tell which of its rows the change has made stale.
 #[derive(Debug, Default)]

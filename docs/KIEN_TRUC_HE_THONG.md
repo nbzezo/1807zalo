@@ -85,6 +85,7 @@ Cùng ràng buộc với `src/app_core/`: màu, cỡ chữ, câu chữ và quy t
 - `task_board.rs`, `task_quick_add.rs`, `date_pick.rs`, `note_board.rs`: Bảng công việc, thêm nhanh, ngày giờ, phân trang ghi chú.
 - `workspace_layout.rs`: Chiều rộng ba cột, khi nào thu gọn, tab lọc nào còn chỗ.
 - `mention_draft.rs`, `thread_visibility.rs`, `thread_row.rs`: Nhắc tên trong ô soạn, hội thoại được hiện ở danh sách, chữ trên từng dòng.
+- `composer_bar.rs`: Bố cục hàng công cụ và mọi câu chữ của ô soạn tin.
 - `control_metrics.rs`, `lucide.rs`, `avatar.rs`, `bubble.rs`, `count_pill.rs`, `poll_card.rs`: Kích thước nút và ô, mã icon, màu và chữ của ảnh đại diện, góc bong bóng, ô đếm tin, trạng thái và câu chữ thẻ bình chọn.
 
 ### Giao diện GPUI (`src/gpui_ui/`)
@@ -97,7 +98,7 @@ Cùng ràng buộc với `src/app_core/`: màu, cỡ chữ, câu chữ và quy t
 - `title_bar.rs`: Thanh tiêu đề tự vẽ; kích thước và lời gợi ý lấy từ `src/ui_core/title_bar.rs`.
 - `bridge.rs`: Đưa `GuiEvent` từ worker vào luồng giao diện, mỗi lượt tối đa 8 ms.
 - `theme.rs`, `text.rs`, `fonts.rs`: Bảng màu, độ phóng, bóng đổ, cỡ chữ, icon và phông người dùng chọn.
-- `views/`: Mỗi màn hình một tệp: `login.rs` (mã QR, mật khẩu, tài khoản đã lưu), `lock.rs` (màn hình khoá), `workspace.rs` (khung ba cột của tài khoản đang mở) với `nav.rs` (điều hướng), `inbox.rs` và `thread_row.rs` (danh sách hội thoại).
+- `views/`: Mỗi màn hình một tệp: `login.rs` (mã QR, mật khẩu, tài khoản đã lưu), `lock.rs` (màn hình khoá), `workspace.rs` (khung ba cột của tài khoản đang mở) với `nav.rs` (điều hướng), `inbox.rs` và `thread_row.rs` (danh sách hội thoại), `composer.rs` và `composer_view.rs` (ô soạn tin).
 - `pictures.rs`: Ảnh đại diện đã tải, giữ tối đa 24 MB.
 - `components/`: Nút, ô nhập, menu, hộp thoại, toast, thẻ bình chọn và các phần dùng chung khác. Màn hình không gọi thẳng `gpui-component`.
 - `src/bin/ui_gallery.rs`: Cửa sổ bày mọi phần dùng chung với dữ liệu mẫu, không đăng nhập, không mạng: `cargo run --features ui-gpui --bin ui_gallery`.

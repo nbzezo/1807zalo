@@ -986,15 +986,6 @@ enum SettingsTab {
     Utilities,
     Update,
 }
-/// The key of a draft recovery: the send's client id, or the thread for a send without one.
-fn recovery_key(client_id: &str, thread_id: &str) -> String {
-    if client_id.is_empty() {
-        format!("~{thread_id}")
-    } else {
-        client_id.to_owned()
-    }
-}
-
 /// An attachment download the GUI shows a progress notice for.
 pub(crate) struct ActiveDownload {
     pub(crate) origin: crate::account_manager::AccountStamp,
@@ -2019,6 +2010,7 @@ impl ZaloGuiApp {
             if is_logged_in {
                 let _ = wtx.send(WorkerCmd::ReconcileOutbox { origin: app.stamp() });
                 let _ = wtx.send(WorkerCmd::RefreshThreads);
+                app.refresh_draft_reminder_cache();
             } else {
                 login_model::send_request_qr();
             }
@@ -2830,8 +2822,10 @@ impl ZaloGuiApp {
                 self.acct.thread_data.edit_history_cache.insert(msg_id, rows);
             }
             (_, Ok(StoreRead::DraftsReminders { change_mark, drafts, reminders })) => {
-                crate::thread_draft::apply_loaded_drafts(
-                    &mut self.acct.drafts.maps(),
+                let acct = &mut self.acct;
+                acct.composer.take_drafts(
+                    &acct.thread_data,
+                    &mut acct.drafts,
                     drafts,
                     &self.draft_change_log,
                     change_mark,
@@ -2934,63 +2928,33 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Store what is typed in the open conversation: the account or the app is being left.
+    pub(super) fn put_draft_aside(&mut self) {
+        if self.user_uin.is_empty() {
+            return;
+        }
+        let acct = &mut self.acct;
+        if let Some(row) = acct.composer.put_aside(&acct.thread_data, &mut acct.drafts) {
+            self.write_draft(DraftWrite::leaving(row, &self.outbox_recovery));
+        }
+    }
+
     /// Store a draft change of the shown account.
     fn write_draft(&mut self, change: DraftWrite) {
         change.queue(&self.user_uin, &mut self.draft_change_log);
     }
 
-    /// Give the text of a send that never showed an echo back to its own thread as its saved
-    /// draft, without overwriting anything typed there. The draft write and the deletion of the
-    /// send's outbox row are one transaction on the store writer, which also refuses when the
-    /// thread already has a saved draft; the answer comes back as `OutboxDraftRecovered`.
-    /// Returns false, and changes nothing, when the place the text would show is not empty
-    /// (the open composer or edit stash, or the thread's loaded draft): the row then stays and
-    /// the text is offered again later.
-    fn recover_unsent_text(
-        &mut self,
-        ctx: &egui::Context,
-        origin: crate::account_manager::AccountStamp,
-        client_id: String,
-        thread_id: &str,
-        text: String,
-    ) -> bool {
-        let key = recovery_key(&client_id, thread_id);
-        if self.outbox_recovery.was_restored(&key) {
-            return true;
-        }
+    /// Give the text of a send that never showed an echo back, see [`sending::Unsent::recover`].
+    fn recover_unsent_text(&mut self, ctx: &egui::Context, unsent: sending::Unsent) -> bool {
         let acct = &self.acct;
-        let target_empty = acct.composer.is_free_for(&acct.thread_data, &acct.drafts, thread_id);
-        if !target_empty || self.local_wipe_pending {
-            return false;
-        }
-        if !self.outbox_recovery.try_start(&key, thread_id) {
-            return true;
-        }
-        let db = crate::store::db_path_for_account(&origin.uin);
-        let (uin, tid, body) = (origin.uin.clone(), thread_id.to_owned(), text.clone());
-        let (reply_tid, reply_cid) = (tid.clone(), key);
-        let tx = self.event_tx.clone();
-        let ctx = ctx.clone();
-        let now = crate::login::unix_now();
-        crate::store_jobs::shared().submit_with_reply(
-            db,
-            "gui::outbox_recover",
-            move |st| st.recover_outbox_draft(&uin, &client_id, &tid, &body, now),
-            move |result| {
-                let event = GuiEvent::OutboxDraftRecovered {
-                    origin,
-                    client_id: reply_cid,
-                    thread_id: reply_tid,
-                    text,
-                    result: result.map_err(|e| e.to_string()),
-                };
-                if tx.send(event).is_err() {
-                    crate::logger::log_error("gui::outbox_recover", "GUI event channel closed");
-                }
-                ctx.request_repaint();
-            },
-        );
-        true
+        let is_free = acct.composer.is_free_for(&acct.thread_data, &acct.drafts, &unsent.thread_id);
+        let (tx, ctx) = (self.event_tx.clone(), ctx.clone());
+        unsent.recover(is_free && !self.local_wipe_pending, &mut self.outbox_recovery, move |event| {
+            if tx.send(event).is_err() {
+                crate::logger::log_error("gui::outbox_recover", "GUI event channel closed");
+            }
+            ctx.request_repaint();
+        })
     }
 
     /// Show a text just saved as the draft of `thread_id`, after what was typed there meanwhile.
@@ -3990,6 +3954,7 @@ impl ZaloGuiApp {
     fn reset_session_ui_after_logout(&mut self) {
         self.acct.thread_data.switch_held.clear();
         self.flush_personal_note();
+        self.put_draft_aside();
         let prev_uin = self.user_uin.clone();
         self.reset_backup_ui();
         self.phone_sync_progress = 0.0;
@@ -4780,6 +4745,9 @@ impl ZaloGuiApp {
                 self.account_switch_in_flight = false;
                 self.user_name = name;
                 self.clear_feed_state();
+                if !is_refresh {
+                    self.put_draft_aside();
+                }
                 self.user_uin = uin;
                 crate::account_manager::set_active_uin(&self.user_uin);
                 self.active_account_epoch = crate::account_manager::account_epoch();
@@ -4802,6 +4770,7 @@ impl ZaloGuiApp {
                     self.reset_account_scoped_state(crate::account_reset::ResetKind::IdentityChanged);
                     self.refresh_scheduled_items();
                     self.refresh_saved_items();
+                    self.refresh_draft_reminder_cache();
                     self.publish_known_threads();
                 }
                 self.login.in_progress = false;
@@ -4976,6 +4945,7 @@ impl ZaloGuiApp {
                 let prev_uin = self.user_uin.clone();
                 self.flush_personal_note();
                 self.flush_group_note_pending();
+                self.put_draft_aside();
                 self.reset_account_scoped_state(crate::account_reset::ResetKind::IdentityChanged);
                 self.reset_backup_ui();
                 self.phone_sync_progress = 0.0;
@@ -5025,6 +4995,7 @@ impl ZaloGuiApp {
                 self.reset_archived_chat_state(Some(&switched_uin));
                 self.refresh_scheduled_items();
                 self.refresh_saved_items();
+                self.refresh_draft_reminder_cache();
                 self.publish_known_threads();
                 if let Some(tx) = WORKER_TX.get() {
                     let _ = tx.send(WorkerCmd::RefreshThreads);
@@ -5561,7 +5532,8 @@ impl ZaloGuiApp {
                         sending::ack_outbox(&origin.uin, client_message_id)
                     }
                     FailureOutcome::NotShown => {
-                        if !self.recover_unsent_text(ctx, origin, client_message_id, &thread_id, text) {
+                        let unsent = sending::Unsent { origin, client_id: client_message_id, thread_id, text };
+                        if !self.recover_unsent_text(ctx, unsent) {
                             self.status_msg = format!(
                                 "Không gửi được: {error} Ô soạn đang có nội dung nên tin chưa được đưa lại; ứng dụng giữ tin này và đưa lại ở lần mở sau."
                             );
@@ -7077,6 +7049,7 @@ impl eframe::App for ZaloGuiApp {
         // Write a pending coalesced settings change first: on Windows `on_exit` does not save
         // settings, and the update restart closes without `begin_windows_quit`.
         self.flush_pending_settings();
+        self.put_draft_aside();
         self.reset_backup_ui();
         if !self.allow_quit {
             crate::logger::append_crash_log("UNEXPECTED_EXIT: eframe on_exit called while allow_quit=false\n");
@@ -9364,6 +9337,7 @@ impl ZaloGuiApp {
             self.pending_add_account_uin = None;
             return;
         }
+        self.put_draft_aside();
         let prev_uin = self.user_uin.clone();
         self.settings.switch_account_preferences(
             Some(&prev_uin),

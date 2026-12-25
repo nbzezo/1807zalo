@@ -4890,7 +4890,7 @@ impl MessageStore {
     }
 
     fn persist_snapshot_thread(&mut self, thread: &Thread) -> Result<()> {
-        self.conn.execute_batch("BEGIN")?;
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
         let result = (|| -> Result<()> {
             let exists: bool = self.conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM threads WHERE thread_id = ?1)",

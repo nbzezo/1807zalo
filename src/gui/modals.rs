@@ -11367,6 +11367,7 @@ impl ZaloGuiApp {
             if !self.user_uin.is_empty() {
                 let _ = crate::account_manager::save_current_account_snapshot(&self.user_uin);
             }
+            self.put_draft_aside();
             self.is_logged_in = false;
             self.reset_account_scoped_state(crate::account_reset::ResetKind::SignedOut);
             self.user_name.clear();
@@ -14283,19 +14284,7 @@ impl ZaloGuiApp {
                 let _ = tx.send(WorkerCmd::ParseLinkPreview { origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch), url: url.clone() });
             }
         }
-        let domain = url
-            .split("://")
-            .nth(1)
-            .and_then(|r| r.split('/').next())
-            .unwrap_or("Liên kết")
-            .to_string();
-        Some(crate::chat::LinkMetadata {
-            url,
-            title: "Đang tải thông tin liên kết…".into(),
-            desc: String::new(),
-            thumb: String::new(),
-            src: domain,
-        })
+        Some(crate::ui_core::composer_bar::loading_link(url))
     }
 
     /// Render a floating Link Preview card (`egui::Area`) anchored directly above `composer_rect`
@@ -14370,11 +14359,7 @@ impl ZaloGuiApp {
                                     .color(pal.primary_hover)
                                     .strong(),
                                 );
-                                let sub = if !meta.desc.is_empty() {
-                                    truncate_chars(&meta.desc, 68).into_owned()
-                                } else {
-                                    crate::ui_core::message_text::clean_display_url(&meta.url, 48)
-                                };
+                                let sub = crate::ui_core::composer_bar::link_subtitle(meta);
                                 ui.label(RichText::new(sub).role(TextRole::Label).color(pal.text_secondary));
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

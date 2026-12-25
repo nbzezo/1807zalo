@@ -17,7 +17,9 @@ actions!(
         PreviousUnread,
         NextUnread,
         CopySelection,
-        SearchChat
+        SearchChat,
+        PasteFiles,
+        TakeScreenshot
     ]
 );
 
@@ -34,6 +36,13 @@ pub const SHORTCUT_SHEET_KEYS: &str = if cfg!(target_os = "macos") { "cmd-/" } e
 pub const QUICK_SWITCH_KEYS: &str = if cfg!(target_os = "macos") { "cmd-k" } else { "ctrl-k" };
 pub const COPY_KEYS: &str = if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" };
 pub const SEARCH_CHAT_KEYS: &str = if cfg!(target_os = "macos") { "cmd-f" } else { "ctrl-f" };
+/// Keys of a screenshot; the first one is told to the user.
+const SCREENSHOT_KEYS: [&str; 3] = if cfg!(target_os = "macos") {
+    ["alt-a", "cmd-shift-a", "cmd-shift-x"]
+} else {
+    ["alt-a", "ctrl-shift-a", "ctrl-shift-x"]
+};
+const PASTE_KEYS: [&str; 2] = [if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" }, "shift-insert"];
 pub const PREVIOUS_THREAD_KEYS: &str = "alt-up";
 pub const NEXT_THREAD_KEYS: &str = "alt-down";
 pub const PREVIOUS_UNREAD_KEYS: &str = "alt-shift-up";
@@ -61,6 +70,8 @@ pub(super) fn bind(cx: &mut App) {
         KeyBinding::new(SEARCH_CHAT_KEYS, SearchChat, None),
         KeyBinding::new("ctrl-f", SearchChat, None),
     ]);
+    cx.bind_keys(SCREENSHOT_KEYS.map(|keys| KeyBinding::new(keys, TakeScreenshot, None)));
+    cx.bind_keys(PASTE_KEYS.map(|keys| KeyBinding::new(keys, PasteFiles, Some("!Input"))));
     let pages = PAGE_KEYS.into_iter().zip(1..).filter_map(|(keys, digit)| Some((keys, page_for_digit(digit, true)?)));
     cx.bind_keys(pages.map(|(keys, page)| KeyBinding::new(keys, OpenPage(page), None)));
 }

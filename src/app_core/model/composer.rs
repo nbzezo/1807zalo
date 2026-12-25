@@ -11,7 +11,8 @@ use crate::chat::{ChatMessage, SidebarMember};
 use crate::message_edit::{append, recover, EditFailStage, Place, Recovery};
 use crate::outbox::RecoveryBook;
 use crate::outgoing_mentions::{draft_tags, of_message, OutgoingMention, MENTION_ALL_UID};
-use crate::thread_draft::{self, DraftChangeLog, DraftMaps, PersistDraft, SwitchPlan};
+use crate::store::DraftEntry;
+use crate::thread_draft::{self, DraftChangeLog, DraftMaps, LoadedDrafts, PersistDraft, SwitchPlan};
 use crate::ui_core::mention_draft::{extract_active_mention_query, replace_active_mention_in_text, MentionDraft, Tag};
 
 /// The peer is told at most this often that the user types.
@@ -69,6 +70,8 @@ pub struct Composer<T> {
     pub composer_sticker_selected: Option<usize>,
     pub voice_recorder: Option<crate::audio::VoiceRecorder>,
     pub last_typing_sent_at: Option<(String, Instant)>,
+    /// Drafts came before any conversation, so the one that opens first still has to show its own.
+    pub awaits_conversation: bool,
 }
 
 impl<T> Default for Composer<T> {
@@ -85,6 +88,7 @@ impl<T> Default for Composer<T> {
             composer_sticker_selected: None,
             voice_recorder: None,
             last_typing_sent_at: None,
+            awaits_conversation: false,
         }
     }
 }
@@ -268,6 +272,67 @@ impl<T> Composer<T> {
         self.composer_sticker_selected = None;
     }
 
+    /// Answer `message` of the open conversation. In a group the box starts with the name of who
+    /// wrote it, unless it is there already.
+    pub fn reply_to(&mut self, is_group: bool, message: ChatMessage, members: Option<&[SidebarMember]>) {
+        if is_group && !message.is_outgoing {
+            let sender = message.sender.trim();
+            let named = !matches!(sender, "" | "0" | "Tôi" | "Bạn") && !sender.chars().all(|c| c.is_ascii_digit());
+            let name = if named {
+                sender.to_owned()
+            } else {
+                let id = crate::chat::sidebar_sender_id(&message);
+                let member = id.and_then(|id| members?.iter().find(|member| member.id == id));
+                member.map(|member| member.name.clone()).unwrap_or_default()
+            };
+            let tag = format!("@{name}");
+            if !name.is_empty() && !self.input_message.contains(&tag) {
+                self.input_message = format!("{tag} {}", self.input_message.trim_start());
+            }
+        }
+        self.replying_to = Some(message);
+    }
+
+    /// Take over the drafts read from the store after `mark`. The open conversation shows the one
+    /// it had when the app closed, unless something was typed there meanwhile.
+    pub fn take_drafts(
+        &mut self,
+        data: &ThreadDataState,
+        drafts: &mut Drafts,
+        loaded: LoadedDrafts,
+        log: &DraftChangeLog,
+        mark: u64,
+    ) {
+        let open = data.selected().map(|open| open.id.clone()).unwrap_or_default();
+        let known = drafts.of(&open) != Default::default();
+        thread_draft::apply_loaded_drafts(&mut drafts.maps(), loaded, log, mark);
+        self.awaits_conversation = !known;
+        self.show_waiting_draft(data, drafts);
+    }
+
+    /// Show the draft of the conversation that opened after the drafts were read, unless something
+    /// was typed there meanwhile.
+    pub fn show_waiting_draft(&mut self, data: &ThreadDataState, drafts: &mut Drafts) {
+        let Some(open) = data.selected().filter(|open| self.awaits_conversation && !open.id.is_empty()) else { return };
+        self.awaits_conversation = false;
+        if self.input_message.is_empty() && self.replying_to.is_none() && self.editing_message.is_none() {
+            let (text, reply) = drafts.of(&open.id);
+            self.input_message = text;
+            self.show_reply(data, drafts, &open.id, reply);
+        }
+    }
+
+    /// Keep what is typed in the open conversation as its draft: the account or the app is being
+    /// left. Returns the draft to store, if there is or was one.
+    pub fn put_aside(&mut self, data: &ThreadDataState, drafts: &mut Drafts) -> Option<PersistDraft> {
+        self.show_waiting_draft(data, drafts);
+        let open = data.selected().filter(|open| !open.id.is_empty())?;
+        let text = self.editing_message.as_ref().map_or(&self.input_message, |editing| &editing.draft);
+        let reply = self.reply_id();
+        let nothing = text.trim().is_empty() && reply.is_empty() && drafts.of(&open.id) == Default::default();
+        (!nothing).then(|| drafts.keep(&open.id, text, &reply))
+    }
+
     /// Open the conversation `to`, keeping what was typed in `from` as its draft. `None` when it
     /// is not in the list.
     pub fn switch(
@@ -277,6 +342,7 @@ impl<T> Composer<T> {
         from: &str,
         to: &str,
     ) -> Option<Switched> {
+        self.show_waiting_draft(data, drafts);
         let put_aside = self.editing_message.as_ref().filter(|_| from != to).map(|editing| editing.draft.clone());
         let reply = self.reply_id();
         let ids = data.threads.iter().map(|thread| thread.id.as_str());
@@ -458,6 +524,19 @@ impl Drafts {
     /// Keep a draft. Returns the row to store.
     pub fn keep(&mut self, thread_id: &str, text: &str, reply: &str) -> PersistDraft {
         thread_draft::save(&mut self.maps(), thread_id, text, reply)
+    }
+
+    /// All of them, in the form the store has.
+    pub fn all(&self) -> LoadedDrafts {
+        let ids: HashSet<&String> = self.draft_map.keys().chain(self.draft_reply_map.keys()).collect();
+        let entry = |id: &String| {
+            let (text, reply) = self.of(id);
+            DraftEntry { thread_id: id.clone(), text, reply_ref: reply.unwrap_or_default(), updated_at: 0 }
+        };
+        LoadedDrafts {
+            draft_threads: self.draft_threads.iter().cloned().collect(),
+            drafts: ids.into_iter().map(entry).collect(),
+        }
     }
 
     pub fn forget(&mut self, thread_id: &str) {

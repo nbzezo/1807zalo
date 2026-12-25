@@ -20,6 +20,8 @@ use crate::ui_core::type_scale::{self, TextRole};
 #[derive(Clone, Copy)]
 enum Kind {
     Popover,
+    /// Row of a popover that looks like a button.
+    Button,
     Context,
     /// Row of a right-click menu in the text size of the page.
     ContextButton,
@@ -59,6 +61,11 @@ impl MenuItem {
     /// Row of a popover menu.
     pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
         Self::of_kind(id, Kind::Popover, text)
+    }
+
+    /// Row of a popover menu whose rows look like buttons.
+    pub fn button(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Self::of_kind(id, Kind::Button, text)
     }
 
     /// Row of a right-click menu.
@@ -139,6 +146,16 @@ impl RenderOnce for MenuItem {
                 .children(self.shortcut.map(|keys| {
                     div().flex_none().pl(pt(8.0)).role_text(TextRole::Caption).text_color(pal.text_muted).child(keys)
                 })),
+            Kind::Button => row
+                .h(pt(28.0))
+                .px(pt(11.0))
+                .gap(pt(8.0))
+                .border(pt(1.0))
+                .border_color(pal.border)
+                .role_text(TextRole::Body)
+                .hover(|style| style.bg(pal.bg_hover))
+                .children(self.glyph.map(|glyph| icon(glyph, type_scale::size(TextRole::Body))))
+                .child(self.text),
             Kind::Context => {
                 let hover = if self.danger { soft_tint(&pal, pal.danger) } else { pal.bg_hover };
                 row.h(pt(CONTEXT_MENU_ROW))

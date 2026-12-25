@@ -514,12 +514,17 @@ pub(super) fn translation(msg: &ChatMessage, pal: &Palette, texts: &MessageTexts
 }
 
 /// What can be done with a message that was not sent.
-pub(super) fn unsent_actions(pal: &Palette, act: ClickHandler, window: &mut Window, cx: &mut App) -> Div {
-    let mut link = |id: &'static str, text: &'static str, hint: &'static str| {
-        let press = Press::new(id, text).tooltip(Some(hint.into())).on_click(Some(act.clone()));
+pub(super) fn unsent_actions(
+    pal: &Palette,
+    (again, discard): (ClickHandler, ClickHandler),
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let mut link = |id: &'static str, text: &'static str, hint: &'static str, act| {
+        let press = Press::new(id, text).tooltip(Some(hint.into())).on_click(Some(act));
         press.render(window, cx).role_text(TextRole::Label).text_color(pal.text_primary).underline().child(text)
     };
-    let again = link("send-again", "Gửi lại", "Gửi lại tin nhắn này");
-    let drop = link("drop-unsent", "Xoá", "Bỏ tin nhắn chưa gửi được");
+    let again = link("send-again", "Gửi lại", "Gửi lại tin nhắn này", again);
+    let drop = link("drop-unsent", "Xoá", "Bỏ tin nhắn chưa gửi được", discard);
     div().flex().gap(pt(8.0)).pt(pt(GAP)).child(again).child(drop)
 }

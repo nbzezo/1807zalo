@@ -68,11 +68,9 @@ pub fn run(kind: StoreReadKind, store: &MessageStore, account: &str) -> Result<S
             StoreRead::EditHistory { msg_id, rows }
         }
         StoreReadKind::DraftsReminders { change_mark } => {
-            let draft_threads = store.list_draft_threads();
-            let drafts = draft_threads.iter().filter_map(|tid| store.get_draft(tid)).collect();
             StoreRead::DraftsReminders {
                 change_mark,
-                drafts: LoadedDrafts { draft_threads, drafts },
+                drafts: LoadedDrafts::read(store),
                 reminders: store.list_reminders(),
             }
         }

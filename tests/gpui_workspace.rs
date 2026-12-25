@@ -5,8 +5,8 @@
 use std::sync::OnceLock;
 
 use gpui::{
-    point, px, AppContext, Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, ScrollDelta, ScrollEvent,
-    TestAppContext, VisualTestContext,
+    point, px, AppContext, ClipboardItem, Entity, EntityInputHandler, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
 };
 use gpui_component::Root;
 use zalo_rust::account_manager::{account_epoch, AccountStamp};
@@ -17,7 +17,7 @@ use zalo_rust::app_core::model::stored_list::{Account, StoredList};
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_lock::{create_hidden_pin_digest, AppLockConfig, PasscodeMode};
 use zalo_rust::chat::{
-    ArchivedChatItem, ChatMessage, MediaGroupLayout, MuteControlEvent, SeenEvent, Thread, TypingEvent,
+    ArchivedChatItem, ChatMessage, MediaGroupLayout, MuteControlEvent, SeenEvent, SidebarMember, Thread, TypingEvent,
 };
 use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
@@ -30,6 +30,9 @@ use zalo_rust::gpui_ui::views::workspace::{Workspace, WorkspaceEvent};
 use zalo_rust::login::unix_now;
 use zalo_rust::message_model::DeliveryState;
 use zalo_rust::reactions::ReactionEvent;
+use zalo_rust::store::{db_path_for_account, MessageStore};
+use zalo_rust::store_jobs;
+use zalo_rust::thread_draft::LoadedDrafts;
 use zalo_rust::ui_core::navigation::Page;
 use zalo_rust::ui_core::overlay::Overlay;
 
@@ -1733,4 +1736,125 @@ fn who_types_is_forgotten_in_time_without_animations(cx: &mut TestAppContext) {
     app.cx.executor().advance_clock(std::time::Duration::from_millis(3100));
     app.cx.run_until_parked();
     assert_eq!(typing(&app), None, "another conversation does not make it stay");
+}
+
+/// Where the text of the message box is.
+const BOX: (f32, f32) = (800.0, 630.0);
+
+#[gpui::test]
+fn what_is_typed_stays_with_its_conversation(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    let typed = |app: &App| app.read(|workspace, _| workspace.compose_text().to_owned());
+    let first = app.selected();
+    app.click(BOX.0, BOX.1);
+    app.type_text("Đang viết");
+    assert_eq!(typed(&app), "Đang viết");
+    app.keys(NEXT_THREAD_KEYS);
+    assert_ne!(app.selected(), first);
+    assert_eq!(typed(&app), "");
+    app.click(BOX.0, BOX.1);
+    app.type_text("Khác");
+    app.keys(PREVIOUS_THREAD_KEYS);
+    assert_eq!(typed(&app), "Đang viết");
+    let shown = app.read(|workspace, cx| workspace.compose_field().read(cx).value().to_string());
+    assert_eq!(shown, "Đang viết");
+
+    app.send(GuiEvent::LoginSuccess { name: "Người dùng thử".into(), uin: UIN.into(), avatar: None });
+    app.send(list(UIN));
+    assert_eq!(typed(&app), "Đang viết", "signing in again builds a new screen");
+    app.keys(NEXT_THREAD_KEYS);
+    assert_eq!(typed(&app), "Khác");
+
+    app.send(GuiEvent::LoginSuccess { name: "Khác".into(), uin: "1000000000002".into(), avatar: None });
+    app.send(list("1000000000002"));
+    assert_eq!(typed(&app), "", "nothing goes to another account");
+}
+
+#[gpui::test]
+fn a_member_is_tagged_with_the_keyboard(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    let member = |id: &str, name: &str| SidebarMember { id: id.into(), name: name.into(), ..Default::default() };
+    let members = vec![member("7", "Bình"), member("8", "Bích")];
+    app.send(GuiEvent::GroupMembersLoaded { group_id: "201".into(), members });
+    app.keys(NEXT_THREAD_KEYS);
+    app.keys(NEXT_THREAD_KEYS);
+    assert_eq!(app.selected(), "Nhóm Kỹ thuật");
+    let typed = |app: &App| app.read(|workspace, _| workspace.compose_text().to_owned());
+    app.click(BOX.0, BOX.1);
+    app.type_text("Chào @B");
+    app.keys("down");
+    app.keys("tab");
+    app.type_text("nhé");
+    assert_eq!(typed(&app), "Chào @Bích nhé");
+    app.type_text(" @B");
+    app.keys("escape");
+    app.keys("tab");
+    assert_eq!(typed(&app), "Chào @Bích nhé @B", "Esc closed the names");
+}
+
+#[gpui::test]
+fn a_group_where_only_its_owners_write_has_no_box(cx: &mut TestAppContext) {
+    let mut app = open(Some(account(UIN)), AppSettings::default(), cx);
+    let mut group = thread("201", "Nhóm Kỹ thuật", 200);
+    group.presentation.posting_restricted = Some(true);
+    let GuiEvent::StoredListLoaded(mut stored) = list(UIN) else { unreachable!() };
+    stored.threads = vec![group];
+    app.send(GuiEvent::StoredListLoaded(stored));
+    app.click(BOX.0, 670.0);
+    app.type_text("Chào");
+    assert_eq!(app.read(|workspace, _| workspace.compose_text().to_owned()), "");
+}
+
+fn mark(app: &mut App, text: &str) {
+    let field = app.read(|workspace, _| workspace.compose_field().clone());
+    app.cx.update(|window, cx| {
+        field.update(cx, |field, cx| field.replace_and_mark_text_in_range(None, text, None, window, cx));
+    });
+    app.cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_word_still_being_composed_stays_in_the_draft(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    app.click(BOX.0, BOX.1);
+    app.type_text("xin ");
+    mark(&mut app, "chào");
+    app.keys(NEXT_THREAD_KEYS);
+    app.keys(PREVIOUS_THREAD_KEYS);
+    assert_eq!(app.read(|workspace, _| workspace.compose_text().to_owned()), "xin chào");
+}
+
+#[gpui::test]
+fn pasting_goes_to_the_field_that_has_the_keys(cx: &mut TestAppContext) {
+    let mut app = open_with_list(AppSettings::default(), cx);
+    let paste = if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" };
+    let all = if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" };
+    let typed = |app: &App| app.read(|workspace, _| workspace.compose_text().to_owned());
+    app.cx.write_to_clipboard(ClipboardItem::new_string("An".into()));
+    app.type_search("B");
+    app.keys(paste);
+    assert_eq!(typed(&app), "");
+    app.click(BOX.0, BOX.1);
+    app.type_text("Cũ");
+    app.keys(all);
+    app.keys(paste);
+    assert_eq!(typed(&app), "An", "it replaces the selection");
+}
+
+#[gpui::test]
+fn closing_the_window_stores_what_is_typed(cx: &mut TestAppContext) {
+    let uin = "1000000000009";
+    let mut app = open(Some(account(uin)), AppSettings::default(), cx);
+    app.send(list(uin));
+    app.keys(NEXT_THREAD_KEYS);
+    app.click(BOX.0, BOX.1);
+    app.type_text("Đóng giữa chừng");
+    let App { shell, cx, .. } = app;
+    drop(shell);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    assert!(store_jobs::shared().flush(std::time::Duration::from_secs(5)));
+    let store = MessageStore::open(&db_path_for_account(uin)).unwrap();
+    let texts: Vec<_> = LoadedDrafts::read(&store).drafts.into_iter().map(|draft| draft.text).collect();
+    assert!(texts.iter().any(|text| text == "Đóng giữa chừng"), "{texts:?}");
 }

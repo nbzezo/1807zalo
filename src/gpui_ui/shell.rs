@@ -15,12 +15,13 @@ use super::components::floating_window::FloatingWindow;
 use super::components::press::ClickHandler;
 use super::scrolling::{self, Scrolling};
 use super::shortcuts::{
-    CopySelection, Lock, NextThread, NextUnread, OpenPage, PreviousThread, PreviousUnread, SearchChat,
-    ToggleQuickSwitch, ToggleShortcutSheet,
+    CopySelection, Lock, NextThread, NextUnread, OpenPage, PasteFiles, PreviousThread, PreviousUnread, SearchChat,
+    TakeScreenshot, ToggleQuickSwitch, ToggleShortcutSheet,
 };
 use super::theme::{self, palette};
 use super::title_bar::TitleBar;
 use super::toasts::Toasts;
+use super::views::composer::PastedBy;
 use super::views::hidden_pin::{HiddenPin, HiddenPinEvent, PinFor};
 use super::views::incoming::Seat;
 use super::views::lock::{LockEvent, LockView};
@@ -29,7 +30,7 @@ use super::views::quick_switch::{Picked, QuickSwitch};
 use super::views::workspace::{Workspace, WorkspaceEvent};
 use super::{main_window, pictures, shortcut_sheet};
 use crate::account_bind;
-use crate::account_manager::{account_epoch, has_any_saved_credentials};
+use crate::account_manager::{account_epoch, has_any_saved_credentials, AccountStamp};
 use crate::app_core::events::{accept_login_attempt_event, BackupImageError, GuiEvent};
 use crate::app_core::model::lock::LockModel;
 use crate::app_core::model::stored_list::{Account, StoredList};
@@ -38,6 +39,7 @@ use crate::app_core::textures::set_backup_media_scope;
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
 use crate::login::unix_now;
 use crate::login_attempt::ATTEMPTS;
+use crate::thread_draft::LoadedDrafts;
 use crate::ui_core::navigation::{Direction, CHEAT_SHEET_TITLE};
 use crate::ui_core::overlay::{Overlay, OverlayStack};
 use crate::ui_core::thread_row::window_title;
@@ -91,7 +93,7 @@ pub struct Shell {
     /// Has the focus while no control does, so that shortcuts reach this view.
     focus: FocusHandle,
     _tasks: [Task<()>; 2],
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl Shell {
@@ -112,6 +114,14 @@ impl Shell {
             LockEvent::Due => shell.close_lock(window, cx),
         });
         let lock_changed = cx.observe(&lock, |_, _, cx| cx.notify());
+        let quits = cx.on_app_quit(|shell, cx| {
+            shell.leave_workspace(cx);
+            async {}
+        });
+        cx.on_release(|shell, cx| {
+            shell.leave_workspace(cx);
+        })
+        .detach();
         let clock = cx.spawn_in(window, async move |shell, cx| loop {
             cx.background_executor().timer(LOCK_CLOCK).await;
             if shell.update_in(cx, Self::follow_clock).is_err() {
@@ -136,7 +146,7 @@ impl Shell {
             toasts: cx.new(|cx| Toasts::new(slide, cx)),
             focus,
             _tasks: [bridge::pump(source, Self::on_event, window, cx), clock],
-            _subscriptions: [appearance, focus_lost, unlocked, lock_changed],
+            _subscriptions: [appearance, focus_lost, unlocked, lock_changed, quits],
         };
         match account {
             Some(account) => shell.show_workspace(account, window, cx),
@@ -209,10 +219,24 @@ impl Shell {
             WorkspaceEvent::AskPinToShow(id) => shell.ask_pin(id.clone(), PinFor::Showing, window, cx),
         })
         .detach();
+        if let Some(drafts) = self.leave_workspace(cx).filter(|(uin, _)| *uin == workspace.read(cx).account().uin) {
+            workspace.update(cx, |workspace, _| workspace.keep_drafts(drafts.1));
+        }
+        if let Some(tx) = WORKER_TX.get().filter(|_| !stored_only) {
+            // Sends that a closed app left behind.
+            let origin = AccountStamp::new(workspace.read(cx).account().uin.clone(), account_epoch());
+            let _ = tx.send(WorkerCmd::ReconcileOutbox { origin });
+        }
         self.workspace = Some(workspace);
         if let Some(list) = early {
             self.stored_list(list, window, cx);
         }
+    }
+
+    /// Store what was typed on the main screen before it closes. Returns the account and its drafts.
+    fn leave_workspace(&mut self, cx: &mut App) -> Option<(String, LoadedDrafts)> {
+        let workspace = self.workspace.as_ref()?;
+        workspace.update(cx, |view, cx| Some((view.account().uin.clone(), view.put_drafts_aside(cx)?)))
     }
 
     fn stored_list(&mut self, list: Box<StoredList>, window: &mut Window, cx: &mut Context<Self>) {
@@ -306,6 +330,7 @@ impl Shell {
         self.close_overlays(window, cx);
         self.switching = false;
         if self.workspace.is_some() {
+            self.leave_workspace(cx);
             self.keep_preferences("", cx);
             self.workspace = None;
             set_backup_media_scope("");
@@ -325,7 +350,7 @@ impl Shell {
         if let Some(workspace) = self.workspace.clone() {
             self.close_overlays(window, cx);
             self.switching = false;
-            let list = workspace.update(cx, |workspace, _| workspace.take_list());
+            let list = workspace.update(cx, |workspace, cx| workspace.take_list(cx));
             self.settings.update(cx, |settings, _| {
                 settings.save_account_preferences(&list.account.uin);
                 settings.save();
@@ -659,7 +684,14 @@ impl Shell {
         }
     }
 
-    /// Esc closes the overlay opened last, then empties the search of the list, then closes the search
+    /// Change the main screen when no dialog is open above it.
+    fn on_page(&self, cx: &mut Context<Self>, change: impl FnOnce(&mut Workspace, &mut Context<Workspace>)) {
+        if self.overlays.is_empty() {
+            self.on_workspace(cx, change);
+        }
+    }
+
+    /// Esc closes the overlay opened last, then clears the message box, then empties the search of the list, then closes the search
     /// of the conversation. An open menu or dialog takes the
     /// key before this.
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -674,7 +706,10 @@ impl Shell {
             self.close_overlay(top, window, cx);
         } else {
             self.on_workspace(cx, |workspace, cx| {
-                if workspace.clear_search(window, cx) || workspace.close_chat_search(cx) {
+                if workspace.escape_composer(cx)
+                    || workspace.clear_search(window, cx)
+                    || workspace.close_chat_search(cx)
+                {
                     cx.stop_propagation();
                 }
             });
@@ -825,6 +860,10 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &NextUnread, _, cx| shell.step(Direction::Next, true, cx)))
             .on_action(cx.listener(Self::copy_selection))
             .on_action(cx.listener(Self::search_chat))
+            .on_action(cx.listener(|shell, _: &PasteFiles, _, cx| {
+                shell.on_page(cx, |page, cx| page.paste_files(PastedBy::Page, cx))
+            }))
+            .on_action(cx.listener(|shell, _: &TakeScreenshot, _, cx| shell.on_page(cx, Workspace::take_screenshot)))
             .on_action(cx.listener(Self::open_page))
             .capture_key_down(cx.listener(|shell, _, _, cx| shell.lock.update(cx, |lock, cx| lock.note_activity(cx))))
             .on_key_down(cx.listener(Self::on_key))

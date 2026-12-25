@@ -1,4 +1,5 @@
 use super::mention_draft::step_mention_selection;
+use crate::ui_core::composer_bar::{self, compute_composer_layout, ReplyBanner};
 use super::*;
 
 /// Computes the vertical height reserved for the central chat message ScrollArea
@@ -23,42 +24,6 @@ fn composer_text_lines(ui: &egui::Ui, text: &str, input_w: f32) -> usize {
 /// Base height reserved below the message stream for the composer
 /// (outer margins + input row + gap + tool row + frame padding + stroke clearance).
 pub(crate) const COMPOSER_BASE_HEIGHT: f32 = 118.0;
-
-/// Exact horizontal width budgets for the message composer so its box never overflows `central_rect`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct ComposerLayoutMetrics {
-    pub(crate) outer_w: f32,
-    pub(crate) frame_pad_x: f32,
-    pub(crate) comp_inner_w: f32,
-    pub(crate) row_pad_x: f32,
-    pub(crate) row_inner_w: f32,
-    pub(crate) input_w: f32,
-    pub(crate) text_desired_w: f32,
-}
-
-/// Computes bounded horizontal widths for the composer frame, the box inside it, and the input field.
-pub(crate) fn compute_composer_layout(central_w: f32) -> ComposerLayoutMetrics {
-    let outer_w = if central_w.is_finite() && central_w > 0.0 {
-        central_w
-    } else {
-        320.0
-    };
-    let frame_pad_x = if outer_w < 260.0 { 8.0 } else { 14.0 };
-    let comp_inner_w = (outer_w - frame_pad_x * 2.0).max(0.0);
-    let row_pad_x = 8.0;
-    let row_inner_w = (comp_inner_w - row_pad_x * 2.0).max(0.0);
-    let input_w = row_inner_w;
-    let text_desired_w = (input_w - 8.0).max(0.0);
-    ComposerLayoutMetrics {
-        outer_w,
-        frame_pad_x,
-        comp_inner_w,
-        row_pad_x,
-        row_inner_w,
-        input_w,
-        text_desired_w,
-    }
-}
 
 /// Resolves right-drawer circle action #4 ("Quản lý nhóm" / "Đồng bộ lịch sử"):
 /// returns `(next_ext_open, should_scroll_to_workspace, should_sync_history)`.
@@ -8202,39 +8167,8 @@ impl ZaloGuiApp {
                                 // Unwrapped above; albums never nest.
                                 BubbleAction::AlbumMember { .. } => {}
                                 BubbleAction::Reply => {
-                                    if is_group && !m.is_outgoing {
-                                        let sender_trimmed = m.sender.trim();
-                                        let valid_sender = !sender_trimmed.is_empty()
-                                            && sender_trimmed != "0"
-                                            && sender_trimmed != "Tôi"
-                                            && sender_trimmed != "Bạn"
-                                            && !sender_trimmed.chars().all(|c| c.is_ascii_digit());
-                                        let reply_name = if valid_sender {
-                                            sender_trimmed.to_string()
-                                        } else {
-                                            let uid_opt = crate::chat::sidebar_sender_id(&m);
-                                            uid_opt
-                                                .and_then(|uid| {
-                                                    self.acct.thread_data.group_members_map.get(&thread_id).and_then(|ms| {
-                                                        ms.iter()
-                                                            .find(|gm| gm.id == uid)
-                                                            .map(|gm| gm.name.clone())
-                                                    })
-                                                })
-                                                .unwrap_or_default()
-                                        };
-                                        if !reply_name.is_empty()
-                                            && !self.acct.composer.input_message.contains(&format!("@{reply_name}"))
-                                        {
-                                            let rest = self.acct.composer.input_message.trim_start();
-                                            self.acct.composer.input_message = if rest.is_empty() {
-                                                format!("@{reply_name} ")
-                                            } else {
-                                                format!("@{reply_name} {rest}")
-                                            };
-                                        }
-                                    }
-                                    self.acct.composer.replying_to = Some(m);
+                                    let members = self.acct.thread_data.group_members_map.get(&thread_id);
+                                    self.acct.composer.reply_to(is_group, m, members.map(Vec::as_slice));
                                     self.composer_focus_pending = true;
                                 }
                                 BubbleAction::JumpToQuoted(reference) => {
@@ -8397,13 +8331,8 @@ impl ZaloGuiApp {
                                 }
                                 BubbleAction::ResendUnsent => self.resend_unsent(&thread_id, &m.id),
                                 BubbleAction::DiscardUnsent => {
-                                    let taken = self
-                                        .acct.thread_data.threads
-                                        .iter_mut()
-                                        .find(|t| t.id == thread_id)
-                                        .and_then(|t| crate::outgoing::take_unsent(t, &m.id));
-                                    if let Some(unsent) = taken {
-                                        sending::ack_outbox(&self.user_uin, unsent.client_message_id);
+                                    if let Some(sent) = self.acct.thread_data.discard_unsent(&thread_id, &m.id) {
+                                        sending::ack_outbox(&self.user_uin, sent);
                                     }
                                 }
                                 BubbleAction::DeleteForMe => {
@@ -8593,11 +8522,7 @@ impl ZaloGuiApp {
                                 ui.set_width(restricted_w);
                                 ui.set_max_width(restricted_w);
                                 ui.vertical_centered(|ui| {
-                                    let notice = if self.settings.language == "English" {
-                                        "Only group owners and deputies can send messages to this group"
-                                    } else {
-                                        "Chỉ trưởng/phó nhóm được gửi tin nhắn vào nhóm"
-                                    };
+                                    let notice = composer_bar::restricted_notice(&self.settings.language);
                                     ui.label(RichText::new(notice).color(pal.text_secondary).role(TextRole::Body));
                                 });
                             });
@@ -8606,39 +8531,9 @@ impl ZaloGuiApp {
                     if self.acct.composer.replying_to.is_some() {
                         let mut cancel = false;
                         let reply_banner = self.acct.composer.replying_to.as_ref().map(|q| {
-                            let who = if q.is_outgoing {
-                                "chính bạn".to_string()
-                            } else if !q.sender.is_empty() && q.sender != "0" {
-                                q.sender.clone()
-                            } else {
-                                thread_name.clone()
-                            };
-                            let preview = crate::chat::quote_preview_text(q);
-                            let preview = if preview.trim().is_empty() {
-                                truncate_chars(&q.text, 100).into_owned()
-                            } else {
-                                truncate_chars(&preview, 100).into_owned()
-                            };
-                            let thumb_fetch = if let Some(u) =
-                                crate::gui::messages::photo_effective_url(q, &self.failed_stickers)
-                            {
-                                Some((crate::gui::thumb_cache_key(u), u.to_string()))
-                            } else if let Some((sid, cid)) =
-                                is_sticker_message(q)
-                            {
-                                q.sticker_image_url()
-                                    .map(|u| (format!("stk_{cid}_{sid}"), u))
-                            } else {
-                                None
-                            };
-                            let is_sticker = q.sticker_id.is_some()
-                                || q.kind == crate::message_model::MessageKind::Sticker;
-                            let is_media = thumb_fetch.is_some()
-                                || is_sticker
-                                || is_zalo_photo_message(q);
-                            (who, preview, thumb_fetch, is_media, is_sticker)
+                            ReplyBanner::of(q, &thread_name, |key| is_sticker_fetch_exhausted(&self.failed_stickers, key))
                         });
-                        if let Some((who, preview, thumb_fetch, is_media, is_sticker)) =
+                        if let Some(ReplyBanner { who, preview, picture: thumb_fetch, is_media, is_sticker }) =
                             reply_banner
                         {
                             if let Some((ref tkey, ref turl)) = thumb_fetch {
@@ -8762,7 +8657,7 @@ impl ZaloGuiApp {
                                                 );
                                                 ui.label(
                                                     RichText::new(
-                                                        "Đang sửa tin nhắn (Enter để lưu — bên kia sẽ thấy thu hồi + tin mới)",
+                                                        composer_bar::EDIT_NOTICE,
                                                     )
                                                     .role(TextRole::Label)
                                                     .color(pal.primary_text)
@@ -8817,21 +8712,14 @@ impl ZaloGuiApp {
                                             .icon_size(14.0),
                                     );
                                     ui.label(
-                                        RichText::new(format!(
-                                            "Đang thu {:02}:{:02}",
-                                            elapsed_s / 60,
-                                            elapsed_s % 60
-                                        ))
-                                        .role(TextRole::Label)
+                                        RichText::new(composer_bar::recording_label(elapsed_s))
+                                            .role(TextRole::Label)
                                         .color(pal.text_primary)
                                         .strong(),
                                     );
                                     // Meter đơn giản theo mic level (0..1000 permille).
-                                    let bars = (level / 125).min(8) as usize;
-                                    let meter: String = (0..8)
-                                        .map(|i| if i < bars { '▮' } else { '▯' })
-                                        .collect();
-                                    ui.label(
+                                    let meter = composer_bar::level_meter(level);
+                                        ui.label(
                                         RichText::new(meter)
                                             .role(TextRole::Label)
                                             .color(pal.danger),
@@ -8872,6 +8760,7 @@ impl ZaloGuiApp {
                             std::time::Duration::from_millis(200),
                         );
                     }
+                    self.acct.composer.show_waiting_draft(&self.acct.thread_data, &mut self.acct.drafts);
                     // 3c. Attachments pasted with `Ctrl+V` / `Shift+Insert`; the strip is drawn inside the composer box
                     if is_clipboard_paste_triggered(ctx) && self.paste_clipboard_attachments(ctx) {
                         // Swallow the text Paste event so the composer does not also receive a file path.
@@ -9184,20 +9073,12 @@ impl ZaloGuiApp {
                                             } else {
                                                 14.0 + vis_lines as f32 * ui.text_style_height(&egui::TextStyle::Body)
                                             };
-                                            let hint_str = if !self.acct.composer.pending_attachments.is_empty() {
-                                                "Thêm chú thích…".to_string()
-                                            } else if is_group {
-                                                format!(
-                                                    "Nhắn tin tới {} (gõ @ để nhắc tên)…",
-                                                    truncate_chars(&thread_name, 22)
-                                                )
-                                            } else {
-                                                format!(
-                                                    "Nhắn tin tới {}…",
-                                                    truncate_chars(&thread_name, 28)
-                                                )
-                                            };
-                                            let hide_vi_preedit_sel = self.ime_active && !self.ime_is_cjk;
+                                            let hint_str = composer_bar::input_hint(
+                                            &thread_name,
+                                            is_group,
+                                            !self.acct.composer.pending_attachments.is_empty(),
+                                        );
+                                        let hide_vi_preedit_sel = self.ime_active && !self.ime_is_cjk;
                                             let resp = ui.scope(|ui| {
                                                 if hide_vi_preedit_sel {
                                                     ui.visuals_mut().selection.bg_fill = Color32::TRANSPARENT;
@@ -10951,7 +10832,7 @@ impl ZaloGuiApp {
         sticker_btn_rect: &mut Rect,
         pal: &ThemePalette,
     ) -> bool {
-        use super::responsive::{
+        use crate::ui_core::composer_bar::{
             composer_bar_layout, ComposerTool, COMPOSER_SEND_ICON_W, COMPOSER_TOOL_DIVIDER_W, COMPOSER_TOOL_GAP,
         };
         const SEND_ICON: f32 = 14.5;
@@ -10960,13 +10841,7 @@ impl ZaloGuiApp {
 
         let pending = &self.acct.composer.pending_attachments;
         let can_send = !self.acct.composer.input_message.trim().is_empty() || !pending.is_empty();
-        let send_label = if pending.is_empty() {
-            "Gửi".to_string()
-        } else if pending.iter().all(|a| super::attachments::is_image_path(&a.path)) {
-            format!("Gửi {} ảnh", pending.len())
-        } else {
-            format!("Gửi {} tệp", pending.len())
-        };
+        let send_label = composer_bar::send_label(pending.iter().map(|file| file.path.as_path()));
         let send_galley = ui.painter().layout_no_wrap(
             send_label.clone(),
             role_font_weighted(TextRole::Body, Weight::SemiBold),
@@ -11097,11 +10972,7 @@ impl ZaloGuiApp {
                 }
 
                 if !can_send {
-                    let hint = match (self.settings.send_message_key == "cmd_enter", cfg!(target_os = "macos")) {
-                        (true, true) => "Cmd+Enter để gửi · Enter xuống dòng",
-                        (true, false) => "Ctrl+Enter để gửi · Enter xuống dòng",
-                        (false, _) => "Enter để gửi · Shift+Enter xuống dòng",
-                    };
+                    let hint = composer_bar::keys_hint(self.settings.send_message_key == "cmd_enter");
                     let galley =
                         ui.painter().layout_no_wrap(hint.to_owned(), role_font(TextRole::Caption), pal.text_muted);
                     // Only when it fits whole, with some air after the left tools.
@@ -11196,11 +11067,7 @@ impl ZaloGuiApp {
         }
         let text_at = Pos2::new(pill.left() + 10.0 + icon_w, pill.center().y - galley.size().y * 0.5);
         ui.painter().galley(text_at, galley, color);
-        let tooltip = if on {
-            "Gửi ảnh gốc HD: ĐANG BẬT (ảnh không bị nén, giữ nguyên chất lượng)"
-        } else {
-            "Gửi ảnh gốc HD: Đang TẮT (bấm để gửi ảnh không nén)"
-        };
+        let tooltip = composer_bar::hd_hint(on);
         if resp
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text_named(tooltip)
@@ -11223,11 +11090,6 @@ impl ZaloGuiApp {
                             Vec2::splat(size),
                             Sense::click(),
                         );
-                        let fname = att
-                            .path
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_default();
                         match &att.thumb {
                             Some(tex) => {
                                 egui::Image::new(tex)
@@ -11260,18 +11122,11 @@ impl ZaloGuiApp {
                                     18.0,
                                     icon_col,
                                 );
-                                let lbl = if is_vid {
-                                    "VIDEO".to_string()
-                                } else {
-                                    att.path
-                                        .extension()
-                                        .map(|e| e.to_string_lossy().to_uppercase())
-                                        .unwrap_or_default()
-                                };
+                                let lbl = composer_bar::tile_label(&att.path);
                                 ui.painter().text(
                                     tile.center() + Vec2::new(0.0, 13.0),
                                     egui::Align2::CENTER_CENTER,
-                                    truncate_chars(&lbl, 5),
+                                    lbl,
                                     role_font(TextRole::Caption),
                                     icon_col,
                                 );
@@ -11282,13 +11137,7 @@ impl ZaloGuiApp {
                         let badge_fg = if tile_resp.hovered() { pal.primary_fg } else { pal.text_primary };
                         ui.painter().circle_filled(badge, 7.0, badge_bg);
                         draw_lucide_icon(ui.painter(), badge, lucide::X, 10.0, badge_fg);
-                        let hover_text = match att.dims {
-                            Some((w, h)) => format!("{fname} · {w}×{h} px — bấm để bỏ"),
-                            None if super::attachments::is_video_path(&att.path) => {
-                                format!("{fname} (Gửi dạng Video) — bấm để bỏ")
-                            }
-                            None => format!("{fname} — bấm để bỏ"),
-                        };
+                        let hover_text = composer_bar::tile_hint(&att.path, att.dims);
                         if tile_resp
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .on_hover_text_named(hover_text)
@@ -11333,7 +11182,7 @@ fn composer_tool_button(
     draw_icon: fn(&egui::Painter, Pos2, f32, Color32),
 ) -> egui::Response {
     let (rect, resp) =
-        ui.allocate_exact_size(Vec2::new(super::responsive::COMPOSER_TOOL_BUTTON_W, 28.0), Sense::click());
+        ui.allocate_exact_size(Vec2::new(composer_bar::COMPOSER_TOOL_BUTTON_W, 28.0), Sense::click());
     let (fill, color) = match active {
         Some(colors) => colors,
         None if resp.hovered() => (pal.bg_hover, pal.text_primary),
@@ -11349,13 +11198,13 @@ impl ZaloGuiApp {
     fn render_composer_tool_overflow(
         &mut self,
         ui: &mut egui::Ui,
-        overflowed: &[super::responsive::ComposerTool],
+        overflowed: &[composer_bar::ComposerTool],
         thread_id: &str,
         is_group: bool,
         pal: &ThemePalette,
     ) {
-        use super::responsive::ComposerTool;
-        let size = Vec2::new(super::responsive::COMPOSER_TOOL_BUTTON_W, 28.0);
+        use composer_bar::ComposerTool;
+        let size = Vec2::new(composer_bar::COMPOSER_TOOL_BUTTON_W, 28.0);
         let resp = overflow_menu_button(ui, size, 6.0, pal, "Thêm công cụ");
         let menu_id = ui.make_persistent_id("composer_tool_overflow_menu");
         if resp.clicked() {
@@ -11658,8 +11507,8 @@ impl ZaloGuiApp {
 
         let max_visible = 6;
         let item_h = 36.0_f32;
-        let header_h = 28.0_f32;
-        let footer_h = 24.0_f32;
+        let header_h = 44.0_f32;
+        let footer_h = 36.0_f32;
         let visible_items = candidates.len().min(max_visible);
         let content_h = (visible_items as f32 * item_h) + header_h + footer_h + 16.0;
         let raw_comp_w = composer_rect.width();
@@ -11776,11 +11625,7 @@ impl ZaloGuiApp {
                                     );
 
                                     if !cand.role.is_empty() {
-                                        let role_str = match cand.role.as_str() {
-                                            "creator" | "Trưởng nhóm" => "Trưởng nhóm",
-                                            "admin" | "Phó nhóm" => "Phó nhóm",
-                                            other => other,
-                                        };
+                                        let role_str = composer_bar::mention_role(&cand.role);
                                         let role_col = match cand.role.as_str() {
                                             "creator" | "Trưởng nhóm" => {
                                                 pal.warning

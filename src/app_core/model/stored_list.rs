@@ -6,6 +6,7 @@ use crate::app_core::settings::AppSettings;
 use crate::chat::{apply_pinned_threads, deduplicate_threads, Thread};
 use crate::labels::LabelSet;
 use crate::session::LoginInfo;
+use crate::thread_draft::LoadedDrafts;
 use crate::unread::apply_muted_settings_to_thread;
 
 /// The signed-in account, as far as the interface shows it.
@@ -38,8 +39,8 @@ pub struct StoredList {
     pub threads: Vec<Thread>,
     /// `None` when they could not be read.
     pub labels: Option<LabelSet>,
-    /// Conversations with an unsent draft.
-    pub drafts: HashSet<String>,
+    /// Unsent texts of the conversations.
+    pub drafts: LoadedDrafts,
 }
 
 /// Ids of the contacts among `threads` that are friends.

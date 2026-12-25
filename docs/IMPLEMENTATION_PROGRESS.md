@@ -34,6 +34,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S5.11 | Bật kết nối thật cho GPUI: nhận tin, tải tin cũ từ Zalo, gửi "đã xem", đánh dấu đã đọc/chưa đọc, âm báo và thông báo, hết phiên thì về màn hình đăng nhập và vẫn xem được lịch sử, dòng "Đã hết tin nhắn lưu trên máy". Chưa thử với tài khoản thật | Xong 25/12/2026 |
 | S5.12 | Phần còn lại của khung chat trên GPUI: dải báo mất kết nối, dải kết bạn, bong bóng "Đang soạn tin" kiểu mới (chữ và ba chấm chung một bong bóng, đổi ở cả egui theo yêu cầu người dùng), ba chấm trên ảnh đại diện trong danh sách thay cho dòng "✍ … đang soạn thảo…" (cả hai bản), chuyển động khi có tin mới, "Đã xem" sáng dần, thông tin xem trước của liên kết, nhãn tin tự xoá tự đếm lùi. Menu chuột phải của hội thoại ghim, chuyển mục Ưu tiên/Khác, tắt thông báo và ẩn thật. Cách ghim, tắt thông báo và ẩn dùng chung với egui | Xong 25/12/2026 |
 | S6.1 | Chuyển phần lõi của ô soạn tin và việc gửi tin ra khỏi egui để hai giao diện dùng chung: chữ đang gõ, trả lời, sửa tin, nhắc tên, tệp chờ gửi, bản nháp khi đổi hội thoại; tin hiện ngay khi gửi, xác nhận, báo lỗi, gửi lại, trả chữ chưa gửi được về ô soạn. Bản egui dùng luôn, không đổi cách hoạt động | Xong 25/12/2026 |
+| S6.2 | Ô soạn tin trên GPUI, trông và chạy như bản egui: gõ và gửi, trả lời, sửa, nhắc tên, ảnh và tệp (chọn, dán, kéo thả, chụp màn hình), tin thoại, thẻ xem trước liên kết, báo đang gõ, bản nháp, gửi lại và bỏ tin lỗi, gửi nốt tin còn chờ khi mở máy. Bố cục và chữ của ô soạn dùng chung với egui. Chưa thử với tài khoản thật | Xong 25/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -56,11 +57,17 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S5: tab "Khác" và hội thoại lưu trữ (S5.10, S5.12).
 - [x] S5: các mục menu chuột phải của hội thoại không cần hộp thoại: ghim, Ưu tiên/Khác, đã đọc/chưa đọc, tắt thông báo, ẩn (S5.11, S5.12).
 - [ ] S7: các mục menu hội thoại cần hộp thoại: phân loại, hẹn giờ, xoá, rời nhóm. "Báo xấu": hỏi người dùng làm thật hay bỏ.
-- [ ] S6: trả lời, sửa, gửi lại và bỏ tin lỗi, chuyển động của tin vừa gửi (`Appear::Sent`), cùng ô soạn tin.
+- [x] S6: trả lời, sửa, gửi lại và bỏ tin lỗi, chuyển động của tin vừa gửi (`Appear::Sent`), cùng ô soạn tin (S6.2).
+- [ ] S6.3: bảng nhãn dán và emoji, dải gợi ý nhãn dán khi gõ. Nút mặt cười mới báo chưa có.
+- [ ] S7: hẹn giờ gửi: nút đồng hồ, bấm chuột phải vào nút Gửi, dải "Hẹn giờ gửi … Tiếp theo lúc …" trên ô soạn. Hiện báo chưa có.
 - [ ] S7: menu tin nhắn còn báo chưa có: thả cảm xúc, chia sẻ, ghim và dải "Tin ghim", đánh dấu sao, chọn nhiều, lịch sử sửa, thu hồi, xoá, lưu, in; danh sách người thả cảm xúc; mở hồ sơ từ tên người gửi và thẻ nhắc tên; trình xem ảnh, video, tệp, bản đồ; dòng "Đang tìm tin nhắn gốc trên máy…" và báo tải tệp. Nhắc hẹn từ tin nhắn cũng ở S7; ghi chú và công việc từ tin nhắn ở S8; gọi lại ở S9.
 - [ ] S7: bật lại trong worker của GPUI (`messages_only` trong `src/app_core/worker.rs`) các việc nền đang tắt vì chưa có màn hình: nhắc hẹn và nhắc ghi chú, script theo giờ, tải lên Drive, thông báo của tài khoản khác. Từ giờ tới đó, nhắc hẹn chỉ hiện ở bản egui.
 - [ ] S9: bật lại cuộc gọi đến, tự sao lưu và kiểm tra bản cập nhật trong worker đó, rồi bỏ hẳn cờ `messages_only`.
-- [ ] S6: gửi lại tin còn trong hàng chờ khi mở máy (`ReconcileOutbox`), cùng ô soạn tin; làm sớm hơn thì nháp khôi phục bị mất.
+- [x] S6: gửi lại tin còn trong hàng chờ khi mở máy (`ReconcileOutbox`), cùng ô soạn tin (S6.2).
+- [ ] S7: giữ trích dẫn của bản nháp khi tin được trích chưa nạp (`show_reply`), sửa cho cả hai giao diện; xem `docs/log_bug.md`.
+- [ ] S7: tệp chờ gửi và bản ghi âm khi đổi hội thoại: hỏi người dùng giữ ở hội thoại cũ hay đi theo; xem `docs/log_bug.md`.
+- [ ] S7: đăng nhập lại đúng tài khoản đang mở thì GPUI dựng lại màn hình, bỏ tệp chờ, tin đang sửa và bản ghi âm; egui giữ lại. Làm cùng menu tài khoản.
+- [ ] S7: chặn gửi trong lúc đang đổi tài khoản (`account_bind::send_allowed`), cùng menu tài khoản; hiện GPUI chưa đổi tài khoản được khi ô soạn đang hiện.
 - [ ] S7: báo khi tin hẹn giờ tự gửi (`ScheduledListUpdated`), cùng hộp thoại hẹn giờ. GPUI đã gửi và hiện tin hẹn giờ, nhưng chưa có âm và câu báo.
 - [ ] S9: popup góc màn hình khi có tin mới và số tin chưa đọc trên khay. Trên Windows, GPUI mới có bóng báo của khay và nháy nút thanh tác vụ.
 - [ ] S7: menu tài khoản, đồng bộ, cài đặt, danh bạ, nhật ký, tra số điện thoại, quản lý thư mục và phân loại.
@@ -74,7 +81,7 @@ Ghi nhớ cho phiên sau:
 - S5.4: ảnh và tệp vẽ ở `views/message_media.rs`. Còn thiếu: xem ảnh phóng to, xem trước tệp, phát video và tin thoại, lưu về máy (gồm dòng "Đã lưu" và mở thư mục), dòng "Trên Drive". Các nút đã vẽ mới báo chưa có.
 - S5.5: bình chọn và thẻ OA tải thêm qua `app_core/model/cards.rs`; GPUI vẽ ở `views/message_place.rs`, `message_oa.rs`, `components/poll_card.rs`. Nhảy tới tin gốc nằm ở `views/chat.rs` (`open_message`, `follow_jump`, `center_target`). Worker chỉ đăng nhập nay nhận thêm `LoadAroundMessage`, `FetchPoll`, `VotePoll`, `FetchMapPreview`, `FetchZInstantCard`.
 - S5.5 còn thiếu trên GPUI: mở bản đồ lớn ("Mở rộng"), xem ảnh bìa OA phóng to và in ảnh, dòng trạng thái "Đang tìm tin nhắn gốc trên máy…". Nút đã vẽ mới báo chưa có.
-- S5.6: menu ở `ui_core/message_menu.rs`, thanh và bảng cảm xúc ở `ui_core/hover_bar.rs`, dịch ở `app_core/model/translations.rs`; GPUI vẽ ở `views/message_actions.rs`. Đã nối xong (dịch và sao chép ảnh chưa thử với mạng thật): sao chép chữ và ảnh, mở và sao chép vị trí, dịch và ẩn bản dịch. Các mục còn lại (thả cảm xúc, trả lời, chia sẻ, ghim, thu hồi…) mới báo chưa có. Worker chỉ đăng nhập nhận thêm `CopyImageToClipboard`, `TranslateMessage`.
+- S5.6: menu ở `ui_core/message_menu.rs`, thanh và bảng cảm xúc ở `ui_core/hover_bar.rs`, dịch ở `app_core/model/translations.rs`; GPUI vẽ ở `views/message_actions.rs`. Đã nối xong (dịch và sao chép ảnh chưa thử với mạng thật): sao chép chữ và ảnh, mở và sao chép vị trí, dịch và ẩn bản dịch. Các mục còn lại (thả cảm xúc, chia sẻ, ghim, thu hồi…) mới báo chưa có. Worker chỉ đăng nhập nhận thêm `CopyImageToClipboard`, `TranslateMessage`.
 - S5.7: quy tắc chọn và ghép chữ ở `ui_core/text_selection.rs` (theo đúng egui), phần vẽ và chuột ở `views/selected_text.rs`. Chữ mới trong bong bóng phải vẽ qua `MessageTexts` (`written`, `linked` trong liên kết, `passed` trong khối trích dẫn) thì mới chọn được. Tên người gửi, nút, cảm xúc và chữ trong ô phương án bình chọn không chọn được, như egui. Vùng chọn mất khi một đầu cuộn khỏi màn hình, như egui, và cả khi tin ở một đầu bị sửa hay thu hồi. Hai dòng nhắc ở đầu danh sách ("tin nhắn cũ nhất đã lưu", "chưa có tin nhắn") chưa chọn được, để nguyên vì không phải nội dung tin. `Press` nay bỏ qua cú nhấp đã kéo quá 6 điểm.
 - S5.8: thanh tìm và danh sách tin cũ ở `views/chat_search.rs`, phần đọc tin trên máy ở `in_chat_db_search.rs` (dùng chung). Như egui, thanh tìm vẫn mở khi sang hội thoại khác và đóng khi nhảy tới một tin. Chữ gợi ý dài hơn ô ở cửa sổ rất hẹp bị cắt ngang thay vì có dấu "…" (ô nhập của gpui-component).
 - S5.10: mọi sự kiện về hội thoại và tin nhắn vào GPUI qua `Workspace::receive` (`views/incoming.rs`).
@@ -83,12 +90,12 @@ Ghi nhớ cho phiên sau:
 - S7: script chạy khi có tin mới (`Merged::script_messages`) chưa chạy trên GPUI.
 - S7: lọc tin đánh dấu sao và dải "Đang lọc tin nhắn đã đánh dấu sao" làm cùng khung thông tin hội thoại, vì nút "Đánh dấu" bật nó nằm trong khung đó. `in_chat_filter` và `SearchKey` đã nhận sẵn cờ lọc sao.
 - Trên Windows, GPUI không báo cho phần tử khi chuột rời cửa sổ: thứ gì hiện khi rê chuột phải xem thêm `window.is_window_hovered()`, như `components/tooltip.rs`.
-- S5: bong bóng GPUI còn thiếu: mở hồ sơ từ tên người gửi và thẻ nhắc tên (`clicked_mention_uid`), danh sách người thả cảm xúc, gửi lại và bỏ tin lỗi, gọi lại, bấm đúp để trả lời. Các nút đã vẽ mới báo chưa có.
+- S5: bong bóng GPUI còn thiếu: mở hồ sơ từ tên người gửi và thẻ nhắc tên (`clicked_mention_uid`), danh sách người thả cảm xúc, gọi lại. Các nút đã vẽ mới báo chưa có.
 - S10.1: trên Linux, GPUI 0.3.0 không nạp được phông emoji khi gọi đích danh (phông không có chữ "m"), nên ❤ ☀ ✅ trong chữ hiện một màu. Windows và macOS gọi phông emoji của hệ thống (`written`, `color_emoji` trong `gpui_ui/text.rs`). Hướng xử lý: vẽ ảnh Twemoji có sẵn.
 - S5: hàng trong khung chat được vẽ khi `ListState` đang bị mượn, nên mã vẽ hàng không được gọi `self.chat.list`. Hàng đổi nội dung thì phải đổi `signature` trong `ui_core/chat_rows.rs`, nếu không danh sách giữ chiều cao cũ.
 - S5.12: hai dải và bong bóng đang gõ ở `views/chat_strips.rs`; mọi thứ trong khung chat tự đổi theo giờ dùng chung một hẹn giờ (`wake_chat`). Các nút trên đầu trang, trừ tìm kiếm, mới báo chưa có. Chưa thử với tài khoản thật.
-- S6.2: ô soạn tin GPUI dùng `Composer`, `Drafts`, `DraftWrite` (`app_core/model/composer.rs`) và `Outgoing`, `send_text`, `take_for_resend`, `confirm_sent`, `send_failed` (`app_core/model/sending.rs`). Phần gọi `store_jobs` cho `recover_outbox_draft` còn nằm ở egui (`recover_unsent_text` trong `gui.rs`), chuyển ra khi làm `ReconcileOutbox`.
-- S6: dải "Chưa soạn tin được trên giao diện mới" (`composer_place` trong `views/chat.rs`) phải thay bằng ô soạn tin.
+- S6.2: trạng thái và việc gửi của ô soạn tin GPUI ở `views/composer.rs`, phần vẽ ở `views/composer_view.rs`, bố cục và chữ dùng chung ở `ui_core/composer_bar.rs`. Chữ trong ô (`TextareaState`) và `input_message` chỉ đồng bộ qua `sync_field`; không so với `field.value()`, vì chữ bộ gõ đang ghép chưa báo thay đổi và sẽ bị xoá mất. Phím Enter mà ô nhập không xử lý phải dừng ở khung quanh ô, nếu không sẽ thành dấu xuống dòng.
+- S6.3: chỗ mở bảng nhãn dán là `ComposerTool::Sticker` trong `views/composer_view.rs` (nút và menu "…"). Khi bảng mở thì ẩn thẻ xem trước liên kết như egui.
 - S10.1: trên Linux, khung hình đầu của GPUI hẹp hơn vì chừa chỗ cho bóng đổ, nên cột danh sách mở ra hẹp hơn egui khoảng 11 điểm.
 - Khi so ảnh lúc không có mạng, egui không hiện nhãn "nháp" vì chỉ đọc nháp sau khi đăng nhập; GPUI đọc cùng danh sách đã lưu.
 
@@ -106,7 +113,6 @@ Ghi nhớ cho phiên sau:
 - `InputState::set_value` không phát `InputEvent::Change`; muốn theo dõi chữ trong ô nhập thì `observe` rồi so chữ, như `Workspace`.
 - S10: khi mở rộng từ khung hẹp, egui trên Windows kéo cửa sổ vào trong màn hình nếu tràn mép; GPUI mới chỉ đổi kích thước.
 - S5: GPUI nhận tin bằng `ThreadDataState::merge_batch` (`app_core/model/delivery.rs`) và các hàm trong `app_core/model/messages.rs`; việc còn lại sau khi gộp nằm trong `Merged`. Lọc gói tin, tin đã xoá, hội thoại đang chờ xoá và ghi xuống máy ở `app_core/model/arrivals.rs` (`admit`, `DeleteMarks`, `hold_deleting`, `save_threads`).
-- S6: Esc trong lúc bộ gõ đang ghép chữ không được đóng lớp nổi.
 - S7: phần nhập mật mã trong Cài đặt vẫn ở `AppLockUiState` của egui; nút khoá trên thanh tiêu đề GPUI mới chỉ khoá, chưa mở được hộp thoại đặt mật mã.
 - S9: `Shell` phải xử lý thêm lời mời khôi phục bản sao lưu sau khi đăng nhập (`OfferRestore`).
 - S7: màn hình đăng nhập GPUI mới có chữ cái đầu thay ảnh đại diện (dùng được `components/avatar.rs::photo`); chưa có chế độ thêm tài khoản, dải cuộc gọi đến (S9.1).

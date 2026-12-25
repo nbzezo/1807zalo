@@ -16,7 +16,8 @@ use zalo_rust::message_edit::EditFailStage;
 use zalo_rust::message_model::DeliveryState;
 use zalo_rust::outbox::RecoveryBook;
 use zalo_rust::outgoing::{echo_id, sent_message, FailureOutcome};
-use zalo_rust::thread_draft::PersistDraft;
+use zalo_rust::store::DraftEntry;
+use zalo_rust::thread_draft::{DraftChangeLog, LoadedDrafts, PersistDraft};
 
 type Composer = composer::Composer<()>;
 
@@ -381,4 +382,31 @@ fn a_sent_sticker_without_a_server_id_keeps_its_own() {
     assert_eq!((sticker.id.as_str(), sticker.text.as_str()), ("out_5", "[Nhãn dán]"));
     assert_eq!((sticker.sticker_id, sticker.sticker_cate_id, sticker.sticker_type), (Some(1), Some(2), Some(3)));
     assert_eq!(sent_sticker("5".into(), "9".into(), (1, 2, 3)).id, "9");
+}
+
+fn stored(thread: &str, text: &str) -> LoadedDrafts {
+    let entry = DraftEntry { thread_id: thread.into(), text: text.into(), reply_ref: String::new(), updated_at: 0 };
+    LoadedDrafts { draft_threads: vec![thread.to_owned()], drafts: vec![entry] }
+}
+
+#[test]
+fn stored_drafts_that_come_before_the_conversations_are_shown_and_kept() {
+    let (mut box_, mut drafts, log) = (Composer::default(), Drafts::default(), DraftChangeLog::default());
+    let data = list();
+    let open = data.selected().unwrap().id.clone();
+    let empty = ThreadDataState::default();
+    box_.take_drafts(&empty, &mut drafts, stored(&open, "Đang viết"), &log, 0);
+    assert_eq!(box_.put_aside(&empty, &mut drafts), None);
+    assert_eq!(box_.put_aside(&data, &mut drafts), Some(row(&open, "Đang viết", "")), "never emptied unseen");
+    assert_eq!(box_.input_message, "Đang viết");
+}
+
+#[test]
+fn stored_drafts_do_not_replace_what_was_typed_meanwhile() {
+    let (mut box_, mut drafts, log) = (typed("Mới"), Drafts::default(), DraftChangeLog::default());
+    let data = list();
+    let open = data.selected().unwrap().id.clone();
+    box_.take_drafts(&data, &mut drafts, stored(&open, "Cũ"), &log, 0);
+    assert_eq!(box_.input_message, "Mới");
+    assert_eq!(box_.put_aside(&data, &mut drafts), Some(row(&open, "Mới", "")));
 }

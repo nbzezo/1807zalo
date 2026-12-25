@@ -72,8 +72,6 @@ pub(super) const STRIP_GAP: f32 = 6.0;
 const FAR: f32 = 180.0;
 /// Messages kept in memory for a conversation that is not open.
 const KEPT_MESSAGES: usize = 80;
-/// Height the message field will take.
-const COMPOSER_HEIGHT: f32 = 118.0;
 
 /// Most frames spent on bringing a message to the middle.
 const CENTERING_FRAMES: u8 = 8;
@@ -332,7 +330,11 @@ impl Chat {
 
     /// Distance the reader is from the newest message, none while the list goes there by itself.
     fn below(&self) -> Pixels {
-        if self.glide.is_some() { px(0.0) } else { self.distance() }
+        if self.glide.is_some() {
+            px(0.0)
+        } else {
+            self.distance()
+        }
     }
 
     fn distance(&self) -> Pixels {
@@ -352,7 +354,7 @@ impl Chat {
     }
 
     /// Return to the newest message, over a moment unless animations are off.
-    fn go_to_end(&mut self, motion: Motion) {
+    pub fn go_to_end(&mut self, motion: Motion) {
         self.centering = 0;
         if motion.enabled() {
             self.scrolled.set(false);
@@ -409,6 +411,13 @@ impl Chat {
         let Some(open) = open.filter(|open| open.id == update.id && self.shown.0 == open.id) else { return };
         for message in update.messages.iter().filter(|message| is_new(&open.messages, message)) {
             self.appear.announce_at(message_key(message), Appear::Received, now);
+        }
+    }
+
+    /// Announce a message sent from here, before it is added to the open conversation.
+    pub fn announce_sent(&mut self, open: &Thread, message: &ChatMessage, now: Instant) {
+        if self.shown.0 == open.id && is_new(&open.messages, message) {
+            self.appear.announce_at(message_key(message), Appear::Sent, now);
         }
     }
 
@@ -536,7 +545,7 @@ impl Workspace {
             .children(self.stored_hits(window, cx))
             .children(self.return_bar(window, cx))
             .child(self.stream(window, cx))
-            .child(composer_place(cx))
+            .child(self.composer(width, window, cx))
     }
 
     /// Bring the message list up to date with the data and the reader.
@@ -1320,29 +1329,4 @@ pub(super) fn send(command: WorkerCmd) {
     if let Some(tx) = WORKER_TX.get() {
         let _ = tx.send(command);
     }
-}
-
-/// Stands where the message field will be.
-fn composer_place(cx: &Context<Workspace>) -> impl IntoElement {
-    let pal = palette(cx);
-    div()
-        .id("chat-composer")
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .gap(pt(8.0))
-        .h(pt(COMPOSER_HEIGHT))
-        .px(pt(SIDE))
-        .bg(pal.bg_sidebar)
-        .border_t(pt(1.0))
-        .border_color(pal.border)
-        .role_text(TextRole::Label)
-        .text_color(pal.text_muted)
-        .child(icon(lucide::INFO, 14.0))
-        .child(
-            div()
-                .min_w_0()
-                .child("Chưa soạn tin được trên giao diện mới. Mở lại 1807zalo không kèm --gpui để gửi tin."),
-        )
 }

@@ -37,6 +37,7 @@ use crate::labels::LabelSet;
 use crate::login::unix_now;
 use crate::message_search::{search_store, DEBOUNCE_SECS};
 use crate::persist_queue::PersistLedger;
+use crate::thread_draft::LoadedDrafts;
 use crate::ui_core::lucide;
 use crate::ui_core::navigation::{animated_left_nav_width, next_conversation, thread_steps_allowed, Direction, Page};
 use crate::ui_core::thread_row::window_title;
@@ -45,6 +46,7 @@ use crate::unread::{reconcile_muted_threads_with_threads, unread_counts_from_rea
 
 use super::chat::Chat;
 use super::chat_search::ChatSearch;
+use super::composer::ComposeBox;
 use super::inbox::ListContent;
 use super::incoming::{Alert, Seat};
 
@@ -124,8 +126,10 @@ pub struct Workspace {
     pub(super) labels: Option<LabelSet>,
     /// Labels the list is narrowed to.
     pub(super) picked_labels: Vec<i64>,
-    /// Conversations with an unsent draft.
-    pub(super) drafts: HashSet<String>,
+    /// The message box, and the drafts of the other conversations.
+    pub(super) compose: ComposeBox,
+    /// Drafts of this account from the screen before this one, newer than the stored ones.
+    pub(super) kept_drafts: Option<LoadedDrafts>,
     pub(super) friend_ids: HashSet<String>,
     pub(super) archived: ArchivedMembershipState,
     /// Whether the list is split into "Ưu tiên" and "Khác", as the server knows it.
@@ -221,7 +225,8 @@ impl Workspace {
             data: ThreadDataState::default(),
             labels: None,
             picked_labels: Vec::new(),
-            drafts: HashSet::new(),
+            compose: ComposeBox::new(window, cx),
+            kept_drafts: None,
             friend_ids: HashSet::new(),
             archived: ArchivedMembershipState::default(),
             split_priority: SplitPriorityOptimisticState::default(),
@@ -273,7 +278,8 @@ impl Workspace {
         self.data.threads = threads;
         self.account = account;
         self.labels = labels;
-        self.drafts = drafts;
+        let kept = self.kept_drafts.take();
+        self.take_drafts(kept.unwrap_or(drafts));
         self.ledger.reset();
         let turn = Turn::new(&self.account.uin, account_epoch(), false, true);
         if !self.stored_only {
@@ -318,14 +324,20 @@ impl Workspace {
     }
 
     /// Give the list back, to be read without a login.
-    pub fn take_list(&mut self) -> StoredList {
+    pub fn take_list(&mut self, cx: &App) -> StoredList {
+        let drafts = self.put_drafts_aside(cx).unwrap_or_default();
         StoredList {
             account: self.account.clone(),
             epoch: account_epoch(),
             threads: std::mem::take(&mut self.data.threads),
             labels: self.labels.take(),
-            drafts: std::mem::take(&mut self.drafts),
+            drafts,
         }
+    }
+
+    /// Show these drafts instead of the stored ones, which may be older.
+    pub fn keep_drafts(&mut self, drafts: LoadedDrafts) {
+        self.kept_drafts = Some(drafts);
     }
 
     /// The server told the present name and picture of the account.
@@ -441,7 +453,7 @@ impl Workspace {
         self.filter = filter;
         if filter == ThreadFilter::Groups {
             if let Some(group) = self.inbox(self.settings.read(cx)).first_group() {
-                self.data.selected_thread_index = group;
+                self.switch_chat(group, cx);
             }
         }
         self.refresh(cx);
@@ -458,7 +470,7 @@ impl Workspace {
         if is_hidden_locked(settings, &self.unlocked, &id, marked_hidden) {
             return cx.emit(WorkspaceEvent::AskPin(id));
         }
-        self.data.selected_thread_index = index;
+        self.switch_chat(index, cx);
         self.refresh(cx);
     }
 
@@ -519,7 +531,7 @@ impl Workspace {
                     self.page = Page::Messages;
                     return self.refresh(cx);
                 };
-                self.data.selected_thread_index = cloud;
+                self.switch_chat(cloud, cx);
             }
             Page::Feed if !self.shows_feed(cx) => return,
             _ => {}
@@ -539,6 +551,7 @@ impl Workspace {
         self.unlocked.clear();
         self.pin_checked = Default::default();
         self.message_menu.update(cx, |menu, cx| menu.forget(cx));
+        self.compose.paste_menu.update(cx, |menu, cx| menu.forget(cx));
         self.deselect_text(cx);
         self.end_chat_search(cx);
         if matches!(self.page, Page::Contacts | Page::Feed) {
@@ -656,7 +669,9 @@ impl Render for Workspace {
         } else {
             div().flex().flex_col().flex_1().min_w_0().h_full().justify_center().child(missing)
         };
-        div()
+        let size = (view_size(window).0, columns.height);
+        let drop_places = self.drop_places(size, cx);
+        self.takes_files(div(), columns.height, window, cx)
             .relative()
             .flex()
             .size_full()
@@ -664,5 +679,6 @@ impl Render for Workspace {
             .when(with_list, |el| el.child(self.render_list(columns, window, cx)))
             .child(page)
             .when(with_list && !columns.breakpoints.sidebar_is_rail, |el| el.child(self.list_edge(columns, cx)))
+            .children(drop_places)
     }
 }

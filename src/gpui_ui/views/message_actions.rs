@@ -142,8 +142,9 @@ impl Workspace {
                     return;
                 }
                 let answers = event.click_count == 2 && view.settings.read(cx).double_click_to_reply;
-                if answers && view.chat.actions.at(event.position, |spot| spot.answers).is_some() {
-                    cx.emit(WorkspaceEvent::Missing);
+                let spot = view.chat.actions.at(event.position, |spot| answers && spot.answers);
+                if let Some(message) = spot.and_then(|id| view.message_with(&id).cloned()) {
+                    view.reply_to(message, cx);
                 }
             }),
         )
@@ -264,6 +265,8 @@ impl Workspace {
                     cx.write_to_clipboard(ClipboardItem::new_string(format_coords(place.lat, place.lon)));
                 }
             }
+            MenuChoice::Reply => self.reply_to(msg.clone(), cx),
+            MenuChoice::Edit => self.edit(msg, cx),
             MenuChoice::HideTranslation => self.show_translation(msg, None, cx),
             MenuChoice::Translating => {}
             MenuChoice::Translate => self.translate(msg, AUTO_SOURCE, cx),
@@ -331,12 +334,14 @@ impl Workspace {
             pictures::reaction("❤️", cx)
                 .map(|picture| img(picture).size(pt(14.0)).group_hover("bar-heart", |style| style.size(pt(16.0)))),
         );
-        let action = |id: &'static str, hint: &'static str, glyph, window: &mut Window, cx: &mut Context<Self>| {
-            let button = Press::new(id, hint).tooltip(Some(hint.into())).on_click(Some(Self::missing(cx)));
+        let action = |id: &'static str, hint: &'static str, glyph, act, window: &mut Window, cx: &mut Context<Self>| {
+            let button = Press::new(id, hint).tooltip(Some(hint.into())).on_click(Some(act));
             quiet(button.render(window, cx)).child(icon(glyph, 13.5).top_0())
         };
-        let reply = action("bar-reply", "Trả lời", lucide::QUOTE, window, cx);
-        let forward = action("bar-forward", "Chia sẻ", lucide::FORWARD, window, cx);
+        let answered = msg.clone();
+        let answer = Self::on_click(cx, move |view, _, cx| view.reply_to(answered.clone(), cx));
+        let reply = action("bar-reply", "Trả lời", lucide::QUOTE, answer, window, cx);
+        let forward = action("bar-forward", "Chia sẻ", lucide::FORWARD, Self::missing(cx), window, cx);
         // The menu opens below the button.
         let corner = (place.left + BAR_PAD.0 + 3.0 * (BAR_BUTTON + BAR_GAP), place.top + BAR_PAD.1 + BAR_BUTTON);
         let corner = gpui::point(corner.0 * unit, corner.1 * unit);

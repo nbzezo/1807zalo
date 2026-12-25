@@ -231,7 +231,7 @@ impl Workspace {
         let (unread_width, reaction_width) = (pill_width(unread, 0.0, window), pill_width(reactions, 10.0, window));
         let taken =
             if unread > 0 { unread_width + 2.0 } else { 0.0 } + if reactions > 0 { reaction_width + 6.0 } else { 0.0 };
-        let drafted = self.drafts.contains(&thread.id);
+        let drafted = self.compose.drafts.draft_threads.contains(&thread.id);
         let ink = if unread > 0 { row_pal.text_primary } else { row_pal.text_secondary };
         let mut preview_left = 58.0 + labels_width;
         if let Some(video) = call {

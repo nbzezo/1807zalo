@@ -3063,7 +3063,7 @@ async fn send_stored_list(account: Account, epoch: u64, gui_tx: &GuiTx) {
         if let Err(e) = &labels {
             crate::logger::log_error("worker::stored_labels", &format!("{e:#}"));
         }
-        let drafts = store.map(|store| store.list_draft_threads().into_iter().collect()).unwrap_or_default();
+        let drafts = store.map(|store| crate::thread_draft::LoadedDrafts::read(&store)).unwrap_or_default();
         let list = StoredList { account, epoch, threads, labels: labels.ok(), drafts };
         let _ = tx.send(GuiEvent::StoredListLoaded(Box::new(list)));
     });

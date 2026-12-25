@@ -8,11 +8,14 @@ use super::chat::is_shown;
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::account_bind::result_applies;
 use crate::account_manager::{account_epoch, AccountStamp};
+use crate::app_core::attachments::PreparedAttachment;
 use crate::app_core::events::GuiEvent;
 use crate::app_core::model::arrivals::{admit, batch_mut, save_threads, watch_vanishing, Admitted, Turn};
+use crate::app_core::model::composer::FailedEdit;
 use crate::app_core::model::delivery::{Delivery, Reader};
 use crate::app_core::model::messages::{apply_mute_events, apply_mute_snapshot, EditedMessage, ReactionNotice};
 use crate::app_core::model::phone_sync::phone_sync_completion_message;
+use crate::app_core::model::sending::{sent_sticker, Unsent};
 use crate::app_core::model::threads::save_read_point;
 use crate::app_core::settings::{format_simple_tray_notification, AppSettings, TrayBubbleMode};
 use crate::app_lock::mask_notification_content;
@@ -22,7 +25,7 @@ use crate::chat::{
 };
 use crate::gpui_ui::main_window;
 use crate::history_sync::PhoneSyncReport;
-use crate::outgoing::{confirm, sent_message};
+use crate::outgoing::sent_message;
 use crate::outgoing_mentions;
 use crate::reactions::{save_banner_mark_later, ReactionEvent};
 
@@ -143,13 +146,56 @@ impl Workspace {
                 Changed::one(thread_id, changed)
             }
             GuiEvent::MessageSent { origin, client_message_id, thread_id, text, msg_id, mentions } if ours(&origin) => {
-                let thread = self.data.threads.iter_mut().find(|thread| thread.id == thread_id)?;
                 let mut sent = sent_message(&client_message_id, &msg_id, text, None);
                 outgoing_mentions::record(&mut sent, &mentions);
-                thread.preview.clone_from(&sent.text);
-                thread.time.clone_from(&sent.time);
-                confirm(thread, sent);
-                Changed::One(thread_id)
+                self.sent(&thread_id, sent)
+            }
+            GuiEvent::QuoteSent { origin, client_message_id, thread_id, text, msg_id, quoted } if ours(&origin) => {
+                self.sent(&thread_id, sent_message(&client_message_id, &msg_id, text, Some(&quoted)))
+            }
+            GuiEvent::StickerSent {
+                origin,
+                client_message_id,
+                thread_id,
+                msg_id,
+                sticker_id,
+                cate_id,
+                sticker_type,
+            } if ours(&origin) => {
+                let sent = sent_sticker(client_message_id, msg_id, (sticker_id, cate_id, sticker_type));
+                self.announce_sent(&thread_id, &sent, cx);
+                self.sent(&thread_id, sent)
+            }
+            GuiEvent::AttachmentSent { origin, thread_id, msg } if ours(&origin) => {
+                self.announce_sent(&thread_id, &msg, cx);
+                self.sent(&thread_id, msg)
+            }
+            GuiEvent::SendFailed { origin, client_message_id: client_id, delivery, thread_id, text, error }
+                if ours(&origin) =>
+            {
+                self.send_failed(Unsent { origin, client_id, thread_id, text }, delivery, &error, cx);
+                Changed::Nothing
+            }
+            GuiEvent::EditFailed { origin, thread_id, old_msg_id, new_text, mentions, stage, reason }
+                if ours(&origin) =>
+            {
+                let failed = FailedEdit {
+                    thread_id: &thread_id,
+                    old_id: &old_msg_id,
+                    text: &new_text,
+                    mentions: &mentions,
+                    stage,
+                };
+                self.edit_failed(failed, &reason, cx);
+                Changed::Nothing
+            }
+            GuiEvent::ScreenshotCaptured { origin, path, width, height, image } if ours(&origin) => {
+                self.add_files(vec![PreparedAttachment { path, preview: Some((width, height, image)) }], 0, cx);
+                Changed::Nothing
+            }
+            GuiEvent::AttachmentsPrepared { origin, batch } if ours(&origin) => {
+                self.add_files(batch.items, batch.truncated, cx);
+                Changed::Nothing
             }
             GuiEvent::RefreshFinished { origin, messages, .. } if ours(&origin) && messages > 0 => {
                 self.data.hydrated_threads.clear();
@@ -232,6 +278,7 @@ impl Workspace {
                 Changed::Nothing
             }
             GuiEvent::LinkPreviewReady { origin, meta } if ours(&origin) => {
+                self.link_came(&meta);
                 Changed::These(self.data.take_link_preview(&meta, |thumb| is_shown(thumb, cx)))
             }
             GuiEvent::MuteSnapshotSynced { mute_map, .. } => {

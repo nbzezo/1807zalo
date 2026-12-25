@@ -206,3 +206,27 @@ pub(in crate::gpui_ui) fn pencil_icon(size: f32) -> Div {
         pen.stroke((r * 0.42, -r * 0.95), (r * 0.95, -r * 0.42), stroke * 0.95);
     })
 }
+
+/// Clock whose hands show four, for sending later.
+pub(in crate::gpui_ui) fn clock_icon(size: f32) -> Div {
+    drawn(size, move |pen| {
+        let (r, stroke) = (size * 0.45, (size * 0.10).clamp(1.2, 1.8));
+        pen.frame(2.0 * r, 2.0 * r, r, stroke);
+        pen.stroke((0.0, 0.0), (0.0, -r * 0.52), stroke);
+        pen.stroke((0.0, 0.0), (r * 0.42, r * 0.18), stroke);
+    })
+}
+
+/// "…" drawn as three dots.
+pub(in crate::gpui_ui) fn dots_icon(size: f32) -> Div {
+    drawn(size, |pen| {
+        const RADIUS: f32 = 1.7;
+        for x in [-5.0, 0.0, 5.0] {
+            let corner = pen.at((x - RADIUS, -RADIUS));
+            let side = pt_px(2.0 * RADIUS, pen.window);
+            let color = pen.window.text_style().color;
+            let dot = gpui::fill(Bounds::new(corner, gpui::size(side, side)), color);
+            pen.window.paint_quad(dot.corner_radii(pt_px(RADIUS, pen.window)));
+        }
+    })
+}

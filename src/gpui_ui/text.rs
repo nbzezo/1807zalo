@@ -109,6 +109,14 @@ pub(super) fn text_width(text: impl Into<SharedString>, size: f32, window: &Wind
     line.width / pt_px(1.0, window)
 }
 
+/// The same for a line of another weight.
+pub(super) fn line_width(text: &str, size: f32, weight: FontWeight, window: &Window) -> f32 {
+    let mut run = window.text_style().to_run(text.len());
+    run.font.weight = weight;
+    let line = window.text_system().shape_line(text.to_owned().into(), pt_px(size, window), &[run], None);
+    line.width / pt_px(1.0, window)
+}
+
 /// Size in points of a wrapped text.
 pub(super) struct Measured {
     pub longest: f32,

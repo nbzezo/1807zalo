@@ -117,3 +117,26 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Nguyên nhân: hai loại thông báo này chỉ được che khi khoá cả ứng dụng, không xét hội thoại ẩn.
   - Vị trí: `take_reactions` trong `src/app_core/model/messages.rs`, `collect_triggers` trong `src/app_core/model/delivery.rs`, `apply_reaction_events` trong `src/gui.rs`.
   - Trạng thái: **đã sửa** 25/12/2026, ở cả egui và GPUI.
+- [x] **Chữ đang gõ dở bị mất khi đổi tài khoản hoặc thoát ứng dụng** (ghi 25/12/2026, S6.2)
+  - Hiện tượng: chữ chỉ được lưu thành bản nháp khi chuyển sang hội thoại khác. Đang gõ mà đổi tài khoản, đăng nhập tài khoản khác hoặc thoát thì mất. Mở lại ứng dụng thì nháp của hội thoại đang mở cũng không hiện trong ô soạn. Phát hiện khi đọc mã.
+  - Mở lại ứng dụng, nháp đã lưu của mọi hội thoại cũng không được đọc lên; rời hội thoại đó là nháp bị xoá luôn. Đăng xuất hoặc thêm tài khoản cũng làm mất chữ đang gõ.
+  - Vị trí: `on_exit`, `AccountSwitched`, `LoginSuccess`, `reset_session_ui_after_logout`, thêm tài khoản và lúc khởi động trong `src/gui.rs`; đăng xuất trong `src/gui/modals.rs`; `take_drafts` trong `src/app_core/model/composer.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026, ở cả egui và GPUI.
+- [x] **Danh sách nhắc tên che mất chữ đang gõ** (ghi 25/12/2026, S6.2)
+  - Hiện tượng: gõ "@" trong nhóm thì khung "NHẮC ĐẾN THÀNH VIÊN" phủ xuống ô soạn khoảng 24 điểm, che dòng đang gõ.
+  - Nguyên nhân: chiều cao của khung bị tính thiếu phần đầu và chân.
+  - Vị trí: `render_mention_suggestion_popover` trong `src/gui/workspace.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026. Khung nằm hẳn trên ô soạn.
+- [x] **Mở máy thỉnh thoảng thấy danh sách hội thoại trống** (ghi 25/12/2026, S6.2)
+  - Hiện tượng: hiếm khi, mở ứng dụng lên thì danh sách hội thoại trống. Phát hiện khi chụp ảnh so sánh.
+  - Nguyên nhân: lúc nạp danh sách đã lưu, nếu phần khác của ứng dụng đang ghi vào cùng cơ sở dữ liệu thì việc nạp báo lỗi "đang bị khoá" ngay thay vì chờ.
+  - Vị trí: `persist_snapshot_thread` trong `src/store.rs`. Test: `tests/snapshot_import_regressions.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026, egui và GPUI dùng chung.
+- [ ] **Bản nháp đang trả lời mất phần trích dẫn khi mở lại** (ghi 25/12/2026, S6.2)
+  - Hiện tượng: đang trả lời một tin cũ rồi sang hội thoại khác hoặc thoát; quay lại thì chữ còn nhưng không còn là trả lời, nếu tin được trích chưa nạp lên màn hình. Phát hiện khi đọc mã.
+  - Vị trí: `show_reply` trong `src/app_core/model/composer.rs`.
+  - Trạng thái: **chưa sửa**. Phải đọc riêng tin được trích từ máy. Sửa ở S7 cùng phần đọc tin theo mã.
+- [ ] **Tệp đang chờ gửi và bản ghi âm đi theo sang hội thoại khác** (ghi 25/12/2026, S6.2)
+  - Hiện tượng: chọn ảnh hoặc ghi âm ở hội thoại A, chưa gửi mà mở hội thoại B rồi bấm gửi thì chúng được gửi cho B. Phát hiện khi đọc mã.
+  - Vị trí: `Composer::switch` trong `src/app_core/model/composer.rs`, egui và GPUI giống nhau.
+  - Trạng thái: **chưa sửa**, vì sửa sẽ đổi cách dùng: cần người dùng chọn giữ tệp lại ở A hay vẫn đi theo như hiện nay.

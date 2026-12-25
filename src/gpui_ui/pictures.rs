@@ -193,7 +193,8 @@ pub(super) fn reaction(emoji: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
     Some(image)
 }
 
-fn drawable(mut pixels: image::RgbaImage) -> Arc<RenderImage> {
+/// A picture for the graphics card.
+pub(super) fn drawable(mut pixels: image::RgbaImage) -> Arc<RenderImage> {
     // GPUI reads blue first.
     pixels.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
     Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]))
