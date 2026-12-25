@@ -145,6 +145,11 @@ pub(super) fn window_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
     vec![shadow]
 }
 
+/// Elevation of a round button over the messages.
+pub(super) fn raised_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
+    vec![shadow(if pal.is_dark { 80 } else { 35 }, 2.0, 8.0, window)]
+}
+
 pub(super) fn toast_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
     vec![shadow(if pal.is_dark { 90 } else { 28 }, 3.0, 10.0, window)]
 }

@@ -3144,7 +3144,8 @@ pub(crate) fn spawn_login_worker(session: Session, gui_tx: GuiTx) {
     spawn_worker(session, gui_tx, true);
 }
 
-/// Commands of a worker that never receives or sends messages.
+/// Commands of a worker that never receives or sends messages: signing in, pictures, and reading
+/// the messages stored on this machine.
 #[must_use]
 pub fn is_login_command(cmd: &WorkerCmd) -> bool {
     matches!(
@@ -3154,6 +3155,7 @@ pub fn is_login_command(cmd: &WorkerCmd) -> bool {
             | WorkerCmd::SwitchAccount { .. }
             | WorkerCmd::ForgetLockAndSignOutAll
             | WorkerCmd::FetchStickerImage { .. }
+            | WorkerCmd::LoadLocalHistory(_)
     )
 }
 
@@ -6641,7 +6643,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 let req_clone = request.clone();
                 let wipe_gen_inner = std::sync::Arc::clone(&wipe_gen_clone);
                 enum LocalPageOutcome {
-                    Loaded(Box<Option<Thread>>),
+                    Loaded(Box<Option<(Thread, bool)>>),
                     Stale,
                 }
                 let outcome = tokio::task::spawn_blocking(move || {
@@ -6667,19 +6669,20 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                             store
                                 .hydrate_thread_page(
                                     &mut thread,
-                                    crate::store::MessageStore::PRELOAD_MSGS,
+                                    req_clone.limit(),
                                 )
                                 .ok()
-                                .map(|_| thread)
+                                .map(|rows| (thread, rows < req_clone.limit()))
                         });
                     LocalPageOutcome::Loaded(Box::new(loaded))
                 })
                 .await;
-                let Ok(LocalPageOutcome::Loaded(thread)) = outcome else {
+                let Ok(LocalPageOutcome::Loaded(page)) = outcome else {
                     if outcome.is_err() {
                         let _ = gui_tx_clone.send(GuiEvent::LocalHistoryLoaded {
                             request,
                             thread: None,
+                            complete: false,
                         });
                     }
                     return;
@@ -6690,9 +6693,11 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                 {
                     return;
                 }
+                let (thread, complete) = page.unzip();
                 let _ = gui_tx_clone.send(GuiEvent::LocalHistoryLoaded {
                     request,
-                    thread: *thread,
+                    thread,
+                    complete: complete.unwrap_or(false),
                 });
             });
         }

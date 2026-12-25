@@ -445,6 +445,23 @@ fn stored_messages_are_asked_for_once_and_stale_answers_dropped() {
 }
 
 #[test]
+fn older_stored_messages_are_asked_for_beyond_what_was_read() {
+    let mut f = Fixture::new();
+    let ask = |f: &mut Fixture, step| {
+        let request = f.data.older_local_history(UIN, 3, step).unwrap();
+        f.data.local_history_asked(request.clone());
+        request
+    };
+    let first = ask(&mut f, 150);
+    assert_eq!(first.limit(), 151);
+    assert_eq!(ask(&mut f, 150).limit(), 301, "messages that were merged do not make it stop");
+    assert!(!f.data.take_local_history(&first, None, UIN, 3), "a later request replaced it");
+    f.data.selected_thread_index = 1;
+    let other = ask(&mut f, 150);
+    assert_eq!(other.limit(), 150 + f.data.threads[1].messages.len());
+}
+
+#[test]
 fn mutes_of_the_server_and_of_other_devices_replace_the_local_ones() {
     let mut f = Fixture::new();
     f.set(serde_json::json!({ "muted_threads": { "1": -1 } }));

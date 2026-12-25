@@ -8,7 +8,6 @@ use gpui::{
     div, px, size, AnyElement, App, Context, Div, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
     ScrollStrategy, SharedString, Size, Stateful, StatefulInteractiveElement, Styled, Window,
 };
-use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_component::{v_virtual_list, Selectable};
 
 use super::thread_row::{RowShape, HIT_HEIGHT};
@@ -25,6 +24,7 @@ use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::components::search_box::SearchBox;
 use crate::gpui_ui::components::select::{drop_down, option_row};
 use crate::gpui_ui::fonts;
+use crate::gpui_ui::scrolling::{self, BAR_ROOM};
 use crate::gpui_ui::text::{icon, sign, text_width, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, pt_px, soft_stroke, soft_tint, solid, white};
 use crate::message_search::SearchState;
@@ -34,9 +34,6 @@ use crate::ui_core::lucide;
 use crate::ui_core::type_scale::{self, TextRole};
 use crate::ui_core::workspace_layout::{filter_tab_metrics, filter_tabs_fit, filter_tabs_room, FILTER_TABS_MORE_W};
 
-/// Room a scroll bar takes from the rows.
-const BAR_ROOM: f32 = 10.0;
-const BAR_WIDTH: f32 = 6.0;
 /// Room above the rows, and above a line that stands for them.
 const LIST_TOP: f32 = 4.0;
 const NOTE_TOP: f32 = 34.0;
@@ -139,6 +136,7 @@ fn tool(
 impl Workspace {
     /// Work out the list again.
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.chat.changed();
         let query = ListQuery::new(&self.query(cx));
         let settings = self.settings.read(cx);
         let pin_entered = matches_hidden_pin(settings, &mut self.pin_checked, query.text());
@@ -562,23 +560,7 @@ impl Workspace {
             let shown: Vec<Item> = view.list.items.get(range).unwrap_or_default().to_vec();
             shown.into_iter().map(|item| view.item(item, shape, window, cx)).collect::<Vec<AnyElement>>()
         });
-        let pal = palette(cx);
-        let bar = overflows.then(|| {
-            let (width, room) = (pt_px(BAR_WIDTH, window), pt_px(BAR_ROOM, window));
-            let bar = Scrollbar::vertical(&self.list_scroll).mode(ScrollbarMode::Always).styles(|styles| {
-                let thumb = |ink| {
-                    move |thumb: gpui_component::scroll::ScrollbarThumbStyle| {
-                        thumb.bg(ink).width(width).radius(width * 0.5).inset(px(0.0))
-                    }
-                };
-                styles
-                    .track(|track| track.width(width))
-                    .thumb(thumb(pal.bg_elevated))
-                    .thumb_hover(thumb(pal.bg_hover))
-                    .thumb_active(thumb(pal.bg_selected))
-            });
-            div().absolute().top_0().bottom_0().right_0().w(room).child(bar)
-        });
+        let bar = overflows.then(|| scrolling::bar(&self.list_scroll, window, cx));
         let area = div().relative().flex_1().min_h_0().mt(pt(6.0));
         area.child(list.track_scroll(&self.list_scroll)).children(bar)
     }

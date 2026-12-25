@@ -41,8 +41,16 @@ use crate::ui_core::login::{
     quick_guide,
     blur_qr_image, compute_login_layout, format_qr_error_summary, format_qr_remaining, LoginLayoutMetrics,
 };
+use crate::ui_core::chat_rows::{
+    album_run_lengths, chat_row_specs, format_time_divider_label, is_system_notice_message, message_key, new_below,
+    new_below_label, same_message_cluster, sender_fallback, sender_is_name, should_show_time_divider, CHAT_RENDER_STEP,
+};
+use crate::ui_core::message_kind::{
+    attachment_download_target, classify_attachment, is_sticker_message, is_zalo_file_or_video_message,
+    is_zalo_photo_message, photo_primary_url, strip_recall_prefix, AttachmentKind,
+};
 use crate::ui_core::{
-    a11y, appearance, count_pill, date_pick, focus, lucide, mention_draft, navigation, note_board, overlay, popup_state,
+    a11y, appearance, bubble, chat_header, count_pill, date_pick, focus, lucide, mention_draft, navigation, note_board, overlay, popup_state,
     settings_search, task_board, task_quick_add, thread_row, title_bar, toast, tokens, type_scale, workspace_layout,
 };
 use crate::chat::{ChatMessage, Thread};
@@ -1180,9 +1188,6 @@ pub(crate) struct EditingMessage {
     /// Tags of `draft`, put back with it.
     pub draft_tags: Vec<mention_draft::Tag>,
 }
-/// Bubbles rendered per step in the chat view; "Tải thêm tin nhắn cũ" adds another step.
-const CHAT_RENDER_STEP: usize = 150;
-
 /// Events that merge message data into `threads`; their handling is timed as `merge`.
 /// Fold the live batch `next` into `into` when both are raw `LiveThreadsUpdated` of the same
 /// account turn and every conversation of `next` is already listed under its exact id
@@ -5632,7 +5637,7 @@ impl ZaloGuiApp {
             GuiEvent::AroundMessageLoaded { request, outcome } => {
                 self.on_around_message_loaded(ctx, request, outcome);
             }
-            GuiEvent::LocalHistoryLoaded { request, thread } => {
+            GuiEvent::LocalHistoryLoaded { request, thread, .. } => {
                 let epoch = crate::account_manager::account_epoch();
                 let data = &mut self.acct.thread_data;
                 if !data.take_local_history(&request, thread, &self.user_uin, epoch) {

@@ -1173,7 +1173,7 @@ impl ZaloGuiApp {
 
     /// "Trích vào ghi chú đang mở": the message becomes a Zalo block at the end of the open note.
     pub(super) fn quote_message_into_note(&mut self, thread: &str, message: &ChatMessage) {
-        let is_file = messages::is_zalo_file_or_video_message(message)
+        let is_file = is_zalo_file_or_video_message(message)
             || matches!(message.kind, crate::message_model::MessageKind::Photo | crate::message_model::MessageKind::Voice);
         let import = match crate::note_message::MessageImport::new(&self.user_uin, thread, message, is_file) {
             Ok(import) => import,
@@ -1205,7 +1205,7 @@ impl ZaloGuiApp {
         if !self.is_logged_in || self.account_switch_in_flight || !self.flush_personal_note() {
             return;
         }
-        let is_file = messages::is_zalo_file_or_video_message(message)
+        let is_file = is_zalo_file_or_video_message(message)
             || matches!(message.kind, crate::message_model::MessageKind::Photo | crate::message_model::MessageKind::Voice);
         let import = match crate::note_message::MessageImport::new(&self.user_uin, thread, message, is_file) {
             Ok(import) => import,

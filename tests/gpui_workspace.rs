@@ -16,7 +16,7 @@ use zalo_rust::app_core::model::lock::LockModel;
 use zalo_rust::app_core::model::stored_list::{Account, StoredList};
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_lock::{create_hidden_pin_digest, AppLockConfig, PasscodeMode};
-use zalo_rust::chat::Thread;
+use zalo_rust::chat::{ChatMessage, MediaGroupLayout, Thread};
 use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::shortcuts::{
@@ -104,6 +104,42 @@ impl App<'_> {
             let switch = self.shell.read(cx).quick_switch().expect("open").read(cx);
             switch.names().map(str::to_owned).collect()
         })
+    }
+
+    /// Points between the reader and the newest message, how many rows there are, and how many
+    /// messages came below.
+    fn reading(&mut self) -> (f32, usize, usize) {
+        let workspace = self.workspace().expect("signed in");
+        self.cx.update(|window, cx| workspace.read(cx).reading_place(window))
+    }
+
+    fn scroll_messages(&mut self, points: f32) {
+        let position = point(px(800.0), px(350.0));
+        let delta = ScrollDelta::Pixels(point(px(0.0), px(points)));
+        self.cx.simulate_event(ScrollEvent { position, delta, ..Default::default() });
+        self.settle();
+    }
+
+    /// Let motions end.
+    fn settle(&mut self) {
+        for _ in 0..40 {
+            self.cx.executor().advance_clock(std::time::Duration::from_millis(16));
+            self.cx.update(|window, cx| window.simulate_next_frame(cx));
+            self.cx.run_until_parked();
+        }
+    }
+
+    fn send_messages(&mut self, thread_id: &str, messages: Vec<ChatMessage>) {
+        let mut page = thread(thread_id, "", 0);
+        page.messages = messages;
+        self.send(GuiEvent::HistoryThreadsLoaded {
+            threads: vec![page],
+            account_uin: UIN.into(),
+            epoch: account_epoch(),
+            user_initiated: false,
+            window_edge_ts: None,
+        });
+        self.settle();
     }
 
     fn type_search(&mut self, text: &str) {
@@ -525,4 +561,168 @@ fn scrolling_follows_the_speeds_of_the_settings(cx: &mut TestAppContext) {
     }
     let whole = top(&app) - after_touchpad;
     assert!((whole - notch).abs() < 1.5, "{whole} instead of {notch}");
+}
+
+fn message(number: i64) -> ChatMessage {
+    ChatMessage {
+        id: format!("{}", 1000 + number),
+        text: format!("Tin số {number}"),
+        time: "09:00".into(),
+        ts: 1_700_000_000_000 + number * 60_000,
+        is_outgoing: number % 5 == 0,
+        ..ChatMessage::default()
+    }
+}
+
+/// The list with messages `from..to` in "An", which is open first.
+fn open_with_messages<'a>(from: i64, to: i64, cx: &'a mut TestAppContext) -> App<'a> {
+    let GuiEvent::StoredListLoaded(mut stored) = list(UIN) else { unreachable!() };
+    stored.threads[0].messages = (from..to).map(message).collect();
+    let mut app = open(Some(account(UIN)), AppSettings::default(), cx);
+    app.send(GuiEvent::StoredListLoaded(stored));
+    app.settle();
+    app
+}
+
+#[gpui::test]
+fn a_conversation_opens_at_its_newest_message(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 60, cx);
+    assert_eq!(app.reading(), (0.0, 60, 0));
+    app.scroll_messages(300.0);
+    let (below, ..) = app.reading();
+    assert!(below > 180.0, "{below}");
+    app.keys(NEXT_THREAD_KEYS);
+    assert_eq!(app.reading(), (0.0, 0, 0), "another one has its own messages");
+    app.keys(PREVIOUS_THREAD_KEYS);
+    app.settle();
+    assert_eq!(app.reading(), (0.0, 60, 0));
+}
+
+#[gpui::test]
+fn new_messages_do_not_move_the_reader(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 60, cx);
+    app.send_messages("101", vec![message(60)]);
+    assert_eq!(app.reading(), (0.0, 61, 0), "at the end, the list follows");
+
+    app.scroll_messages(400.0);
+    let (before, ..) = app.reading();
+    app.send_messages("101", vec![message(61), message(62)]);
+    let (after, rows, news) = app.reading();
+    assert_eq!((rows, news), (63, 2));
+    assert!(after > before + 20.0, "{before} {after}");
+
+    // The button in the corner.
+    app.click(972.0, 548.0);
+    app.settle();
+    assert_eq!(app.reading(), (0.0, 63, 0));
+}
+
+#[gpui::test]
+fn older_messages_come_above_the_reader(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(100, 160, cx);
+    for _ in 0..10 {
+        app.scroll_messages(900.0);
+    }
+    let (before, ..) = app.reading();
+    app.send_messages("101", (60..100).map(message).collect());
+    let (after, rows, _) = app.reading();
+    assert_eq!(rows, 100);
+    assert!((after - before).abs() < 90.0, "the reader stays at the same message: {before} {after}");
+    for _ in 0..10 {
+        app.scroll_messages(900.0);
+    }
+    assert!(app.reading().0 > after + 900.0, "and can go on to the older ones");
+}
+
+/// Photos of one album, which starts among the older messages.
+#[gpui::test]
+fn an_album_that_grows_upwards_does_not_move_the_reader(cx: &mut TestAppContext) {
+    let photo = |number| ChatMessage {
+        text: "[Hình ảnh]".into(),
+        is_outgoing: false,
+        media_group: Some(MediaGroupLayout::new("7", 0, 4)),
+        ..message(number)
+    };
+    let with_album = |range: std::ops::Range<i64>| -> Vec<ChatMessage> {
+        range.map(|number| if (99..103).contains(&number) { photo(number) } else { message(number) }).collect()
+    };
+    for back in [0.0, -70.0] {
+        let mut app = open_with_messages(0, 0, cx);
+        app.send_messages("101", with_album(101..160));
+        assert_eq!(app.reading().1, 58, "two photos in one row");
+        for _ in 0..10 {
+            app.scroll_messages(900.0);
+        }
+        app.scroll_messages(back);
+        let (before, ..) = app.reading();
+        app.send_messages("101", with_album(61..101));
+        let (after, rows, _) = app.reading();
+        assert_eq!(rows, 96);
+        assert!((after - before).abs() < 130.0, "{before} {after}");
+    }
+}
+
+#[gpui::test]
+fn long_conversations_are_drawn_in_steps(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 400, cx);
+    assert_eq!(app.reading().1, 150);
+    for _ in 0..30 {
+        app.scroll_messages(900.0);
+    }
+    assert_eq!(app.reading().1, 400);
+}
+
+#[gpui::test]
+fn an_open_conversation_is_read(cx: &mut TestAppContext) {
+    let GuiEvent::StoredListLoaded(mut stored) = list(UIN) else { unreachable!() };
+    for (thread, end) in stored.threads.iter_mut().zip([5, 4]) {
+        thread.messages = (1..end).map(message).collect();
+        thread.unread.last_seen_id = Some("1001".into());
+    }
+    let mut app = open(Some(account(UIN)), AppSettings::default(), cx);
+    app.send(GuiEvent::StoredListLoaded(stored));
+    assert_eq!(app.read(|workspace, _| workspace.unread()), 2, "only the open one is read");
+    app.keys(NEXT_UNREAD_KEYS);
+    assert_eq!((app.selected().as_str(), app.read(|workspace, _| workspace.unread())), ("Bình", 0));
+}
+
+#[gpui::test]
+fn history_of_another_account_or_turn_is_dropped(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 10, cx);
+    for (account_uin, epoch) in [("1000000000002", account_epoch()), (UIN, account_epoch().wrapping_add(1))] {
+        let mut page = thread("101", "", 0);
+        page.messages = vec![message(20)];
+        app.send(GuiEvent::HistoryThreadsLoaded {
+            threads: vec![page],
+            account_uin: account_uin.into(),
+            epoch,
+            user_initiated: true,
+            window_edge_ts: None,
+        });
+    }
+    assert_eq!(app.reading().1, 10);
+    app.send(GuiEvent::HistoryReachedStart { thread_id: "101".into(), account_uin: "1000000000002".into() });
+    assert!(app.toasts().is_empty());
+    app.send(GuiEvent::HistoryReachedStart { thread_id: "101".into(), account_uin: UIN.into() });
+    assert_eq!(app.toasts(), ["Đã hiển thị toàn bộ lịch sử tin nhắn của cuộc trò chuyện này"]);
+}
+
+#[gpui::test]
+fn an_open_hidden_conversation_is_covered_until_its_pin(cx: &mut TestAppContext) {
+    let lock =
+        AppLockConfig { idle_timeout_secs: 0, ..AppLockConfig::create_enabled(PasscodeMode::Pin4, "2580").unwrap() };
+    let mut app = open_with_lock(Some(account(UIN)), with_hidden_thread(), lock, cx);
+    let GuiEvent::StoredListLoaded(mut stored) = list(UIN) else { unreachable!() };
+    stored.threads[1].messages = (0..5).map(message).collect();
+    app.send(GuiEvent::StoredListLoaded(stored));
+    app.type_search("1357");
+    app.click(330.0, 206.0);
+    assert_eq!((app.selected().as_str(), app.reading().1), ("Bình", 5));
+    app.keys("escape");
+    app.keys(LOCK_KEYS);
+    app.cx.simulate_input("2580");
+    app.cx.run_until_parked();
+    assert_eq!((app.selected().as_str(), app.top()), ("Bình", None));
+    app.click(762.0, 285.0);
+    assert_eq!(app.top(), Some(Overlay::HiddenPin), "the button of the cover");
 }

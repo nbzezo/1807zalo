@@ -114,7 +114,7 @@ impl Workspace {
         })
     }
 
-    fn missing(cx: &Context<Self>) -> ClickHandler {
+    pub(super) fn missing(cx: &Context<Self>) -> ClickHandler {
         Self::on_click(cx, |_, _, cx| cx.emit(WorkspaceEvent::Missing))
     }
 

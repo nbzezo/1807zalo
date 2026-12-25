@@ -68,16 +68,29 @@ pub struct LocalHistoryRequest {
     thread_id: String,
     epoch: u64,
     sequence: u64,
+    limit: usize,
 }
 
 impl LocalHistoryRequest {
+    /// The newest messages of a conversation, as many as are loaded for the list.
     pub fn new(account: &str, thread_id: &str, epoch: u64, sequence: u64) -> Self {
         Self {
             account: account.into(),
             thread_id: thread_id.into(),
             epoch,
             sequence,
+            limit: crate::store::MessageStore::PRELOAD_MSGS,
         }
+    }
+
+    /// Ask for the newest `limit` messages instead.
+    #[must_use]
+    pub fn up_to(self, limit: usize) -> Self {
+        Self { limit, ..self }
+    }
+
+    pub fn limit(&self) -> usize {
+        self.limit
     }
 
     pub fn is_current(
@@ -255,6 +268,8 @@ pub enum GuiEvent {
     LocalHistoryLoaded {
         request: LocalHistoryRequest,
         thread: Option<Thread>,
+        /// `thread` has every stored message of the conversation.
+        complete: bool,
     },
     /// Stored block around a message that was not in RAM (wave 4c.2).
     AroundMessageLoaded {

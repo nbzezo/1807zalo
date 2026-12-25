@@ -6030,7 +6030,7 @@ impl ZaloGuiApp {
     ) {
         let ctx = &root.ctx().clone();
         let WorkspaceFrame { density, .. } = frame;
-        let ChatSelection { thread_meta, selected_is_oa, selected_is_hidden_locked } = sel;
+        let ChatSelection { thread_meta, selected_is_hidden_locked, .. } = sel;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(pal.bg_chat_canvas))
             .show(root, |ui| {
@@ -6152,14 +6152,15 @@ impl ZaloGuiApp {
                     } else {
                     let is_cloud_thread = thread_name.contains("Cloud của tôi");
                     let show_cloud_library = self.cloud_library_shown(&thread_id, is_group);
-                    let is_system_thread = !is_group
-                        && !is_cloud_thread
-                        && (selected_is_oa
-                            || crate::chat::is_system_or_oa_thread(&thread_id, &thread_name));
-                    let is_self_thread = !is_group
-                        && !is_cloud_thread
-                        && !self.user_uin.is_empty()
-                        && thread_id == self.user_uin;
+                    let peer = self.acct.thread_data.selected().map_or(chat_header::Peer::Group, |t| {
+                        chat_header::Peer::of(
+                            t,
+                            &self.user_uin,
+                            self.acct.thread_data.friend_status_map.get(&thread_id).copied(),
+                        )
+                    });
+                    let is_system_thread = peer == chat_header::Peer::System;
+                    let is_self_thread = peer == chat_header::Peer::Own;
                     if !is_group
                         && !is_cloud_thread
                         && !is_system_thread
@@ -6184,13 +6185,9 @@ impl ZaloGuiApp {
                             });
                         }
                     }
-                    let cur_friendship = if is_group || is_cloud_thread || is_system_thread || is_self_thread {
-                        crate::chat::FriendshipStatus::Friend
-                    } else {
-                        self.acct.thread_data.friend_status_map
-                            .get(&thread_id)
-                            .copied()
-                            .unwrap_or(crate::chat::FriendshipStatus::Unknown)
+                    let cur_friendship = match peer {
+                        chat_header::Peer::Person(friendship) => friendship,
+                        _ => crate::chat::FriendshipStatus::Friend,
                     };
                     // 1. Clean Conversation Header Bar (No raw 19-digit ID, no bulky sync button)
                     egui::Frame::new()
@@ -6227,14 +6224,14 @@ impl ZaloGuiApp {
                                 let show_calls = !is_cloud_thread && !is_system_thread && !is_self_thread;
                                 let hdr_btn = if header_narrow { 30.0 } else { 34.0 };
                                 let hdr_gap = if header_narrow { 2.0 } else { 4.0 };
-                                let mut hdr_actions = vec![(super::responsive::HeaderAction::Drawer, hdr_btn)];
+                                let mut hdr_actions = vec![(super::chat_header::HeaderAction::Drawer, hdr_btn)];
                                 if show_calls {
                                     let vid_w = if is_group && !header_narrow { 96.0 } else { hdr_btn };
-                                    hdr_actions.push((super::responsive::HeaderAction::Video, vid_w));
-                                    hdr_actions.push((super::responsive::HeaderAction::Audio, hdr_btn));
+                                    hdr_actions.push((super::chat_header::HeaderAction::Video, vid_w));
+                                    hdr_actions.push((super::chat_header::HeaderAction::Audio, hdr_btn));
                                 }
-                                hdr_actions.push((super::responsive::HeaderAction::Vanish, hdr_btn));
-                                hdr_actions.push((super::responsive::HeaderAction::Search, hdr_btn));
+                                hdr_actions.push((super::chat_header::HeaderAction::Vanish, hdr_btn));
+                                hdr_actions.push((super::chat_header::HeaderAction::Search, hdr_btn));
                                 let view_labels = self.is_own_cloud(&thread_id, is_group).then(|| {
                                     if header_compact {
                                         ["Tin nhắn".to_owned(), "Kho".to_owned()]
@@ -6250,84 +6247,23 @@ impl ZaloGuiApp {
                                         .size()
                                         .x
                                 });
-                                let hdr_fit = super::responsive::header_actions_fit(
+                                let hdr_fit = super::chat_header::header_actions_fit(
                                     ui.available_width(),
-                                    title_w.min(super::responsive::HEADER_TITLE_MIN_W),
+                                    title_w.min(super::chat_header::HEADER_TITLE_MIN_W),
                                     &hdr_actions,
                                     hdr_gap,
                                     10.0 + view_switch_w + if header_narrow { 0.0 } else { 8.0 + hdr_gap },
                                     hdr_btn,
                                 );
-                                let hdr_shows = |a: super::responsive::HeaderAction| hdr_fit.visible.contains(&a);
+                                let hdr_shows = |a: super::chat_header::HeaderAction| hdr_fit.visible.contains(&a);
                                 let actions_w = hdr_fit.actions_w;
                                 let left_info_w =
                                     (ui.available_width() - actions_w).max(24.0);
-                                let (tag_lbl, tag_fg, tag_bg, tag_stroke) =
-                                    if is_cloud_thread {
-                                        (
-                                            "Đám mây".to_string(),
-                                            pal.primary_hover,
-                                            pal.soft_tint(pal.primary),
-                                            pal.soft_stroke(pal.primary),
-                                        )
-                                    } else if is_system_thread {
-                                        (
-                                            "Hệ thống".to_string(),
-                                            pal.primary_hover,
-                                            pal.soft_tint(pal.primary),
-                                            pal.soft_stroke(pal.primary),
-                                        )
-                                    } else if is_self_thread {
-                                        (
-                                            "Của bạn".to_string(),
-                                            pal.primary_hover,
-                                            pal.soft_tint(pal.primary),
-                                            pal.soft_stroke(pal.primary),
-                                        )
-                                    } else if is_group {
-                                        (
-                                            "Nhóm".to_string(),
-                                            pal.text_secondary,
-                                            pal.bg_elevated,
-                                            pal.border,
-                                        )
-                                    } else {
-                                        match cur_friendship {
-                                            crate::chat::FriendshipStatus::Friend => (
-                                                format!("{} Bạn bè", lucide::CHECK),
-                                                pal.accent_online,
-                                                pal.soft_tint(pal.accent_online),
-                                                pal.soft_stroke(pal.accent_online),
-                                            ),
-                                            crate::chat::FriendshipStatus::IncomingPending => (
-                                                "Chờ đồng ý kết bạn".to_string(),
-                                                pal.primary_hover,
-                                                pal.soft_tint(pal.primary),
-                                                pal.soft_stroke(pal.primary),
-                                            ),
-                                            crate::chat::FriendshipStatus::OutgoingPending => (
-                                                "Đã gửi lời mời".to_string(),
-                                                pal.warning,
-                                                pal.soft_tint(pal.warning),
-                                                pal.soft_stroke(pal.warning),
-                                            ),
-                                            crate::chat::FriendshipStatus::Stranger => {
-                                                let st_c = pal.stranger_fg();
-                                                (
-                                                    "Người lạ".to_string(),
-                                                    st_c,
-                                                    pal.soft_tint(pal.stranger_fg()),
-                                                    pal.soft_stroke(pal.stranger_fg()),
-                                                )
-                                            }
-                                            crate::chat::FriendshipStatus::Unknown => (
-                                                "Đang kiểm tra…".to_string(),
-                                                pal.text_muted,
-                                                pal.bg_elevated,
-                                                pal.border,
-                                            ),
-                                        }
-                                    };
+                                let (tag_lbl, tag_tone) = peer.tag();
+                                let tag_fg = tag_tone.ink(pal);
+                                let (tag_bg, tag_stroke) = tag_tone
+                                    .tint(pal)
+                                    .map_or((pal.bg_elevated, pal.border), |c| (pal.soft_tint(c), pal.soft_stroke(c)));
                                 let title_text = RichText::new(crate::text_norm::nfc(&thread_name))
                                     .role(TextRole::Title)
                                     .color(pal.text_primary)
@@ -6335,7 +6271,7 @@ impl ZaloGuiApp {
                                 let tag_w = ui.fonts_mut(|f| {
                                     f.layout_no_wrap(tag_lbl.clone(), role_font(TextRole::Caption), tag_fg).size().x
                                 }) + 2.0 * f32::from(HEADER_TAG_PAD_X);
-                                let title_fit = super::responsive::header_title_fit(
+                                let title_fit = super::chat_header::header_title_fit(
                                     left_info_w,
                                     title_w,
                                     if header_compact { f32::INFINITY } else { tag_w },
@@ -6388,81 +6324,21 @@ impl ZaloGuiApp {
                                         let (sub_status_lbl, sub_status_col): (String, Color32) =
                                             if let Some(label) = typing_label {
                                                 (label, pal.primary_text)
-                                            } else if is_group {
-                                                let m_cnt = self.acct.thread_data.group_members_map.get(&thread_id)
-                                                    .map(|m| m.len())
-                                                    .or(self.acct.thread_data.threads.get(self.acct.thread_data.selected_thread_index).and_then(|t| t.presentation.member_count).map(|c| c as usize))
-                                                    .unwrap_or(0);
-                                                let txt = if m_cnt > 0 {
-                                                    format!("{} {m_cnt} thành viên", lucide::USERS)
-                                                } else if self.acct.thread_data.fetching_group_members.contains(&thread_id) {
-                                                    format!("{} Đang tải thành viên…", lucide::USERS)
-                                                } else {
-                                                    "Nhóm trò chuyện".into()
-                                                };
-                                                (txt, pal.primary_hover)
-                                            } else if is_cloud_thread {
-                                                ("Lưu trữ đám mây cá nhân".into(), pal.text_secondary)
-                                            } else if is_system_thread {
-                                                ("Tài khoản hệ thống · Official Account".into(), pal.text_secondary)
-                                            } else if is_self_thread {
-                                                ("Tin nhắn cá nhân".into(), pal.text_secondary)
                                             } else {
-                                                match cur_friendship {
-                                                    crate::chat::FriendshipStatus::Friend => {
-                                                        let badge_shown = title_fit.show_tag;
-                                                        match cur_onl {
-                                                            Some((true, lbl)) if !lbl.is_empty() => (
-                                                                if badge_shown {
-                                                                    lbl.clone()
-                                                                } else {
-                                                                    format!("Đã kết bạn · {lbl}")
-                                                                },
-                                                                pal.accent_online,
-                                                            ),
-                                                            Some((false, lbl)) if !lbl.is_empty() => (
-                                                                if badge_shown {
-                                                                    lbl.clone()
-                                                                } else {
-                                                                    format!("Đã kết bạn · {lbl}")
-                                                                },
-                                                                pal.text_secondary,
-                                                            ),
-                                                            _ => (
-                                                                "Đã kết bạn".into(),
-                                                                pal.text_secondary,
-                                                            ),
-                                                        }
-                                                    }
-                                                    crate::chat::FriendshipStatus::IncomingPending => (
-                                                        "Đã gửi lời mời kết bạn cho bạn".into(),
-                                                        pal.primary_hover,
-                                                    ),
-                                                    crate::chat::FriendshipStatus::OutgoingPending => (
-                                                        "Đã gửi lời mời kết bạn · Chờ đồng ý".into(),
-                                                        pal.warning,
-                                                    ),
-                                                    crate::chat::FriendshipStatus::Stranger => (
-                                                        "Người lạ · Chưa kết bạn trên Zalo".into(),
-                                                        pal.stranger_fg(),
-                                                    ),
-                                                    crate::chat::FriendshipStatus::Unknown => {
-                                                        match cur_onl {
-                                                            Some((true, lbl)) if !lbl.is_empty() => (
-                                                                lbl.clone(),
-                                                                pal.accent_online,
-                                                            ),
-                                                            Some((false, lbl)) if !lbl.is_empty() => (
-                                                                lbl.clone(),
-                                                                pal.text_secondary,
-                                                            ),
-                                                            _ => (
-                                                                "Trò chuyện cá nhân".into(),
-                                                                pal.text_secondary,
-                                                            ),
-                                                        }
-                                                    }
-                                                }
+                                                let data = &self.acct.thread_data;
+                                                let count = data
+                                                    .group_members_map
+                                                    .get(&thread_id)
+                                                    .map(Vec::len)
+                                                    .or_else(|| data.selected()?.presentation.member_count.map(|c| c as usize))
+                                                    .unwrap_or(0);
+                                                let members = chat_header::Members::new(
+                                                    count,
+                                                    data.fetching_group_members.contains(&thread_id),
+                                                );
+                                                let peer = if is_group { chat_header::Peer::Group } else { peer };
+                                                let (text, tone) = peer.status(members, cur_onl, title_fit.show_tag);
+                                                (text, tone.ink(pal))
                                             };
                                         let sub_resp = ui.add(
                                             egui::Label::new(
@@ -6541,7 +6417,7 @@ impl ZaloGuiApp {
                                     }
 
                                     if show_calls {
-                                    if hdr_shows(super::responsive::HeaderAction::Video) {
+                                    if hdr_shows(super::chat_header::HeaderAction::Video) {
                                     let vid_btn_w = if is_group && !header_narrow { 96.0 } else { btn_sz };
                                     let (vid_rect, vid_resp) = ui.allocate_exact_size(
                                         Vec2::new(vid_btn_w, if header_narrow { btn_sz } else { 32.0 }),
@@ -6675,7 +6551,7 @@ impl ZaloGuiApp {
                                     let vanish_on =
                                         thread_vanish.as_ref().is_some_and(|v| v.enabled());
                                     let mut vanish_pos: Option<Pos2> = None;
-                                    if hdr_shows(super::responsive::HeaderAction::Vanish) {
+                                    if hdr_shows(super::chat_header::HeaderAction::Vanish) {
                                     let (vanish_rect, vanish_resp) = ui.allocate_exact_size(
                                         Vec2::new(btn_sz, btn_sz),
                                         Sense::click(),
@@ -6729,7 +6605,7 @@ impl ZaloGuiApp {
                                     let mut search_toggle = ui.input(|i| {
                                         (i.modifiers.ctrl || i.modifiers.command) && i.key_pressed(Key::F)
                                     });
-                                    if hdr_shows(super::responsive::HeaderAction::Search) {
+                                    if hdr_shows(super::chat_header::HeaderAction::Search) {
                                     let (srch_rect, srch_resp) = ui.allocate_exact_size(
                                         Vec2::new(btn_sz, btn_sz),
                                         Sense::click(),
@@ -6788,12 +6664,12 @@ impl ZaloGuiApp {
                                                 ui.set_min_width(220.0);
                                                 for action in hdr_fit.overflowed.iter().copied() {
                                                     match action {
-                                                        super::responsive::HeaderAction::Search => {
+                                                        super::chat_header::HeaderAction::Search => {
                                                             if ui.button(format!("{}  Tìm trong hội thoại", lucide::SEARCH)).clicked() {
                                                                 search_toggle = true;
                                                             }
                                                         }
-                                                        super::responsive::HeaderAction::Vanish => {
+                                                        super::chat_header::HeaderAction::Vanish => {
                                                             let lbl = if vanish_on {
                                                                 format!("{}  Tin nhắn tự xoá: Đang bật", lucide::TIMER)
                                                             } else {
@@ -6803,7 +6679,7 @@ impl ZaloGuiApp {
                                                                 self.vanish_picker_open = !self.vanish_picker_open;
                                                             }
                                                         }
-                                                        super::responsive::HeaderAction::Video => {
+                                                        super::chat_header::HeaderAction::Video => {
                                                             let lbl = if is_group { "Video Call nhóm" } else { "Gọi video" };
                                                             if ui.button(format!("{}  {lbl}", lucide::VIDEO)).clicked() {
                                                                 self.start_outgoing_call(
@@ -6819,8 +6695,8 @@ impl ZaloGuiApp {
                                                                 );
                                                             }
                                                         }
-                                                        super::responsive::HeaderAction::Audio
-                                                        | super::responsive::HeaderAction::Drawer => {}
+                                                        super::chat_header::HeaderAction::Audio
+                                                        | super::chat_header::HeaderAction::Drawer => {}
                                                     }
                                                 }
                                             },
@@ -8114,31 +7990,8 @@ impl ZaloGuiApp {
                                                     let is_latest_outgoing = last_outgoing_idx
                                                         .is_some_and(|l| visible_indices.span(pos, pos + run_len).any(|i| i == l));
 
-                                                    let s_id = if is_group {
-                                                        crate::chat::sidebar_sender_id(msg).or_else(|| {
-                                                            if msg.sender.chars().all(|c| c.is_ascii_digit()) {
-                                                                Some(msg.sender.clone())
-                                                            } else {
-                                                                None
-                                                            }
-                                                        })
-                                                    } else {
-                                                        None
-                                                    };
-                                                    let sender_ava_opt = if !is_group {
-                                                        thread_avatar.as_deref()
-                                                    } else {
-                                                        s_id.as_deref()
-                                                            .and_then(|id| member_lookup.avatar(id))
-                                                            .or_else(|| member_lookup.avatar(&msg.sender))
-                                                    };
-                                                    let display_sender_fallback = if is_group {
-                                                        s_id.as_deref()
-                                                            .and_then(|id| member_lookup.name(id))
-                                                            .unwrap_or(&thread_name)
-                                                    } else {
-                                                        &thread_name
-                                                    };
+                                                    let (display_sender_fallback, sender_ava_opt) =
+                                                        sender_fallback(msg, thread, member_lookup);
                                                     let quoted_target = msg.reply_to_id.as_deref().and_then(|rid| {
                                                         if crate::quote_index::USE_QUOTE_INDEX {
                                                             self.quote_index
@@ -8182,7 +8035,7 @@ impl ZaloGuiApp {
                                                             pending_translate: self.translate_pending.contains(
                                                                 &crate::chat::translate_request_key(&thread_id, &msg.id),
                                                             ),
-                                                            saved_path: messages::attachment_download_target(msg)
+                                                            saved_path: attachment_download_target(msg)
                                                                 .and_then(|url| self.downloaded_files.path_for(url)),
                                                             preview: self.doc_previews.get_text(&msg.id).as_deref(),
                                                             preview_page: self.doc_preview_thumbs
@@ -8198,12 +8051,7 @@ impl ZaloGuiApp {
                                                     ) {
                                                         pending_action = Some((idx, action));
                                                     }
-                                                    let is_card = msg.link_src.is_some()
-                                                        || msg.link_title.is_some()
-                                                        || msg.link_thumb.is_some()
-                                                        || msg.oa_card.is_some()
-                                                        || crate::gui::messages::is_zalo_photo_message(msg)
-                                                        || crate::gui::messages::is_zalo_file_or_video_message(msg);
+                                                    let is_card = crate::ui_core::bubble::has_card(msg);
                                                     if let Some(lines) = &drive_lines {
                                                         let ids: Vec<&str> = if album.is_empty() {
                                                             vec![&msg.id]
@@ -8389,11 +8237,7 @@ impl ZaloGuiApp {
                                             if resp.hovered() { pal.primary_hover } else { pal.text_primary },
                                         );
                                         if new_below > 0 {
-                                            let badge = if new_below >= NEW_BELOW_CAP {
-                                                format!("{NEW_BELOW_CAP}+")
-                                            } else {
-                                                new_below.to_string()
-                                            };
+                                            let badge = new_below_label(new_below);
                                             let bw = 9.0 + 6.0 * badge.len() as f32;
                                             let badge_rect = Rect::from_center_size(
                                                 Pos2::new(rect.right() - 4.0, rect.top() + 4.0),
@@ -8939,7 +8783,7 @@ impl ZaloGuiApp {
                             {
                                 Some((crate::gui::thumb_cache_key(u), u.to_string()))
                             } else if let Some((sid, cid)) =
-                                crate::gui::messages::is_sticker_message(q)
+                                is_sticker_message(q)
                             {
                                 q.sticker_image_url()
                                     .map(|u| (format!("stk_{cid}_{sid}"), u))
@@ -8950,7 +8794,7 @@ impl ZaloGuiApp {
                                 || q.kind == crate::message_model::MessageKind::Sticker;
                             let is_media = thumb_fetch.is_some()
                                 || is_sticker
-                                || crate::gui::messages::is_zalo_photo_message(q);
+                                || is_zalo_photo_message(q);
                             (who, preview, thumb_fetch, is_media, is_sticker)
                         });
                         if let Some((who, preview, thumb_fetch, is_media, is_sticker)) =
@@ -10901,82 +10745,6 @@ struct ChatListPerf {
     rows_drawn: usize,
 }
 
-/// Most new messages counted on the "scroll down" button; more show as "99+".
-const NEW_BELOW_CAP: usize = 99;
-
-/// Row specs of the culled chat list: one per bubble, album or system notice of `visible`,
-/// grouped exactly as the list draws them.
-fn chat_row_specs(
-    messages: &[crate::chat::ChatMessage],
-    visible: crate::in_chat_filter::VisibleRows<'_>,
-    is_group: bool,
-) -> Vec<crate::row_layout::RowSpec> {
-    use crate::row_layout::{signature_of, stable_row_key, RowShape, RowSpec};
-    let msgs: Vec<&crate::chat::ChatMessage> = visible.iter().map(|i| &messages[i]).collect();
-    let runs = album_run_lengths(&msgs);
-    let last_outgoing = messages
-        .iter()
-        .rposition(|m| m.is_outgoing && !is_system_notice_message(m));
-    let mut specs = Vec::with_capacity(msgs.len());
-    for (pos, &run) in runs.iter().enumerate() {
-        if run == 0 {
-            continue;
-        }
-        let msg = msgs[pos];
-        let prev = pos.checked_sub(1).and_then(|p| msgs.get(p).copied());
-        let next = msgs.get(pos + run).copied();
-        let members: Vec<usize> = visible.span(pos, pos + run).collect();
-        let divider = should_show_time_divider(prev, msg);
-        let system = is_system_notice_message(msg);
-        let shape = if system {
-            RowShape::System {
-                poll_card: is_group && crate::poll::poll_ref(msg).is_some(),
-            }
-        } else if run >= 2 {
-            RowShape::Album { count: run }
-        } else if msg.sticker_id.is_some() {
-            RowShape::Sticker
-        } else if crate::gui::messages::is_zalo_photo_message(msg)
-            || (crate::gui::messages::is_zalo_file_or_video_message(msg) && msg.media_size.is_some())
-        {
-            RowShape::Image { size: msg.media_size }
-        } else if crate::gui::messages::is_zalo_file_or_video_message(msg) {
-            RowShape::File
-        } else if msg.link_title.is_some() || msg.link_thumb.is_some() || msg.oa_card.is_some() {
-            RowShape::Card
-        } else {
-            RowShape::Text {
-                chars: msg.text.chars().count(),
-                lines: msg.text.lines().count(),
-            }
-        };
-        let prev_same = prev.is_some_and(|p| same_message_cluster(p, msg, is_group));
-        let next_same = next.is_some_and(|n| same_message_cluster(msg, n, is_group));
-        let latest = last_outgoing.is_some_and(|l| members.contains(&l));
-        let has_reactions = !msg.reactions.is_empty() || !msg.reaction_summaries.is_empty();
-        let extra_lines = 2 * u8::from(msg.reply_to_id.is_some())
-            + u8::from(has_reactions)
-            + 2 * u8::from(msg.translation.is_some());
-        let signature = signature_of(&(
-            (members.len(), msg.text.len(), msg.translation.as_ref().map(String::len)),
-            (msg.reactions.len(), msg.reaction_summaries.len(), msg.edited),
-            (msg.is_starred, msg.is_pinned, msg.media_size, msg.link_title.is_some()),
-            (divider, prev_same, next_same, latest),
-            (std::mem::discriminant(&msg.delivery), msg.id.len(), msg.sender.len()),
-        ));
-        specs.push(RowSpec {
-            key: stable_row_key(&msg.client_message_id, &msg.id).to_owned(),
-            pos,
-            messages: members,
-            shape,
-            divider,
-            extra_lines,
-            signature,
-        });
-    }
-    specs
-}
-
 impl ZaloGuiApp {
     /// Rebuilds the culled list's rows when the open conversation's data, filter, render
     /// window or display settings changed; otherwise keeps them (wave 4b).
@@ -11146,10 +10914,7 @@ impl ZaloGuiApp {
         let Some(thread) = self.acct.thread_data.threads.get(self.acct.thread_data.selected_thread_index) else {
             return 0;
         };
-        fn key_of(m: &crate::chat::ChatMessage) -> &str {
-            crate::row_layout::stable_row_key(&m.client_message_id, &m.id)
-        }
-        let Some(newest) = thread.messages.last().map(key_of) else {
+        let Some(newest) = thread.messages.last().map(message_key) else {
             return 0;
         };
         if at_bottom || self.chat_cull.seen_newest.is_none() {
@@ -11159,7 +10924,7 @@ impl ZaloGuiApp {
             return 0;
         }
         let seen = self.chat_cull.seen_newest.as_deref().unwrap_or_default();
-        crate::row_layout::newer_than(thread.messages.iter().rev().map(key_of), seen, NEW_BELOW_CAP)
+        new_below(&thread.messages, seen)
     }
 }
 

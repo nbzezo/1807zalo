@@ -11698,7 +11698,7 @@ impl ZaloGuiApp {
                 let last_ts_ms = t
                     .messages
                     .last()
-                    .map(|m| normalize_ts_ms(m.ts))
+                    .map(|m| crate::clock::normalize_ts_ms(m.ts))
                     .unwrap_or(0);
                 Some(FwdCandidate {
                     id: t.id.clone(),

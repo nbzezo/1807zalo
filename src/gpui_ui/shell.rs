@@ -29,6 +29,7 @@ use super::{main_window, pictures, shortcut_sheet};
 use crate::account_bind;
 use crate::account_manager::{account_epoch, has_any_saved_credentials};
 use crate::app_core::events::{accept_login_attempt_event, GuiEvent};
+use crate::app_core::model::delivery::Delivery;
 use crate::app_core::model::lock::LockModel;
 use crate::app_core::model::stored_list::{Account, StoredList};
 use crate::app_core::settings::AppSettings;
@@ -359,6 +360,39 @@ impl Shell {
             GuiEvent::LoginFailed(failure) => self.on_login(cx, |login, cx| login.failed(failure, cx)),
             GuiEvent::ProxyUpdated(Err(e)) => {
                 self.toast(format!("⚠️ Lỗi cấu hình Proxy: {e}"), ToastKind::Warning, cx);
+            }
+            GuiEvent::LocalHistoryLoaded { request, thread, complete } => {
+                let read = self
+                    .workspace
+                    .clone()
+                    .is_none_or(|view| view.update(cx, |view, cx| view.local_history(&request, thread, complete, cx)));
+                if !read {
+                    let text = "Không tải được tin nhắn đã lưu. Chọn lại hội thoại để thử lại.";
+                    self.toast(text, ToastKind::Warning, cx);
+                }
+            }
+            GuiEvent::HistoryThreadsLoaded { threads, account_uin, epoch, user_initiated, window_edge_ts } => {
+                let how =
+                    Delivery { history: true, user_initiated, window_edge: window_edge_ts, ..Delivery::default() };
+                let focused = window.is_window_active() && !self.is_locked(cx);
+                if let Some(view) = &self.workspace {
+                    view.update(cx, |view, cx| view.history_loaded(&account_uin, epoch, threads, how, focused, cx));
+                }
+            }
+            GuiEvent::HistoryReachedStart { thread_id, account_uin } => {
+                let ours = self
+                    .workspace
+                    .clone()
+                    .is_some_and(|view| view.update(cx, |view, cx| view.history_at_start(&account_uin, thread_id, cx)));
+                if ours {
+                    let text = "Đã hiển thị toàn bộ lịch sử tin nhắn của cuộc trò chuyện này";
+                    self.toast(text, ToastKind::Info, cx);
+                }
+            }
+            GuiEvent::HistoryLoadFinished { thread_id, account_uin, completed } => {
+                if let Some(view) = &self.workspace {
+                    view.update(cx, |view, cx| view.history_finished(&account_uin, thread_id, completed, cx));
+                }
             }
             #[cfg(windows)]
             GuiEvent::SettingsSaveFailed => self.show_error("Không thể lưu cài đặt.", cx),

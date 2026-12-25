@@ -19,3 +19,8 @@ Tệp ở cột vị trí tính theo ngày ghi; số dòng có thể đổi, nê
   - Vị trí: màn hình đăng nhập trong `src/gui.rs`.
 - [ ] **Chữ trên thẻ "Tìm Zalo qua SĐT" chạy xuống dưới nút** (S4.2)
   - Vị trí: `src/gui/workspace.rs`.
+- [ ] **Xem lịch sử của tài khoản đã hết hạn thì không tải được tin cũ hơn** (ghi 25/12/2026, S5.2)
+  - Hiện tượng: chỉ đọc được khoảng 20 tin mới nhất của mỗi hội thoại; "Tải thêm tin nhắn cũ" đứng mãi ở "Đang tải tin nhắn cũ…". Phát hiện khi đọc mã, chưa thử trên máy.
+  - Nguyên nhân: xin mã QR đã đăng xuất phiên cũ, nên `load_group_history` kết thúc mà không báo gì về giao diện.
+  - Vị trí: `load_group_history` trong `src/app_core/worker.rs`.
+  - Hướng sửa: đọc tin trên máy theo tài khoản đang xem, như `ask_older` trong `src/gpui_ui/views/chat.rs`.

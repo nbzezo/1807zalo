@@ -8,9 +8,10 @@ use std::collections::HashSet;
 use crate::app_core::cloud_items::{CloudItem, CloudLibraryEvent, ItemKind, OpenTarget, Tile};
 
 use super::controls::{self, NavItem, NavMark};
-use super::messages::{
+use super::messages::photo_open_target;
+use crate::ui_core::message_kind::{
     attachment_download_target, classify_attachment, is_sticker_message, is_zalo_file_or_video_message,
-    is_zalo_photo_message, photo_open_target, photo_primary_url, AttachmentKind,
+    is_zalo_photo_message, photo_primary_url, AttachmentKind,
 };
 use super::*;
 use crate::cloud_library::{CloudFolders, Folder, FolderState, ItemRef};

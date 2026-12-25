@@ -10,7 +10,7 @@
 //! Coordinates are "row y": 0 is the top of the first row. The egui driver
 //! (`gui::chat_culling`) adds the height of the list header to get content y.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 /// Extra height drawn above and below the viewport.
@@ -114,6 +114,30 @@ pub fn estimate_height(spec: &RowSpec, wrap_width: f32) -> f32 {
     divider + body + LINE * f32::from(spec.extra_lines) + GAP
 }
 
+/// `key`, or `key` with a number when another row is already named so.
+fn unused_key(key: String, used: impl Fn(&str) -> bool) -> String {
+    if !used(&key) {
+        return key;
+    }
+    let mut n = 1usize;
+    loop {
+        let numbered = format!("{key}#{n}");
+        if !used(&numbered) {
+            return numbered;
+        }
+        n += 1;
+    }
+}
+
+/// Give rows with the same key different ones.
+pub fn name_rows_apart(rows: &mut [RowSpec]) {
+    let mut used = HashSet::with_capacity(rows.len());
+    for row in rows {
+        row.key = unused_key(std::mem::take(&mut row.key), |key| used.contains(key));
+        used.insert(row.key.clone());
+    }
+}
+
 /// Everything that, when it changes, makes every measured height wrong.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LayoutEpoch {
@@ -176,15 +200,7 @@ impl RowLayout {
         let mut by_message = HashMap::new();
         for spec in specs {
             let estimate = estimate_height(&spec, wrap);
-            let mut key = spec.key;
-            if by_key.contains_key(&key) {
-                let base = key.clone();
-                let mut n = 1usize;
-                while by_key.contains_key(&key) {
-                    key = format!("{base}#{n}");
-                    n += 1;
-                }
-            }
+            let key = unused_key(spec.key, |key| by_key.contains_key(key));
             let (measured, estimate) = match self.cache.get(&key) {
                 Some(&(sig, h)) if sig == spec.signature => (Some(h), estimate),
                 Some(&(_, h)) => (None, h),

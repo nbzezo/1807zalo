@@ -38,7 +38,7 @@ https://github.com/babyvibe/deplao-builder
 too); the value is stored as `ChatMessage::media_group` and persisted in the
 `raw_json` metadata column. The GUI groups consecutive photos from the same
 side and sender sharing one id into a single grid bubble
-(`gui::messages::album_run_lengths`).
+(`ui_core::chat_rows::album_run_lengths`).
 
 ## Verification
 

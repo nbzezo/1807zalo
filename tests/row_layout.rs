@@ -1,7 +1,7 @@
 //! Pure tests of the culled chat list's row model (`src/row_layout.rs`).
 
 use zalo_rust::row_layout::{
-    draw_order, estimate_height, signature_of, stable_row_key, AnchorGuard, LayoutEpoch,
+    draw_order, estimate_height, name_rows_apart, signature_of, stable_row_key, AnchorGuard, LayoutEpoch,
     RowLayout, RowShape, RowSpec, MAX_ANCHOR_OSCILLATIONS,
 };
 
@@ -153,6 +153,13 @@ fn duplicate_keys_become_distinct_rows() {
     assert_eq!(layout.len(), 2);
     assert_ne!(layout.key(0), layout.key(1));
     assert_eq!(layout.row_of_key("dup"), Some(0));
+}
+
+#[test]
+fn rows_named_apart_have_a_key_each() {
+    let mut rows: Vec<_> = ["a", "b", "a", "a"].iter().enumerate().map(|(i, key)| spec(key, i, vec![i], 1)).collect();
+    name_rows_apart(&mut rows);
+    assert_eq!(rows.iter().map(|row| row.key.as_str()).collect::<Vec<_>>(), ["a", "b", "a#1", "a#2"]);
 }
 
 #[test]

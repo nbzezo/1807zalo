@@ -302,12 +302,19 @@ impl ThreadDataState {
     /// The request for the stored messages of the open conversation, unless one for it was made.
     /// [`Self::local_history_asked`] has to follow once it is queued.
     pub fn local_history_wanted(&self, uin: &str, epoch: u64) -> Option<LocalHistoryRequest> {
-        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
         let id = &self.selected()?.id;
         if self.local_history_request.as_ref().is_some_and(|r| r.targets(uin, id, epoch)) {
             return None;
         }
-        Some(LocalHistoryRequest::new(uin, id, epoch, SEQUENCE.fetch_add(1, Ordering::Relaxed)))
+        Some(new_local_request(uin, id, epoch))
+    }
+
+    /// The request for `step` more stored messages of the open conversation than were read so far.
+    pub fn older_local_history(&self, uin: &str, epoch: u64, step: usize) -> Option<LocalHistoryRequest> {
+        let open = self.selected()?;
+        let asked = self.local_history_request.as_ref().filter(|r| r.targets(uin, &open.id, epoch));
+        let read = open.messages.len().max(asked.map_or(0, LocalHistoryRequest::limit));
+        Some(new_local_request(uin, &open.id, epoch).up_to(read + step))
     }
 
     pub fn local_history_asked(&mut self, request: LocalHistoryRequest) {
@@ -334,6 +341,11 @@ impl ThreadDataState {
         }
         true
     }
+}
+
+fn new_local_request(uin: &str, thread_id: &str, epoch: u64) -> LocalHistoryRequest {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+    LocalHistoryRequest::new(uin, thread_id, epoch, SEQUENCE.fetch_add(1, Ordering::Relaxed))
 }
 
 /// What replaces an edited message.

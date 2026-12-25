@@ -3,9 +3,10 @@
 //! its room before the action buttons.
 
 use zalo_rust::gui::responsive::{
-    chat_stream_height, composer_reserved_height, composer_visible_lines, header_actions_fit, header_title_fit,
-    composer_bar_layout, toolbar_layout, ComposerTool, HeaderAction, COMPOSER_SEND_ICON_W, COMPOSER_TOOLS_DISPLAY_ORDER, COMPOSER_TOOL_GAP, HEADER_TITLE_MIN_W,
+    chat_stream_height, composer_bar_layout, composer_reserved_height, composer_visible_lines, toolbar_layout,
+    ComposerTool, COMPOSER_SEND_ICON_W, COMPOSER_TOOLS_DISPLAY_ORDER, COMPOSER_TOOL_GAP,
 };
+use zalo_rust::ui_core::chat_header::{header_actions_fit, header_title_fit, HeaderAction, HEADER_TITLE_MIN_W};
 use zalo_rust::ui_core::workspace_layout::{filter_tabs_fit, FILTER_TABS_MORE_W};
 
 /// Width of the tool row for a chat column `chat_w` wide (14 px frame and 8 px box padding per side).

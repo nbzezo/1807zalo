@@ -22,6 +22,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S4.2 | Khung ba cột, thanh điều hướng và danh sách hội thoại trên GPUI | Xong 25/12/2026 |
 | S4.3 | Menu chuột phải trên danh sách, chuyển nhanh Ctrl+K, hộp nhập PIN, nút "Xem lịch sử đã lưu", tốc độ cuộn theo Cài đặt trên GPUI | Xong 25/12/2026 |
 | S5.1 | Gộp tin mới, số chưa đọc, thông báo, cảm xúc, thu hồi, sửa, xoá, đã xem, đang gõ và đọc tin đã lưu vào lõi dùng chung, egui dùng luôn | Xong 25/12/2026 |
+| S5.2 | Khung chat trên GPUI: đầu trang, tin nhắn chữ đã lưu trên máy, tải thêm tin cũ, nút xuống cuối, che hội thoại ẩn. Cách xếp hàng, đầu trang và ghi giờ dùng chung với egui | Xong 25/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -49,7 +50,14 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 
 Ghi nhớ cho phiên sau:
 
-- S5: chữ xuống dòng làm bong bóng GPUI giãn hết chiều rộng tối đa, còn egui ôm sát dòng dài nhất. Cần đo dòng rồi đặt chiều rộng.
+- S5.3, S5.4: khung chat GPUI (`views/chat.rs`, `views/message_row.rs`) mới vẽ bong bóng chữ. Loại tin khác hiện phần chữ của nó, định dạng markdown hiện nguyên ký hiệu. Chiều rộng bong bóng do `measure` tính trước theo dòng dài nhất.
+- S5: hàng trong khung chat được vẽ khi `ListState` đang bị mượn, nên mã vẽ hàng không được gọi `self.chat.list`. Hàng đổi nội dung thì phải đổi `signature` trong `ui_core/chat_rows.rs`, nếu không danh sách giữ chiều cao cũ.
+- S5: khung chat còn thiếu menu chuột phải trên tin nhắn, tìm trong hội thoại, lọc tin đánh dấu sao, dải báo mất kết nối, dải kết bạn, dòng "đang gõ" và hiệu ứng tin mới. Các nút trên đầu trang mới báo chưa có. Trạng thái bạn bè, trực tuyến và số thành viên chỉ có khi nhận dữ liệu máy chủ.
+- S5: khi worker nhận tin thật, khung chat phải đổi `ask_older` (`views/chat.rs`) từ đọc tin trên máy (`LoadLocalHistory`) sang `LoadGroupHistory`, xử lý `HistoryStatusUpdate`, và trả lại chữ của egui ở nút "Tải thêm tin nhắn cũ" và dòng đầu cuộc trò chuyện. Tài khoản hết hạn vẫn phải đọc bằng `LoadLocalHistory`.
+- S5.4: album ảnh trên GPUI mới hiện mỗi ảnh một dòng chữ trong cùng bong bóng.
+- S6: dải "Chưa soạn tin được trên giao diện mới" (`composer_place` trong `views/chat.rs`) phải thay bằng ô soạn tin.
+- S10.1: trên Linux, khung hình đầu của GPUI hẹp hơn vì chừa chỗ cho bóng đổ, nên cột danh sách mở ra hẹp hơn egui khoảng 11 điểm.
+- Khi so ảnh lúc không có mạng, egui không hiện nhãn "nháp" vì chỉ đọc nháp sau khi đăng nhập; GPUI đọc cùng danh sách đã lưu.
 
 - Mọi phiên màn hình: phím tắt cả cửa sổ khai báo ở `gpui_ui/shortcuts.rs`; lớp nổi thêm vào `Shell::overlay` (Esc và thứ tự vẽ theo `OverlayStack`); thông báo đi qua `gpui_ui/toasts.rs`. Phím ghi sai làm ứng dụng sập khi mở, `tests/gpui_shell.rs` bắt được lỗi này.
 - S5: thông báo nằm thấp hơn khi đã đăng nhập (cách mép trên 112 trên Windows, 80 nơi khác) và xuống góc dưới ở trang Ghi chú, Công việc (S8).

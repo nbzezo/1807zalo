@@ -31,6 +31,7 @@ use crate::ui_core::thread_row::window_title;
 use crate::ui_core::workspace_layout::{conversation_sidebar_widths, workspace_breakpoints, WorkspaceBreakpoints};
 use crate::unread::{reconcile_muted_threads_with_threads, unread_counts_from_read_points};
 
+use super::chat::Chat;
 use super::inbox::ListContent;
 
 /// Time the navigation takes to open at normal animation speed.
@@ -49,16 +50,16 @@ pub enum WorkspaceEvent {
     AskPin(String),
 }
 
-/// The navigation opening from an icon rail to a labeled list, or closing.
+/// Something opening or closing over time, such as the navigation.
 #[derive(Default)]
-struct NavSlide {
+pub(super) struct Slide {
     /// Whether it opens, how far it was when it started, and when that was.
     turn: Option<(bool, f32, Instant)>,
 }
 
-impl NavSlide {
+impl Slide {
     /// How far it is open now, from 0 to 1, on its way to `open`. `lasts` is the time of a full turn.
-    fn progress(&mut self, open: bool, lasts: f32, now: Instant) -> f32 {
+    pub fn progress(&mut self, open: bool, lasts: f32, now: Instant) -> f32 {
         let end = if open { 1.0 } else { 0.0 };
         let Some((opens, from, since)) = self.turn else {
             self.turn = Some((open, end, now));
@@ -123,7 +124,8 @@ pub struct Workspace {
     list_collapsed: bool,
     /// Width of the whole list when last drawn, which it keeps while the window has room for it.
     list_width: Option<f32>,
-    nav_slide: NavSlide,
+    nav_slide: Slide,
+    pub(super) chat: Chat,
     _subscriptions: [Subscription; 3],
 }
 
@@ -173,7 +175,8 @@ impl Workspace {
             list_scroll: VirtualListScrollHandle::new(),
             list_collapsed: false,
             list_width: None,
-            nav_slide: NavSlide::default(),
+            nav_slide: Slide::default(),
+            chat: Chat::new(cx.background_executor().now()),
             _subscriptions: [typed, entered, changed],
         }
     }
@@ -194,8 +197,13 @@ impl Workspace {
         self.account = account;
         self.labels = labels;
         self.drafts = drafts;
-        window.set_window_title(&window_title(self.data.total_unread()));
+        self.show_unread(window);
         self.refresh(cx);
+    }
+
+    /// Tell in the window title how much is unread.
+    pub(super) fn show_unread(&self, window: &mut Window) {
+        window.set_window_title(&window_title(self.data.total_unread()));
     }
 
     pub fn settings(&self) -> &Entity<AppSettings> {
@@ -219,6 +227,11 @@ impl Workspace {
     /// Name of the open conversation.
     pub fn selected(&self) -> Option<&str> {
         self.data.selected().map(|thread| thread.name.as_str())
+    }
+
+    /// How many messages of all conversations are unread.
+    pub fn unread(&self) -> usize {
+        self.data.total_unread()
     }
 
     pub fn filter(&self) -> ThreadFilter {
@@ -306,7 +319,7 @@ impl Workspace {
         self.refresh(cx);
     }
 
-    /// Open a conversation. Its messages have no screen yet, so it stays unread.
+    /// Open a conversation.
     pub(super) fn open_thread(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(thread) = self.data.threads.get(index) else { return };
         let (id, marked_hidden) = (thread.id.clone(), thread.presentation.hidden);
@@ -500,7 +513,12 @@ impl Render for Workspace {
             "Mở lại 1807zalo không kèm --gpui để dùng giao diện hiện tại.",
             cx,
         );
-        let page = div().flex().flex_col().flex_1().min_w_0().h_full().justify_center().child(missing);
+        let page = if with_list {
+            let width = view_size(window).0 - columns.nav_width - columns.list_width;
+            self.render_chat(width, window, cx)
+        } else {
+            div().flex().flex_col().flex_1().min_w_0().h_full().justify_center().child(missing)
+        };
         div()
             .relative()
             .flex()

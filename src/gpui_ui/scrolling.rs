@@ -4,15 +4,20 @@
 use std::time::Instant;
 
 use gpui::{
-    canvas, point, px, App, AppContext, DispatchPhase, Entity, IntoElement, Pixels, PlatformInput, Point, ScrollDelta,
-    ScrollEvent, ScrollSource as InputSource, Styled, TouchPhase, Window,
+    canvas, div, point, px, App, AppContext, DispatchPhase, Div, Entity, IntoElement, ParentElement, Pixels,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource as InputSource, Styled, TouchPhase, Window,
 };
+use gpui_component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode, ScrollbarThumbStyle};
 
-use super::theme::pt_px;
+use super::theme::{palette, pt_px};
 use crate::app_core::settings::AppSettings;
 use crate::ui_core::scroll_motion::{
     system_wheel_chars, system_wheel_lines, ScrollMotion, ScrollSource, ScrollUnit, DEFAULT_LINES,
 };
+
+/// Width of a scroll bar, and of the strip beside the content that it stands in.
+const BAR_WIDTH: f32 = 6.0;
+pub(super) const BAR_ROOM: f32 = 10.0;
 
 /// Distance egui moves for one line, in points.
 const LINE: f32 = 40.0;
@@ -119,4 +124,20 @@ fn ease_on(scrolling: Entity<Scrolling>, window: &mut Window, cx: &mut App) {
         pass_on(&scrolling, event, window, cx);
         ease_on(scrolling, window, cx);
     });
+}
+
+/// The scroll bar of a list, at the right edge of the area around it.
+pub(super) fn bar<H: ScrollbarHandle + Clone>(handle: &H, window: &Window, cx: &App) -> Div {
+    let pal = palette(cx);
+    let (width, room) = (pt_px(BAR_WIDTH, window), pt_px(BAR_ROOM, window));
+    let bar = Scrollbar::vertical(handle).mode(ScrollbarMode::Always).styles(|styles| {
+        let thumb =
+            |ink| move |thumb: ScrollbarThumbStyle| thumb.bg(ink).width(width).radius(width * 0.5).inset(px(0.0));
+        styles
+            .track(|track| track.width(width))
+            .thumb(thumb(pal.bg_elevated))
+            .thumb_hover(thumb(pal.bg_hover))
+            .thumb_active(thumb(pal.bg_selected))
+    });
+    div().absolute().top_0().bottom_0().right_0().w(room).child(bar)
 }

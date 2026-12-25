@@ -4,44 +4,6 @@ use crate::message_menu::{MenuGroup, MenuRows};
 
 // Chat Bubble & Sticker Widget Rendering
 
-pub(super) fn strip_recall_prefix(s: &str) -> &str {
-    let trimmed = s.trim();
-    trimmed
-        .strip_prefix("[Đã thu hồi]")
-        .map(str::trim)
-        .unwrap_or(trimmed)
-}
-
-pub(super) fn is_sticker_message(msg: &ChatMessage) -> Option<(u64, u64)> {
-    if let Some(sid) = msg.sticker_id {
-        if sid > 0 {
-            return Some((sid, msg.sticker_cate_id.unwrap_or(0)));
-        }
-    }
-    let check_ami = |s: &str| -> Option<(u64, u64)> {
-        let pos = s.find("ami_fat_cat_")?;
-        let num_str = s.get(pos + 12..pos + 14)?;
-        let idx = num_str.parse::<u64>().ok()?;
-        if (1..=15).contains(&idx) {
-            Some((999000 + idx, AMI_FAT_CAT_CATE_ID))
-        } else {
-            None
-        }
-    };
-    if let Some(hit) = check_ami(&msg.text)
-        .or_else(|| msg.link_desc.as_deref().and_then(check_ami))
-        .or_else(|| msg.link_title.as_deref().and_then(check_ami))
-        .or_else(|| msg.link_url.as_deref().and_then(check_ami))
-        .or_else(|| msg.link_thumb.as_deref().and_then(check_ami))
-    {
-        return Some(hit);
-    }
-    if strip_recall_prefix(&msg.text) == "[Nhãn dán]" {
-        return Some((18009, 10130));
-    }
-    None
-}
-
 pub(super) fn render_sticker_widget(
     ui: &mut egui::Ui,
     msg: &ChatMessage,
@@ -469,81 +431,6 @@ pub(super) fn extract_message_link_view(msg: &ChatMessage) -> Option<(String, St
     Some((caption, url.to_string(), domain))
 }
 
-/// Convert days since 1970-01-01 into `(year, month, day)` (Howard Hinnant's algorithm).
-pub(super) fn civil_from_days(days: i64) -> (i32, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u32;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = (y + if m <= 2 { 1 } else { 0 }) as i32;
-    (year, m, d)
-}
-
-/// Normalize a millisecond or second timestamp to milliseconds (`> 0`).
-pub(super) fn normalize_ts_ms(ts: i64) -> i64 {
-    if ts <= 0 {
-        0
-    } else if ts < 10_000_000_000 {
-        ts * 1000
-    } else {
-        ts
-    }
-}
-
-/// Return `true` when a date/time separator pill should be inserted before `curr`.
-pub(super) fn should_show_time_divider(prev: Option<&ChatMessage>, curr: &ChatMessage) -> bool {
-    let Some(prev) = prev else {
-        return true;
-    };
-    let prev_ms = normalize_ts_ms(prev.ts);
-    let curr_ms = normalize_ts_ms(curr.ts);
-    if prev_ms > 0 && curr_ms > 0 {
-        let tz_offset_sec = 7 * 3600; // UTC+7 (Vietnam)
-        let prev_day = (prev_ms / 1000 + tz_offset_sec) / 86_400;
-        let curr_day = (curr_ms / 1000 + tz_offset_sec) / 86_400;
-        if prev_day != curr_day {
-            return true;
-        }
-        return (curr_ms - prev_ms).abs() >= 30 * 60 * 1000;
-    }
-    false
-}
-
-/// Format the label for a centered date/time separator pill.
-pub(super) fn format_time_divider_label(msg: &ChatMessage) -> String {
-    let ts_ms = normalize_ts_ms(msg.ts);
-    if ts_ms <= 0 {
-        return if msg.time.is_empty() {
-            "Cuộc trò chuyện".to_string()
-        } else {
-            format!("Hôm nay • {}", msg.time)
-        };
-    }
-    let tz_offset_sec = 7 * 3600;
-    let local_sec = ts_ms / 1000 + tz_offset_sec;
-    let msg_day = local_sec.div_euclid(86_400);
-    let sec_of_day = local_sec.rem_euclid(86_400);
-    let hh = sec_of_day / 3600;
-    let mm = (sec_of_day % 3600) / 60;
-
-    let now_sec = crate::login::unix_now() + tz_offset_sec;
-    let today_day = now_sec.div_euclid(86_400);
-    let (y, m, d) = civil_from_days(msg_day);
-
-    if msg_day == today_day {
-        format!("Hôm nay • {hh:02}:{mm:02}")
-    } else if msg_day == today_day - 1 {
-        format!("Hôm qua • {hh:02}:{mm:02}")
-    } else {
-        format!("{d:02}/{m:02}/{y}")
-    }
-}
-
 /// Render a centered Zalo-style compact date pill (no side hairlines).
 pub(super) fn render_date_divider(ui: &mut egui::Ui, msg: &ChatMessage, pal: &ThemePalette) {
     let label = format_time_divider_label(msg);
@@ -577,23 +464,6 @@ pub(super) fn render_date_divider(ui: &mut egui::Ui, msg: &ChatMessage, pal: &Th
                 );
             });
     });
-}
-
-/// Detect whether `msg` is a system/event notification rather than a user speech bubble.
-pub(super) fn is_system_notice_message(msg: &ChatMessage) -> bool {
-    if msg.id.starts_with("sys_") || msg.kind == crate::message_model::MessageKind::System {
-        return true;
-    }
-    let t = msg.text.trim();
-    t.starts_with("[Hệ thống]")
-        || t.starts_with("[Thông báo]")
-        || (t.starts_with("Bạn và ") && t.contains("đã trở thành bạn bè"))
-        || t.contains("đã thêm bạn vào nhóm")
-        || t.contains("đã tham gia nhóm")
-        || t.contains("đã rời khỏi nhóm")
-        || t.contains("đã đổi tên nhóm")
-        || t.contains("đã ghim tin nhắn")
-        || t.contains("đã bỏ ghim tin nhắn")
 }
 
 /// Render a centered system event pill (e.g., friend connected, group event).
@@ -635,7 +505,6 @@ pub(super) fn render_system_notice_pill(ui: &mut egui::Ui, msg: &ChatMessage, pa
     });
 }
 
-/// Return `true` when two adjacent messages belong to the same visual bubble group.
 /// Render chat message text with full Markdown support:
 /// - Fenced code blocks (` ```lang ... ``` `)
 /// - Headings (`#`, `##`, `###`)
@@ -1693,24 +1562,6 @@ fn render_md_table(ui: &mut egui::Ui, headers: &[String], rows: &[Vec<String>], 
     clicked_mention
 }
 
-pub(super) fn same_message_cluster(a: &ChatMessage, b: &ChatMessage, is_group: bool) -> bool {
-    if is_system_notice_message(a) || is_system_notice_message(b) {
-        return false;
-    }
-    if a.is_outgoing != b.is_outgoing {
-        return false;
-    }
-    if is_group && a.sender != b.sender {
-        return false;
-    }
-    if should_show_time_divider(Some(a), b) {
-        return false;
-    }
-    let a_ms = normalize_ts_ms(a.ts);
-    let b_ms = normalize_ts_ms(b.ts);
-    !(a_ms > 0 && b_ms > 0 && (b_ms - a_ms).abs() > 10 * 60 * 1000)
-}
-
 /// Cách render markdown của một bubble (truyền từ settings → ít đổi callsite nhất).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct MdOptions {
@@ -2235,7 +2086,7 @@ impl TimeNote {
     fn inline_width(ui: &egui::Ui, text: &str) -> f32 {
         let font = role_font(TextRole::Caption);
         let galley = ui.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font, Color32::WHITE));
-        galley.size().x.ceil() + TIME_NOTE_GAP
+        galley.size().x.ceil() + bubble::TIME_GAP
     }
 
     /// Place the note after the last text row, against the right edge. Call it last inside a
@@ -2255,31 +2106,6 @@ impl TimeNote {
     }
 }
 
-/// Space kept between the message text and a time on the same row.
-const TIME_NOTE_GAP: f32 = 10.0;
-
-/// Time and delivery status under an outgoing message, with its colour.
-fn outgoing_status(
-    msg: &ChatMessage,
-    is_latest_outgoing: bool,
-    pal: &ThemePalette,
-) -> (String, Color32) {
-    use crate::message_model::DeliveryState;
-    let (text, color) = match msg.delivery {
-        DeliveryState::Pending => (format!("{} · Đang gửi…", msg.time), pal.text_muted),
-        DeliveryState::Failed => (format!("{} · Lỗi gửi", msg.time), pal.danger_text),
-        DeliveryState::DeliveryUnknown => {
-            (format!("{} · Chưa rõ đã gửi", msg.time), pal.danger_text)
-        }
-        DeliveryState::Read if is_latest_outgoing => {
-            (format!("{} · Đã xem", msg.time), pal.primary_text)
-        }
-        _ if is_latest_outgoing => (format!("{} · Đã nhận", msg.time), pal.bubble_out_meta),
-        _ => (msg.time.clone(), pal.bubble_out_meta),
-    };
-    (with_edited_mark(msg, text), color)
-}
-
 /// Opacity of the status of the latest outgoing message. It lights up when the message is read
 /// while on screen; a message already read when it is first drawn does not animate.
 fn read_receipt_opacity(ui: &egui::Ui, msg: &ChatMessage) -> f32 {
@@ -2294,14 +2120,6 @@ fn read_receipt_opacity(ui: &egui::Ui, msg: &ChatMessage) -> f32 {
         0.25 + 0.75 * egui::emath::easing::quadratic_in_out(shown)
     } else {
         1.0
-    }
-}
-
-fn with_edited_mark(msg: &ChatMessage, text: String) -> String {
-    if msg.edited {
-        format!("{text} · (đã sửa)")
-    } else {
-        text
     }
 }
 
@@ -4197,70 +4015,6 @@ fn render_oa_action_button(
     }
 }
 
-/// Classified attachment kind for the file/video/voice/doc bubble (#74 follow-up).
-/// Pure filename + `link_src`/text-prefix heuristics; unknown extensions stay `GenericFile`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum AttachmentKind {
-    Image,
-    Video,
-    Voice,
-    Audio,
-    Pdf,
-    Word,
-    Excel,
-    PowerPoint,
-    Archive,
-    Text,
-    GenericFile,
-}
-
-pub(super) fn classify_attachment(msg: &crate::chat::ChatMessage) -> Option<AttachmentKind> {
-    if !is_zalo_file_or_video_message(msg) {
-        return None;
-    }
-    let trimmed = strip_recall_prefix(&msg.text);
-    let is_video = msg.kind == crate::message_model::MessageKind::Video
-        || msg.link_src.as_deref() == Some("Video Zalo")
-        || trimmed.starts_with("[Video]")
-        || msg.link_url.as_deref().is_some_and(|u| {
-            let l = u.to_ascii_lowercase();
-            l.contains("video") || l.contains(".dlmd.me")
-        });
-    if is_video {
-        return Some(AttachmentKind::Video);
-    }
-    if msg.kind == crate::message_model::MessageKind::Voice
-        || trimmed.starts_with("[Tin nhắn thoại]")
-    {
-        return Some(AttachmentKind::Voice);
-    }
-    let name = crate::chat::resolve_attachment_file_name(
-        msg.link_title.as_deref(),
-        trimmed,
-        msg.link_url.as_deref().unwrap_or_default(),
-    );
-    let ext = crate::chat::attachment_file_extension(&name);
-    if ext.is_empty() {
-        return Some(AttachmentKind::GenericFile);
-    }
-    if crate::chat::is_video_file_extension(&ext) {
-        return Some(AttachmentKind::Video);
-    }
-    Some(match ext.as_str() {
-        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "ico" | "jfif" | "tif" | "tiff"
-        | "tga" | "qoi" | "pnm" | "avif" | "heic" | "heif" | "jxl" => AttachmentKind::Image,
-        "amr" | "awb" | "opus" => AttachmentKind::Voice,
-        "mp3" | "m4a" | "wav" | "ogg" | "flac" | "aac" => AttachmentKind::Audio,
-        "pdf" => AttachmentKind::Pdf,
-        "doc" | "docx" | "odt" | "rtf" => AttachmentKind::Word,
-        "xls" | "xlsx" | "csv" | "ods" => AttachmentKind::Excel,
-        "ppt" | "pptx" | "odp" | "key" => AttachmentKind::PowerPoint,
-        "zip" | "rar" | "7z" | "tar" | "gz" => AttachmentKind::Archive,
-        "txt" | "md" | "log" => AttachmentKind::Text,
-        _ => AttachmentKind::GenericFile,
-    })
-}
-
 pub(super) fn attachment_kind_label(kind: AttachmentKind) -> (&'static str, &'static str) {
     match kind {
         AttachmentKind::Image => (crate::gui::lucide::IMAGE, "Hình ảnh"),
@@ -5293,29 +5047,6 @@ fn format_duration_mmss(secs: Option<u64>) -> String {
 }
 
 
-pub(super) fn is_zalo_file_or_video_message(msg: &ChatMessage) -> bool {
-    let trimmed = strip_recall_prefix(&msg.text);
-    msg.kind == crate::message_model::MessageKind::Video
-        || msg.kind == crate::message_model::MessageKind::File
-        || matches!(
-            msg.link_src.as_deref(),
-            Some("Tập tin Zalo") | Some("Video Zalo")
-        ) || trimmed.starts_with("[Tập tin]")
-        || trimmed.starts_with("[Video]")
-        || trimmed.starts_with("[Tin nhắn thoại]")
-        || msg.link_url.as_deref().is_some_and(|u| {
-            let l = u.to_ascii_lowercase();
-            l.contains("/renewmedia") || l.contains("video-") || l.contains(".dlmd.me")
-        })
-}
-
-pub(super) fn attachment_download_target(msg: &ChatMessage) -> Option<&str> {
-    [msg.backup_media_ref.as_deref(), msg.link_url.as_deref()]
-        .into_iter()
-        .flatten()
-        .find(|url| !url.is_empty())
-}
-
 /// Picture behind "Sao chép tin nhắn" for an image message: `(url, fallback_url)`. Copying such
 /// a message's text would only put the "[Hình ảnh]" placeholder on the clipboard.
 pub(super) fn message_copy_image_target(msg: &ChatMessage) -> Option<(String, Option<String>)> {
@@ -5347,44 +5078,6 @@ pub(super) fn photo_open_target(msg: &ChatMessage, thumb_url: &str) -> String {
         .to_string()
 }
 
-pub(super) fn photo_primary_url(msg: &ChatMessage) -> Option<&str> {
-    if let Some(url) = msg
-        .backup_media_ref
-        .as_deref()
-        .filter(|_| matches!(classify_attachment(msg), None | Some(AttachmentKind::Image)))
-    {
-        return Some(url);
-    }
-    if let Some(th) = msg
-        .link_thumb
-        .as_deref()
-        .filter(|u| !u.is_empty() && crate::chat::is_zalo_photo_cdn_url(u))
-    {
-        return Some(th);
-    }
-    if let Some(lu) = msg
-        .link_url
-        .as_deref()
-        .filter(|u| !u.is_empty() && crate::chat::is_zalo_photo_cdn_url(u))
-    {
-        return Some(lu);
-    }
-    let t = strip_recall_prefix(&msg.text);
-    if crate::chat::is_zalo_photo_cdn_url(t) {
-        return Some(t);
-    }
-    if let Some(pos) = t.find("https://").or_else(|| t.find("http://")) {
-        let after = &t[pos..];
-        let end = after.find(char::is_whitespace).unwrap_or(after.len());
-        let candidate =
-            after[..end].trim_end_matches([')', ']', ',', ';', '>']);
-        if crate::chat::is_zalo_photo_cdn_url(candidate) {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
 pub(super) fn photo_effective_url<'a>(
     msg: &'a ChatMessage,
     failed_stickers: &HashMap<String, (u8, std::time::Instant)>,
@@ -5408,69 +5101,6 @@ pub(super) fn photo_effective_url<'a>(
         }
     }
     Some(current)
-}
-
-/// For each message in display order: the album run length when it starts a run of two or
-/// more consecutive photos from the same side and sender sharing a `media_group` id (or sent
-/// consecutively within a short burst when `media_group` is absent), `0` when it belongs to a
-/// run started earlier (not drawn on its own), and `1` otherwise.
-pub(crate) fn album_run_lengths(msgs: &[&ChatMessage]) -> Vec<usize> {
-    let is_eligible_photo = |m: &ChatMessage| -> bool {
-        let text = m.text.trim();
-        let recalled = text == "[Tin nhắn đã thu hồi]" || text.starts_with("[Đã thu hồi]");
-        !recalled && is_zalo_photo_message(m)
-    };
-    let album_key = |m: &ChatMessage| -> Option<(String, bool, String)> {
-        let group = m.media_group.as_ref()?;
-        let sender_key = if m.is_outgoing {
-            String::new()
-        } else {
-            m.sender.clone()
-        };
-        is_eligible_photo(m).then(|| (group.id.clone(), m.is_outgoing, sender_key))
-    };
-    let mut out = vec![1usize; msgs.len()];
-    let mut i = 0;
-    while i < msgs.len() {
-        if let Some(key) = album_key(msgs[i]) {
-            let mut end = i + 1;
-            while end < msgs.len() && album_key(msgs[end]).as_ref() == Some(&key) {
-                end += 1;
-            }
-            if end - i >= 2 {
-                out[i] = end - i;
-                for slot in &mut out[i + 1..end] {
-                    *slot = 0;
-                }
-            }
-            i = end;
-            continue;
-        }
-        if is_eligible_photo(msgs[i]) && msgs[i].media_group.is_none() && msgs[i].ts > 0 {
-            let mut end = i + 1;
-            while end < msgs.len()
-                && end - i < 9
-                && is_eligible_photo(msgs[end])
-                && msgs[end].media_group.is_none()
-                && msgs[end].ts > 0
-                && msgs[end].is_outgoing == msgs[i].is_outgoing
-                && (msgs[end].is_outgoing || msgs[end].sender == msgs[i].sender)
-                && (msgs[end].ts - msgs[end - 1].ts).abs() <= 15_000
-            {
-                end += 1;
-            }
-            if end - i >= 2 {
-                out[i] = end - i;
-                for slot in &mut out[i + 1..end] {
-                    *slot = 0;
-                }
-            }
-            i = end;
-            continue;
-        }
-        i += 1;
-    }
-    out
 }
 
 /// Widest a single photo is drawn.
@@ -5602,7 +5232,7 @@ fn photo_time_below(
     pal: &ThemePalette,
 ) {
     let galley = ui.painter().layout_no_wrap(
-        with_edited_mark(msg, msg.time.clone()),
+        bubble::with_edited_mark(msg, msg.time.clone()),
         role_font(TextRole::Caption),
         pal.text_muted,
     );
@@ -5945,52 +5575,6 @@ fn render_photo_album_grid(
     action
 }
 
-pub(super) fn is_zalo_photo_message(msg: &ChatMessage) -> bool {
-    if matches!(
-        msg.kind,
-        crate::message_model::MessageKind::Location | crate::message_model::MessageKind::Contact
-    ) || is_sticker_message(msg).is_some()
-        || is_zalo_file_or_video_message(msg)
-    {
-        return false;
-    }
-    // msgType photo là authoritative (#118): server đã bảo đây là ảnh thì render
-    // ảnh, kể cả khi link_url lạ/không thuộc allowlist CDN (host mới, renewmedia).
-    let trimmed = strip_recall_prefix(&msg.text);
-    if msg.link_src.as_deref() == Some("Hình ảnh Zalo")
-        || trimmed == "[Hình ảnh]"
-        || trimmed.starts_with("[Hình ảnh] ")
-    {
-        return true;
-    }
-    // Marked photo (link_src/[Hình ảnh]) giữ photo card + viewer kể cả khi
-    // link_url extensionless/host lạ — mở bằng photo_primary_url an toàn (#2508).
-    let marked_photo = msg.link_src.as_deref() == Some("Hình ảnh Zalo")
-        || trimmed == "[Hình ảnh]"
-        || trimmed.starts_with("[Hình ảnh] ");
-    // If link_url points to a non-image webpage (e.g. YouTube, Google Docs, News), it is a rich link card, not a photo message.
-    if !marked_photo {
-        if let Some(lu) = msg.link_url.as_deref() {
-            if !lu.is_empty() && !crate::chat::is_zalo_photo_cdn_url(lu) {
-                return false;
-            }
-        }
-    }
-    msg.link_src.as_deref() == Some("Hình ảnh Zalo")
-        || trimmed == "[Hình ảnh]"
-        || trimmed.starts_with("[Hình ảnh] ")
-        || msg
-            .link_url
-            .as_deref()
-            .is_some_and(crate::chat::is_zalo_photo_cdn_url)
-        || msg
-            .link_thumb
-            .as_deref()
-            .is_some_and(crate::chat::is_zalo_photo_cdn_url)
-        || crate::chat::is_zalo_photo_cdn_url(trimmed)
-        || photo_primary_url(msg).is_some()
-}
-
 pub(super) fn extract_photo_user_caption(msg: &ChatMessage) -> Option<&str> {
     let is_valid_caption = |s: &str| -> bool {
         let t = s.trim();
@@ -6132,20 +5716,9 @@ fn render_unsent_actions(ui: &mut egui::Ui, pal: &ThemePalette) -> Option<Bubble
 
 /// Screen-reader label of a bubble: sender, time, text (capped) and delivery status.
 fn bubble_a11y_label(msg: &ChatMessage, is_group: bool, thread_name: &str, is_latest_outgoing: bool) -> String {
-    use crate::message_model::DeliveryState;
-    let status = match msg.delivery {
-        // Nobody "receives" a call log entry.
-        _ if extract_call_card_view(msg).is_some() => None,
-        DeliveryState::Pending => Some("Đang gửi"),
-        DeliveryState::Failed => Some("Lỗi gửi"),
-        DeliveryState::DeliveryUnknown => Some("Chưa rõ đã gửi"),
-        DeliveryState::Read if msg.is_outgoing && is_latest_outgoing => Some("Đã xem"),
-        _ if msg.is_outgoing && is_latest_outgoing => Some("Đã nhận"),
-        _ => None,
-    };
-    let sender = if is_group || thread_name.is_empty() { msg.sender.as_str() } else { thread_name };
-    let text = truncate_chars(&msg.text, 300);
-    super::a11y::accessible_bubble_label(sender, msg.is_outgoing, &msg.time, &text, status)
+    // Nobody "receives" a call log entry.
+    let status = extract_call_card_view(msg).is_none().then(|| bubble::spoken_status(msg, is_latest_outgoing)).flatten();
+    bubble::spoken_label(msg, is_group, thread_name, status)
 }
 
 /// What [`paint_typing_bubble`] shows.
@@ -6257,8 +5830,7 @@ pub(super) fn render_chat_bubble(
     params: ChatBubble<'_, '_>,
 ) -> Option<BubbleAction> {
     let ChatBubble { msg, prev_same_sender, next_same_sender, is_latest_outgoing, is_group, thread_name, sender_avatar, pal, sticker_textures, loading_stickers, failed_stickers, map_cache, emoji_textures, idx, album, quoted_target, vanish_remain, pending_translate, preview, preview_page, preview_loading, preview_error, saved_path, md } = params;
-    let avail_w = (ui.available_width() - 8.0).max(140.0);
-    let max_bubble_width = (avail_w * 0.72).clamp(140.0, 520.0).min(avail_w);
+    let max_bubble_width = bubble::max_width(ui.available_width());
     let max_text_width = (max_bubble_width - 24.0).max(90.0);
     // Tin đã biến mất: vô hiệu mọi media/link card — chỉ render text hệ thống.
     let vanished = msg.text.trim() == crate::chat::VANISH_EXPIRED_TEXT;
@@ -6307,12 +5879,7 @@ pub(super) fn render_chat_bubble(
         || is_photo_card
         || is_file_card;
 
-    let show_timestamp = !msg.time.is_empty()
-        && (!next_same_sender
-            || is_latest_outgoing
-            || has_interactive_card
-            || !msg.reactions.is_empty()
-            || msg.is_starred);
+    let show_timestamp = bubble::shows_time(msg, next_same_sender, is_latest_outgoing, has_interactive_card);
 
     let is_pending_or_failed = matches!(
         msg.delivery,
@@ -6374,9 +5941,7 @@ pub(super) fn render_chat_bubble(
         && !is_anti_recalled_msg
         && quote_view.is_none();
 
-    let sender_is_name = !msg.sender.is_empty()
-        && msg.sender != "0"
-        && !msg.sender.chars().all(|c| c.is_ascii_digit());
+    let sender_is_name = sender_is_name(msg);
     let show_group_sender = !msg.is_outgoing && !prev_same_sender && is_group && sender_is_name;
 
     let (text_pad_h, text_pad_v) = ConversationDensity::current(ui.ctx()).bubble_padding();
@@ -6575,17 +6140,13 @@ pub(super) fn render_chat_bubble(
         } else {
             strip_markdown_syntax_for_width(&msg.text)
         };
-        let measure_sz = if recalled_plain { 13.8 } else { 14.2 };
+        let measure_sz = if recalled_plain { 13.8 } else { bubble::MEASURE_SIZE };
         let galley = ui.fonts_mut(|f| {
             f.layout(display_str, FontId::proportional(measure_sz), Color32::WHITE, max_text_width)
         });
         let mut text_w = galley.size().x;
         if show_timestamp || (msg.is_outgoing && is_pending_or_failed) {
-            let note = if msg.is_outgoing {
-                outgoing_status(msg, is_latest_outgoing, pal).0
-            } else {
-                with_edited_mark(msg, msg.time.clone())
-            };
+            let note = bubble::time_note(msg, is_latest_outgoing, pal).0;
             let last_row = galley.rows.last().map_or(0.0, |r| r.rect().width());
             let inline = last_row + TimeNote::inline_width(ui, &note);
             if inline <= max_text_width {
@@ -6707,8 +6268,7 @@ pub(super) fn render_chat_bubble(
                                 && !has_sticker
                                 && !is_frameless_photo)
                                 .then(|| {
-                                let (status_str, status_col) =
-                                    outgoing_status(msg, is_latest_outgoing, pal);
+                                let (status_str, status_col) = bubble::time_note(msg, is_latest_outgoing, pal);
                                 // Nhãn "(đã sửa)": tooltip liệt kê bản cũ; click handled
                                 // qua menu "Xem lịch sử sửa" (BubbleAction::ShowEditHistory).
                                 let hover = if msg.edited {
@@ -6942,8 +6502,8 @@ pub(super) fn render_chat_bubble(
                             );
                             ui.spacing_mut().item_spacing.y = body_gap;
                             let time_note = (show_timestamp && !is_call_card && !has_sticker && !is_frameless_photo).then(|| {
-                                let text = with_edited_mark(msg, msg.time.clone());
-                                TimeNote::new(text, pal.bubble_in_meta, "")
+                                let (text, color) = bubble::time_note(msg, is_latest_outgoing, pal);
+                                TimeNote::new(text, color, "")
                             });
                             if let Some(card) = &call_card_opt {
                                 card_action = render_call_card_widget(ui, card, &msg.time, pal, content_width);
