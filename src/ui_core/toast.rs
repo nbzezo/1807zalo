@@ -12,6 +12,64 @@ pub enum ToastKind {
     Error,
 }
 
+/// Badge of a toast: which icon and accent it gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastTone {
+    Good,
+    Working,
+    Caution,
+    Failed,
+}
+
+/// How a toast's text is laid out on its card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToastLook<'a> {
+    pub tone: ToastTone,
+    pub headline: &'a str,
+    /// Second, quieter line of a long notice.
+    pub detail: Option<&'a str>,
+}
+
+/// Longest text kept on one line of thought; longer ones split after their first sentence.
+const TOAST_HEADLINE_CHARS: usize = 54;
+
+impl<'a> ToastLook<'a> {
+    pub fn of(text: &'a str, kind: ToastKind) -> Self {
+        let clean = text
+            .trim()
+            .trim_start_matches(['✅', '⚠', '⏳', '📲', '🔔', '⏰', '🙈', '\u{fe0f}'])
+            .trim_start();
+        let shown = if clean.is_empty() { text } else { clean };
+        let split = (shown.chars().count() > TOAST_HEADLINE_CHARS)
+            .then(|| shown.split_once(". "))
+            .flatten()
+            .map(|(head, tail)| (head.trim(), tail.trim()))
+            .filter(|(head, tail)| !head.is_empty() && !tail.is_empty());
+        let (headline, detail) = split.map_or((shown, None), |(head, tail)| (head, Some(tail)));
+        Self { tone: toast_tone(text, kind), headline, detail }
+    }
+}
+
+fn toast_tone(text: &str, kind: ToastKind) -> ToastTone {
+    match kind {
+        ToastKind::Warning => return ToastTone::Caution,
+        ToastKind::Success => return ToastTone::Good,
+        ToastKind::Error => return ToastTone::Failed,
+        ToastKind::Info => {}
+    }
+    let lower = text.to_lowercase();
+    let says = |words: &[&str]| words.iter().any(|word| lower.contains(word));
+    if says(&["⚠", "thất bại", "không thể", "lỗi"]) {
+        ToastTone::Failed
+    } else if says(&["chưa đầy đủ", "chưa được"]) {
+        ToastTone::Caution
+    } else if says(&["⏳", "📲"]) || lower.starts_with("đang ") {
+        ToastTone::Working
+    } else {
+        ToastTone::Good
+    }
+}
+
 /// Label of the retry button on an error toast.
 pub const TOAST_RETRY_LABEL: &str = "Thử lại";
 /// Tooltip of the dismiss button.

@@ -9684,15 +9684,8 @@ mod preview_tests {
     }
 }
 
-/// macOS-style cluster corners: 18px everywhere, with a tight 6px corner on the sender's
-/// side at the bubble foot, and at the head too when the bubble continues a cluster.
+/// [`crate::ui_core::bubble::cluster_corners`] in egui's type.
 pub fn bubble_cluster_rounding(outgoing: bool, continues_cluster: bool) -> CornerRadius {
-    const R: u8 = 18;
-    const TIGHT: u8 = 6;
-    let head = if continues_cluster { TIGHT } else { R };
-    if outgoing {
-        CornerRadius { nw: R, ne: head, sw: R, se: TIGHT }
-    } else {
-        CornerRadius { nw: head, ne: R, sw: TIGHT, se: R }
-    }
+    let [nw, ne, se, sw] = crate::ui_core::bubble::cluster_corners(outgoing, continues_cluster);
+    CornerRadius { nw, ne, sw, se }
 }

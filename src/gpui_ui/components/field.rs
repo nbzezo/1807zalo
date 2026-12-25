@@ -1,0 +1,59 @@
+//! Text fields. Editing, selection and input methods come from `gpui-component`; the frame is ours.
+
+use gpui::prelude::FluentBuilder;
+use gpui::{div, App, Entity, Focusable, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window};
+use gpui_component::input::{Input, InputState};
+
+use crate::gpui_ui::fonts;
+use crate::gpui_ui::text::{icon, TextRoleExt};
+use crate::gpui_ui::theme::{palette, pt};
+use crate::ui_core::lucide;
+use crate::ui_core::type_scale::{self, TextRole};
+
+/// Single-line text field.
+#[derive(IntoElement)]
+pub struct TextField {
+    state: Entity<InputState>,
+    name: SharedString,
+    search: bool,
+}
+
+impl TextField {
+    /// `name` is what a screen reader says; the placeholder belongs to `state`.
+    pub fn new(state: &Entity<InputState>, name: impl Into<SharedString>) -> Self {
+        Self { state: state.clone(), name: name.into(), search: false }
+    }
+
+    /// Lower frame led by a search icon.
+    pub fn search(mut self) -> Self {
+        self.search = true;
+        self
+    }
+}
+
+impl RenderOnce for TextField {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let pal = palette(cx);
+        let focused = self.state.focus_handle(cx).is_focused(window);
+        let line = type_scale::size(TextRole::Body) * fonts::SANS_LINE;
+        let border = if focused { 1.4 } else { 1.0 };
+        let (pad_x, pad_y) = if self.search { (8.0, 3.0) } else { (10.0, 6.0) };
+        let input = Input::new(&self.state).appearance(false).aria_label(self.name);
+        let input = Styled::h(input, pt(line + 4.0)).px(pt(4.0)).py(pt(2.0)).role_text(TextRole::Body);
+        div()
+            .flex()
+            .items_center()
+            .w_full()
+            .gap(pt(6.0))
+            .px(pt(pad_x - border))
+            .py(pt(pad_y - border))
+            .when(self.search, |el| el.h(pt(29.0)))
+            .bg(pal.bg_input)
+            .border(pt(border))
+            .border_color(if focused { pal.primary } else { pal.border })
+            .rounded(pt(8.0))
+            .text_color(pal.text_primary)
+            .when(self.search, |el| el.child(icon(lucide::SEARCH, 14.0).text_color(pal.text_muted)))
+            .child(input)
+    }
+}

@@ -3,13 +3,19 @@
 
 pub mod a11y;
 pub mod appearance;
+pub mod avatar;
+pub mod bubble;
+pub mod control_metrics;
+pub mod count_pill;
 pub mod date_pick;
 pub mod focus;
+pub mod lucide;
 pub(crate) mod mention_draft;
 pub mod navigation;
 pub(crate) mod note_board;
 pub mod overlay;
 pub mod palette;
+pub mod poll_card;
 pub mod popup_state;
 pub mod scroll_motion;
 pub mod settings_search;

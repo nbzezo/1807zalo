@@ -115,7 +115,7 @@ MAX_GUI_MANUAL_TIMERS = 33
 # R13: hard-coded font sizes in GUI code. The type-scale migration brought this to 0, so the
 # ratchet now works as a ban; theme.rs and type_scale.rs own the only numeric sizes.
 MAX_FONT_SIZE_LITERALS = 0
-FONT_SIZE_EXEMPT_FILES = {"src/gui/theme.rs"}
+FONT_SIZE_EXEMPT_FILES = {"src/gui/theme.rs", "src/gpui_ui/text.rs"}
 # R16: names that leave two versions of one module side by side.
 STALE_NAME_RE = re.compile(r"(?:^|_)(?:old|new|v2|tmp|bak)$")
 # R17: no re-exports of moved modules under their old `gui` paths.
@@ -127,12 +127,20 @@ UI_FRAMEWORK_RE = re.compile(r"\b(?:egui\w*|eframe|gpui\w*)\b")
 # R14: hard-coded colors in GUI code. Every color outside theme.rs / tokens.rs comes from the
 # palette or a named `tokens::fixed` constant; the migration brought this to 0 (a ban).
 MAX_HARDCODED_COLORS = 0
-COLOR_EXEMPT_FILES = {"src/gui/theme.rs"}
-HARDCODED_COLOR_RE = re.compile(r"Color32::from_rgb(?:a_unmultiplied|a_premultiplied)?\(")
+COLOR_EXEMPT_FILES = {"src/gui/theme.rs", "src/gpui_ui/theme.rs"}
+HARDCODED_COLOR_RE = re.compile(
+    r"Color32::from_rgb(?:a_unmultiplied|a_premultiplied)?\("
+    r"|(?<![\w.])(?:rgba?|hsla)\(\s*\d"
+    r"|Hsla::from_rgba\(\s*\[\s*\d"
+    r"|\bgpui::(?:black|white|red|green|blue|yellow)\("
+)
 FONT_SIZE_LITERAL_RE = re.compile(
     r"\.size\(\s*\d+(?:\.\d+)?(?:_?f32)?\s*\)"
     r"|FontId::(?:proportional|monospace)\(\s*\d"
     r"|FontId::new\(\s*\d"
+    r"|\btext_size\(\s*(?:(?:px|rems|pt)\(\s*)?\d"
+    r"|\bsized_text\(\s*\d"
+    r"|\.text_(?:xs|sm|base|lg|[23]?xl)\(\)"
 )
 
 

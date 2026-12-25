@@ -26,7 +26,7 @@ use crate::app_core::ami_stickers::{AMI_FAT_CAT_CATE_ID, AMI_FAT_CAT_ITEMS};
 use crate::app_core::desktop::*;
 use crate::app_core::{attachments, feed_lifecycle, worker, UiWaker};
 use crate::ui_core::{
-    a11y, appearance, date_pick, focus, mention_draft, navigation, note_board, overlay, popup_state,
+    a11y, appearance, count_pill, date_pick, focus, lucide, mention_draft, navigation, note_board, overlay, popup_state,
     settings_search, task_board, task_quick_add, thread_visibility, toast, tokens, type_scale,
 };
 use crate::chat::{ChatMessage, Thread};
@@ -91,6 +91,7 @@ use type_scale::TextRole;
 use appearance::{ConversationDensity, DEFAULT_FONT_CHOICE};
 use navigation::Page;
 use overlay::Overlay;
+use crate::ui_core::poll_card::{PollCardAction, PollCardState};
 use popup_state::IncomingPopupState;
 use toast::{prepare_toast_payload, ToastKind};
 pub use launch::run;
@@ -98,7 +99,7 @@ pub use modals::{
     call_bottom_panel_height, clamp_progress_fraction, compute_call_incoming_columns,
     compute_call_top_bar_layout, image_viewer_fetch_exhausted, toast_has_leading_icon,
 };
-pub use theme::{clickable_row_with_bg, emoji_to_tex_key, lucide, MORE_REACTIONS, REACTION_LIST};
+pub use theme::{clickable_row_with_bg, emoji_to_tex_key, MORE_REACTIONS, REACTION_LIST};
 use worker::*;
 
 fn merge_sent_message(thread: &mut Thread, message: ChatMessage) {

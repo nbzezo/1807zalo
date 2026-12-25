@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui_core::control_metrics;
 
 // ---------------------------------------------------------------------------
 // Semantic Design System Tokens (UI/UX Pro Max — Minimalism & Swiss Style)
@@ -570,21 +571,7 @@ pub(super) fn format_hex_color(c: Color32) -> String {
 // ---------------------------------------------------------------------------
 
 pub(super) fn avatar_color_for(name: &str, is_group: bool) -> Color32 {
-    const PALETTE: &[Color32] = &[
-        Color32::from_rgb(64, 120, 192), // Atom Blue (#4078C0)
-        Color32::from_rgb(56, 148, 160), // Atom Cyan (#3894A0)
-        Color32::from_rgb(152, 88, 178), // Atom Purple (#9858B2)
-        Color32::from_rgb(190, 80, 70),  // Atom Red (#BE5046)
-        Color32::from_rgb(184, 118, 62), // Atom Orange (#B8763E)
-        Color32::from_rgb(98, 148, 72),  // Atom Green (#629448)
-        Color32::from_rgb(82, 116, 196), // Atom Indigo
-        Color32::from_rgb(72, 138, 182), // Atom Cerulean
-    ];
-    let mut hash: usize = if is_group { 3 } else { 0 };
-    for b in name.bytes() {
-        hash = hash.wrapping_mul(31).wrapping_add(b as usize);
-    }
-    PALETTE[hash % PALETTE.len()]
+    rgb(crate::ui_core::avatar::color(name, is_group))
 }
 
 /// Truncate `s` to at most `max_chars` characters, appending `…` when cut.
@@ -600,33 +587,6 @@ pub(super) fn truncate_chars<'a>(s: &'a str, max_chars: usize) -> std::borrow::C
     }
 }
 
-/// Extract up to 2 uppercase alphanumeric initials from a display name (e.g. `"Nguyễn An"` -> `"NA"`, `"Hoang"` -> `"H"`).
-pub(super) fn avatar_initials(name: &str) -> String {
-    let name = crate::text_norm::nfc(name);
-    let clean_words: Vec<&str> = name
-        .split_whitespace()
-        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
-        .filter(|w| !w.is_empty())
-        .collect();
-    if clean_words.len() >= 2 {
-        let c1 = clean_words[0].chars().next().unwrap_or('Z').to_uppercase();
-        let c2 = clean_words[clean_words.len() - 1]
-            .chars()
-            .next()
-            .unwrap_or('U')
-            .to_uppercase();
-        format!("{c1}{c2}")
-    } else if let Some(first) = clean_words.first() {
-        first
-            .chars()
-            .next()
-            .unwrap_or('Z')
-            .to_uppercase()
-            .to_string()
-    } else {
-        "Z".to_string()
-    }
-}
 
 pub(super) use crate::vn_search::{fold_vn_search, matches_vn_query};
 
@@ -762,21 +722,12 @@ fn paint_single_circle_avatar(
 
     let av_col = avatar_color_for(name, is_group);
     painter.circle_filled(center, radius, av_col);
-    let initial = if radius >= 15.5 {
-        avatar_initials(name)
-    } else {
-        name.trim_matches(|c: char| !c.is_alphanumeric())
-            .chars()
-            .next()
-            .unwrap_or('Z')
-            .to_uppercase()
-            .to_string()
-    };
+    let initial = crate::ui_core::avatar::label(name, radius);
     painter.text(
         center,
         egui::Align2::CENTER_CENTER,
         initial,
-        FontId::proportional((radius * 0.76).max(8.5)),
+        FontId::proportional(crate::ui_core::avatar::label_size(radius)),
         Color32::WHITE,
     );
 }
@@ -954,112 +905,6 @@ pub(super) fn paint_user_avatar(
     }
 }
 
-pub mod lucide {
-    pub const SEARCH: &str = "\u{e151}";
-    pub const REFRESH: &str = "\u{e145}";
-    pub const SMILE: &str = "\u{e164}";
-    pub const SEND: &str = "\u{e4f2}";
-    pub const SUN: &str = "\u{e178}";
-    pub const MOON: &str = "\u{e11e}";
-    pub const PHONE: &str = "\u{e133}";
-    pub const PHONE_CALL: &str = "\u{e134}";
-    pub const PHONE_OFF: &str = "\u{e138}";
-    pub const VIDEO: &str = "\u{e1a5}";
-    pub const VIDEO_OFF: &str = "\u{e1a6}";
-    pub const CAMERA: &str = "\u{e064}";
-    pub const IMAGE: &str = "\u{e0f6}";
-    pub const PAPERCLIP: &str = "\u{e12d}";
-    pub const CHECK: &str = "\u{e06c}";
-    pub const CHECK_CHECK: &str = "\u{e38e}";
-    pub const MESSAGE_SQUARE: &str = "\u{e117}";
-    pub const USERS: &str = "\u{e1a4}";
-    pub const USER_PLUS: &str = "\u{e1a2}";
-    pub const CLOUD: &str = "\u{e088}";
-    pub const CLOUD_OFF: &str = "\u{e08d}";
-    pub const CLOUD_UPLOAD: &str = "\u{e091}";
-    pub const SETTINGS: &str = "\u{e154}";
-    pub const PANEL_RIGHT: &str = "\u{e431}";
-    pub const HARD_DRIVE: &str = "\u{e0ed}";
-    pub const PIN: &str = "\u{e259}";
-    pub const MAXIMIZE_2: &str = "\u{e113}";
-    pub const MINIMIZE_2: &str = "\u{e11b}";
-    pub const COPY: &str = "\u{e09e}";
-    pub const HEART: &str = "\u{e0f2}";
-    pub const STAR: &str = "\u{e176}";
-    pub const GLOBE: &str = "\u{e0e8}";
-    pub const LINK: &str = "\u{e102}";
-    pub const EXTERNAL_LINK: &str = "\u{e0b9}";
-    pub const EYE: &str = "\u{e0ba}";
-    pub const X: &str = "\u{e1b2}";
-    pub const ARROW_UP_RIGHT: &str = "\u{e04d}";
-    pub const ARROW_DOWN_LEFT: &str = "\u{e043}";
-    pub const PLUS: &str = "\u{e13d}";
-    pub const MINUS: &str = "\u{e11c}";
-    pub const STORE: &str = "\u{e3e4}";
-    pub const FLAME: &str = "\u{e0d2}";
-    pub const SPARKLES: &str = "\u{e412}";
-    pub const BAN: &str = "\u{e051}";
-    pub const MIC: &str = "\u{e118}";
-    pub const MIC_OFF: &str = "\u{e119}";
-    pub const CLOCK: &str = "\u{e087}";
-    pub const CALENDAR: &str = "\u{e063}";
-    pub const CALENDAR_CLOCK: &str = "\u{e304}";
-    pub const REPEAT: &str = "\u{e146}";
-    pub const FLAG: &str = "\u{e0d1}";
-    pub const LIST_CHECKS: &str = "\u{e1d0}";
-    pub const LAYOUT_GRID: &str = "\u{e0ff}";
-    pub const LIST: &str = "\u{e106}";
-    pub const MAP_PIN: &str = "\u{e111}";
-    pub const STICKY_NOTE: &str = "\u{e303}";
-    pub const ARCHIVE: &str = "\u{e041}";
-    pub const TAG: &str = "\u{e17f}";
-    pub const PALETTE: &str = "\u{e1dd}";
-    pub const ELLIPSIS_VERTICAL: &str = "\u{e0b7}";
-    pub const ELLIPSIS: &str = "\u{e0b6}";
-    pub const UNLINK: &str = "\u{e19c}";
-    pub const LIST_FILTER: &str = "\u{e460}";
-    pub const SQUARE_CHECK: &str = "\u{e16a}";
-    pub const PIN_OFF: &str = "\u{e2b6}";
-    pub const CIRCLE_DOT: &str = "\u{e345}";
-    pub const CHEVRON_UP: &str = "\u{e070}";
-    pub const GRIP_VERTICAL: &str = "\u{e0eb}";
-    pub const PENCIL: &str = "\u{e1f9}";
-    pub const LOG_OUT: &str = "\u{e10e}";
-    pub const FILE_TEXT: &str = "\u{e0cc}";
-    pub const FILM: &str = "\u{e0d0}";
-    pub const ALERT_TRIANGLE: &str = "\u{e193}";
-    pub const SHIELD_CHECK: &str = "\u{e1ff}";
-    pub const LOCK: &str = "\u{e10b}";
-    pub const BELL: &str = "\u{e059}";
-    pub const PAINTBRUSH: &str = "\u{e2e7}";
-    pub const SLIDERS: &str = "\u{e29a}";
-    pub const FOLDER_OPEN: &str = "\u{e247}";
-    pub const CHEVRON_LEFT: &str = "\u{e06e}";
-    pub const CHEVRON_RIGHT: &str = "\u{e06f}";
-    pub const CHEVRON_DOWN: &str = "\u{e06d}";
-    pub const USER: &str = "\u{e19f}";
-    pub const NEWSPAPER: &str = "\u{e124}";
-    pub const QUOTE: &str = "\u{e239}";
-    pub const FORWARD: &str = "\u{e229}";
-    pub const SHARE_2: &str = "\u{e156}";
-    pub const TRASH_2: &str = "\u{e18e}";
-    pub const INFO: &str = "\u{e0f9}";
-    pub const DOWNLOAD: &str = "\u{e0b2}";
-    pub const PRINTER: &str = "\u{e141}";
-    pub const ROTATE_CCW: &str = "\u{e148}";
-    pub const ROTATE_CW: &str = "\u{e149}";
-    pub const FLIP_HORIZONTAL: &str = "\u{e35e}";
-    pub const FLIP_VERTICAL: &str = "\u{e360}";
-    pub const UNDO_2: &str = "\u{e2a1}";
-    pub const FRAME: &str = "\u{e291}";
-    pub const EYE_OFF: &str = "\u{e0bb}";
-    pub const SAVE: &str = "\u{e14d}";
-    pub const TIMER: &str = "\u{e1e0}";
-    pub const HISTORY: &str = "\u{e1f5}";
-    pub const FOLDER: &str = "\u{e0d7}";
-    pub const VOTE: &str = "\u{e3ad}";
-}
-
 /// Count pill (unread / "9+" / "99+") centered on `center`, sized from the label so it never
 /// clips. `cutout` paints a ring in the surrounding surface color, as on avatar corners.
 pub(super) fn paint_count_pill(
@@ -1072,10 +917,10 @@ pub(super) fn paint_count_pill(
 ) {
     let font = role_font(TextRole::Caption);
     let galley = painter.layout_no_wrap(label.to_string(), font, fg);
-    let h = super::responsive::BADGE_PILL_HEIGHT;
+    let h = count_pill::BADGE_PILL_HEIGHT;
     let rect = Rect::from_center_size(
         center,
-        Vec2::new(super::responsive::badge_pill_width(galley.size().x), h),
+        Vec2::new(count_pill::badge_pill_width(galley.size().x), h),
     );
     if let Some(ring) = cutout {
         painter.rect_filled(rect.expand(1.5), CornerRadius::from(h * 0.5 + 1.5), ring);
@@ -1911,7 +1756,7 @@ pub(super) fn context_menu_item(
     is_danger: bool,
 ) -> egui::Response {
     let w = ui.available_width().clamp(120.0, ui.max_rect().width().max(120.0));
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 28.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, control_metrics::CONTEXT_MENU_ROW), Sense::click());
     if resp.hovered() {
         let fill = if is_danger {
             pal.soft_tint(pal.danger)
@@ -1946,7 +1791,7 @@ pub(super) fn context_menu_item(
         Pos2::new(text_x, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        FontId::proportional(12.5),
+        FontId::proportional(control_metrics::CONTEXT_MENU_TEXT),
         text_col,
     );
     resp.on_hover_cursor(CursorIcon::PointingHand)
@@ -1960,7 +1805,7 @@ pub(super) fn context_menu_color_dot_item(
     pal: &ThemePalette,
 ) -> egui::Response {
     let w = ui.available_width().clamp(120.0, ui.max_rect().width().max(120.0));
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 26.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, control_metrics::CONTEXT_MENU_DOT_ROW), Sense::click());
     if checked || resp.hovered() {
         let fill = if checked { pal.bg_selected } else { pal.bg_hover };
         ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
@@ -1971,7 +1816,7 @@ pub(super) fn context_menu_color_dot_item(
         Pos2::new(rect.left() + 26.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        FontId::proportional(12.5),
+        FontId::proportional(control_metrics::CONTEXT_MENU_TEXT),
         pal.text_primary,
     );
     if checked {

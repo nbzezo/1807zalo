@@ -2088,49 +2088,13 @@ impl ZaloGuiApp {
         } else {
             18.0
         };
-        let lower = text.to_lowercase();
-        let (accent_col, badge_icon) = if kind == super::toast::ToastKind::Warning {
-            (pal.warning, lucide::INFO)
-        } else if kind == super::toast::ToastKind::Success {
-            (pal.accent_online, lucide::CHECK)
-        } else if kind == super::toast::ToastKind::Error
-            || text.contains('⚠')
-            || lower.contains("thất bại")
-            || lower.contains("không thể")
-            || lower.contains("lỗi")
-        {
-            (pal.danger_text, lucide::BAN)
-        } else if lower.contains("chưa đầy đủ") || lower.contains("chưa được") {
-            (pal.warning, lucide::INFO)
-        } else if text.contains('⏳') || text.contains("📲") || lower.starts_with("đang ") {
-            (pal.primary_hover, lucide::REFRESH)
-        } else {
-            (pal.accent_online, lucide::CHECK)
-        };
-        // Strip redundant leading raw Unicode emoji since the tonal Lucide badge carries status.
-        let clean_text = text
-            .trim()
-            .trim_start_matches(['✅', '⚠', '⏳', '📲', '🔔', '⏰', '🙈', '\u{fe0f}'])
-            .trim_start();
-        let display_text = if clean_text.is_empty() {
-            text.as_str()
-        } else {
-            clean_text
-        };
-        // Split long multi-sentence notices into a crisp headline + muted detail line.
-        let (headline, detail) = if display_text.chars().count() > 54 {
-            if let Some((head, tail)) = display_text.split_once(". ") {
-                let t = tail.trim();
-                if !head.trim().is_empty() && !t.is_empty() {
-                    (head.trim(), Some(t))
-                } else {
-                    (display_text, None)
-                }
-            } else {
-                (display_text, None)
-            }
-        } else {
-            (display_text, None)
+        let look = super::toast::ToastLook::of(&text, kind);
+        let (headline, detail) = (look.headline, look.detail);
+        let (accent_col, badge_icon) = match look.tone {
+            super::toast::ToastTone::Good => (pal.accent_online, lucide::CHECK),
+            super::toast::ToastTone::Working => (pal.primary_hover, lucide::REFRESH),
+            super::toast::ToastTone::Caution => (pal.warning, lucide::INFO),
+            super::toast::ToastTone::Failed => (pal.danger_text, lucide::BAN),
         };
         let remaining_frac = lifetime.map(|l| (1.0 - (elapsed_ms as f32 / l.max(1) as f32)).clamp(0.0, 1.0));
         let mut reveal_clicked = false;

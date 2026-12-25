@@ -1,7 +1,7 @@
 //! Regression suite for the GUI type scale (UI/UX plan, wave 2, PR-4) and the count pills that
 //! grew to the new caption size (PR-5a). Pure functions only.
 
-use zalo_rust::gui::responsive::{
+use zalo_rust::ui_core::count_pill::{
     badge_count_label, badge_pill_width, BADGE_PILL_HEIGHT, BADGE_PILL_MIN_WIDTH,
 };
 use zalo_rust::ui_core::type_scale::{

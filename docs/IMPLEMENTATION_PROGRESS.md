@@ -11,8 +11,9 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S1.4 | Chuyển module giao diện không phụ thuộc egui sang `src/ui_core/`, bảng màu trung lập | Xong 25/12/2026 |
 | S1.5 | Tách phần thuần khỏi `scroll_input`, `message_reminder_ack`; bổ sung luật kiểm tra tự động | Xong 25/12/2026 |
 | S1.6 | egui thành phần tuỳ chọn khi build; bỏ `pub use` tạm | Xong 25/12/2026 |
-| β1 | Xin phát hành bản beta đầu tiên (vẫn là egui) | Tiếp theo |
-| S1.7 | Gallery GPUI và các nút, ô nhập khớp với egui | Sau β1 |
+| β1 | Xin phát hành bản beta đầu tiên (vẫn là egui) | Đã phát hành v0.29.0-beta.1 ngày 25/12/2026, chờ phản hồi |
+| S1.7 | Gallery GPUI và các nút, ô nhập khớp với egui | Xong 25/12/2026 |
+| S2.1 | Khởi động cửa sổ GPUI, cầu nối sự kiện, giao diện sáng/tối, phông chữ, cỡ chữ | Tiếp theo |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -22,11 +23,17 @@ Tính năng egui mới cần làm trên GPUI:
 
 - v0.28.2: báo "đã xem" cho tin mới nhất khi hội thoại đang mở và cửa sổ đang được dùng (`send_seen_for_active_thread` trong `src/gui.rs`; phần chọn tin ở `src/seen_receipt.rs` dùng chung được). Làm cùng khung chat (S5).
 
+Ghi nhớ cho phiên sau:
+
+- S5: chữ xuống dòng làm bong bóng GPUI giãn hết chiều rộng tối đa, còn egui ôm sát dòng dài nhất. Cần đo dòng rồi đặt chiều rộng.
+
 Nợ tạm:
 
 | Khoản tạm | Tạo ở | Phải xoá ở |
 | :--- | :--- | :--- |
 | Tính năng build `ui-egui` trong `Cargo.toml` | S1.6 | S11.1 |
+| Tính năng build `ui-gpui` trong `Cargo.toml` | S1.7 | S11.1 |
+| Chương trình xem mẫu `src/bin/ui_gallery.rs` | S1.7 | S11.1 |
 
 # Tiến độ triển khai NOTES_PLAN
 

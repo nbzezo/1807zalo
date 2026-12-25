@@ -101,11 +101,14 @@ fn embed_windows_icon() -> Result<(), Box<dyn std::error::Error>> {
     res.extend_from_slice(&ver_blob);
     align4(&mut res);
 
-    // 5. Emit RT_MANIFEST (type = 24, id = 1) with asInvoker + Win10/11 compatibility (#58)
-    let manifest = build_windows_manifest(&pkg_ver);
-    write_res_header(&mut res, manifest.len() as u32, 24, 1, 0x1030);
-    res.extend_from_slice(manifest.as_bytes());
-    align4(&mut res);
+    // 5. Emit RT_MANIFEST (type = 24, id = 1) with asInvoker + Win10/11 compatibility (#58).
+    // GPUI links its own manifest, and a second one fails the link (CVT1100).
+    if std::env::var_os("CARGO_FEATURE_UI_GPUI").is_none() {
+        let manifest = build_windows_manifest(&pkg_ver);
+        write_res_header(&mut res, manifest.len() as u32, 24, 1, 0x1030);
+        res.extend_from_slice(manifest.as_bytes());
+        align4(&mut res);
+    }
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR")?);
     let res_path = out_dir.join("app_icon.res");

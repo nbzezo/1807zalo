@@ -6,54 +6,7 @@
 
 use super::*;
 use crate::poll::{PollDetail, VoteBlock};
-
-/// Per-poll UI state, keyed by poll id in `ZaloGuiApp::polls`.
-#[derive(Debug, Default)]
-pub(crate) struct PollCardState {
-    pub(crate) detail: Option<PollDetail>,
-    pub(crate) loading: bool,
-    pub(crate) error: Option<String>,
-    /// Selection being edited; `None` shows the user's current votes.
-    pub(crate) draft: Option<Vec<i64>>,
-    pub(crate) voting: bool,
-    /// Newest poll event timestamp the loaded detail reflects. A newer vote or create event
-    /// in the conversation triggers a refetch, which keeps counts live.
-    pub(crate) seen_event_ts: i64,
-}
-
-impl PollCardState {
-    /// The selection the card shows: the draft, else the user's votes.
-    pub(crate) fn shown_selection(&self, my_uid: &str) -> Vec<i64> {
-        match (&self.draft, &self.detail) {
-            (Some(d), _) => d.clone(),
-            (None, Some(detail)) => detail.my_choices(my_uid),
-            (None, None) => Vec::new(),
-        }
-    }
-
-    /// Whether the card needs a (re)fetch for a conversation whose newest event of this
-    /// poll is at `latest_event_ts`.
-    pub(crate) fn needs_fetch(&self, latest_event_ts: i64) -> bool {
-        if self.loading || self.voting {
-            return false;
-        }
-        if self.detail.is_none() && self.error.is_none() {
-            return true;
-        }
-        // After an error, only a newer poll event retries on its own; the card offers a
-        // manual retry otherwise.
-        latest_event_ts > self.seen_event_ts
-    }
-}
-
-/// What the user did on a card this frame.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PollCardAction {
-    Fetch,
-    Toggle(i64),
-    Submit(Vec<i64>),
-    CancelDraft,
-}
+use crate::ui_core::poll_card::{flags_line, summary, voter_line};
 
 impl ZaloGuiApp {
     /// Apply one frame's poll card fetches and clicks: update state, then send the worker
@@ -107,33 +60,6 @@ impl ZaloGuiApp {
 
 const CARD_MAX_W: f32 = 400.0;
 const ROW_H: f32 = 34.0;
-const VOTER_PREVIEW: usize = 3;
-
-fn voter_line(uids: &[String], names: &HashMap<String, String>, my_uid: &str) -> String {
-    let label = |uid: &String| -> String {
-        if !my_uid.is_empty() && uid == my_uid {
-            "Bạn".to_string()
-        } else {
-            names
-                .get(uid)
-                .cloned()
-                .unwrap_or_else(|| "Thành viên".into())
-        }
-    };
-    let shown: Vec<String> = uids.iter().take(VOTER_PREVIEW).map(label).collect();
-    let rest = uids.len().saturating_sub(VOTER_PREVIEW);
-    if rest > 0 {
-        format!("{} và {rest} người khác", shown.join(", "))
-    } else {
-        shown.join(", ")
-    }
-}
-
-fn format_deadline(ms: i64) -> String {
-    crate::clock::local_datetime(ms)
-        .map(|t| t.format("%H:%M %d/%m/%Y").to_string())
-        .unwrap_or_default()
-}
 
 /// Draw one poll card. `question_hint` comes from the event and is shown until the detail
 /// arrives.
@@ -247,19 +173,9 @@ fn render_poll_body(
     inner_w: f32,
 ) -> Option<PollCardAction> {
     let mut action = None;
-    let mut flags: Vec<String> = Vec::new();
-    if d.allow_multi_choices {
-        flags.push("Chọn nhiều phương án".into());
-    }
-    if d.is_anonymous {
-        flags.push("Bình chọn ẩn danh".into());
-    }
-    if d.expired_time > 0 {
-        flags.push(format!("Kết thúc lúc {}", format_deadline(d.expired_time)));
-    }
-    if !flags.is_empty() {
+    if let Some(flags) = flags_line(d) {
         ui.label(
-            RichText::new(flags.join(" · "))
+            RichText::new(flags)
                 .role(TextRole::Caption)
                 .color(pal.text_muted),
         );
@@ -361,20 +277,7 @@ fn render_poll_body(
 
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        let voters = d.voter_count();
-        let summary = if hidden {
-            "Bình chọn để xem kết quả".to_string()
-        } else if voters == 0 {
-            "Chưa có ai bình chọn".to_string()
-        } else {
-            let total = d.vote_total();
-            if d.allow_multi_choices && total != voters {
-                format!("{voters} người bình chọn, {total} lượt bình chọn")
-            } else {
-                format!("{voters} người bình chọn")
-            }
-        };
-        ui.label(RichText::new(summary).role(TextRole::Label).color(pal.text_secondary));
+        ui.label(RichText::new(summary(d, hidden)).role(TextRole::Label).color(pal.text_secondary));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if st.voting {
                 ui.spinner();

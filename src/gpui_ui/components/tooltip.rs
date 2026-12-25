@@ -1,0 +1,90 @@
+//! Hint under a control the pointer rests on.
+
+use std::time::{Duration, Instant};
+
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    anchored, deferred, div, point, px, relative, Anchor, App, Context, Div, ElementId, Global,
+    InteractiveElement, MouseButton, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Task,
+    Window,
+};
+
+use super::popup::{surface, MENU_PAD, SCREEN_MARGIN, TOOLTIP_PRIORITY};
+use crate::gpui_ui::theme::pt_px;
+
+const SHOW_DELAY: Duration = Duration::from_millis(500);
+/// Moving on to the next control this soon shows its hint at once.
+const GRACE: Duration = Duration::from_millis(200);
+const GAP: f32 = 4.0;
+/// With less room than this under the pointer, the hint goes above the control.
+const ROOM_BELOW: f32 = 70.0;
+
+struct LastHidden(Instant);
+
+impl Global for LastHidden {}
+
+#[derive(Default)]
+struct Hint {
+    shown: bool,
+    waiting: Option<Task<()>>,
+}
+
+impl Hint {
+    fn hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        if !hovered {
+            return self.hide(cx);
+        }
+        if cx.try_global::<LastHidden>().is_some_and(|last| last.0.elapsed() < GRACE) {
+            self.shown = true;
+            return cx.notify();
+        }
+        self.waiting = Some(cx.spawn(async move |hint, cx| {
+            cx.background_executor().timer(SHOW_DELAY).await;
+            let _ = hint.update(cx, |hint, cx| {
+                hint.shown = true;
+                cx.notify();
+            });
+        }));
+    }
+
+    fn hide(&mut self, cx: &mut Context<Self>) {
+        self.waiting = None;
+        if std::mem::take(&mut self.shown) {
+            cx.set_global(LastHidden(Instant::now()));
+            cx.notify();
+        }
+    }
+}
+
+pub(super) fn attach(
+    element: Stateful<Div>,
+    id: ElementId,
+    text: SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let hint = window.use_keyed_state((id, "hint"), cx, |_, _| Hint::default());
+    let shown = hint.read(cx).shown;
+    let pressed = hint.clone();
+    element
+        .on_hover(move |hovered, _, cx| hint.update(cx, |hint, cx| hint.hover(*hovered, cx)))
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| pressed.update(cx, |hint, cx| hint.hide(cx)))
+        .when(shown, |el| {
+            let card = surface(MENU_PAD, window, cx).child(text);
+            let room_below = window.viewport_size().height - window.mouse_position().y;
+            let above = room_below < pt_px(ROOM_BELOW, window);
+            let (anchor, gap) = if above { (Anchor::BottomLeft, -GAP) } else { (Anchor::TopLeft, GAP) };
+            let popup = anchored()
+                .anchor(anchor)
+                .offset(point(px(0.0), pt_px(gap, window)))
+                .snap_to_window_with_margin(pt_px(SCREEN_MARGIN, window))
+                .child(card);
+            el.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(relative(if above { 0.0 } else { 1.0 }))
+                    .child(deferred(popup).with_priority(TOOLTIP_PRIORITY)),
+            )
+        })
+}

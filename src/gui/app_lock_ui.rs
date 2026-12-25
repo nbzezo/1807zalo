@@ -6,11 +6,12 @@ use eframe::egui::{
 };
 
 use super::theme::{
-    draw_lucide_icon, icon_font, lucide, render_toggle_switch,
+    draw_lucide_icon, icon_font, render_toggle_switch,
     role_font, role_font_weighted, styled_input_frame, ResponseA11yExt, RichTextRoleExt, ThemePalette, Weight,
 };
 use super::theme::{FrameStrokeExt, NO_BUTTON_OUTLINE, PLAIN_TEXT_FRAME};
 use super::type_scale::TextRole;
+use crate::ui_core::lucide;
 use super::worker::{set_idle_lock_timeout_secs, WorkerCmd, WORKER_TX};
 use super::{AppLockSettingsAction, ZaloGuiApp};
 use crate::app_lock::{

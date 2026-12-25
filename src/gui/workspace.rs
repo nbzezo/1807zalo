@@ -1517,7 +1517,7 @@ impl ZaloGuiApp {
                                         });
                                         let badge_info = if badge_unread > 0 {
                                             let badge_txt =
-                                                super::responsive::badge_count_label(
+                                                count_pill::badge_count_label(
                                                     badge_unread,
                                                     99,
                                                 );
@@ -1530,7 +1530,7 @@ impl ZaloGuiApp {
                                                 .size()
                                                 .x
                                             });
-                                            let bw = super::responsive::badge_pill_width(label_w);
+                                            let bw = count_pill::badge_pill_width(label_w);
                                             Some((badge_txt, bw))
                                         } else {
                                             None
@@ -1588,11 +1588,11 @@ impl ZaloGuiApp {
                                                     + bw * 0.5,
                                                 tab_rect.top() + 8.0,
                                             ),
-                                            Vec2::new(*bw, super::responsive::BADGE_PILL_HEIGHT),
+                                            Vec2::new(*bw, count_pill::BADGE_PILL_HEIGHT),
                                         );
                                         ui.painter().rect_filled(
                                             badge_rect,
-                                            CornerRadius::from(super::responsive::BADGE_PILL_HEIGHT * 0.5),
+                                            CornerRadius::from(count_pill::BADGE_PILL_HEIGHT * 0.5),
                                             pal.danger,
                                         );
                                         ui.painter().text(
@@ -1647,7 +1647,7 @@ impl ZaloGuiApp {
                                                 tabs_fit.overflowed.iter().filter_map(|i| tabs.get(*i))
                                             {
                                                 let count = (tab.unread > 0)
-                                                    .then(|| super::responsive::badge_count_label(tab.unread, 99));
+                                                    .then(|| count_pill::badge_count_label(tab.unread, 99));
                                                 if super::controls::menu_item(
                                                     ui, pal, None, &tab.label, count.as_deref(), true, false,
                                                 )
@@ -2326,7 +2326,7 @@ impl ZaloGuiApp {
                                         avatar_center.y - av_radius * 0.72,
                                     );
                                     let badge_txt =
-                                        super::responsive::badge_count_label(narrow_unread, 9);
+                                        count_pill::badge_count_label(narrow_unread, 9);
                                     let cutout_col = if is_selected {
                                         rp.bg_selected
                                     } else {
@@ -2572,12 +2572,12 @@ impl ZaloGuiApp {
                                         .x
                                     })
                                 };
-                                let badge_txt = super::responsive::badge_count_label(unread_n, 99);
-                                let react_txt = super::responsive::badge_count_label(react_n, 99);
+                                let badge_txt = count_pill::badge_count_label(unread_n, 99);
+                                let react_txt = count_pill::badge_count_label(react_n, 99);
                                 let heart_w = 10.0;
-                                let badge_pill_w = super::responsive::badge_pill_width(pill_label_w(&badge_txt));
+                                let badge_pill_w = count_pill::badge_pill_width(pill_label_w(&badge_txt));
                                 let react_pill_w =
-                                    super::responsive::badge_pill_width(pill_label_w(&react_txt) + heart_w);
+                                    count_pill::badge_pill_width(pill_label_w(&react_txt) + heart_w);
                                 let badge_w = if unread_n > 0 { badge_pill_w + 2.0 } else { 0.0 };
                                 let react_w = if react_n > 0 { react_pill_w + 6.0 } else { 0.0 };
                                 let draft_w = if has_draft { 48.0 } else { 0.0 };
@@ -2638,7 +2638,7 @@ impl ZaloGuiApp {
                                     draw_icon_pencil(ui.painter(), pencil_center, 10.0, rp.text_muted);
                                     ui.painter().galley(text_pos, galley, rp.text_muted);
                                 }
-                                let pill_h = super::responsive::BADGE_PILL_HEIGHT;
+                                let pill_h = count_pill::BADGE_PILL_HEIGHT;
                                 if unread_n > 0 {
                                     let b_rect = Rect::from_min_size(
                                         Pos2::new(
@@ -2677,7 +2677,7 @@ impl ZaloGuiApp {
                                         CornerRadius::from(pill_h * 0.5),
                                         rgb(fixed::REACTION_PINK),
                                     );
-                                    let inner_left = r_rect.left() + super::responsive::BADGE_PILL_PAD_X;
+                                    let inner_left = r_rect.left() + count_pill::BADGE_PILL_PAD_X;
                                     draw_lucide_icon(
                                         ui.painter(),
                                         Pos2::new(inner_left + heart_w * 0.4, r_rect.center().y),
@@ -12567,7 +12567,7 @@ impl ZaloGuiApp {
                     avatar_center.x + av_radius * 0.72,
                     avatar_center.y - av_radius * 0.72,
                 );
-                let badge_txt = super::responsive::badge_count_label(badge_val, 9);
+                let badge_txt = count_pill::badge_count_label(badge_val, 9);
                 paint_count_pill(ui.painter(), bpos, &badge_txt, pal.danger, Color32::WHITE, Some(pal.bg_sidebar));
             }
         } else {

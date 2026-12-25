@@ -1,0 +1,130 @@
+//! Palette, sizes and shadows of the GPUI frontend.
+//!
+//! Sizes are written in points at the default zoom. [`pt`] turns them into rems, so the user's
+//! text-size setting scales the whole interface, as `set_zoom_factor` does in egui.
+
+use gpui::{point, px, rems, App, BoxShadow, Global, Hsla, Pixels, Rems, Window};
+use gpui_component::{Theme, ThemeMode};
+
+use super::fonts;
+use crate::ui_core::palette::{PaletteColor, ThemePalette};
+use crate::ui_core::tokens::Rgba;
+
+/// The neutral palette of [`crate::ui_core::palette`] in GPUI colors.
+pub type Palette = ThemePalette<Hsla>;
+
+impl PaletteColor for Hsla {
+    fn from_rgba(color: Rgba) -> Self {
+        let [r, g, b, a] = color.map(|v| f32::from(v) / 255.0);
+        gpui::Rgba { r, g, b, a }.into()
+    }
+}
+
+/// Points per rem at the default zoom.
+const REM: f32 = 16.0;
+
+struct ActivePalette(Palette);
+
+impl Global for ActivePalette {}
+
+/// Length of `points` at the current zoom.
+pub fn pt(points: f32) -> Rems {
+    rems(points / REM)
+}
+
+/// [`pt`] for the few GPUI fields that only take pixels.
+pub fn pt_px(points: f32, window: &Window) -> Pixels {
+    window.rem_size() * (points / REM)
+}
+
+/// The palette in use.
+pub fn palette(cx: &App) -> Palette {
+    match cx.try_global::<ActivePalette>() {
+        Some(active) => active.0,
+        None => Palette::built_in(true),
+    }
+}
+
+/// Use `pal` from the next frame on, in our components and in the library's.
+pub fn apply(pal: Palette, cx: &mut App) {
+    cx.set_global(ActivePalette(pal));
+    let mode = if pal.is_dark { ThemeMode::Dark } else { ThemeMode::Light };
+    Theme::change(mode, None, cx);
+    let theme = Theme::global_mut(cx);
+    theme.font_family = fonts::SANS.into();
+    theme.background = pal.bg_app;
+    theme.foreground = pal.text_primary;
+    theme.muted_foreground = pal.text_primary.opacity(0.6);
+    theme.border = pal.border;
+    theme.input = pal.border;
+    theme.ring = pal.primary;
+    theme.selection = pal.bg_selected;
+    theme.caret = caret(&pal);
+    theme.popover = pal.bg_elevated;
+    theme.popover_foreground = pal.text_primary;
+    cx.refresh_windows();
+}
+
+/// Scale the whole interface; `1.0` is the default size.
+pub fn set_zoom(zoom: f32, cx: &mut App) {
+    Theme::global_mut(cx).font_size = px(REM * zoom);
+    cx.refresh_windows();
+}
+
+/// Text cursor, in the colors egui draws it with.
+fn caret(pal: &Palette) -> Hsla {
+    Hsla::from_rgba(if pal.is_dark { [192, 222, 255, 255] } else { [0, 83, 125, 255] })
+}
+
+pub(super) fn white() -> Hsla {
+    Hsla::from_rgba([255; 4])
+}
+
+pub(super) fn transparent() -> Hsla {
+    Hsla::from_rgba([0; 4])
+}
+
+/// Fill of a solid button under the pointer: a touch lighter in dark mode, darker in light mode,
+/// so white text keeps its contrast.
+pub(super) fn hovered_fill(pal: &Palette, fill: Hsla) -> Hsla {
+    fill.blend(Hsla::from_rgba(if pal.is_dark { [255, 255, 255, 22] } else { [0, 0, 0, 26] }))
+}
+
+/// Background tint of a destructive row or a status badge.
+pub(super) fn soft_tint(pal: &Palette, accent: Hsla) -> Hsla {
+    accent.opacity(if pal.is_dark { 0.14 } else { 0.08 })
+}
+
+/// A shadow with egui's blur, which is the full width of the soft edge; GPUI takes the standard
+/// deviation of the blur instead.
+fn shadow(alpha: u8, drop: f32, blur: f32, window: &Window) -> BoxShadow {
+    colored_shadow(Hsla::from_rgba([0, 0, 0, alpha]), drop, blur, window)
+}
+
+fn colored_shadow(color: Hsla, drop: f32, blur: f32, window: &Window) -> BoxShadow {
+    BoxShadow {
+        color,
+        offset: point(px(0.0), pt_px(drop, window)),
+        blur_radius: pt_px(blur * 0.25, window),
+        spread_radius: px(0.0),
+        inset: false,
+    }
+}
+
+/// Elevation of menus, popovers, tooltips and dialogs.
+pub(super) fn popup_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
+    vec![shadow(if pal.is_dark { 130 } else { 32 }, 6.0, 18.0, window)]
+}
+
+pub(super) fn toast_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
+    vec![shadow(if pal.is_dark { 90 } else { 28 }, 3.0, 10.0, window)]
+}
+
+/// Soft elevation under a chat bubble; outgoing bubbles cast an accent-tinted one in light mode.
+pub(super) fn bubble_shadow(pal: &Palette, outgoing: bool, window: &Window) -> Vec<BoxShadow> {
+    vec![match (pal.is_dark, outgoing) {
+        (true, _) => shadow(90, 1.0, 4.0, window),
+        (false, true) => colored_shadow(pal.bubble_out_bg.opacity(0.22), 1.0, 6.0, window),
+        (false, false) => shadow(20, 1.0, 6.0, window),
+    }]
+}

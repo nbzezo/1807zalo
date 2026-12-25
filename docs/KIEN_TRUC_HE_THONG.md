@@ -50,7 +50,7 @@ Phần giao diện đồ họa gồm `src/gui.rs` và các module con phân tác
 - `src/gui/app_lock_ui.rs`: Màn hình khóa mã PIN 4 số, modal thiết lập nhanh PIN4, khóa nhanh `Ctrl+L` và theo dõi idle/sleep.
 - `src/gui/stickers.rs`: Bảng chọn nhãn dán (`StickerPicker`), gợi ý nhãn dán theo thời gian thực và bộ lọc sticker.
 - `src/gui/launch.rs`: Mở cửa sổ chính và chạy vòng lặp eframe. Toàn bộ `src/gui*` nằm sau tính năng build `ui-egui` (mặc định bật); `cargo build --no-default-features` cho bản chỉ có TUI, MCP, agent và API.
-- `src/gui/theme.rs`: Áp bảng màu của `src/ui_core/palette.rs` vào egui, bộ icon vector `lucide`, khử răng cưa avatar và nạp font tiếng Việt/CJK/`Open Sans`.
+- `src/gui/theme.rs`: Áp bảng màu của `src/ui_core/palette.rs` vào egui, khử răng cưa avatar và nạp font tiếng Việt/CJK/`Open Sans`.
 - `src/gui/poll_card.rs`: Thẻ hiển thị và tương tác bình chọn nhóm (Group Polls).
 - `src/gui/windows_tray.rs`: Icon & menu khay hệ thống thuần Win32 (`windows-sys`), khôi phục `WINDOWPLACEMENT` khi ẩn/hiện cửa sổ.
 - `src/gui/color_emoji.rs`: Giải mã và render bộ emoji màu Twemoji (`twemoji72.pack`).
@@ -80,6 +80,15 @@ Cùng ràng buộc với `src/app_core/`: màu, cỡ chữ, câu chữ và quy t
 - `scroll_motion.rs`: Phân biệt touchpad với con lăn, tốc độ và độ mượt khi cuộn; `src/gui/scroll_input.rs` nối vào sự kiện của egui.
 - `task_board.rs`, `task_quick_add.rs`, `date_pick.rs`, `note_board.rs`: Bảng công việc, thêm nhanh, ngày giờ, phân trang ghi chú.
 - `mention_draft.rs`, `thread_visibility.rs`: Nhắc tên trong ô soạn, hội thoại được hiện ở danh sách.
+- `control_metrics.rs`, `lucide.rs`, `avatar.rs`, `bubble.rs`, `count_pill.rs`, `poll_card.rs`: Kích thước nút và ô, mã icon, màu và chữ của ảnh đại diện, góc bong bóng, ô đếm tin, trạng thái và câu chữ thẻ bình chọn.
+
+### Giao diện GPUI (`src/gpui_ui/`)
+
+Đang làm, nằm sau tính năng build `ui-gpui` (mặc định tắt); tiến độ ở `docs/IMPLEMENTATION_PROGRESS.md`. Phải giống hệt bản egui.
+
+- `theme.rs`, `text.rs`, `fonts.rs`: Bảng màu, độ phóng, bóng đổ, cỡ chữ, icon và phông.
+- `components/`: Nút, ô nhập, menu, hộp thoại, toast, thẻ bình chọn và các phần dùng chung khác. Màn hình không gọi thẳng `gpui-component`.
+- `src/bin/ui_gallery.rs`: Cửa sổ bày mọi phần dùng chung với dữ liệu mẫu, không đăng nhập, không mạng: `cargo run --features ui-gpui --bin ui_gallery`.
 
 ---
 

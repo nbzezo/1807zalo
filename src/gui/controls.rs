@@ -5,18 +5,9 @@
 
 use super::*;
 use super::date_pick;
+use crate::ui_core::control_metrics::*;
 
-/// Height of action buttons and icon buttons.
-const CONTROL_HEIGHT: f32 = 30.0;
-const BUTTON_PAD_X: f32 = 12.0;
-/// Segments, chips and day cells.
-const COMPACT_HEIGHT: f32 = 26.0;
-const SEGMENT_PAD_X: f32 = 10.0;
-const SEGMENT_TRACK_PAD: f32 = 2.0;
-const CHIP_PAD_X: f32 = 10.0;
-const CHIP_DOT: f32 = 8.0;
 const DAY_CELL: f32 = 36.0;
-const ICON_SIZE: f32 = 16.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ButtonKind {
@@ -265,7 +256,6 @@ fn day_cell(
 /// Width of the right-hand detail panes (task details, note editor).
 const DRAWER_WIDTH: f32 = 460.0;
 const DRAWER_MARGIN: f32 = 12.0;
-const ROUND_CHECK: f32 = 18.0;
 
 /// Search box: the standard input frame with a leading search icon.
 pub(super) fn search_field(
@@ -712,8 +702,6 @@ pub(super) fn text_button(ui: &mut egui::Ui, pal: &ThemePalette, icon: Option<&s
     ui.add_enabled(enabled, egui::Button::new(label.role(TextRole::Label).color(color)).frame(false))
         .on_hover_cursor(CursorIcon::PointingHand)
 }
-
-const PROGRESS_HEIGHT: f32 = 4.0;
 
 /// Thin progress track for checklists.
 pub(super) fn progress_bar(ui: &mut egui::Ui, pal: &ThemePalette, done: usize, total: usize) {
@@ -1385,7 +1373,7 @@ pub(super) fn avatar(ui: &mut egui::Ui, pal: &ThemePalette, name: &str, size: f3
 pub(super) fn paint_avatar(painter: &egui::Painter, pal: &ThemePalette, center: Pos2, size: f32, name: &str, ring: Color32) {
     painter.circle(center, size * 0.5, avatar_color_for(name, false), Stroke::new(1.5_f32, ring));
     let font = if size >= 28.0 { role_font_weighted(TextRole::Label, Weight::SemiBold) } else { role_font_weighted(TextRole::Caption, Weight::SemiBold) };
-    painter.text(center, egui::Align2::CENTER_CENTER, avatar_initials(name), font, pal.primary_fg);
+    painter.text(center, egui::Align2::CENTER_CENTER, crate::ui_core::avatar::initials(name), font, pal.primary_fg);
 }
 
 /// Body of a date popover (Hạn, Bắt đầu, Thời gian): quick picks, an optional clear chip, the
@@ -1592,8 +1580,6 @@ pub(super) struct FileTileResponse {
     pub(super) remove: bool,
     pub(super) id: Id,
 }
-
-const FILE_TILE_HEIGHT: f32 = 52.0;
 
 /// Attachment tile of the pane's file grid; the body opens the file, ✕ removes it.
 pub(super) fn file_tile(ui: &mut egui::Ui, pal: &ThemePalette, width: f32, tile: &FileTile, removable: bool) -> FileTileResponse {

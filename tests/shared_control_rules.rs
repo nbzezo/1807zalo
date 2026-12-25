@@ -1,0 +1,73 @@
+//! Rules of the shared controls that both frontends draw from: avatars, chat bubbles, toasts
+//! and poll cards.
+
+use zalo_rust::poll::PollDetail;
+use zalo_rust::ui_core::poll_card::{flags_line, summary, PollCardState};
+use zalo_rust::ui_core::toast::{ToastKind, ToastLook, ToastTone};
+use zalo_rust::ui_core::{avatar, bubble};
+
+#[test]
+fn avatar_initials_use_the_first_and_last_word() {
+    assert_eq!(avatar::initials("Nguyễn Văn Ánh"), "NÁ");
+    assert_eq!(avatar::initials("hoàng"), "H");
+    assert_eq!(avatar::initials("  (Nhóm)  gia đình! "), "NĐ");
+    assert_eq!(avatar::initials("!!!"), "Z");
+    assert_eq!(avatar::label("Nguyễn Văn Ánh", 20.0), "NÁ");
+    assert_eq!(avatar::label("Nguyễn Văn Ánh", 12.0), "N");
+}
+
+#[test]
+fn avatar_color_is_stable_and_differs_for_groups() {
+    assert_eq!(avatar::color("An", false), avatar::color("An", false));
+    assert_ne!(avatar::color("", false), avatar::color("", true));
+    assert_eq!(avatar::color("", false), [64, 120, 192]);
+    assert_eq!(avatar::color("A", false), [56, 148, 160]);
+}
+
+#[test]
+fn bubble_corners_are_tight_on_the_senders_side() {
+    assert_eq!(bubble::cluster_corners(true, false), [18, 18, 6, 18]);
+    assert_eq!(bubble::cluster_corners(true, true), [18, 6, 6, 18]);
+    assert_eq!(bubble::cluster_corners(false, false), [18, 18, 18, 6]);
+    assert_eq!(bubble::cluster_corners(false, true), [6, 18, 18, 6]);
+}
+
+#[test]
+fn toast_look_drops_the_status_emoji_and_splits_long_text() {
+    let short = ToastLook::of("✅ Đã lưu ảnh. Xong", ToastKind::Info);
+    assert_eq!((short.tone, short.headline, short.detail), (ToastTone::Good, "Đã lưu ảnh. Xong", None));
+    let long = "Gửi tin nhắn thất bại. Kiểm tra kết nối mạng rồi gửi lại tin này nhé.";
+    let look = ToastLook::of(long, ToastKind::Info);
+    assert_eq!(look.tone, ToastTone::Failed);
+    assert_eq!(look.headline, "Gửi tin nhắn thất bại");
+    assert_eq!(look.detail, Some("Kiểm tra kết nối mạng rồi gửi lại tin này nhé."));
+    assert_eq!(ToastLook::of("⚠️", ToastKind::Info).headline, "⚠️");
+}
+
+#[test]
+fn toast_kind_wins_over_its_wording() {
+    let tone = |text, kind| ToastLook::of(text, kind).tone;
+    assert_eq!(tone("Lỗi", ToastKind::Success), ToastTone::Good);
+    assert_eq!(tone("Đã xong", ToastKind::Error), ToastTone::Failed);
+    assert_eq!(tone("Đã xong", ToastKind::Warning), ToastTone::Caution);
+    assert_eq!(tone("Đang tải…", ToastKind::Info), ToastTone::Working);
+    assert_eq!(tone("Dữ liệu chưa đầy đủ", ToastKind::Info), ToastTone::Caution);
+}
+
+#[test]
+fn poll_wording_follows_the_rules_and_votes() {
+    let plain = PollDetail::default();
+    assert_eq!(flags_line(&plain), None);
+    assert_eq!(summary(&plain, false), "Chưa có ai bình chọn");
+    assert_eq!(summary(&plain, true), "Bình chọn để xem kết quả");
+    let several = PollDetail { allow_multi_choices: true, is_anonymous: true, ..PollDetail::default() };
+    assert_eq!(flags_line(&several).as_deref(), Some("Chọn nhiều phương án · Bình chọn ẩn danh"));
+}
+
+#[test]
+fn a_poll_card_shows_the_draft_over_the_saved_votes() {
+    let state = PollCardState { detail: Some(PollDetail::default()), draft: Some(vec![2]), ..PollCardState::default() };
+    assert_eq!(state.shown_selection("1"), [2]);
+    assert!(PollCardState::default().needs_fetch(0));
+    assert!(!state.needs_fetch(0));
+}
