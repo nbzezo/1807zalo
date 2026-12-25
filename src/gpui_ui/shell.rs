@@ -15,8 +15,8 @@ use super::components::floating_window::FloatingWindow;
 use super::components::press::ClickHandler;
 use super::scrolling::{self, Scrolling};
 use super::shortcuts::{
-    CopySelection, Lock, NextThread, NextUnread, OpenPage, PreviousThread, PreviousUnread, ToggleQuickSwitch,
-    ToggleShortcutSheet,
+    CopySelection, Lock, NextThread, NextUnread, OpenPage, PreviousThread, PreviousUnread, SearchChat,
+    ToggleQuickSwitch, ToggleShortcutSheet,
 };
 use super::theme::{self, palette};
 use super::title_bar::TitleBar;
@@ -590,7 +590,14 @@ impl Shell {
         }
     }
 
-    /// Esc closes the overlay opened last, then empties the search. An open menu or dialog takes the
+    fn search_chat(&mut self, _: &SearchChat, window: &mut Window, cx: &mut Context<Self>) {
+        if self.quick_switch.is_none() && self.hidden_pin.is_none() {
+            self.on_workspace(cx, |workspace, cx| workspace.toggle_chat_search(window, cx));
+        }
+    }
+
+    /// Esc closes the overlay opened last, then empties the search of the list, then closes the search
+    /// of the conversation. An open menu or dialog takes the
     /// key before this.
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let held = event.keystroke.modifiers;
@@ -604,7 +611,7 @@ impl Shell {
             self.close_overlay(top, window, cx);
         } else {
             self.on_workspace(cx, |workspace, cx| {
-                if workspace.clear_search(window, cx) {
+                if workspace.clear_search(window, cx) || workspace.close_chat_search(cx) {
                     cx.stop_propagation();
                 }
             });
@@ -751,6 +758,7 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &PreviousUnread, _, cx| shell.step(Direction::Prev, true, cx)))
             .on_action(cx.listener(|shell, _: &NextUnread, _, cx| shell.step(Direction::Next, true, cx)))
             .on_action(cx.listener(Self::copy_selection))
+            .on_action(cx.listener(Self::search_chat))
             .on_action(cx.listener(Self::open_page))
             .capture_key_down(cx.listener(|shell, _, _, cx| shell.lock.update(cx, |lock, cx| lock.note_activity(cx))))
             .on_key_down(cx.listener(Self::on_key))

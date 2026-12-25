@@ -3,10 +3,7 @@
 //! Picking one opens it through the jump of wave 4c.2.
 
 use super::*;
-use crate::in_chat_db_search::{progress_line, DbSearchRequest, SearchKey};
-
-/// Characters of a stored hit's text shown in the list.
-const SNIPPET_CHARS: usize = 120;
+use crate::in_chat_db_search::{DbSearchRequest, SearchKey};
 
 impl ZaloGuiApp {
     /// Follow the chat filter for this frame and start a scan once typing pauses. Returns how
@@ -39,22 +36,10 @@ impl ZaloGuiApp {
     }
 
     fn start_in_chat_db_search(&self, ctx: &egui::Context, request: DbSearchRequest) {
-        let db = crate::store::db_path_for_account(&request.key.account);
         let tx = self.event_tx.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let batch = crate::store::MessageStore::open_no_migrate(&db)
-                .and_then(|store| {
-                    crate::in_chat_db_search::scan(
-                        &store,
-                        &request.key.thread_id,
-                        &request.key.query,
-                        request.key.starred_only,
-                        request.from,
-                    )
-                })
-                .map_err(|e| crate::logger::log_error("in_chat_db_search", &format!("scan failed: {e}")))
-                .ok();
+            let batch = crate::in_chat_db_search::run(&request);
             let _ = tx.send(GuiEvent::InChatDbSearchDone { request, batch });
             ctx.request_repaint();
         });
@@ -76,17 +61,10 @@ impl ZaloGuiApp {
             .get(self.acct.thread_data.selected_thread_index)
             .map_or(&[][..], |t| t.messages.as_slice());
         let hits = self.in_chat_db_search.outside_ram(version, messages).to_vec();
-        let searching = self.in_chat_db_search.is_searching();
-        let failed = self.in_chat_db_search.failed();
-        let progress = progress_line(
-            self.in_chat_db_search.oldest_ts(),
-            self.in_chat_db_search.reached_start(),
-            ram_count + hits.len(),
-        );
-        let can_continue = self.in_chat_db_search.can_continue();
-        if hits.is_empty() && !searching && !failed && progress.is_none() {
+        let Some(status) = self.in_chat_db_search.status(ram_count) else {
             return;
-        }
+        };
+        let can_continue = self.in_chat_db_search.can_continue();
         let pal = self.palette();
         let mut open: Option<String> = None;
         let mut more = false;
@@ -98,15 +76,6 @@ impl ZaloGuiApp {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    let status = if searching {
-                        "Đang tìm trong tin nhắn đã lưu trên máy…".to_string()
-                    } else if failed {
-                        "Không đọc được tin nhắn đã lưu trên máy.".to_string()
-                    } else {
-                        progress.clone().unwrap_or_else(|| {
-                            format!("{} kết quả cũ hơn trong tin nhắn đã lưu", hits.len())
-                        })
-                    };
                     ui.label(RichText::new(status).role(TextRole::Label).color(pal.text_secondary));
                     if can_continue {
                         more = ui
@@ -134,19 +103,10 @@ impl ZaloGuiApp {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         for hit in &hits {
-                            let when = crate::clock::local_datetime(hit.ts)
-                                .map(|d| d.format("%d/%m/%Y %H:%M").to_string())
-                                .unwrap_or_default();
-                            let snippet: String = hit.text.replace('\n', " ").chars().take(SNIPPET_CHARS).collect();
-                            let line = if hit.sender.is_empty() {
-                                format!("{when} · {snippet}")
-                            } else {
-                                format!("{when} · {}: {snippet}", hit.sender)
-                            };
                             let resp = ui
                                 .add(
                                     egui::Label::new(
-                                        RichText::new(line).role(TextRole::Body).color(pal.text_primary),
+                                        RichText::new(hit.line()).role(TextRole::Body).color(pal.text_primary),
                                     )
                                     .truncate()
                                     .sense(Sense::click()),

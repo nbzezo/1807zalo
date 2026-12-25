@@ -334,7 +334,7 @@ impl Workspace {
         let pal = palette(cx);
         let place = self.data.threads.iter().position(|thread| thread.id == *thread_id)?;
         let url = self.data.threads.get(place).and_then(|thread: &Thread| thread.avatar.as_deref());
-        let open = Self::on_click(cx, move |view, _, cx| view.open_thread(place, cx));
+        let open = Self::on_click(cx, move |view, window, cx| view.open_hit(index, window, cx));
         let name = format!("{thread_name}, {time}, {text}");
         let id = format!("hit-{index}");
         let base = row(id, name, Some(text.clone().into()), 10.0, open, window, cx).h(pt(HIT_HEIGHT));

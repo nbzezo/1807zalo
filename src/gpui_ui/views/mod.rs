@@ -2,6 +2,7 @@
 
 mod chat;
 mod chat_header;
+mod chat_search;
 pub mod hidden_pin;
 mod inbox;
 pub mod lock;

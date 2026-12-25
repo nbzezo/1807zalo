@@ -35,7 +35,7 @@ use crate::history_jump::{
     anchor_ids, too_far_message, JumpOutcome, JumpRequest, AMBIGUOUS_MESSAGE, FAILED_MESSAGE, MISSING_MESSAGE,
 };
 use crate::history_sync::{AutoOlder, OlderStep, OlderView};
-use crate::in_chat_filter::VisibleRows;
+use crate::in_chat_filter::{filter_indices, is_filtering, VisibleRows};
 use crate::mem_compact::trim_inactive_threads;
 use crate::member_lookup::MemberLookup;
 use crate::message_navigation::{message_reply_reference, render_limit_for_target};
@@ -50,12 +50,15 @@ use crate::ui_core::lucide;
 use crate::ui_core::markdown::MdOptions;
 use crate::ui_core::poll_card::{poll_places, PollPlace};
 use crate::ui_core::type_scale::{self, TextRole};
+use crate::vn_search::VnQuery;
 
 /// Room at the sides of the messages, and above and below them.
-const SIDE: f32 = 18.0;
+pub(super) const SIDE: f32 = 18.0;
 const EDGE: f32 = 12.0;
 /// The first row starts below the space egui leaves between two widgets.
-const TOP_EDGE: f32 = EDGE + 6.0;
+const TOP_EDGE: f32 = EDGE + STRIP_GAP;
+/// Space above each strip between the header and the messages.
+pub(super) const STRIP_GAP: f32 = 6.0;
 /// Farther than this from the end the button that returns there shows.
 const FAR: f32 = 180.0;
 /// Messages kept in memory for a conversation that is not open.
@@ -73,6 +76,9 @@ enum Top {
     Start,
     /// Button that loads older messages.
     More { loading: bool },
+    /// While the search of the conversation is open: nothing, or a note that names the text when no
+    /// message matches.
+    Search,
 }
 
 /// The message list of the open conversation.
@@ -89,6 +95,8 @@ pub(super) struct Chat {
     stale: bool,
     /// Names and pictures of the group's members.
     pub members: MemberLookup,
+    /// How many messages match the search, while it narrows the rows.
+    pub found: Option<usize>,
     pub latest_outgoing: Option<usize>,
     /// For the first message of a row, the loaded message it answers.
     pub quoted: HashMap<usize, usize>,
@@ -159,6 +167,7 @@ impl Chat {
             list,
             stale: true,
             members: MemberLookup::default(),
+            found: None,
             latest_outgoing: None,
             quoted: HashMap::new(),
             polls: HashMap::new(),
@@ -185,8 +194,8 @@ impl Chat {
         self.stale = true;
     }
 
-    /// Match the rows to the messages of `thread`, keeping the reading position.
-    fn sync(&mut self, threads: &[Thread], thread: &Thread, uin: &str, top: Top) {
+    /// Match the rows to the messages of `thread` that `query` finds, keeping the reading position.
+    fn sync(&mut self, threads: &[Thread], thread: &Thread, uin: &str, top: Top, query: &str) {
         self.stale = false;
         if thread.is_group {
             self.members.ensure(uin, &thread.id, threads, &thread.presentation.members);
@@ -195,7 +204,13 @@ impl Chat {
             .messages
             .iter()
             .rposition(|m| m.is_outgoing && !is_system_notice_message(m) && !m.is_blank_placeholder());
-        let visible = VisibleRows::tail(thread.messages.len(), self.shown.1);
+        let found = is_filtering(query, false)
+            .then(|| filter_indices(&thread.messages, &mut VnQuery::new(query.trim()), false));
+        self.found = found.as_ref().map(Vec::len);
+        let visible = match &found {
+            Some(found) => VisibleRows::Picked(found),
+            None => VisibleRows::tail(thread.messages.len(), self.shown.1),
+        };
         self.polls = if thread.is_group { poll_places(&thread.messages, visible.iter()) } else { HashMap::new() };
         self.names = if self.polls.is_empty() { Rc::default() } else { Rc::new(self.members.names().clone()) };
         let mut rows = chat_row_specs(&thread.messages, visible, thread.is_group);
@@ -211,7 +226,7 @@ impl Chat {
         } else {
             self.splice(&rows, &thread.messages);
         }
-        if self.top != top {
+        if self.top != top || top == Top::Search {
             self.top = top;
             self.list.remeasure_items(0..1);
         }
@@ -385,6 +400,8 @@ impl Workspace {
         self.follow_thread(width, window, cx);
         column
             .child(self.chat_header(width, window, cx))
+            .children(self.chat_search_bar(width, window, cx))
+            .children(self.stored_hits(window, cx))
             .children(self.return_bar(window, cx))
             .child(self.stream(window, cx))
             .child(composer_place(cx))
@@ -409,26 +426,30 @@ impl Workspace {
         }
         self.chat.width = width - BAR_ROOM - 2.0 * SIDE;
         self.follow_jump(cx);
-        self.sync_rows();
+        self.sync_rows(cx);
+        self.search_stored(cx);
         self.load_polls();
         self.chat.guess_heights(window);
         self.center_target(window, cx);
         self.chat.move_glide(cx.background_executor().now(), window);
         self.count_seen();
-        self.reach_older(window);
+        self.reach_older(window, cx);
     }
 
-    fn sync_rows(&mut self) {
+    fn sync_rows(&mut self, cx: &Context<Self>) {
         let Some(thread) = self.data.threads.get(self.data.selected_thread_index) else { return };
-        let top = if thread.messages.len() <= self.chat.shown.1 && self.data.history_reached_start.contains(&thread.id)
-        {
+        let top = if self.chat_search.is_open() {
+            Top::Search
+        } else if thread.messages.len() <= self.chat.shown.1 && self.data.history_reached_start.contains(&thread.id) {
             Top::Start
         } else {
             let in_memory = thread.messages.len() > self.chat.shown.1;
             Top::More { loading: !in_memory && self.data.hydrating_threads.contains(&thread.id) }
         };
         if self.chat.stale || self.chat.top != top {
-            self.chat.sync(&self.data.threads, thread, &self.account.uin, top);
+            let query = self.chat_search.query(cx);
+            self.chat.sync(&self.data.threads, thread, &self.account.uin, top, &query);
+            self.chat_search.messages_changed(&thread.messages);
         }
     }
 
@@ -487,7 +508,7 @@ impl Workspace {
     }
 
     /// Draw or load older messages before the reader gets to the first one.
-    fn reach_older(&mut self, window: &Window) {
+    fn reach_older(&mut self, window: &Window, cx: &Context<Self>) {
         let unit = pt_px(1.0, window);
         let chat = &mut self.chat;
         let viewport = chat.list.viewport_bounds().size.height;
@@ -496,7 +517,7 @@ impl Workspace {
             thread_id: &thread.id,
             above: chat.above() / unit,
             viewport_h: viewport / unit,
-            reading: viewport > px(0.0) && chat.below() > px(1.0),
+            reading: viewport > px(0.0) && chat.below() > px(1.0) && chat.found.is_none(),
             more_in_memory: thread.messages.len() > chat.shown.1,
             reached_start: self.data.history_reached_start.contains(&thread.id),
             loading: self.data.hydrating_threads.contains(&thread.id),
@@ -507,7 +528,7 @@ impl Workspace {
             OlderStep::Widen => self.widen(),
             OlderStep::Load => self.ask_older(),
         }
-        self.sync_rows();
+        self.sync_rows(cx);
         self.chat.guess_heights(window);
     }
 
@@ -683,10 +704,10 @@ impl Workspace {
 
     /// Scroll to the message `reference` of the open conversation, reading it from the database when
     /// it is not loaded. `from`: the message to come back to.
-    fn open_message(&mut self, reference: &str, from: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn open_message(&mut self, reference: &str, from: Option<String>, cx: &mut Context<Self>) {
         let Some(thread) = self.data.selected() else { return };
         match QuoteIndex::build(&thread.messages).lookup(&thread.messages, reference) {
-            QuoteLookup::Unique(_) => self.start_jump(reference.to_owned(), from),
+            QuoteLookup::Unique(_) => self.start_jump(reference.to_owned(), from, cx),
             QuoteLookup::Duplicate => cx.emit(WorkspaceEvent::Told(AMBIGUOUS_MESSAGE.to_owned())),
             QuoteLookup::Missing => {
                 let (id, anchors) = (&thread.id, anchor_ids(&thread.messages));
@@ -698,9 +719,10 @@ impl Workspace {
         cx.notify();
     }
 
-    fn start_jump(&mut self, reference: String, from: Option<String>) {
+    fn start_jump(&mut self, reference: String, from: Option<String>, cx: &mut Context<Self>) {
         const HIGHLIGHT_SECS: u64 = 3;
-        let id = &self.chat.shown.0;
+        self.end_chat_search(cx);
+        let Some(id) = self.data.selected().map(|thread| thread.id.as_str()) else { return };
         if let Some(from) = from.filter(|from| *from != reference) {
             self.jumps.set_return_point(id, &from);
         }
@@ -719,7 +741,7 @@ impl Workspace {
                 self.chat.changed();
                 let messages = self.data.selected().map_or(&[][..], |thread| &thread.messages);
                 match QuoteIndex::build(messages).lookup(messages, &done.request.reference) {
-                    QuoteLookup::Unique(_) => self.start_jump(done.request.reference, done.from),
+                    QuoteLookup::Unique(_) => self.start_jump(done.request.reference, done.from, cx),
                     QuoteLookup::Duplicate => cx.emit(WorkspaceEvent::Told(AMBIGUOUS_MESSAGE.to_owned())),
                     QuoteLookup::Missing => cx.emit(WorkspaceEvent::Told(MISSING_MESSAGE.to_owned())),
                 }
@@ -832,7 +854,8 @@ impl Workspace {
             .text_color(pal.text_muted)
             .child(icon(lucide::X, type_scale::size(TextRole::Label)));
         let bar = div().flex().flex_none().items_center().justify_between().w_full().px(pt(SIDE)).py(pt(6.0));
-        Some(bar.bg(pal.bg_sidebar).border(pt(1.0)).border_color(pal.border).child(back).child(hide))
+        let bar = bar.mt(pt(STRIP_GAP)).bg(pal.bg_sidebar).border(pt(1.0)).border_color(pal.border);
+        Some(bar.child(back).child(hide))
     }
 
     fn stream(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -874,6 +897,12 @@ impl Workspace {
             return text.child("Chưa có tin nhắn trong cuộc trò chuyện này.");
         }
         match self.chat.top {
+            Top::Search if self.chat.found == Some(0) => {
+                let query = self.chat_search.query(cx);
+                let text = line.pt(pt(56.0)).role_text(TextRole::Body).text_color(pal.text_muted);
+                text.child(format!("Không tìm thấy tin nhắn nào khớp từ khóa \"{}\".", query.trim()))
+            }
+            Top::Search => line,
             Top::Start => {
                 let text = line.py(pt(8.0)).role_text(TextRole::Caption).text_color(pal.text_muted);
                 text.child("— Đây là tin nhắn cũ nhất đã lưu trên máy này —")

@@ -92,3 +92,13 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
 - [x] **Menu "Sao chép liên kết" có chữ trắng trên nền trắng** ở tin của mình khi dùng nền sáng (ghi 25/12/2026, S5.6)
   - Vị trí: thẻ liên kết trong `src/gui/messages.rs`.
   - Trạng thái: **đã sửa** 25/12/2026.
+- [x] **Bấm vào tin cũ tìm được thì báo "Chưa có tin nhắn gốc trên thiết bị này"** (ghi 25/12/2026, S5.8)
+  - Hiện tượng: tin tìm được chỉ có trong máy, chưa nạp vào khung chat. Bấm lần đầu thì báo không có và không nhảy tới, dù tin vừa được nạp xong. Nhảy tới tin gốc của trích dẫn cũng dùng đường này.
+  - Nguyên nhân: nạp xong thì tra ngay, nhưng bảng tra chỉ được làm mới ở khung hình sau.
+  - Vị trí: `ThreadVersion::bump` trong `src/thread_version.rs`, dùng ở `src/gui/history_jump.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026. Bảng tra được làm mới ngay sau khi nạp.
+- [x] **Tìm lại đúng chữ vừa tìm trong hội thoại thì thiếu tin cũ** (ghi 25/12/2026, S5.8)
+  - Hiện tượng: tìm một chữ, đóng thanh tìm (hoặc bấm vào một kết quả), rồi dán lại đúng chữ đó: chỉ hiện tin đang nạp, không hiện tin cũ lưu trên máy. Phát hiện khi đọc mã.
+  - Nguyên nhân: ứng dụng nhớ là đã tìm chữ này rồi nên không đọc lại, dù kết quả cũ đã bị bỏ.
+  - Vị trí: `InChatDbSearch::reset` trong `src/in_chat_db_search.rs`.
+  - Trạng thái: **đã sửa** 25/12/2026.

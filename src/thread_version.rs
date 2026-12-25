@@ -72,9 +72,11 @@ pub struct ThreadVersion {
 }
 
 impl ThreadVersion {
-    /// Announce that message data changed.
+    /// Announce that message data changed. [`Self::current`] moves at once, so that a lookup before
+    /// the next frame does not reuse what was built from the old messages.
     pub fn bump(&mut self) {
         self.bumps = self.bumps.wrapping_add(1);
+        self.version += 1;
     }
 
     /// The version for this frame: a new value after a [`Self::bump`], when the newest

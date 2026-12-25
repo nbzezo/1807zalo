@@ -16,7 +16,8 @@ actions!(
         NextThread,
         PreviousUnread,
         NextUnread,
-        CopySelection
+        CopySelection,
+        SearchChat
     ]
 );
 
@@ -32,6 +33,7 @@ pub const SHORTCUT_SHEET_KEYS: &str = if cfg!(target_os = "macos") { "cmd-/" } e
 
 pub const QUICK_SWITCH_KEYS: &str = if cfg!(target_os = "macos") { "cmd-k" } else { "ctrl-k" };
 pub const COPY_KEYS: &str = if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" };
+pub const SEARCH_CHAT_KEYS: &str = if cfg!(target_os = "macos") { "cmd-f" } else { "ctrl-f" };
 pub const PREVIOUS_THREAD_KEYS: &str = "alt-up";
 pub const NEXT_THREAD_KEYS: &str = "alt-down";
 pub const PREVIOUS_UNREAD_KEYS: &str = "alt-shift-up";
@@ -56,6 +58,8 @@ pub(super) fn bind(cx: &mut App) {
         KeyBinding::new(PREVIOUS_UNREAD_KEYS, PreviousUnread, None),
         KeyBinding::new(NEXT_UNREAD_KEYS, NextUnread, None),
         KeyBinding::new(COPY_KEYS, CopySelection, None),
+        KeyBinding::new(SEARCH_CHAT_KEYS, SearchChat, None),
+        KeyBinding::new("ctrl-f", SearchChat, None),
     ]);
     let pages = PAGE_KEYS.into_iter().zip(1..).filter_map(|(keys, digit)| Some((keys, page_for_digit(digit, true)?)));
     cx.bind_keys(pages.map(|(keys, page)| KeyBinding::new(keys, OpenPage(page), None)));

@@ -21,7 +21,7 @@ use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::shortcuts::{
     COPY_KEYS, LOCK_KEYS, NEXT_THREAD_KEYS, NEXT_UNREAD_KEYS, PAGE_KEYS, PREVIOUS_THREAD_KEYS, QUICK_SWITCH_KEYS,
-    SHORTCUT_SHEET_KEYS,
+    SEARCH_CHAT_KEYS, SHORTCUT_SHEET_KEYS,
 };
 use zalo_rust::gpui_ui::theme::Palette;
 use zalo_rust::gpui_ui::views::workspace::Workspace;
@@ -111,6 +111,11 @@ impl App<'_> {
     fn reading(&mut self) -> (f32, usize, usize) {
         let workspace = self.workspace().expect("signed in");
         self.cx.update(|window, cx| workspace.read(cx).reading_place(window))
+    }
+
+    /// Text in the search of the conversation and how many messages match, while it is open.
+    fn chat_search(&self) -> Option<(String, usize)> {
+        self.read(|workspace, cx| workspace.chat_search_state(cx).map(|(text, found)| (text.to_string(), found)))
     }
 
     fn scroll_messages(&mut self, points: f32) {
@@ -1275,4 +1280,92 @@ fn both_halves_of_the_only_letter_can_be_pressed(cx: &mut TestAppContext) {
         selected_text(&mut app) == "Ừ"
     });
     assert!(found);
+}
+
+#[gpui::test]
+fn the_search_of_a_conversation_shows_only_what_matches(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 40, cx);
+    app.keys(SEARCH_CHAT_KEYS);
+    assert_eq!(app.chat_search(), Some((String::new(), 0)));
+    assert_eq!(app.reading().1, 40, "nothing is left out before something is typed");
+    app.type_text("TIN SO 3");
+    app.settle();
+    assert_eq!(app.chat_search(), Some(("TIN SO 3".into(), 11)), "3 and 30 to 39, without accents");
+    assert_eq!(app.reading().1, 11);
+    app.send_messages("101", vec![message(43), message(300)]);
+    assert_eq!(app.chat_search().map(|(_, found)| found), Some(12), "a new message is looked at as well");
+    app.keys("escape");
+    app.settle();
+    assert_eq!(app.chat_search(), None);
+    assert_eq!(app.reading().1, 42);
+    app.keys(NEXT_THREAD_KEYS);
+    assert_eq!(app.selected(), "Bình", "the keys work again");
+    app.keys(SEARCH_CHAT_KEYS);
+    assert_eq!(app.chat_search(), Some((String::new(), 0)), "the text is gone");
+    app.keys(SEARCH_CHAT_KEYS);
+    assert_eq!(app.chat_search(), None);
+}
+
+#[gpui::test]
+fn the_search_of_a_conversation_stays_for_the_next_one(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 10, cx);
+    app.keys(SEARCH_CHAT_KEYS);
+    app.type_text("không có");
+    app.settle();
+    assert_eq!((app.chat_search(), app.reading().1), (Some(("không có".into(), 0)), 0));
+    app.keys(NEXT_THREAD_KEYS);
+    app.send_messages("102", vec![ChatMessage { text: "Không có gì".into(), ..message(1) }, message(2)]);
+    assert_eq!((app.chat_search(), app.reading().1), (Some(("không có".into(), 1)), 1));
+}
+
+#[gpui::test]
+fn escape_empties_the_search_of_the_list_first(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 10, cx);
+    app.keys(SEARCH_CHAT_KEYS);
+    app.type_text("tin");
+    app.type_search("binh");
+    app.keys("escape");
+    assert_eq!((app.listed().len(), app.chat_search().is_some()), (3, true));
+    app.keys("escape");
+    assert_eq!(app.chat_search(), None);
+}
+
+#[gpui::test]
+fn the_search_of_a_conversation_needs_its_messages_on_screen(cx: &mut TestAppContext) {
+    let mut app = open_with_list(with_hidden_thread(), cx);
+    app.keys(PAGE_KEYS[4]);
+    app.keys(SEARCH_CHAT_KEYS);
+    app.keys(PAGE_KEYS[0]);
+    assert_eq!(app.chat_search(), None, "another page is not searched");
+    app.keys(QUICK_SWITCH_KEYS);
+    app.keys(SEARCH_CHAT_KEYS);
+    app.keys("escape");
+    assert_eq!(app.chat_search(), None, "a window on top keeps the key");
+}
+
+#[gpui::test]
+fn the_button_in_the_header_opens_the_search_with_the_keys_in_it(cx: &mut TestAppContext) {
+    let mut app = open_with_messages(0, 10, cx);
+    app.click(880.0, 66.0);
+    assert_eq!(app.chat_search(), Some((String::new(), 0)), "the button of the header");
+    app.type_text("số 7");
+    assert_eq!(app.chat_search(), Some(("số 7".into(), 1)), "the field has the keys");
+}
+
+#[gpui::test]
+fn locking_the_app_ends_the_search_of_the_conversation(cx: &mut TestAppContext) {
+    let lock =
+        AppLockConfig { idle_timeout_secs: 0, ..AppLockConfig::create_enabled(PasscodeMode::Pin4, "2580").unwrap() };
+    let mut app = open_with_lock(Some(account(UIN)), AppSettings::default(), lock, cx);
+    app.send(list(UIN));
+    app.send_messages("101", (0..10).map(message).collect());
+    app.keys(SEARCH_CHAT_KEYS);
+    app.type_text("số 7");
+    assert_eq!(app.chat_search(), Some(("số 7".into(), 1)));
+    app.keys(LOCK_KEYS);
+    app.type_text("2580");
+    app.settle();
+    assert_eq!((app.chat_search(), app.reading().1), (None, 10));
+    app.keys(SEARCH_CHAT_KEYS);
+    assert_eq!(app.chat_search(), Some((String::new(), 0)));
 }

@@ -55,6 +55,21 @@ pub struct StoredHit {
     pub ts: i64,
 }
 
+impl StoredHit {
+    /// The hit in one line of the list under the search bar.
+    pub fn line(&self) -> String {
+        const SNIPPET_CHARS: usize = 120;
+        let when = crate::clock::local_datetime(self.ts);
+        let when = when.map(|d| d.format("%d/%m/%Y %H:%M").to_string()).unwrap_or_default();
+        let snippet: String = self.text.replace('\n', " ").chars().take(SNIPPET_CHARS).collect();
+        if self.sender.is_empty() {
+            format!("{when} · {snippet}")
+        } else {
+            format!("{when} · {}: {snippet}", self.sender)
+        }
+    }
+}
+
 /// What one request found.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScanBatch {
@@ -171,6 +186,14 @@ pub fn scan_with(
     }
     out.reached_start = true;
     Ok(out)
+}
+
+/// Scan the stored messages `request` asks for, off the UI thread. `None` when they cannot be read.
+pub fn run(request: &DbSearchRequest) -> Option<ScanBatch> {
+    let SearchKey { account, thread_id, query, starred_only } = &request.key;
+    let batch = MessageStore::open_no_migrate(&crate::store::db_path_for_account(account))
+        .and_then(|store| scan(&store, thread_id, query, *starred_only, request.from));
+    batch.map_err(|e| crate::logger::log_error("in_chat_db_search", &format!("scan failed: {e}"))).ok()
 }
 
 /// Ids a RAM message answers to: its id, storage id and client id.
@@ -300,6 +323,7 @@ impl InChatDbSearch {
     }
 
     fn reset(&mut self) {
+        self.debounce = Default::default();
         self.in_flight = None;
         self.hits.clear();
         self.seen.clear();
@@ -348,6 +372,26 @@ impl InChatDbSearch {
             self.outside_key = Some(key);
         }
         &self.outside
+    }
+
+    /// What [`Self::outside_ram`] last returned.
+    pub fn outside(&self) -> &[StoredHit] {
+        &self.outside
+    }
+
+    /// Line above the stored hits, or `None` when there is nothing to tell. `ram_count`: matching
+    /// messages in RAM.
+    pub fn status(&self, ram_count: usize) -> Option<String> {
+        self.key.as_ref()?;
+        let stored = self.outside.len();
+        if self.is_searching() {
+            return Some("Đang tìm trong tin nhắn đã lưu trên máy…".to_owned());
+        }
+        if self.failed {
+            return Some("Không đọc được tin nhắn đã lưu trên máy.".to_owned());
+        }
+        progress_line(self.oldest_ts, self.reached_start, ram_count + stored)
+            .or_else(|| (stored > 0).then(|| format!("{stored} kết quả cũ hơn trong tin nhắn đã lưu")))
     }
 
     pub fn is_searching(&self) -> bool {

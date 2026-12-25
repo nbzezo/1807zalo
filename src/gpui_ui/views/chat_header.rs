@@ -235,7 +235,9 @@ impl Workspace {
         }
         if shows(HeaderAction::Search) {
             let hint = "Tìm kiếm tin nhắn trong hội thoại này (Ctrl+F)";
-            buttons = buttons.child(tool("chat-search", hint, lucide::SEARCH, 16.5, false, cx).render(window, cx));
+            let toggle = Self::on_click(cx, |view, window, cx| view.toggle_chat_search(window, cx));
+            let button = tool("chat-search", hint, lucide::SEARCH, 16.5, self.chat_search.is_open(), cx);
+            buttons = buttons.child(Tool { on_click: toggle, ..button }.render(window, cx));
         }
         if shows(HeaderAction::Vanish) {
             let hint = if vanish {
@@ -320,11 +322,17 @@ impl Workspace {
                     HeaderAction::Video => ("more-video", lucide::VIDEO, "Gọi video"),
                     HeaderAction::Audio | HeaderAction::Drawer => return None,
                 };
-                let (view, close) = (view.clone(), close.clone());
+                let (view, close, searches) = (view.clone(), close.clone(), *action == HeaderAction::Search);
                 let row = MenuItem::new(ElementId::from(SharedString::from(id)), text).icon(glyph);
                 let row = row.on_click(move |_, window, cx| {
                     close(window, cx);
-                    view.update(cx, |_, cx| cx.emit(WorkspaceEvent::Missing));
+                    view.update(cx, |view, cx| {
+                        if searches {
+                            view.toggle_chat_search(window, cx);
+                        } else {
+                            cx.emit(WorkspaceEvent::Missing);
+                        }
+                    });
                 });
                 Some(row.into_any_element())
             });

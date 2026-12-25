@@ -389,3 +389,40 @@ fn first_batch_latency_at_10000_messages() {
         }
     }
 }
+
+#[test]
+fn the_line_above_the_stored_hits_tells_how_far_the_search_got() {
+    let store = MessageStore::open(":memory:").unwrap();
+    insert(&store, &[row(1, "g1", "An", "họp\nlúc 9 giờ"), row(2, "g1", "", "họp xong")]);
+    let mut state = InChatDbSearch::default();
+    assert_eq!(state.status(0), None);
+    let key = SearchKey::filtering("me", "g1", "họp", false);
+    assert!(state.observe(key.clone(), 1, 0.0).is_none());
+    assert_eq!(state.status(0), None, "typing did not pause yet");
+    let request = state.observe(key.clone(), 1, 1.0).unwrap();
+    assert_eq!(state.status(0).as_deref(), Some("Đang tìm trong tin nhắn đã lưu trên máy…"));
+    assert!(state.accept(&request, Some(scan(&store, "g1", "họp", false, None).unwrap())));
+    let lines: Vec<String> = state.outside_ram(1, &[]).iter().map(|hit| hit.line()).collect();
+    assert!(lines[0].ends_with(" · họp xong") && lines[1].ends_with(" · An: họp lúc 9 giờ"), "{lines:?}");
+    assert_eq!(state.status(3).as_deref(), Some("2 kết quả cũ hơn trong tin nhắn đã lưu"));
+    let ram = hydrate_all(&store, "g1").messages;
+    assert!(state.outside_ram(2, &ram).is_empty());
+    assert_eq!(state.status(2), None, "all of them are in the conversation");
+    assert!(state.observe(SearchKey::filtering("me", "g1", "họ", false), 1, 2.0).is_none());
+    let request = state.observe(SearchKey::filtering("me", "g1", "họ", false), 1, 3.0).unwrap();
+    assert!(state.accept(&request, None));
+    assert_eq!(state.status(0).as_deref(), Some("Không đọc được tin nhắn đã lưu trên máy."));
+}
+
+#[test]
+fn the_same_text_is_looked_for_again_after_the_search_was_closed() {
+    let mut state = InChatDbSearch::default();
+    let key = || SearchKey::filtering("me", "g1", "họp", false);
+    assert!(state.observe(key(), 1, 0.0).is_none());
+    assert!(state.observe(key(), 1, 1.0).is_some());
+    assert!(state.observe(None, 1, 2.0).is_none());
+    assert!(state.observe(key(), 1, 3.0).is_none(), "it waits for typing to pause");
+    assert!(state.observe(key(), 1, 4.0).is_some());
+    assert!(state.observe(key(), 2, 5.0).is_none());
+    assert!(state.observe(key(), 2, 6.0).is_some(), "another turn of the account reads anew");
+}

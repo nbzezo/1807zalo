@@ -36,6 +36,7 @@ use crate::ui_core::workspace_layout::{conversation_sidebar_widths, workspace_br
 use crate::unread::{reconcile_muted_threads_with_threads, unread_counts_from_read_points};
 
 use super::chat::Chat;
+use super::chat_search::ChatSearch;
 use super::inbox::ListContent;
 
 /// Time the navigation takes to open at normal animation speed.
@@ -132,12 +133,13 @@ pub struct Workspace {
     list_width: Option<f32>,
     nav_slide: Slide,
     pub(super) chat: Chat,
+    pub(super) chat_search: ChatSearch,
     /// Jumps to a message that is being read, and the way back.
     pub(super) jumps: JumpState,
     pub(super) translations: Translations,
     /// Right-click menu of a message.
     pub(super) message_menu: Entity<MenuState>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -163,6 +165,8 @@ impl Workspace {
                 cx.emit(WorkspaceEvent::Missing);
             }
         });
+        let chat_search = ChatSearch::new(window, cx);
+        let searched = cx.observe(chat_search.field(), |view, _, cx| view.chat_search_typed(cx));
         let changed = cx.observe(&settings, |view, _, cx| view.refresh(cx));
         let message_menu = cx.new(|cx| MenuState::new(window, cx));
         let menu = cx.observe(&message_menu, |_, _, cx| cx.notify());
@@ -190,10 +194,11 @@ impl Workspace {
             list_width: None,
             nav_slide: Slide::default(),
             chat: Chat::new(cx.background_executor().now()),
+            chat_search,
             jumps: JumpState::default(),
             translations: Translations::default(),
             message_menu,
-            _subscriptions: [typed, entered, changed, menu],
+            _subscriptions: [typed, entered, searched, changed, menu],
         }
     }
 
@@ -428,6 +433,7 @@ impl Workspace {
         self.pin_checked = Default::default();
         self.message_menu.update(cx, |menu, cx| menu.forget(cx));
         self.deselect_text(cx);
+        self.end_chat_search(cx);
         if matches!(self.page, Page::Contacts | Page::Feed) {
             self.page = Page::Messages;
         }

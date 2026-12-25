@@ -1,5 +1,6 @@
 use zalo_rust::chat::ChatMessage;
 use zalo_rust::in_chat_filter::{filter_indices, is_filtering, FilterCache, VisibleRows};
+use zalo_rust::quote_index::{QuoteIndex, QuoteLookup};
 use zalo_rust::thread_version::{fingerprint, ThreadVersion, FULL_CHECK_EVERY, TAIL_CHECK};
 use zalo_rust::vn_search::{fold_vn_search, matches_vn_query, VnQuery};
 
@@ -214,4 +215,18 @@ fn a_change_deep_in_history_is_seen_within_a_full_check_period() {
     assert_ne!(version.observe(&msgs), before, "the first message is checked every frame");
     let before = version.current();
     assert_eq!(version.observe(&msgs), before);
+}
+
+/// Opening a stored message adds its block and looks it up at once, before the next frame.
+#[test]
+fn a_message_added_with_a_bump_is_found_before_the_next_frame() {
+    let mut msgs = messages();
+    let added = ChatMessage { id: "987654321".into(), ..ChatMessage::default() };
+    let (mut version, mut index) = (ThreadVersion::default(), QuoteIndex::default());
+    let seen = version.observe(&msgs);
+    assert_eq!(index.resolve("me", "g1", seen, &msgs, &added.id), QuoteLookup::Missing);
+    msgs.push(added);
+    version.bump();
+    let found = index.resolve("me", "g1", version.current(), &msgs, "987654321");
+    assert_eq!(found, QuoteLookup::Unique(msgs.len() - 1));
 }
