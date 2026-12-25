@@ -1267,7 +1267,7 @@ pub enum WorkerCmd {
         origin: crate::account_manager::AccountStamp,
         thread_id: String,
         is_group: bool,
-        last_msg_id: String,
+        target: crate::seen_receipt::SeenTarget,
     },
     SwitchAccount {
         target_uin: String,
@@ -9873,15 +9873,27 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
             origin,
             thread_id,
             is_group,
-            last_msg_id,
+            target,
         } => {
             let session_clone = session.clone();
             tokio::spawn(async move {
-                let s = session_clone.lock().await.clone();
-                if stale_origin(&s, &origin, "send seen") {
-                    return;
+                for wait_secs in [0, 3, 15] {
+                    tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
+                    let s = session_clone.lock().await.clone();
+                    if stale_origin(&s, &origin, "send seen") {
+                        return;
+                    }
+                    match crate::chat::send_seen_v2(&s, &thread_id, is_group, &target)
+                        .await
+                        .and_then(crate::session::Session::check_api_error)
+                    {
+                        Ok(_) => return,
+                        Err(e) => crate::logger::log_error(
+                            "worker::send_seen",
+                            &format!("seen receipt failed (group={is_group}): {e}"),
+                        ),
+                    }
                 }
-                let _ = crate::chat::send_seen_v2(&s, &thread_id, is_group, &last_msg_id).await;
             });
         }
     }

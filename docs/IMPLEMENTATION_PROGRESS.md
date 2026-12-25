@@ -16,7 +16,11 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
-Tính năng egui mới cần làm trên GPUI: chưa có.
+Đã đồng bộ tới v0.28.2 (`fbe1a9d`).
+
+Tính năng egui mới cần làm trên GPUI:
+
+- v0.28.2: báo "đã xem" cho tin mới nhất khi hội thoại đang mở và cửa sổ đang được dùng (`send_seen_for_active_thread` trong `src/gui.rs`; phần chọn tin ở `src/seen_receipt.rs` dùng chung được). Làm cùng khung chat (S5).
 
 Nợ tạm:
 

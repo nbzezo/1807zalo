@@ -978,17 +978,26 @@ async fn execute_tool_call(
                 return (400, json!({ "error": "msg_id phải là mã tin nhắn dạng số của Zalo" }));
             }
             let lookup_tid = tid.to_owned();
-            let latest = match with_history(
+            let lookup_msg = explicit_msg.clone();
+            let (latest, stored_target) = match with_history(
                 account.clone(),
                 db_path,
                 HistoryAccess::ReadMessages,
-                move |store, _| store.latest_server_message(&lookup_tid),
+                move |store, _| {
+                    Ok((
+                        store.latest_server_message(&lookup_tid)?,
+                        store.seen_target(&lookup_tid, lookup_msg.as_deref())?,
+                    ))
+                },
             )
             .await
             {
-                Ok(found) => found.flatten(),
+                Ok(found) => found.unwrap_or_default(),
                 Err(error) => return history_api_error(error, 500),
             };
+            let target = stored_target.or_else(|| {
+                explicit_msg.clone().map(|msg_id| crate::seen_receipt::SeenTarget { msg_id, ..Default::default() })
+            });
             let Some(msg_id) = explicit_msg.or_else(|| latest.as_ref().map(|(id, _)| id.clone()))
             else {
                 return (
@@ -1002,8 +1011,9 @@ async fn execute_tool_call(
                 .or_else(|| latest.as_ref().map(|(_, group)| *group))
                 .unwrap_or(false);
             let seen_blocked = crate::session::privacy_blocker_state().2;
-            if !seen_blocked {
-                let receipt = chat::send_seen_v2(&s, tid, is_group, &msg_id)
+            let target = target.filter(|_| !seen_blocked);
+            if let Some(target) = &target {
+                let receipt = chat::send_seen_v2(&s, tid, is_group, target)
                     .await
                     .and_then(Session::check_api_error);
                 if let Err(error) = receipt {
@@ -1028,7 +1038,7 @@ async fn execute_tool_call(
                     "thread_id": tid,
                     "msg_id": msg_id,
                     "is_group": is_group,
-                    "seen_receipt_sent": !seen_blocked,
+                    "seen_receipt_sent": target.is_some(),
                 }),
             )
         }

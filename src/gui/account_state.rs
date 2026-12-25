@@ -227,6 +227,8 @@ pub(crate) struct ThreadDataState {
     pub(super) selected_thread_index: usize,
     pub(super) unread_counts: HashMap<String, usize>,
     pub(super) reaction_unread_counts: HashMap<String, usize>,
+    /// Newest message id per thread already reported as seen in this session.
+    pub(super) seen_sent: HashMap<String, String>,
     /// Message IDs that have already triggered an unread bump/notification in this session (#146).
     pub(super) notified_msg_ids: HashSet<String>,
     /// Event ledger for reaction counts (see `reactions::ReactionInbox`).

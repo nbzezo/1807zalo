@@ -92,6 +92,7 @@ pub mod qr;
 pub mod quote_index;
 pub mod reactions;
 pub mod row_layout;
+pub mod seen_receipt;
 pub mod session;
 /// Machine- and OS-user-bound encrypted envelope storage for session credentials.
 pub mod session_vault;
