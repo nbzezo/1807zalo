@@ -2,19 +2,18 @@
 
 use std::sync::Arc;
 
-use gpui::{actions, AnyWindowHandle, App, AsyncApp, Global, KeyBinding, WeakEntity, Window};
+use gpui::{AnyWindowHandle, App, AsyncApp, Global, WeakEntity, Window};
 use raw_window_handle::RawWindowHandle;
 use tokio::sync::Notify;
 
 use super::shell::Shell;
+use super::shortcuts::Quit;
 #[cfg(target_os = "linux")]
 use crate::app_core::tray;
 #[cfg(windows)]
 use crate::app_core::windows_tray::{windows_close_action, Action, Tray, WindowsCloseAction};
 use crate::app_core::UiWaker;
 use crate::single_instance::{self, InstanceGuard};
-
-actions!(main_window, [Quit]);
 
 /// Raised by the tray and by a second launch, from their own threads.
 pub(super) type Wake = Arc<Notify>;
@@ -68,7 +67,6 @@ pub(super) fn init(wake: Wake, cx: &mut App) {
         tray,
     });
     cx.on_action(|_: &Quit, cx| quit(cx));
-    cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None)]);
 }
 
 /// Let the main window close, hide and come back as its settings say.
@@ -116,7 +114,9 @@ pub(super) fn is_quitting(cx: &App) -> bool {
 pub(super) fn hides_to_tray(close_to_tray: bool, cx: &App) -> bool {
     #[cfg(target_os = "linux")]
     {
-        close_to_tray && cx.global::<Desktop>().tray.is_some() && tray::can_hide_window()
+        close_to_tray
+            && cx.try_global::<Desktop>().is_some_and(|desktop| desktop.tray.is_some())
+            && tray::can_hide_window()
     }
     #[cfg(not(target_os = "linux"))]
     {

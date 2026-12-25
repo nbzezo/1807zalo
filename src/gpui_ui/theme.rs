@@ -116,6 +116,13 @@ pub(super) fn popup_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
     vec![shadow(if pal.is_dark { 130 } else { 32 }, 6.0, 18.0, window)]
 }
 
+/// Elevation of floating windows: the light falls from the upper left.
+pub(super) fn window_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
+    let mut shadow = shadow(if pal.is_dark { 96 } else { 25 }, 20.0, 15.0, window);
+    shadow.offset.x = pt_px(10.0, window);
+    vec![shadow]
+}
+
 pub(super) fn toast_shadow(pal: &Palette, window: &Window) -> Vec<BoxShadow> {
     vec![shadow(if pal.is_dark { 90 } else { 28 }, 3.0, 10.0, window)]
 }

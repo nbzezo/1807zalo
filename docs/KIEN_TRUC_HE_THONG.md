@@ -88,13 +88,15 @@ Cùng ràng buộc với `src/app_core/`: màu, cỡ chữ, câu chữ và quy t
 
 Đang làm, nằm sau tính năng build `ui-gpui` (mặc định tắt); tiến độ ở `docs/IMPLEMENTATION_PROGRESS.md`. Phải giống hệt bản egui.
 
-- `launch.rs`, `shell.rs`: Mở cửa sổ chính bằng `--gpui`; view gốc giữ cài đặt và luồng sự kiện. Màn hình chưa chuyển hiện thông báo thay thế.
-- `main_window.rs`, `x11.rs`: Đóng xuống khay, hiện lại khi bấm khay hoặc mở ứng dụng lần nữa, thoát hẳn (Ctrl+Q). Trên Windows, mọi lời gọi khay nằm ngoài lượt cập nhật của GPUI.
+- `launch.rs`, `shell.rs`: Mở cửa sổ chính bằng `--gpui`; view gốc giữ cài đặt và luồng sự kiện. Màn hình chưa chuyển hiện thông báo thay thế. Các lớp nổi xếp theo `ui_core::overlay`, Esc đóng lớp mở sau cùng.
+- `shortcuts.rs`, `shortcut_sheet.rs`, `toasts.rs`: Mọi phím tắt của cả cửa sổ, bảng phím tắt (Ctrl+/) và chồng thông báo ở góc.
+- `main_window.rs`, `x11.rs`, `win32.rs`: Đóng xuống khay, hiện lại khi bấm khay hoặc mở ứng dụng lần nữa, thoát hẳn (Ctrl+Q). Trên Windows, mọi lời gọi khay nằm ngoài lượt cập nhật của GPUI.
 - `title_bar.rs`: Thanh tiêu đề tự vẽ; kích thước và lời gợi ý lấy từ `src/ui_core/title_bar.rs`.
 - `bridge.rs`: Đưa `GuiEvent` từ worker vào luồng giao diện, mỗi lượt tối đa 8 ms.
 - `theme.rs`, `text.rs`, `fonts.rs`: Bảng màu, độ phóng, bóng đổ, cỡ chữ, icon và phông người dùng chọn.
 - `components/`: Nút, ô nhập, menu, hộp thoại, toast, thẻ bình chọn và các phần dùng chung khác. Màn hình không gọi thẳng `gpui-component`.
 - `src/bin/ui_gallery.rs`: Cửa sổ bày mọi phần dùng chung với dữ liệu mẫu, không đăng nhập, không mạng: `cargo run --features ui-gpui --bin ui_gallery`.
+- `tests/gpui_shell.rs`: Kiểm tra cửa sổ không cần màn hình: `cargo test --features gpui-tests --test gpui_shell`.
 
 ---
 

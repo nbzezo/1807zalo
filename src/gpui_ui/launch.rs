@@ -62,6 +62,7 @@ fn start(wake: main_window::Wake, failed: Rc<Cell<Option<anyhow::Error>>>, cx: &
     let (_, events) = bridge::event_channel();
     let opened = cx.open_window(options, move |window, cx| {
         let shell = cx.new(|cx| Shell::new(settings, events, window, cx));
+        main_window::attach(shell.downgrade(), window, cx);
         cx.new(|cx| Root::new(shell, window, cx))
     });
     cx.spawn(async move |cx| {

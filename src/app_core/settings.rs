@@ -98,7 +98,7 @@ pub(crate) fn format_simple_tray_notification(unread_total: usize) -> String {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
-pub(crate) struct AppSettings {
+pub struct AppSettings {
     pub(crate) show_all_contacts: bool,
     pub(crate) language: String,
     pub(crate) close_to_tray: bool,

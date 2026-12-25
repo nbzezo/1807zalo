@@ -53,6 +53,18 @@ fn overlays_opened_in_the_same_frame_follow_the_given_order_and_reopen_moves_to_
 }
 
 #[test]
+fn opening_twice_keeps_the_place_and_closing_reveals_the_one_below() {
+    let mut stack = OverlayStack::default();
+    stack.open(Overlay::Settings);
+    stack.open(Overlay::ShortcutSheet);
+    stack.open(Overlay::Settings);
+    assert_eq!(stack.order(), [Overlay::Settings, Overlay::ShortcutSheet]);
+    stack.close(Overlay::ShortcutSheet);
+    assert_eq!(stack.top(), Some(Overlay::Settings));
+    assert!(!stack.contains(Overlay::ShortcutSheet));
+}
+
+#[test]
 fn duplicate_entries_are_kept_once() {
     let mut stack = OverlayStack::default();
     stack.sync(&[Overlay::Forward, Overlay::Forward]);

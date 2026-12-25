@@ -3,13 +3,16 @@
 
 pub mod bridge;
 pub mod components;
-mod main_window;
 pub mod fonts;
 pub mod launch;
-mod shell;
+mod main_window;
+pub mod shell;
+mod shortcut_sheet;
+pub mod shortcuts;
 pub mod text;
 pub mod theme;
 mod title_bar;
+pub mod toasts;
 #[cfg(windows)]
 mod win32;
 #[cfg(target_os = "linux")]
@@ -43,9 +46,10 @@ pub fn quit_soon(cx: &App) {
     cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
 }
 
-/// Set up the component library, the fonts and `palette`. Call once, before opening a window.
+/// Set up the component library, the fonts, the shortcuts and `palette`. Call once, before opening a window.
 pub fn init(palette: theme::Palette, font_choice: &str, cx: &mut App) -> anyhow::Result<()> {
     gpui_component::init(cx);
+    shortcuts::bind(cx);
     fonts::load(cx)?;
     fonts::choose(font_choice, cx);
     theme::apply(palette, cx);

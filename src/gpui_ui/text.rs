@@ -17,7 +17,8 @@ pub trait TextRoleExt: Styled {
         self.text_size(pt(size)).line_height(pt(size * fonts::line_ratio()))
     }
 
-    /// The one emphasis weight of the interface.
+    /// The one emphasis weight of the interface, `Weight::SemiBold` in egui. A colored
+    /// `RichText::strong()` there is plain text, not this.
     fn strong(self) -> Self {
         self.font_weight(FontWeight::SEMIBOLD)
     }

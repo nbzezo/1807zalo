@@ -4,11 +4,35 @@ use std::f32::consts::TAU;
 use std::time::Duration;
 
 use gpui::{
-    canvas, div, point, Animation, AnimationExt, Div, ElementId, Hsla, IntoElement, ParentElement, PathBuilder, Styled,
-    Window,
+    canvas, div, point, Animation, AnimationExt, Div, ElementId, Hsla, IntoElement, ParentElement, PathBuilder, Pixels,
+    Point, Styled, Window,
 };
 
 use crate::gpui_ui::theme::{pt, pt_px};
+
+/// Stroke through `points`.
+pub(in crate::gpui_ui) fn line(points: &[Point<Pixels>], width: Pixels, color: Hsla, window: &mut Window) {
+    let mut path = PathBuilder::stroke(width);
+    if let Some((first, rest)) = points.split_first() {
+        path.move_to(*first);
+        rest.iter().for_each(|point| path.line_to(*point));
+    }
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
+/// "X" that closes a floating window, in the text color of the button around it.
+pub(super) fn close_cross() -> impl IntoElement {
+    let paint = |bounds: gpui::Bounds<Pixels>, (), window: &mut Window, _: &mut gpui::App| {
+        let color = window.text_style().color;
+        let (arm, width) = (pt_px(5.0, window), pt_px(1.0, window));
+        let at = |x: f32, y: f32| bounds.center() + point(arm * x, arm * y);
+        line(&[at(-1.0, -1.0), at(1.0, 1.0)], width, color, window);
+        line(&[at(1.0, -1.0), at(-1.0, 1.0)], width, color, window);
+    };
+    canvas(|_, _, _| (), paint).size_full()
+}
 
 /// Filled arrow of a dropdown.
 pub(super) fn drop_arrow(color: Hsla) -> impl IntoElement {

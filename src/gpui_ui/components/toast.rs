@@ -34,6 +34,7 @@ struct Action {
     run: ClickHandler,
 }
 
+/// Lets the pointer through: the caller occludes what is behind, where it can also follow the hover.
 #[derive(IntoElement)]
 pub struct ToastCard {
     id: ElementId,
@@ -163,7 +164,6 @@ impl RenderOnce for ToastCard {
             .border_color(pal.border)
             .rounded(pt(12.0))
             .shadow(toast_shadow(&pal, window))
-            .occlude()
             .child(badge)
             .child(message)
             .child(dismiss)

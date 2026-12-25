@@ -15,6 +15,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S1.7 | Gallery GPUI và các nút, ô nhập khớp với egui | Xong 25/12/2026 |
 | S2.1 | Khởi động cửa sổ GPUI, cầu nối sự kiện, giao diện sáng/tối, phông chữ, cỡ chữ | Xong 25/12/2026 |
 | S2.2 | Thanh tiêu đề tự vẽ, khay hệ thống, một cửa sổ duy nhất, đóng xuống khay | Xong 25/12/2026 |
+| S2.3 | Bảng phím tắt dùng chung, chồng lớp nổi và phím Esc, hàng đợi thông báo, CI cho GPUI | Xong 25/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -30,6 +31,12 @@ Ghi nhớ cho phiên sau:
 - S5: chữ xuống dòng làm bong bóng GPUI giãn hết chiều rộng tối đa, còn egui ôm sát dòng dài nhất. Cần đo dòng rồi đặt chiều rộng.
 
 - S3: khi có luồng nền ghi cài đặt, `gpui_ui/main_window.rs` phải chờ ghi xong trước khi thoát trên Windows, và khoá ứng dụng khi thu xuống khay.
+- Mọi phiên màn hình: phím tắt cả cửa sổ khai báo ở `gpui_ui/shortcuts.rs`; lớp nổi thêm vào `Shell::overlay` (Esc và thứ tự vẽ theo `OverlayStack`); thông báo đi qua `gpui_ui/toasts.rs`. Phím ghi sai làm ứng dụng sập khi mở, `tests/gpui_shell.rs` bắt được lỗi này.
+- S4: thông báo nằm thấp hơn khi đã đăng nhập (cách mép trên 112 trên Windows, 80 nơi khác) và xuống góc dưới ở trang Ghi chú, Công việc (S8).
+- Khi có nút đầu tiên trên thông báo ("Thử lại", "Hoàn tác", "Mở thư mục"): thay `Infallible` trong `gpui_ui/toasts.rs` bằng kiểu hành động.
+- CI chỉ tự chạy với `main`; trước mỗi bản beta phải chạy tay workflow `CI` trên nhánh tích hợp để có kết quả Windows và Ubuntu.
+- S3, khi có ô nhập đầu tiên: Esc trong lúc bộ gõ đang ghép chữ không được đóng lớp nổi.
+- S3: khoá ứng dụng phải chặn phím tắt và ẩn các lớp nổi, thông báo theo cài đặt.
 - S3, S4, S9: thanh tiêu đề GPUI còn thiếu nút khoá (S3), tên người dùng và nút "Xem lịch sử đã lưu" (S4), nút cập nhật (S9.4).
 - S4: số tin chưa đọc trên biểu tượng khay Linux và biểu tượng thanh tác vụ, thông báo từ khay Windows.
 - S9.1: đang gọi thì nút đóng chỉ thu nhỏ cửa sổ (Windows) và thoát hẳn thì kết thúc cuộc gọi trước.

@@ -49,6 +49,21 @@ impl OverlayStack {
         }
     }
 
+    /// Put `overlay` on top, unless it is open already.
+    pub fn open(&mut self, overlay: Overlay) {
+        if !self.contains(overlay) {
+            self.order.push(overlay);
+        }
+    }
+
+    pub fn close(&mut self, overlay: Overlay) {
+        self.order.retain(|o| *o != overlay);
+    }
+
+    pub fn contains(&self, overlay: Overlay) -> bool {
+        self.order.contains(&overlay)
+    }
+
     /// Overlay that Esc closes now.
     pub fn top(&self) -> Option<Overlay> {
         self.order.last().copied()

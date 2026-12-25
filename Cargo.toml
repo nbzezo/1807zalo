@@ -165,6 +165,8 @@ default = ["ui-egui"]
 ui-egui = ["dep:eframe", "dep:egui"]
 # The GPUI desktop window that replaces egui (docs/adr/0005-gpui-frontend.md). Not usable yet.
 ui-gpui = ["dep:gpui", "dep:gpui-component", "dep:gpui_platform_linux", "dep:gpui_platform_windows", "dep:raw-window-handle", "dep:x11rb"]
+# Window tests of the GPUI frontend, without a display: `cargo test --features gpui-tests`.
+gpui-tests = ["ui-gpui", "gpui/test-support"]
 wasm-zproto = ["dep:wasmtime"]
 
 [profile.release]

@@ -39,7 +39,7 @@ Measured on 2026-12-25 with a throwaway spike (a window with a label, a `gpui-co
 
 | Question | Result |
 | :--- | :--- |
-| Builds on Linux x86_64 | Yes. Needs Rust newer than 1.97 (`gpui` 0.3.0 uses `std::mem::DropGuard`; 1.97.0 fails, 1.101.0 builds) and the `libxkbcommon-dev` and `libxkbcommon-x11-dev` packages, which CI does not install today. |
+| Builds on Linux x86_64 | Yes. Needs Rust newer than 1.97 (`gpui` 0.3.0 uses `std::mem::DropGuard`; 1.97.0 fails, 1.101.0 builds) and the `libxkbcommon-dev` and `libxkbcommon-x11-dev` packages; the CI job for GPUI installs them. |
 | Runs without a hardware GPU on Linux | Yes, under Xvfb with Mesa's software Vulkan driver. Vietnamese text with stacked diacritics renders correctly and typed text reaches the input. |
 | Binary size on Linux, stripped | Bare GPUI window: 28.7 MB. With `gpui-component`: 39.3 MB (60.1 MB unstripped). Dropping the bundled icon assets does not change it. The egui app was recorded at about 17.2 MB stripped in `docs/KE_HOACH_UI_UX.md`, an older figure, so treat the ratio as indicative only. The shipped Windows executable keeps its symbols and is 84 MB in v0.28.1 (37 MB as an installer). Windows uses DirectX 11 instead of `wgpu` and is measured below. |
 | Memory and CPU on Linux, software rendering | 155 MB resident for the spike window; 0.5 s of CPU in 20 s with a focused input (blinking caret). Software rendering inflates both, so these are upper bounds, not a comparison with egui. |

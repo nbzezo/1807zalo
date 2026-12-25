@@ -8,10 +8,11 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     canvas, div, img, outline, point, px, size, AnyElement, App, BorderStyle, Bounds, ClickEvent, Decorations,
     DispatchPhase, Entity, Hsla, Image, ImageFormat, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
-    ParentElement, PathBuilder, Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
+    ParentElement, Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
     WindowControlArea,
 };
 
+use super::components::paint::line;
 use super::components::press::{ClickHandler, Press};
 use super::main_window;
 use super::text::{icon, TextRoleExt};
@@ -89,15 +90,7 @@ fn drag_area(pal: &Palette, window: &mut Window, cx: &mut App) -> impl IntoEleme
         .h_full()
         .pl(pt(12.0))
         .child(img(LOGO.clone()).flex_none().size(pt(20.0)))
-        .child(
-            div()
-                .pl(pt(14.0))
-                .flex_none()
-                .role_text(TextRole::Body)
-                .strong()
-                .text_color(pal.text_primary)
-                .child("1807zalo"),
-        )
+        .child(div().pl(pt(14.0)).flex_none().role_text(TextRole::Body).text_color(pal.text_primary).child("1807zalo"))
         .when(!compact, |area| {
             area.child(
                 div()
@@ -242,17 +235,6 @@ fn glyph(area: WindowControlArea, maximized: bool) -> impl IntoElement {
         }
     };
     canvas(|_, _, _| (), paint).size_full()
-}
-
-fn line(points: &[Point<Pixels>], width: Pixels, color: Hsla, window: &mut Window) {
-    let mut path = PathBuilder::stroke(width);
-    if let Some((first, rest)) = points.split_first() {
-        path.move_to(*first);
-        rest.iter().for_each(|point| path.line_to(*point));
-    }
-    if let Ok(path) = path.build() {
-        window.paint_path(path, color);
-    }
 }
 
 /// Outline whose stroke straddles the square's edge.
