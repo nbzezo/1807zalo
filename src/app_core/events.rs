@@ -815,6 +815,11 @@ pub enum GuiEvent {
         thread_id: String,
         account_uin: String,
     },
+    /// Every stored message of a 1-1 thread was delivered; nothing older is on this machine.
+    HistoryLocalEnd {
+        thread_id: String,
+        account_uin: String,
+    },
     /// Worker finished a `LoadGroupHistory` request; `completed` is false on retryable error/drop.
     HistoryLoadFinished {
         thread_id: String,

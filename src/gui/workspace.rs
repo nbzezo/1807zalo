@@ -3775,6 +3775,7 @@ impl ZaloGuiApp {
                                             }
                                             if should_sync {
                                                 self.acct.thread_data.history_reached_start.remove(d_id.as_str());
+                                                self.acct.thread_data.history_local_end.remove(d_id.as_str());
                                                 self.acct.thread_data.hydrated_threads.remove(d_id.as_str());
                                                 self.acct.thread_data.hydrating_threads.remove(d_id.as_str());
                                                 if let Some(tx) = WORKER_TX.get() {
@@ -3818,6 +3819,7 @@ impl ZaloGuiApp {
                                             .clicked()
                                         {
                                             self.acct.thread_data.history_reached_start.remove(d_id.as_str());
+                                            self.acct.thread_data.history_local_end.remove(d_id.as_str());
                                             self.acct.thread_data.hydrated_threads.remove(d_id.as_str());
                                             self.acct.thread_data.hydrating_threads.remove(d_id.as_str());
                                             if let Some(tx) = WORKER_TX.get() {
@@ -7556,6 +7558,7 @@ impl ZaloGuiApp {
                     let mut poll_actions: Vec<(String, PollCardAction)> = Vec::new();
                     let mut poll_fetches: Vec<PollPlace> = Vec::new();
                     let mut load_older_clicked = false;
+                    let mut open_sync_settings = false;
                     let mut custom_toast: Option<String> = None;
                     // each frame, so a 2 000-message group re-laid out 2 000 galleys per repaint.
                     // "Tải thêm tin nhắn cũ" widens the window before asking the server.
@@ -7715,6 +7718,22 @@ impl ZaloGuiApp {
                                                         );
                                                         ui.add_space(8.0);
                                                     });
+                                                } else if !has_more_in_memory && self.acct.thread_data.history_local_end.contains(&thread_id) {
+                                                    ui.vertical_centered(|ui| {
+                                                        ui.add_space(8.0);
+                                                        ui.label(
+                                                            RichText::new("— Đã hết tin nhắn lưu trên máy —")
+                                                                .role(TextRole::Caption)
+                                                                .color(pal.text_muted),
+                                                        );
+                                                        if ui
+                                                            .link(RichText::new("Lấy tin cũ hơn từ điện thoại hoặc Zalo PC").role(TextRole::Caption))
+                                                            .clicked()
+                                                        {
+                                                            open_sync_settings = true;
+                                                        }
+                                                        ui.add_space(8.0);
+                                                    });
                                                 } else {
                                                     let loading = !has_more_in_memory
                                                         && self.acct.thread_data.hydrating_threads.contains(&thread_id);
@@ -7735,7 +7754,7 @@ impl ZaloGuiApp {
                                                             .add(hist_btn)
                                                             .on_hover_cursor(CursorIcon::PointingHand)
                                                             .on_hover_text_named(
-                                                                "Đồng bộ thêm lịch sử tin nhắn cũ từ máy chủ Zalo",
+                                                                "Hiện thêm tin cũ đã lưu trên máy; hết thì tải từ Zalo",
                                                             )
                                                             .clicked()
                                                         {
@@ -8240,6 +8259,10 @@ impl ZaloGuiApp {
                             jump.scroll_pending = false;
                         }
                     }
+                    if open_sync_settings {
+                        self.settings_modal_open = true;
+                        self.settings_tab = SettingsTab::Sync;
+                    }
                     if widen_window {
                         self.chat_render_window.1 += CHAT_RENDER_STEP;
                     }
@@ -8249,7 +8272,7 @@ impl ZaloGuiApp {
                     } else if load_older_clicked {
                         self.load_older_page(&thread_id, is_group);
                         if !self.reads_stored_history() {
-                            self.show_toast("Đang kiểm tra tin nhắn cũ từ máy chủ Zalo…");
+                            self.show_toast("Đang tải tin nhắn cũ…");
                         }
                     }
                     if !selection_toggles.is_empty() {
@@ -10765,7 +10788,7 @@ impl ZaloGuiApp {
             viewport_h,
             reading,
             more_in_memory: have > self.chat_render_window.1,
-            reached_start: data.history_reached_start.contains(thread_id),
+            reached_start: data.history_reached_start.contains(thread_id) || data.history_local_end.contains(thread_id),
             loading: data.hydrating_threads.contains(thread_id),
             have,
         })

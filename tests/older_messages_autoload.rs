@@ -1,6 +1,6 @@
 //! Older messages load by themselves when the reader nears the top of the chat.
 
-use zalo_rust::history_sync::{AutoOlder, OlderStep, OlderView, OLDER_REACH};
+use zalo_rust::history_sync::{is_local_history_end, AutoOlder, OlderStep, OlderView, OLDER_REACH};
 
 const VIEW: OlderView<'static> = OlderView {
     thread_id: "g1",
@@ -49,4 +49,12 @@ fn a_load_that_brought_nothing_is_not_repeated() {
 fn the_beginning_of_the_conversation_ends_the_loading() {
     let mut older = AutoOlder::default();
     assert_eq!(older.step(OlderView { reached_start: true, ..VIEW }), OlderStep::Nothing);
+}
+
+#[test]
+fn only_a_complete_read_of_a_direct_chat_ends_the_local_history() {
+    assert!(is_local_history_end(false, true, true));
+    assert!(!is_local_history_end(true, true, true), "the server still has a group's older messages");
+    assert!(!is_local_history_end(false, false, true), "a failed load proves nothing");
+    assert!(!is_local_history_end(false, true, false), "older rows are still stored");
 }

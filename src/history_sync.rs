@@ -910,6 +910,13 @@ pub fn decide_history_load_outcome(
     HistoryLoadOutcome::Silent
 }
 
+/// Whether a finished load proves the reader has every message this machine can offer.
+///
+/// Only 1-1 chats end here: groups and the My Cloud chat keep paging from the server.
+pub fn is_local_history_end(is_cloud_backed: bool, completed: bool, db_reached_start: bool) -> bool {
+    !is_cloud_backed && completed && db_reached_start
+}
+
 /// Returns `true` when selecting a thread should trigger a one-shot hydration from SQLite
 /// (and cloud for groups / Cloud của tôi).
 ///

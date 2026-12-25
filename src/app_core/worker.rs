@@ -11260,7 +11260,7 @@ async fn load_group_history(cx: &mut WorkerCtx, group_id: String, is_group: bool
                                     crate::history_sync::HistoryLoadOutcome::DirectChatLocalExhausted => {
                                         let _ = gui_tx_clone.send(
                                             GuiEvent::HistoryStatusUpdate {
-                                                text: "ℹ️ Đã hiển thị toàn bộ tin nhắn 1-1 đã lưu trên máy. Dùng 'Đồng bộ tin nhắn từ điện thoại' trong Cài đặt để lấy thêm tin cũ."
+                                                text: "ℹ️ Đã hiển thị toàn bộ tin nhắn 1-1 đã lưu trên máy. Tin cũ hơn: đồng bộ từ điện thoại hoặc nhập từ Zalo PC trong Cài đặt."
                                                     .into(),
                                                 account_uin: uin.clone(),
                                             },
@@ -11268,6 +11268,16 @@ async fn load_group_history(cx: &mut WorkerCtx, group_id: String, is_group: bool
                                     }
                                     crate::history_sync::HistoryLoadOutcome::Silent => {}
                                 }
+                            }
+                            if crate::history_sync::is_local_history_end(
+                                is_cloud_backed,
+                                completed_ok,
+                                read_page.reached_start,
+                            ) {
+                                let _ = gui_tx_clone.send(GuiEvent::HistoryLocalEnd {
+                                    thread_id: group_id.clone(),
+                                    account_uin: uin.clone(),
+                                });
                             }
                             let _ = gui_tx_clone.send(
                                 GuiEvent::HistoryLoadFinished {

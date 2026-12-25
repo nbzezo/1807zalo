@@ -2785,6 +2785,7 @@ impl ZaloGuiApp {
             self.acct.thread_data.local_history_failed = false;
             self.acct.thread_data.hydrated_threads.clear();
             self.acct.thread_data.history_reached_start.clear();
+            self.acct.thread_data.history_local_end.clear();
             self.persist_threads_async();
         }
         self.show_toast(format!(

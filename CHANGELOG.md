@@ -13,6 +13,17 @@ Bản thử nghiệm đầu tiên của đợt thay nền giao diện. Màn hìn
 
 - **Tách phần xử lý khỏi phần vẽ màn hình**: Tin nhắn, đồng bộ, cuộc gọi, ảnh, bảng màu và quy tắc giao diện nay chạy độc lập với thư viện đồ họa, để chuẩn bị cho giao diện mới. Dữ liệu và phiên đăng nhập không đổi định dạng.
 
+## [0.28.4] - 2026-12-25
+
+### Cải tiến
+
+- **Biết khi nào đã hết tin lưu trên máy**: Trong chat 1-1, khi đã hiện mọi tin có trên máy, đầu hội thoại ghi rõ điều đó và có lối tắt để lấy tin cũ hơn từ điện thoại hoặc Zalo PC.
+- **Nút "Tải thêm tin nhắn cũ" giải thích đúng hơn**: Chú thích nay nói rõ ứng dụng đọc tin trên máy trước, hết mới tải từ Zalo.
+
+### Sửa lỗi
+
+- **Mất một đoạn tin nhắn khi bấm "Tải thêm tin nhắn cũ"**: Sau khi chuyển sang hội thoại khác rồi quay lại, nút này có thể nhảy qua một đoạn ở giữa dù tin vẫn còn trên máy. Nay tin được tải lại liền mạch.
+
 ## [0.28.3] - 2026-12-25
 
 ### Sửa lỗi

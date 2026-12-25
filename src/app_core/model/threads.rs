@@ -68,6 +68,9 @@ pub struct ThreadDataState {
     /// Rich corner notification popup for incoming messages
     pub incoming_popup: Option<IncomingPopupState>,
     pub history_reached_start: HashSet<String>,
+    /// 1-1 threads whose every stored message is loaded. Older ones exist only on the phone or
+    /// in a Zalo PC backup, so asking the server again cannot bring them.
+    pub history_local_end: HashSet<String>,
     /// Threads whose initial auto-hydration completed successfully; prevents repeated SQLite/HTTP work on 1-1 DMs.
     pub hydrated_threads: HashSet<String>,
     /// Threads with an in-flight auto-hydration request awaiting worker completion.
