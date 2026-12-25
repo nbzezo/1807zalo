@@ -1,7 +1,9 @@
 //! State and rules of the screens, one module per area. A frontend draws them and passes on input.
 
+pub mod delivery;
 pub mod inbox;
 pub mod lock;
 pub mod login;
+pub mod messages;
 pub mod stored_list;
 pub mod threads;

@@ -21,6 +21,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S4.1 | Trạng thái hội thoại, cách lọc, sắp xếp và tìm trong danh sách vào lõi dùng chung, egui dùng luôn | Xong 25/12/2026 |
 | S4.2 | Khung ba cột, thanh điều hướng và danh sách hội thoại trên GPUI | Xong 25/12/2026 |
 | S4.3 | Menu chuột phải trên danh sách, chuyển nhanh Ctrl+K, hộp nhập PIN, nút "Xem lịch sử đã lưu", tốc độ cuộn theo Cài đặt trên GPUI | Xong 25/12/2026 |
+| S5.1 | Gộp tin mới, số chưa đọc, thông báo, cảm xúc, thu hồi, sửa, xoá, đã xem, đang gõ và đọc tin đã lưu vào lõi dùng chung, egui dùng luôn | Xong 25/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -64,7 +65,7 @@ Ghi nhớ cho phiên sau:
 - S7: từ màn hình chính còn thiếu menu tài khoản, đồng bộ, cài đặt, tra số điện thoại, quản lý thư mục và phân loại (`WorkspaceEvent::Missing`). S8: số việc quá hạn trên nút Công việc.
 - `InputState::set_value` không phát `InputEvent::Change`; muốn theo dõi chữ trong ô nhập thì `observe` rồi so chữ, như `Workspace`.
 - S10: khi mở rộng từ khung hẹp, egui trên Windows kéo cửa sổ vào trong màn hình nếu tràn mép; GPUI mới chỉ đổi kích thước.
-- S5.1: việc gộp tin mới vào danh sách (`merge_thread_batch` trong `src/gui.rs`) còn lẫn với thông báo, khay và ảnh của egui; dời cùng trạng thái tin nhắn.
+- S5: GPUI nhận tin bằng `ThreadDataState::merge_batch` (`app_core/model/delivery.rs`) và các hàm trong `app_core/model/messages.rs`; việc còn lại sau khi gộp nằm trong `Merged`. Trước khi nhận tin thật phải dời nốt khỏi `src/gui.rs`: bước bỏ gói tin của tài khoản hoặc lượt cũ (`handle_events`), lọc tin đã xoá (`drop_tombstoned`, `active_tombstones`), giữ hội thoại đang chờ xoá (`without_pending_deletes`) và ghi xuống máy (`persist_planned`).
 - S6: Esc trong lúc bộ gõ đang ghép chữ không được đóng lớp nổi.
 - S7: phần nhập mật mã trong Cài đặt vẫn ở `AppLockUiState` của egui; nút khoá trên thanh tiêu đề GPUI mới chỉ khoá, chưa mở được hộp thoại đặt mật mã.
 - S5: bỏ chế độ chỉ đăng nhập của worker thì `Shell` phải xử lý thêm lời mời khôi phục bản sao lưu sau khi đăng nhập (`OfferRestore`).

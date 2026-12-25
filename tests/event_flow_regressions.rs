@@ -31,7 +31,7 @@ fn windows_quit_flush_stops_the_drain_but_still_records_the_frame() {
 fn tray_parked_reaction_alert_skips_the_banners() {
     let gui = read_src("src/gui.rs");
     let reactions = between(&gui, "    fn apply_reaction_events(", "\n    }\n");
-    let parked = between(reactions, "if self.is_parked_in_windows_tray() {", "\n            }");
+    let parked = between(reactions, "if parked {", "\n            }");
     assert!(parked.contains("self.notify_windows_tray_with_body(\"Bạn có lượt bày tỏ cảm xúc mới\");\n                return;"), "{parked}");
     let arm = between(&gui, "GuiEvent::ReactionEventsReceived(events) => {", "\n            }");
     assert!(arm.trim_end().ends_with("self.apply_reaction_events(ctx, events);"), "the call is the whole arm, so `return` ends only this event");

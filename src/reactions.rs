@@ -213,8 +213,14 @@ static BANNER_SAVED_GEN: std::sync::LazyLock<
 
 /// Take the next save generation. Call it where the state is produced (the UI thread), so the
 /// generation order matches the state order.
-pub fn next_banner_save_generation() -> u64 {
+fn next_banner_save_generation() -> u64 {
     BANNER_SAVE_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
+/// Write the banner progress of an account on a thread of its own.
+pub fn save_banner_mark_later(uin: &str, state: BannerMark) {
+    let (uin, generation) = (uin.to_owned(), next_banner_save_generation());
+    std::thread::spawn(move || save_banner_mark(&uin, &state, generation));
 }
 
 /// `true` (and records it) when `generation` is newer than the last one written for `uin`.
@@ -233,7 +239,7 @@ fn claim_banner_write(
 
 /// Persist the progress. Callers run this off the UI thread; an older `generation` that
 /// finishes after a newer one is dropped, so a lower mark never replaces a higher one.
-pub fn save_banner_mark(uin: &str, state: &BannerMark, generation: u64) {
+fn save_banner_mark(uin: &str, state: &BannerMark, generation: u64) {
     let Some(path) = banner_mark_path(uin) else {
         return;
     };
