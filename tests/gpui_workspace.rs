@@ -16,7 +16,9 @@ use zalo_rust::app_core::model::lock::LockModel;
 use zalo_rust::app_core::model::stored_list::{Account, StoredList};
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::app_lock::{create_hidden_pin_digest, AppLockConfig, PasscodeMode};
-use zalo_rust::chat::{ArchivedChatItem, ChatMessage, MediaGroupLayout, MuteControlEvent, SeenEvent, Thread};
+use zalo_rust::chat::{
+    ArchivedChatItem, ChatMessage, MediaGroupLayout, MuteControlEvent, SeenEvent, Thread, TypingEvent,
+};
 use zalo_rust::gpui_ui::bridge::event_channel;
 use zalo_rust::gpui_ui::shell::{Shell, Start};
 use zalo_rust::gpui_ui::shortcuts::{
@@ -427,7 +429,7 @@ fn escape_closes_the_second_menu_before_the_first(cx: &mut TestAppContext) {
     app.type_search("an");
     app.right_click(330.0, 206.0);
     app.keys("down down right escape up enter");
-    assert_eq!(app.toasts(), ["Màn hình này chưa có trên giao diện mới"], "back on the first row of the menu");
+    assert_eq!(app.toasts(), ["📌 Đã ghim hội thoại"], "back on the first row of the menu");
     assert_eq!(app.listed(), ["An"], "the search is still there");
     app.right_click(330.0, 206.0);
     app.keys("escape");
@@ -1665,4 +1667,70 @@ fn a_login_that_ends_before_the_list_came_leads_to_the_login_screen(cx: &mut Tes
     app.cx.update(|window, cx| app.shell.update(cx, |shell, cx| shell.show_history(window, cx)));
     app.cx.run_until_parked();
     assert_eq!(app.listed().len(), 3, "the list that came for that login can still be read");
+}
+
+#[gpui::test]
+fn who_types_shows_below_the_messages_until_the_message_comes(cx: &mut TestAppContext) {
+    let mut app = open(Some(account(UIN)), AppSettings::default(), cx);
+    app.send(list(UIN));
+    app.send_messages("101", (0..30).map(message).collect());
+    let typing = |app: &App| app.read(|workspace, _| workspace.typing());
+    assert_eq!(typing(&app), None);
+    let event = TypingEvent { thread_id: "101".into(), uid: "101".into(), is_typing: true };
+    app.send(GuiEvent::TypingEventsReceived {
+        origin: AccountStamp::new(UIN.to_owned(), account_epoch()),
+        events: vec![event],
+    });
+    app.settle();
+    assert_eq!(typing(&app).as_deref(), Some("An"));
+    assert!(app.reading().0 <= 1.0, "the end stays in view");
+    let mut update = thread("101", "An", 500);
+    update.messages = vec![message(101)];
+    app.send(GuiEvent::LiveThreadsUpdated { account: UIN.into(), epoch: account_epoch(), threads: vec![update] });
+    assert_eq!(typing(&app), None);
+    assert!(app.reading().0 > 1.0, "the list is on its way to the new message");
+    app.settle();
+    assert_eq!(app.reading(), (0.0, 31, 0));
+}
+
+#[gpui::test]
+fn turning_the_wheel_down_does_not_stop_the_way_to_a_new_message(cx: &mut TestAppContext) {
+    let mut app = open(Some(account(UIN)), AppSettings::default(), cx);
+    app.send(list(UIN));
+    app.send_messages("101", (0..30).map(message).collect());
+    app.settle();
+    let news = |app: &mut App, id| {
+        let mut update = thread("101", "An", 500);
+        update.messages = vec![message(id)];
+        app.send(GuiEvent::LiveThreadsUpdated { account: UIN.into(), epoch: account_epoch(), threads: vec![update] });
+        assert!(app.reading().0 > 1.0, "the list is on its way");
+    };
+    news(&mut app, 101);
+    app.scroll_messages(-3.0);
+    app.settle();
+    assert_eq!(app.reading(), (0.0, 31, 0));
+    news(&mut app, 103);
+    app.scroll_messages(200.0);
+    app.settle();
+    assert!(app.reading().0 > 1.0, "turning it up does");
+}
+
+#[gpui::test]
+fn who_types_is_forgotten_in_time_without_animations(cx: &mut TestAppContext) {
+    let mut app = open(Some(account(UIN)), settings(serde_json::json!({ "animations_enabled": false })), cx);
+    app.send(list(UIN));
+    app.send_messages("101", (0..3).map(message).collect());
+    let types = |app: &mut App, id: &str| {
+        let event = TypingEvent { thread_id: id.into(), uid: id.into(), is_typing: true };
+        let origin = AccountStamp::new(UIN.to_owned(), account_epoch());
+        app.send(GuiEvent::TypingEventsReceived { origin, events: vec![event] });
+    };
+    let typing = |app: &App| app.read(|workspace, _| workspace.typing());
+    types(&mut app, "101");
+    app.cx.executor().advance_clock(std::time::Duration::from_secs(3));
+    types(&mut app, "102");
+    assert_eq!(typing(&app).as_deref(), Some("An"));
+    app.cx.executor().advance_clock(std::time::Duration::from_millis(3100));
+    app.cx.run_until_parked();
+    assert_eq!(typing(&app), None, "another conversation does not make it stay");
 }

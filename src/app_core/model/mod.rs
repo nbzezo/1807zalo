@@ -9,5 +9,6 @@ pub mod login;
 pub mod messages;
 pub mod phone_sync;
 pub mod stored_list;
+pub mod thread_actions;
 pub mod threads;
 pub mod translations;

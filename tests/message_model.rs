@@ -7,9 +7,10 @@ use std::time::Instant;
 
 use zalo_rust::app_core::model::delivery::{Delivery, Merged, ParkedAlerts, Reader};
 use zalo_rust::app_core::model::messages::{apply_mute_events, apply_mute_snapshot, EditedMessage};
+use zalo_rust::app_core::model::thread_actions::{hide_thread, mute_thread, open_after_hiding, pin_thread};
 use zalo_rust::app_core::model::threads::ThreadDataState;
 use zalo_rust::app_core::settings::AppSettings;
-use zalo_rust::chat::{ChatMessage, MuteControlEvent, SeenEvent, Thread, TypingEvent};
+use zalo_rust::chat::{ChatMessage, LinkMetadata, MuteControlEvent, SeenEvent, Thread, TypingEvent};
 use zalo_rust::message_model::{DeliveryState, MessageKind};
 use zalo_rust::reactions::ReactionEvent;
 
@@ -510,4 +511,61 @@ fn a_message_is_announced_once_while_the_window_is_in_the_tray() {
     assert!(parked.record(UIN, "1", &[old.clone(), new.clone()], "100"));
     assert!(!parked.record(UIN, "1", &[old, new.clone()], "100"), "a replay");
     assert!(!ParkedAlerts::since(NOW).record(UIN, "1", &[new], "101"), "already read");
+}
+
+#[test]
+fn the_page_of_a_link_fills_only_what_its_cards_lack() {
+    const URL: &str = "https://example.com/bai";
+    let mut data = ThreadDataState::default();
+    let known = ChatMessage {
+        link_url: Some(URL.into()),
+        link_title: Some("Đã có".into()),
+        link_thumb: Some("https://a.zpcloud.zdn.vn/cu.jpg".into()),
+        ..message("2", "xem này", 2_000_000)
+    };
+    data.threads = vec![
+        thread("1", "An", vec![message("1", URL, 1_000_000), known]),
+        thread("2", "Bình", vec![message("3", "không có gì", 1_000_000)]),
+    ];
+    let page = LinkMetadata {
+        url: URL.into(),
+        title: "Bài mới".into(),
+        thumb: "https://example.com/moi.jpg".into(),
+        ..Default::default()
+    };
+    assert!(data.take_link_preview(&page, |_| true).contains("1"));
+    let [first, second] = &data.threads[0].messages[..] else { panic!() };
+    assert_eq!((first.link_url.as_deref(), first.link_title.as_deref()), (Some(URL), Some("Bài mới")));
+    assert_eq!(second.link_title.as_deref(), Some("Đã có"));
+    assert_eq!(second.link_thumb.as_deref(), Some("https://a.zpcloud.zdn.vn/cu.jpg"), "it still loads");
+    assert_eq!(data.take_link_preview(&page, |_| false), HashSet::from(["1".to_owned()]));
+    assert_eq!(data.threads[0].messages[1].link_thumb.as_deref(), Some("https://example.com/moi.jpg"));
+    assert!(data.take_link_preview(&page, |_| false).is_empty(), "nothing left to fill");
+}
+
+#[test]
+fn the_menu_pins_mutes_and_hides_a_conversation() {
+    let mut f = Fixture::new();
+    let (settings, threads) = (&mut f.settings, &mut f.data.threads);
+    pin_thread(settings, threads, "1", true);
+    pin_thread(settings, threads, "1", true);
+    assert_eq!(settings.pinned_threads, ["1"]);
+    assert!(threads[0].presentation.pinned);
+    pin_thread(settings, threads, "1", false);
+    assert!(settings.pinned_threads.is_empty() && !threads[0].presentation.pinned);
+
+    let of = ("1", threads[0].is_group);
+    assert_eq!(mute_thread(settings, threads, of, Some(3600), 1000), 3600);
+    assert_eq!((threads[0].unread.muted, threads[0].unread.muted_until), (true, Some(4600)));
+    assert_eq!(mute_thread(settings, threads, of, Some(-1), 1000), -1);
+    assert_eq!((threads[0].unread.muted, threads[0].unread.muted_until), (true, None));
+    mute_thread(settings, threads, of, None, 1000);
+    assert!(!threads[0].unread.muted && !threads[0].presentation.muted);
+
+    let mut unlocked = HashSet::from(["1".to_owned()]);
+    hide_thread(settings, threads, &mut unlocked, "1", true);
+    assert!(settings.hidden_threads.contains("1") && threads[0].presentation.hidden && unlocked.is_empty());
+    assert_eq!(open_after_hiding(settings, threads, "1"), Some(1));
+    hide_thread(settings, threads, &mut unlocked, "1", false);
+    assert!(settings.hidden_threads.is_empty() && !threads[0].presentation.hidden);
 }

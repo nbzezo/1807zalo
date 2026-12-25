@@ -121,6 +121,14 @@ impl Workspace {
         let radius = density.sidebar_avatar_radius(shape.rail);
         let around = if selected { row_pal.bg_selected } else { row_pal.bg_sidebar };
         let online = !thread.is_group && self.data.user_online_map.get(&thread.id).is_some_and(|(online, _)| *online);
+        let locked = {
+            let settings = self.settings.read(cx);
+            !self.list.pin_entered && is_hidden_locked(settings, &self.unlocked, &thread.id, thread.presentation.hidden)
+        };
+        let typing = (!locked && self.settings.read(cx).show_typing_indicator)
+            .then(|| self.data.typing.label(&thread.id, thread.is_group, cx.background_executor().now()))
+            .flatten();
+        let badge = typing.is_some().then(|| self.typing_badge(radius, around, cx));
         let picture = avatar_box(shape.rail, radius)
             .child(photo(&thread.name, thread.is_group, thread.avatar.as_deref(), 2.0 * radius, cx))
             .when(shape.rail && unread > 0, |el| {
@@ -131,21 +139,15 @@ impl Workspace {
                 let at = radius * 1.71;
                 el.child(dot_at(at, at, 6.0, around)).child(dot_at(at, at, 4.0, row_pal.accent_online))
             })
+            .children(badge)
             .when(reactions > 0, |el| {
                 let dot = dot_at(radius * 1.71, radius * 0.29, 5.5, solid(fixed::REACTION_PINK));
                 el.child(dot.text_color(white()).child(icon(lucide::HEART, 7.0)))
             });
 
         let time = row_time(thread.messages.last().map_or(0, |m| m.ts), unix_now(), &thread.time);
-        let locked = {
-            let settings = self.settings.read(cx);
-            !self.list.pin_entered && is_hidden_locked(settings, &self.unlocked, &thread.id, thread.presentation.hidden)
-        };
-        let typing = (!locked && self.settings.read(cx).show_typing_indicator)
-            .then(|| self.data.typing.label(&thread.id, cx.background_executor().now()))
-            .flatten();
-        let is_typing = typing.is_some();
-        let (call, preview) = row_preview(thread, locked, typing);
+        let (call, preview) = row_preview(thread, locked);
+        let said = typing.as_deref().unwrap_or(&preview);
         let labels = self.labels_of(&thread.id);
         let label_names = labels.iter().map(|label| label.name.as_str()).collect::<Vec<_>>().join(", ");
         let mut hints = Vec::new();
@@ -161,7 +163,7 @@ impl Workspace {
             });
         }
         let hint = (!hints.is_empty()).then(|| hints.join("\n").into());
-        let (said_time, said_preview) = if shape.rail { ("", "") } else { (time.as_str(), preview.as_str()) };
+        let (said_time, said_preview) = if shape.rail { ("", "") } else { (time.as_str(), said) };
         let name = accessible_row_label(&thread.name, thread.is_group, unread, said_time, said_preview);
         let id = format!("thread-{}", thread.id);
         let height = density.sidebar_row_height(shape.rail);
@@ -230,11 +232,7 @@ impl Workspace {
         let taken =
             if unread > 0 { unread_width + 2.0 } else { 0.0 } + if reactions > 0 { reaction_width + 6.0 } else { 0.0 };
         let drafted = self.drafts.contains(&thread.id);
-        let ink = match (is_typing, unread > 0) {
-            (true, _) => row_pal.primary_text,
-            (false, true) => row_pal.text_primary,
-            (false, false) => row_pal.text_secondary,
-        };
+        let ink = if unread > 0 { row_pal.text_primary } else { row_pal.text_secondary };
         let mut preview_left = 58.0 + labels_width;
         if let Some(video) = call {
             let place = div().absolute().left(pt(preview_left + 6.0 - 6.25)).top(pt(top + 40.5 - 6.25));

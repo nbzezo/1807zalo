@@ -190,6 +190,8 @@ impl Workspace {
         let unsettled =
             matches!(msg.delivery, DeliveryState::Pending | DeliveryState::Failed | DeliveryState::DeliveryUnknown);
         let note = ((time || (out && unsettled)) && !is_call && !bare).then(|| time_note(msg, shape.latest, &pal));
+        let strength = self.chat.receipt_strength(self.motion(cx), cx.background_executor().now());
+        let note = note.map(|(note, color)| (note, if shape.latest { color.opacity(strength) } else { color }));
         let small = type_scale::size(TextRole::Caption);
         let note_width = note.as_ref().map(|(note, _)| text_width(note.clone(), small, window).ceil() + TIME_GAP);
 

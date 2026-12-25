@@ -21,7 +21,7 @@ use super::shortcuts::{
 use super::theme::{self, palette};
 use super::title_bar::TitleBar;
 use super::toasts::Toasts;
-use super::views::hidden_pin::{HiddenPin, HiddenPinEvent};
+use super::views::hidden_pin::{HiddenPin, HiddenPinEvent, PinFor};
 use super::views::incoming::Seat;
 use super::views::lock::{LockEvent, LockView};
 use super::views::login::{LoginEvent, LoginView};
@@ -205,7 +205,8 @@ impl Shell {
             WorkspaceEvent::Told(text) => shell.toast(text.clone(), ToastKind::Info, cx),
             WorkspaceEvent::Warned(text) => shell.toast(*text, ToastKind::Warning, cx),
             WorkspaceEvent::Failed(text) => shell.toast(text.clone(), ToastKind::Error, cx),
-            WorkspaceEvent::AskPin(id) => shell.ask_pin(id.clone(), window, cx),
+            WorkspaceEvent::AskPin(id) => shell.ask_pin(id.clone(), PinFor::Opening, window, cx),
+            WorkspaceEvent::AskPinToShow(id) => shell.ask_pin(id.clone(), PinFor::Showing, window, cx),
         })
         .detach();
         self.workspace = Some(workspace);
@@ -594,12 +595,15 @@ impl Shell {
         cx.notify();
     }
 
-    fn ask_pin(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask_pin(&mut self, id: String, reason: PinFor, window: &mut Window, cx: &mut Context<Self>) {
         let settings = self.settings.clone();
-        let ask = cx.new(|cx| HiddenPin::new(id, settings, window, cx));
-        cx.subscribe_in(&ask, window, |shell, _, event, window, cx| {
+        let ask = cx.new(|cx| HiddenPin::new(id, reason, settings, window, cx));
+        cx.subscribe_in(&ask, window, move |shell, _, event, window, cx| {
             shell.close_overlay(Overlay::HiddenPin, window, cx);
             match event {
+                HiddenPinEvent::Unlocked(id) if reason == PinFor::Showing => {
+                    shell.on_workspace(cx, |workspace, cx| workspace.hide(id, false, cx));
+                }
                 HiddenPinEvent::Unlocked(id) => {
                     shell.on_workspace(cx, |workspace, cx| workspace.unlock_thread(id.clone(), cx));
                 }
@@ -782,6 +786,8 @@ pub(super) fn is_dark(settings: &AppSettings, system: WindowAppearance) -> bool 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locked = self.is_locked(cx);
+        let signed_in = self.login.is_none() && self.workspace.is_some();
+        self.toasts.update(cx, |toasts, _| toasts.signed_in = signed_in);
         let screen = match &self.login {
             _ if locked => self.lock.clone().into_any_element(),
             Some(login) => login.clone().into_any_element(),

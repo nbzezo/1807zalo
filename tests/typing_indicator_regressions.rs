@@ -48,9 +48,12 @@ fn indicator_expires_and_stops_on_request() {
     let now = Instant::now();
     let mut state = TypingState::default();
     state.apply(event("1", "1", true), Some("An".into()), "me", now);
-    assert_eq!(state.label("1", now).as_deref(), Some("✍ An đang soạn thảo…"));
+    assert_eq!(state.label("1", false, now).as_deref(), Some("Đang soạn tin"));
+    assert_eq!(state.label("1", true, now).as_deref(), Some("An đang soạn tin"));
+    assert_eq!(state.next_end(now), Some(now + TYPING_TTL));
+    assert_eq!(state.next_end(now + TYPING_TTL), None);
     assert!(state.is_typing("1", now + TYPING_TTL - Duration::from_millis(1)));
-    assert_eq!(state.label("1", now + TYPING_TTL), None);
+    assert_eq!(state.label("1", false, now + TYPING_TTL), None);
 
     state.apply(event("1", "1", false), None, "me", now);
     assert!(!state.is_typing("1", now));
@@ -63,7 +66,7 @@ fn unknown_member_has_no_raw_id_and_own_typing_is_ignored() {
     state.apply(event("g", "me", true), None, "me", now);
     assert!(!state.is_typing("g", now));
     state.apply(event("g", "123456", true), None, "me", now);
-    assert_eq!(state.label("g", now).as_deref(), Some("✍ Có người đang soạn thảo…"));
+    assert_eq!(state.label("g", true, now).as_deref(), Some("Có người đang soạn tin"));
 }
 
 #[test]

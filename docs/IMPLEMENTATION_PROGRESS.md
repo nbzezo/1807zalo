@@ -32,6 +32,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S5.9 | Chuyển vào lõi dùng chung các bước lọc trước khi nhận tin: bỏ gói tin của tài khoản hoặc lượt cũ, giữ gói tin khi đang đổi tài khoản, bỏ tin đã xoá, giữ hội thoại đang chờ xoá, ghi xuống máy. egui dùng luôn | Xong 25/12/2026 |
 | S5.10 | GPUI nhận và ghi xuống máy: tin mới, cảm xúc, thu hồi, sửa, xoá, đã xem, đang gõ, tin tự xoá, bạn bè, thành viên nhóm, tắt thông báo, ghim, lưu trữ và mục Ưu tiên/Khác. Kết nối thật vẫn tắt, bật ở S5.11 | Xong 25/12/2026 |
 | S5.11 | Bật kết nối thật cho GPUI: nhận tin, tải tin cũ từ Zalo, gửi "đã xem", đánh dấu đã đọc/chưa đọc, âm báo và thông báo, hết phiên thì về màn hình đăng nhập và vẫn xem được lịch sử, dòng "Đã hết tin nhắn lưu trên máy". Chưa thử với tài khoản thật | Xong 25/12/2026 |
+| S5.12 | Phần còn lại của khung chat trên GPUI: dải báo mất kết nối, dải kết bạn, bong bóng "Đang soạn tin" kiểu mới (chữ và ba chấm chung một bong bóng, đổi ở cả egui theo yêu cầu người dùng), ba chấm trên ảnh đại diện trong danh sách thay cho dòng "✍ … đang soạn thảo…" (cả hai bản), chuyển động khi có tin mới, "Đã xem" sáng dần, thông tin xem trước của liên kết, nhãn tin tự xoá tự đếm lùi. Menu chuột phải của hội thoại ghim, chuyển mục Ưu tiên/Khác, tắt thông báo và ẩn thật. Cách ghim, tắt thông báo và ẩn dùng chung với egui | Xong 25/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -51,8 +52,11 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S4.3: nút "Xem lịch sử đã lưu".
 - [x] S4.3: tốc độ và độ mượt khi cuộn theo Cài đặt.
 - [ ] S5: khung chat, nhận tin mới, đánh dấu đã đọc, số chưa đọc ở khay và thanh tác vụ.
-- [ ] S5: tab "Khác" và hội thoại lưu trữ.
-- [ ] S5: các mục menu chuột phải cần máy chủ, gồm "Đánh dấu đã đọc" có gửi xác nhận.
+- [x] S5: tab "Khác" và hội thoại lưu trữ (S5.10, S5.12).
+- [x] S5: các mục menu chuột phải của hội thoại không cần hộp thoại: ghim, Ưu tiên/Khác, đã đọc/chưa đọc, tắt thông báo, ẩn (S5.11, S5.12).
+- [ ] S7: các mục menu hội thoại cần hộp thoại: phân loại, hẹn giờ, xoá, rời nhóm. "Báo xấu": hỏi người dùng làm thật hay bỏ.
+- [ ] S6: trả lời, sửa, gửi lại và bỏ tin lỗi, chuyển động của tin vừa gửi (`Appear::Sent`), cùng ô soạn tin.
+- [ ] S7: menu tin nhắn còn báo chưa có: thả cảm xúc, chia sẻ, ghim và dải "Tin ghim", đánh dấu sao, chọn nhiều, lịch sử sửa, thu hồi, xoá, lưu, in; danh sách người thả cảm xúc; mở hồ sơ từ tên người gửi và thẻ nhắc tên; trình xem ảnh, video, tệp, bản đồ; dòng "Đang tìm tin nhắn gốc trên máy…" và báo tải tệp. Nhắc hẹn từ tin nhắn cũng ở S7; ghi chú và công việc từ tin nhắn ở S8; gọi lại ở S9.
 - [ ] S7: bật lại trong worker của GPUI (`messages_only` trong `src/app_core/worker.rs`) các việc nền đang tắt vì chưa có màn hình: nhắc hẹn và nhắc ghi chú, script theo giờ, tải lên Drive, thông báo của tài khoản khác. Từ giờ tới đó, nhắc hẹn chỉ hiện ở bản egui.
 - [ ] S9: bật lại cuộc gọi đến, tự sao lưu và kiểm tra bản cập nhật trong worker đó, rồi bỏ hẳn cờ `messages_only`.
 - [ ] S6: gửi lại tin còn trong hàng chờ khi mở máy (`ReconcileOutbox`), cùng ô soạn tin; làm sớm hơn thì nháp khôi phục bị mất.
@@ -79,21 +83,20 @@ Ghi nhớ cho phiên sau:
 - S7: lọc tin đánh dấu sao và dải "Đang lọc tin nhắn đã đánh dấu sao" làm cùng khung thông tin hội thoại, vì nút "Đánh dấu" bật nó nằm trong khung đó. `in_chat_filter` và `SearchKey` đã nhận sẵn cờ lọc sao.
 - Trên Windows, GPUI không báo cho phần tử khi chuột rời cửa sổ: thứ gì hiện khi rê chuột phải xem thêm `window.is_window_hovered()`, như `components/tooltip.rs`.
 - S5: bong bóng GPUI còn thiếu: mở hồ sơ từ tên người gửi và thẻ nhắc tên (`clicked_mention_uid`), danh sách người thả cảm xúc, gửi lại và bỏ tin lỗi, gọi lại, bấm đúp để trả lời. Các nút đã vẽ mới báo chưa có.
-- S5: `ParseLinkPreview` (lấy tiêu đề, ảnh cho liên kết), hiệu ứng sáng dần của "Đã xem" và việc tự đếm lùi của nhãn tin tự xoá chưa có trên GPUI.
 - S10.1: trên Linux, GPUI 0.3.0 không nạp được phông emoji khi gọi đích danh (phông không có chữ "m"), nên ❤ ☀ ✅ trong chữ hiện một màu. Windows và macOS gọi phông emoji của hệ thống (`written`, `color_emoji` trong `gpui_ui/text.rs`). Hướng xử lý: vẽ ảnh Twemoji có sẵn.
 - S5: hàng trong khung chat được vẽ khi `ListState` đang bị mượn, nên mã vẽ hàng không được gọi `self.chat.list`. Hàng đổi nội dung thì phải đổi `signature` trong `ui_core/chat_rows.rs`, nếu không danh sách giữ chiều cao cũ.
-- S5: khung chat còn thiếu dải báo mất kết nối, dải kết bạn, dòng "đang gõ" và hiệu ứng tin mới. Các nút trên đầu trang mới báo chưa có. Trạng thái bạn bè, trực tuyến và số thành viên chỉ có khi nhận dữ liệu máy chủ.
+- S5.12: hai dải và bong bóng đang gõ ở `views/chat_strips.rs`; mọi thứ trong khung chat tự đổi theo giờ dùng chung một hẹn giờ (`wake_chat`). Các nút trên đầu trang, trừ tìm kiếm, mới báo chưa có. Chưa thử với tài khoản thật.
 - S6: dải "Chưa soạn tin được trên giao diện mới" (`composer_place` trong `views/chat.rs`) phải thay bằng ô soạn tin.
 - S10.1: trên Linux, khung hình đầu của GPUI hẹp hơn vì chừa chỗ cho bóng đổ, nên cột danh sách mở ra hẹp hơn egui khoảng 11 điểm.
 - Khi so ảnh lúc không có mạng, egui không hiện nhãn "nháp" vì chỉ đọc nháp sau khi đăng nhập; GPUI đọc cùng danh sách đã lưu.
 
 - Mọi phiên màn hình: phím tắt cả cửa sổ khai báo ở `gpui_ui/shortcuts.rs`; lớp nổi thêm vào `Shell::overlay` (Esc và thứ tự vẽ theo `OverlayStack`); thông báo đi qua `gpui_ui/toasts.rs`. Phím ghi sai làm ứng dụng sập khi mở, `tests/gpui_shell.rs` bắt được lỗi này.
-- S5: thông báo nằm thấp hơn khi đã đăng nhập (cách mép trên 112 trên Windows, 80 nơi khác) và xuống góc dưới ở trang Ghi chú, Công việc (S8).
+- S8: thông báo xuống góc dưới ở trang Ghi chú, Công việc.
 - Khi có nút đầu tiên trên thông báo ("Thử lại", "Hoàn tác", "Mở thư mục"): thay `Infallible` trong `gpui_ui/toasts.rs` bằng kiểu hành động.
 - CI chỉ tự chạy với `main`; trước mỗi bản beta phải chạy tay workflow `CI` trên nhánh tích hợp để có kết quả Windows và Ubuntu.
 - S5: hội thoại lưu trữ (`Workspace::archived`) chỉ có sau khi nhận dữ liệu máy chủ; tới lúc đó tab "Khác" trống.
 - S5: `gpui_ui/scrolling.rs` áp tốc độ cuộn cho cả cửa sổ, khung chat không phải làm gì thêm. Nó phải được vẽ trước mọi thứ cuộn được.
-- S5: các mục menu chuột phải cần máy chủ (`views/thread_menu.rs`, hàm `missing`) và "Quên mã PIN?" mới báo chưa có. "Báo xấu": hỏi người dùng muốn làm thật hay bỏ ([log_bug.md](log_bug.md)).
+- S7: các mục còn lại của menu hội thoại (`views/thread_menu.rs`, hàm `missing`) và "Quên mã PIN?" mới báo chưa có. "Báo xấu": hỏi người dùng muốn làm thật hay bỏ ([log_bug.md](log_bug.md)).
 - Menu tin nhắn GPUI chưa hiện các mục phụ thuộc phần chưa chuyển (`MenuFacts` trong `views/message_actions.rs` còn để mặc định). S7, cùng Drive và Kho: tải lên Drive, giữ trên máy (`uploadable`, `on_drive`, `kept`). S8, cùng trang ghi chú: "Trích vào ghi chú đang mở" (`note_open`).
 - S7: xem lịch sử đã lưu rồi thì chưa quay lại màn hình đăng nhập được (cần menu tài khoản), phải mở lại ứng dụng.
 - Chụp ảnh thử cuộn trên Xvfb: `xdotool` làm egui nhận mỗi nấc hai lần, GPUI một lần; đừng dùng để so quãng cuộn.

@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use gpui::{Context, Window};
 
+use super::chat::is_shown;
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::account_bind::result_applies;
 use crate::account_manager::{account_epoch, AccountStamp};
@@ -24,7 +25,6 @@ use crate::history_sync::PhoneSyncReport;
 use crate::outgoing::{confirm, sent_message};
 use crate::outgoing_mentions;
 use crate::reactions::{save_banner_mark_later, ReactionEvent};
-use crate::typing_state::TYPING_TTL;
 
 /// How the window is while something arrives.
 #[derive(Clone, Copy)]
@@ -57,7 +57,7 @@ fn tray_text(settings: &AppSettings, masked: bool, text: &str, count: usize) -> 
 }
 
 /// The conversations that changed, to be written.
-enum Changed {
+pub(super) enum Changed {
     Nothing,
     One(String),
     These(HashSet<String>),
@@ -206,8 +206,10 @@ impl Workspace {
             }
             GuiEvent::TypingEventsReceived { origin, events } if ours(&origin) => {
                 self.data.take_typing(events, &uin, cx.background_executor().now());
-                self.typing_ends = Some(cx.spawn(async move |view, cx| {
-                    cx.background_executor().timer(TYPING_TTL).await;
+                self.typing_ends = Some(cx.spawn(async move |view, cx| loop {
+                    let now = cx.background_executor().now();
+                    let Ok(Some(end)) = view.update(cx, |view, _| view.data.typing.next_end(now)) else { return };
+                    cx.background_executor().timer(end - now).await;
                     let _ = view.update(cx, |view, cx| view.refresh(cx));
                 }));
                 Changed::Nothing
@@ -228,6 +230,9 @@ impl Workspace {
             GuiEvent::FriendStatusChecked { origin, user_id, status, online, is_oa } if ours(&origin) => {
                 self.data.set_friend_status(user_id, status, online, is_oa);
                 Changed::Nothing
+            }
+            GuiEvent::LinkPreviewReady { origin, meta } if ours(&origin) => {
+                Changed::These(self.data.take_link_preview(&meta, |thumb| is_shown(thumb, cx)))
             }
             GuiEvent::MuteSnapshotSynced { mute_map, .. } => {
                 self.change_settings(cx, |settings, threads| apply_mute_snapshot(settings, threads, mute_map));
@@ -305,6 +310,10 @@ impl Workspace {
         }
         if how.live {
             self.data.end_typing(&threads);
+            let now = cx.background_executor().now();
+            for update in &threads {
+                self.chat.announce(self.data.selected(), update, now);
+            }
         }
         let mut parked = main_window::take_parked(cx);
         let reader = Reader {
@@ -384,17 +393,18 @@ impl Workspace {
     }
 
     /// Take over settings from the server or another device.
-    fn change_settings<R>(
+    pub(super) fn change_settings<R>(
         &mut self,
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut AppSettings, &mut Vec<Thread>) -> R,
-    ) {
+    ) -> R {
         let threads = &mut self.data.threads;
         self.settings.update(cx, |settings, cx| {
-            change(settings, threads);
+            let done = change(settings, threads);
             settings.save();
             cx.notify();
-        });
+            done
+        })
     }
 
     fn split_inbox(&mut self, effect: SplitPriorityUpdateEffect, cx: &mut Context<Self>) {
@@ -410,7 +420,7 @@ impl Workspace {
     }
 
     /// Queue what changed to be written.
-    fn save(&mut self, changed: Changed) {
+    pub(super) fn save(&mut self, changed: Changed) {
         let changed = match changed {
             Changed::Nothing => return,
             Changed::One(id) => Some(HashSet::from([id])),

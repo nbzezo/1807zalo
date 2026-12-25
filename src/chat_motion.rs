@@ -361,6 +361,28 @@ impl TypingTail {
     }
 }
 
+/// Size of a hopping dot next to words, and the space between two dots.
+pub const DOTS: (f32, f32) = (5.0, 3.0);
+/// The same on the badge of an avatar.
+pub const BADGE_DOTS: (f32, f32) = (4.0, 3.0);
+/// Space between the words and their dots in a list or header line.
+pub const DOTS_AFTER_WORDS: f32 = 7.0;
+/// Badge with the dots at the bottom right of an avatar: its size, and how far it reaches out.
+pub const TYPING_BADGE: (f32, f32) = (22.0, 16.0);
+pub const TYPING_BADGE_OUT: (f32, f32) = (3.0, 1.0);
+/// Ring around the badge in the color of the row.
+pub const TYPING_BADGE_RING: f32 = 2.0;
+
+/// Width of three dots of a size and space.
+pub fn dots_width((dot, gap): (f32, f32)) -> f32 {
+    3.0 * dot + 2.0 * gap
+}
+
+/// Words that say who types. The person of a private chat is named by its header already.
+pub fn typing_words(who: &str, is_group: bool) -> String {
+    if is_group { format!("{who} đang soạn tin") } else { "Đang soạn tin".to_owned() }
+}
+
 /// How far typing dot `index` (0, 1 or 2) is into its hop at `time`: 0 at rest, 1 at the top.
 /// The dots rest when animations are off.
 pub fn dot_lift(index: usize, time: f64, motion: Motion) -> f32 {

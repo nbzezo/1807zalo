@@ -1905,6 +1905,20 @@ impl ZaloGuiApp {
                                     Color32::WHITE,
                                 );
                             }
+                            let is_hidden_locked = is_hidden
+                                && self.is_thread_hidden_locked(&t.id, t.presentation.hidden)
+                                && !pin_query_matched;
+                            let typing_label = (!is_hidden_locked && self.settings.show_typing_indicator)
+                                .then(|| {
+                                    let typing = &self.acct.thread_data.typing;
+                                    typing.label(&t.id, t.is_group, std::time::Instant::now())
+                                })
+                                .flatten();
+                            if typing_label.is_some() {
+                                let around = if is_selected { rp.bg_selected } else { rp.bg_sidebar };
+                                let avatar = (avatar_center, av_radius);
+                                messages::paint_typing_badge(ui.painter(), avatar, around, pal, self.chat_motion());
+                            }
                             let mut a11y_time = String::new();
                             let mut a11y_preview = String::new();
                             if !sidebar_is_rail {
@@ -2023,27 +2037,9 @@ impl ZaloGuiApp {
                                         role_font(TextRole::Caption), rp.text_secondary);
                                 }
 
-                                let is_hidden_locked = is_hidden
-                                    && self.is_thread_hidden_locked(&t.id, t.presentation.hidden)
-                                    && !pin_query_matched;
-                                let typing_label = (!is_hidden_locked
-                                    && self.settings.show_typing_indicator)
-                                    .then(|| {
-                                        self.acct
-                                            .thread_data
-                                            .typing
-                                            .label(&t.id, std::time::Instant::now())
-                                    })
-                                    .flatten();
-                                let is_typing_in_t = typing_label.is_some();
-                                if is_typing_in_t {
-                                    ui.ctx().request_repaint_after(
-                                        std::time::Duration::from_millis(500),
-                                    );
-                                }
                                 let (preview_call_icon, raw_preview) =
-                                    thread_row::row_preview(t, is_hidden_locked, typing_label);
-                                a11y_preview.clone_from(&raw_preview);
+                                    thread_row::row_preview(t, is_hidden_locked);
+                                a11y_preview = typing_label.unwrap_or_else(|| raw_preview.clone());
                                 let unread_n = self.acct.thread_data.unread_counts.get(&t.id).copied().unwrap_or(0);
                                 let react_n =
                                     self.acct.thread_data.reaction_unread_counts.get(&t.id).copied().unwrap_or(0);
@@ -2080,9 +2076,7 @@ impl ZaloGuiApp {
                                     .max(24.0);
                                 let snip_font = role_font(TextRole::Label);
                                 let snippet = fit_text_to_width(ui, &raw_preview, &snip_font, avail_snip_w);
-                                let snip_col = if is_typing_in_t {
-                                    rp.primary_text
-                                } else if unread_n > 0 {
+                                let snip_col = if unread_n > 0 {
                                     rp.text_primary
                                 } else {
                                     rp.text_secondary
@@ -2760,18 +2754,9 @@ impl ZaloGuiApp {
                 if let Some(act) = pending_ctx_action {
                     match act {
                         ThreadCtxAction::TogglePin(tid, is_group, pin) => {
-                            if pin {
-                                if !self.settings.pinned_threads.contains(&tid) {
-                                    self.settings.pinned_threads.push(tid.clone());
-                                }
-                                self.show_toast("📌 Đã ghim hội thoại");
-                            } else {
-                                self.settings.pinned_threads.retain(|x| x != &tid);
-                                self.show_toast("Đã bỏ ghim hội thoại");
-                            }
-                            if let Some(th) = self.acct.thread_data.threads.iter_mut().find(|t| t.id == tid) {
-                                th.presentation.pinned = pin;
-                            }
+                            let threads = &mut self.acct.thread_data.threads;
+                            let told = crate::app_core::model::thread_actions::pin_thread(&mut self.settings, threads, &tid, pin);
+                            self.show_toast(told);
                             self.settings.save();
                             self.persist_threads_async();
                             if let Some(tx) = WORKER_TX.get() {
@@ -2838,48 +2823,10 @@ impl ZaloGuiApp {
                             }
                         }
                         ThreadCtxAction::SetMute(tid, is_group, dur_opt, toast_txt) => {
-                            let (dur_sec, mute) = match dur_opt {
-                                Some(-1) => {
-                                    crate::unread::set_muted_thread(
-                                        &mut self.settings.muted_threads,
-                                        &tid,
-                                        is_group,
-                                        -1,
-                                    );
-                                    (-1, true)
-                                }
-                                Some(d) => {
-                                    crate::unread::set_muted_thread(
-                                        &mut self.settings.muted_threads,
-                                        &tid,
-                                        is_group,
-                                        now_unix + d,
-                                    );
-                                    (d, true)
-                                }
-                                None => {
-                                    crate::unread::clear_muted_thread(
-                                        &mut self.settings.muted_threads,
-                                        &tid,
-                                        is_group,
-                                    );
-                                    (-1, false)
-                                }
-                            };
-                            for th in self.acct.thread_data.threads.iter_mut().filter(|t| {
-                                t.is_group == is_group
-                                    && crate::unread::mute_key_matches(&tid, &t.id, is_group)
-                            }) {
-                                th.presentation.muted = mute;
-                                th.unread.muted = mute;
-                                th.unread.muted_until = if mute && dur_sec > 0 {
-                                    Some(now_unix + dur_sec)
-                                } else {
-                                    None
-                                };
-                                th.unread.settings_fresh = true;
-                                th.unread.fresh = true;
-                            }
+                            let threads = &mut self.acct.thread_data.threads;
+                            let mute = dur_opt.is_some();
+                            let of = (tid.as_str(), is_group);
+                            let dur_sec = crate::app_core::model::thread_actions::mute_thread(&mut self.settings, threads, of, dur_opt, now_unix);
                             self.settings.save();
                             self.persist_threads_async();
                             self.show_toast(toast_txt);
@@ -6190,6 +6137,7 @@ impl ZaloGuiApp {
                             });
                         }
                     }
+                    let header_motion = self.chat_motion();
                     let cur_friendship = match peer {
                         chat_header::Peer::Person(friendship) => friendship,
                         _ => crate::chat::FriendshipStatus::Friend,
@@ -6323,9 +6271,10 @@ impl ZaloGuiApp {
                                                 self.acct
                                                     .thread_data
                                                     .typing
-                                                    .label(&thread_id, std::time::Instant::now())
+                                                    .label(&thread_id, is_group, std::time::Instant::now())
                                             })
                                             .flatten();
+                                        let types = typing_label.is_some();
                                         let (sub_status_lbl, sub_status_col): (String, Color32) =
                                             if let Some(label) = typing_label {
                                                 (label, pal.primary_text)
@@ -6345,15 +6294,25 @@ impl ZaloGuiApp {
                                                 let (text, tone) = peer.status(members, cur_onl, title_fit.show_tag);
                                                 (text, tone.ink(pal))
                                             };
-                                        let sub_resp = ui.add(
-                                            egui::Label::new(
-                                                RichText::new(sub_status_lbl)
-                                                    .role(TextRole::Label)
-                                                    .color(sub_status_col),
-                                            )
-                                            .truncate()
-                                            .sense(if is_group { egui::Sense::click() } else { egui::Sense::hover() }),
-                                        );
+                                        let sub_label = egui::Label::new(
+                                            RichText::new(sub_status_lbl).role(TextRole::Label).color(sub_status_col),
+                                        )
+                                        .truncate()
+                                        .sense(if is_group { egui::Sense::click() } else { egui::Sense::hover() });
+                                        let sub_resp = if types {
+                                            use crate::chat_motion::{dots_width, DOTS, DOTS_AFTER_WORDS};
+                                            let room = ui.available_width() - DOTS_AFTER_WORDS - dots_width(DOTS);
+                                            let words = ui.scope(|ui| {
+                                                ui.set_max_width(room.max(0.0));
+                                                ui.add(sub_label)
+                                            });
+                                            let left = words.inner.rect.right_center() + Vec2::new(DOTS_AFTER_WORDS, 0.0);
+                                            let ink = (sub_status_col, sub_status_col);
+                                            messages::paint_typing_dots(ui.painter(), left, DOTS, ink, header_motion);
+                                            words.inner
+                                        } else {
+                                            ui.add(sub_label)
+                                        };
                                         if is_group {
                                             let sub_resp = sub_resp
                                                 .on_hover_cursor(CursorIcon::PointingHand)
@@ -8089,6 +8048,7 @@ impl ZaloGuiApp {
                                                             } else {
                                                                 thread_avatar.as_deref()
                                                             },
+                                                            is_group,
                                                             opacity,
                                                             motion,
                                                         },

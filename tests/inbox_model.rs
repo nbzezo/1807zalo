@@ -338,19 +338,18 @@ fn phone_numbers_are_recognised_in_the_search_box() {
 #[test]
 fn row_text() {
     let mut t = thread("an", "An", false, 0);
-    assert_eq!(row_preview(&t, false, None).1, "Chưa có tin nhắn");
+    assert_eq!(row_preview(&t, false).1, "Chưa có tin nhắn");
     t.is_group = true;
-    assert_eq!(row_preview(&t, false, None).1, "Nhóm trò chuyện");
+    assert_eq!(row_preview(&t, false).1, "Nhóm trò chuyện");
     t.preview = "[Hình ảnh] IMG_1.JPG".into();
-    assert_eq!(row_preview(&t, false, None).1, "Hình ảnh");
+    assert_eq!(row_preview(&t, false).1, "Hình ảnh");
     t.preview = "chào".into();
     t.messages = vec![ChatMessage { is_outgoing: true, ..message("1", "chào", 1) }];
-    assert_eq!(row_preview(&t, false, None), (None, "Bạn: chào".into()));
-    assert_eq!(row_preview(&t, false, Some("đang nhập…".into())).1, "đang nhập…");
-    assert_eq!(row_preview(&t, true, Some("đang nhập…".into())).1, "Cuộc trò chuyện đã ẩn · Nhập PIN để mở");
+    assert_eq!(row_preview(&t, false), (None, "Bạn: chào".into()));
+    assert_eq!(row_preview(&t, true).1, "Cuộc trò chuyện đã ẩn · Nhập PIN để mở");
     t.preview = "📹 Cuộc gọi video đến".into();
     t.messages.clear();
-    assert_eq!(row_preview(&t, false, None), (Some(true), "Cuộc gọi video đến".into()));
+    assert_eq!(row_preview(&t, false), (Some(true), "Cuộc gọi video đến".into()));
 
     assert_eq!(row_time(0, 1_700_000_000, "09:15:30"), "09:15");
     assert_eq!(row_time(1_700_000_000, 1_700_000_000, "").len(), 5);

@@ -8,7 +8,10 @@ use super::inbox::is_hidden_locked;
 use super::threads::ThreadDataState;
 use crate::app_core::events::LocalHistoryRequest;
 use crate::app_core::settings::AppSettings;
-use crate::chat::{ChatMessage, FriendshipStatus, MuteControlEvent, SeenEvent, SidebarMember, Thread, TypingEvent, VanishSetting};
+use crate::chat::{
+    extract_first_url, ChatMessage, FriendshipStatus, LinkMetadata, MuteControlEvent, SeenEvent, SidebarMember, Thread,
+    TypingEvent, VanishSetting,
+};
 use crate::reactions::{banner_seq, BannerMark, ReactionEvent};
 use crate::tombstone::MessageKey;
 use crate::unread::{active_mute_until, is_thread_muted};
@@ -428,6 +431,55 @@ pub fn apply_mute_snapshot(settings: &mut AppSettings, threads: &mut [Thread], m
         t.unread.muted_until = until.filter(|until| *until > 0);
         t.unread.settings_fresh = true;
         t.unread.fresh = true;
+    }
+}
+
+/// A stored preview picture that may be gone. `loaded`: whether it was fetched.
+fn thumb_expired(thumb: &str, loaded: &mut impl FnMut(&str) -> bool) -> bool {
+    thumb.contains("zpcloud.zdn.vn") && !loaded(thumb)
+}
+
+/// Whether the page behind a link has to be asked for what its card shows.
+pub fn wants_link_preview(message: &ChatMessage, mut loaded: impl FnMut(&str) -> bool) -> bool {
+    message.link_title.is_none()
+        || message.link_thumb.as_deref().is_none_or(|thumb| thumb_expired(thumb, &mut loaded))
+}
+
+impl ThreadDataState {
+    /// Fill the cards of a link with what its page says. Returns the conversations that changed.
+    pub fn take_link_preview(&mut self, meta: &LinkMetadata, mut loaded: impl FnMut(&str) -> bool) -> HashSet<String> {
+        fn fill(field: &mut Option<String>, replace: bool, value: &str) -> bool {
+            let fills = replace && !value.is_empty() && field.as_deref() != Some(value);
+            if fills {
+                *field = Some(value.to_owned());
+            }
+            fills
+        }
+        let url = meta.url.as_str();
+        let mut changed = HashSet::new();
+        for thread in &mut self.threads {
+            for m in &mut thread.messages {
+                let is_it = m.link_url.as_deref() == Some(url) || extract_first_url(&m.text).as_deref() == Some(url);
+                if !is_it {
+                    continue;
+                }
+                let untitled = m.link_title.as_deref().is_none_or(|title| title == url);
+                let old = m.link_thumb.as_deref();
+                let no_picture = old.is_none_or(|thumb| thumb.is_empty() || thumb_expired(thumb, &mut loaded));
+                let (no_url, no_text, no_source) = (m.link_url.is_none(), m.link_desc.is_none(), m.link_src.is_none());
+                let filled = [
+                    fill(&mut m.link_url, no_url, url),
+                    fill(&mut m.link_title, untitled, &meta.title),
+                    fill(&mut m.link_desc, no_text, &meta.desc),
+                    fill(&mut m.link_thumb, no_picture, &meta.thumb),
+                    fill(&mut m.link_src, no_source, &meta.src),
+                ];
+                if filled.contains(&true) {
+                    changed.insert(thread.id.clone());
+                }
+            }
+        }
+        changed
     }
 }
 

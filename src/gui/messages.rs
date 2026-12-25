@@ -4221,11 +4221,12 @@ pub(super) struct TypingBubble<'a> {
     /// `None` for a group member that is not known yet.
     pub(super) name: Option<&'a str>,
     pub(super) avatar: Option<&'a str>,
+    pub(super) is_group: bool,
     pub(super) opacity: f32,
     pub(super) motion: crate::chat_motion::Motion,
 }
 
-/// Three hopping dots in an incoming bubble, between the avatar and the name of whoever is typing.
+/// Words and three hopping dots in an incoming bubble, next to the avatar of whoever is typing.
 pub(super) fn paint_typing_bubble(
     ui: &egui::Ui,
     response: &egui::Response,
@@ -4236,12 +4237,11 @@ pub(super) fn paint_typing_bubble(
 ) {
     const AVATAR: f32 = 30.0;
     const BUBBLE_H: f32 = 36.0;
-    const PAD: f32 = 15.0;
-    const DOT: f32 = 8.0;
-    const DOT_GAP: f32 = 5.0;
-    const LABEL_GAP: f32 = 10.0;
+    const PAD: f32 = 13.0;
+    const DOTS: (f32, f32) = crate::chat_motion::DOTS;
+    const TEXT_GAP: f32 = 9.0;
     let who = bubble.name.filter(|n| !n.trim().is_empty()).unwrap_or("Có người");
-    let label = format!("{who} đang soạn tin…");
+    let label = format!("{who} đang soạn tin");
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
     if !ui.is_rect_visible(bubble.rect) {
         return;
@@ -4258,10 +4258,13 @@ pub(super) fn paint_typing_bubble(
         sticker_textures,
         loading_stickers,
     );
-    let body = Rect::from_min_size(
-        top_left + Vec2::new(AVATAR + ui.spacing().item_spacing.x, 0.0),
-        Vec2::new(PAD * 2.0 + DOT * 3.0 + DOT_GAP * 2.0, BUBBLE_H),
-    );
+    let start = top_left + Vec2::new(AVATAR + ui.spacing().item_spacing.x, 0.0);
+    let dots_width = crate::chat_motion::dots_width(DOTS);
+    let around = PAD * 2.0 + TEXT_GAP + dots_width;
+    let words = crate::chat_motion::typing_words(who, bubble.is_group);
+    let room = bubble.rect.right() - start.x - around;
+    let text = controls::one_line(ui, &words, role_font(TextRole::Body), pal.text_secondary, room);
+    let body = Rect::from_min_size(start, Vec2::new(around + text.size().x, BUBBLE_H));
     let rounding = bubble_cluster_rounding(false, false);
     painter.add(pal.bubble_shadow(false).as_shape(body, rounding));
     let stroke = if pal.bubble_in_border == pal.bubble_in_bg {
@@ -4270,24 +4273,48 @@ pub(super) fn paint_typing_bubble(
         Stroke::new(1.0_f32, pal.bubble_in_border)
     };
     painter.rect(body, rounding, pal.bubble_in_bg, stroke, egui::StrokeKind::Inside);
-    let time = ui.input(|i| i.time);
-    for index in 0..3 {
-        let x = body.left() + PAD + DOT / 2.0 + index as f32 * (DOT + DOT_GAP);
-        let lift = crate::chat_motion::dot_lift(index, time, bubble.motion);
-        let y = body.center().y + crate::chat_motion::dot_offset(lift, bubble.motion);
-        painter.circle_filled(
-            Pos2::new(x, y),
-            DOT / 2.0,
-            pal.bubble_in_meta.lerp_to_gamma(pal.primary_text, lift),
-        );
-    }
-    let left = body.right() + LABEL_GAP;
-    let room = bubble.rect.right() - left;
-    let text = controls::one_line(ui, &label, role_font(TextRole::Label), pal.text_secondary, room);
+    let left = Pos2::new(body.right() - PAD - dots_width, body.center().y);
+    paint_typing_dots(&painter, left, DOTS, (pal.bubble_in_meta, pal.primary_text), bubble.motion);
     let top = body.center().y - text.size().y / 2.0;
-    painter.galley(Pos2::new(left, top), text, pal.text_secondary);
-    let next = if bubble.motion.enabled() { 1.0 / crate::chat_motion::DOT_FPS } else { 0.5 };
-    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f32(next));
+    painter.galley(Pos2::new(body.left() + PAD, top), text, pal.text_secondary);
+}
+
+/// Three hopping dots from `left`, the middle of their left edge. They go from the first color to
+/// the second one while they rise.
+pub(super) fn paint_typing_dots(
+    painter: &egui::Painter,
+    left: Pos2,
+    (dot, gap): (f32, f32),
+    (low, high): (Color32, Color32),
+    motion: crate::chat_motion::Motion,
+) {
+    let time = painter.ctx().input(|i| i.time);
+    for index in 0..3 {
+        let lift = crate::chat_motion::dot_lift(index, time, motion);
+        let x = dot / 2.0 + index as f32 * (dot + gap);
+        let center = left + Vec2::new(x, crate::chat_motion::dot_offset(lift, motion));
+        painter.circle_filled(center, dot / 2.0, low.lerp_to_gamma(high, lift));
+    }
+    let next = if motion.enabled() { 1.0 / crate::chat_motion::DOT_FPS } else { 0.5 };
+    painter.ctx().request_repaint_after(std::time::Duration::from_secs_f32(next));
+}
+
+/// Badge with hopping dots at the bottom right of an avatar whose owner is typing.
+pub(super) fn paint_typing_badge(
+    painter: &egui::Painter,
+    (center, radius): (Pos2, f32),
+    around: Color32,
+    pal: &ThemePalette,
+    motion: crate::chat_motion::Motion,
+) {
+    use crate::chat_motion::{dots_width, BADGE_DOTS, TYPING_BADGE, TYPING_BADGE_OUT, TYPING_BADGE_RING};
+    let corner = center + Vec2::splat(radius) + Vec2::from(TYPING_BADGE_OUT);
+    let badge = Rect::from_min_max(corner - Vec2::from(TYPING_BADGE), corner);
+    let round = TYPING_BADGE.1 / 2.0;
+    painter.rect_filled(badge.expand(TYPING_BADGE_RING), round + TYPING_BADGE_RING, around);
+    painter.rect_filled(badge, round, pal.bubble_in_bg);
+    let left = Pos2::new(badge.center().x - dots_width(BADGE_DOTS) / 2.0, badge.center().y);
+    paint_typing_dots(painter, left, BADGE_DOTS, (pal.primary_text, pal.primary_text), motion);
 }
 
 pub(super) struct ChatBubble<'a, 'cache> {

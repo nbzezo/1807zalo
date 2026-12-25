@@ -55,7 +55,7 @@ impl EventSource {
     }
 }
 
-/// Give `view` every event of `source` while its window is open and the returned task is kept.
+/// Give `view` every event of `source`, and draw it again when woken without one, while its window is open and the returned task is kept.
 pub fn pump<V: 'static>(
     source: EventSource,
     handle: fn(&mut V, GuiEvent, &mut Window, &mut Context<V>),
@@ -65,8 +65,17 @@ pub fn pump<V: 'static>(
     cx.spawn_in(window, async move |view, cx| loop {
         source.woken().await;
         loop {
-            let pass = view
-                .update_in(cx, |view, window, cx| source.drain(EVENT_BUDGET, |event| handle(view, event, window, cx)));
+            let pass = view.update_in(cx, |view, window, cx| {
+                let mut bare = true;
+                let more = source.drain(EVENT_BUDGET, |event| {
+                    bare = false;
+                    handle(view, event, window, cx);
+                });
+                if bare {
+                    cx.notify();
+                }
+                more
+            });
             match pass {
                 Ok(true) => cx.background_executor().timer(BREATHER).await,
                 Ok(false) => break,

@@ -20,7 +20,27 @@ use crate::ui_core::lucide;
 use crate::ui_core::passcode::sanitize_passcode_draft;
 use crate::ui_core::type_scale::TextRole;
 
-const TITLE: &str = "Mở khoá cuộc trò chuyện ẩn";
+/// What the PIN is asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PinFor {
+    Opening,
+    /// The conversation is no longer to be hidden.
+    Showing,
+}
+
+impl PinFor {
+    /// Title, explanation and button.
+    fn texts(self) -> [&'static str; 3] {
+        match self {
+            Self::Opening => {
+                ["Mở khoá cuộc trò chuyện ẩn", "Nhập mã PIN 4 số để xem nội dung cuộc trò chuyện này.", "Mở khoá"]
+            }
+            Self::Showing => {
+                ["Bỏ ẩn cuộc trò chuyện", "Nhập mã PIN 4 số để xác nhận bỏ ẩn cuộc trò chuyện này.", "Bỏ ẩn"]
+            }
+        }
+    }
+}
 
 pub enum HiddenPinEvent {
     /// The PIN was right for the conversation with this id.
@@ -31,6 +51,7 @@ pub enum HiddenPinEvent {
 
 pub struct HiddenPin {
     thread_id: String,
+    reason: PinFor,
     settings: Entity<AppSettings>,
     field: Entity<InputState>,
     typed: Zeroizing<String>,
@@ -43,7 +64,13 @@ impl EventEmitter<HiddenPinEvent> for HiddenPin {}
 
 impl HiddenPin {
     /// Takes the focus.
-    pub fn new(thread_id: String, settings: Entity<AppSettings>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        thread_id: String,
+        reason: PinFor,
+        settings: Entity<AppSettings>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let field = cx.new(|cx| InputState::new(window, cx).placeholder("••••").masked(true));
         field.update(cx, |field, cx| field.focus(window, cx));
         let typed = cx.subscribe_in(&field, window, |view, field, event, window, cx| match event {
@@ -65,6 +92,7 @@ impl HiddenPin {
         });
         Self {
             thread_id,
+            reason,
             settings,
             field,
             typed: Zeroizing::default(),
@@ -93,6 +121,7 @@ impl HiddenPin {
 impl Render for HiddenPin {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = palette(cx);
+        let [heading, about, unlock] = self.reason.texts();
         let width = (view_size(window).0 - 32.0).clamp(260.0, 360.0);
         let label = |text: &'static str| div().role_text(TextRole::Label).child(text);
         let close = Press::new("pin-close", "Đóng")
@@ -103,8 +132,8 @@ impl Render for HiddenPin {
             .text_color(pal.text_secondary)
             .hover(|style| style.bg(pal.bg_hover))
             .child(icon(lucide::X, 14.0));
-        let title = div().flex_1().min_w_0().mb(pt(5.0)).role_text(TextRole::Title).child(TITLE);
-        let unlock = FormButton::primary("pin-unlock", "Mở khoá", true)
+        let title = div().flex_1().min_w_0().mb(pt(5.0)).role_text(TextRole::Title).child(heading);
+        let unlock = FormButton::primary("pin-unlock", unlock, true)
             .role(TextRole::Label)
             .height(30.0)
             .on_click(cx.listener(|view, _, _, cx| view.submit(cx)));
@@ -119,7 +148,7 @@ impl Render for HiddenPin {
             .text_color(pal.link_text)
             .child("Quên mã PIN?");
         let buttons = div().flex().items_center().gap(pt(8.0)).child(unlock).child(cancel);
-        let about = label("Nhập mã PIN 4 số để xem nội dung cuộc trò chuyện này.").text_color(pal.text_secondary);
+        let about = label(about).text_color(pal.text_secondary);
         let card = div()
             .flex()
             .flex_col()
@@ -143,7 +172,7 @@ impl Render for HiddenPin {
         div()
             .id("hidden-pin")
             .role(Role::Dialog)
-            .aria_label(TITLE)
+            .aria_label(heading)
             .absolute()
             .inset_0()
             .flex()

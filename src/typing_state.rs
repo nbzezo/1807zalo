@@ -57,13 +57,15 @@ impl TypingState {
         }
     }
 
-    /// Line to show for a conversation, or `None` when nobody is typing there.
-    pub fn label(&self, thread_id: &str, now: Instant) -> Option<String> {
+    /// Words to show for a conversation, or `None` when nobody is typing there.
+    pub fn label(&self, thread_id: &str, is_group: bool, now: Instant) -> Option<String> {
         let peer = self.peers.get(thread_id).filter(|peer| peer.until > now)?;
-        Some(match &peer.name {
-            Some(name) => format!("✍ {name} đang soạn thảo…"),
-            None => "✍ Có người đang soạn thảo…".to_string(),
-        })
+        Some(crate::chat_motion::typing_words(peer.name.as_deref().unwrap_or("Có người"), is_group))
+    }
+
+    /// When the next indicator ends by itself.
+    pub fn next_end(&self, now: Instant) -> Option<Instant> {
+        self.peers.values().map(|peer| peer.until).filter(|until| *until > now).min()
     }
 
     /// Who is typing in a conversation, for the bubble below its newest message.

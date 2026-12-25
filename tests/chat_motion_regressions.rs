@@ -258,3 +258,10 @@ fn without_animations_the_menu_is_in_place_at_once() {
     assert_eq!(menu_slide(0.0, 0.0), 0.0);
     assert!((0..6).all(|i| reaction_motion(i, 0.0, 0.0).opacity == 1.0 && reaction_motion(i, 0.0, 0.0).rise == 0.0));
 }
+
+#[test]
+fn the_typing_bubble_names_who_types_only_in_a_group() {
+    use zalo_rust::chat_motion::typing_words;
+    assert_eq!(typing_words("Lê Thị Mai", false), "Đang soạn tin");
+    assert_eq!(typing_words("Lê Hùng", true), "Lê Hùng đang soạn tin");
+}

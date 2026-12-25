@@ -104,14 +104,10 @@ pub fn sanitize_preview(raw: &str) -> (Option<bool>, String) {
     (call_icon, cleaned)
 }
 
-/// The second line of a row and the kind of call it reports (see [`sanitize_preview`]). `typing` is
-/// the "đang nhập" text while someone types.
-pub fn row_preview(thread: &Thread, locked: bool, typing: Option<String>) -> (Option<bool>, String) {
+/// The second line of a row and the kind of call it reports (see [`sanitize_preview`]).
+pub fn row_preview(thread: &Thread, locked: bool) -> (Option<bool>, String) {
     if locked {
         return (None, "Cuộc trò chuyện đã ẩn · Nhập PIN để mở".to_string());
-    }
-    if let Some(typing) = typing {
-        return (None, typing);
     }
     if thread.preview.is_empty() {
         return (None, if thread.is_group { "Nhóm trò chuyện" } else { "Chưa có tin nhắn" }.to_string());

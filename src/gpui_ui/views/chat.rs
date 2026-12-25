@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    canvas, div, list, px, AnyElement, Bounds, Context, Div, FollowMode, InteractiveElement, IntoElement,
+    canvas, div, list, px, AnyElement, App, Bounds, Context, Div, FollowMode, InteractiveElement, IntoElement,
     ListAlignment, ListOffset, ListState, ParentElement, Pixels, Styled, Task, Window,
 };
 
@@ -18,10 +18,15 @@ use crate::account_bind::result_applies;
 use crate::account_manager::{account_epoch, AccountStamp};
 use crate::app_core::events::LocalHistoryRequest;
 use crate::app_core::model::inbox::is_hidden_locked;
+use crate::app_core::model::messages::wants_link_preview;
 use crate::app_core::model::threads::{JumpTarget, QuoteJump, SeenReport};
+use crate::app_core::textures::thumb_cache_key;
 use crate::app_core::worker::{WorkerCmd, WORKER_TX};
 use crate::chat::{ChatMessage, OaRichCard, Thread};
-use crate::chat_motion::{Follow, Motion, FOLLOW_SECS, JUMP_BUTTON_SECS};
+use crate::chat_motion::{
+    is_new, progress, Appear, AppearTracker, Follow, Motion, RowMotion, TypingTail, FOLLOW_SECS, JUMP_BUTTON_SECS,
+    READ_SECS,
+};
 use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::poll_card::{PollCard, PollViewer};
 use crate::gpui_ui::components::press::{ClickHandler, Press};
@@ -38,6 +43,7 @@ use crate::history_sync::{AutoOlder, OlderStep, OlderView};
 use crate::in_chat_filter::{filter_indices, is_filtering, VisibleRows};
 use crate::mem_compact::trim_inactive_threads;
 use crate::member_lookup::MemberLookup;
+use crate::message_model::DeliveryState;
 use crate::message_navigation::{message_reply_reference, render_limit_for_target};
 use crate::poll::{PollDetail, PollOption};
 use crate::quote_index::{QuoteIndex, QuoteLookup};
@@ -48,6 +54,7 @@ use crate::ui_core::chat_rows::{
 };
 use crate::ui_core::lucide;
 use crate::ui_core::markdown::MdOptions;
+use crate::ui_core::message_text::LinkCard;
 use crate::ui_core::navigation::Page;
 use crate::ui_core::poll_card::{poll_places, PollPlace};
 use crate::ui_core::type_scale::{self, TextRole};
@@ -83,6 +90,22 @@ enum Top {
     /// While the search of the conversation is open: nothing, or a note that names the text when no
     /// message matches.
     Search,
+}
+
+/// The list moving to its end.
+enum Glide {
+    /// New rows are measured first, for this many frames; then it takes this many seconds.
+    Waiting(u8, f32),
+    Moving(Follow),
+}
+
+/// "Đã xem" lighting up under the newest message sent from here.
+#[derive(Default)]
+struct Receipt {
+    /// That message while it was not read yet.
+    unread: Option<String>,
+    /// When it was read, in the time of [`Chat::time`].
+    read: Option<f64>,
 }
 
 /// The message list of the open conversation.
@@ -124,7 +147,17 @@ pub(super) struct Chat {
     seen: Option<String>,
     button: Slide,
     /// The list moving to its end.
-    glide: Option<Follow>,
+    glide: Option<Glide>,
+    /// Where the glide last put the list.
+    drawn: Pixels,
+    /// Messages on their way in.
+    appear: AppearTracker,
+    pub(super) typing: TypingTail,
+    /// Height the typing bubble was last drawn with.
+    typing_height: f32,
+    receipt: Receipt,
+    /// A message took the place of the typing bubble in this frame.
+    replaced: bool,
     /// What the pointer can do to the messages.
     pub actions: Actions,
     pub texts: Texts,
@@ -186,6 +219,12 @@ impl Chat {
             seen: None,
             button: Slide::default(),
             glide: None,
+            drawn: px(0.0),
+            appear: AppearTracker::default(),
+            typing: TypingTail::default(),
+            typing_height: 0.0,
+            receipt: Receipt::default(),
+            replaced: false,
             actions: Actions::default(),
             texts: Texts::default(),
             scrolled,
@@ -291,7 +330,12 @@ impl Chat {
         -self.list.scroll_px_offset_for_scrollbar().y
     }
 
+    /// Distance the reader is from the newest message, none while the list goes there by itself.
     fn below(&self) -> Pixels {
+        if self.glide.is_some() { px(0.0) } else { self.distance() }
+    }
+
+    fn distance(&self) -> Pixels {
         if self.list.is_following_tail() {
             return px(0.0);
         }
@@ -308,12 +352,12 @@ impl Chat {
     }
 
     /// Return to the newest message, over a moment unless animations are off.
-    fn go_to_end(&mut self, motion: Motion, now: Instant, window: &Window) {
+    fn go_to_end(&mut self, motion: Motion) {
         self.centering = 0;
         if motion.enabled() {
-            let from = self.above() / pt_px(1.0, window);
             self.scrolled.set(false);
-            self.glide = Some(Follow::start(from, self.time(now), motion.secs(FOLLOW_SECS)));
+            self.drawn = self.above();
+            self.glide = Some(Glide::Waiting(0, motion.secs(FOLLOW_SECS)));
         } else {
             self.list.set_follow_mode(FollowMode::Tail);
         }
@@ -321,12 +365,31 @@ impl Chat {
 
     fn move_glide(&mut self, now: Instant, window: &mut Window) {
         let time = self.time(now);
-        let Some(glide) = &mut self.glide else { return };
-        if self.scrolled.replace(false) || self.list.is_scrollbar_dragging() {
-            self.glide = None;
+        if self.glide.is_none() {
             return;
         }
         let unit = pt_px(1.0, window);
+        // Wheel steps towards the end, such as the last ones of a turn, change nothing.
+        let left = self.scrolled.replace(false) && (self.list.is_following_tail() || self.above() < self.drawn - unit);
+        if left || self.list.is_scrollbar_dragging() {
+            self.glide = None;
+            return;
+        }
+        let from = self.above() / unit;
+        let glide = match &mut self.glide {
+            Some(Glide::Waiting(frames @ 1.., _)) => {
+                *frames -= 1;
+                window.request_animation_frame();
+                return;
+            }
+            Some(Glide::Waiting(_, secs)) => {
+                let start = Follow::start(from, time, *secs);
+                self.glide = Some(Glide::Moving(start));
+                return self.move_glide(now, window);
+            }
+            Some(Glide::Moving(glide)) => glide,
+            None => return,
+        };
         let limit = self.list.viewport_bounds().size.height / unit * 0.5;
         let place = glide.offset(self.list.max_offset_for_scrollbar().y / unit, time, limit);
         if glide.done(time) {
@@ -334,8 +397,68 @@ impl Chat {
             self.list.set_follow_mode(FollowMode::Tail);
         } else {
             self.list.scroll_by(place * unit - self.above());
+            self.drawn = self.above();
             window.request_animation_frame();
         }
+    }
+}
+
+impl Chat {
+    /// Announce the messages of `update` that the list will show for the first time.
+    pub fn announce(&mut self, open: Option<&Thread>, update: &Thread, now: Instant) {
+        let Some(open) = open.filter(|open| open.id == update.id && self.shown.0 == open.id) else { return };
+        for message in update.messages.iter().filter(|message| is_new(&open.messages, message)) {
+            self.appear.announce_at(message_key(message), Appear::Received, now);
+        }
+    }
+
+    /// Start what was announced. Comes before the rows follow the messages.
+    fn begin_motion(&mut self, motion: Motion, now: Instant, window: &mut Window) {
+        let time = self.time(now);
+        let started = self.appear.begin_frame_at(time, motion, now);
+        if self.found.is_none() && (started.sent || (started.received && self.list.is_following_tail())) {
+            self.list.pause_following_tail();
+            self.scrolled.set(false);
+            self.drawn = self.above();
+            self.glide = Some(Glide::Waiting(1, motion.secs(FOLLOW_SECS)));
+        }
+        if self.appear.active() {
+            window.request_animation_frame();
+        }
+        self.replaced = started.received;
+    }
+
+    /// Look of a row on its way in.
+    fn entering(&self, row: &RowSpec, messages: &[ChatMessage], time: f64, motion: Motion) -> Option<RowMotion> {
+        let covered = if let Some(Glide::Moving(glide)) = &self.glide { glide.gap() } else { 0.0 };
+        let mut keys = row.messages.iter().filter_map(|at| messages.get(*at)).map(message_key);
+        keys.find_map(|key| self.appear.row(key, time, motion, covered))
+    }
+
+    /// Follow whether the newest message sent from here was read.
+    fn follow_receipt(&mut self, messages: &[ChatMessage], motion: Motion, now: Instant, window: &mut Window) {
+        let time = self.time(now);
+        let newest = self.latest_outgoing.and_then(|at| messages.get(at));
+        let Some(newest) = newest else { return self.receipt = Receipt::default() };
+        let key = message_key(newest);
+        if newest.delivery != DeliveryState::Read {
+            if self.receipt.unread.as_deref() != Some(key) {
+                self.receipt = Receipt { unread: Some(key.to_owned()), read: None };
+            }
+        } else if let Some(unread) = self.receipt.unread.take() {
+            self.receipt.read = (unread == key).then_some(time);
+        }
+        if self.receipt.read.is_some_and(|read| progress(read, time, motion.secs(READ_SECS)) < 1.0) {
+            window.request_animation_frame();
+        }
+    }
+
+    /// How bright the state of the newest message sent from here is.
+    pub fn receipt_strength(&self, motion: Motion, now: Instant) -> f32 {
+        let Some(read) = self.receipt.read else { return 1.0 };
+        let p = progress(read, self.time(now), motion.secs(READ_SECS));
+        let eased = if p < 0.5 { 2.0 * p * p } else { 1.0 - (2.0 - 2.0 * p).powi(2) * 0.5 };
+        0.25 + 0.75 * eased
     }
 }
 
@@ -385,13 +508,16 @@ impl Workspace {
     pub fn reading_place(&self, window: &Window) -> (f32, usize, usize) {
         let messages = self.data.selected().map_or(&[][..], |thread| &thread.messages);
         let news = self.chat.seen.as_ref().map_or(0, |seen| new_below(messages, seen));
-        (self.chat.below() / pt_px(1.0, window), self.chat.rows.len(), news)
+        (self.chat.distance() / pt_px(1.0, window), self.chat.rows.len(), news)
     }
 
     /// Column of the open conversation.
     pub(super) fn render_chat(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let pal = palette(cx);
+        let link = self.link_state();
+        self.wake_chat(&link, cx);
         let column = div().flex().flex_col().flex_1().min_w_0().h_full().bg(pal.bg_chat_canvas);
+        let column = column.children(self.link_strip(&link, window, cx));
         if self.data.selected().is_none() {
             let hint = div().role_text(TextRole::Title).text_color(pal.text_muted);
             let hint = hint.child("Chọn một hội thoại bên trái để bắt đầu trò chuyện");
@@ -401,9 +527,11 @@ impl Workspace {
             self.message_menu.update(cx, |menu, cx| menu.forget(cx));
             return column.items_center().child(self.locked_card(cx));
         }
+        self.ask_about_peer();
         self.follow_thread(width, window, cx);
         column
             .child(self.chat_header(width, window, cx))
+            .children(self.friend_strip(width, window, cx))
             .children(self.chat_search_bar(width, window, cx))
             .children(self.stored_hits(window, cx))
             .children(self.return_bar(window, cx))
@@ -429,15 +557,51 @@ impl Workspace {
             self.chat.list.remeasure();
         }
         self.chat.width = width - BAR_ROOM - 2.0 * SIDE;
+        let (motion, now) = (self.motion(cx), cx.background_executor().now());
+        self.chat.begin_motion(motion, now, window);
         self.follow_jump(cx);
         self.sync_rows(cx);
+        self.follow_typing(motion, now, window, cx);
         self.search_stored(cx);
         self.load_polls();
         self.chat.guess_heights(window);
         self.center_target(window, cx);
         self.chat.move_glide(cx.background_executor().now(), window);
+        let messages = self.data.selected().map_or(&[][..], |thread| &thread.messages);
+        self.chat.follow_receipt(messages, motion, now, window);
         self.count_seen();
         self.reach_older(window, cx);
+    }
+
+    /// Open or close the typing bubble below the newest message.
+    fn follow_typing(&mut self, motion: Motion, now: Instant, window: &mut Window, cx: &Context<Self>) {
+        let shows = self.settings.read(cx).show_typing_indicator && self.chat.found.is_none();
+        let peer = self.data.typing.peer(&self.chat.shown.0, now).filter(|_| shows);
+        let chat = &mut self.chat;
+        let time = chat.time(now);
+        chat.typing.update(peer, chat.replaced, time, motion);
+        if chat.typing.moving() {
+            window.request_animation_frame();
+        }
+        if chat.typing_height != chat.typing.height() {
+            chat.typing_height = chat.typing.height();
+            let last = chat.rows.len() + 1;
+            chat.list.remeasure_items(last..last + 1);
+        }
+    }
+
+    /// Ask what the page behind a link says when its card lacks it.
+    fn ask_link_preview(&mut self, place: usize, cx: &mut Context<Self>) {
+        if self.stored_only {
+            return;
+        }
+        let first = self.chat.rows.get(place).and_then(|row| row.messages.first());
+        let message = first.and_then(|at| self.data.selected()?.messages.get(*at));
+        let Some((message, card)) = message.and_then(|message| Some((message, LinkCard::of(message)?))) else { return };
+        if !self.asked_links.contains(&card.url) && wants_link_preview(message, |thumb| is_loaded(thumb, cx)) {
+            self.asked_links.insert(card.url.clone());
+            send(WorkerCmd::ParseLinkPreview { origin: self.stamp(), url: card.url });
+        }
     }
 
     fn sync_rows(&mut self, cx: &Context<Self>) {
@@ -716,7 +880,7 @@ impl Workspace {
         .texts(move |text| words.written(text))
     }
 
-    fn stamp(&self) -> AccountStamp {
+    pub(super) fn stamp(&self) -> AccountStamp {
         AccountStamp::new(self.account.uin.clone(), account_epoch())
     }
 
@@ -946,9 +1110,21 @@ impl Workspace {
             return item.pt(pt(TOP_EDGE)).child(self.stream_top(window, cx)).into_any_element();
         }
         if place > self.chat.rows.len() {
-            return item.h(pt(EDGE + 1.0)).into_any_element();
+            let height = self.chat.typing_height;
+            let typing = div().w_full().h(pt(height)).overflow_hidden().children(self.typing_bubble(window, cx));
+            return item.h(pt(EDGE + 1.0 + height)).child(typing).into_any_element();
         }
-        item.children(self.message_row(place - 1, self.chat.width, window, cx)).into_any_element()
+        self.ask_link_preview(place - 1, cx);
+        let (motion, time) = (self.motion(cx), self.chat.time(cx.background_executor().now()));
+        let row = self.message_row(place - 1, self.chat.width, window, cx);
+        let messages = self.data.selected().map_or(&[][..], |thread| &thread.messages);
+        let spec = self.chat.rows.get(place - 1);
+        let look = spec.and_then(|spec| self.chat.entering(spec, messages, time, motion));
+        let row = row.map(|row| match look {
+            Some(look) => row.relative().top(pt(look.rise)).opacity(look.opacity),
+            None => row,
+        });
+        item.children(row).into_any_element()
     }
 
     fn stream_top(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -979,11 +1155,11 @@ impl Workspace {
                     .role(Role::Link)
                     .on_click(Some(Self::on_click(cx, |_, _, cx| cx.emit(WorkspaceEvent::Missing))))
                     .render(window, cx)
-                    .text_color(pal.link_text)
+                    .text_color(pal.text_primary)
                     .hover(|link| link.underline())
                     .child(LINK);
                 let note = div().text_color(pal.text_muted).child("— Đã hết tin nhắn lưu trên máy —");
-                let both = line.flex_col().items_center().gap(pt(4.0)).py(pt(8.0));
+                let both = line.flex_col().items_center().py(pt(8.0));
                 both.role_text(TextRole::Caption).child(note).child(link)
             }
             Top::More { loading } => {
@@ -1035,8 +1211,8 @@ impl Workspace {
             "Cuộn xuống tin nhắn mới nhất"
         };
         let pal = palette(cx);
-        let click = Self::on_click(cx, move |view, window, cx| {
-            view.chat.go_to_end(motion, cx.background_executor().now(), window);
+        let click = Self::on_click(cx, move |view, _, cx| {
+            view.chat.go_to_end(motion);
             cx.notify();
         });
         let badge = (news > 0).then(|| {
@@ -1128,6 +1304,16 @@ impl Workspace {
             )
             .child(unlock)
     }
+}
+
+/// Whether the preview picture of a link is there or may still come.
+fn is_loaded(thumb: &str, cx: &mut App) -> bool {
+    !matches!(pictures::picture(thumb_cache_key(thumb), thumb, cx), pictures::Shown::Missing)
+}
+
+/// Whether the preview picture of a link is there.
+pub(super) fn is_shown(thumb: &str, cx: &mut App) -> bool {
+    matches!(pictures::picture(thumb_cache_key(thumb), thumb, cx), pictures::Shown::Ready(..))
 }
 
 pub(super) fn send(command: WorkerCmd) {

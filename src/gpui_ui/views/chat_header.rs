@@ -8,6 +8,7 @@ use gpui::{
 use gpui_component::Selectable;
 
 use super::workspace::{Workspace, WorkspaceEvent};
+use crate::chat_motion::{DOTS, DOTS_AFTER_WORDS};
 use crate::gpui_ui::components::avatar::{dot_at, photo};
 use crate::gpui_ui::components::menu::MenuItem;
 use crate::gpui_ui::components::popup::popover;
@@ -169,6 +170,13 @@ impl Workspace {
         let members = Members::new(members, self.data.fetching_group_members.contains(&thread.id));
         let peer = if thread.is_group { Peer::Group } else { peer };
         let (status, status_tone) = peer.status(members, online, title.show_tag);
+        let types = self.settings.read(cx).show_typing_indicator;
+        let types = types
+            .then(|| self.data.typing.label(&thread.id, thread.is_group, cx.background_executor().now()))
+            .flatten();
+        let ink = if types.is_some() { pal.primary_text } else { status_tone.ink(&pal) };
+        let dots = types.is_some().then(|| self.typing_dots(DOTS, (ink, ink), cx));
+        let status = types.unwrap_or(status);
         let status = if thread.is_group {
             Press::new("chat-status", "Xem thông tin và thành viên nhóm")
                 .tooltip(Some("Xem thông tin và thành viên nhóm".into()))
@@ -179,8 +187,13 @@ impl Workspace {
             div().id("chat-status")
         }
         .role_text(TextRole::Label)
-        .text_color(status_tone.ink(&pal))
-        .child(div().min_w_0().truncate().child(status));
+        .text_color(ink)
+        .flex()
+        .items_center()
+        .max_w_full()
+        .gap(pt(DOTS_AFTER_WORDS))
+        .child(div().min_w_0().truncate().child(written(status)))
+        .children(dots);
         let info = div()
             .flex()
             .flex_col()
@@ -188,8 +201,8 @@ impl Workspace {
             .min_w_0()
             .items_start()
             .h_full()
-            .pt(pt(1.5))
-            .gap(pt(2.0))
+            .pt(pt(3.5))
+            .gap(pt(3.0))
             .child(
                 div()
                     .flex()
@@ -294,13 +307,13 @@ impl Workspace {
             .flex()
             .flex_none()
             .items_center()
-            .h(pt(66.0))
+            .h(pt(62.0))
             .px(pt(pad))
             .bg(pal.bg_sidebar)
             .border(pt(1.0))
             .border_color(pal.border)
             .child(picture)
-            .child(div().flex_1().min_w_0().h(pt(44.0)).ml(pt(GAP + 6.0)).child(info))
+            .child(div().flex_1().min_w_0().h(pt(40.0)).ml(pt(GAP + 6.0)).child(info))
             .child(buttons)
     }
 

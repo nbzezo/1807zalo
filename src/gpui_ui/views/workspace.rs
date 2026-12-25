@@ -1,5 +1,6 @@
 //! Main screen of a signed-in account: navigation, conversation list and the page beside them.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -67,6 +68,8 @@ pub enum WorkspaceEvent {
     Alert(Alert),
     /// The conversation with this id opens only with the PIN of hidden ones.
     AskPin(String),
+    /// The same before it is no longer hidden.
+    AskPinToShow(String),
 }
 
 /// Something opening or closing over time, such as the navigation.
@@ -140,6 +143,12 @@ pub struct Workspace {
     /// What came before it, to apply afterwards: saving earlier would put a partial list in the
     /// place of the stored one.
     pub(super) early: Vec<(GuiEvent, Seat)>,
+    /// Redraws the chat when it changes by itself.
+    pub(super) chat_wakes: Option<Task<()>>,
+    /// The next step of the typing dots is on its way.
+    pub(super) hopping: Cell<bool>,
+    /// Links whose page was asked for what their card shows.
+    pub(super) asked_links: HashSet<String>,
     /// Redraws when nobody is typing any more.
     pub(super) typing_ends: Option<Task<()>>,
     /// Hidden conversations opened with the PIN in this session.
@@ -222,6 +231,9 @@ impl Workspace {
             loaded: false,
             stored_only,
             early: Vec::new(),
+            chat_wakes: None,
+            hopping: Cell::new(false),
+            asked_links: HashSet::new(),
             typing_ends: None,
             unlocked: HashSet::new(),
             pin_checked: Default::default(),

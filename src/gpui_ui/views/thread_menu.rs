@@ -2,8 +2,13 @@
 
 use gpui::{AnyElement, App, Context, IntoElement, SharedString, Window};
 
+use super::chat::send;
+use super::incoming::Changed;
 use super::workspace::{Workspace, WorkspaceEvent};
-use crate::app_core::model::inbox::{is_hidden, is_pinned};
+use crate::account_manager::account_epoch;
+use crate::app_core::model::inbox::{is_hidden, is_hidden_locked, is_pinned};
+use crate::app_core::model::thread_actions::{hide_thread, mute_thread, open_after_hiding, pin_thread};
+use crate::app_core::worker::WorkerCmd;
 use crate::gpui_ui::components::context_menu::{context_menu, MenuRow, SubMenu};
 use crate::gpui_ui::components::menu::{menu_divider, MenuItem};
 use crate::gpui_ui::theme::solid;
@@ -46,18 +51,23 @@ impl Workspace {
         let now = unix_now();
         let hidden = is_hidden(settings, id, thread.presentation.hidden);
         let unread = self.data.unread_counts.get(id).is_some_and(|count| *count > 0);
-        // What the server has to know waits for the worker that talks to it.
+        // The rest comes with its dialogs.
         let missing = |item: MenuItem| pick(item, Box::new(|_, _, cx| cx.emit(WorkspaceEvent::Missing)));
         let action = |key: &'static str, glyph, text: &'static str| missing(MenuItem::context(key, text).icon(glyph));
         let line = || MenuRow::from(menu_divider(cx));
 
         let pinned = is_pinned(thread, &settings.pinned_threads);
         let pin = if pinned { "Bỏ ghim hội thoại" } else { "Ghim hội thoại" };
-        let mut rows: Vec<MenuRow> = vec![action("pin", lucide::PIN, pin).into()];
+        let does =
+            |key: &'static str, glyph, text: &'static str, run: fn(&mut Workspace, &str, &mut Context<Workspace>)| {
+                let of = id.to_owned();
+                pick(MenuItem::context(key, text).icon(glyph), Box::new(move |view, _, cx| run(view, &of, cx)))
+            };
+        let mut rows: Vec<MenuRow> = vec![does("pin", lucide::PIN, pin, Self::toggle_pin).into()];
         if settings.split_priority_inbox && !hidden {
             let archived = self.archived.is_archived(id, thread.is_group);
             let text = if archived { "Chuyển sang mục Ưu tiên" } else { "Chuyển sang mục Khác" };
-            rows.push(action("archive", lucide::FOLDER_OPEN, text).into());
+            rows.push(does("archive", lucide::FOLDER_OPEN, text, Self::toggle_archive).into());
         }
         rows.push(line());
 
@@ -111,9 +121,13 @@ impl Workspace {
         rows.push(line());
 
         if is_thread_muted(&settings.muted_threads, thread, now) {
-            rows.push(action("unmute", lucide::BELL, "Mở lại thông báo").into());
+            rows.push(does("unmute", lucide::BELL, "Mở lại thông báo", |view, id, cx| view.mute(id, None, cx)).into());
         } else {
-            let choices = mute_choices(now).map(|(text, _)| missing(MenuItem::context(text, text)).into_any_element());
+            let choices = mute_choices(now).map(|(text, secs)| {
+                let of = id.to_owned();
+                let run: Run = Box::new(move |view, _, cx| view.mute(&of, Some((text, secs)), cx));
+                pick(MenuItem::context(text, text), run).into_any_element()
+            });
             rows.push(MenuRow::Nested(SubMenu {
                 glyph: lucide::BELL,
                 text: "Tắt thông báo".into(),
@@ -123,7 +137,7 @@ impl Workspace {
             }));
         }
         let hide = if hidden { "Bỏ ẩn trò chuyện" } else { "Ẩn trò chuyện" };
-        rows.push(action("hide", lucide::LOCK, hide).into());
+        rows.push(does("hide", lucide::LOCK, hide, Self::toggle_hidden).into());
         rows.push(action("schedule", lucide::CLOCK, "Hẹn giờ gửi tin nhắn / Nhắc hẹn").into());
         rows.push(line());
         rows.push(action("delete", lucide::TRASH_2, "Xóa hội thoại").danger().into());
@@ -133,6 +147,87 @@ impl Workspace {
         rows.push(line());
         rows.push(action("report", lucide::BAN, "Báo xấu").into());
         rows
+    }
+
+    fn toggle_pin(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(thread) = self.thread(id) else { return };
+        let is_group = thread.is_group;
+        let pin = !is_pinned(thread, &self.settings.read(cx).pinned_threads);
+        let told = self.change_settings(cx, |settings, threads| pin_thread(settings, threads, id, pin));
+        cx.emit(WorkspaceEvent::Told(told.to_owned()));
+        let (origin, thread_id) = (self.stamp(), id.to_owned());
+        self.changed_by_menu(id, WorkerCmd::PinThread { origin, thread_id, is_group, pin }, cx);
+    }
+
+    /// Move a conversation between "Ưu tiên" and "Khác".
+    fn toggle_archive(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(is_group) = self.thread(id).map(|thread| thread.is_group) else { return };
+        let archive = !self.archived.is_archived(id, is_group);
+        let (previous_archived, op_seq) = self.archived.begin_toggle(id, is_group, archive);
+        let told = if archive { "Đã chuyển sang mục Khác" } else { "Đã chuyển sang mục Ưu tiên" };
+        cx.emit(WorkspaceEvent::Told(told.to_owned()));
+        let command = WorkerCmd::UpdateArchivedThread {
+            uin: self.account.uin.clone(),
+            activation_gen: account_epoch(),
+            thread_id: id.to_owned(),
+            is_group,
+            archive,
+            previous_archived,
+            version: self.archived.version,
+            op_seq,
+        };
+        self.changed_by_menu(id, command, cx);
+    }
+
+    /// Turn notices of a conversation off for the named time, or on again.
+    fn mute(&mut self, id: &str, time: Option<(&str, i64)>, cx: &mut Context<Self>) {
+        let Some(is_group) = self.thread(id).map(|thread| thread.is_group) else { return };
+        let secs = time.map(|(_, secs)| secs);
+        let duration_sec = self
+            .change_settings(cx, |settings, threads| mute_thread(settings, threads, (id, is_group), secs, unix_now()));
+        cx.emit(WorkspaceEvent::Told(match time {
+            Some((name, _)) => format!("🔕 Đã tắt thông báo ({name})"),
+            None => "Đã mở lại thông báo hội thoại".to_owned(),
+        }));
+        let (origin, thread_id, mute) = (self.stamp(), id.to_owned(), secs.is_some());
+        self.changed_by_menu(id, WorkerCmd::MuteThread { origin, thread_id, is_group, duration_sec, mute }, cx);
+    }
+
+    fn toggle_hidden(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(marked) = self.thread(id).map(|thread| thread.presentation.hidden) else { return };
+        let settings = self.settings.read(cx);
+        if is_hidden_locked(settings, &self.unlocked, id, marked) {
+            return cx.emit(WorkspaceEvent::AskPinToShow(id.to_owned()));
+        }
+        let hide = !is_hidden(settings, id, marked);
+        self.hide(id, hide, cx);
+    }
+
+    /// Hide a conversation, or show it in the list again.
+    pub fn hide(&mut self, id: &str, hide: bool, cx: &mut Context<Self>) {
+        let Some(is_group) = self.thread(id).map(|thread| thread.is_group) else { return };
+        let was_open = self.data.selected().is_some_and(|open| open.id == id);
+        let mut unlocked = std::mem::take(&mut self.unlocked);
+        let (told, next) = self.change_settings(cx, |settings, threads| {
+            let told = hide_thread(settings, threads, &mut unlocked, id, hide);
+            (told, open_after_hiding(settings, threads, id).filter(|_| hide && was_open))
+        });
+        self.unlocked = unlocked;
+        if let Some(next) = next {
+            self.open_thread(next, cx);
+        }
+        cx.emit(WorkspaceEvent::Told(told.to_owned()));
+        let (origin, thread_id) = (self.stamp(), id.to_owned());
+        self.changed_by_menu(id, WorkerCmd::HideThread { origin, thread_id, is_group, hide }, cx);
+    }
+
+    /// Store what the menu changed of a conversation and tell the server.
+    fn changed_by_menu(&mut self, id: &str, command: WorkerCmd, cx: &mut Context<Self>) {
+        self.save(Changed::One(id.to_owned()));
+        if !self.stored_only {
+            send(command);
+        }
+        self.refresh(cx);
     }
 
     /// Add a conversation to a folder by hand, or take it out.

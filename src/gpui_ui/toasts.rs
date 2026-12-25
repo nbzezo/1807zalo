@@ -17,6 +17,8 @@ use crate::ui_core::toast::{ToastEntry, ToastKind, ToastQueue};
 const TICK: Duration = Duration::from_millis(60);
 /// Room above the toasts, for the title bar.
 const TOP: f32 = if cfg!(windows) { 46.0 } else { 18.0 };
+/// The same above the main screen, whose header stays clear too.
+const TOP_SIGNED_IN: f32 = if cfg!(windows) { 112.0 } else { 80.0 };
 /// How far a new toast slides into place.
 const SLIDE: f32 = 10.0;
 
@@ -26,6 +28,8 @@ pub struct Toasts {
     hovered: Option<u64>,
     slide: Option<Duration>,
     countdown: Option<Task<()>>,
+    /// The main screen is below.
+    pub signed_in: bool,
 }
 
 fn lifetime(toast: &ToastEntry<Infallible>) -> Option<u64> {
@@ -36,7 +40,7 @@ impl Toasts {
     /// `slide` is how long a toast takes to appear; `None` without animations.
     pub fn new(slide: Option<Duration>, cx: &Context<Self>) -> Self {
         let epoch = cx.background_executor().now();
-        Self { queue: ToastQueue::default(), epoch, hovered: None, slide, countdown: None }
+        Self { queue: ToastQueue::default(), epoch, hovered: None, slide, countdown: None, signed_in: false }
     }
 
     /// See [`ToastQueue::push`]; errors stay until dismissed.
@@ -130,7 +134,12 @@ impl Render for Toasts {
         }
         let cards = self.queue.entries().iter().rev().map(|toast| self.card(toast, now, cx));
         let stack = div().flex().flex_col().items_end().gap(pt(8.0)).children(cards);
-        let corner = div().absolute().top(pt(TOP)).right(pt(16.0)).left(pt(16.0)).child(stack);
+        let corner = div()
+            .absolute()
+            .top(pt(if self.signed_in { TOP_SIGNED_IN } else { TOP }))
+            .right(pt(16.0))
+            .left(pt(16.0))
+            .child(stack);
         deferred(corner).with_priority(TOAST_PRIORITY)
     }
 }

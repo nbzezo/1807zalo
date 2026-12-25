@@ -4105,35 +4105,15 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn apply_hide_thread(&mut self, tid: String, is_group: bool, hide: bool) {
-        if hide {
-            self.settings.hidden_threads.insert(tid.clone());
-            self.acct.dialogs.unlocked_hidden_threads.remove(&tid);
-            if self.settings.has_hidden_chat_pin() {
-                self.show_toast("🙈 Đã ẩn trò chuyện (nhập mã PIN vào ô Tìm kiếm để mở lại)");
-            } else {
-                self.show_toast("🙈 Đã ẩn trò chuyện (gõ tên vào ô Tìm kiếm để mở lại)");
-            }
-        } else {
-            self.settings.hidden_threads.remove(&tid);
-            self.acct.dialogs.unlocked_hidden_threads.remove(&tid);
-            self.show_toast("Đã bỏ ẩn trò chuyện");
-        }
-        if let Some(th) = self.acct.thread_data.threads.iter_mut().find(|t| t.id == tid) {
-            th.presentation.hidden = hide;
-        }
-        if hide {
-            let cur_is_tid = self
-                .acct.thread_data.threads
-                .get(self.acct.thread_data.selected_thread_index)
-                .is_some_and(|t| t.id == tid);
-            if cur_is_tid {
-                if let Some(next_idx) = self.acct.thread_data.threads.iter().position(|t| {
-                    t.id != tid && !self.settings.hidden_threads.contains(&t.id) && !t.presentation.hidden
-                }) {
-                    self.switch_thread_with_draft(next_idx);
-                }
+        let data = &mut self.acct.thread_data;
+        let unlocked = &mut self.acct.dialogs.unlocked_hidden_threads;
+        let told = crate::app_core::model::thread_actions::hide_thread(&mut self.settings, &mut data.threads, unlocked, &tid, hide);
+        if hide && data.selected().is_some_and(|open| open.id == tid) {
+            if let Some(next) = crate::app_core::model::thread_actions::open_after_hiding(&self.settings, &data.threads, &tid) {
+                self.switch_thread_with_draft(next);
             }
         }
+        self.show_toast(told);
         self.acct.thread_data.thread_list_cache = None;
         self.settings.save();
         self.persist_threads_async();
@@ -5818,52 +5798,8 @@ impl ZaloGuiApp {
                     let key = thumb_cache_key(&meta.thumb);
                     self.request_sticker_image(key, meta.thumb.clone());
                 }
-                let mut changed_ids = HashSet::new();
-                for t in &mut self.acct.thread_data.threads {
-                    let mut updated_any = false;
-                    for m in &mut t.messages {
-                        let matches_url = m.link_url.as_deref() == Some(meta.url.as_str())
-                            || crate::chat::extract_first_url(&m.text).as_deref()
-                                == Some(meta.url.as_str());
-                        if matches_url {
-                            if m.link_url.is_none() {
-                                m.link_url = Some(meta.url.clone());
-                                updated_any = true;
-                            }
-                            if (m.link_title.is_none()
-                                || m.link_title.as_deref() == Some(meta.url.as_str()))
-                                && !meta.title.is_empty()
-                            {
-                                m.link_title = Some(meta.title.clone());
-                                updated_any = true;
-                            }
-                            if m.link_desc.is_none() && !meta.desc.is_empty() {
-                                m.link_desc = Some(meta.desc.clone());
-                                updated_any = true;
-                            }
-                            let old_thumb_expired = m
-                                .link_thumb
-                                .as_deref()
-                                .map(|th| {
-                                    th.is_empty()
-                                        || (th.contains("zpcloud.zdn.vn")
-                                            && !self.sticker_textures.contains_key(&thumb_cache_key(th)))
-                                })
-                                .unwrap_or(true);
-                            if old_thumb_expired && !meta.thumb.is_empty() {
-                                m.link_thumb = Some(meta.thumb.clone());
-                                updated_any = true;
-                            }
-                            if m.link_src.is_none() && !meta.src.is_empty() {
-                                m.link_src = Some(meta.src.clone());
-                                updated_any = true;
-                            }
-                        }
-                    }
-                    if updated_any {
-                        changed_ids.insert(t.id.clone());
-                    }
-                }
+                let loaded = |thumb: &str| self.sticker_textures.contains_key(&thumb_cache_key(thumb));
+                let changed_ids = self.acct.thread_data.take_link_preview(&meta, loaded);
                 self.link_metadata_cache.insert(meta.url.clone(), meta);
                 if !changed_ids.is_empty() {
                     self.persist_changed_threads(&changed_ids);
