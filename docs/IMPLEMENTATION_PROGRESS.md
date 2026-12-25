@@ -17,6 +17,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S2.2 | Thanh tiêu đề tự vẽ, khay hệ thống, một cửa sổ duy nhất, đóng xuống khay | Xong 25/12/2026 |
 | S2.3 | Bảng phím tắt dùng chung, chồng lớp nổi và phím Esc, hàng đợi thông báo, CI cho GPUI | Xong 25/12/2026 |
 | S3.1 | Trạng thái đăng nhập và khoá ứng dụng vào lõi dùng chung, egui dùng luôn | Xong 25/12/2026 |
+| S3.2 | Màn hình đăng nhập và màn hình khoá trên GPUI | Xong 25/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -31,16 +32,16 @@ Ghi nhớ cho phiên sau:
 
 - S5: chữ xuống dòng làm bong bóng GPUI giãn hết chiều rộng tối đa, còn egui ôm sát dòng dài nhất. Cần đo dòng rồi đặt chiều rộng.
 
-- S3: khi có luồng nền ghi cài đặt, `gpui_ui/main_window.rs` phải chờ ghi xong trước khi thoát trên Windows, và khoá ứng dụng khi thu xuống khay.
 - Mọi phiên màn hình: phím tắt cả cửa sổ khai báo ở `gpui_ui/shortcuts.rs`; lớp nổi thêm vào `Shell::overlay` (Esc và thứ tự vẽ theo `OverlayStack`); thông báo đi qua `gpui_ui/toasts.rs`. Phím ghi sai làm ứng dụng sập khi mở, `tests/gpui_shell.rs` bắt được lỗi này.
 - S4: thông báo nằm thấp hơn khi đã đăng nhập (cách mép trên 112 trên Windows, 80 nơi khác) và xuống góc dưới ở trang Ghi chú, Công việc (S8).
 - Khi có nút đầu tiên trên thông báo ("Thử lại", "Hoàn tác", "Mở thư mục"): thay `Infallible` trong `gpui_ui/toasts.rs` bằng kiểu hành động.
 - CI chỉ tự chạy với `main`; trước mỗi bản beta phải chạy tay workflow `CI` trên nhánh tích hợp để có kết quả Windows và Ubuntu.
-- S3, khi có ô nhập đầu tiên: Esc trong lúc bộ gõ đang ghép chữ không được đóng lớp nổi.
-- S3.2: dùng `app_core/model/login.rs` và `lock.rs`; giờ truyền vào là giây theo đồng hồ của giao diện. Gọi `LockModel::tick` đều đặn (egui gọi mỗi khung hình) và `note_activity` khi có thao tác. Ảnh QR do giao diện giữ, bỏ đi khi `qr.has_code` là `false`; bản làm mờ giữ lại phía sau thông báo hết hạn, chỉ bỏ khi xin mã mới. Cấu hình khoá hỏng (`corrupted`) thì không hiện ô mật mã.
-- S7: phần nhập mật mã trong Cài đặt vẫn ở `AppLockUiState` của egui.
-- S3: khoá ứng dụng phải chặn phím tắt và ẩn các lớp nổi, thông báo theo cài đặt.
-- S3, S4, S9: thanh tiêu đề GPUI còn thiếu nút khoá (S3), tên người dùng và nút "Xem lịch sử đã lưu" (S4), nút cập nhật (S9.4).
+- S6: Esc trong lúc bộ gõ đang ghép chữ không được đóng lớp nổi.
+- S7: phần nhập mật mã trong Cài đặt vẫn ở `AppLockUiState` của egui; nút khoá trên thanh tiêu đề GPUI mới chỉ khoá, chưa mở được hộp thoại đặt mật mã.
+- S5: bỏ chế độ chỉ đăng nhập của worker thì `Shell` phải xử lý thêm lời mời khôi phục bản sao lưu sau khi đăng nhập (`OfferRestore`).
+- S4: màn hình đăng nhập GPUI mới có chữ cái đầu thay ảnh đại diện; chưa có chế độ thêm tài khoản, dải cuộc gọi đến (S9.1).
+- Lỗi hiển thị có sẵn của egui mà GPUI không lặp lại: ô "Mật khẩu mở khoá" bị kéo cao hết màn hình khoá; dòng báo lỗi và nút "Dùng mã QR khác" nằm đè lên khung mã QR khi mã hết hạn hoặc đã quét.
+- S4, S9: thanh tiêu đề GPUI còn thiếu tên người dùng và nút "Xem lịch sử đã lưu" (S4), nút cập nhật (S9.4).
 - S4: số tin chưa đọc trên biểu tượng khay Linux và biểu tượng thanh tác vụ, thông báo từ khay Windows.
 - S9.1: đang gọi thì nút đóng chỉ thu nhỏ cửa sổ (Windows) và thoát hẳn thì kết thúc cuộc gọi trước.
 - S10.1: GPUI trên Linux thêm bóng đổ quanh cửa sổ; khi màn hình không có bộ ghép hình thì dùng thanh tiêu đề của hệ thống.
@@ -54,6 +55,7 @@ Nợ tạm:
 | Tính năng build `ui-egui` trong `Cargo.toml` | S1.6 | S11.1 |
 | Tính năng build `ui-gpui` trong `Cargo.toml` | S1.7 | S11.1 |
 | Cờ `--gpui` trong `src/main.rs` | S2.1 | S11.1 |
+| Worker chỉ đăng nhập (`spawn_login_worker`, `login_only`): chưa có khung chat thì chưa nhận tin, để không mất tin | S3.2 | S5 |
 | Chương trình xem mẫu `src/bin/ui_gallery.rs` | S1.7 | S11.1 |
 
 # Tiến độ triển khai NOTES_PLAN

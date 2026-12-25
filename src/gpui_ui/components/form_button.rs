@@ -1,0 +1,186 @@
+//! Buttons of the login and lock screens. Each sits in a form that sets its size.
+
+use std::rc::Rc;
+
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    div, App, ClickEvent, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    Styled, Window,
+};
+
+use super::press::{ClickHandler, Press};
+use crate::gpui_ui::fonts;
+use crate::gpui_ui::text::{icon, TextRoleExt};
+use crate::gpui_ui::theme::{palette, pt};
+use crate::ui_core::type_scale::{self, TextRole};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    /// The main action, in the accent color.
+    Primary,
+    Danger,
+    /// Any other action.
+    Plain,
+    /// Any other action, on a panel in the color of [`Self::Plain`].
+    Raised,
+    /// The main action while the form is incomplete. It still answers a click.
+    Unready,
+}
+
+#[derive(IntoElement)]
+pub struct FormButton {
+    id: ElementId,
+    look: Look,
+    glyph: Option<&'static str>,
+    text: SharedString,
+    role: TextRole,
+    width: Option<f32>,
+    full: bool,
+    left: bool,
+    height: Option<f32>,
+    pad_y: f32,
+    radius: f32,
+    enabled: bool,
+    tooltip: Option<SharedString>,
+    on_click: Option<ClickHandler>,
+}
+
+impl FormButton {
+    fn new(id: impl Into<ElementId>, look: Look, text: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            look,
+            glyph: None,
+            text: text.into(),
+            role: TextRole::Body,
+            width: None,
+            full: false,
+            left: false,
+            height: None,
+            pad_y: 6.0,
+            radius: 8.0,
+            enabled: true,
+            tooltip: None,
+            on_click: None,
+        }
+    }
+
+    /// `ready` is false while the form is incomplete.
+    pub fn primary(id: impl Into<ElementId>, text: impl Into<SharedString>, ready: bool) -> Self {
+        Self::new(id, if ready { Look::Primary } else { Look::Unready }, text)
+    }
+
+    pub fn danger(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Self::new(id, Look::Danger, text)
+    }
+
+    pub fn plain(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Self::new(id, Look::Plain, text)
+    }
+
+    pub fn raised(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Self::new(id, Look::Raised, text)
+    }
+
+    /// As low as its text.
+    pub fn small(mut self) -> Self {
+        self.pad_y = 0.0;
+        self
+    }
+
+    pub fn glyph(mut self, glyph: &'static str) -> Self {
+        self.glyph = Some(glyph);
+        self
+    }
+
+    pub fn role(mut self, role: TextRole) -> Self {
+        self.role = role;
+        self
+    }
+
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    /// As wide as the form.
+    pub fn full_width(mut self) -> Self {
+        self.full = true;
+        self
+    }
+
+    /// Text at the left edge.
+    pub fn align_left(mut self) -> Self {
+        self.left = true;
+        self
+    }
+
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
+    }
+
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = radius;
+        self
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(text.into());
+        self
+    }
+
+    pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for FormButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let pal = palette(cx);
+        let (fill, ink): (Hsla, Hsla) = match self.look {
+            Look::Primary => (pal.primary, pal.primary_fg),
+            Look::Danger => (pal.danger, pal.primary_fg),
+            Look::Plain => (pal.bg_input, pal.text_primary),
+            Look::Raised => (pal.bg_elevated, pal.text_primary),
+            Look::Unready => (pal.bg_hover, pal.text_secondary),
+        };
+        let size = type_scale::size(self.role);
+        let height = self.height.unwrap_or(size * fonts::line_ratio() + self.pad_y * 2.0);
+        Press::new(self.id, self.text.clone())
+            .enabled(self.enabled)
+            .fade_disabled()
+            .radius(self.radius)
+            .tooltip(self.tooltip)
+            .on_click(self.on_click)
+            .render(window, cx)
+            .map(|el| if self.left { el.pl(pt(9.0)) } else { el.justify_center() })
+            .h(pt(height))
+            .map(|el| match self.width {
+                Some(width) => el.w(pt(width)),
+                None if self.full => el.w_full(),
+                None => el.px(pt(9.0)),
+            })
+            .gap(pt(size * 0.5))
+            .whitespace_nowrap()
+            .role_text(self.role)
+            .text_color(ink)
+            .bg(fill)
+            .border(pt(1.0))
+            .border_color(pal.border)
+            .when(self.enabled && matches!(self.look, Look::Primary | Look::Danger), |el| {
+                el.hover(|style| style.border_color(pal.primary))
+            })
+            .when(self.enabled && self.look == Look::Raised, |el| {
+                el.hover(|style| style.border_color(pal.primary).bg(pal.bg_hover))
+            })
+            .children(self.glyph.map(|glyph| icon(glyph, size)))
+            .child(div().child(self.text))
+    }
+}

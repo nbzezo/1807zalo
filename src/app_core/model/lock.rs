@@ -1,6 +1,6 @@
 //! The application lock: when it closes, and the passcode entry that opens it.
 
-use crate::app_lock::{is_idle_expired, AppLockConfig, VerifyOutcome, SLEEP_JUMP_THRESHOLD_SECS};
+use crate::app_lock::{is_idle_expired, should_lock_on_startup, AppLockConfig, VerifyOutcome, SLEEP_JUMP_THRESHOLD_SECS};
 use crate::ui_core::passcode::format_verify_error;
 
 /// Least time the frontend's clock must fall behind the wall clock to call it sleep.
@@ -36,6 +36,14 @@ impl LockModel {
             last_tick: 0.0,
             last_tick_unix: now_unix,
         }
+    }
+
+    /// The stored lock as the app starts. It starts closed when it is set up, or cannot be read,
+    /// and there is an account to protect.
+    pub fn load(has_saved_accounts: bool, now_unix: i64) -> Self {
+        let stored = AppLockConfig::load_default();
+        let (locked, corrupted) = should_lock_on_startup(&stored, has_saved_accounts);
+        Self::new(stored.ok().flatten().unwrap_or_default(), locked, corrupted, now_unix)
     }
 
     /// Whether the lock may close: it is set up, and there is an account to protect.

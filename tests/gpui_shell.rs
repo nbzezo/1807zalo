@@ -5,10 +5,12 @@ use std::time::Duration;
 
 use gpui::{point, px, AppContext, Entity, Modifiers, TestAppContext, VisualTestContext};
 use gpui_component::Root;
+use zalo_rust::app_core::model::lock::LockModel;
 use zalo_rust::app_core::settings::AppSettings;
+use zalo_rust::app_lock::AppLockConfig;
 use zalo_rust::gpui_ui::bridge::event_channel;
-use zalo_rust::gpui_ui::shell::Shell;
-use zalo_rust::gpui_ui::shortcuts::{QUIT_KEYS, SHORTCUT_SHEET_KEYS};
+use zalo_rust::gpui_ui::shell::{Shell, Start};
+use zalo_rust::gpui_ui::shortcuts::{LOCK_KEYS, QUIT_KEYS, SHORTCUT_SHEET_KEYS};
 use zalo_rust::gpui_ui::theme::Palette;
 use zalo_rust::gpui_ui::toasts::Toasts;
 use zalo_rust::ui_core::navigation::CHEAT_SHEET;
@@ -19,8 +21,14 @@ fn open_shell(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext
     cx.update(|cx| zalo_rust::gpui_ui::init(Palette::built_in(true), "", cx).unwrap());
     let mut shell = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let (_, events) = event_channel();
-        let view = cx.new(|cx| Shell::new(AppSettings::default(), events, window, cx));
+        let (_, source) = event_channel();
+        let start = Start {
+            settings: AppSettings::default(),
+            account: Some("1000000000001".into()),
+            lock: LockModel::new(AppLockConfig::default(), false, false, 0),
+            has_accounts: true,
+        };
+        let view = cx.new(|cx| Shell::new(start, source, window, cx));
         shell = Some(view.clone());
         Root::new(view, window, cx)
     });
@@ -88,7 +96,8 @@ fn a_toast_stays_while_the_pointer_rests_on_it(cx: &mut TestAppContext) {
 
 #[test]
 fn window_shortcuts_match_the_cheat_sheet() {
-    for (keys, action) in [(QUIT_KEYS, "Thoát"), (SHORTCUT_SHEET_KEYS, "Bảng phím tắt")] {
+    for (keys, action) in [(QUIT_KEYS, "Thoát"), (LOCK_KEYS, "Khoá ứng dụng"), (SHORTCUT_SHEET_KEYS, "Bảng phím tắt")]
+    {
         let shown = keys.replace("cmd", "ctrl").replace('-', "+");
         let listed = CHEAT_SHEET.iter().find(|shortcut| shortcut.action == action).unwrap();
         assert_eq!(listed.keys.to_lowercase(), shown);

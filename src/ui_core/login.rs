@@ -1,5 +1,7 @@
 //! Layout and wording of the login screen.
 
+use super::lucide;
+
 /// Produces an optically blurred, camera-unscannable copy of a QR image using a 3-pass separable box blur.
 pub fn blur_qr_image(src: &image::RgbaImage) -> image::RgbaImage {
     let (w, h) = (src.width() as usize, src.height() as usize);
@@ -182,5 +184,25 @@ pub fn compute_login_layout(avail_w: f32, avail_h: f32) -> LoginLayoutMetrics {
             qr_box_side,
             top_pad,
         }
+    }
+}
+
+/// Heading and steps beside the QR code, or beside the password form. Each step has a badge: its
+/// number or an icon.
+pub fn quick_guide(qr: bool) -> (&'static str, [(&'static str, &'static str); 3]) {
+    if qr {
+        let steps = [
+            ("1", "Mở ứng dụng Zalo trên điện thoại."),
+            ("2", "Chọn biểu tượng quét mã QR ở thanh tìm kiếm."),
+            ("3", "Hướng camera vào mã QR bên phải và xác nhận."),
+        ];
+        ("Cách đăng nhập nhanh", steps)
+    } else {
+        let steps = [
+            (lucide::SHIELD_CHECK, "Khóa phiên lưu mã hóa cục bộ trên máy này."),
+            (lucide::CLOUD, "Đồng bộ tin nhắn, media và nhóm thời gian thực."),
+            (lucide::LOCK, "Mật khẩu chỉ gửi xác thực, không lưu dạng văn bản."),
+        ];
+        ("Bảo mật phiên cục bộ", steps)
     }
 }

@@ -62,7 +62,7 @@ Không nhắc tới egui hay `crate::gui`, để mọi giao diện dùng chung (
 - `windows_tray.rs`: Icon & menu khay hệ thống thuần Win32 (`windows-sys`), khôi phục `WINDOWPLACEMENT` khi ẩn/hiện cửa sổ.
 - `tray.rs`: Tích hợp khay hệ thống Linux qua giao thức D-Bus StatusNotifierItem (`ksni`).
 - `exit.rs`: Chờ ghi xong dữ liệu sau khi cửa sổ đóng và báo người dùng nếu có phần chưa kịp lưu.
-- `worker.rs`: Định nghĩa `WorkerCmd`, luồng nền Tokio thống nhất (`spawn_session_worker`), ghi `app_settings.json` bất đồng bộ trên Windows và tải trước sticker/thumbnail.
+- `worker.rs`: Định nghĩa `WorkerCmd`, luồng nền Tokio thống nhất (`spawn_session_worker`; `spawn_login_worker` chỉ đăng nhập, cho bản GPUI chưa có khung chat), ghi `app_settings.json` bất đồng bộ trên Windows và tải trước sticker/thumbnail.
 - `events.rs`: `GuiEvent` (kết quả gửi về giao diện) và `GuiTx` (kênh gửi, tự đánh thức giao diện qua `UiWaker` trong `waker.rs`).
 - `model/`: Trạng thái và cách xử lý của từng màn hình, chưa có phần vẽ: `login.rs` (mã QR, mật khẩu), `lock.rs` (khoá ứng dụng: khi nào khoá, thử mật mã).
 - `settings.rs`: Cài đặt của người dùng trong `app_settings.json`, theo từng tài khoản khi cần, và bảng màu sau khi áp màu tuỳ chọn.
@@ -96,9 +96,10 @@ Cùng ràng buộc với `src/app_core/`: màu, cỡ chữ, câu chữ và quy t
 - `title_bar.rs`: Thanh tiêu đề tự vẽ; kích thước và lời gợi ý lấy từ `src/ui_core/title_bar.rs`.
 - `bridge.rs`: Đưa `GuiEvent` từ worker vào luồng giao diện, mỗi lượt tối đa 8 ms.
 - `theme.rs`, `text.rs`, `fonts.rs`: Bảng màu, độ phóng, bóng đổ, cỡ chữ, icon và phông người dùng chọn.
+- `views/`: Mỗi màn hình một tệp: `login.rs` (mã QR, mật khẩu, tài khoản đã lưu), `lock.rs` (màn hình khoá).
 - `components/`: Nút, ô nhập, menu, hộp thoại, toast, thẻ bình chọn và các phần dùng chung khác. Màn hình không gọi thẳng `gpui-component`.
 - `src/bin/ui_gallery.rs`: Cửa sổ bày mọi phần dùng chung với dữ liệu mẫu, không đăng nhập, không mạng: `cargo run --features ui-gpui --bin ui_gallery`.
-- `tests/gpui_shell.rs`: Kiểm tra cửa sổ không cần màn hình: `cargo test --features gpui-tests --test gpui_shell`.
+- `tests/gpui_shell.rs`, `tests/gpui_login.rs`: Kiểm tra cửa sổ, đăng nhập và khoá không cần màn hình: `cargo test --features gpui-tests --test gpui_shell --test gpui_login`.
 
 ---
 

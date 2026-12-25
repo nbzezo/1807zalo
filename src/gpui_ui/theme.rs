@@ -4,7 +4,7 @@
 //! text-size setting scales the whole interface, as `set_zoom_factor` does in egui.
 
 use gpui::{point, px, rems, App, BoxShadow, Global, Hsla, Pixels, Rems, Window};
-use gpui_component::{Theme, ThemeMode};
+use gpui_component::{window_paddings, Theme, ThemeMode};
 
 use crate::ui_core::palette::{PaletteColor, ThemePalette};
 use crate::ui_core::tokens::Rgba;
@@ -93,6 +93,13 @@ pub(super) fn hovered_fill(pal: &Palette, fill: Hsla) -> Hsla {
 /// Background tint of a destructive row or a status badge.
 pub(super) fn soft_tint(pal: &Palette, accent: Hsla) -> Hsla {
     accent.opacity(if pal.is_dark { 0.14 } else { 0.08 })
+}
+
+/// Width and height of the window in points, without the shadow it draws around itself on Linux.
+pub(super) fn view_size(window: &Window) -> (f32, f32) {
+    let (area, edges) = (window.viewport_size(), window_paddings(window));
+    let unit = pt_px(1.0, window);
+    ((area.width - edges.left - edges.right) / unit, (area.height - edges.top - edges.bottom) / unit)
 }
 
 /// A shadow with egui's blur, which is the full width of the soft edge; GPUI takes the standard

@@ -997,3 +997,18 @@ impl GuiTx {
         res
     }
 }
+
+/// Unwrap a [`GuiEvent::ForLoginAttempt`] whose attempt is still current; `None` drops an
+/// event of a replaced attempt before it can change any state. Other events pass through.
+pub fn accept_login_attempt_event(
+    attempts: &crate::login_attempt::LoginAttempts,
+    event: GuiEvent,
+) -> Option<GuiEvent> {
+    match event {
+        GuiEvent::ForLoginAttempt { attempt, event } => {
+            let is_success = matches!(*event, GuiEvent::LoginSuccess { .. });
+            crate::login_attempt::consume_tagged(attempts, attempt, *event, is_success)
+        }
+        other => Some(other),
+    }
+}

@@ -576,20 +576,7 @@ pub(super) fn avatar_color_for(name: &str, is_group: bool) -> Color32 {
     rgb(crate::ui_core::avatar::color(name, is_group))
 }
 
-/// Truncate `s` to at most `max_chars` characters, appending `…` when cut.
-///
-/// The text is composed to NFC first so decomposed (NFD) Vietnamese names render with
-/// attached tone marks and are never cut between a base letter and its combining mark.
-pub(super) fn truncate_chars<'a>(s: &'a str, max_chars: usize) -> std::borrow::Cow<'a, str> {
-    let s = crate::text_norm::nfc(s);
-    if let Some((byte_idx, _)) = s.char_indices().nth(max_chars) {
-        std::borrow::Cow::Owned(format!("{}…", &s[..byte_idx]))
-    } else {
-        s
-    }
-}
-
-
+pub(super) use crate::text_norm::truncate_chars;
 pub(super) use crate::vn_search::{fold_vn_search, matches_vn_query};
 
 fn paint_circular_image(

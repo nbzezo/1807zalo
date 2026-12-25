@@ -28,3 +28,16 @@ pub fn nfc(s: &str) -> Cow<'_, str> {
         }
     }
 }
+
+/// Truncate `s` to at most `max_chars` characters, appending `…` when cut.
+///
+/// The text is composed to NFC first so decomposed (NFD) Vietnamese names render with
+/// attached tone marks and are never cut between a base letter and its combining mark.
+pub fn truncate_chars<'a>(s: &'a str, max_chars: usize) -> std::borrow::Cow<'a, str> {
+    let s = nfc(s);
+    if let Some((byte_idx, _)) = s.char_indices().nth(max_chars) {
+        std::borrow::Cow::Owned(format!("{}…", &s[..byte_idx]))
+    } else {
+        s
+    }
+}

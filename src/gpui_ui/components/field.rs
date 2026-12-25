@@ -1,7 +1,9 @@
 //! Text fields. Editing, selection and input methods come from `gpui-component`; the frame is ours.
 
 use gpui::prelude::FluentBuilder;
-use gpui::{div, App, Entity, Focusable, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window};
+use gpui::{
+    div, AnyElement, App, Entity, Focusable, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
+};
 use gpui_component::input::{Input, InputState};
 
 use crate::gpui_ui::fonts;
@@ -16,12 +18,26 @@ pub struct TextField {
     state: Entity<InputState>,
     name: SharedString,
     search: bool,
+    height: Option<f32>,
+    suffix: Option<AnyElement>,
 }
 
 impl TextField {
     /// `name` is what a screen reader says; the placeholder belongs to `state`.
     pub fn new(state: &Entity<InputState>, name: impl Into<SharedString>) -> Self {
-        Self { state: state.clone(), name: name.into(), search: false }
+        Self { state: state.clone(), name: name.into(), search: false, height: None, suffix: None }
+    }
+
+    /// Height of the frame, when it does not follow the text.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
+    }
+
+    /// Control inside the frame, after the text.
+    pub fn suffix(mut self, suffix: impl IntoElement) -> Self {
+        self.suffix = Some(suffix.into_any_element());
+        self
     }
 
     /// Lower frame led by a search icon.
@@ -48,6 +64,7 @@ impl RenderOnce for TextField {
             .px(pt(pad_x - border))
             .py(pt(pad_y - border))
             .when(self.search, |el| el.h(pt(29.0)))
+            .when_some(self.height, |el, height| el.h(pt(height)))
             .bg(pal.bg_input)
             .border(pt(border))
             .border_color(if focused { pal.primary } else { pal.border })
@@ -55,5 +72,6 @@ impl RenderOnce for TextField {
             .text_color(pal.text_primary)
             .when(self.search, |el| el.child(icon(lucide::SEARCH, 14.0).text_color(pal.text_muted)))
             .child(input)
+            .children(self.suffix)
     }
 }

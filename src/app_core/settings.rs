@@ -542,6 +542,17 @@ impl AppSettings {
         self.normalize_muted_threads_at(now_unix);
     }
 
+    /// Give `session` the proxy of these settings, or take over the one it was saved with.
+    pub(crate) fn share_proxy_with(&mut self, session: &mut crate::session::Session) {
+        match &session.proxy_url {
+            None if !self.proxy_url.trim().is_empty() => {
+                let _ = session.restore_proxy(&self.proxy_url);
+            }
+            Some(url) if self.proxy_url.trim().is_empty() => self.proxy_url.clone_from(url),
+            _ => {}
+        }
+    }
+
     pub(crate) fn save(&self) {
         let mut to_save = self.clone();
         let active_uin = crate::account_manager::active_uin();

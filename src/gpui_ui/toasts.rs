@@ -53,6 +53,13 @@ impl Toasts {
         cx.notify();
     }
 
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.queue = ToastQueue::default();
+        self.hovered = None;
+        self.countdown = None;
+        cx.notify();
+    }
+
     /// Texts on screen, oldest first.
     pub fn texts(&self) -> impl Iterator<Item = &str> {
         self.queue.entries().iter().map(|toast| toast.text.as_str())

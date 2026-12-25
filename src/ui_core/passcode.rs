@@ -42,6 +42,24 @@ pub fn sanitize_passcode_draft(mode: PasscodeMode, raw: &str) -> String {
     }
 }
 
+pub const CORRUPTED_NOTICE: &str = "Tệp cấu hình app_lock.json không đọc được hoặc đã bị hỏng. Vui lòng chọn \"Quên mã khoá? Đăng xuất\" bên dưới để đặt lại phiên đăng nhập.";
+pub const FORGOT_WARNING: &str = "Thao tác này sẽ đăng xuất toàn bộ tài khoản đang lưu trên thiết bị để gỡ khoá. Lịch sử tin nhắn SQLite (accounts/*_history.db) vẫn được giữ nguyên.";
+pub const PIN_INCOMPLETE: &str = "Vui lòng nhập đủ 4 chữ số PIN";
+
+/// Shown while wrong passcodes keep the lock from being tried again.
+pub fn lockout_notice(secs: i64) -> String {
+    format!("Quá nhiều lần nhập sai — thử lại sau {secs} giây")
+}
+
+/// Line under the PIN boxes of the lock screen.
+pub fn pin_helper(focused: bool) -> &'static str {
+    if focused {
+        "Gõ trực tiếp 4 chữ số PIN"
+    } else {
+        "Nhấn vào ô PIN để nhập"
+    }
+}
+
 /// Submission decision for a 4-digit PIN entry frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pin4SubmitAction {
@@ -270,7 +288,7 @@ pub fn format_verify_error(outcome: VerifyOutcome) -> String {
             format!("Mã khoá không đúng (còn {remaining_attempts} lần thử)")
         }
         VerifyOutcome::LockedOut { remaining_secs } => {
-            format!("Quá nhiều lần nhập sai — thử lại sau {remaining_secs} giây")
+            lockout_notice(remaining_secs)
         }
     }
 }

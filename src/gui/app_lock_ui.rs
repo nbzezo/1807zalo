@@ -14,6 +14,7 @@ use super::type_scale::TextRole;
 use crate::app_core::model::lock::persist as persist_app_lock_config;
 use crate::ui_core::lucide;
 use crate::ui_core::passcode::{
+    lockout_notice, pin_helper, CORRUPTED_NOTICE, FORGOT_WARNING, PIN_INCOMPLETE,
     active_pin4_box_index, change_readiness_hint, classify_pin4_submit, disable_readiness_hint,
     evaluate_confirm_field_status, evaluate_current_field_status, evaluate_new_field_status,
     format_verify_error, idle_timeout_label, quick_defaults_summary, resolve_settings_error_text,
@@ -516,11 +517,7 @@ fn render_pin4_entry(
 
     if centered_lock_layout {
         ui.add_space(7.0);
-        let helper_txt = if visual_focus {
-            "Gõ trực tiếp 4 chữ số PIN"
-        } else {
-            "Nhấn vào ô PIN để nhập"
-        };
+        let helper_txt = pin_helper(visual_focus);
         let helper_galley = ui.painter().layout_no_wrap(
             helper_txt.to_string(),
             role_font(TextRole::Caption),
@@ -1279,9 +1276,7 @@ impl ZaloGuiApp {
                                                 .stroke_inside()
                                                 .show(ui, |ui| {
                                                     ui.label(
-                                                        RichText::new(
-                                                            "Tệp cấu hình app_lock.json không đọc được hoặc đã bị hỏng. Vui lòng chọn \"Quên mã khoá? Đăng xuất\" bên dưới để đặt lại phiên đăng nhập.",
-                                                        )
+                                                        RichText::new(CORRUPTED_NOTICE)
                                                         .color(pal.danger_text)
                                                         .role(TextRole::Label),
                                                     );
@@ -1297,9 +1292,7 @@ impl ZaloGuiApp {
                                                 .stroke_inside()
                                                 .show(ui, |ui| {
                                                     ui.label(
-                                                        RichText::new(format!(
-                                                            "Quá nhiều lần nhập sai — thử lại sau {lockout_rem} giây"
-                                                        ))
+                                                        RichText::new(lockout_notice(lockout_rem))
                                                         .color(pal.danger_text)
                                                         .role(TextRole::Label)
                                                         .strong(),
@@ -1355,10 +1348,7 @@ impl ZaloGuiApp {
                                                             );
                                                         }
                                                         Pin4SubmitAction::Incomplete => {
-                                                            self.lock.error = Some(
-                                                                "Vui lòng nhập đủ 4 chữ số PIN"
-                                                                    .to_string(),
-                                                            );
+                                                            self.lock.error = Some(PIN_INCOMPLETE.to_string());
                                                             self.lock.focus_requested = true;
                                                             ctx.request_repaint();
                                                         }
@@ -1600,9 +1590,7 @@ impl ZaloGuiApp {
                                                 .stroke_inside()
                                                 .show(ui, |ui| {
                                                     ui.label(
-                                                        RichText::new(
-                                                            "Thao tác này sẽ đăng xuất toàn bộ tài khoản đang lưu trên thiết bị để gỡ khoá. Lịch sử tin nhắn SQLite (accounts/*_history.db) vẫn được giữ nguyên.",
-                                                        )
+                                                        RichText::new(FORGOT_WARNING)
                                                         .color(pal.text_secondary)
                                                         .role(TextRole::Label),
                                                     );

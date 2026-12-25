@@ -7,18 +7,27 @@ use anyhow::anyhow;
 use gpui::{px, size, App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions};
 use gpui_component::Root;
 
-use super::shell::{is_dark, Shell};
+use super::shell::{is_dark, Shell, Start};
 use super::{bridge, main_window, theme};
+use crate::account_manager::has_any_saved_credentials;
+use crate::app_core::events::GuiEvent;
 use crate::app_core::exit;
+use crate::app_core::model::lock::LockModel;
+use crate::app_core::model::login::{is_signed_in, send_request_qr};
 use crate::app_core::settings::AppSettings;
+use crate::app_core::worker::spawn_login_worker;
 use crate::logger;
+use crate::login::unix_now;
+use crate::session::{Session, PROXY_BLOCKED_NOTICE};
 use crate::single_instance::InstanceGuard;
 
 const APP_NAME: &str = "1807zalo";
 
 /// `instance` brings this window to the front when the app is launched a second time.
-pub fn run(instance: Option<&mut InstanceGuard>) -> anyhow::Result<()> {
-    let result = run_window(instance);
+pub fn run(session: Session, instance: Option<&mut InstanceGuard>) -> anyhow::Result<()> {
+    let result = run_window(session, instance);
+    #[cfg(windows)]
+    crate::app_core::worker::settle_app_settings();
     exit::settle_writes();
     result.map_err(|e| {
         logger::append_crash_log(&format!("GPUI_EXIT_ERR: {e:#}\n"));
@@ -26,12 +35,12 @@ pub fn run(instance: Option<&mut InstanceGuard>) -> anyhow::Result<()> {
     })
 }
 
-fn run_window(instance: Option<&mut InstanceGuard>) -> anyhow::Result<()> {
+fn run_window(session: Session, instance: Option<&mut InstanceGuard>) -> anyhow::Result<()> {
     let wake = main_window::listen(instance);
     let failure = Rc::new(Cell::new(None));
     let failed = failure.clone();
     super::application()?.run(move |cx| {
-        if let Err(e) = start(wake, failed.clone(), cx) {
+        if let Err(e) = start(session, wake, failed.clone(), cx) {
             failed.set(Some(e));
             super::quit_soon(cx);
         }
@@ -39,8 +48,13 @@ fn run_window(instance: Option<&mut InstanceGuard>) -> anyhow::Result<()> {
     failure.take().map_or(Ok(()), Err)
 }
 
-fn start(wake: main_window::Wake, failed: Rc<Cell<Option<anyhow::Error>>>, cx: &mut App) -> anyhow::Result<()> {
-    let settings = AppSettings::load();
+fn start(
+    mut session: Session,
+    wake: main_window::Wake,
+    failed: Rc<Cell<Option<anyhow::Error>>>,
+    cx: &mut App,
+) -> anyhow::Result<()> {
+    let mut settings = AppSettings::load();
     let dark = is_dark(&settings, cx.window_appearance());
     super::init(settings.palette(dark).convert(), &settings.font_family, cx)?;
     theme::set_zoom(settings.normalized_font_scale(), cx);
@@ -59,9 +73,24 @@ fn start(wake: main_window::Wake, failed: Rc<Cell<Option<anyhow::Error>>>, cx: &
         app_id: Some(APP_NAME.into()),
         ..WindowOptions::default()
     };
-    let (_, events) = bridge::event_channel();
+    settings.share_proxy_with(&mut session);
+    let account = session.login.as_ref().filter(|_| is_signed_in(&session)).map(|login| login.uin.clone());
+    let known_account = session.login.as_ref().map_or("", |login| login.uin.as_str());
+    settings.switch_account_preferences(None, known_account, unix_now());
+    let has_accounts = has_any_saved_credentials();
+    let lock = LockModel::load(has_accounts, unix_now());
+    let (events, source) = bridge::event_channel();
+    let signed_in = account.is_some();
+    let start = Start { settings, account, lock, has_accounts };
+    if session.proxy_blocked() {
+        let _ = events.send(GuiEvent::ProxyUpdated(Err(PROXY_BLOCKED_NOTICE.to_owned())));
+    }
+    spawn_login_worker(session, events);
+    if !signed_in {
+        send_request_qr();
+    }
     let opened = cx.open_window(options, move |window, cx| {
-        let shell = cx.new(|cx| Shell::new(settings, events, window, cx));
+        let shell = cx.new(|cx| Shell::new(start, source, window, cx));
         main_window::attach(shell.downgrade(), window, cx);
         cx.new(|cx| Root::new(shell, window, cx))
     });

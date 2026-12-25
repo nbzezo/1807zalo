@@ -195,7 +195,7 @@ async fn clear_session(shared: &tokio::sync::Mutex<FakeSession>, attempts: &Logi
 #[test]
 fn progress_and_failures_of_a_replaced_attempt_are_dropped_when_consumed() {
     use zalo_rust::app_core::events::GuiEvent;
-    use zalo_rust::gui::accept_login_attempt_event;
+    use zalo_rust::app_core::events::accept_login_attempt_event;
     let attempts = LoginAttempts::new();
     let qr = attempts.begin();
     let queued_failure = tagged(qr, GuiEvent::QrFailed("hết hạn".into()));
@@ -221,7 +221,7 @@ fn progress_and_failures_of_a_replaced_attempt_are_dropped_when_consumed() {
 #[tokio::test]
 async fn installed_success_is_delivered_even_when_a_password_attempt_starts_and_fails() {
     use zalo_rust::app_core::events::GuiEvent;
-    use zalo_rust::gui::accept_login_attempt_event;
+    use zalo_rust::app_core::events::accept_login_attempt_event;
     let attempts = LoginAttempts::new();
     let shared = tokio::sync::Mutex::new(SIGNED_OUT);
     let a = attempts.begin();
@@ -240,7 +240,7 @@ async fn installed_success_is_delivered_even_when_a_password_attempt_starts_and_
 /// once, and the worker's new-QR step clears the session and the marker under the lock.
 #[tokio::test]
 async fn a_new_qr_request_discards_a_queued_success_before_and_after_the_clear() {
-    use zalo_rust::gui::accept_login_attempt_event;
+    use zalo_rust::app_core::events::accept_login_attempt_event;
     let attempts = LoginAttempts::new();
     let shared = tokio::sync::Mutex::new(SIGNED_OUT);
     let a = attempts.begin();
@@ -260,7 +260,7 @@ async fn a_new_qr_request_discards_a_queued_success_before_and_after_the_clear()
 /// the marker never names an attempt whose session is not the shared one.
 #[tokio::test]
 async fn switch_interleaving_never_leaves_the_marker_on_the_wrong_session() {
-    use zalo_rust::gui::accept_login_attempt_event;
+    use zalo_rust::app_core::events::accept_login_attempt_event;
     let attempts = std::sync::Arc::new(LoginAttempts::new());
     let shared = std::sync::Arc::new(tokio::sync::Mutex::new(SIGNED_OUT));
     let switched = FakeSession { uin: "300", token: "switched" };

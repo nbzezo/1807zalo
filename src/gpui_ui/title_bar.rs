@@ -7,8 +7,8 @@ use gpui::accesskit::Action;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     canvas, div, img, outline, point, px, size, AnyElement, App, BorderStyle, Bounds, ClickEvent, Decorations,
-    DispatchPhase, Entity, Hsla, Image, ImageFormat, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
-    ParentElement, Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
+    DispatchPhase, Div, Entity, Hsla, Image, ImageFormat, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
+    ParentElement, Pixels, Point, RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
     WindowControlArea,
 };
 
@@ -16,10 +16,10 @@ use super::components::paint::line;
 use super::components::press::{ClickHandler, Press};
 use super::main_window;
 use super::text::{icon, TextRoleExt};
-use super::theme::{palette, pt, pt_px, white, Palette};
+use super::theme::{palette, pt, pt_px, view_size, white, Palette};
 use crate::app_core::app_icon::APP_ICON_SMALL_PNG;
 use crate::ui_core::title_bar::{
-    close_hint, maximize_hint, CAPTION_WIDTH, COMPACT_BELOW, HEIGHT, MINIMIZE_HINT, THEME_HINT, TOOL_WIDTH,
+    close_hint, lock_hint, maximize_hint, CAPTION_WIDTH, COMPACT_BELOW, HEIGHT, MINIMIZE_HINT, THEME_HINT, TOOL_WIDTH,
 };
 use crate::ui_core::tokens::fixed;
 use crate::ui_core::type_scale::TextRole;
@@ -36,6 +36,8 @@ pub(super) struct TitleBar {
     /// Whether the close button keeps the app in the tray.
     pub to_tray: bool,
     pub on_theme: ClickHandler,
+    /// Whether a passcode is set up, and what the lock button does. `None` hides the button.
+    pub lock: Option<(bool, ClickHandler)>,
     pub on_close: ClickHandler,
 }
 
@@ -44,17 +46,18 @@ impl RenderOnce for TitleBar {
         let pal = palette(cx);
         let edge = div().absolute().inset_0().border_1().border_color(pal.border);
         let theme_glyph = if pal.is_dark { lucide::SUN } else { lucide::MOON };
-        let theme = Press::new("title-theme", THEME_HINT)
-            .tooltip(Some(THEME_HINT.into()))
-            .radius(0.0)
-            .on_click(Some(self.on_theme))
-            .render(window, cx)
-            .justify_center()
-            .h_full()
-            .w(pt(TOOL_WIDTH))
+        let theme = tool("title-theme", THEME_HINT, self.on_theme, window, cx)
             .text_color(pal.text_muted)
             .hover(|style| style.bg(pal.bg_hover).text_color(pal.text_primary))
             .child(icon(theme_glyph, 13.5));
+        let lock = self.lock.map(|(ready, on_click)| {
+            let (ink, hover) =
+                if ready { (pal.primary, pal.primary_hover) } else { (pal.text_muted, pal.text_primary) };
+            tool("title-lock", lock_hint(ready), on_click, window, cx)
+                .text_color(ink)
+                .hover(|style| style.bg(pal.bg_hover).text_color(hover))
+                .child(icon(lucide::LOCK, 13.5))
+        });
         div()
             .relative()
             .flex()
@@ -65,11 +68,29 @@ impl RenderOnce for TitleBar {
             .bg(pal.bg_app)
             .child(edge)
             .child(drag_area(&pal, window, cx))
+            .children(lock)
             .child(theme)
             .when(draws_buttons(window), |bar| {
                 bar.children(window_buttons(self.to_tray, self.on_close, &pal, window, cx))
             })
     }
+}
+
+fn tool(
+    id: &'static str,
+    hint: &'static str,
+    on_click: ClickHandler,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    Press::new(id, hint)
+        .tooltip(Some(hint.into()))
+        .radius(0.0)
+        .on_click(Some(on_click))
+        .render(window, cx)
+        .justify_center()
+        .h_full()
+        .w(pt(TOOL_WIDTH))
 }
 
 /// A window manager that draws its own title bar also draws the window buttons.
@@ -80,7 +101,7 @@ fn draws_buttons(window: &Window) -> bool {
 /// Logo and name; dragging here moves the window and a double click maximizes it. Windows does both
 /// itself in an area marked as a caption.
 fn drag_area(pal: &Palette, window: &mut Window, cx: &mut App) -> impl IntoElement {
-    let compact = window.viewport_size().width < pt_px(COMPACT_BELOW, window);
+    let compact = view_size(window).0 < COMPACT_BELOW;
     let area = div()
         .id("title-drag")
         .flex()

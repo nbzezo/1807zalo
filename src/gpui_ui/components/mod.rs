@@ -8,6 +8,7 @@ pub mod chip;
 pub mod dialog;
 pub mod field;
 pub mod floating_window;
+pub mod form_button;
 pub mod menu;
 pub mod notice;
 pub(super) mod paint;

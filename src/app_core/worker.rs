@@ -2940,6 +2940,19 @@ pub(crate) fn flush_app_settings() -> bool {
     flush_app_settings_with(&SETTINGS_TX)
 }
 
+/// Wait until every queued settings change is on disk, once no window listens any more. The writer
+/// stops after a flush, and its queue then refuses requests.
+#[cfg(all(windows, feature = "ui-gpui"))]
+pub(crate) fn settle_app_settings() {
+    for _ in 0..200 {
+        if !flush_app_settings() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    crate::logger::log_error("worker::settle_app_settings", "Settings were still being written at exit");
+}
+
 #[cfg(windows)]
 pub fn write_app_settings(
     requests: std::sync::mpsc::Receiver<SettingsRequest>,
@@ -3064,6 +3077,7 @@ type HistoryMap<V> = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<(
 /// State every worker command may use, built once before the command loop. Fields are listed in
 /// reverse order of creation so they drop in the order the former locals did.
 struct WorkerCtx {
+    login_only: bool,
     persist_tx: std::sync::mpsc::Sender<crate::persist_queue::PersistJob>,
     backup_image_sem: std::sync::Arc<tokio::sync::Semaphore>,
     history_pending_persist: HistoryMap<Thread>,
@@ -3090,7 +3104,30 @@ struct WorkerCtx {
 }
 
 pub(crate) fn spawn_session_worker(session: Session, gui_tx: GuiTx) {
-    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<WorkerCmd>();
+    spawn_worker(session, gui_tx, false);
+}
+
+/// The worker for a frontend that cannot show conversations yet. It signs in and out, and never
+/// receives or sends messages: only the conversation screen stores some of what arrives.
+#[cfg(feature = "ui-gpui")]
+pub(crate) fn spawn_login_worker(session: Session, gui_tx: GuiTx) {
+    spawn_worker(session, gui_tx, true);
+}
+
+/// Commands of a worker that only signs in and out.
+#[must_use]
+pub fn is_login_command(cmd: &WorkerCmd) -> bool {
+    matches!(
+        cmd,
+        WorkerCmd::RequestQr
+            | WorkerCmd::LoginPassword { .. }
+            | WorkerCmd::SwitchAccount { .. }
+            | WorkerCmd::ForgetLockAndSignOutAll
+    )
+}
+
+fn spawn_worker(session: Session, gui_tx: GuiTx, login_only: bool) {
+    let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel::<WorkerCmd>();
     let _ = WORKER_TX.set(cmd_tx);
     #[cfg(windows)]
     start_settings_writer(&gui_tx);
@@ -3119,7 +3156,22 @@ pub(crate) fn spawn_session_worker(session: Session, gui_tx: GuiTx) {
                 }
             };
 
-            rt.block_on(async move {
+            rt.block_on(run_worker(session, gui_tx, cmd_rx, map_tile_sem, map_http_client, login_only));
+        })
+    {
+        let _ = gui_tx_spawn_err.send(GuiEvent::StatusUpdate(format!(
+            "Không thể khởi tạo luồng nền zalo-worker: {err}"
+        )));
+    }
+}
+
+type ArchivedSenders = (
+    tokio::sync::mpsc::UnboundedSender<ArchivedStatusMutationCmd>,
+    tokio::sync::mpsc::UnboundedSender<ArchivedThreadMutationCmd>,
+);
+
+/// Start the queues that archive conversations one change at a time.
+fn start_archived_queues(session: &std::sync::Arc<tokio::sync::Mutex<Session>>, gui_tx: &GuiTx) -> ArchivedSenders {
                 let (archived_status_tx, archived_status_rx) =
                     tokio::sync::mpsc::unbounded_channel::<ArchivedStatusMutationCmd>();
                 let (archived_update_tx, archived_update_rx) =
@@ -3404,6 +3456,16 @@ pub(crate) fn spawn_session_worker(session: Session, gui_tx: GuiTx) {
                         },
                     ));
                 }
+    (archived_status_tx, archived_update_tx)
+}
+
+/// Load the signed-in account and start everything that works without being asked: receiving
+/// messages, scheduled sends, scripts, timers and checks.
+async fn start_background_work(
+    session: &std::sync::Arc<tokio::sync::Mutex<Session>>,
+    gui_tx: &GuiTx,
+    call_bridge: &std::sync::Arc<crate::call::CallBridge>,
+) {
                 {
                     let s = session.lock().await.clone();
                     if let Some(li) = s.login.as_ref() {
@@ -3915,12 +3977,6 @@ pub(crate) fn spawn_session_worker(session: Session, gui_tx: GuiTx) {
                         }
                     });
                 }
-
-                let call_bridge = std::sync::Arc::new(crate::call::CallBridge::spawn(
-                    session.clone(),
-                    gui_tx.clone(),
-                    live_link_generation,
-                ));
 
                 // 1) Real-time `zpw_ws` WebSocket loop for instant chat messages + VoIP events
                 {
@@ -4522,6 +4578,26 @@ pub(crate) fn spawn_session_worker(session: Session, gui_tx: GuiTx) {
                         }
                     });
                 }
+}
+
+async fn run_worker(
+    session: std::sync::Arc<tokio::sync::Mutex<Session>>,
+    gui_tx: GuiTx,
+    mut cmd_rx: tokio::sync::mpsc::UnboundedReceiver<WorkerCmd>,
+    map_tile_sem: std::sync::Arc<tokio::sync::Semaphore>,
+    map_http_client: Option<reqwest::Client>,
+    login_only: bool,
+) {
+                let (archived_status_tx, archived_update_tx) = start_archived_queues(&session, &gui_tx);
+                let call_bridge = std::sync::Arc::new(crate::call::CallBridge::spawn(
+                    session.clone(),
+                    gui_tx.clone(),
+                    live_link_generation,
+                ));
+
+                if !login_only {
+                    start_background_work(&session, &gui_tx, &call_bridge).await;
+                }
 
                 let current_qr_task: Option<tokio::task::JoinHandle<()>> = None;
                 let current_password_task: Option<tokio::task::JoinHandle<()>> = None;
@@ -4636,6 +4712,7 @@ pub(crate) fn spawn_session_worker(session: Session, gui_tx: GuiTx) {
                         crate::persist_queue::serve(&persist_rx, |job| run(job, &mut summaries, &mut retry));
                     });
                 let mut cx = WorkerCtx {
+                    login_only,
                     persist_tx,
                     backup_image_sem,
                     history_pending_persist,
@@ -4661,6 +4738,9 @@ pub(crate) fn spawn_session_worker(session: Session, gui_tx: GuiTx) {
                     session,
                 };
                 while let Some(cmd) = cmd_rx.recv().await {
+                    if login_only && !is_login_command(&cmd) {
+                        continue;
+                    }
                     let cmd = match cmd {
                         WorkerCmd::ReloginAfterExpiry { origin } => {
                             if crate::account_manager::active_stamp() == origin
@@ -4703,18 +4783,12 @@ pub(crate) fn spawn_session_worker(session: Session, gui_tx: GuiTx) {
                     }
                     handle_worker_cmd(&mut cx, cmd).await;
                 }
-            });
-        })
-    {
-        let _ = gui_tx_spawn_err.send(GuiEvent::StatusUpdate(format!(
-            "Không thể khởi tạo luồng nền zalo-worker: {err}"
-        )));
-    }
 }
 
 /// Run one command of the worker loop. An early `return` takes the next command, as `continue` did
 /// in the loop.
 async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
+    let login_only = cx.login_only;
     let WorkerCtx {
         session,
         map_http_client,
@@ -5197,6 +5271,9 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         let send2me_id = send2me_id.clone();
                         let gui_tx = gui_tx.clone();
                         move || {
+                            if login_only {
+                                return Vec::new();
+                            }
                             prepare_account_storage(&uin, &gui_tx);
                             crate::chat::with_account_storage_lock(|| {
                                 let mut list = load_available_gui_threads(
@@ -8641,6 +8718,9 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
                         else {
                             return;
                         };
+                        if login_only {
+                            return;
+                        }
                         let _ = tokio::task::spawn_blocking({
                             let uin = uin.clone();
                             let gui_tx = gui_tx_clone.clone();
@@ -9930,6 +10010,7 @@ async fn handle_worker_cmd(cx: &mut WorkerCtx, cmd: WorkerCmd) {
 
 /// Start a QR login: create the code, show it, and wait for the scan and confirmation.
 async fn request_qr_login(cx: &mut WorkerCtx) {
+    let login_only = cx.login_only;
     let WorkerCtx {
         session,
         gui_tx,
@@ -10055,6 +10136,9 @@ async fn request_qr_login(cx: &mut WorkerCtx) {
                                 else {
                                     return;
                                 };
+                                if login_only {
+                                    return;
+                                }
                                 let _ = tokio::task::spawn_blocking({
                                     let uin = uin.clone();
                                     let gui_tx = gui_tx_clone.clone();

@@ -76,7 +76,7 @@ pub(super) fn attach(shell: WeakEntity<Shell>, window: &mut Window, cx: &mut App
     let id = native_id(window);
     let closing = shell.clone();
     window.on_window_should_close(cx, move |window, cx| {
-        let close_to_tray = closing.upgrade().is_some_and(|shell| shell.read(cx).closes_to_tray());
+        let close_to_tray = closing.update(cx, |shell, cx| shell.lock_before_hiding(window, cx)).unwrap_or(false);
         close_requested(close_to_tray, window, cx)
     });
     cx.spawn(async move |cx| serve(wake, handle, id, shell, cx).await).detach();

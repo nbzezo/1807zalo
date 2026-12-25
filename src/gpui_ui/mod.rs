@@ -13,6 +13,7 @@ pub mod text;
 pub mod theme;
 mod title_bar;
 pub mod toasts;
+pub mod views;
 #[cfg(windows)]
 mod win32;
 #[cfg(target_os = "linux")]

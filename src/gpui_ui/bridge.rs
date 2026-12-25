@@ -8,7 +8,7 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Task};
+use gpui::{Context, Task, Window};
 use tokio::sync::Notify;
 
 use crate::app_core::events::{GuiEvent, GuiTx};
@@ -55,16 +55,18 @@ impl EventSource {
     }
 }
 
-/// Give `view` every event of `source` for as long as the returned task is kept.
+/// Give `view` every event of `source` while its window is open and the returned task is kept.
 pub fn pump<V: 'static>(
     source: EventSource,
-    handle: fn(&mut V, GuiEvent, &mut Context<V>),
+    handle: fn(&mut V, GuiEvent, &mut Window, &mut Context<V>),
+    window: &Window,
     cx: &mut Context<V>,
 ) -> Task<()> {
-    cx.spawn(async move |view, cx| loop {
+    cx.spawn_in(window, async move |view, cx| loop {
         source.woken().await;
         loop {
-            let pass = view.update(cx, |view, cx| source.drain(EVENT_BUDGET, |event| handle(view, event, cx)));
+            let pass = view
+                .update_in(cx, |view, window, cx| source.drain(EVENT_BUDGET, |event| handle(view, event, window, cx)));
             match pass {
                 Ok(true) => cx.background_executor().timer(BREATHER).await,
                 Ok(false) => break,

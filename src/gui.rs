@@ -16,7 +16,7 @@ use eframe::egui::{
     CornerRadius, Sense, Stroke, TextureHandle, TextureOptions, Vec2,
 };
 
-use crate::app_core::events::{
+use crate::app_core::events::{accept_login_attempt_event,
     BackupImageError, BackupMediaScope, BackupOperation, GuiEvent, GuiTx, LocalBackupDone,
     LocalHistoryRequest, UpdateCheckResult,
 };
@@ -32,7 +32,9 @@ use crate::app_core::{attachments, exit, feed_lifecycle, worker, UiWaker};
 use crate::app_core::tray;
 #[cfg(windows)]
 use crate::app_core::windows_tray::{self, tray_notification_body, windows_close_action, WindowsCloseAction};
+use crate::ui_core::title_bar::{lock_hint, LOCK_NEEDS_LOGIN};
 use crate::ui_core::login::{
+    quick_guide,
     blur_qr_image, compute_login_layout, format_qr_error_summary, format_qr_remaining, LoginLayoutMetrics,
 };
 use crate::ui_core::{
@@ -806,21 +808,6 @@ struct PendingThreadDelete {
     order_before: Vec<String>,
     /// Composer text and reply the replacement opened with, to tell them from later edits.
     replacement_composer: (String, Option<String>),
-}
-
-/// Unwrap a [`GuiEvent::ForLoginAttempt`] whose attempt is still current; `None` drops an
-/// event of a replaced attempt before it can change any state. Other events pass through.
-pub fn accept_login_attempt_event(
-    attempts: &crate::login_attempt::LoginAttempts,
-    event: GuiEvent,
-) -> Option<GuiEvent> {
-    match event {
-        GuiEvent::ForLoginAttempt { attempt, event } => {
-            let is_success = matches!(*event, GuiEvent::LoginSuccess { .. });
-            crate::login_attempt::consume_tagged(attempts, attempt, *event, is_success)
-        }
-        other => Some(other),
-    }
 }
 
 /// Returns `(has_error, has_warning)` from the latest completed phone sync report.
@@ -2109,13 +2096,7 @@ impl ZaloGuiApp {
         setup_custom_fonts_with_choice(&cc.egui_ctx, &loaded_settings.font_family);
         let safe_scale = loaded_settings.normalized_font_scale();
         cc.egui_ctx.set_zoom_factor(safe_scale);
-        if session.proxy_url.is_none() && !loaded_settings.proxy_url.trim().is_empty() {
-            let _ = session.restore_proxy(&loaded_settings.proxy_url);
-        } else if let Some(ref p) = session.proxy_url {
-            if loaded_settings.proxy_url.trim().is_empty() {
-                loaded_settings.proxy_url = p.clone();
-            }
-        }
+        loaded_settings.share_proxy_with(&mut session);
         crate::media::set_selected_mic_device(&loaded_settings.selected_mic_device);
         crate::media::set_selected_camera_device(&loaded_settings.selected_camera_device);
         crate::media::set_mic_gain_percent(loaded_settings.mic_gain_percent);
@@ -2136,9 +2117,7 @@ impl ZaloGuiApp {
 
         let (tx, rx) = channel();
 
-        // A session the server already refused is not "logged in": jump straight to the
-        // login prompt instead of re-testing it (#21).
-        let is_logged_in = session.login.is_some() && !session.is_expired_marked();
+        let is_logged_in = login_model::is_signed_in(&session);
         let (user_name, user_uin, user_avatar) = session
             .login
             .as_ref()
@@ -2211,13 +2190,10 @@ impl ZaloGuiApp {
         let selected_thread_index =
             startup_selected_thread_index(&threads, &loaded_settings.hidden_threads).unwrap_or(0);
         let startup_sched_db = crate::store::db_path_for_account(&user_uin);
-        let cfg_res = crate::app_lock::AppLockConfig::load_default();
         let has_creds = crate::account_manager::has_any_saved_credentials();
-        let (start_locked, corrupted) =
-            crate::app_lock::should_lock_on_startup(&cfg_res, has_creds);
-        let app_lock_config = cfg_res.ok().flatten().unwrap_or_default();
-        worker::set_idle_lock_timeout_secs(if app_lock_config.enabled {
-            app_lock_config.idle_timeout_secs
+        let lock = LockModel::load(has_creds, crate::login::unix_now());
+        worker::set_idle_lock_timeout_secs(if lock.config.enabled {
+            lock.config.idle_timeout_secs
         } else {
             0
         });
@@ -2459,7 +2435,7 @@ impl ZaloGuiApp {
             win_restore_rect: None,
             #[cfg(target_os = "windows")]
             win_resize_drag: None,
-            lock: LockModel::new(app_lock_config, start_locked, corrupted, crate::login::unix_now()),
+            lock,
             app_lock_ui: AppLockUiState::default(),
             archived_state: crate::chat::ArchivedMembershipState::default(),
             archived_ui_rev: 0,
@@ -10197,11 +10173,7 @@ impl ZaloGuiApp {
                                     } else {
                                         pal.primary
                                     },
-                                    if cfg!(target_os = "macos") {
-                                        "Khoá ứng dụng (Cmd+L)"
-                                    } else {
-                                        "Khoá ứng dụng (Ctrl+L)"
-                                    },
+                                    lock_hint(true),
                                 )
                             } else {
                                 (
@@ -10210,7 +10182,7 @@ impl ZaloGuiApp {
                                     } else {
                                         pal.text_muted
                                     },
-                                    "Thiết lập khoá ứng dụng (App Lock)",
+                                    lock_hint(false),
                                 )
                             };
                             ui.painter().text(
@@ -10233,7 +10205,7 @@ impl ZaloGuiApp {
                                 } else if self.is_logged_in {
                                     self.open_app_lock_setup_modal(ctx);
                                 } else {
-                                    self.show_toast("Đăng nhập để thiết lập Khoá ứng dụng");
+                                    self.show_toast(LOCK_NEEDS_LOGIN);
                                 }
                             }
                             buttons_left_x = lock_rect.left();
@@ -10662,38 +10634,13 @@ impl ZaloGuiApp {
     }
 
     fn render_login_quick_guide(&self, ui: &mut egui::Ui, pal: &ThemePalette, inner_w: f32) {
-        let heading = match self.login.tab {
-            LoginTab::QrCode => "Cách đăng nhập nhanh",
-            LoginTab::Password => "Bảo mật phiên cục bộ",
-        };
+        let (heading, items) = quick_guide(self.login.tab == LoginTab::QrCode);
         ui.label(
             RichText::new(heading)
                 .font(role_font_weighted(TextRole::Label, Weight::SemiBold))
                 .color(pal.text_primary),
         );
         ui.add_space(10.0);
-
-        let items: [(&str, &str); 3] = match self.login.tab {
-            LoginTab::QrCode => [
-                ("1", "Mở ứng dụng Zalo trên điện thoại."),
-                ("2", "Chọn biểu tượng quét mã QR ở thanh tìm kiếm."),
-                ("3", "Hướng camera vào mã QR bên phải và xác nhận."),
-            ],
-            LoginTab::Password => [
-                (
-                    lucide::SHIELD_CHECK,
-                    "Khóa phiên lưu mã hóa cục bộ trên máy này.",
-                ),
-                (
-                    lucide::CLOUD,
-                    "Đồng bộ tin nhắn, media và nhóm thời gian thực.",
-                ),
-                (
-                    lucide::LOCK,
-                    "Mật khẩu chỉ gửi xác thực, không lưu dạng văn bản.",
-                ),
-            ],
-        };
 
         for (idx, (badge, text)) in items.iter().enumerate() {
             ui.horizontal(|ui| {

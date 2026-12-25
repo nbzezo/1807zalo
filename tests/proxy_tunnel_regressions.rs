@@ -625,10 +625,14 @@ fn restoring_an_unusable_saved_proxy_blocks_instead_of_going_direct() {
 
 #[test]
 fn startup_and_switch_restore_use_the_fail_closed_path() {
-    let gui = std::fs::read_to_string("src/gui.rs").expect("gui").replace("\r\n", "\n");
-    assert!(gui.contains("session.restore_proxy(&loaded_settings.proxy_url)"));
-    assert!(!gui.contains("session.set_proxy(Some(&loaded_settings.proxy_url))"));
-    assert!(gui.contains("if session.proxy_blocked() {"));
+    let settings = std::fs::read_to_string("src/app_core/settings.rs").expect("settings").replace("\r\n", "\n");
+    assert!(settings.contains("session.restore_proxy(&self.proxy_url)"));
+    for frontend in ["src/gui.rs", "src/gpui_ui/launch.rs"] {
+        let start = std::fs::read_to_string(frontend).expect("frontend").replace("\r\n", "\n");
+        assert!(start.contains(".share_proxy_with(&mut session)"), "{frontend}");
+        assert!(!start.contains("session.set_proxy("), "{frontend}");
+        assert!(start.contains("if session.proxy_blocked() {"), "{frontend}");
+    }
     let w = std::fs::read_to_string("src/app_core/worker.rs").expect("worker").replace("\r\n", "\n");
     let fresh = w.split("fn fresh_session_like(").nth(1).expect("fresh_session_like");
     let fresh = &fresh[..fresh.find("\n}\n").expect("end")];

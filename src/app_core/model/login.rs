@@ -189,6 +189,11 @@ impl LoginModel {
     }
 }
 
+/// Whether the app starts signed in. The server already refused a session marked as expired.
+pub fn is_signed_in(session: &crate::session::Session) -> bool {
+    session.login.is_some() && !session.is_expired_marked()
+}
+
 /// Ask the worker for a new code, dropping the login under way.
 pub fn send_request_qr() {
     if let Some(tx) = WORKER_TX.get() {

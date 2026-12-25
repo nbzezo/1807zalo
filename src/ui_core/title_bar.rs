@@ -26,3 +26,14 @@ pub fn maximize_hint(maximized: bool) -> &'static str {
         "Phóng to toàn màn hình"
     }
 }
+
+pub const LOCK_NEEDS_LOGIN: &str = "Đăng nhập để thiết lập Khoá ứng dụng";
+
+/// `ready` when a passcode is set up, so that the button locks.
+pub fn lock_hint(ready: bool) -> &'static str {
+    match (ready, cfg!(target_os = "macos")) {
+        (true, true) => "Khoá ứng dụng (Cmd+L)",
+        (true, false) => "Khoá ứng dụng (Ctrl+L)",
+        (false, _) => "Thiết lập khoá ứng dụng (App Lock)",
+    }
+}
