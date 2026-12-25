@@ -1,5 +1,5 @@
 //! Calendar math and text handling for the shared date-time picker (`controls::date_editor`).
-//! Pure chrono code with no egui dependency, so the regression suite can check it directly.
+//! Pure chrono code with no UI framework dependency, so the regression suite can check it directly.
 
 use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
 

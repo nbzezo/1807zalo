@@ -4,7 +4,7 @@
 use zalo_rust::gui::responsive::{
     badge_count_label, badge_pill_width, BADGE_PILL_HEIGHT, BADGE_PILL_MIN_WIDTH,
 };
-use zalo_rust::gui::type_scale::{
+use zalo_rust::ui_core::type_scale::{
     line_height, map_legacy_size, size, TextRole, ALL_ROLES, MIN_TEXT_SIZE, READING_ROLES,
 };
 

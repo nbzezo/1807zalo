@@ -81,7 +81,7 @@ type ThreadMeta = (String, String, Option<String>, bool, usize, Option<crate::ch
 /// Layout values of one chat workspace frame, computed once and shared by its panels.
 #[derive(Clone, Copy)]
 struct WorkspaceFrame {
-    density: crate::gui::ConversationDensity,
+    density: ConversationDensity,
     is_narrow_w: bool,
     sidebar_is_rail: bool,
     nav_can_expand: bool,
@@ -12544,7 +12544,7 @@ impl ZaloGuiApp {
         box_summary: &crate::chat::StrangerBoxSummary,
         now_unix: i64,
     ) {
-        let density = crate::gui::ConversationDensity::current(ui.ctx());
+        let density = ConversationDensity::current(ui.ctx());
         let row_height = density.sidebar_row_height(sidebar_is_rail);
         let (alloc_rect, row_resp) =
             ui.allocate_exact_size(Vec2::new(row_target_w, row_height), Sense::click());

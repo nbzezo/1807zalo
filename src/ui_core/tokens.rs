@@ -1,5 +1,5 @@
 //! Built-in color tokens for the dark and light palettes, plus the WCAG 2.x contrast math the
-//! regression suite uses to keep them readable. Pure data and arithmetic: no egui dependency, so
+//! regression suite uses to keep them readable. Pure data and arithmetic: no UI framework dependency, so
 //! `tests/theme_contrast_regressions.rs` can check every promised pair directly.
 
 /// An opaque sRGB color as `[r, g, b]`.
@@ -187,7 +187,8 @@ impl PaletteTokens {
 
 /// Colors that are deliberately the same in both modes and are not user-themable: OS window
 /// controls, third-party brand/file-type hues, label categories, map rendering and the dark
-/// chrome of the photo/video/map viewers. Every hard-coded color outside `theme.rs` lives here.
+/// chrome of the photo/video/map viewers. Every hard-coded color outside `theme.rs` and
+/// `palette.rs` lives here.
 pub mod fixed {
     use super::{Rgb, Rgba};
 

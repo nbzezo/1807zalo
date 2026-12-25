@@ -4,7 +4,7 @@
 use anyhow::Result;
 use chrono::{Local, TimeZone};
 use zalo_rust::{
-    gui::tokens::{contrast_ratio, fixed::note_paper},
+    ui_core::tokens::{contrast_ratio, fixed::note_paper},
     note_filter::{edited_caption, keyboard_target, moved, KeyStep, NoteFilter, NoteFlag},
     personal_notes::{
         self, ChecklistItem, MessageSource, NoteColor, NoteReminder, NoteRepeat, NoteView,

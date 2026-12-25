@@ -1,6 +1,6 @@
 //! Page model and Ctrl+1..6 page shortcuts (P9b, U8 first slice). Pure logic only.
 
-use zalo_rust::gui::navigation::{
+use zalo_rust::ui_core::navigation::{
     page_for_digit, thread_steps_allowed, Page, CHEAT_SHEET, EXISTING_SHORTCUTS,
     NAVIGATION_SHORTCUTS, PAGE_SHORTCUT,
 };

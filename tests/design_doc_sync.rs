@@ -1,10 +1,10 @@
 //! Keeps the `docs/DESIGN.md` frontmatter in sync with the code (UI/UX plan, wave 4, PR-13):
-//! every color key must equal its `gui::tokens` value, every token must be documented, and the
-//! typography entries must match `gui::type_scale`. Reads the repository file only.
+//! every color key must equal its `ui_core::tokens` value, every token must be documented, and the
+//! typography entries must match `ui_core::type_scale`. Reads the repository file only.
 
 use std::collections::BTreeMap;
-use zalo_rust::gui::tokens::{palette, Rgb};
-use zalo_rust::gui::type_scale::{line_height, size, TextRole};
+use zalo_rust::ui_core::tokens::{palette, Rgb};
+use zalo_rust::ui_core::type_scale::{line_height, size, TextRole};
 
 const DESIGN_MD: &str = include_str!("../docs/DESIGN.md");
 
@@ -83,7 +83,7 @@ fn every_documented_color_matches_the_token() {
         match mode_tokens(dark).get(&field) {
             Some(expected) if expected.eq_ignore_ascii_case(value) => {}
             Some(expected) => mismatches.push(format!("{key}: doc {value}, code {expected}")),
-            None => mismatches.push(format!("{key}: no token `{field}` in gui::tokens")),
+            None => mismatches.push(format!("{key}: no token `{field}` in ui_core::tokens")),
         }
     }
     assert!(mismatches.is_empty(), "DESIGN.md colors out of sync:\n{}", mismatches.join("\n"));

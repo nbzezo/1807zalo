@@ -1,4 +1,4 @@
-//! State and text rules of the corner popup for new messages. Pure logic, no egui dependency, so
+//! State and text rules of the corner popup for new messages. Pure logic, no UI framework dependency, so
 //! `tests/corner_popup_regressions.rs` can check it directly.
 //!
 //! A popup the user is typing in or has expanded is "held": later notifications wait behind it

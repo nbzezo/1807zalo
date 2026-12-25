@@ -2,7 +2,7 @@
 
 use eframe::egui;
 use egui::{pos2, vec2, Event, Id, LayerId, Order, PointerButton, Pos2, Rect, Sense};
-use zalo_rust::gui::overlay::keep_card_above_scrim;
+use zalo_rust::gui::keep_card_above_scrim;
 
 const SCREEN: Rect = Rect { min: Pos2::ZERO, max: pos2(800.0, 600.0) };
 

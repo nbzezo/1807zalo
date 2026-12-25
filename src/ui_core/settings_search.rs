@@ -1,4 +1,4 @@
-//! Settings search by label and the settings save debouncer (P9b, U9). Pure logic, no egui
+//! Settings search by label and the settings save debouncer (P9b, U9). Pure logic, no UI framework
 //! dependency, so `tests/settings_search_regressions.rs` can check it directly.
 
 use crate::vn_search::fold_vn_search;
@@ -179,7 +179,7 @@ pub fn search(query: &str, limit: usize) -> Vec<&'static SettingsEntry> {
 
 /// Coalesces settings file writes: due once changes have been quiet for [`Self::QUIET_SECS`], or
 /// [`Self::MAX_WAIT_SECS`] after the first unsaved change so a long slider drag still saves.
-/// Times are seconds on the egui input clock (`InputState::time`).
+/// Times are seconds on the input clock of the frontend.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SaveDebouncer {
     first: Option<f64>,

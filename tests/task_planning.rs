@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use chrono::{NaiveDate, TimeZone, Utc};
 use zalo_rust::{
-    gui::task_board::{day_offset, summary_text, task_message, timeline_span, TimelineScale},
+    ui_core::task_board::{day_offset, summary_text, task_message, timeline_span, TimelineScale},
     personal_tasks::{PersonalTask, PersonalTasks, TaskKind, TaskRepeat, TaskState},
     store::MessageStore,
     task_lists::{TaskLists, MAX_DEPENDENCIES},

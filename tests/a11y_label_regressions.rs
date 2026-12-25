@@ -1,6 +1,6 @@
 //! Screen-reader label builders (UI/UX plan, wave 4, PR-11). Pure functions only.
 
-use zalo_rust::gui::a11y::{
+use zalo_rust::ui_core::a11y::{
     accessible_bubble_label, accessible_row_label, new_message_announcement, MASKED_ANNOUNCEMENT,
 };
 

@@ -1,7 +1,7 @@
 //! One-line task composer: dates, times, labels and priority are taken out of the title.
 
 use chrono::{NaiveDate, NaiveTime};
-use zalo_rust::gui::task_quick_add::{parse, parse_at, QuickTask};
+use zalo_rust::ui_core::task_quick_add::{parse, parse_at, QuickTask};
 use zalo_rust::personal_tasks::TaskPriority;
 
 fn date(y: i32, m: u32, d: u32) -> NaiveDate {

@@ -1,6 +1,6 @@
 # Kiến trúc hệ thống 1807zalo
 
-Tài liệu mô tả cách phân tách luồng xử lý, các module giao diện `src/gui/`, lõi dùng chung `src/app_core/`, cơ chế lưu trữ 3 tầng và các cổng chất lượng tự động của `1807zalo` (`v0.1.7`).
+Tài liệu mô tả cách phân tách luồng xử lý, các module giao diện `src/gui/`, lõi dùng chung `src/app_core/` và `src/ui_core/`, cơ chế lưu trữ 3 tầng và các cổng chất lượng tự động của `1807zalo` (`v0.1.7`).
 
 ---
 
@@ -49,7 +49,7 @@ Phần giao diện đồ họa gồm `src/gui.rs` và các module con phân tác
 - `src/gui/modals.rs`: Các màn hình & modal phụ: Danh bạ, Nhật ký Social, Hẹn giờ, Cài đặt, Trình quản lý bộ nhớ 3 tầng, Quản lý tài khoản, Cuộc gọi, `ImageViewerModal` và Dev Inspector.
 - `src/gui/app_lock_ui.rs`: Màn hình khóa mã PIN 4 số, modal thiết lập nhanh PIN4, khóa nhanh `Ctrl+L` và theo dõi idle/sleep.
 - `src/gui/stickers.rs`: Bảng chọn nhãn dán (`StickerPicker`), gợi ý nhãn dán theo thời gian thực và bộ lọc sticker.
-- `src/gui/theme.rs`: Bảng màu `ThemePalette` (Dark/Light), bộ icon vector `lucide`, khử răng cưa avatar và nạp font tiếng Việt/CJK/`Open Sans`.
+- `src/gui/theme.rs`: Áp bảng màu của `src/ui_core/palette.rs` vào egui, bộ icon vector `lucide`, khử răng cưa avatar và nạp font tiếng Việt/CJK/`Open Sans`.
 - `src/gui/poll_card.rs`: Thẻ hiển thị và tương tác bình chọn nhóm (Group Polls).
 - `src/gui/windows_tray.rs`: Icon & menu khay hệ thống thuần Win32 (`windows-sys`), khôi phục `WINDOWPLACEMENT` khi ẩn/hiện cửa sổ.
 - `src/gui/color_emoji.rs`: Giải mã và render bộ emoji màu Twemoji (`twemoji72.pack`).
@@ -67,6 +67,17 @@ Không nhắc tới egui hay `crate::gui`, để mọi giao diện dùng chung (
 - `drive_files.rs`: Tải tệp chat lên Google Drive ở nền và lấy tệp về; phần vẽ ở `src/gui/drive_files.rs`.
 - `textures.rs`: Khoá cache của ảnh và cạnh ảnh lớn nhất mà giao diện hiển thị được.
 - `cloud_items.rs`, `feed_lifecycle.rs`, `ami_stickers.rs`: Mục của Kho, quyền áp kết quả Nhật ký theo tài khoản, bộ nhãn dán đi kèm.
+
+### Quy tắc giao diện dùng chung (`src/ui_core/`)
+
+Cùng ràng buộc với `src/app_core/`: màu, cỡ chữ, câu chữ và quy tắc của từng màn hình, không có phần vẽ.
+
+- `tokens.rs`, `palette.rs`: Màu gốc, và bảng màu sau khi áp `theme.json` cùng màu tuỳ chọn. Giao diện đổi sang kiểu màu của mình bằng `ThemePalette::convert`.
+- `type_scale.rs`, `appearance.rs`: Thang cỡ chữ, lựa chọn phông và mật độ hội thoại.
+- `navigation.rs`, `overlay.rs`, `focus.rs`, `a11y.rs`: Chuyển trang và phím tắt, thứ tự đóng của các lớp phủ, vòng focus, nhãn cho trình đọc màn hình.
+- `toast.rs`, `popup_state.rs`, `settings_search.rs`: Thông báo trong ứng dụng, popup tin mới, tìm trong Cài đặt.
+- `task_board.rs`, `task_quick_add.rs`, `date_pick.rs`, `note_board.rs`: Bảng công việc, thêm nhanh, ngày giờ, phân trang ghi chú.
+- `mention_draft.rs`, `thread_visibility.rs`: Nhắc tên trong ô soạn, hội thoại được hiện ở danh sách.
 
 ---
 

@@ -1,4 +1,4 @@
-//! Keyboard focus-ring rules (UI/UX plan, wave 3, PR-6). Pure logic, no egui dependency, so
+//! Keyboard focus-ring rules (UI/UX plan, wave 3, PR-6). Pure logic, no UI framework dependency, so
 //! `tests/focus_and_navigation_regressions.rs` can check it directly; `theme.rs` paints the ring.
 
 /// Stroke width of the keyboard focus ring.

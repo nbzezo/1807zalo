@@ -25,25 +25,19 @@ use crate::app_core::textures::{backup_media_scope, set_backup_media_scope};
 use crate::app_core::ami_stickers::{AMI_FAT_CAT_CATE_ID, AMI_FAT_CAT_ITEMS};
 use crate::app_core::desktop::*;
 use crate::app_core::{attachments, feed_lifecycle, worker, UiWaker};
+use crate::ui_core::{
+    a11y, appearance, date_pick, focus, mention_draft, navigation, note_board, overlay, popup_state,
+    settings_search, task_board, task_quick_add, thread_visibility, toast, tokens, type_scale,
+};
 use crate::chat::{ChatMessage, Thread};
 use crate::logger::{self, FindingLevel, LogEntry, ScanFinding};
 use crate::session::Session;
 
-pub mod a11y;
 pub mod a11y_widgets;
-pub mod appearance;
 pub mod chat_culling;
 pub mod cloud_library;
 pub mod connection_banner;
-pub mod focus;
-pub mod navigation;
-pub mod overlay;
-pub mod popup_state;
 pub mod responsive;
-pub mod settings_search;
-pub mod toast;
-pub mod tokens;
-pub mod type_scale;
 mod app_lock_ui;
 mod backup_page;
 mod drive_files;
@@ -62,30 +56,23 @@ mod tray;
 #[cfg(windows)]
 mod windows_tray;
 pub(crate) mod workspace;
-mod mention_draft;
-mod thread_visibility;
 mod shared_labels;
 mod personal_notes;
 mod note_block_editor;
 mod note_stickies;
 mod personal_tasks;
 mod release_updates;
-mod note_board;
 mod history_jump;
 mod in_chat_db_search;
 mod controls;
 mod corner_popup;
-pub mod date_pick;
-pub mod task_quick_add;
-pub mod task_board;
 
 pub use workspace::{animated_left_nav_width, left_nav_width, sanitize_sidebar_preview_text};
-pub use appearance::{ConversationDensity, DEFAULT_FONT_CHOICE};
 pub use messages::{
     clicked_mention_uid, bubble_cluster_rounding, code_copy_label, CODE_COPIED_FEEDBACK_SECS, CODE_COPIED_LABEL,
     CODE_COPY_LABEL, CODE_COPY_TOOLTIP,
 };
-pub use theme::{export_theme_template, palette_text_contrasts};
+pub use theme::keep_card_above_scrim;
 pub use messages::{
     classify_oa_banner_state, compute_oa_banner_size, compute_oa_card_width,
     compute_video_thumb_size, cover_uv_for, extract_oa_card_view, image_file_preview_size,
@@ -99,6 +86,7 @@ use stickers::*;
 use theme::*;
 use tokens::fixed;
 use type_scale::TextRole;
+use appearance::{ConversationDensity, DEFAULT_FONT_CHOICE};
 use navigation::Page;
 use overlay::Overlay;
 use popup_state::IncomingPopupState;
@@ -2755,13 +2743,14 @@ impl ZaloGuiApp {
             loaded_settings.block_seen,
         );
         let dark_mode = resolve_dark_mode(&loaded_settings.theme_mode, &cc.egui_ctx);
-        let mut initial_palette = ThemePalette::load_with_custom_override(dark_mode);
+        let mut initial_palette = crate::ui_core::palette::ThemePalette::load_with_custom_override(dark_mode);
         initial_palette.apply_custom_colors(
             loaded_settings.custom_primary_color.as_deref(),
             loaded_settings.custom_accent_color.as_deref(),
             loaded_settings.custom_bubble_out_bg.as_deref(),
             loaded_settings.custom_bubble_in_bg.as_deref(),
         );
+        let initial_palette: ThemePalette = initial_palette.convert();
         initial_palette.apply_to_ctx_with_anim(
             &cc.egui_ctx,
             loaded_settings.animations_enabled,
@@ -3868,14 +3857,14 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn refresh_cached_palette(&mut self) {
-        let mut pal = ThemePalette::load_with_custom_override(self.dark_mode);
+        let mut pal = crate::ui_core::palette::ThemePalette::load_with_custom_override(self.dark_mode);
         pal.apply_custom_colors(
             self.settings.custom_primary_color.as_deref(),
             self.settings.custom_accent_color.as_deref(),
             self.settings.custom_bubble_out_bg.as_deref(),
             self.settings.custom_bubble_in_bg.as_deref(),
         );
-        self.cached_palette = pal;
+        self.cached_palette = pal.convert();
     }
 
     fn palette(&self) -> ThemePalette {

@@ -1,4 +1,4 @@
-#[path = "../src/gui/note_board.rs"]
+#[path = "../src/ui_core/note_board.rs"]
 mod note_board;
 
 #[test]

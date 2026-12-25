@@ -114,17 +114,4 @@ impl ConversationDensity {
             ConversationDensity::Comfortable => (14.0, 12.0),
         }
     }
-
-    /// Store the active density for widgets that only receive an `eframe::egui::Context`.
-    pub fn store(self, ctx: &eframe::egui::Context) {
-        ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::unique(DENSITY_KEY), self));
-    }
-
-    /// Read the density stored by [`ConversationDensity::store`] (standard when unset).
-    pub fn current(ctx: &eframe::egui::Context) -> Self {
-        ctx.data(|d| d.get_temp::<ConversationDensity>(eframe::egui::Id::unique(DENSITY_KEY)))
-            .unwrap_or_default()
-    }
 }
-
-const DENSITY_KEY: &str = "conversation_density";

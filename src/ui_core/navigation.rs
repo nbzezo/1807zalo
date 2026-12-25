@@ -1,5 +1,5 @@
 //! Keyboard navigation between conversations (UI/UX plan, wave 3, PR-7): the shortcut table,
-//! previous/next selection and the "Chuyển nhanh" (Ctrl+K) matcher. Pure logic, no egui
+//! previous/next selection and the "Chuyển nhanh" (Ctrl+K) matcher. Pure logic, no UI framework
 //! dependency, so `tests/font_icon_and_shortcut_regressions.rs` can check it directly.
 
 /// Step direction through the visible conversation list.

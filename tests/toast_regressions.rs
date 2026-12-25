@@ -1,6 +1,6 @@
 //! Toast lifetime and lock-screen privacy rules (UI/UX plan, wave 3, PR-8). Pure functions only.
 
-use zalo_rust::gui::toast::{
+use zalo_rust::ui_core::toast::{
     prepare_toast_payload, toast_content_hidden, toast_lifetime_ms, ToastKind, TOAST_MASKED_TEXT,
     TOAST_RETRY_LABEL,
 };

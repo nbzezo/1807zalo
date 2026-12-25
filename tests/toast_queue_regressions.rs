@@ -1,6 +1,6 @@
 //! Toast queue: at most three toasts, errors pinned, severity instead of emoji (P9b, U3).
 
-use zalo_rust::gui::toast::{toast_lifetime_ms, ToastKind, ToastQueue, TOAST_MAX_VISIBLE};
+use zalo_rust::ui_core::toast::{toast_lifetime_ms, ToastKind, ToastQueue, TOAST_MAX_VISIBLE};
 
 fn texts(q: &ToastQueue<&'static str>) -> Vec<String> {
     q.entries().iter().map(|e| e.text.clone()).collect()

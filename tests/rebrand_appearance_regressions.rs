@@ -3,12 +3,12 @@
 
 use std::path::{Path, PathBuf};
 use zalo_rust::data_dir::{migrate_renamed_app_dir, APP_DIR_NAME, LEGACY_APP_DIR_NAME};
-use zalo_rust::gui::appearance::migrate_font_choice;
+use zalo_rust::ui_core::appearance::migrate_font_choice;
 use zalo_rust::gui::responsive::{
     list_pane_for_width, reading_column_width, tab_label_mode, ListPane, TabLabelMode,
     MIN_DETAIL_WIDTH, MIN_LIST_WIDTH, TAB_ICON_W,
 };
-use zalo_rust::gui::{ConversationDensity, DEFAULT_FONT_CHOICE};
+use zalo_rust::ui_core::appearance::{ConversationDensity, DEFAULT_FONT_CHOICE};
 use zalo_rust::system_font::{
     known_windows_font_files, parse_fc_match_file, parse_gsettings_font_family,
     pick_registry_font_files, registry_value_face_index, resolve_registry_font_path,

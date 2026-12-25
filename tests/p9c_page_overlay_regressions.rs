@@ -3,8 +3,8 @@
 //! errors as error toasts, pending settings flushed on exit and account switch).
 
 use zalo_rust::chat::{cloud_thread_position, Thread};
-use zalo_rust::gui::overlay::{Overlay, OverlayStack};
-use zalo_rust::gui::toast::{ToastKind, ToastQueue};
+use zalo_rust::ui_core::overlay::{Overlay, OverlayStack};
+use zalo_rust::ui_core::toast::{ToastKind, ToastQueue};
 
 fn src(path: &str) -> String {
     std::fs::read_to_string(path).expect("read source").replace("\r\n", "\n")
@@ -151,7 +151,7 @@ fn page_flags_are_replaced_by_one_page_value() {
         "src/gui/personal_tasks.rs",
         "src/gui/personal_task_editor.rs",
         "src/gui/note_stickies.rs",
-        "src/gui/navigation.rs",
+        "src/ui_core/navigation.rs",
     ] {
         let text = src(path);
         for needle in ["tasks_ui.open", "notes_ui.open", "feed_modal_open", "contacts_view_open", "nav_cloud_active", "PageFlags"] {

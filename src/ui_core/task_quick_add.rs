@@ -1,6 +1,6 @@
 //! One-line task composer of the Tasks list: "Gọi khách mai 9h #khách !cao" becomes a task
 //! titled "Gọi khách", due tomorrow at 09:00, labelled "khách", priority high. Pure chrono code
-//! with no egui dependency, so the regression suite can check it directly.
+//! with no UI framework dependency, so the regression suite can check it directly.
 //!
 //! Vietnamese date and time phrases it reads (first match wins, the rest stays in the title):
 //! - day words: "hôm nay", "mai", "ngày mai", "ngày kia", "mốt", "ngày mốt";

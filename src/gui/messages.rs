@@ -3294,9 +3294,9 @@ fn attach_url_copy_menu(resp: &egui::Response, url: &str) {
     let owned = url.to_string();
     resp.context_menu(|ui| {
         let menu_pal = if ui.visuals().dark_mode {
-            ThemePalette::dark()
+            ThemePalette::built_in(true)
         } else {
-            ThemePalette::light()
+            ThemePalette::built_in(false)
         };
         style_context_menu(ui, &menu_pal, 164.0);
         if context_menu_item(ui, Some(lucide::COPY), "Sao chép liên kết", &menu_pal, false).clicked()
@@ -3483,9 +3483,9 @@ fn render_oa_rich_card(
                     let mut print_banner = false;
                     resp.context_menu(|ui| {
                         let menu_pal = if ui.visuals().dark_mode {
-                            ThemePalette::dark()
+                            ThemePalette::built_in(true)
                         } else {
-                            ThemePalette::light()
+                            ThemePalette::built_in(false)
                         };
                         style_context_menu(ui, &menu_pal, 176.0);
                         if context_menu_item(
@@ -6379,7 +6379,7 @@ pub(super) fn render_chat_bubble(
         && !msg.sender.chars().all(|c| c.is_ascii_digit());
     let show_group_sender = !msg.is_outgoing && !prev_same_sender && is_group && sender_is_name;
 
-    let (text_pad_h, text_pad_v) = crate::gui::ConversationDensity::current(ui.ctx()).bubble_padding();
+    let (text_pad_h, text_pad_v) = ConversationDensity::current(ui.ctx()).bubble_padding();
     let photo_bleed = (is_photo_card && !is_frameless_photo).then(|| PhotoBleed {
         pad: Vec2::new(text_pad_h, text_pad_v),
         top: !show_group_sender && quote_view.is_none() && !is_anti_recalled_msg,
@@ -9132,7 +9132,7 @@ mod preview_tests {
     #[test]
     fn doc_preview_card_shows_limit_error_and_opens_next_document() {
         let ctx = egui::Context::default();
-        let palette = ThemePalette::dark();
+        let palette = ThemePalette::built_in(true);
         let msg = ChatMessage {
             id: "preview-message".to_string(),
             ..Default::default()
@@ -9210,7 +9210,7 @@ mod preview_tests {
         saved_path: Option<&std::path::Path>,
         events: Vec<egui::Event>,
     ) -> (egui::FullOutput, Vec<(String, Pos2)>, Option<BubbleAction>) {
-        let pal = ThemePalette::light();
+        let pal = ThemePalette::built_in(false);
         let (textures, failed) = (HashMap::new(), HashMap::new());
         let (mut loading, mut loading_maps, mut failed_maps) = Default::default();
         let mut action = None;
@@ -9445,7 +9445,7 @@ mod preview_tests {
     #[test]
     fn file_card_keeps_four_buttons_and_time_on_their_rows() {
         let ctx = egui::Context::default();
-        ThemePalette::light().apply_to_ctx_with_anim(&ctx, false, 1.0);
+        ThemePalette::built_in(false).apply_to_ctx_with_anim(&ctx, false, 1.0);
         crate::gui::theme::build_fonts(&ctx, "", false);
         for outgoing in [false, true] {
             let msg = word_message(outgoing);
@@ -9639,7 +9639,7 @@ mod preview_tests {
         assert_eq!(resolved_ppt, "4B-Trees2.ppt");
 
         let ctx = egui::Context::default();
-        let palette = ThemePalette::dark();
+        let palette = ThemePalette::built_in(true);
         let mut output = ctx.run_pass(egui::RawInput::default(), |ctx| {
             ctx.root_ui(|root| egui::CentralPanel::default().show(root, |ui| {
                 let _ = render_doc_card(

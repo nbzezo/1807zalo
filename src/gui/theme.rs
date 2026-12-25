@@ -4,46 +4,13 @@ use super::*;
 // Semantic Design System Tokens (UI/UX Pro Max — Minimalism & Swiss Style)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy)]
-pub(super) struct ThemePalette {
-    pub(super) is_dark: bool,
-    pub(super) bg_app: Color32,
-    pub(super) bg_sidebar: Color32,
-    pub(super) bg_chat_canvas: Color32,
-    pub(super) bg_elevated: Color32,
-    pub(super) bg_hover: Color32,
-    pub(super) bg_selected: Color32,
-    pub(super) bg_input: Color32,
-    pub(super) bg_input_track: Color32,
-    pub(super) bg_popover: Color32,
-    pub(super) scrim: Color32,
-    pub(super) border: Color32,
-    pub(super) text_primary: Color32,
-    pub(super) text_secondary: Color32,
-    pub(super) text_muted: Color32,
-    pub(super) text_on_selected_muted: Color32,
-    pub(super) primary: Color32,
-    pub(super) primary_text: Color32,
-    pub(super) primary_hover: Color32,
-    pub(super) accent_online: Color32,
-    pub(super) danger: Color32,
-    pub(super) danger_text: Color32,
-    pub(super) warning: Color32,
-    pub(super) warning_bg: Color32,
-    pub(super) warning_border: Color32,
-    pub(super) warning_fg: Color32,
-    pub(super) success: Color32,
-    pub(super) reaction_star: Color32,
-    pub(super) code_bg: Color32,
-    pub(super) link_text: Color32,
-    pub(super) primary_fg: Color32,
-    pub(super) bubble_out_bg: Color32,
-    pub(super) bubble_out_text: Color32,
-    pub(super) bubble_out_meta: Color32,
-    pub(super) bubble_in_bg: Color32,
-    pub(super) bubble_in_border: Color32,
-    pub(super) bubble_in_text: Color32,
-    pub(super) bubble_in_meta: Color32,
+/// The neutral palette of [`crate::ui_core::palette`] in egui colors.
+pub(super) type ThemePalette = crate::ui_core::palette::ThemePalette<Color32>;
+
+impl crate::ui_core::palette::PaletteColor for Color32 {
+    fn from_rgba(color: tokens::Rgba) -> Self {
+        rgba(color)
+    }
 }
 
 /// egui temp-memory key holding the live width of the left navigation column, so popovers
@@ -55,38 +22,6 @@ pub(super) fn nav_popover_x(ctx: &egui::Context) -> f32 {
     ctx.data(|d| d.get_temp::<f32>(Id::unique(LEFT_NAV_WIDTH_KEY)))
         .unwrap_or(62.0)
         + 6.0
-}
-
-/// Write the sample `theme.json` (both modes, every overridable key) to `path`.
-pub fn export_theme_template(path: &str) -> std::io::Result<()> {
-    ThemePalette::export_template(path)
-}
-
-/// Contrast ratios of the text/surface pairs the macOS-style palette promises to keep at
-/// WCAG 2.1 AA (>= 4.5:1), for the regression suite.
-pub fn palette_text_contrasts(dark: bool) -> Vec<(&'static str, f32)> {
-    let p = if dark { ThemePalette::dark() } else { ThemePalette::light() };
-    let row = p.on_selected_row();
-    vec![
-        ("text_primary/bg_app", contrast_ratio(p.text_primary, p.bg_app)),
-        ("text_muted/bg_app", contrast_ratio(p.text_muted, p.bg_app)),
-        ("text_muted/bg_sidebar", contrast_ratio(p.text_muted, p.bg_sidebar)),
-        ("text_muted/bg_chat_canvas", contrast_ratio(p.text_muted, p.bg_chat_canvas)),
-        ("bubble_out_text/bubble_out_bg", contrast_ratio(p.bubble_out_text, p.bubble_out_bg)),
-        ("bubble_out_meta/bubble_out_bg", contrast_ratio(p.bubble_out_meta, p.bubble_out_bg)),
-        ("bubble_in_text/bubble_in_bg", contrast_ratio(p.bubble_in_text, p.bubble_in_bg)),
-        ("bubble_in_meta/bubble_in_bg", contrast_ratio(p.bubble_in_meta, p.bubble_in_bg)),
-        ("selected_row_text/selected_row_bg", contrast_ratio(row.text_primary, row.bg_selected)),
-        ("primary_fg/primary", contrast_ratio(p.primary_fg, p.primary)),
-        ("primary_text/bg_chat_canvas", contrast_ratio(p.primary_text, p.bg_chat_canvas)),
-        ("primary_text/bg_selected", contrast_ratio(p.primary_text, p.bg_selected)),
-        ("text_on_selected_muted/bg_selected", contrast_ratio(p.text_on_selected_muted, p.bg_selected)),
-        ("hovered_row_muted/bg_hover", contrast_ratio(p.on_hovered_row().text_muted, p.bg_hover)),
-    ]
-}
-
-pub(crate) fn contrast_ratio(c1: Color32, c2: Color32) -> f32 {
-    super::tokens::contrast_ratio([c1.r(), c1.g(), c1.b()], [c2.r(), c2.g(), c2.b()])
 }
 
 impl ThemePalette {
@@ -112,153 +47,6 @@ impl ThemePalette {
 
     pub(super) fn soft_stroke(&self, accent: Color32) -> Color32 {
         accent.gamma_multiply(if self.is_dark { 0.42 } else { 0.30 })
-    }
-
-    pub(super) fn stranger_fg(&self) -> Color32 {
-        if self.is_dark {
-            Color32::from_rgb(251, 146, 60)
-        } else {
-            Color32::from_rgb(180, 60, 10)
-        }
-    }
-
-    pub(super) fn dark() -> Self {
-        Self::from_tokens(true, &super::tokens::DARK)
-    }
-
-    pub(super) fn light() -> Self {
-        Self::from_tokens(false, &super::tokens::LIGHT)
-    }
-
-    /// Build a palette from built-in tokens (`gui::tokens`), the single source of RGB values.
-    fn from_tokens(is_dark: bool, t: &super::tokens::PaletteTokens) -> Self {
-        let c = |rgb: super::tokens::Rgb| Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
-        Self {
-            is_dark,
-            bg_app: c(t.bg_app),
-            bg_sidebar: c(t.bg_sidebar),
-            bg_chat_canvas: c(t.bg_chat_canvas),
-            bg_elevated: c(t.bg_elevated),
-            bg_hover: c(t.bg_hover),
-            bg_selected: c(t.bg_selected),
-            bg_input: c(t.bg_input),
-            bg_input_track: c(t.bg_input_track),
-            bg_popover: c(t.bg_popover),
-            scrim: rgba(t.scrim),
-            border: c(t.border),
-            text_primary: c(t.text_primary),
-            text_secondary: c(t.text_secondary),
-            text_muted: c(t.text_muted),
-            text_on_selected_muted: c(t.text_on_selected_muted),
-            primary: c(t.primary),
-            primary_text: c(t.primary_text),
-            primary_hover: c(t.primary_hover),
-            accent_online: c(t.accent_online),
-            danger: c(t.danger),
-            danger_text: c(t.danger_text),
-            warning: c(t.warning),
-            warning_bg: c(t.warning_bg),
-            warning_border: c(t.warning_border),
-            warning_fg: c(t.warning_fg),
-            success: c(t.success),
-            reaction_star: c(t.reaction_star),
-            code_bg: c(t.code_bg),
-            link_text: c(t.link_text),
-            primary_fg: c(t.primary_fg),
-            bubble_out_bg: c(t.bubble_out_bg),
-            bubble_out_text: c(t.bubble_out_text),
-            bubble_out_meta: c(t.bubble_out_meta),
-            bubble_in_bg: c(t.bubble_in_bg),
-            bubble_in_border: c(t.bubble_in_border),
-            bubble_in_text: c(t.bubble_in_text),
-            bubble_in_meta: c(t.bubble_in_meta),
-        }
-    }
-
-    /// Palette for a list row drawn as a macOS-style selection (solid accent fill): text and
-    /// accents turn into the accent's foreground so they stay readable on the fill.
-    pub(super) fn on_selected_row(&self) -> Self {
-        let fg = self.primary_fg;
-        Self {
-            bg_selected: self.primary,
-            text_primary: fg,
-            text_secondary: fg,
-            text_muted: fg,
-            text_on_selected_muted: fg,
-            primary: fg,
-            primary_text: fg,
-            primary_hover: fg,
-            primary_fg: self.primary,
-            ..*self
-        }
-    }
-
-    /// Palette for a hovered list row (`bg_hover` fill): secondary text steps up to
-    /// `text_on_selected_muted` so it keeps WCAG AA contrast on the darker/lighter fill.
-    pub(super) fn on_hovered_row(&self) -> Self {
-        Self {
-            text_muted: self.text_on_selected_muted,
-            ..*self
-        }
-    }
-
-    /// Secondary-text color for a list row, picking the highlighted variant when the row is
-    /// selected (`bg_selected` fill) or hovered.
-    pub(super) fn row_muted(&self, highlighted: bool) -> Color32 {
-        if highlighted {
-            self.text_on_selected_muted
-        } else {
-            self.text_muted
-        }
-    }
-
-    /// Accent variant of `accent` that reads as text (>= 4.5:1) on every main surface,
-    /// mixing it toward white (dark mode) or black (light mode) until it does.
-    fn readable_accent_text(&self, accent: Color32) -> Color32 {
-        let target = if self.is_dark { 255.0_f32 } else { 0.0_f32 };
-        let surfaces = [self.bg_app, self.bg_sidebar, self.bg_chat_canvas, self.bg_hover, self.bg_selected];
-        let mut candidate = Color32::from_rgb(accent.r(), accent.g(), accent.b());
-        for step in 0..=20_u8 {
-            let t = f32::from(step) / 20.0;
-            let mix = |v: u8| (f32::from(v) + (target - f32::from(v)) * t).round().clamp(0.0, 255.0) as u8;
-            candidate = Color32::from_rgb(mix(accent.r()), mix(accent.g()), mix(accent.b()));
-            if surfaces.iter().all(|s| contrast_ratio(candidate, *s) >= 4.5) {
-                break;
-            }
-        }
-        candidate
-    }
-
-    /// Palette for widgets painted *inside* a solid outgoing bubble: every surface and text
-    /// token is re-based on the bubble fill so links, statuses, chips and cards stay legible.
-    pub(super) fn on_outgoing_bubble(&self) -> Self {
-        let fg = self.bubble_out_text;
-        let meta = self.bubble_out_meta;
-        let veil = |a: u8| Color32::from_rgba_unmultiplied(255, 255, 255, a);
-        Self {
-            is_dark: true,
-            bg_elevated: veil(40),
-            bg_hover: veil(60),
-            bg_selected: veil(70),
-            bg_input: veil(30),
-            bg_input_track: veil(30),
-            border: veil(90),
-            text_primary: fg,
-            text_secondary: meta,
-            text_muted: meta,
-            text_on_selected_muted: meta,
-            primary: fg,
-            primary_text: fg,
-            primary_hover: fg,
-            primary_fg: self.bubble_out_bg,
-            link_text: fg,
-            danger_text: Color32::from_rgb(255, 214, 214),
-            warning: Color32::from_rgb(255, 230, 160),
-            warning_fg: Color32::from_rgb(255, 230, 160),
-            reaction_star: Color32::from_rgb(255, 230, 160),
-            code_bg: Color32::from_black_alpha(46),
-            ..*self
-        }
     }
 
     pub(super) fn apply_to_ctx_with_anim(
@@ -353,224 +141,6 @@ impl ThemePalette {
         ctx.set_theme(target_theme);
         ctx.set_style_of(target_theme, style.clone());
         ctx.set_global_style(style);
-    }
-
-    /// Load either the built-in dark/light palette or apply custom overrides from `theme.json` (#7).
-    pub(super) fn load_with_custom_override(dark_mode: bool) -> Self {
-        let mut base = if dark_mode {
-            Self::dark()
-        } else {
-            Self::light()
-        };
-        if let Ok(raw) = std::fs::read_to_string("theme.json") {
-            base.apply_json_overrides(&raw);
-        }
-        base
-    }
-
-    /// Apply any `#RRGGBB` color overrides from a JSON string (`theme.json`) (#7).
-    pub(super) fn apply_json_overrides(&mut self, json_text: &str) {
-        let Ok(val) = serde_json::from_str::<serde_json::Value>(json_text) else {
-            return;
-        };
-        let sub = if self.is_dark {
-            val.get("dark").unwrap_or(&val)
-        } else {
-            val.get("light").unwrap_or(&val)
-        };
-        for (key, target) in [
-            ("bg_app", &mut self.bg_app),
-            ("bg_sidebar", &mut self.bg_sidebar),
-            ("bg_chat_canvas", &mut self.bg_chat_canvas),
-            ("bg_elevated", &mut self.bg_elevated),
-            ("bg_hover", &mut self.bg_hover),
-            ("bg_selected", &mut self.bg_selected),
-            ("bg_input", &mut self.bg_input),
-            ("bg_input_track", &mut self.bg_input_track),
-            ("bg_popover", &mut self.bg_popover),
-            ("scrim", &mut self.scrim),
-            ("border", &mut self.border),
-            ("text_primary", &mut self.text_primary),
-            ("text_secondary", &mut self.text_secondary),
-            ("text_muted", &mut self.text_muted),
-            ("text_on_selected_muted", &mut self.text_on_selected_muted),
-            ("primary", &mut self.primary),
-            ("primary_text", &mut self.primary_text),
-            ("primary_hover", &mut self.primary_hover),
-            ("accent_online", &mut self.accent_online),
-            ("danger", &mut self.danger),
-            ("danger_text", &mut self.danger_text),
-            ("warning", &mut self.warning),
-            ("warning_bg", &mut self.warning_bg),
-            ("warning_border", &mut self.warning_border),
-            ("warning_fg", &mut self.warning_fg),
-            ("success", &mut self.success),
-            ("reaction_star", &mut self.reaction_star),
-            ("code_bg", &mut self.code_bg),
-            ("link_text", &mut self.link_text),
-            ("bubble_out_bg", &mut self.bubble_out_bg),
-            ("bubble_out_text", &mut self.bubble_out_text),
-            ("bubble_out_meta", &mut self.bubble_out_meta),
-            ("bubble_in_bg", &mut self.bubble_in_bg),
-            ("bubble_in_border", &mut self.bubble_in_border),
-            ("bubble_in_text", &mut self.bubble_in_text),
-            ("bubble_in_meta", &mut self.bubble_in_meta),
-        ] {
-            if let Some(hex) = sub.get(key).and_then(|v| v.as_str()) {
-                if let Some(c) = parse_hex_color(hex) {
-                    *target = c;
-                }
-            }
-        }
-    }
-
-    /// Export a sample `theme.json` containing both `dark` and `light` token maps (#7).
-    pub(super) fn export_template(path: &str) -> std::io::Result<()> {
-        let d = Self::dark();
-        let l = Self::light();
-        let to_map = |p: &Self| {
-            serde_json::json!({
-                "bg_app": format_hex_color(p.bg_app),
-                "bg_sidebar": format_hex_color(p.bg_sidebar),
-                "bg_chat_canvas": format_hex_color(p.bg_chat_canvas),
-                "bg_elevated": format_hex_color(p.bg_elevated),
-                "bg_hover": format_hex_color(p.bg_hover),
-                "bg_selected": format_hex_color(p.bg_selected),
-                "bg_input": format_hex_color(p.bg_input),
-                "bg_input_track": format_hex_color(p.bg_input_track),
-                "bg_popover": format_hex_color(p.bg_popover),
-                "scrim": format_hex_color(p.scrim),
-                "border": format_hex_color(p.border),
-                "text_primary": format_hex_color(p.text_primary),
-                "text_secondary": format_hex_color(p.text_secondary),
-                "text_muted": format_hex_color(p.text_muted),
-                "text_on_selected_muted": format_hex_color(p.text_on_selected_muted),
-                "primary": format_hex_color(p.primary),
-                "primary_text": format_hex_color(p.primary_text),
-                "primary_hover": format_hex_color(p.primary_hover),
-                "accent_online": format_hex_color(p.accent_online),
-                "danger": format_hex_color(p.danger),
-                "danger_text": format_hex_color(p.danger_text),
-                "warning": format_hex_color(p.warning),
-                "warning_bg": format_hex_color(p.warning_bg),
-                "warning_border": format_hex_color(p.warning_border),
-                "warning_fg": format_hex_color(p.warning_fg),
-                "success": format_hex_color(p.success),
-                "reaction_star": format_hex_color(p.reaction_star),
-                "code_bg": format_hex_color(p.code_bg),
-                "link_text": format_hex_color(p.link_text),
-                "bubble_out_bg": format_hex_color(p.bubble_out_bg),
-                "bubble_out_text": format_hex_color(p.bubble_out_text),
-                "bubble_out_meta": format_hex_color(p.bubble_out_meta),
-                "bubble_in_bg": format_hex_color(p.bubble_in_bg),
-                "bubble_in_border": format_hex_color(p.bubble_in_border),
-                "bubble_in_text": format_hex_color(p.bubble_in_text),
-                "bubble_in_meta": format_hex_color(p.bubble_in_meta),
-            })
-        };
-        let doc = serde_json::json!({
-            "_comment": "1807zalo custom theme file (#7). Edit hex colors (#RRGGBB) under dark/light and reload in Settings.",
-            "dark": to_map(&d),
-            "light": to_map(&l),
-        });
-        let text = serde_json::to_string_pretty(&doc).unwrap_or_default();
-        std::fs::write(path, text)
-    }
-
-    /// Apply custom color overrides (primary, accent, outbound/inbound bubble backgrounds) (#7, R2).
-    pub(super) fn apply_custom_colors(
-        &mut self,
-        primary_hex: Option<&str>,
-        accent_hex: Option<&str>,
-        bubble_out_hex: Option<&str>,
-        bubble_in_hex: Option<&str>,
-    ) {
-        let blend_over = |fg: Color32, bg: Color32| -> Color32 {
-            if fg.a() == u8::MAX {
-                return fg;
-            }
-            let a = fg.a() as f32 / 255.0;
-            let mix = |f: u8, b: u8| -> u8 {
-                ((f as f32 * a) + (b as f32 * (1.0 - a))).round().clamp(0.0, 255.0) as u8
-            };
-            Color32::from_rgb(mix(fg.r(), bg.r()), mix(fg.g(), bg.g()), mix(fg.b(), bg.b()))
-        };
-
-        if let Some(hex) = primary_hex {
-            if let Some(c) = parse_hex_color(hex).filter(|c| c.a() > 0) {
-                let effective = blend_over(c, self.bg_app);
-                self.primary = c;
-                self.primary_text = self.readable_accent_text(effective);
-                self.primary_hover = Color32::from_rgba_unmultiplied(
-                    c.r().saturating_add(25),
-                    c.g().saturating_add(25),
-                    c.b().saturating_add(25),
-                    c.a(),
-                );
-                self.primary_fg = if contrast_ratio(Color32::WHITE, effective)
-                    >= contrast_ratio(Color32::from_rgb(15, 23, 42), effective)
-                {
-                    Color32::WHITE
-                } else {
-                    Color32::from_rgb(15, 23, 42)
-                };
-            }
-        }
-        if let Some(hex) = accent_hex {
-            if let Some(c) = parse_hex_color(hex).filter(|c| c.a() > 0) {
-                self.accent_online = c;
-            }
-        }
-        if let Some(hex) = bubble_out_hex {
-            if let Some(c) = parse_hex_color(hex).filter(|c| c.a() > 0) {
-                let effective = blend_over(c, self.bg_chat_canvas);
-                self.bubble_out_bg = c;
-                let dark_text = Color32::from_rgb(15, 23, 42);
-                let light_text = Color32::from_rgb(235, 240, 246);
-                self.bubble_out_text =
-                    if contrast_ratio(dark_text, effective) >= contrast_ratio(light_text, effective)
-                    {
-                        dark_text
-                    } else {
-                        light_text
-                    };
-
-                let dark_meta = Color32::from_rgb(67, 88, 117);
-                let light_meta = Color32::from_rgb(157, 178, 204);
-                self.bubble_out_meta =
-                    if contrast_ratio(dark_meta, effective) >= contrast_ratio(light_meta, effective)
-                    {
-                        dark_meta
-                    } else {
-                        light_meta
-                    };
-            }
-        }
-        if let Some(hex) = bubble_in_hex {
-            if let Some(c) = parse_hex_color(hex).filter(|c| c.a() > 0) {
-                let effective = blend_over(c, self.bg_chat_canvas);
-                self.bubble_in_bg = c;
-                let dark_text = Color32::from_rgb(15, 23, 42);
-                let light_text = Color32::from_rgb(230, 233, 238);
-                self.bubble_in_text =
-                    if contrast_ratio(dark_text, effective) >= contrast_ratio(light_text, effective)
-                    {
-                        dark_text
-                    } else {
-                        light_text
-                    };
-
-                let dark_meta = Color32::from_rgb(92, 100, 112);
-                let light_meta = Color32::from_rgb(150, 159, 174);
-                self.bubble_in_meta =
-                    if contrast_ratio(dark_meta, effective) >= contrast_ratio(light_meta, effective)
-                    {
-                        dark_meta
-                    } else {
-                        light_meta
-                    };
-            }
-        }
     }
 }
 
@@ -988,30 +558,11 @@ impl RichTextRoleExt for RichText {
 }
 
 pub(super) fn parse_hex_color(s: &str) -> Option<Color32> {
-    let hex = s.trim().trim_start_matches('#');
-    if hex.len() == 6 {
-        let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-        let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-        let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-        Some(Color32::from_rgb(r, g, b))
-    } else if hex.len() == 8 {
-        let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-        let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-        let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-        let a = u8::from_str_radix(&hex[6..8], 16).ok()?;
-        Some(Color32::from_rgba_unmultiplied(r, g, b, a))
-    } else {
-        None
-    }
+    crate::ui_core::palette::parse_hex_color(s).map(rgba)
 }
 
 pub(super) fn format_hex_color(c: Color32) -> String {
-    let [r, g, b, a] = c.to_srgba_unmultiplied();
-    if a == 255 {
-        format!("#{:02X}{:02X}{:02X}", r, g, b)
-    } else {
-        format!("#{:02X}{:02X}{:02X}{:02X}", r, g, b, a)
-    }
+    crate::ui_core::palette::format_hex_color(c.to_srgba_unmultiplied())
 }
 
 // ---------------------------------------------------------------------------
@@ -2485,4 +2036,34 @@ pub(super) fn clickable_full_row(
     add_contents: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
     clickable_row_with_bg(ui, pal.bg_hover, 26.0, add_contents)
+}
+
+/// Keep a dialog card directly above its own scrim. Call every frame, after showing both.
+///
+/// egui raises an area when it is pressed and remembers that order after the area closes, so
+/// dismissing a dialog by clicking its scrim left the scrim covering the card the next time it
+/// opened. Both layers must have the same `Order`.
+pub fn keep_card_above_scrim(
+    ctx: &egui::Context,
+    scrim: &egui::Response,
+    card: &egui::Response,
+) {
+    debug_assert_eq!(scrim.layer_id.order, card.layer_id.order);
+    ctx.set_sublayer(scrim.layer_id, card.layer_id);
+}
+
+/// egui temp-memory key of the active conversation density.
+const DENSITY_KEY: &str = "conversation_density";
+
+impl ConversationDensity {
+    /// Store the active density for widgets that only receive an [`egui::Context`].
+    pub(super) fn store(self, ctx: &egui::Context) {
+        ctx.data_mut(|d| d.insert_temp(Id::unique(DENSITY_KEY), self));
+    }
+
+    /// Read the density stored by [`ConversationDensity::store`] (standard when unset).
+    pub(super) fn current(ctx: &egui::Context) -> Self {
+        ctx.data(|d| d.get_temp::<ConversationDensity>(Id::unique(DENSITY_KEY)))
+            .unwrap_or_default()
+    }
 }

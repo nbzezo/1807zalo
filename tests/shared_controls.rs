@@ -2,7 +2,7 @@
 //! source-level contract that keeps the controls on palette colors, text roles and a11y names.
 
 use chrono::{Datelike, NaiveDate, NaiveTime, Weekday};
-use zalo_rust::gui::date_pick;
+use zalo_rust::ui_core::date_pick;
 
 fn date(y: i32, m: u32, d: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(y, m, d).unwrap_or_default()

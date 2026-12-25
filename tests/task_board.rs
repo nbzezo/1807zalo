@@ -5,7 +5,7 @@
 use anyhow::{Context, Result};
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use zalo_rust::{
-    gui::task_board::{
+    ui_core::task_board::{
         board_column, compare_groups, compare_tasks, deadline_group, deadline_word, group_key, step, DeadlineTone, Snooze,
         TaskGroup, TaskGrouping, TaskSort,
     },
@@ -263,7 +263,7 @@ fn duplicate_starts_over_and_copy_text_lists_the_checklist() -> Result<()> {
 
 #[test]
 fn my_tasks_entries_split_rows_like_lark() {
-    use zalo_rust::gui::task_board::{quick_counts, QuickView};
+    use zalo_rust::ui_core::task_board::{quick_counts, QuickView};
     let rows = [
         (TaskGroup::Overdue, false),
         (TaskGroup::Today, true),
@@ -284,7 +284,7 @@ fn my_tasks_entries_split_rows_like_lark() {
 
 #[test]
 fn table_columns_drop_from_the_right_on_narrow_pages() {
-    use zalo_rust::gui::task_board::{TaskColumn, TaskColumns};
+    use zalo_rust::ui_core::task_board::{TaskColumn, TaskColumns};
     let columns = TaskColumns::default();
     assert_eq!(columns.shown().iter().map(|(_, name, _)| *name).collect::<Vec<_>>(), ["Liên quan", "Hạn", "Ưu tiên", "Trạng thái"]);
     let full = columns.width();
@@ -301,7 +301,7 @@ fn table_columns_drop_from_the_right_on_narrow_pages() {
 
 #[test]
 fn extra_columns_and_dragged_widths() {
-    use zalo_rust::gui::task_board::{remind_text, TaskColumn, TaskColumns};
+    use zalo_rust::ui_core::task_board::{remind_text, TaskColumn, TaskColumns};
     let mut columns = TaskColumns::default();
     columns.set(TaskColumn::Start, true);
     columns.set(TaskColumn::Location, true);
@@ -322,7 +322,7 @@ fn extra_columns_and_dragged_widths() {
 
 #[test]
 fn saved_column_widths_come_back_within_limits() {
-    use zalo_rust::gui::task_board::{TaskColumn, TaskColumns};
+    use zalo_rust::ui_core::task_board::{TaskColumn, TaskColumns};
     let mut columns = TaskColumns::default();
     columns.set_width(TaskColumn::Due, 200.0);
     let saved = columns.widths.to_vec();

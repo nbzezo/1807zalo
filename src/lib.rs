@@ -141,6 +141,7 @@ pub mod group_stats;
 pub mod group_watch;
 pub mod tui;
 pub mod ui;
+pub mod ui_core;
 /// Log of slow UI frames.
 pub mod ui_perf;
 pub mod typing_state;

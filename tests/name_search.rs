@@ -1,6 +1,6 @@
 //! Finding people and conversations by the words of their name.
 
-use zalo_rust::gui::navigation::quick_switch_matches;
+use zalo_rust::ui_core::navigation::quick_switch_matches;
 use zalo_rust::vn_search::{matches_vn_query, NameQuery};
 
 const LINH: &str = "MIC - Lê Tuấn Linh - TP TT CSKH";

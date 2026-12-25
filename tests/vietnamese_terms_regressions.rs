@@ -6,7 +6,7 @@ fn src(path: &str) -> String {
 
 #[test]
 fn labels_do_not_use_internal_english_terms() {
-    let files = ["src/gui/workspace.rs", "src/gui/navigation.rs", "src/gui/modals.rs"];
+    let files = ["src/gui/workspace.rs", "src/ui_core/navigation.rs", "src/gui/modals.rs"];
     let banned = ["vào folder", "khỏi folder", "Chat Folders\"", "\"LLM đọc ảnh/file\"", "Info Drawer\"", "Cmd 50001)\""];
     for file in files {
         let text = src(file);
@@ -22,5 +22,5 @@ fn renamed_labels_are_present() {
     let ws = src("src/gui/workspace.rs");
     assert!(ws.contains("Thêm vào thư mục hội thoại"));
     assert!(ws.contains("Cho AI đọc ảnh và tệp"));
-    assert!(src("src/gui/navigation.rs").contains("bảng thông tin"));
+    assert!(src("src/ui_core/navigation.rs").contains("bảng thông tin"));
 }

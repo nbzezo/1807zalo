@@ -250,7 +250,7 @@ impl ZaloGuiApp {
                     .show(ui, |ui| render_notes(ui, &info.release_notes, pal));
             });
         if let Some(card) = &card {
-            super::overlay::keep_card_above_scrim(ctx, &scrim.response, &card.response);
+            keep_card_above_scrim(ctx, &scrim.response, &card.response);
         }
         if download {
             if !self.flush_all_personal_notes() {

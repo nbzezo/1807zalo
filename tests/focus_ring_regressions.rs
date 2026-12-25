@@ -1,6 +1,6 @@
 //! Keyboard focus ring rules (UI/UX plan, wave 3, PR-6). Pure functions only.
 
-use zalo_rust::gui::focus::{
+use zalo_rust::ui_core::focus::{
     next_input_modality, should_show_focus_ring, FOCUS_RING_OFFSET, FOCUS_RING_WIDTH,
 };
 

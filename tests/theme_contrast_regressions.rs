@@ -1,7 +1,7 @@
 //! Regression suite for the built-in color tokens (UI/UX plan, wave 1, PR-1): every text/surface
 //! pair the palette promises must stay at WCAG 2.1 AA, and the contrast math must be exact.
 
-use zalo_rust::gui::tokens::{contrast_ratio, palette, PaletteTokens, Rgb, DARK, LIGHT};
+use zalo_rust::ui_core::tokens::{contrast_ratio, palette, PaletteTokens, Rgb, DARK, LIGHT};
 
 const AA_TEXT: f32 = 4.5;
 const AA_NON_TEXT: f32 = 3.0;
@@ -149,7 +149,7 @@ fn wave4_status_tokens_meet_aa() {
 
 #[test]
 fn label_categories_have_distinct_colors_and_a_fallback() {
-    use zalo_rust::gui::tokens::fixed::{label_color, LABELS};
+    use zalo_rust::ui_core::tokens::fixed::{label_color, LABELS};
     for (i, (_, a)) in LABELS.iter().enumerate() {
         for (_, b) in &LABELS[i + 1..] {
             assert_ne!(a, b);
@@ -163,7 +163,7 @@ fn label_categories_have_distinct_colors_and_a_fallback() {
 fn exported_theme_template_lists_every_palette_key() {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("theme.json");
-    zalo_rust::gui::export_theme_template(path.to_str().expect("utf-8 path")).expect("export");
+    zalo_rust::ui_core::palette::ThemePalette::export_template(path.to_str().expect("utf-8 path")).expect("export");
     let doc: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
     let keys = [
@@ -186,4 +186,22 @@ fn exported_theme_template_lists_every_palette_key() {
         }
     }
     assert_eq!(doc["dark"]["scrim"], "#060910B2");
+}
+
+/// Text on a custom color is picked by contrast, also when the color is translucent.
+#[test]
+fn custom_colors_pick_readable_text() {
+    use zalo_rust::ui_core::palette::{ThemePalette, WHITE, DARK_INK};
+    let mut pal = ThemePalette::light();
+    pal.apply_custom_colors(Some("#FFE066"), None, Some("#101820"), Some("#00000010"));
+    assert_eq!(pal.primary_fg, DARK_INK);
+    assert_eq!(pal.bubble_out_text, [235, 240, 246, 255]);
+    assert_eq!(pal.bubble_in_bg, [0, 0, 0, 16]);
+    assert_eq!(pal.bubble_in_text, DARK_INK, "judged on the canvas behind the bubble");
+
+    let built_in = ThemePalette::light();
+    pal = built_in;
+    pal.apply_custom_colors(Some("#0055D4"), Some("đỏ"), Some("#12345600"), Some("#GGGGGG"));
+    assert_eq!(pal.primary_fg, WHITE);
+    assert_eq!((pal.accent_online, pal.bubble_out_bg, pal.bubble_in_bg), (built_in.accent_online, built_in.bubble_out_bg, built_in.bubble_in_bg), "unreadable and invisible colors are ignored");
 }

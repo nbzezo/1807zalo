@@ -1,7 +1,7 @@
 //! How the Tasks page arranges rows: deadline groups (with "Sau 7 ngày" and a collapsed
 //! "Đã xong"), the "Nhóm theo" and "Sắp xếp" choices, the relative deadline word
 //! ("Quá hạn 2 ngày", "Còn 3 ngày"), board columns, keyboard row stepping and reminder snooze
-//! times. Pure chrono code with no egui dependency, so the regression suite can check it.
+//! times. Pure chrono code with no UI framework dependency, so the regression suite can check it.
 
 use std::cmp::Ordering;
 

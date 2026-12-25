@@ -1,6 +1,6 @@
 //! Settings search by label and the settings save debouncer (P9b, U9). Pure logic only.
 
-use zalo_rust::gui::settings_search::{
+use zalo_rust::ui_core::settings_search::{
     search, tab_title, SaveDebouncer, SearchTab, NO_MATCH_TEXT, SEARCH_HINT, SEARCH_LIMIT,
     SETTINGS_INDEX,
 };

@@ -48,17 +48,19 @@ fn decoders_follow_the_texture_limit_of_the_frontend() {
     assert_eq!(zalo_rust::app_core::max_texture_side(), 1024);
 }
 
-/// Background code must not learn about a UI framework again.
+/// Background and shared code must not learn about a UI framework again.
 #[test]
-fn background_code_does_not_depend_on_egui() {
+fn shared_code_does_not_depend_on_egui() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files: Vec<_> = ["src/call.rs", "src/media.rs", "src/single_instance.rs", "src/gui/tray.rs", "src/gui/windows_tray.rs"]
         .map(|file| root.join(file))
         .into();
-    let Ok(core) = std::fs::read_dir(root.join("src/app_core")) else {
-        panic!("missing src/app_core");
-    };
-    files.extend(core.flatten().map(|entry| entry.path()));
+    for folder in ["src/app_core", "src/ui_core"] {
+        let Ok(shared) = std::fs::read_dir(root.join(folder)) else {
+            panic!("missing {folder}");
+        };
+        files.extend(shared.flatten().map(|entry| entry.path()));
+    }
     assert!(files.iter().any(|file| file.ends_with("app_core/worker.rs")));
     for file in files {
         let Ok(text) = std::fs::read_to_string(&file) else {

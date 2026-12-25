@@ -24,9 +24,16 @@ def discover_gui_files() -> list[pathlib.Path]:
     return [ROOT / "src/gui.rs", *sorted((ROOT / "src/gui").rglob("*.rs"))]
 
 
+def discover_shared_files() -> list[pathlib.Path]:
+    """Framework-free code shared by every frontend."""
+    return [
+        path for folder in ("app_core", "ui_core") for path in sorted((ROOT / "src" / folder).rglob("*.rs"))
+    ]
+
+
 def discover_frontend_files() -> list[pathlib.Path]:
-    """GUI code plus the framework-free core that the GUI calls into."""
-    return [*discover_gui_files(), *sorted((ROOT / "src/app_core").rglob("*.rs"))]
+    """GUI code plus the framework-free code it calls into."""
+    return [*discover_gui_files(), *discover_shared_files()]
 
 
 def discover_ui_thread_files() -> list[pathlib.Path]:
@@ -46,7 +53,7 @@ def discover_strict_non_gui_modules() -> list[pathlib.Path]:
     }
     return [
         path
-        for path in [*sorted((ROOT / "src").glob("*.rs")), *sorted((ROOT / "src/app_core").rglob("*.rs"))]
+        for path in [*sorted((ROOT / "src").glob("*.rs")), *discover_shared_files()]
         if path.relative_to(ROOT).as_posix() not in excluded
     ]
 
@@ -108,11 +115,11 @@ MAX_GUI_MANUAL_TIMERS = 33
 # R13: hard-coded font sizes in GUI code. The type-scale migration brought this to 0, so the
 # ratchet now works as a ban; theme.rs and type_scale.rs own the only numeric sizes.
 MAX_FONT_SIZE_LITERALS = 0
-FONT_SIZE_EXEMPT_FILES = {"src/gui/theme.rs", "src/gui/type_scale.rs"}
+FONT_SIZE_EXEMPT_FILES = {"src/gui/theme.rs"}
 # R14: hard-coded colors in GUI code. Every color outside theme.rs / tokens.rs comes from the
 # palette or a named `tokens::fixed` constant; the migration brought this to 0 (a ban).
 MAX_HARDCODED_COLORS = 0
-COLOR_EXEMPT_FILES = {"src/gui/theme.rs", "src/gui/tokens.rs"}
+COLOR_EXEMPT_FILES = {"src/gui/theme.rs"}
 HARDCODED_COLOR_RE = re.compile(r"Color32::from_rgb(?:a_unmultiplied|a_premultiplied)?\(")
 FONT_SIZE_LITERAL_RE = re.compile(
     r"\.size\(\s*\d+(?:\.\d+)?(?:_?f32)?\s*\)"
@@ -467,7 +474,7 @@ def check_r7_no_new_manual_timers() -> list[Violation]:
             Violation(
                 rule="R7:no-new-manual-timers",
                 location=f"{last_hit} (count={timer_count} > limit={MAX_GUI_MANUAL_TIMERS})",
-                snippet=f"{timer_count} Instant::now() calls in src/gui/ and src/app_core/",
+                snippet=f"{timer_count} Instant::now() calls in the frontend and shared code",
                 fix_hint=(
                     f"FIX ROOT CAUSE: Do not add ad-hoc `Instant::now()` manual timers in GUI code; "
                     f"they introduce subtle polling/debounce bugs. Model transitions explicitly or drive "
@@ -500,7 +507,7 @@ def check_r13_font_size_literals() -> list[Violation]:
                     fix_hint=(
                         "FIX ROOT CAUSE: Do not hard-code font sizes in GUI code. Pick a semantic role: "
                         "`RichText::new(t).role(TextRole::Caption)` or `role_font(TextRole::Body)` / "
-                        "`role_font_weighted(role, Weight::SemiBold)` (see `src/gui/type_scale.rs`). "
+                        "`role_font_weighted(role, Weight::SemiBold)` (see `src/ui_core/type_scale.rs`). "
                         "Icon-only glyphs use `.icon_size(px)` / `icon_font(px)`; "
                         f"limit <= {MAX_FONT_SIZE_LITERALS}."
                     ),

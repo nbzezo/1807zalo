@@ -1,4 +1,4 @@
-#[path = "../src/gui/thread_visibility.rs"]
+#[path = "../src/ui_core/thread_visibility.rs"]
 mod thread_visibility;
 
 use thread_visibility::show_in_middle_list;

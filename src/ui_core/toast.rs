@@ -1,4 +1,4 @@
-//! Toast lifetime and privacy rules (UI/UX plan, wave 3, PR-8). Pure logic, no egui
+//! Toast lifetime and privacy rules (UI/UX plan, wave 3, PR-8). Pure logic, no UI framework
 //! dependency, so `tests/toast_regressions.rs` can check it directly.
 
 /// What a toast reports; errors stay on screen until the user dismisses them.
@@ -62,7 +62,7 @@ pub const TOAST_MAX_VISIBLE: usize = 3;
 /// How far back a hovered toast's clock is held, in seconds (keeps its countdown paused).
 const HOLD_ELAPSED_SECS: f64 = 0.8;
 
-/// One toast in the queue. Times are seconds on the egui input clock (`InputState::time`).
+/// One toast in the queue. Times are seconds on the input clock of the frontend.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToastEntry<A> {
     pub id: u64,

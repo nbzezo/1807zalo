@@ -1,4 +1,4 @@
-#[path = "../src/gui/mention_draft.rs"]
+#[path = "../src/ui_core/mention_draft.rs"]
 mod mention_draft;
 use mention_draft::MentionDraft;
 

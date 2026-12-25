@@ -5256,7 +5256,7 @@ impl ZaloGuiApp {
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    for level in crate::gui::ConversationDensity::ALL.iter().rev() {
+                    for level in ConversationDensity::ALL.iter().rev() {
                         let is_sel = self.settings.conversation_density == *level;
                         if settings_pill_btn(ui, level.label(), is_sel, pal)
                             .on_hover_text_named(level.description())
@@ -5709,7 +5709,7 @@ impl ZaloGuiApp {
                 if settings_btn_secondary(ui, "Khôi phục mặc định", pal).clicked() {
                     self.settings.font_family = crate::gui::DEFAULT_FONT_CHOICE.into();
                     self.settings.font_scale = 1.0;
-                    self.settings.conversation_density = crate::gui::ConversationDensity::Standard;
+                    self.settings.conversation_density = ConversationDensity::Standard;
                     self.settings.custom_primary_color = None;
                     self.settings.custom_accent_color = None;
                     self.settings.custom_bubble_out_bg = None;
@@ -7308,7 +7308,7 @@ impl ZaloGuiApp {
             });
         }
         if acts.export_theme_tpl {
-            match ThemePalette::export_template("theme.json") {
+            match crate::ui_core::palette::ThemePalette::export_template("theme.json") {
                 Ok(_) => self.show_toast("Đã xuất mẫu theme.json tại thư mục ứng dụng"),
                 Err(e) => self.show_error_toast(format!("Lỗi xuất theme.json: {e}"), None),
             }
@@ -7735,7 +7735,7 @@ impl ZaloGuiApp {
                 }
             });
         if let Some(card) = &card {
-            super::overlay::keep_card_above_scrim(ctx, &scrim.response, &card.response);
+            keep_card_above_scrim(ctx, &scrim.response, &card.response);
         }
 
         if !close {
@@ -12159,7 +12159,7 @@ impl ZaloGuiApp {
                 });
             });
         if let Some(card) = &card {
-            super::overlay::keep_card_above_scrim(ctx, &scrim.response, &card.response);
+            keep_card_above_scrim(ctx, &scrim.response, &card.response);
         }
 
         if submit_share && !self.send_gate_closed() {
@@ -12378,7 +12378,7 @@ impl ZaloGuiApp {
                         }
                     });
             });
-        super::overlay::keep_card_above_scrim(ctx, &scrim.response, &card.response);
+        keep_card_above_scrim(ctx, &scrim.response, &card.response);
 
         if action_view_profile && self.enter_page(Page::Feed) {
             let uid = sheet.uid.clone();

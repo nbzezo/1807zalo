@@ -2,13 +2,13 @@
 //! corners, navigation breakpoints and window-control placement. Pure functions only.
 
 use zalo_rust::gui::{
-    animated_left_nav_width, bubble_cluster_rounding, left_nav_width, palette_text_contrasts, window_controls_on_left_for,
+    animated_left_nav_width, bubble_cluster_rounding, left_nav_width, window_controls_on_left_for,
 };
 
 #[test]
 fn macos_palettes_keep_aa_text_contrast_in_both_modes() {
     for dark in [false, true] {
-        for (pair, ratio) in palette_text_contrasts(dark) {
+        for (pair, ratio) in zalo_rust::ui_core::palette::ThemePalette::built_in_text_contrasts(dark) {
             assert!(
                 ratio >= 4.5,
                 "{pair} contrast {ratio:.2}:1 below 4.5:1 (dark={dark})"

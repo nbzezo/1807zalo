@@ -72,6 +72,6 @@ fn retry_button(ui: &mut egui::Ui, pal: &ThemePalette, fg: Color32) -> egui::Res
 
 /// [`show_with`] in the default light or dark palette (no user colour overrides).
 pub fn show(ui: &mut egui::Ui, dark: bool, view: &BannerView, retry_enabled: bool) -> Option<RetryTicket> {
-    let pal = if dark { ThemePalette::dark() } else { ThemePalette::light() };
+    let pal = ThemePalette::built_in(dark);
     show_with(ui, &pal, view, retry_enabled)
 }

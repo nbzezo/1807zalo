@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use serde_json::Value;
 use zalo_rust::chat::{merge_thread_into, ChatMessage, SidebarMember, Thread};
-use zalo_rust::gui::navigation::fold_vn_search;
+use zalo_rust::ui_core::navigation::fold_vn_search;
 use zalo_rust::in_chat_filter::{filter_indices, FilterCache, VisibleRows};
 use zalo_rust::member_lookup::{build_member_maps, MemberLookup};
 use zalo_rust::message_navigation::{message_matches_reference, unique_reference_index};

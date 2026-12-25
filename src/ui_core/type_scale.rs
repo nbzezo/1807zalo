@@ -1,5 +1,5 @@
-//! Type scale for the egui desktop UI (UI/UX plan, wave 2): five text roles plus named
-//! exceptions, each with a fixed size and line height in egui points. Pure data, no egui
+//! Type scale for the desktop UI (UI/UX plan, wave 2): five text roles plus named
+//! exceptions, each with a fixed size and line height in points. Pure data, no UI framework
 //! dependency, so `tests/type_scale_regressions.rs` can check the scale directly. Widgets turn a
 //! role into a `FontId` through `theme::role_font` / `RichText::role`; the user's "Cỡ chữ"
 //! setting scales everything uniformly through `ctx.set_zoom_factor`.
@@ -49,7 +49,7 @@ pub const READING_ROLES: [TextRole; 5] = [
     TextRole::Heading,
 ];
 
-/// Font size of a role, in egui points (before the user's zoom factor).
+/// Font size of a role, in points (before the user's zoom factor).
 pub const fn size(role: TextRole) -> f32 {
     match role {
         TextRole::Caption => 11.0,
@@ -63,7 +63,7 @@ pub const fn size(role: TextRole) -> f32 {
     }
 }
 
-/// Line height of a role, in egui points.
+/// Line height of a role, in points.
 pub const fn line_height(role: TextRole) -> f32 {
     match role {
         TextRole::Caption => 15.0,

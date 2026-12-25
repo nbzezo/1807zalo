@@ -1,4 +1,4 @@
-//! Screen-reader labels (UI/UX plan, wave 4, PR-11). Pure string builders, no egui dependency,
+//! Screen-reader labels (UI/UX plan, wave 4, PR-11). Pure string builders, no UI framework dependency,
 //! so `tests/a11y_label_regressions.rs` can check them; widgets hand the result to AccessKit
 //! through `theme::ResponseA11yExt`.
 

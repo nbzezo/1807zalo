@@ -1,7 +1,7 @@
 //! Corner popup for new messages: a reply being typed is never lost or sent to another chat, and
 //! the preview, badge and time texts. Pure functions only.
 
-use zalo_rust::gui::popup_state::{
+use zalo_rust::ui_core::popup_state::{
     age_label, badge_label, collapsed_preview, deliver, next_after_close, IncomingPopupState,
     MAX_FULL_CHARS,
 };

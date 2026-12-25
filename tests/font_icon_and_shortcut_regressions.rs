@@ -129,7 +129,7 @@ fn code_block_copy_button_is_labelled_in_vietnamese() {
 }
 
 mod conversation_navigation {
-    use zalo_rust::gui::navigation::{
+    use zalo_rust::ui_core::navigation::{
         fold_vn_search, next_conversation, quick_switch_matches, Direction, CHEAT_SHEET,
         EXISTING_SHORTCUTS, NAVIGATION_SHORTCUTS,
     };

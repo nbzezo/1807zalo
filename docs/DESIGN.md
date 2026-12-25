@@ -135,7 +135,7 @@ components:
 # Design System: 1807zalo (ứng dụng desktop egui)
 
 > Tài liệu này mô tả **app desktop** (`src/gui/`). Trang landing có file riêng: `ctdozlite_landing/DESIGN.md`.
-> Giá trị màu, bo góc, khoảng cách ở đây được đọc trực tiếp từ code (`src/gui/theme.rs`, `messages.rs`, `workspace.rs`, `main.rs`). Khi code đổi thì cập nhật file này trong cùng commit.
+> Giá trị màu, bo góc, khoảng cách ở đây được đọc trực tiếp từ code (`src/ui_core/tokens.rs`, `src/ui_core/palette.rs`, `src/gui/theme.rs`, `messages.rs`, `workspace.rs`, `main.rs`). Khi code đổi thì cập nhật file này trong cùng commit.
 > **Frontmatter là nguồn chuẩn cho token.** Phần văn xuôi giải thích cách dùng, không lặp lại giá trị khác.
 
 ## Overview
@@ -155,7 +155,7 @@ Mật độ vừa phải, thiên về đọc nhanh: chữ nhỏ (đa số 11.5�
 
 ## Colors
 
-Bảng màu xám xanh lạnh, một nhấn xanh dương, màu trạng thái dịu. Nguồn duy nhất của giá trị RGB: bảng `DARK` / `LIGHT` trong `src/gui/tokens.rs` (`ThemePalette::dark()` / `light()` đọc từ đó); `tests/theme_contrast_regressions.rs` kiểm tra tương phản WCAG của từng cặp chữ/nền. Người dùng có thể ghi đè từng màu bằng `theme.json` (`#RRGGBB`), vì vậy **không bao giờ hard-code màu thay cho trường của palette**.
+Bảng màu xám xanh lạnh, một nhấn xanh dương, màu trạng thái dịu. Nguồn duy nhất của giá trị RGB: bảng `DARK` / `LIGHT` trong `src/ui_core/tokens.rs` (`ThemePalette::dark()` / `light()` đọc từ đó); `tests/theme_contrast_regressions.rs` kiểm tra tương phản WCAG của từng cặp chữ/nền. Người dùng có thể ghi đè từng màu bằng `theme.json` (`#RRGGBB`), vì vậy **không bao giờ hard-code màu thay cho trường của palette**.
 
 ### Primary
 - **Xanh hành động** (`dark-primary` / `light-primary`): nút chính, viền focus, avatar đang chọn, trạng thái "Đã xem" của tin gửi đi, viền chọn. Bản sáng là xanh Zalo.
@@ -189,7 +189,7 @@ Bảng màu xám xanh lạnh, một nhấn xanh dương, màu trạng thái dị
 ### Named Rules
 **The Palette-Only Rule.** Màu chỉ lấy từ `ThemePalette`. Cần màu mới thì thêm trường vào `tokens::DARK`/`LIGHT` cho cả hai chế độ (tự có trong `theme.json` mẫu), không viết `Color32::from_rgb` tại chỗ. Màu cố định có chủ đích (ba nút cửa sổ, màu nhãn phân loại, màu loại tệp, bảng màu nhấn mẫu, bản đồ, khung tối của trình xem ảnh/video/bản đồ) là hằng có tên trong `tokens::fixed`, dùng qua `rgb()`/`rgba()`; lớp phủ trung tính dùng `Color32::from_black_alpha`/`from_white_alpha`; bề mặt trong suốt dùng `with_alpha(pal.x, a)`. `scripts/check_invariants.py` (R14) chặn mọi `Color32::from_rgb*` ngoài `theme.rs`/`tokens.rs`.
 
-**The Doc-Sync Rule.** Frontmatter của tài liệu này được `tests/design_doc_sync.rs` so với `gui::tokens` và `gui::type_scale`: đổi màu hoặc cỡ chữ trong code mà không sửa ở đây thì test đỏ, ghi rõ khoá nào lệch.
+**The Doc-Sync Rule.** Frontmatter của tài liệu này được `tests/design_doc_sync.rs` so với `ui_core::tokens` và `ui_core::type_scale`: đổi màu hoặc cỡ chữ trong code mà không sửa ở đây thì test đỏ, ghi rõ khoá nào lệch.
 
 **The One Voice Rule.** `primary` chỉ xuất hiện ở hành động và trạng thái đang chọn. Không dùng nó làm màu trang trí.
 
@@ -209,7 +209,7 @@ Bảng màu xám xanh lạnh, một nhấn xanh dương, màu trạng thái dị
 **Character:** Sans hình học, gọn, đọc tốt ở cỡ nhỏ và với dấu tiếng Việt chồng. Không dùng font thứ hai cho chữ; icon luôn là Lucide hoặc ảnh emoji đóng gói.
 
 ### Hierarchy
-Thang cỡ chữ nằm ở `src/gui/type_scale.rs` (`TextRole`), là nguồn duy nhất của cỡ chữ. Đơn vị là pt egui trước khi nhân "Cỡ chữ" trong Cài đặt (90/100/110/125%, `ctx.set_zoom_factor`).
+Thang cỡ chữ nằm ở `src/ui_core/type_scale.rs` (`TextRole`), là nguồn duy nhất của cỡ chữ. Đơn vị là pt egui trước khi nhân "Cỡ chữ" trong Cài đặt (90/100/110/125%, `ctx.set_zoom_factor`).
 
 | Role | Cỡ / dòng | Dùng cho |
 |---|---|---|
@@ -228,7 +228,7 @@ Cách dùng: `RichText::new(t).role(TextRole::Caption)`, `role_font(TextRole::Bo
 ### Named Rules
 **The Vietnamese-First Rule.** Chuỗi hiển thị viết bằng tiếng Việt có dấu. Không dùng tiếng Anh cho nhãn, toast, tooltip. Bình luận trong code vẫn bằng tiếng Anh (xem `AGENTS.md`).
 
-**The Type-Role Rule.** Không viết cỡ chữ bằng số trong `src/gui*` (ngoài `theme.rs`, `type_scale.rs`): chọn một `TextRole`. `scripts/check_invariants.py` (R13) chặn mọi `.size(<số>)`, `FontId::proportional(<số>)`, `FontId::monospace(<số>)`, `FontId::new(<số>`.
+**The Type-Role Rule.** Không viết cỡ chữ bằng số trong `src/gui*` (ngoài `theme.rs`): chọn một `TextRole`. `scripts/check_invariants.py` (R13) chặn mọi `.size(<số>)`, `FontId::proportional(<số>)`, `FontId::monospace(<số>)`, `FontId::new(<số>`.
 
 **The Real-Icon Rule.** Icon cảm xúc dùng ảnh đóng gói trong `src/assets/emojis/` qua `emoji_to_tex_key`; chỉ rơi về ký tự emoji khi chưa có texture.
 
@@ -327,11 +327,11 @@ Trang mới hoặc trang đang làm lại dùng các hàm này thay cho `ui.butt
 - **Segmented control (`segmented`):** lựa chọn loại trừ nhau (Danh sách | Lịch, Ngày | Tuần | Tháng, Một lần | Hằng ngày…). Rãnh `bg-input-track` đệm 2px bo 8px; ô đang chọn bo 6px, nền `bg-elevated` (bản tối `bg-hover`) viền 1px, chữ 12px đậm `text-primary`; ô khác chữ `text-secondary`. Cao 26px. Màu nhấn không dùng ở đây (One Voice Rule).
 - **Chip lọc (`filter_chip`):** chế độ xem nhanh và bộ lọc. Cao 26px, bo 11px, đệm ngang 10px, chữ 12px. Đang chọn: nền `bg-selected`, chữ `primary-text` đậm. Chưa chọn: trong suốt, viền 1px `border`, chữ `text-secondary`. Chấm màu nhãn 8px tùy chọn ở đầu.
 - **Hàng thuộc tính (`property_row`):** cột nhãn 136px (12px `text-muted`) rồi tới giá trị, cao tối thiểu 30px. Vùng hẹp hơn 360px thì nhãn nằm trên giá trị.
-- **Ô ngày giờ (`date_time_field`):** ô nhập `DD/MM/YYYY HH:MM` (vẫn gõ tay được) kèm nút icon lịch. Popup neo dưới nút: chip nhanh Hôm nay / Ngày mai / Thứ 2 tới, tiêu đề "Tháng 12, 2026" với nút tháng trước/sau, lưới 6 tuần bắt đầu từ T2, ô ngày 36×28px (popup rộng 252px); ngày chọn là hình tròn `primary` chữ `primary-fg`, hôm nay viền tròn `primary-text`, ngày ngoài tháng `text-muted`; ô giờ nhận "17:00", "9h30", "9h". Chọn ngày giữ giờ đang gõ (mặc định 09:00). Esc đóng popup trước khi đóng trình soạn (trả về `popup_open` để trang coi như menu đang mở). Logic lịch nằm ở `gui::date_pick`, kiểm tra trong `tests/shared_controls.rs`.
+- **Ô ngày giờ (`date_time_field`):** ô nhập `DD/MM/YYYY HH:MM` (vẫn gõ tay được) kèm nút icon lịch. Popup neo dưới nút: chip nhanh Hôm nay / Ngày mai / Thứ 2 tới, tiêu đề "Tháng 12, 2026" với nút tháng trước/sau, lưới 6 tuần bắt đầu từ T2, ô ngày 36×28px (popup rộng 252px); ngày chọn là hình tròn `primary` chữ `primary-fg`, hôm nay viền tròn `primary-text`, ngày ngoài tháng `text-muted`; ô giờ nhận "17:00", "9h30", "9h". Chọn ngày giữ giờ đang gõ (mặc định 09:00). Esc đóng popup trước khi đóng trình soạn (trả về `popup_open` để trang coi như menu đang mở). Logic lịch nằm ở `ui_core::date_pick`, kiểm tra trong `tests/shared_controls.rs`.
 
 ### Trang Công việc
 - **Đầu trang:** tiêu đề 18px đậm và số mục; bên phải là segmented Danh sách | Bảng | Lịch và nút tách đôi **Tạo ▾** (Công việc / Lịch hẹn / Tải lại).
-- **Nhóm và sắp xếp (Danh sách):** chip "Nhóm: …" (Hạn, Trạng thái, Ưu tiên, Nhãn, Hội thoại, Không nhóm) và "Sắp xếp: …" (Hạn gần nhất, Ưu tiên cao trước, Mới tạo, Tên A–Z) cạnh nút Bộ lọc. Theo hạn: Quá hạn, Hôm nay, Ngày mai, Sắp tới (≤ 7 ngày), Sau 7 ngày, Chưa có hạn, rồi **Đã xong** ở cuối, thu gọn sẵn (bấm tiêu đề để mở/thu). Logic nằm ở `gui::task_board`, kiểm tra trong `tests/task_board.rs`.
+- **Nhóm và sắp xếp (Danh sách):** chip "Nhóm: …" (Hạn, Trạng thái, Ưu tiên, Nhãn, Hội thoại, Không nhóm) và "Sắp xếp: …" (Hạn gần nhất, Ưu tiên cao trước, Mới tạo, Tên A–Z) cạnh nút Bộ lọc. Theo hạn: Quá hạn, Hôm nay, Ngày mai, Sắp tới (≤ 7 ngày), Sau 7 ngày, Chưa có hạn, rồi **Đã xong** ở cuối, thu gọn sẵn (bấm tiêu đề để mở/thu). Logic nằm ở `ui_core::task_board`, kiểm tra trong `tests/task_board.rs`.
 - **Hạn tương đối trên dòng:** "Quá hạn 2 ngày" `danger-text`; "17:00 · còn 2 giờ", "Ngày mai, 09:00" `warning-fg`; còn lại `text-secondary`.
 - **Chọn nhiều:** ô vuông 14px bo 4 bên trái ô tích tròn, chỉ hiện khi rê chuột hoặc đang chọn (ô tròn = hoàn thành, ô vuông = chọn). Thanh nổi giữa đáy bo 12px: "Đã chọn N", Chọn cả trang, Hoàn thành, Ưu tiên ▾, Hạn ▾, Gắn nhãn ▾, Hủy công việc, ✕.
 - **Menu chuột phải** trên dòng và thẻ: Mở (Enter), Hoàn thành (Ctrl+Enter), Trạng thái ▸, Ưu tiên ▸, Hạn ▸, Mở tin gốc, Hủy công việc (đỏ). Việc lặp lại không có Hạn và trạng thái kết thúc.
@@ -352,17 +352,17 @@ Trang mới hoặc trang đang làm lại dùng các hàm này thay cho `ui.butt
 
 ### Toast
 - Thông báo ngắn, tiếng Việt, hiển thị qua `show_toast`; không dùng hộp thoại chặn cho thông tin không cần xác nhận.
-- **Thời gian (`gui::toast::toast_lifetime_ms`):** Info/Success tự tắt sau 3,2 giây, 4,8 giây nếu dài hơn 70 ký tự, 6 giây nếu có nút hành động; rê chuột vào thì tạm dừng.
+- **Thời gian (`ui_core::toast::toast_lifetime_ms`):** Info/Success tự tắt sau 3,2 giây, 4,8 giây nếu dài hơn 70 ký tự, 6 giây nếu có nút hành động; rê chuột vào thì tạm dừng.
 - **Toast lỗi (`show_error_toast(msg, retry)`):** không tự tắt, nhấn màu `danger-text` với icon cấm, có nút ✕ "Đóng thông báo" và nút "Thử lại" nền `danger` khi có hành động (`RetryAction`: lưu lại cài đặt, lưu lại tập tin). Dùng cho lỗi thật ("Không thể…", "Lỗi…", "…thất bại"), không dùng cho nhắc nhập liệu.
 - **Khi app khoá và bật "ẩn nội dung thông báo":** chữ thay bằng "Thông báo mới", mọi nút hành động (mở thư mục, thử lại) bị bỏ (`toast::prepare_toast_payload`).
 - **Popup thông báo tin nhắn mới ở góc màn hình (`zalo_corner_notification_popup`):** Cửa sổ nổi không viền (`with_decorations(false)`, `with_always_on_top()`), rộng 376px, cao theo nội dung (`corner_popup::layout_card`), nền `bg-elevated`, viền 1px `border`, bo 12px. Avatar tròn 42px (ảnh thật hoặc màu băm theo tên) mang badge số chưa đọc ở góc trên và logo app ở góc dưới. Tiêu đề là tên cuộc trò chuyện (13.5px đậm) kèm giờ nhận; bên dưới là "Người gửi: nội dung" (12px), gộp các dòng và tối đa 2 dòng. Tin dài có nút `Xem thêm` để đọc nguyên văn ngay trong popup (cuộn khi cao quá 204px). Hàng cuối gồm ô trả lời và một nút: `Mở chat`, đổi thành `Gửi` khi đã gõ chữ. Tạm dừng đếm ngược khi rê chuột; khi đang gõ hoặc đang mở rộng, popup không tự tắt và không bị tin khác thay thế, tin đó chờ ở một dòng báo phía trên ô trả lời (`popup_state::deliver`).
 
 ### Vòng focus bàn phím
-- Widget đang focus hiện vòng 2px màu `primary-hover`, cách mép 2px, **chỉ khi lần nhập gần nhất là bàn phím** (Tab, mũi tên, Enter, Space); nhấp chuột thì vòng biến mất (`gui::focus::should_show_focus_ring`).
+- Widget đang focus hiện vòng 2px màu `primary-hover`, cách mép 2px, **chỉ khi lần nhập gần nhất là bàn phím** (Tab, mũi tên, Enter, Space); nhấp chuột thì vòng biến mất (`ui_core::focus::should_show_focus_ring`).
 - Một lượt vẽ chung mỗi frame (`theme::paint_keyboard_focus_ring`) phủ mọi widget `Sense::click()` và nút egui chuẩn với cùng một kiểu. Widget muốn vòng theo đúng bo góc của mình gọi `paint_focus_ring(ui, &resp, rect, rounding, pal)` (hàng hội thoại: bo 10px). Ô nhập bỏ qua vì `styled_input_frame` đã đổi viền khi focus.
 
 ### Phím tắt
-- Bảng đầy đủ mở bằng `Ctrl+/` (`gui::navigation::CHEAT_SHEET`); trên macOS hiển thị `Cmd`.
+- Bảng đầy đủ mở bằng `Ctrl+/` (`ui_core::navigation::CHEAT_SHEET`); trên macOS hiển thị `Cmd`.
 - `Ctrl+K` mở "Chuyển nhanh": gõ tên hội thoại, không dấu cũng được ("ha long" khớp "Hạ Long"), ↑/↓ để chọn, Enter để mở, Esc để đóng. Hội thoại ẩn có mã PIN không bao giờ hiện ở đây.
 - `Alt+↑` / `Alt+↓`: hội thoại trước / sau trong danh sách đang hiển thị; `Alt+Shift+↑` / `Alt+Shift+↓`: hội thoại chưa đọc trước / sau. Dừng ở đầu/cuối danh sách, không quay vòng; hàng được chọn tự cuộn vào khung nhìn.
 - `Esc` đóng lần lượt: popover/hộp thoại → Info Drawer dạng nổi → xoá ô tìm kiếm sidebar.
@@ -371,7 +371,7 @@ Trang mới hoặc trang đang làm lại dùng các hàm này thay cho `ui.butt
 ### Trợ năng (trình đọc màn hình)
 - AccessKit bật cho mọi nền tảng (`eframe` feature `accesskit`): NVDA/Narrator trên Windows, VoiceOver trên macOS, Orca trên Linux.
 - Nút chỉ có icon lấy tooltip làm tên đọc (`on_hover_text_named`); widget đã tự có tên (nút chữ, nhãn) giữ tên của nó (`ResponseA11yExt::named`).
-- Hàng hội thoại đọc là "Nhóm Dự án Hạ Long, 2 tin chưa đọc, 14:15, Phạm Quốc Việt: …" (`gui::a11y::accessible_row_label`); bong bóng đọc là "Bạn, 14:15: …, Đã xem" (`accessible_bubble_label`).
+- Hàng hội thoại đọc là "Nhóm Dự án Hạ Long, 2 tin chưa đọc, 14:15, Phạm Quốc Việt: …" (`ui_core::a11y::accessible_row_label`); bong bóng đọc là "Bạn, 14:15: …, Đã xem" (`accessible_bubble_label`).
 - Tin mới được báo qua vùng thông báo lịch sự (`announce_live`, Polite); toast lỗi báo ngay (Assertive). Khi app khoá và ẩn nội dung thông báo, chỉ đọc "Tin nhắn mới".
 
 ### Vùng bấm

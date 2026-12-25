@@ -8,7 +8,12 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S1.1 | `UiWaker` thay `egui::Context` trong worker, cuộc gọi, media, tray | Xong 25/12/2026 |
 | S1.2 | `image::RgbaImage` thay `egui::ColorImage` ngoài lớp vẽ | Xong 25/12/2026 |
 | S1.3 | Chuyển worker và sự kiện sang `src/app_core/` | Xong 25/12/2026 |
-| S1.4 | Chuyển module giao diện không phụ thuộc egui sang `src/ui_core/`, bảng màu trung lập | Tiếp theo |
+| S1.4 | Chuyển module giao diện không phụ thuộc egui sang `src/ui_core/`, bảng màu trung lập | Xong 25/12/2026 |
+| S1.5 | Tách phần thuần khỏi `scroll_input`, `message_reminder_ack`; bổ sung luật kiểm tra tự động | Tiếp theo |
+
+Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
+
+Tính năng egui mới cần làm trên GPUI: chưa có.
 
 Nợ tạm:
 
