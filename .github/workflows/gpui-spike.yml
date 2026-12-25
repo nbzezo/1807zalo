@@ -21,8 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # app-resources embeds the app's icon, version info and manifest through its own build.rs,
-        # which shows whether they collide with the manifest GPUI embeds.
+        # app-resources embeds the app's icon and version info through its own build.rs.
         resources: [plain, app-resources]
     defaults:
       run:
@@ -39,6 +38,12 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force src/assets | Out-Null
           Copy-Item ../../src/assets/app_icon.* src/assets/
+          # GPUI already embeds a manifest; a second one fails to link (CVT1100). Keep only the
+          # app's icon and version info to prove that the rest of build.rs still works.
+          $text = Get-Content ../../build.rs -Raw
+          $cut = [regex]::Replace($text, '(?s)    // 5\. Emit RT_MANIFEST.*?(?=    let out_dir)', '')
+          if ($cut -eq $text) { Write-Error 'Manifest block not found in build.rs'; exit 1 }
+          Set-Content ../../build.rs $cut
       - name: Build release
         run: cargo build --release --locked
       - name: Run, measure and capture
@@ -58,6 +63,7 @@ jobs:
             "working set MB: $([math]::Round($p.WorkingSet64 / 1MB, 1))"
             "private MB: $([math]::Round($p.PrivateMemorySize64 / 1MB, 1))"
             "idle CPU seconds in 20 s: $([math]::Round($p.TotalProcessorTime.TotalSeconds - $cpu, 2))"
+            "file version: $((Get-Item out/gpui-spike.exe).VersionInfo.FileDescription)"
             "window title: $($p.MainWindowTitle)"
             "gpu: $((Get-CimInstance Win32_VideoController).Name -join ', ')"
           )
