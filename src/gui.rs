@@ -1599,6 +1599,11 @@ pub enum GuiEvent {
         thread_id: String,
         account_uin: String,
     },
+    /// Every stored message of a 1-1 thread was delivered; nothing older is on this machine.
+    HistoryLocalEnd {
+        thread_id: String,
+        account_uin: String,
+    },
     /// Worker finished a `LoadGroupHistory` request; `completed` is false on retryable error/drop.
     HistoryLoadFinished {
         thread_id: String,
@@ -6035,6 +6040,7 @@ impl ZaloGuiApp {
             80,
         ) {
             self.acct.thread_data.history_reached_start.remove(&thread_id);
+            self.acct.thread_data.history_local_end.remove(&thread_id);
         }
         crate::mem_compact::cap_hash_map(&mut self.link_metadata_cache, 192, None);
         crate::mem_compact::cap_hash_map(&mut self.composer_sticker_cache, 48, None);
@@ -7569,6 +7575,7 @@ impl ZaloGuiApp {
                         self.acct.thread_data.local_history_failed = false;
                         self.acct.thread_data.hydrated_threads.clear();
                         self.acct.thread_data.history_reached_start.clear();
+                        self.acct.thread_data.history_local_end.clear();
                         format!("Đã nhập {} tin nhắn · {} tệp · {} loại chưa hỗ trợ · {} tệp không có trong sao lưu{}", report.messages_added, report.media_added, report.unsupported_records, report.missing_media, if refreshed { "" } else { " · Không thể làm mới hội thoại, hãy mở lại ứng dụng" })
                     }
                     Err(error) => format!("Không thể nhập bản sao lưu: {error}"),
@@ -8954,6 +8961,14 @@ impl ZaloGuiApp {
                 self.acct.thread_data.history_reached_start.insert(thread_id);
                 self.show_toast("Đã hiển thị toàn bộ lịch sử tin nhắn của cuộc trò chuyện này");
             }
+            GuiEvent::HistoryLocalEnd {
+                thread_id,
+                account_uin,
+            } => {
+                if account_uin == self.user_uin {
+                    self.acct.thread_data.history_local_end.insert(thread_id);
+                }
+            }
             GuiEvent::HistoryLoadFinished {
                 thread_id,
                 account_uin,
@@ -9134,6 +9149,7 @@ impl ZaloGuiApp {
             } => {
                 if added > 0 {
                     self.acct.thread_data.history_reached_start.clear();
+                    self.acct.thread_data.history_local_end.clear();
                     self.acct.thread_data.hydrated_threads.clear();
                     self.acct.thread_data.hydrating_threads.clear();
                 }
@@ -9463,6 +9479,7 @@ impl ZaloGuiApp {
                 self.phone_sync_progress = 0.0;
                 if added > 0 || phone_added > 0 || cloud_added > 0 || !threads.is_empty() {
                     self.acct.thread_data.history_reached_start.clear();
+                    self.acct.thread_data.history_local_end.clear();
                     self.acct.thread_data.hydrated_threads.clear();
                     self.acct.thread_data.hydrating_threads.clear();
                 }
