@@ -5,6 +5,8 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+## [0.28.4] - 2026-12-25
+
 ### Cải tiến
 
 - **Biết khi nào đã hết tin lưu trên máy**: Trong chat 1-1, khi đã hiện mọi tin có trên máy, đầu hội thoại ghi rõ điều đó và có lối tắt để lấy tin cũ hơn từ điện thoại hoặc Zalo PC.
