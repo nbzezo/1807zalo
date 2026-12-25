@@ -232,6 +232,8 @@ pub fn chat_row_specs(messages: &[ChatMessage], visible: VisibleRows<'_>, is_gro
             (members.len(), msg.text.len(), msg.translation.as_ref().map(String::len)),
             (msg.reactions.len(), msg.reaction_summaries.len(), msg.edited),
             (msg.is_starred, msg.is_pinned, msg.media_size, msg.link_title.is_some()),
+            [&msg.link_url, &msg.link_desc, &msg.link_thumb, &msg.reply_to_text]
+                .map(|text| text.as_ref().map(String::len)),
             (divider, prev_same, next_same, latest),
             (std::mem::discriminant(&msg.delivery), msg.id.len(), msg.sender.len()),
         ));

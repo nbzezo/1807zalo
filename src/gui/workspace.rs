@@ -8043,7 +8043,7 @@ impl ZaloGuiApp {
                                                                 .map(|(tex, count)| (tex, *count)),
                                                             preview_loading: self.acct.workspace.doc_preview_loading.contains(&msg.id),
                                                             preview_error: self.acct.workspace.doc_preview_errors.get(&msg.id).map(|s| s.as_str()),
-                                                            md: crate::gui::messages::MdOptions {
+                                                            md: crate::ui_core::markdown::MdOptions {
                                                                 enabled: self.settings.render_markdown,
                                                                 zalo_bold: self.settings.zalo_single_star_bold,
                                                             }

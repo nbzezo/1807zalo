@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    anchored, deferred, div, point, px, relative, Anchor, App, Context, Div, ElementId, Global,
-    InteractiveElement, MouseButton, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Task,
+    anchored, deferred, div, point, px, relative, Anchor, AnyElement, AnyView, App, AppContext, Context, Div, ElementId,
+    Global, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Task,
     Window,
 };
 
@@ -53,6 +53,19 @@ impl Hint {
             cx.set_global(LastHidden(Instant::now()));
             cx.notify();
         }
+    }
+}
+
+/// The card of a hint, for elements that place it on their own.
+pub(in crate::gpui_ui) fn card(content: impl Fn(&mut App) -> AnyElement + 'static, cx: &mut App) -> AnyView {
+    cx.new(|_| Card(Box::new(content))).into()
+}
+
+struct Card(Box<dyn Fn(&mut App) -> AnyElement>);
+
+impl Render for Card {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        surface(MENU_PAD, window, cx).child((self.0)(cx))
     }
 }
 

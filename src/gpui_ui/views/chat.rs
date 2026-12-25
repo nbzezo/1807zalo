@@ -29,12 +29,14 @@ use crate::history_sync::{AutoOlder, OlderStep, OlderView};
 use crate::in_chat_filter::VisibleRows;
 use crate::mem_compact::trim_inactive_threads;
 use crate::member_lookup::MemberLookup;
+use crate::quote_index::QuoteIndex;
 use crate::row_layout::{estimate_height, name_rows_apart, RowSpec, OVERSCAN_PT};
 use crate::ui_core::appearance::ConversationDensity;
 use crate::ui_core::chat_rows::{
     chat_row_specs, is_system_notice_message, message_key, new_below, new_below_label, CHAT_RENDER_STEP,
 };
 use crate::ui_core::lucide;
+use crate::ui_core::markdown::MdOptions;
 use crate::ui_core::type_scale::{self, TextRole};
 
 /// Room at the sides of the messages, and above and below them.
@@ -73,11 +75,13 @@ pub(super) struct Chat {
     /// Names and pictures of the group's members.
     pub members: MemberLookup,
     pub latest_outgoing: Option<usize>,
+    /// For the first message of a row, the loaded message it answers.
+    pub quoted: HashMap<usize, usize>,
     /// Height assumed for a row not drawn yet, and the list width that was assumed for.
     guess: f32,
     guessed_at: Pixels,
     /// Everything besides the messages that the height of a row depends on.
-    look: (ConversationDensity, Pixels),
+    look: (Look, Pixels),
     older: AutoOlder,
     /// Newest message the reader has seen.
     seen: Option<String>,
@@ -88,6 +92,29 @@ pub(super) struct Chat {
     scrolled: Rc<Cell<bool>>,
     /// Start of the clock of [`Self::glide`].
     epoch: Instant,
+}
+
+/// What changes the height of every row.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Look {
+    density: ConversationDensity,
+    markdown: MdOptions,
+    vanishes: bool,
+}
+
+/// The message each row answers, by the place of the first message in the row.
+fn quoted_messages(rows: &[RowSpec], messages: &[ChatMessage]) -> HashMap<usize, usize> {
+    let answers = |row: &RowSpec| {
+        let first = *row.messages.first()?;
+        Some((first, messages.get(first)?.reply_to_id.as_deref()?))
+    };
+    let answers: Vec<_> = rows.iter().filter_map(answers).collect();
+    if answers.is_empty() {
+        return HashMap::new();
+    }
+    let mut index = QuoteIndex::build(messages);
+    let found = answers.into_iter().filter_map(|(row, id)| Some((row, index.lookup(messages, id).unique()?)));
+    found.collect()
 }
 
 impl Chat {
@@ -105,9 +132,10 @@ impl Chat {
             stale: true,
             members: MemberLookup::default(),
             latest_outgoing: None,
+            quoted: HashMap::new(),
             guess: 0.0,
             guessed_at: px(0.0),
-            look: (ConversationDensity::default(), px(0.0)),
+            look: (Look::default(), px(0.0)),
             older: AutoOlder::default(),
             seen: None,
             button: Slide::default(),
@@ -139,6 +167,7 @@ impl Chat {
             first.is_some_and(|message| !message.is_blank_placeholder())
         });
         name_rows_apart(&mut rows);
+        self.quoted = quoted_messages(&rows, &thread.messages);
         if self.list.item_count() == 0 {
             self.list.reset(rows.len() + 2);
             self.list.set_follow_mode(FollowMode::Tail);
@@ -320,9 +349,14 @@ impl Workspace {
             self.open_messages(id, cx);
         }
         self.read_open(window, cx);
-        let density = self.settings.read(cx).conversation_density;
-        if self.chat.look.0 != density {
-            self.chat.look.0 = density;
+        let settings = self.settings.read(cx);
+        let look = Look {
+            density: settings.conversation_density,
+            markdown: MdOptions { enabled: settings.render_markdown, zalo_bold: settings.zalo_single_star_bold },
+            vanishes: self.data.selected().is_some_and(|thread| thread.vanish.is_some()),
+        };
+        if self.chat.look.0 != look {
+            self.chat.look.0 = look;
             self.chat.list.remeasure();
         }
         self.chat.width = width - BAR_ROOM - 2.0 * SIDE;

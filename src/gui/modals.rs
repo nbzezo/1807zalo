@@ -14367,7 +14367,7 @@ impl ZaloGuiApp {
                                 let sub = if !meta.desc.is_empty() {
                                     truncate_chars(&meta.desc, 68).into_owned()
                                 } else {
-                                    clean_display_url(&meta.url, 48)
+                                    crate::ui_core::message_text::clean_display_url(&meta.url, 48)
                                 };
                                 ui.label(RichText::new(sub).role(TextRole::Label).color(pal.text_secondary));
                             });

@@ -23,6 +23,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S4.3 | Menu chuột phải trên danh sách, chuyển nhanh Ctrl+K, hộp nhập PIN, nút "Xem lịch sử đã lưu", tốc độ cuộn theo Cài đặt trên GPUI | Xong 25/12/2026 |
 | S5.1 | Gộp tin mới, số chưa đọc, thông báo, cảm xúc, thu hồi, sửa, xoá, đã xem, đang gõ và đọc tin đã lưu vào lõi dùng chung, egui dùng luôn | Xong 25/12/2026 |
 | S5.2 | Khung chat trên GPUI: đầu trang, tin nhắn chữ đã lưu trên máy, tải thêm tin cũ, nút xuống cuối, che hội thoại ẩn. Cách xếp hàng, đầu trang và ghi giờ dùng chung với egui | Xong 25/12/2026 |
+| S5.3 | Bong bóng trên GPUI: định dạng chữ, danh sách, code, bảng, trích dẫn, cảm xúc, nhãn dán, thẻ liên kết, danh thiếp, cuộc gọi, tin thu hồi, bản dịch, tin gửi lỗi. Cách đọc nội dung tin dùng chung với egui | Xong 25/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -50,7 +51,12 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 
 Ghi nhớ cho phiên sau:
 
-- S5.3, S5.4: khung chat GPUI (`views/chat.rs`, `views/message_row.rs`) mới vẽ bong bóng chữ. Loại tin khác hiện phần chữ của nó, định dạng markdown hiện nguyên ký hiệu. Chiều rộng bong bóng do `measure` tính trước theo dòng dài nhất.
+- S5.3: nội dung bong bóng lấy từ `Content::of` (`ui_core/message_text.rs`) và `ui_core/markdown.rs`; GPUI vẽ ở `views/message_row.rs`, `message_cards.rs`, `rich_text.rs`. Mã phần tử và `use_keyed_state` trong bong bóng phải nằm trong `window.with_id(("bubble", place))`, nếu không các hàng dùng chung trạng thái.
+- S5.4: ảnh, album, tệp, video, tin thoại trên GPUI còn hiện bằng chữ. Phiên sau đó: bình chọn, vị trí, thẻ OA.
+- S5: bong bóng GPUI còn thiếu: bấm trích dẫn để nhảy tới tin gốc, mở hồ sơ từ tên người gửi và thẻ nhắc tên (`clicked_mention_uid`), danh sách người thả cảm xúc, gửi lại và bỏ tin lỗi, gọi lại, thanh cảm xúc khi rê chuột, bấm đúp để trả lời. Các nút đã vẽ mới báo chưa có.
+- S5: **bôi đen chữ trong tin nhắn bằng chuột** (egui có, chữ của GPUI chưa chọn được). Phải xong trước β2.
+- S5: `ParseLinkPreview` (lấy tiêu đề, ảnh cho liên kết), hiệu ứng sáng dần của "Đã xem" và việc tự đếm lùi của nhãn tin tự xoá chưa có trên GPUI.
+- S10.1: trên Linux, GPUI 0.3.0 không nạp được phông emoji khi gọi đích danh (phông không có chữ "m"), nên ❤ ☀ ✅ trong chữ hiện một màu. Windows và macOS gọi phông emoji của hệ thống (`written`, `color_emoji` trong `gpui_ui/text.rs`). Hướng xử lý: vẽ ảnh Twemoji có sẵn.
 - S5: hàng trong khung chat được vẽ khi `ListState` đang bị mượn, nên mã vẽ hàng không được gọi `self.chat.list`. Hàng đổi nội dung thì phải đổi `signature` trong `ui_core/chat_rows.rs`, nếu không danh sách giữ chiều cao cũ.
 - S5: khung chat còn thiếu menu chuột phải trên tin nhắn, tìm trong hội thoại, lọc tin đánh dấu sao, dải báo mất kết nối, dải kết bạn, dòng "đang gõ" và hiệu ứng tin mới. Các nút trên đầu trang mới báo chưa có. Trạng thái bạn bè, trực tuyến và số thành viên chỉ có khi nhận dữ liệu máy chủ.
 - S5: khi worker nhận tin thật, khung chat phải đổi `ask_older` (`views/chat.rs`) từ đọc tin trên máy (`LoadLocalHistory`) sang `LoadGroupHistory`, xử lý `HistoryStatusUpdate`, và trả lại chữ của egui ở nút "Tải thêm tin nhắn cũ" và dòng đầu cuộc trò chuyện. Tài khoản hết hạn vẫn phải đọc bằng `LoadLocalHistory`.

@@ -141,7 +141,7 @@ impl ZaloGuiApp {
                     for s in &summaries {
                         let Some(kind) = s.r_type else { continue };
                         let label = RichText::new(s.count.to_string()).role(TextRole::Label).strong();
-                        let tex_key = emoji_to_tex_key(s.display_emoji());
+                        let tex_key = crate::ui_core::reaction_pictures::emoji_to_tex_key(s.display_emoji());
                         let button = match (!tex_key.is_empty())
                             .then(|| self.emoji_textures.get(tex_key))
                             .flatten()
@@ -238,7 +238,7 @@ impl ZaloGuiApp {
                                                     .color(pal.text_secondary),
                                             );
                                         }
-                                        let tex_key = emoji_to_tex_key(emoji);
+                                        let tex_key = crate::ui_core::reaction_pictures::emoji_to_tex_key(emoji);
                                         match (!tex_key.is_empty())
                                             .then(|| self.emoji_textures.get(tex_key))
                                             .flatten()

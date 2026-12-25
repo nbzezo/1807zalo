@@ -22,4 +22,4 @@ pub mod select;
 pub mod tile;
 pub mod toast;
 pub mod toggle;
-mod tooltip;
+pub(in crate::gpui_ui) mod tooltip;

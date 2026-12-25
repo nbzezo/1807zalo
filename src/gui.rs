@@ -91,17 +91,14 @@ mod launch;
 mod controls;
 mod corner_popup;
 
-pub use messages::{
-    clicked_mention_uid, bubble_cluster_rounding, code_copy_label, CODE_COPIED_FEEDBACK_SECS, CODE_COPIED_LABEL,
-    CODE_COPY_LABEL, CODE_COPY_TOOLTIP,
-};
+pub use messages::bubble_cluster_rounding;
 pub use theme::{keep_card_above_scrim, show_banner_area};
 pub use messages::{
     classify_oa_banner_state, compute_oa_banner_size, compute_oa_card_width,
     compute_video_thumb_size, cover_uv_for, extract_oa_card_view, image_file_preview_size,
-    media_source_size, normalize_oa_card_copy, oa_card_has_banner, parse_inline_md_runs,
-    parse_inline_md_runs_for_message, photo_display_size, photo_frame_size,
-    resolve_oa_card_header, resolve_oa_card_primary_url, sharper_photo_url, InlineMdRun, OaBannerState,
+    media_source_size, normalize_oa_card_copy, oa_card_has_banner,
+    photo_display_size, photo_frame_size,
+    resolve_oa_card_header, resolve_oa_card_primary_url, sharper_photo_url, OaBannerState,
 };
 use messages::*;
 use poll_card::*;
@@ -121,7 +118,7 @@ pub use modals::{
     call_bottom_panel_height, clamp_progress_fraction, compute_call_incoming_columns,
     compute_call_top_bar_layout, image_viewer_fetch_exhausted, toast_has_leading_icon,
 };
-pub use theme::{clickable_row_with_bg, emoji_to_tex_key, MORE_REACTIONS, REACTION_LIST};
+pub use theme::{clickable_row_with_bg, MORE_REACTIONS, REACTION_LIST};
 use worker::*;
 
 fn merge_sent_message(thread: &mut Thread, message: ChatMessage) {

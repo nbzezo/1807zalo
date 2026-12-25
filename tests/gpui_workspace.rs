@@ -726,3 +726,98 @@ fn an_open_hidden_conversation_is_covered_until_its_pin(cx: &mut TestAppContext)
     app.click(762.0, 285.0);
     assert_eq!(app.top(), Some(Overlay::HiddenPin), "the button of the cover");
 }
+
+/// The group is open with `messages`, the newest at the bottom.
+fn open_group_with(messages: Vec<ChatMessage>, cx: &mut TestAppContext) -> App<'_> {
+    let GuiEvent::StoredListLoaded(mut stored) = list(UIN) else { unreachable!() };
+    let group = stored.threads.iter_mut().find(|thread| thread.id == "201").expect("the group");
+    group.messages = messages;
+    let mut app = open(Some(account(UIN)), AppSettings::default(), cx);
+    app.send(GuiEvent::StoredListLoaded(stored));
+    app.click(364.0, 100.0);
+    app.settle();
+    assert_eq!(app.selected(), "Nhóm Kỹ thuật");
+    app
+}
+
+fn from_an(number: i64, text: &str) -> ChatMessage {
+    let sender = "Lê An".to_owned();
+    ChatMessage { sender, text: text.into(), is_outgoing: false, ..message(number) }
+}
+
+#[gpui::test]
+fn every_kind_of_message_is_drawn(cx: &mut TestAppContext) {
+    use zalo_rust::message_model::{DeliveryState, MessageKind};
+    let marks = "# Lớn\n- một\n1. hai\n> ba\n**đậm** `mã` ~~bỏ~~ @An https://example.com 👍🏽\n\nhết";
+    let code = "```rust\nfn main() {}\n```\n| a | b |\n| --- | --- |\n| 1 | 2 |\nxong";
+    let linked = ChatMessage {
+        link_url: Some("https://example.com/a".into()),
+        link_title: Some("Bài".into()),
+        link_desc: Some("Nói về bài".into()),
+        ..from_an(4, "")
+    };
+    let contact = ChatMessage {
+        kind: MessageKind::Contact,
+        link_title: Some("Mai".into()),
+        link_desc: Some("0901234567".into()),
+        ..from_an(5, "")
+    };
+    let answer = ChatMessage {
+        reply_to_id: Some("1000".into()),
+        reply_to_sender: Some("Lê An".into()),
+        reply_to_text: Some("Câu hỏi".into()),
+        reactions: vec!["❤️".into(), "🤔".into()],
+        is_starred: true,
+        ..from_an(6, "Trả lời")
+    };
+    let failed = ChatMessage { delivery: DeliveryState::Failed, is_outgoing: true, ..message(7) };
+    let messages = vec![
+        from_an(0, marks),
+        from_an(1, code),
+        from_an(2, "📞 Cuộc gọi nhỡ"),
+        from_an(3, "[Đã thu hồi] Còn giữ"),
+        linked,
+        contact,
+        answer,
+        failed,
+        from_an(8, "[Tin nhắn đã thu hồi]"),
+    ];
+    let count = messages.len();
+    let mut app = open_group_with(messages, cx);
+    assert_eq!(app.reading(), (0.0, count, 0));
+    app.scroll_messages(4000.0);
+    let (below, rows, _) = app.reading();
+    assert!(below > 300.0 && rows == count, "{below} points, {rows} rows");
+}
+
+#[gpui::test]
+fn the_name_of_a_sender_answers_a_click(cx: &mut TestAppContext) {
+    let mut app = open_group_with(vec![from_an(0, "Chào")], cx);
+    for row in 0..85 {
+        if app.toasts().is_empty() {
+            app.click(655.0, 90.0 + row as f32 * 6.0);
+        }
+    }
+    assert_eq!(app.toasts(), ["Màn hình này chưa có trên giao diện mới"]);
+}
+
+#[gpui::test]
+fn only_the_main_button_opens_what_a_text_points_to(cx: &mut TestAppContext) {
+    // A tag as wide as the bubble, so that every point of its line is on it.
+    let tagged = "@Nguyễn_Thị_Thanh_Mai";
+    let sweep = |app: &mut App, press: fn(&mut App, f32, f32)| {
+        // Below the name of the sender, which answers clicks too.
+        let mut y = 228.0;
+        while app.toasts().is_empty() && y < 600.0 {
+            press(app, 670.0, y);
+            y += 6.0;
+        }
+        app.toasts().len()
+    };
+    let own = ChatMessage { is_outgoing: false, sender: "Lê An".into(), ..message(0) };
+    let next = ChatMessage { text: tagged.into(), ..message(1) };
+    let next = ChatMessage { is_outgoing: false, sender: "Lê An".into(), ..next };
+    let mut app = open_group_with(vec![own, next], cx);
+    assert_eq!(sweep(&mut app, |app, x, y| app.right_click(x, y)), 0, "the other button does nothing");
+    assert_eq!(sweep(&mut app, |app, x, y| app.click(x, y)), 1);
+}

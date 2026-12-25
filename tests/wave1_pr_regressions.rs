@@ -6,9 +6,10 @@ use zalo_rust::chat::{
 };
 use zalo_rust::gui::{
     compute_video_thumb_size, cover_uv_for, image_file_preview_size, media_source_size,
-    parse_inline_md_runs, parse_inline_md_runs_for_message, photo_display_size, InlineMdRun,
+    photo_display_size,
 };
 use zalo_rust::store::{MessageStore, StoredMessage, StoredThread, VANISH_TOMBSTONE_JSON};
+use zalo_rust::ui_core::markdown::{parse_inline_md_runs, parse_inline_md_runs_for_message, InlineMdRun};
 
 fn photo_msg(id: &str, media_size: Option<[u32; 2]>) -> ChatMessage {
     ChatMessage {
@@ -327,7 +328,7 @@ fn a_clicked_tag_opens_its_own_member() {
     };
     let two = "😀 @An và @An";
     let same = msg(two, json!([{"pos": 3, "len": 3, "uid": "11"}, {"pos": 10, "len": 3, "uid": "22"}]));
-    let uid = |m: &ChatMessage, nth, drawn| zalo_rust::gui::clicked_mention_uid(m, &m.text, "An", nth, drawn);
+    let uid = |m: &ChatMessage, nth, drawn| zalo_rust::ui_core::markdown::clicked_mention_uid(m, &m.text, "An", nth, drawn);
     assert_eq!(uid(&same, 0, 2).as_deref(), Some("11"));
     assert_eq!(uid(&same, 1, 2).as_deref(), Some("22"));
     // Only one was drawn (the other is in a code block): do not guess between two members.

@@ -112,7 +112,7 @@ fn nothing_to_migrate_on_a_clean_profile() {
 
 #[test]
 fn code_block_copy_button_is_labelled_in_vietnamese() {
-    use zalo_rust::gui::{
+    use zalo_rust::ui_core::markdown::{
         code_copy_label, CODE_COPIED_FEEDBACK_SECS, CODE_COPIED_LABEL, CODE_COPY_LABEL,
         CODE_COPY_TOOLTIP,
     };

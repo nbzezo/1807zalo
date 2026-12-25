@@ -36,6 +36,7 @@ pub struct FormButton {
     glyph: Option<&'static str>,
     text: SharedString,
     role: TextRole,
+    ink: Option<Hsla>,
     width: Option<f32>,
     full: bool,
     left: bool,
@@ -55,6 +56,7 @@ impl FormButton {
             glyph: None,
             text: text.into(),
             role: TextRole::Body,
+            ink: None,
             width: None,
             full: false,
             left: false,
@@ -101,6 +103,12 @@ impl FormButton {
 
     pub fn role(mut self, role: TextRole) -> Self {
         self.role = role;
+        self
+    }
+
+    /// Color of the text and the icon.
+    pub fn ink(mut self, color: Hsla) -> Self {
+        self.ink = Some(color);
         self
     }
 
@@ -177,7 +185,7 @@ impl RenderOnce for FormButton {
             .gap(pt(size * 0.5))
             .whitespace_nowrap()
             .role_text(self.role)
-            .text_color(ink)
+            .text_color(self.ink.unwrap_or(ink))
             .bg(fill)
             .border(pt(1.0))
             .border_color(pal.border)

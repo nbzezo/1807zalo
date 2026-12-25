@@ -90,6 +90,11 @@ pub(super) fn white() -> Hsla {
     Hsla::from_rgba([255; 4])
 }
 
+/// Black that lets the background through.
+pub(super) fn shade(alpha: u8) -> Hsla {
+    Hsla::from_rgba([0, 0, 0, alpha])
+}
+
 pub(super) fn transparent() -> Hsla {
     Hsla::from_rgba([0; 4])
 }

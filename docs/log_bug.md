@@ -24,3 +24,13 @@ Tệp ở cột vị trí tính theo ngày ghi; số dòng có thể đổi, nê
   - Nguyên nhân: xin mã QR đã đăng xuất phiên cũ, nên `load_group_history` kết thúc mà không báo gì về giao diện.
   - Vị trí: `load_group_history` trong `src/app_core/worker.rs`.
   - Hướng sửa: đọc tin trên máy theo tài khoản đang xem, như `ask_older` trong `src/gpui_ui/views/chat.rs`.
+- [ ] **Dòng giờ dài tràn ra ngoài bong bóng ngắn khi cửa sổ hẹp** (ghi 25/12/2026, S5.3)
+  - Hiện tượng: tin mình gửi có chữ ngắn và dòng "giờ · Đã nhận · (đã sửa)" thì phần giờ nằm ngoài bong bóng, bong bóng lệch ra mép phải. Thấy ở cửa sổ rộng 620.
+  - Vị trí: phần tính chiều rộng bong bóng trong `src/gui/messages.rs`.
+  - Hướng sửa: bong bóng rộng ít nhất bằng dòng giờ, như `message_bubble` trong `src/gpui_ui/views/message_row.rs`.
+- [ ] **Khối code mất thụt đầu dòng khi dòng dài phải xuống dòng** (ghi 25/12/2026, S5.3)
+  - Hiện tượng: dòng code có thụt đầu dòng bị đẩy hẳn xuống dòng dưới, để lại một dòng trống ở trên.
+  - Vị trí: phần vẽ khối code trong `src/gui/messages.rs`.
+- [ ] **Chữ đậm trong tin nhắn không thật sự đậm** (ghi 25/12/2026, S5.3)
+  - Hiện tượng: `**chữ**` chỉ đổi sang màu trắng (hoặc màu chữ chính ở nền sáng) và to hơn 0,4 điểm. GPUI đang làm giống vậy.
+  - Vị trí: `InlineMdRun::Bold` trong `src/gui/messages.rs`.

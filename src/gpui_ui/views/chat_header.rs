@@ -13,7 +13,7 @@ use crate::gpui_ui::components::menu::MenuItem;
 use crate::gpui_ui::components::popup::popover;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::components::segmented::Segmented;
-use crate::gpui_ui::text::{icon, text_width, TextRoleExt};
+use crate::gpui_ui::text::{icon, text_width, written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, soft_stroke, soft_tint};
 use crate::text_norm::nfc;
 use crate::ui_core::chat_header::{
@@ -203,7 +203,7 @@ impl Workspace {
                             .truncate()
                             .role_text(TextRole::Title)
                             .text_color(pal.text_primary)
-                            .child(name),
+                            .child(written(name)),
                     )
                     .children(tag),
             )

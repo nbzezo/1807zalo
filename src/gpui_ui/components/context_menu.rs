@@ -158,6 +158,7 @@ impl RenderOnce for ContextMenu {
         });
         div()
             .id(self.id)
+            .min_w_0()
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 opened.update(cx, |menu, cx| {
                     if menu.at.replace(event.position).is_none() {

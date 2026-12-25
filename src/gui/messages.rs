@@ -1,6 +1,16 @@
 use super::*;
 use crate::call_card::{CallCardView, CallOutcome};
 use crate::message_menu::{MenuGroup, MenuRows};
+use crate::ui_core::markdown::{
+    clicked_mention_uid, code_copy_label, is_all_mention, mention_names, parse_named_md_runs, split_md_blocks,
+    strip_markdown_syntax_for_width, InlineMdRun, MdBlock, MdLine, MdOptions, CELL_SIZE, CODE_COPIED_FEEDBACK_SECS,
+    CODE_COPIED_LABEL, CODE_COPY_TOOLTIP, LINE_SIZE, QUOTE_SIZE,
+};
+use crate::ui_core::reaction_pictures::emoji_to_tex_key;
+use crate::ui_core::message_text::{
+    call_card, extract_clean_domain, extract_message_link_view, is_end_to_end, kept_after_recall, quoted_sender, reaction_counts, resolve_quote_view, shown_text,
+    sticker_picture, vanish_badge_label, without_recall_mark, ContactCard, LinkCard, ResolvedQuoteView,
+};
 
 // Chat Bubble & Sticker Widget Rendering
 
@@ -11,15 +21,8 @@ pub(super) fn render_sticker_widget(
     loading_stickers: &mut HashSet<String>,
     failed_stickers: &HashMap<String, (u8, std::time::Instant)>,
 ) -> bool {
-    let Some((sid, cid)) = is_sticker_message(msg) else {
+    let Some((key, url)) = sticker_picture(msg) else {
         return false;
-    };
-
-    let key = format!("stk_{cid}_{sid}");
-    let url = if cid == 0 && (1..=30).contains(&sid) {
-        format!("https://stc-chat.zdn.vn/images/stickers/default/thumb/{sid}.png")
-    } else {
-        format!("https://api.zaloapp.com/api/emoticon/sticker/webpc?eid={sid}&size=130")
     };
 
     crate::gui::queue_sticker_fetch(sticker_textures, loading_stickers, failed_stickers, key.clone(), url);
@@ -34,17 +37,6 @@ pub(super) fn render_sticker_widget(
     } else {
         false
     }
-}
-
-/// Detect whether `msg` is a voice/video call log entry and parse its structured metadata.
-pub(super) fn extract_call_card_view(msg: &ChatMessage) -> Option<CallCardView> {
-    crate::call_card::parse_call_log(&crate::call_card::CallLogSource {
-        id: &msg.id,
-        text: strip_recall_prefix(&msg.text),
-        is_outgoing: msg.is_outgoing,
-        link_title: msg.link_title.as_deref(),
-        link_desc: msg.link_desc.as_deref(),
-    })
 }
 
 const CALL_ICON_SIZE: f32 = 40.0;
@@ -329,108 +321,6 @@ pub(super) fn is_clipboard_paste_triggered(ctx: &egui::Context) -> bool {
     }
 }
 
-/// Format a URL for clean UI display by stripping tracking query strings (`?_r=1&utm_...`)
-/// and truncating to `max_chars`.
-pub(super) fn clean_display_url(url: &str, max_chars: usize) -> String {
-    let trimmed = url.trim();
-    let no_scheme = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("http://"))
-        .unwrap_or(trimmed);
-    let base = no_scheme
-        .split('?')
-        .next()
-        .unwrap_or(no_scheme)
-        .trim_end_matches('/');
-    truncate_chars(base, max_chars).into_owned()
-}
-
-/// Extract `(user_comment, url, domain)` from a message when `msg.link_url` is set or when
-/// `msg.text` contains an embedded `http://` / `https://` URL.
-///
-/// Note: `user_comment` only contains extra text typed by the sender *outside* the link's own
-/// `link_title` / `link_desc` (so `link_desc` is rendered inside the Link Preview Card rather than
-/// duplicated as a large paragraph above the card).
-pub(super) fn extract_clean_domain(url: &str) -> String {
-    url.split("://")
-        .nth(1)
-        .unwrap_or(url)
-        .split('/')
-        .next()
-        .unwrap_or("Liên kết")
-        .trim()
-        .strip_prefix("www.")
-        .unwrap_or_else(|| {
-            url.split("://")
-                .nth(1)
-                .unwrap_or(url)
-                .split('/')
-                .next()
-                .unwrap_or("Liên kết")
-                .trim()
-        })
-        .to_string()
-}
-
-pub(super) fn extract_message_link_view(msg: &ChatMessage) -> Option<(String, String, String)> {
-    if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
-        if crate::chat::is_zalo_photo_cdn_url(url) {
-            return None;
-        }
-        let desc_trim = msg.link_desc.as_deref().unwrap_or("").trim();
-        let title_trim = msg.link_title.as_deref().unwrap_or("").trim();
-        let url_base = url.split('?').next().unwrap_or(url);
-
-        let mut kept_lines = Vec::new();
-        for raw_line in msg.text.lines() {
-            let mut line = raw_line.trim().to_string();
-            if let Some(pos) = line.find("http://").or_else(|| line.find("https://")) {
-                let after = &line[pos..];
-                let end = after.find(char::is_whitespace).unwrap_or(after.len());
-                let found = &after[..end];
-                if found == url || found.starts_with(url_base) {
-                    line = format!("{}{}", &line[..pos], &after[end..])
-                        .trim()
-                        .to_string();
-                }
-            }
-            if line.is_empty()
-                || line == url
-                || line == title_trim
-                || line == desc_trim
-                || line == "[Chia sẻ]"
-                || line == "[Liên kết]"
-                || line.eq_ignore_ascii_case("[Link]")
-                || (!desc_trim.is_empty() && desc_trim.contains(&line))
-                || (!title_trim.is_empty() && title_trim.contains(&line))
-            {
-                continue;
-            }
-            kept_lines.push(line);
-        }
-        let user_comment = kept_lines.join("\n").trim().to_string();
-        let domain = extract_clean_domain(url);
-        return Some((user_comment, url.to_string(), domain));
-    }
-    let text = msg.text.trim();
-    let pos = text.find("https://").or_else(|| text.find("http://"))?;
-    let after = &text[pos..];
-    let end = after.find(char::is_whitespace).unwrap_or(after.len());
-    let url = after[..end].trim_end_matches([')', ']', ',', ';', '>']);
-    if url.len() < 10 || crate::chat::is_zalo_photo_cdn_url(url) {
-        return None;
-    }
-    let raw_caption = format!("{}{}", &text[..pos], &after[end..]);
-    let caption = raw_caption
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && *l != "[Chia sẻ]" && *l != "[Liên kết]" && !l.eq_ignore_ascii_case("[Link]"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let domain = extract_clean_domain(url);
-    Some((caption, url.to_string(), domain))
-}
-
 /// Render a centered Zalo-style compact date pill (no side hairlines).
 pub(super) fn render_date_divider(ui: &mut egui::Ui, msg: &ChatMessage, pal: &ThemePalette) {
     let label = format_time_divider_label(msg);
@@ -505,243 +395,6 @@ pub(super) fn render_system_notice_pill(ui: &mut egui::Ui, msg: &ChatMessage, pa
     });
 }
 
-/// Render chat message text with full Markdown support:
-/// - Fenced code blocks (` ```lang ... ``` `)
-/// - Headings (`#`, `##`, `###`)
-/// - Bullet lists (`- `, `* `) and blockquotes (`> `)
-/// - Inline `**bold**`, `*italic*`, `~~strikethrough~~`, `` `inline code` ``, and `[link](url)`
-fn strip_markdown_syntax_for_width(s: &str) -> String {
-    s.replace("```", "")
-        .replace("**", "")
-        .replace("__", "")
-        .replace("~~", "")
-        .replace('`', "")
-}
-/// Pure markdown helpers (không cần egui::Ui → test được bằng cargo test).
-#[derive(Debug, Clone, PartialEq)]
-pub(super) enum MdBlock {
-    Code { lang: String, body: String },
-    Table { headers: Vec<String>, rows: Vec<Vec<String>> },
-    Lines(Vec<String>),
-}
-
-/// Tách text thành các block: code fence / bảng / dòng thường.
-/// Bảng = header `| a | b |` + dòng separator `| --- | --- |` + ≥1 dòng `|...|`.
-/// Bảng hỏng cú pháp (separator sai, số cột lệch) → trả về Lines để vẽ plaintext.
-fn split_md_blocks(raw: &str) -> Vec<MdBlock> {
-    let mut out: Vec<MdBlock> = Vec::new();
-    let mut pending: Vec<String> = Vec::new();
-    let mut in_code = false;
-    let mut code_lang = String::new();
-    let mut code_body: Vec<String> = Vec::new();
-    let flush = |pending: &mut Vec<String>, out: &mut Vec<MdBlock>| {
-        if !pending.is_empty() {
-            out.push(MdBlock::Lines(std::mem::take(pending)));
-        }
-    };
-    let lines: Vec<&str> = raw.lines().collect();
-    let mut i = 0;
-    while i < lines.len() {
-        let line = lines[i];
-        let t = line.trim_end();
-        if in_code {
-            if t.trim_start().starts_with("```") {
-                in_code = false;
-                out.push(MdBlock::Code { lang: std::mem::take(&mut code_lang), body: code_body.join("\n") });
-                code_body.clear();
-            } else {
-                code_body.push(line.to_string());
-            }
-            i += 1;
-            continue;
-        }
-        if let Some(lang) = t.trim_start().strip_prefix("```") {
-            flush(&mut pending, &mut out);
-            in_code = true;
-            code_lang = lang.trim().to_string();
-            i += 1;
-            continue;
-        }
-        if is_table_header(t) && i + 1 < lines.len() && is_table_separator(lines[i + 1].trim_end()) {
-            let headers = split_table_row(t);
-            let mut rows: Vec<Vec<String>> = Vec::new();
-            let mut j = i + 2;
-            let mut ok = false;
-            while j < lines.len() {
-                let rl = lines[j].trim_end();
-                if !rl.trim_start().starts_with('|') || !rl.trim_end().ends_with('|') {
-                    break;
-                }
-                let cells = split_table_row(rl);
-                if cells.len() != headers.len() {
-                    break;
-                }
-                rows.push(cells);
-                ok = true;
-                j += 1;
-            }
-            if ok {
-                flush(&mut pending, &mut out);
-                out.push(MdBlock::Table { headers, rows });
-                i = j;
-                continue;
-            }
-        }
-        pending.push(line.to_string());
-        i += 1;
-    }
-    if in_code {
-        // Fence không đóng → vẽ nguyên văn như code (vẫn đẹp hơn rớt mất nội dung).
-        let mut all = vec![format!("```{}", code_lang)];
-        all.extend(code_body);
-        pending.extend(all);
-        flush(&mut pending, &mut out);
-    } else {
-        flush(&mut pending, &mut out);
-    }
-    out
-}
-
-fn is_table_header(line: &str) -> bool {
-    let t = line.trim();
-    t.starts_with('|') && t.ends_with('|') && t.contains('|') && split_table_row(line).len() >= 2
-}
-
-fn is_table_separator(line: &str) -> bool {
-    let t = line.trim();
-    if !t.starts_with('|') || !t.ends_with('|') {
-        return false;
-    }
-    let cells: Vec<&str> = t.trim_matches('|').split('|').map(str::trim).collect();
-    if cells.len() < 2 {
-        return false;
-    }
-    cells.iter().all(|c| {
-        let c = c.trim_matches(':');
-        !c.is_empty() && c.len() >= 3 && c.chars().all(|ch| ch == '-')
-    })
-}
-
-fn split_table_row(line: &str) -> Vec<String> {
-    line.trim().trim_matches('|').split('|').map(|c| c.trim().to_string()).collect()
-}
-
-/// Detect list số `1. ` (1-3 số, dấu chấm + space). Trả về (số, indent, nội dung).
-fn parse_ordered_item(line: &str) -> Option<(String, usize, String)> {
-    let indent = line.bytes().take_while(|&b| b == b' ').count().min(12);
-    let t = line.trim_start();
-    let dot = t.find(". ")?;
-    let (num, _) = t.split_at(dot);
-    if !num.is_empty() && num.len() <= 3 && num.chars().all(|c| c.is_ascii_digit()) {
-        Some((num.to_string(), indent, t[dot + 2..].to_string()))
-    } else {
-        None
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum InlineMdRun {
-    Plain(String),
-    Bold(String),
-    Underline(String),
-    Strike(String),
-    Italic(String),
-    Code(String),
-    Mention(String),
-    Link { label: String, url: String },
-}
-
-fn try_consume_zalo_bold_span(rest: &str) -> Option<(usize, &str)> {
-    if !rest.starts_with('*') || rest.starts_with("**") {
-        return None;
-    }
-    let after = &rest[1..];
-    let end = after.find('*')?;
-    if end == 0 || end > 120 {
-        return None;
-    }
-    let inner = &after[..end];
-    if inner.starts_with(char::is_whitespace)
-        || inner.ends_with(char::is_whitespace)
-        || inner.contains('\n')
-        || inner.contains("http")
-        || inner.contains('@')
-    {
-        return None;
-    }
-    Some((1 + end + 1, inner))
-}
-
-fn push_plain_run(runs: &mut Vec<InlineMdRun>, s: &str) {
-    if s.is_empty() {
-        return;
-    }
-    if let Some(InlineMdRun::Plain(last)) = runs.last_mut() {
-        last.push_str(s);
-    } else {
-        runs.push(InlineMdRun::Plain(s.to_string()));
-    }
-}
-
-fn find_next_single_star(s: &str) -> Option<usize> {
-    let mut offset = 0;
-    while let Some(rel) = s[offset..].find('*') {
-        let idx = offset + rel;
-        if s.get(idx..idx + 2) != Some("**") {
-            return Some(idx);
-        }
-        offset = idx + 2;
-    }
-    None
-}
-
-fn find_next_italic_underscore(s: &str) -> Option<usize> {
-    let mut offset = 0;
-    while let Some(rel) = s[offset..].find('_') {
-        let idx = offset + rel;
-        let is_double = s.get(idx..idx + 2) == Some("__");
-        let prev_alnum = s[..idx].chars().next_back().is_some_and(char::is_alphanumeric);
-        if !is_double && !prev_alnum {
-            return Some(idx);
-        }
-        offset = idx + if is_double { 2 } else { 1 };
-    }
-    None
-}
-
-fn find_next_mention(s: &str) -> Option<usize> {
-    let mut offset = 0;
-    while let Some(rel) = s[offset..].find('@') {
-        let idx = offset + rel;
-        let prev_ident = s[..idx]
-            .chars()
-            .next_back()
-            .is_some_and(|c| c.is_alphanumeric() || c == '.' || c == '_');
-        if !prev_ident {
-            return Some(idx);
-        }
-        offset = idx + 1;
-    }
-    None
-}
-
-fn find_next_bare_url(s: &str) -> Option<usize> {
-    let mut best: Option<usize> = None;
-    for scheme in ["https://", "http://"] {
-        let mut offset = 0;
-        while let Some(rel) = s[offset..].find(scheme) {
-            let idx = offset + rel;
-            let prev_alnum = s[..idx].chars().next_back().is_some_and(char::is_alphanumeric);
-            if !prev_alnum {
-                best = Some(best.map_or(idx, |b| b.min(idx)));
-                break;
-            }
-            offset = idx + scheme.len();
-        }
-    }
-    best
-}
-
 thread_local! {
     /// Exact display names tagged in the message currently being rendered (from the wire
     /// `mentions` pos/len). Lets the inline parser underline only the name, not the words after.
@@ -771,67 +424,6 @@ fn note_mention_drawn(name: &str) -> usize {
     })
 }
 
-/// User ID of the `nth` drawn `@name` of `msg`, where `drawn` tags show that name. Members can share
-/// a name, so the ID comes from the tag's place in `text`. `None` when what was drawn does not match
-/// `text`, or code spans may hide a name, and the name alone does not settle it. Names that were only typed count as places too.
-pub fn clicked_mention_uid(
-    msg: &ChatMessage,
-    text: &str,
-    name: &str,
-    nth: usize,
-    drawn: usize,
-) -> Option<String> {
-    let raw = msg.wire_ref.fields.get("mentions").or_else(|| {
-        msg.history_source.as_ref().and_then(|s| s.pointer("/meta/mentionsList"))
-    })?;
-    let list: Vec<serde_json::Value> = match raw {
-        serde_json::Value::Array(a) => a.clone(),
-        serde_json::Value::String(s) => serde_json::from_str(s).ok()?,
-        _ => return None,
-    };
-    let num = |v: Option<&serde_json::Value>| {
-        v.and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
-            .and_then(|n| usize::try_from(n).ok())
-    };
-    let tags: Vec<(std::ops::Range<usize>, String)> = list
-        .iter()
-        .filter_map(|m| {
-            let pos = num(m.get("pos"))?;
-            let end = pos.checked_add(num(m.get("len"))?)?;
-            let uid = m.get("uid").or_else(|| m.get("userId"))?;
-            let uid = uid.as_str().map(str::to_string).or_else(|| uid.as_u64().map(|n| n.to_string()))?;
-            (!uid.is_empty()).then_some((pos..end, uid))
-        })
-        .collect();
-    let names = mention_names(msg, text)?;
-    let mut places: Vec<Option<&str>> = Vec::new();
-    let mut at = 0;
-    while let Some(rel) = find_next_mention(&text[at..]) {
-        let start = at + rel;
-        let after = &text[start + 1..];
-        let found = names.iter().find(|n| {
-            after.strip_prefix(n.as_str()).is_some_and(|rest| {
-                rest.chars().next().is_none_or(|ch| !ch.is_alphanumeric() && ch != '_')
-            })
-        });
-        if found.is_some_and(|n| n == name) {
-            let unit = text[..start].encode_utf16().count();
-            places.push(tags.iter().find(|(r, _)| r.contains(&unit)).map(|(_, uid)| uid.as_str()));
-        }
-        at = start + 1 + found.map_or(0, String::len);
-    }
-    if places.len() == drawn && !text.contains('`') {
-        return places.get(nth).copied().flatten().map(str::to_string);
-    }
-    let units: Vec<u16> = text.encode_utf16().collect();
-    let mut uids = tags.iter().filter_map(|(range, uid)| {
-        let label = String::from_utf16(units.get(range.clone())?).ok()?;
-        (label.trim().trim_start_matches('@').trim() == name).then_some(uid)
-    });
-    let first = uids.next()?;
-    uids.all(|uid| uid == first).then(|| first.clone())
-}
-
 /// Draw text of `msg` that came from `text`; a clicked tag opens the profile of its own member.
 fn mention_click_action(
     msg: &ChatMessage,
@@ -849,55 +441,6 @@ fn mention_click_action(
     Some(BubbleAction::OpenMentionProfile { name, uid })
 }
 
-/// Names tagged in `msg`, taken from `mentions` (live) or `meta/mentionsList` (history).
-/// `pos`/`len` are UTF-16 offsets into the text, as produced by the Zalo web client.
-/// `None` when the message carries no mention data.
-fn mention_names(msg: &ChatMessage, text: &str) -> Option<Vec<String>> {
-    let raw = msg.wire_ref.fields.get("mentions").or_else(|| {
-        msg.history_source
-            .as_ref()
-            .and_then(|s| s.pointer("/meta/mentionsList"))
-    });
-    let Some(raw) = raw else {
-        if let Some(rs) = msg
-            .reply_to_sender
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && *s != "0" && !s.chars().all(|c| c.is_ascii_digit()))
-        {
-            if text.contains(&format!("@{rs}")) {
-                return Some(vec![rs.to_string()]);
-            }
-        }
-        return None;
-    };
-    let list: Vec<serde_json::Value> = match raw {
-        serde_json::Value::Array(a) => a.clone(),
-        serde_json::Value::String(s) => serde_json::from_str(s).ok()?,
-        _ => return None,
-    };
-    let utf16: Vec<u16> = text.encode_utf16().collect();
-    let num = |v: Option<&serde_json::Value>| {
-        v.and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
-            .map(|n| n as usize)
-    };
-    let mut names: Vec<String> = list
-        .iter()
-        .filter_map(|m| {
-            let pos = num(m.get("pos"))?;
-            let len = num(m.get("len"))?;
-            let slice = utf16.get(pos..pos.checked_add(len)?)?;
-            let name = String::from_utf16(slice).ok()?;
-            let name = crate::text_norm::nfc(&name).into_owned();
-            let name = name.trim().trim_start_matches('@').trim().to_string();
-            (!name.is_empty()).then_some(name)
-        })
-        .collect();
-    names.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-    names.dedup();
-    Some(names)
-}
-
 /// Render `f` with the tagged names of `msg` available to the inline parser.
 fn with_mention_names<R>(msg: &ChatMessage, text: &str, f: impl FnOnce() -> R) -> R {
     let names = mention_names(msg, text);
@@ -905,265 +448,6 @@ fn with_mention_names<R>(msg: &ChatMessage, text: &str, f: impl FnOnce() -> R) -
     let out = f();
     MENTION_NAMES.with(|m| *m.borrow_mut() = None);
     out
-}
-
-pub fn parse_inline_md_runs_for_message(
-    msg: &ChatMessage,
-    text: &str,
-    zalo_bold: bool,
-) -> Vec<InlineMdRun> {
-    with_mention_names(msg, text, || parse_inline_md_runs(text, zalo_bold))
-}
-
-pub fn parse_inline_md_runs(text: &str, zalo_bold: bool) -> Vec<InlineMdRun> {
-    let mut runs: Vec<InlineMdRun> = Vec::new();
-    let mut rest = text;
-
-    while !rest.is_empty() {
-        let next_bold = rest.find("**");
-        let next_under = rest.find("__");
-        let next_strike = rest.find("~~");
-        let next_code = rest.find('`');
-        let next_star = find_next_single_star(rest);
-        let next_underscore = find_next_italic_underscore(rest);
-        let next_mention = find_next_mention(rest);
-        let next_bare_url = find_next_bare_url(rest);
-        let next_link = rest.find('[').and_then(|lb| {
-            let after_lb = &rest[lb + 1..];
-            let rb = after_lb.find("](")?;
-            let after_rb = &after_lb[rb + 2..];
-            let rp = after_rb.find(')')?;
-            Some((lb, lb + 1 + rb, lb + 1 + rb + 2 + rp))
-        });
-
-        let min_pos = [
-            next_bold,
-            next_under,
-            next_strike,
-            next_code,
-            next_star,
-            next_underscore,
-            next_mention,
-            next_bare_url,
-            next_link.map(|(lb, _, _)| lb),
-        ]
-        .into_iter()
-        .flatten()
-        .min();
-        let Some(pos) = min_pos else {
-            push_plain_run(&mut runs, rest);
-            break;
-        };
-
-        if pos > 0 {
-            push_plain_run(&mut runs, &rest[..pos]);
-            rest = &rest[pos..];
-            continue;
-        }
-
-        if let Some((0, rb_idx, rp_idx)) = next_link {
-            let label = &rest[1..rb_idx];
-            let url = &rest[rb_idx + 2..rp_idx];
-            runs.push(InlineMdRun::Link {
-                label: label.trim_matches('*').trim_matches('`').to_string(),
-                url: url.to_string(),
-            });
-            rest = &rest[rp_idx + 1..];
-            continue;
-        }
-
-        if next_bare_url == Some(0) {
-            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-            let raw_token = &rest[..end];
-            let clean_url = raw_token.trim_end_matches(|c: char| {
-                matches!(c, '.' | ',' | '!' | '?' | ';' | ':' | ')' | ']' | '}' | '>')
-            });
-            if clean_url.len() > 8 {
-                runs.push(InlineMdRun::Link {
-                    label: clean_url.to_string(),
-                    url: clean_url.to_string(),
-                });
-                rest = &rest[clean_url.len()..];
-                continue;
-            }
-        }
-
-        // Render @All and @Name mentions as styled chips/links in Zalo Blue
-        if rest.starts_with('@') && next_mention == Some(0) {
-            let after = &rest[1..];
-            let is_all = after.starts_with("All")
-                || after.starts_with("all")
-                || after.starts_with("ALL")
-                || after.starts_with("Tất cả")
-                || after.starts_with("tất cả")
-                || after.starts_with("Tat ca")
-                || after.starts_with("tat ca");
-            if is_all {
-                let all_len = if after.starts_with("Tất cả") || after.starts_with("tất cả") {
-                    "Tất cả".len()
-                } else if after.starts_with("Tat ca") || after.starts_with("tat ca") {
-                    6
-                } else {
-                    3
-                };
-                let next_char = after[all_len..].chars().next();
-                if next_char.is_none_or(|ch| {
-                    ch.is_whitespace() || matches!(ch, '.' | ',' | '!' | '?' | ':' | ';')
-                }) {
-                    runs.push(InlineMdRun::Mention(rest[..1 + all_len].to_string()));
-                    rest = &after[all_len..];
-                    continue;
-                }
-            }
-
-            let known = MENTION_NAMES.with(|m| m.borrow().clone());
-            if let Some(names) = &known {
-                if let Some(name) = names.iter().find(|n| {
-                    after.starts_with(n.as_str())
-                        && after[n.len()..]
-                            .chars()
-                            .next()
-                            .is_none_or(|ch| !ch.is_alphanumeric() && ch != '_')
-                }) {
-                    let mention_len = 1 + name.len();
-                    runs.push(InlineMdRun::Mention(rest[..mention_len].to_string()));
-                    rest = &rest[mention_len..];
-                    continue;
-                }
-            }
-            let max_words = if known.is_some() { 0 } else { 5 };
-
-            let mut end_idx = 0;
-            let mut word_count = 0;
-            let mut prev_is_space = false;
-            for (idx, ch) in after.char_indices() {
-                if ch == '\n'
-                    || ch == '\r'
-                    || matches!(
-                        ch,
-                        ',' | '.'
-                            | '!'
-                            | '?'
-                            | ':'
-                            | ';'
-                            | '('
-                            | ')'
-                            | '['
-                            | ']'
-                            | '"'
-                            | '\''
-                            | '`'
-                            | '<'
-                            | '>'
-                    )
-                {
-                    break;
-                }
-                if ch.is_whitespace() {
-                    word_count += 1;
-                    if word_count >= max_words || prev_is_space {
-                        break;
-                    }
-                    prev_is_space = true;
-                } else {
-                    if prev_is_space && !ch.is_uppercase() {
-                        break;
-                    }
-                    prev_is_space = false;
-                }
-                end_idx = idx + ch.len_utf8();
-            }
-            let candidate_name = after[..end_idx].trim_end();
-            if max_words > 0
-                && !candidate_name.is_empty()
-                && candidate_name.chars().next().is_some_and(char::is_alphanumeric)
-            {
-                let mention_len = 1 + candidate_name.len();
-                runs.push(InlineMdRun::Mention(rest[..mention_len].to_string()));
-                rest = &rest[mention_len..];
-                continue;
-            }
-        }
-
-        if rest.starts_with("**") {
-            let after = &rest[2..];
-            if let Some(end_b) = after.find("**") {
-                runs.push(InlineMdRun::Bold(after[..end_b].to_string()));
-                rest = &after[end_b + 2..];
-                continue;
-            }
-        }
-
-        if rest.starts_with("__") {
-            let after = &rest[2..];
-            if let Some(end_u) = after.find("__") {
-                runs.push(InlineMdRun::Underline(after[..end_u].to_string()));
-                rest = &after[end_u + 2..];
-                continue;
-            }
-        }
-
-        if rest.starts_with("~~") {
-            let after = &rest[2..];
-            if let Some(end_s) = after.find("~~") {
-                runs.push(InlineMdRun::Strike(after[..end_s].to_string()));
-                rest = &after[end_s + 2..];
-                continue;
-            }
-        }
-        if rest.starts_with('*') && !rest.starts_with("**") {
-            if zalo_bold {
-                if let Some((consumed, inner)) = try_consume_zalo_bold_span(rest) {
-                    runs.push(InlineMdRun::Bold(inner.to_string()));
-                    rest = &rest[consumed..];
-                    continue;
-                }
-            }
-            let after = &rest[1..];
-            if let Some(end_i) = after.find('*') {
-                if end_i > 0 && !zalo_bold {
-                    runs.push(InlineMdRun::Italic(after[..end_i].to_string()));
-                    rest = &after[end_i + 1..];
-                    continue;
-                }
-            }
-        }
-        if rest.starts_with('_') && !rest.starts_with("__") && next_underscore == Some(0) {
-            let after = &rest[1..];
-            if let Some(end_i) = after.find('_') {
-                let inner = &after[..end_i];
-                if end_i > 0
-                    && !inner.starts_with(char::is_whitespace)
-                    && !inner.ends_with(char::is_whitespace)
-                    && after.get(end_i..end_i + 2) != Some("__")
-                {
-                    runs.push(InlineMdRun::Italic(inner.to_string()));
-                    rest = &after[end_i + 1..];
-                    continue;
-                }
-            }
-        }
-
-        if rest.starts_with('`') {
-            let after = &rest[1..];
-            if let Some(end_c) = after.find('`') {
-                runs.push(InlineMdRun::Code(after[..end_c].to_string()));
-                rest = &after[end_c + 1..];
-                continue;
-            }
-        }
-
-        let mut chars = rest.chars();
-        if let Some(ch) = chars.next() {
-            let mut buf = [0u8; 4];
-            push_plain_run(&mut runs, ch.encode_utf8(&mut buf));
-            rest = chars.as_str();
-        } else {
-            break;
-        }
-    }
-
-    runs
 }
 
 fn append_md_run_to_job(
@@ -1258,13 +542,6 @@ fn append_md_run_to_job(
     }
 }
 
-fn is_all_mention(mention_with_at: &str) -> bool {
-    matches!(
-        mention_with_at,
-        "@All" | "@all" | "@ALL" | "@Tất cả" | "@tất cả" | "@Tat ca" | "@tat ca"
-    )
-}
-
 fn render_markdown_inline_rich_opts(
     ui: &mut egui::Ui,
     text: &str,
@@ -1274,7 +551,7 @@ fn render_markdown_inline_rich_opts(
     zalo_bold: bool,
     time_note: Option<&TimeNote>,
 ) -> Option<String> {
-    let runs = parse_inline_md_runs(text, zalo_bold);
+    let runs = MENTION_NAMES.with(|m| parse_named_md_runs(text, zalo_bold, m.borrow().as_deref()));
     let links: Vec<&str> = runs
         .iter()
         .filter_map(|r| match r {
@@ -1427,37 +704,30 @@ pub(super) fn render_chat_markdown_block_opts(
                 for (line_idx, line) in lines.iter().enumerate() {
                     let is_last = block_idx == last_block && line_idx + 1 == lines.len();
                     let note = time_note.filter(|_| is_last);
-                    let trimmed = line.trim_end();
-                    if trimmed.is_empty() {
-                        ui.label(RichText::new(" ").role(TextRole::Body));
-                        continue;
-                    }
-                    let t_start = trimmed.trim_start();
-                    let line_hit = if let Some(h3) = t_start.strip_prefix("### ") {
-                        render_markdown_inline_rich_opts(ui, h3, 15.0, text_col, pal, zalo_bold, note)
-                    } else if let Some(h2) = t_start.strip_prefix("## ") {
-                        render_markdown_inline_rich_opts(ui, h2, 16.0, text_col, pal, zalo_bold, note)
-                    } else if let Some(h1) = t_start.strip_prefix("# ") {
-                        render_markdown_inline_rich_opts(ui, h1, 17.0, text_col, pal, zalo_bold, note)
-                    } else if let Some(quote) = t_start.strip_prefix("> ") {
-                        ui.horizontal(|ui| {
-                            let (bar_r, _) = ui.allocate_exact_size(Vec2::new(3.0, 16.0), Sense::hover());
-                            ui.painter().rect_filled(bar_r, CornerRadius::same(2), pal.primary_hover);
-                            render_markdown_inline_rich_opts(ui, quote, 13.8, text_col.linear_multiply(0.88), pal, zalo_bold, None)
-                        })
-                        .inner
-                    } else if let Some((num, indent, body)) = parse_ordered_item(trimmed) {
-                        ui.horizontal(|ui| {
-                            ui.add_space(indent as f32 * 4.0);
-                            ui.label(RichText::new(format!("{num}.")).role(TextRole::Body).color(text_col));
-                            render_markdown_inline_rich_opts(ui, &body, 14.0, text_col, pal, zalo_bold, None)
-                        })
-                        .inner
-                    } else if let Some(bullet) = t_start.strip_prefix("- ").or_else(|| t_start.strip_prefix("* ")) {
-                        let bullet_line = format!("• {bullet}");
-                        render_markdown_inline_rich_opts(ui, &bullet_line, 14.0, text_col, pal, zalo_bold, note)
-                    } else {
-                        render_markdown_inline_rich_opts(ui, trimmed, 14.0, text_col, pal, zalo_bold, note)
+                    let line_hit = match MdLine::of(line) {
+                        MdLine::Blank => {
+                            ui.label(RichText::new(" ").role(TextRole::Body));
+                            continue;
+                        }
+                        MdLine::Text(text, size) => {
+                            render_markdown_inline_rich_opts(ui, &text, size, text_col, pal, zalo_bold, note)
+                        }
+                        MdLine::Quote(quote) => {
+                            ui.horizontal(|ui| {
+                                let (bar_r, _) = ui.allocate_exact_size(Vec2::new(3.0, 16.0), Sense::hover());
+                                ui.painter().rect_filled(bar_r, CornerRadius::same(2), pal.primary_hover);
+                                render_markdown_inline_rich_opts(ui, quote, QUOTE_SIZE, text_col.linear_multiply(0.88), pal, zalo_bold, None)
+                            })
+                            .inner
+                        }
+                        MdLine::Item(num, indent, body) => {
+                            ui.horizontal(|ui| {
+                                ui.add_space(indent as f32 * 4.0);
+                                ui.label(RichText::new(format!("{num}.")).role(TextRole::Body).color(text_col));
+                                render_markdown_inline_rich_opts(ui, &body, LINE_SIZE, text_col, pal, zalo_bold, None)
+                            })
+                            .inner
+                        }
                     };
                     if line_hit.is_some() && clicked_mention.is_none() {
                         clicked_mention = line_hit;
@@ -1467,23 +737,6 @@ pub(super) fn render_chat_markdown_block_opts(
         }
     }
     clicked_mention
-}
-
-/// Label of the copy button on a Markdown code block.
-pub const CODE_COPY_LABEL: &str = "Sao chép";
-/// Label shown briefly after the code block was copied.
-pub const CODE_COPIED_LABEL: &str = "Đã chép";
-/// Tooltip of the code block copy button.
-pub const CODE_COPY_TOOLTIP: &str = "Sao chép đoạn code";
-/// How long the copy button keeps showing [`CODE_COPIED_LABEL`], in seconds.
-pub const CODE_COPIED_FEEDBACK_SECS: f64 = 1.5;
-
-/// Copy-button label given the seconds elapsed since the last copy (`None` if never copied).
-pub fn code_copy_label(secs_since_copy: Option<f64>) -> &'static str {
-    match secs_since_copy {
-        Some(dt) if (0.0..CODE_COPIED_FEEDBACK_SECS).contains(&dt) => CODE_COPIED_LABEL,
-        _ => CODE_COPY_LABEL,
-    }
 }
 
 fn render_code_block(ui: &mut egui::Ui, lang: &str, body: &str, pal: &ThemePalette) {
@@ -1548,7 +801,7 @@ fn render_md_table(ui: &mut egui::Ui, headers: &[String], rows: &[Vec<String>], 
                             for row in rows {
                                 for cell in row {
                                     let hit = render_markdown_inline_rich_opts(
-                                        ui, cell, 13.5, text_col, pal, zalo_bold, None,
+                                        ui, cell, CELL_SIZE, text_col, pal, zalo_bold, None,
                                     );
                                     if hit.is_some() && clicked_mention.is_none() {
                                         clicked_mention = hit;
@@ -1560,19 +813,6 @@ fn render_md_table(ui: &mut egui::Ui, headers: &[String], rows: &[Vec<String>], 
                 });
         });
     clicked_mention
-}
-
-/// Cách render markdown của một bubble (truyền từ settings → ít đổi callsite nhất).
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct MdOptions {
-    pub enabled: bool,
-    pub zalo_bold: bool,
-}
-
-impl Default for MdOptions {
-    fn default() -> Self {
-        Self { enabled: true, zalo_bold: true }
-    }
 }
 
 /// Compute a bounded width for the single-photo loading placeholder so it never exceeds `max_text_width`.
@@ -1921,27 +1161,6 @@ fn render_location_card(
     action
 }
 
-/// Replace bracketed media markers and raw sticker tokens with readable labels.
-///
-/// Whitespace between tokens is kept verbatim so multi-line messages keep their line
-/// breaks and blank lines; only the leading and trailing whitespace is trimmed.
-fn sanitize_message_markers(text: &str) -> String {
-    let replaced = crate::text_norm::nfc(text)
-        .replace("[Hình ảnh]", "Hình ảnh")
-        .replace("[Tập tin]", "Tập tin");
-    let mut out = String::with_capacity(replaced.len());
-    for piece in replaced.trim().split_inclusive(char::is_whitespace) {
-        let token = piece.trim_end_matches(char::is_whitespace);
-        if token.contains("#ami_") || (token.starts_with("[^") && token.ends_with("^]")) {
-            out.push_str("Nhãn dán");
-            out.push_str(&piece[token.len()..]);
-        } else {
-            out.push_str(piece);
-        }
-    }
-    out
-}
-
 /// Width of the contact card content inside its bubble.
 const CONTACT_CARD_WIDTH: f32 = 280.0;
 
@@ -1955,12 +1174,7 @@ fn render_contact_card(
     loading_stickers: &mut HashSet<String>,
     failed_stickers: &HashMap<String, (u8, std::time::Instant)>,
 ) {
-    let non_empty = |v: Option<&'_ str>| v.map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
-    let detail = non_empty(msg.link_desc.as_deref());
-    let name = non_empty(msg.link_title.as_deref())
-        .or_else(|| detail.clone())
-        .or_else(|| non_empty(strip_recall_prefix(msg.text.trim()).strip_prefix(crate::contact_card::CONTACT_TEXT_PREFIX)))
-        .unwrap_or_else(|| "Người dùng Zalo".to_string());
+    let card = ContactCard::of(msg);
     egui::Frame::new()
         .fill(pal.bg_elevated)
         .stroke(Stroke::new(1.0_f32, pal.border))
@@ -2006,11 +1220,11 @@ fn render_contact_card(
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.add(
                         egui::Label::new(
-                            RichText::new(&name).role(TextRole::Body).color(pal.text_primary).strong(),
+                            RichText::new(&card.name).role(TextRole::Body).color(pal.text_primary).strong(),
                         )
                         .truncate(),
                     );
-                    if let Some(detail) = detail.as_deref().filter(|d| *d != name) {
+                    if let Some(detail) = card.line() {
                         ui.add(
                             egui::Label::new(
                                 RichText::new(detail).role(TextRole::Body).color(pal.text_primary),
@@ -2025,14 +1239,14 @@ fn render_contact_card(
                     );
                 });
             });
-            if let Some(phone) = detail.filter(|d| crate::contact_card::is_phone_number(d)) {
+            if let Some(phone) = card.phone() {
                 ui.add_space(4.0);
                 if ui
                     .small_button(format!("{} Sao chép số", lucide::COPY))
                     .widen_hit(ui)
                     .clicked()
                 {
-                    ui.ctx().copy_text(phone);
+                    ui.ctx().copy_text(phone.to_string());
                 }
             }
         });
@@ -2185,13 +1399,7 @@ pub(super) fn render_message_body(
         );
         return None;
     }
-    let is_e2ee = msg
-        .history_source
-        .as_ref()
-        .and_then(|v| v.get("isE2EE"))
-        .and_then(|x| x.as_i64())
-        == Some(1)
-        || trimmed_text.contains("[Mã hóa đầu cuối]");
+    let is_e2ee = is_end_to_end(msg);
     if is_e2ee {
         ui.horizontal_wrapped(|ui| {
             ui.label(
@@ -2203,7 +1411,7 @@ pub(super) fn render_message_body(
         });
         ui.add_space(2.0);
     }
-    let is_anti_recalled = !msg.is_outgoing && trimmed_text.starts_with("[Đã thu hồi]");
+    let is_anti_recalled = kept_after_recall(msg);
     if is_anti_recalled {
         let badge_bg = pal.warning_bg;
         let badge_fg = pal.warning;
@@ -2608,11 +1816,7 @@ pub(super) fn render_message_body(
         .resolved_location()
         .filter(|_| extract_oa_card_view(msg).is_none())
     {
-        let display_text = if let Some(stripped) = msg.text.strip_prefix("[Đã thu hồi] ") {
-            stripped
-        } else {
-            &msg.text
-        };
+        let display_text = without_recall_mark(&msg.text);
         let trimmed_display = display_text.trim();
         let coords = crate::location::format_coords(loc.lat, loc.lon);
         let has_extra_text = !trimmed_display.is_empty()
@@ -2726,19 +1930,9 @@ pub(super) fn render_message_body(
         );
     }
 
-    let Some((caption, url, domain)) = extract_message_link_view(msg) else {
-        let display_text = if let Some(stripped) = msg.text.strip_prefix("[Đã thu hồi] ") {
-            stripped
-        } else {
-            &msg.text
-        };
-        let trimmed = display_text.trim();
-        let shown = if matches!(trimmed, "/" | "/-") {
-            "Biểu cảm".to_string()
-        } else {
-            crate::chat::text_emoticons_to_emoji(&sanitize_message_markers(display_text))
-                .into_owned()
-        };
+    let Some(LinkCard { caption, url, title, detail, address }) = LinkCard::of(msg) else {
+        let display_text = without_recall_mark(&msg.text);
+        let shown = shown_text(&msg.text);
         return mention_click_action(msg, display_text, || {
             render_chat_markdown_block_opts(ui, &shown, text_col, pal, md, time_note)
         });
@@ -2768,7 +1962,7 @@ pub(super) fn render_message_body(
 
     if !caption.is_empty() && caption != url {
         let caption = crate::chat::text_emoticons_to_emoji(&caption);
-        let source = msg.text.strip_prefix("[Đã thu hồi] ").unwrap_or(&msg.text);
+        let source = without_recall_mark(&msg.text);
         let clicked = mention_click_action(msg, source, || {
             render_chat_markdown_block_opts(ui, &caption, text_col, pal, md, None)
         });
@@ -2818,33 +2012,11 @@ pub(super) fn render_message_body(
         }
     }
 
-    let display_url = clean_display_url(&url, 60);
-    let url_line = if !domain.is_empty() && !display_url.starts_with(&domain) {
-        format!("{display_url} · {domain}")
-    } else {
-        display_url.clone()
-    };
-    let stripped_url = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-        .unwrap_or(&url);
-    let custom_title = msg
-        .link_title
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| {
-            !t.is_empty()
-                && *t != domain
-                && *t != url
-                && *t != stripped_url
-                && !t.eq_ignore_ascii_case("[Link]")
-                && *t != "[Liên kết]"
-        });
-    if let Some(header_title) = custom_title {
+    if let Some(header_title) = &title {
         let title_resp = ui
             .add(
                 egui::Label::new(
-                    RichText::new(truncate_chars(header_title, 95))
+                    RichText::new(header_title)
                         .role(TextRole::Body)
                         .color(text_col)
                         .strong(),
@@ -2859,25 +2031,14 @@ pub(super) fn render_message_body(
         }
     }
 
-    let desc_opt = msg
-        .link_desc
-        .as_deref()
-        .map(str::trim)
-        .filter(|d| {
-            !d.is_empty()
-                && Some(*d) != custom_title
-                && *d != url
-                && *d != stripped_url
-                && caption.is_empty()
-        });
-    if let Some(desc) = desc_opt {
-        if custom_title.is_some() {
+    if let Some(desc) = &detail {
+        if title.is_some() {
             ui.add_space(2.0);
         }
         let d_resp = ui
             .add(
                 egui::Label::new(
-                    RichText::new(truncate_chars(desc, 110))
+                    RichText::new(desc)
                         .role(TextRole::Label)
                         .color(meta_col),
                 )
@@ -2891,13 +2052,13 @@ pub(super) fn render_message_body(
         }
     }
 
-    if custom_title.is_some() || desc_opt.is_some() {
+    if title.is_some() || detail.is_some() {
         ui.add_space(3.0);
     }
     let dom_resp = ui
         .add(
             egui::Label::new(
-                RichText::new(format!("{} {url_line}", lucide::EXTERNAL_LINK))
+                RichText::new(format!("{} {address}", lucide::EXTERNAL_LINK))
                     .role(TextRole::Label)
                     .color(link_col),
             )
@@ -5619,30 +4780,6 @@ pub(super) fn extract_photo_user_caption(msg: &ChatMessage) -> Option<&str> {
         None
     }
 }
-/// Badge `⏳ còn …` cho tin trong thread bật vanish. `None` = không hiển thị.
-pub(super) fn vanish_badge_label(remain_ms: Option<i64>) -> Option<String> {
-    let ms = remain_ms?;
-    if ms <= 0 {
-        return None;
-    }
-    Some(format!("⏳ {}", format_vanish_remaining(ms)))
-}
-
-/// Format thời gian còn lại ngắn gọn: `59p`, `23g`, `6ng`.
-pub(super) fn format_vanish_remaining(remain_ms: i64) -> String {
-    if remain_ms <= 0 {
-        return "hết hạn".to_string();
-    }
-    let secs = remain_ms / 1000;
-    if secs < 3600 {
-        let m = (secs / 60).max(1);
-        format!("{m}p")
-    } else if secs < 86_400 {
-        format!("{}g", secs / 3600)
-    } else {
-        format!("{}ng", secs / 86_400)
-    }
-}
 
 /// Detect primary double-click on a bubble without nesting `egui::Context` locks.
 fn check_bubble_double_click_reply(
@@ -5717,7 +4854,7 @@ fn render_unsent_actions(ui: &mut egui::Ui, pal: &ThemePalette) -> Option<Bubble
 /// Screen-reader label of a bubble: sender, time, text (capped) and delivery status.
 fn bubble_a11y_label(msg: &ChatMessage, is_group: bool, thread_name: &str, is_latest_outgoing: bool) -> String {
     // Nobody "receives" a call log entry.
-    let status = extract_call_card_view(msg).is_none().then(|| bubble::spoken_status(msg, is_latest_outgoing)).flatten();
+    let status = call_card(msg).is_none().then(|| bubble::spoken_status(msg, is_latest_outgoing)).flatten();
     bubble::spoken_label(msg, is_group, thread_name, status)
 }
 
@@ -5836,13 +4973,13 @@ pub(super) fn render_chat_bubble(
     let vanished = msg.text.trim() == crate::chat::VANISH_EXPIRED_TEXT;
     let recalled_plain = msg.text.trim() == "[Tin nhắn đã thu hồi]"
         || (msg.is_outgoing && msg.text.trim().starts_with("[Đã thu hồi]"));
-    let is_anti_recalled_msg = !msg.is_outgoing && msg.text.trim().starts_with("[Đã thu hồi]");
+    let is_anti_recalled_msg = kept_after_recall(msg);
     let suppress_cards = vanished || recalled_plain;
     let has_sticker = !suppress_cards && is_sticker_message(msg).is_some();
     let call_card_opt = if suppress_cards {
         None
     } else {
-        extract_call_card_view(msg)
+        call_card(msg)
     };
     let is_call_card = call_card_opt.is_some();
     let is_photo_card = !suppress_cards && !has_sticker && !is_call_card && is_zalo_photo_message(msg);
@@ -5914,11 +5051,7 @@ pub(super) fn render_chat_bubble(
             .size()
             .x
         });
-        let who = msg
-            .reply_to_sender
-            .as_deref()
-            .filter(|sn| !sn.is_empty() && !sn.chars().all(|c| c.is_ascii_digit()))
-            .unwrap_or("Tin nhắn trích dẫn");
+        let who = quoted_sender(msg);
         let q_who_w = ui.fonts_mut(|f| {
             f.layout_no_wrap(who.to_string(), role_font(TextRole::Caption), Color32::WHITE)
                 .size()
@@ -6135,10 +5268,8 @@ pub(super) fn render_chat_bubble(
         let display_str = if recalled_plain {
             recalled_label_str = format!("{} Tin nhắn đã được thu hồi", lucide::BAN);
             recalled_label_str.clone()
-        } else if let Some(stripped) = msg.text.strip_prefix("[Đã thu hồi] ") {
-            strip_markdown_syntax_for_width(stripped)
         } else {
-            strip_markdown_syntax_for_width(&msg.text)
+            strip_markdown_syntax_for_width(without_recall_mark(&msg.text))
         };
         let measure_sz = if recalled_plain { 13.8 } else { bubble::MEASURE_SIZE };
         let galley = ui.fonts_mut(|f| {
@@ -7709,15 +6840,6 @@ pub(super) fn bubble_context_menu(
     action
 }
 
-pub(super) struct ResolvedQuoteView {
-    pub(super) text: String,
-    pub(super) thumb_url: Option<String>,
-    pub(super) thumb_fallback_url: Option<String>,
-    pub(super) sticker_key_url: Option<(String, String)>,
-    pub(super) is_video: bool,
-    pub(super) is_media_quote: bool,
-}
-
 fn quote_active_thumb_key(
     qv: &ResolvedQuoteView,
     failed_stickers: &HashMap<String, (u8, std::time::Instant)>,
@@ -7735,128 +6857,6 @@ fn quote_active_thumb_key(
         return Some((pkey, primary.clone()));
     }
     qv.sticker_key_url.clone()
-}
-
-/// Resolve display text and optional thumbnail URL for a quoted message block.
-pub(super) fn resolve_quote_view(
-    msg: &ChatMessage,
-    quoted_target: Option<&ChatMessage>,
-) -> Option<ResolvedQuoteView> {
-    let wire_q = msg
-        .wire_ref
-        .fields
-        .get("quote")
-        .or_else(|| msg.history_source.as_ref().and_then(|v| v.pointer("/meta/quote")));
-    let wire_parsed = wire_q.map(crate::chat::extract_quote_reply_fields);
-    let wire_thumb = wire_q.and_then(crate::chat::extract_quote_thumb_url);
-
-    let mut text = msg
-        .reply_to_text
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .and_then(|t| {
-            if !crate::chat::is_missing_or_raw_quote_text(Some(t)) {
-                Some(t.to_string())
-            } else if let Some((_, _, Some(wt))) = &wire_parsed {
-                Some(wt.clone())
-            } else {
-                crate::chat::normalize_quote_raw_msg(t)
-            }
-        });
-
-    if text.is_none() {
-        text = wire_parsed.and_then(|(_, _, wt)| wt);
-    }
-    if text.is_none() {
-        if let Some(target) = quoted_target {
-            let preview = crate::chat::quote_preview_text(target);
-            if !preview.trim().is_empty() {
-                text = Some(preview);
-            }
-        }
-    }
-
-    // The quote strip is a single-line preview, so line breaks collapse to spaces here.
-    let final_text = sanitize_message_markers(text.as_deref()?)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let is_recalled_quote = matches!(
-        final_text.trim(),
-        "[Tin nhắn đã thu hồi]" | "[Tin nhắn đã bị xóa]" | "[Tin nhắn đã tự xóa]"
-    );
-    let is_video = !is_recalled_quote
-        && (wire_thumb.as_ref().is_some_and(|(_, v)| *v)
-            || quoted_target.is_some_and(|t| {
-                classify_attachment(t) == Some(AttachmentKind::Video)
-                    || t.kind == crate::message_model::MessageKind::Video
-            }));
-    let image_target = quoted_target.filter(|target| {
-        target.backup_media_ref.is_none()
-            || matches!(
-                classify_attachment(target),
-                None | Some(AttachmentKind::Image | AttachmentKind::Video)
-            )
-    });
-    let thumb_url = if is_recalled_quote {
-        None
-    } else {
-        wire_thumb
-            .map(|(u, _)| u)
-            .or_else(|| {
-                msg.reply_to_thumb
-                    .as_deref()
-                    .filter(|u| !u.is_empty())
-                    .map(str::to_string)
-            })
-            .or_else(|| {
-                image_target.and_then(|target| {
-                    photo_primary_url(target)
-                        .map(str::to_string)
-                        .or_else(|| target.link_thumb.clone().filter(|u| !u.is_empty()))
-                })
-            })
-    };
-    let thumb_fallback_url = if is_recalled_quote {
-        None
-    } else {
-        image_target
-            .and_then(|t| t.link_url.as_deref())
-            .filter(|u| {
-                !u.is_empty()
-                    && Some(*u) != thumb_url.as_deref()
-                    && (crate::chat::is_zalo_photo_cdn_url(u)
-                        || crate::chat::is_safe_external_image_url(u))
-            })
-            .map(str::to_string)
-    };
-    let sticker_key_url = if !is_recalled_quote && thumb_url.is_none() {
-        quoted_target.and_then(|t| {
-            let (sid, cid) = is_sticker_message(t)?;
-            let url = t.sticker_image_url()?;
-            Some((format!("stk_{cid}_{sid}"), url))
-        })
-    } else {
-        None
-    };
-    let is_media_quote = !is_recalled_quote
-        && (thumb_url.is_some()
-            || sticker_key_url.is_some()
-            || is_video
-            || final_text.starts_with("[Hình ảnh]")
-            || final_text.starts_with("[Ảnh]")
-            || final_text.starts_with("[Video]")
-            || final_text.starts_with("[Nhãn dán]"));
-
-    Some(ResolvedQuoteView {
-        text: final_text,
-        thumb_url,
-        thumb_fallback_url,
-        sticker_key_url,
-        is_video,
-        is_media_quote,
-    })
 }
 
 type QuoteMedia<'a> = (Option<&'a HashMap<String, TextureHandle>>, Option<&'a mut HashSet<String>>, Option<&'a HashMap<String, (u8, std::time::Instant)>>);
@@ -7975,11 +6975,7 @@ pub(super) fn render_quote_block_with_media(
                 }
                 ui.vertical(|ui| {
                     ui.set_width(inner_col_w);
-                    let who = msg
-                        .reply_to_sender
-                        .as_deref()
-                        .filter(|sn| !sn.is_empty() && !sn.chars().all(|c| c.is_ascii_digit()))
-                        .unwrap_or("Tin nhắn trích dẫn");
+                    let who = quoted_sender(msg);
                     ui.label(RichText::new(who).color(bar_col).role(TextRole::Label).strong());
                     ui.add(
                         egui::Label::new(
@@ -8515,19 +7511,7 @@ impl ReactionStrip {
         msg: &ChatMessage,
         emoji_textures: &HashMap<String, TextureHandle>,
     ) -> Option<Self> {
-        let mut items: Vec<(String, u64)> = Vec::new();
-        let mut add = |emoji: &str, count: u64| match items.iter_mut().find(|(e, _)| e == emoji) {
-            Some((_, n)) => *n = n.saturating_add(count),
-            None if count > 0 => items.push((emoji.to_string(), count)),
-            None => {}
-        };
-        if msg.reaction_summaries.is_empty() {
-            msg.reactions.iter().for_each(|r| add(r, 1));
-        } else {
-            msg.reaction_summaries.iter().for_each(|s| add(s.display_emoji(), s.count));
-        }
-        items.sort_by_key(|a| std::cmp::Reverse(a.1));
-        let total: u64 = items.iter().map(|(_, c)| *c).sum();
+        let (items, total) = reaction_counts(msg);
         if total == 0 && !msg.is_starred {
             return None;
         }
@@ -8667,7 +7651,7 @@ impl ReactionStrip {
 
 #[cfg(test)]
 mod sanitize_marker_tests {
-    use super::sanitize_message_markers;
+    use crate::ui_core::message_text::sanitize_message_markers;
 
     #[test]
     fn keeps_line_breaks_and_blank_lines() {

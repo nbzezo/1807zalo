@@ -1,14 +1,15 @@
 //! Photos loaded by the worker, kept on the graphics card while they are in use.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, Global, RenderImage};
 
-use crate::app_core::textures::{avatar_key, fetch_avatar};
-use crate::app_core::worker::WORKER_TX;
+use crate::app_core::textures::{avatar_key, backup_media_scope, fetch_avatar};
+use crate::app_core::worker::{WorkerCmd, WORKER_TX};
 use crate::media_resources::ResourceLru;
+use crate::ui_core::reaction_pictures::{emoji_to_tex_key, PICTURES};
 
 /// Most memory the photos take, in bytes.
 const BUDGET: u64 = 24 * 1024 * 1024;
@@ -22,50 +23,110 @@ enum Picture {
     Ready(Arc<RenderImage>),
     /// Failed this many times and is due again.
     Due(u8),
+    /// Failed this many times; it is asked for again after a pause.
+    Resting(u8),
     Missing,
 }
 
 struct Pictures {
     kept: HashMap<String, Picture>,
     used: ResourceLru,
+    /// Drawn in the last frame; dropping these would load them again at once.
+    drawn: HashSet<String>,
+    /// Decoded pictures of [`reaction`].
+    reactions: HashMap<&'static str, Arc<RenderImage>>,
 }
 
 impl Global for Pictures {}
 
 fn pictures(cx: &mut App) -> &mut Pictures {
     if !cx.has_global::<Pictures>() {
-        cx.set_global(Pictures { kept: HashMap::new(), used: ResourceLru::new(BUDGET) });
+        cx.set_global(Pictures {
+            kept: HashMap::new(),
+            used: ResourceLru::new(BUDGET),
+            drawn: HashSet::new(),
+            reactions: HashMap::new(),
+        });
     }
     cx.global_mut::<Pictures>()
 }
 
-/// The avatar photo at `url`. The first call asks for it; the windows are drawn again when it comes.
+/// Call before the pictures of a frame are asked for.
+pub(super) fn start_frame(cx: &mut App) {
+    pictures(cx).drawn.clear();
+}
+
+/// What can be shown of a picture now.
+pub(super) enum Shown {
+    Ready(Arc<RenderImage>),
+    Waiting,
+    /// It did not load, though it may still come.
+    Missing,
+}
+
+/// The avatar photo at `url`.
 pub(super) fn avatar(url: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
-    let key = avatar_key(url);
-    let Pictures { kept, used } = pictures(cx);
+    match request(avatar_key(url), || fetch_avatar(url), cx) {
+        Shown::Ready(image) => Some(image),
+        Shown::Waiting | Shown::Missing => None,
+    }
+}
+
+/// The picture at `url`, kept as `key`.
+pub(super) fn picture(key: String, url: &str, cx: &mut App) -> Shown {
+    let (name, url) = (key.clone(), url.to_owned());
+    request(key, || WorkerCmd::FetchStickerImage { scope: backup_media_scope(), key: name, url }, cx)
+}
+
+/// The first call asks for the picture; the windows are drawn again when it comes.
+fn request(key: String, command: impl FnOnce() -> WorkerCmd, cx: &mut App) -> Shown {
+    let Pictures { kept, used, drawn, .. } = pictures(cx);
+    drawn.insert(key.clone());
     let tried = match kept.get(&key) {
         Some(Picture::Ready(image)) => {
             used.touch(&key);
-            return Some(image.clone());
+            return Shown::Ready(image.clone());
         }
-        Some(Picture::Waiting(_) | Picture::Missing) => return None,
+        Some(Picture::Waiting(tried)) if *tried <= 1 => return Shown::Waiting,
+        Some(Picture::Waiting(_) | Picture::Resting(_) | Picture::Missing) => return Shown::Missing,
         Some(Picture::Due(tried)) => *tried,
         None => 0,
     };
-    if WORKER_TX.get().is_some_and(|tx| tx.send(fetch_avatar(url)).is_ok()) {
+    if WORKER_TX.get().is_some_and(|tx| tx.send(command()).is_ok()) {
         kept.insert(key, Picture::Waiting(tried + 1));
     }
-    None
+    if tried == 0 {
+        Shown::Waiting
+    } else {
+        Shown::Missing
+    }
 }
 
-pub(super) fn loaded(key: String, mut pixels: image::RgbaImage, cx: &mut App) {
-    let bytes = pixels.as_raw().len() as u64;
+/// Bundled picture of a reaction.
+pub(super) fn reaction(emoji: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
+    let name = emoji_to_tex_key(emoji);
+    let (name, bytes) = PICTURES.into_iter().find(|(known, _)| *known == name)?;
+    let kept = &mut pictures(cx).reactions;
+    if let Some(image) = kept.get(name) {
+        return Some(image.clone());
+    }
+    let image = drawable(image::load_from_memory(bytes).ok()?.to_rgba8());
+    kept.insert(name, image.clone());
+    Some(image)
+}
+
+fn drawable(mut pixels: image::RgbaImage) -> Arc<RenderImage> {
     // GPUI reads blue first.
     pixels.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
-    let image = Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]));
-    let Pictures { kept, used } = pictures(cx);
+    Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]))
+}
+
+pub(super) fn loaded(key: String, pixels: image::RgbaImage, cx: &mut App) {
+    let bytes = pixels.as_raw().len() as u64;
+    let image = drawable(pixels);
+    let Pictures { kept, used, drawn, .. } = pictures(cx);
     let mut dropped = vec![kept.insert(key.clone(), Picture::Ready(image))];
-    dropped.extend(used.insert(key, bytes).iter().map(|old| kept.remove(old)));
+    dropped.extend(used.insert_until_painted(key, bytes, drawn).iter().map(|old| kept.remove(old)));
     for old in dropped.into_iter().flatten() {
         if let Picture::Ready(image) = old {
             cx.drop_image(image, None);
@@ -86,13 +147,16 @@ pub(super) fn failed(key: &str, permanent: bool, cx: &mut App) {
     let (tried, key) = (*tried, key.to_owned());
     if permanent || tried >= TRIES {
         kept.insert(key, Picture::Missing);
+        cx.refresh_windows();
         return;
     }
+    kept.insert(key.clone(), Picture::Resting(tried));
+    cx.refresh_windows();
     cx.spawn(async move |cx| {
         cx.background_executor().timer(RETRY_AFTER).await;
         cx.update(|cx| {
             let kept = &mut pictures(cx).kept;
-            if matches!(kept.get(&key), Some(Picture::Waiting(now)) if *now == tried) {
+            if matches!(kept.get(&key), Some(Picture::Resting(now)) if *now == tried) {
                 kept.insert(key, Picture::Due(tried));
                 cx.refresh_windows();
             }

@@ -21,6 +21,7 @@ use crate::app_core::settings::AppSettings;
 use crate::chat::{cloud_thread_position, resolve_split_priority_inbox_for_uin, ArchivedMembershipState};
 use crate::gpui_ui::components::notice::empty_state;
 use crate::gpui_ui::components::press::ClickHandler;
+use crate::gpui_ui::pictures;
 use crate::gpui_ui::theme::{palette, pt, pt_px, view_size};
 use crate::labels::LabelSet;
 use crate::login::unix_now;
@@ -505,6 +506,7 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        pictures::start_frame(cx);
         let columns = self.columns(window, cx);
         let with_list = matches!(self.page, Page::Messages | Page::Cloud);
         let missing = empty_state(

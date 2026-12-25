@@ -3,18 +3,27 @@
 use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, Context, Div, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString,
+    div, img, AnyElement, Context, Div, Hsla, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window,
 };
 
+use super::message_cards::{
+    call_card, call_width, contact_card, contact_width, link_card, link_width, translation, unsent_actions, Quote,
+    Reactions, STICKER,
+};
+use super::rich_text::{RichText, TimePlace, GAP};
 use super::workspace::Workspace;
-use crate::chat::{ChatMessage, Thread, VANISH_EXPIRED_TEXT};
+use crate::chat::{text_emoticons_to_emoji, ChatMessage, Thread};
+use crate::clock::normalize_ts_ms;
 use crate::gpui_ui::components::avatar::photo;
 use crate::gpui_ui::components::bubble::{bubble, bubble_palette};
 use crate::gpui_ui::components::press::Press;
-use crate::gpui_ui::text::{icon, text_width, TextRoleExt};
-use crate::gpui_ui::theme::{palette, pt, pt_px, solid};
+use crate::gpui_ui::components::tooltip;
+use crate::gpui_ui::pictures::{self, Shown};
+use crate::gpui_ui::text::{icon, measure, text_width, written, TextRoleExt};
+use crate::gpui_ui::theme::{palette, pt, solid};
 use crate::message_model::DeliveryState;
+use crate::outgoing::can_retry;
 use crate::text_norm::{nfc, truncate_chars};
 use crate::ui_core::avatar;
 use crate::ui_core::bubble::{
@@ -24,6 +33,10 @@ use crate::ui_core::chat_rows::{
     format_time_divider_label, is_system_notice_message, same_message_cluster, sender_fallback, sender_is_name,
 };
 use crate::ui_core::lucide;
+use crate::ui_core::markdown::{mention_names, strip_markdown_syntax_for_width, MdOptions};
+use crate::ui_core::message_text::{
+    is_end_to_end, kept_after_recall, shown_text, vanish_badge_label, without_recall_mark, Content,
+};
 use crate::ui_core::type_scale::{self, TextRole};
 
 const AVATAR: f32 = 30.0;
@@ -31,63 +44,8 @@ const AVATAR: f32 = 30.0;
 const AVATAR_GAP: f32 = 8.0;
 /// Right of a bubble sent from here.
 const OUTGOING_MARGIN: f32 = 14.0;
-const RECALLED: &str = "[Đã thu hồi]";
-
-/// Text of a bubble until its own kind of content moves here.
-#[derive(Debug, PartialEq)]
-struct Body<'a> {
-    /// Leads a line that stands for a message that is gone.
-    glyph: Option<&'static str>,
-    text: &'a str,
-    /// The sender took the message back, but it was kept.
-    kept: bool,
-}
-
-impl<'a> Body<'a> {
-    fn of(msg: &'a ChatMessage) -> Self {
-        let text = msg.text.trim();
-        if text == VANISH_EXPIRED_TEXT {
-            return Self { glyph: Some(lucide::BAN), text: VANISH_EXPIRED_TEXT, kept: false };
-        }
-        if text == "[Tin nhắn đã thu hồi]" || (msg.is_outgoing && text.starts_with(RECALLED)) {
-            return Self { glyph: Some(lucide::BAN), text: "Tin nhắn đã được thu hồi", kept: false };
-        }
-        match text.strip_prefix(RECALLED) {
-            Some(rest) => Self { glyph: None, text: rest.trim_start(), kept: true },
-            None => Self { glyph: None, text: &msg.text, kept: false },
-        }
-    }
-}
-
-/// Size in points of a wrapped text.
-struct Measured {
-    longest: f32,
-    last: f32,
-    lines: usize,
-}
-
-/// Lay out `text` of `size` points in lines of at most `wrap` points.
-fn measure(text: &str, size: f32, wrap: f32, window: &Window) -> Measured {
-    let text = SharedString::from(text.to_owned());
-    let run = window.text_style().to_run(text.len());
-    let unit = pt_px(1.0, window);
-    let lines = window.text_system().shape_text(text, unit * size, &[run], Some(unit * wrap), None);
-    let (mut longest, mut last, mut count) = (Pixels::ZERO, Pixels::ZERO, 0);
-    for line in lines.unwrap_or_default() {
-        let mut from = Pixels::ZERO;
-        let breaks = line.wrap_boundaries().iter().filter_map(|at| {
-            let glyph = line.runs().get(at.run_ix)?.glyphs.get(at.glyph_ix)?;
-            Some(glyph.position.x)
-        });
-        for end in breaks.chain([line.unwrapped_layout.width]) {
-            last = end - from;
-            longest = longest.max(last);
-            from = end;
-            count += 1;
-        }
-    }
-    Measured { longest: longest / unit, last: last / unit, lines: count }
-}
+/// Room between the last thing in a bubble and the reactions on its edge.
+const EDGE_CLEARANCE: f32 = 4.0;
 
 impl Workspace {
     /// The row at `place` of the list, `width` points wide.
@@ -127,11 +85,15 @@ impl Workspace {
                 continued: next.is_some_and(|other| same_message_cluster(msg, other, thread.is_group)),
                 latest: self.chat.latest_outgoing.is_some_and(|index| row.messages.contains(&index)),
                 width,
-                others: (first + 1, last + 1),
+                first,
+                end: last + 1,
             };
             let card = has_card(msg);
             let gap = self.settings.read(cx).conversation_density.message_gap(shape.continued, card);
-            div().w_full().pb(pt(gap)).child(self.message_bubble(place, thread, msg, shape, window, cx))
+            // Names the parts of this bubble apart from those of the others.
+            let bubble =
+                window.with_id(("bubble", place), |window| self.message_bubble(place, thread, msg, shape, window, cx));
+            div().w_full().pb(pt(gap)).child(bubble)
         };
         Some(div().w_full().children(divider).child(content))
     }
@@ -146,89 +108,206 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Div {
         let out = msg.is_outgoing;
-        let density = self.settings.read(cx).conversation_density;
-        let pal = bubble_palette(out, cx);
-        let (pad_x, _) = density.bubble_padding();
+        let settings = self.settings.read(cx);
+        let density = settings.conversation_density;
+        let options = MdOptions { enabled: settings.render_markdown, zalo_bold: settings.zalo_single_star_bold };
+        let (pad_x, pad_y) = density.bubble_padding();
         let widest = (max_width(shape.width) - 24.0).max(90.0);
-        let body = Body::of(msg);
-        let text = match body.glyph {
-            Some(_) => format!("{}  {}", lucide::BAN, body.text),
-            None => {
-                let photos = thread.messages.get(shape.others.0..shape.others.1).unwrap_or_default();
-                let texts = std::iter::once(body.text).chain(photos.iter().map(|photo| Body::of(photo).text));
-                nfc(&texts.collect::<Vec<_>>().join("\n")).into_owned()
-            }
-        };
-        let size = measure(&text, MEASURE_SIZE, widest, window);
+        let missing = Self::missing(cx);
 
-        let time = shows_time(msg, shape.continued, shape.latest, has_card(msg));
+        let mut content = Content::of(msg);
+        let mut sticker = None;
+        if let Content::Sticker(key, url) = &content {
+            match pictures::picture(key.clone(), url, cx) {
+                Shown::Ready(picture) => sticker = Some(picture),
+                Shown::Waiting => {}
+                Shown::Missing => content = Content::Text,
+            }
+        }
+        let is_sticker = matches!(content, Content::Sticker(..));
+        let is_call = matches!(content, Content::Call(_));
+        let gone = matches!(content, Content::Gone(_));
+        let card = match content {
+            Content::Call(_) | Content::Contact(_) | Content::Link(_) => true,
+            Content::Text => has_card(msg),
+            Content::Gone(_) | Content::Sticker(..) => false,
+        };
+        // Bare content stands on the background of the conversation, a call on a card of its own.
+        let pal = if is_sticker || is_call { palette(cx) } else { bubble_palette(out, cx) };
+        let (ink, meta) =
+            if out { (pal.bubble_out_text, pal.bubble_out_meta) } else { (pal.bubble_in_text, pal.bubble_in_meta) };
+        let kept = kept_after_recall(msg);
+        let quoted = self.chat.quoted.get(&shape.first).and_then(|index| thread.messages.get(*index));
+        let quote = Quote::of(msg, quoted, cx);
+        let quote_width = quote.as_ref().map_or(0.0, |quote| quote.width(widest, window));
+        let reactions = Reactions::of(msg);
+        let on_edge = !card && !is_sticker;
+
+        let time = shows_time(msg, shape.continued, shape.latest, card);
         let unsettled =
             matches!(msg.delivery, DeliveryState::Pending | DeliveryState::Failed | DeliveryState::DeliveryUnknown);
-        let note = (time || (out && unsettled)).then(|| time_note(msg, shape.latest, &pal));
+        let note =
+            ((time || (out && unsettled)) && !is_call && !is_sticker).then(|| time_note(msg, shape.latest, &pal));
         let caption = type_scale::size(TextRole::Caption);
-        let note_width =
-            note.as_ref().map_or(0.0, |(note, _)| text_width(note.clone(), caption, window).ceil() + TIME_GAP);
-        let beside = Some(size.last + note_width).filter(|width| *width <= widest);
+        let note_width = note.as_ref().map(|(note, _)| text_width(note.clone(), caption, window).ceil() + TIME_GAP);
 
         let named = sender_is_name(msg);
         let (fallback, picture) = sender_fallback(msg, thread, &self.chat.members);
         let sender = if named { msg.sender.as_str() } else { fallback };
         let shows_sender = !out && !shape.continues && thread.is_group && named;
         let label = truncate_chars(&msg.sender, 22).into_owned();
-        let sender_width =
-            if shows_sender { text_width(label.clone(), type_scale::size(TextRole::Label), window) + 8.0 } else { 0.0 };
-        let least = if time && shape.latest && out { 96.0 } else { 44.0 };
-        let content = size.longest.max(beside.unwrap_or(0.0)).max(sender_width).max(least).min(widest).ceil() + 4.0;
-        let content = content.max(if body.kept { 160.0 } else { 0.0 }).min(widest);
-        let left = if out { 0.0 } else { AVATAR + AVATAR_GAP };
-        let content = content.min((shape.width - left - 2.0 * pad_x - 16.0).max(120.0));
+        // An album is one bubble with a line per photo.
+        let photos = thread.messages.get(shape.first + 1..shape.end).unwrap_or_default();
+        let whole = |shown: fn(&str) -> String| {
+            let texts = std::iter::once(msg).chain(photos).map(|msg| shown(&msg.text));
+            texts.collect::<Vec<_>>().join("\n")
+        };
 
-        let missing = Self::missing(cx);
+        let inside = match &content {
+            Content::Sticker(..) => STICKER,
+            Content::Call(_) => call_width(widest),
+            Content::Contact(_) => contact_width(widest),
+            Content::Link(link) => link_width(link, msg, widest, window, cx),
+            Content::Text | Content::Gone(_) => {
+                let text = match content {
+                    Content::Gone(text) => format!("{}  {text}", lucide::BAN),
+                    _ => strip_markdown_syntax_for_width(&nfc(&whole(|text| without_recall_mark(text).to_owned()))),
+                };
+                let size = measure(&text, MEASURE_SIZE, widest, window);
+                let beside = Some(size.last + note_width.unwrap_or(0.0)).filter(|width| *width <= widest);
+                let name = type_scale::size(TextRole::Label);
+                let name = if shows_sender { text_width(label.clone(), name, window) + 8.0 } else { 0.0 };
+                let marks = reactions.as_ref().filter(|_| on_edge).map_or(0.0, |marks| marks.width(window));
+                let least = if time && shape.latest && out { 96.0 } else { 44.0 };
+                // A time that does not fit beside the text still needs a row as wide as itself.
+                let alone = note_width.map_or(0.0, |width| width - TIME_GAP);
+                let text = size.longest.max(beside.unwrap_or(alone));
+                text.max(quote_width).max(name).max(marks).max(least).min(widest).ceil() + 4.0
+            }
+        };
+        let inside = inside.max(if kept { 160.0 } else { 0.0 }).max(quote_width).min(widest);
+        let left = if out { 0.0 } else { AVATAR + AVATAR_GAP };
+        let pad_x = if is_sticker { 2.0 } else { pad_x };
+        let inside = inside.min((shape.width - left - 2.0 * pad_x - 16.0).max(120.0));
+        let inner = if is_sticker { inside } else { inside + 2.0 };
+
         let head = shows_sender.then(|| {
-            Press::new(("sender", place), format!("Xem thông tin {sender}"))
+            Press::new("sender", format!("Xem thông tin {sender}"))
                 .tooltip(Some(format!("Xem thông tin {sender}").into()))
-                .on_click(Some(missing))
+                .on_click(Some(missing.clone()))
                 .render(window, cx)
                 .self_start()
                 .mb(pt(2.0))
                 .whitespace_nowrap()
                 .role_text(TextRole::Label)
                 .text_color(solid(avatar::color(sender, false)))
-                .child(label)
+                .child(written(label))
         });
-        let gone = body.glyph.is_some();
-        // The text as it will be drawn, which can break elsewhere than when it was measured.
-        let inner = content + 2.0;
-        let drawn = measure(&text, type_scale::size(TextRole::Body), inner, window);
-        let time_place = if gone {
-            TimePlace::Foot
-        } else if drawn.last + note_width <= inner {
-            TimePlace::Beside
-        } else {
-            TimePlace::Below
+        let quote = quote.map(|quote| quote.draw(&pal, out, missing.clone(), window, cx));
+
+        let source = without_recall_mark(&msg.text);
+        let rich = RichText { pal: &pal, ink, options, names: mention_names(msg, source), on_person: missing.clone() };
+        let rows = |rows: Vec<AnyElement>| div().w_full().flex().flex_col().gap(pt(GAP)).children(rows);
+        let mut time_place = TimePlace::Foot;
+        let body = match &content {
+            Content::Gone(text) => div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(pt(4.0))
+                .italic()
+                .text_color(pal.text_secondary)
+                .child(icon(lucide::BAN, type_scale::size(TextRole::Body)))
+                .child((*text).to_owned()),
+            Content::Sticker(..) => {
+                let frame = div().size(pt(STICKER));
+                frame.children(sticker.map(|picture| img(picture).size_full()))
+            }
+            Content::Call(call) => call_card(call, &msg.time, inner, missing.clone(), window, cx),
+            Content::Contact(contact) => contact_card(contact, msg, &pal, cx),
+            Content::Link(link) => {
+                let caption = (!link.caption.is_empty() && link.caption != link.url).then(|| {
+                    let caption = text_emoticons_to_emoji(&link.caption);
+                    rows(rich.draw(&caption, inner, None, window, cx).0).pb(pt(GAP + 4.0))
+                });
+                let link = link_card(link, msg, inner, (ink, meta, pal.link_text), window, cx);
+                div().w_full().flex().flex_col().children(caption).child(link)
+            }
+            Content::Text => {
+                let (lines, place) = rich.draw(&whole(shown_text), inner, note_width, window, cx);
+                time_place = place;
+                rows(lines)
+            }
         };
-        // egui centers a line with a time in a taller row.
-        let lowered = time_place == TimePlace::Beside && note.is_some() && drawn.lines == 1;
-        let words = div()
-            .w_full()
-            .when(lowered, |el| el.pt(pt(3.0)))
-            .when(gone, |el| el.flex().items_center().gap(pt(4.0)).italic().text_color(pal.text_secondary))
-            .children(body.glyph.map(|glyph| icon(glyph, type_scale::size(TextRole::Body))))
-            .child(if gone { body.text.to_owned() } else { text });
-        let time = note.map(|(note, color)| time_line(note, color, time_place, out));
-        let status = spoken_status(msg, shape.latest);
+        let safe = (!gone && !is_sticker && !is_call && is_end_to_end(msg)).then(|| {
+            let size = type_scale::size(TextRole::Label);
+            let line = div().flex().items_center().gap(pt(size * 0.3)).pb(pt(GAP + 2.0));
+            let line = line.role_text(TextRole::Label).text_color(meta).child(icon(lucide::LOCK, size));
+            line.child("Mã hóa đầu cuối")
+        });
+        let foot = if card { GAP + 8.0 } else { GAP + 3.5 };
+        let has_time = note.is_some();
+        let time = note.map(|(note, color)| time_line(note, color, time_place, foot, msg));
+        let (time_beside, time_foot) = if time_place == TimePlace::Foot { (None, time) } else { (time, None) };
+        let translated = translation(msg, &pal);
+        let (marks, edge_marks) = if on_edge { (None, reactions) } else { (reactions, None) };
+        let marks = marks.map(|marks| marks.draw(&pal, missing.clone(), window, cx).pt(pt(GAP + 3.0)));
+        let unsent = (out && can_retry(msg)).then(|| unsent_actions(&pal, missing.clone(), window, cx));
+        let left = thread
+            .vanish
+            .as_ref()
+            .filter(|_| !gone)
+            .and_then(|vanish| vanish.remaining_ms(normalize_ts_ms(msg.ts), crate::login::unix_now() * 1000));
+        let left = vanish_badge_label(left).map(|left| {
+            let apart = if has_time { GAP + 1.0 } else { GAP };
+            let color = if out { pal.text_muted } else { meta };
+            div().pt(pt(apart)).role_text(TextRole::Caption).italic().text_color(color).child(left)
+        });
+
+        let status = if is_call { None } else { spoken_status(msg, shape.latest) };
         let name = spoken_label(msg, thread.is_group, &thread.name, status);
-        let bubble = bubble(out, shape.continues, density, window, cx)
+        let hangs = edge_marks.is_some();
+        let frame = if is_sticker {
+            div().flex().flex_col().p(pt(pad_x))
+        } else {
+            let frame = bubble(out, shape.continues, density, window, cx);
+            frame.when(is_call, |el| {
+                let edge = 1.0;
+                el.px(pt(pad_x - edge))
+                    .py(pt(pad_y.max(10.0) - edge))
+                    .bg(pal.bg_elevated)
+                    .border(pt(edge))
+                    .border_color(pal.border)
+            })
+        };
+        let frame = frame
+            .w(pt(inner + 2.0 * pad_x))
+            .when(kept && !is_sticker, |el| el.border(pt(1.2)).border_color(pal.warning))
+            .when(hangs, |el| el.pb(pt(pad_y + GAP + EDGE_CLEARANCE)))
+            .children(head)
+            .children(quote)
+            .children(safe)
+            .when(kept && !is_sticker && !is_call, |el| el.child(kept_badge(cx)))
+            .child(body)
+            .children(time_beside)
+            .children(translated)
+            .children(marks)
+            .children(time_foot)
+            .children(unsent)
+            .children(left);
+        let edge_marks = edge_marks.map(|marks| {
+            let marks = marks.draw(&palette(cx), missing, window, cx);
+            marks.absolute().right(pt(10.0)).bottom(pt(-Reactions::OVERHANG))
+        });
+        let bubble = div()
             .id(("bubble", place))
             .role(Role::ListItem)
             .aria_label(name)
+            .relative()
             .flex_none()
-            .w(pt(inner + 2.0 * pad_x))
-            .when(body.kept, |el| el.border(pt(1.2)).border_color(pal.warning))
-            .children(head)
-            .when(body.kept, |el| el.child(kept_badge(cx)))
-            .child(words)
-            .children(time);
+            .when(hangs, |el| el.mb(pt(Reactions::OVERHANG)))
+            .child(frame)
+            .children(edge_marks);
 
         let line = div().w_full().flex().items_start();
         if out {
@@ -250,28 +329,24 @@ struct BubbleShape {
     latest: bool,
     /// Width of the row.
     width: f32,
-    /// First and end place of the other messages in the row, the photos of an album.
-    others: (usize, usize),
+    /// Places of the first message in the row and of the one after its last.
+    first: usize,
+    end: usize,
 }
 
-/// Where a bubble shows its time.
-#[derive(Clone, Copy, PartialEq)]
-enum TimePlace {
-    /// Over the free end of the last line.
-    Beside,
-    /// On a line of its own.
-    Below,
-    /// Apart from a text that stands for a message that is gone.
-    Foot,
-}
-
-fn time_line(note: String, color: Hsla, place: TimePlace, out: bool) -> Div {
+/// `foot`: space above a time that stands apart.
+fn time_line(note: String, color: Hsla, place: TimePlace, foot: f32, msg: &ChatMessage) -> Div {
+    const EDITED: &str = "Tin này đã được sửa (thu hồi + gửi lại). Mở menu chuột phải → Xem lịch sử sửa.";
+    let out = msg.is_outgoing;
     let role = if place == TimePlace::Foot && out { TextRole::Label } else { TextRole::Caption };
-    let line = div().whitespace_nowrap().role_text(role).text_color(color).child(note);
+    let line = div().whitespace_nowrap().role_text(role).text_color(color).child(note).id("time");
+    let line = line.when(out && msg.edited, |el| {
+        el.tooltip(|_, cx| tooltip::card(|_| div().max_w(pt(420.0)).child(EDITED).into_any_element(), cx))
+    });
     match place {
         TimePlace::Beside => div().relative().w_full().h_0().child(line.absolute().right_0().bottom(pt(2.0))),
-        TimePlace::Below => div().w_full().flex().justify_end().pt(pt(6.0)).child(line),
-        TimePlace::Foot => div().w_full().flex().when(out, |el| el.justify_end()).pt(pt(9.5)).child(line),
+        TimePlace::Below => div().w_full().flex().justify_end().pt(pt(GAP)).child(line),
+        TimePlace::Foot => div().w_full().flex().pt(pt(foot)).child(line),
     }
 }
 
@@ -311,5 +386,5 @@ fn notice(msg: &ChatMessage, width: f32, cx: &Context<Workspace>) -> impl IntoEl
         .role_text(TextRole::Label)
         .text_color(pal.text_secondary)
         .child(icon(lucide::SPARKLES, type_scale::size(TextRole::Label)).mt(pt(1.5)))
-        .child(div().min_w_0().child(msg.text.trim().to_owned()))
+        .child(div().min_w_0().child(written(msg.text.trim().to_owned())))
 }

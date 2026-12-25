@@ -79,6 +79,11 @@ pub fn service(key: &str) -> Option<&'static str> {
         .map(|(_, v)| *v)
 }
 
+/// Picture of the sticker `id`, 130 pixels wide.
+pub fn sticker_picture(id: u64) -> String {
+    format!("https://api.zaloapp.com/api/emoticon/sticker/webpc?eid={id}&size=130")
+}
+
 /// Trusted Zalo domain suffixes eligible for authenticated downloads and cookie attachment.
 const TRUSTED_ZALO_SUFFIXES: &[&str] = &["zalo.me", "zdn.vn", "zadn.vn", "zaloapp.com"];
 

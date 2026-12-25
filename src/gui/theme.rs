@@ -996,18 +996,6 @@ pub const MORE_REACTIONS: [(&str, &str); 18] = [
     ("🎁", "Quà tặng"),
 ];
 
-pub fn emoji_to_tex_key(emoji: &str) -> &'static str {
-    match emoji.trim() {
-        "👍" | "/-strong" => "like",
-        "❤️" | "❤" | "/-heart" => "heart",
-        "😆" | ":>" => "smile",
-        "😮" | ":o" => "surprised",
-        "😢" | ":-((" => "cry",
-        "😠" | ":-h" => "rage",
-        _ => "",
-    }
-}
-
 /// Decode the embedded 256x256 RGBA application icon for the OS window/taskbar (`ViewportBuilder::with_icon`).
 pub fn load_app_icon() -> Option<egui::IconData> {
     let img = image::load_from_memory(APP_ICON_PNG).ok()?.into_rgba8();
@@ -1188,19 +1176,8 @@ fn load_logo_texture(ctx: &egui::Context, png: &[u8], name: &str) -> Option<Text
 }
 
 pub(super) fn load_default_emoji_textures(ctx: &egui::Context) -> HashMap<String, TextureHandle> {
-    let raw: [(&str, &[u8]); 6] = [
-        ("like", include_bytes!("../assets/emojis/like.png")),
-        ("heart", include_bytes!("../assets/emojis/heart.png")),
-        ("smile", include_bytes!("../assets/emojis/smile.png")),
-        (
-            "surprised",
-            include_bytes!("../assets/emojis/surprised.png"),
-        ),
-        ("cry", include_bytes!("../assets/emojis/cry.png")),
-        ("rage", include_bytes!("../assets/emojis/rage.png")),
-    ];
     let mut map = HashMap::new();
-    for (name, bytes) in raw {
+    for (name, bytes) in crate::ui_core::reaction_pictures::PICTURES {
         if let Ok(img) = image::load_from_memory(bytes) {
             let rgba = img.to_rgba8();
             let (w, h) = rgba.dimensions();

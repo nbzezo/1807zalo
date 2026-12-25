@@ -11,7 +11,7 @@ use super::workspace::Workspace;
 use crate::app_core::model::inbox::is_hidden;
 use crate::gpui_ui::components::field::TextField;
 use crate::gpui_ui::components::press::Press;
-use crate::gpui_ui::text::TextRoleExt;
+use crate::gpui_ui::text::{written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, view_size, window_shadow};
 use crate::text_norm::truncate_chars;
 use crate::ui_core::navigation::{quick_switch_matches, QUICK_SWITCH_HINT, QUICK_SWITCH_LIMIT, QUICK_SWITCH_TITLE};
@@ -129,7 +129,7 @@ impl Render for QuickSwitch {
                 .text_color(ink.text_primary)
                 .when(selected, |el| el.aria_selected(true).bg(pal.bg_hover))
                 .hover(|style| style.bg(pal.bg_hover))
-                .child(div().flex_1().min_w_0().truncate().child(truncate_chars(&hit.name, 40).into_owned()))
+                .child(div().flex_1().min_w_0().truncate().child(written(truncate_chars(&hit.name, 40).into_owned())))
                 .when(hit.is_group, |el| el.child(kind));
             rows.push(row);
         }

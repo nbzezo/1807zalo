@@ -12,7 +12,7 @@ use crate::chat::Thread;
 use crate::gpui_ui::components::avatar::{corner_pill, dot_at, heart_pill, photo, pill};
 use crate::gpui_ui::components::paint::pencil_icon;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
-use crate::gpui_ui::text::{icon, sign, text_width, TextRoleExt};
+use crate::gpui_ui::text::{icon, sign, text_width, written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, solid, white};
 use crate::labels::Label;
 use crate::login::unix_now;
@@ -193,7 +193,7 @@ impl Workspace {
             .right(pt(reserved_right(time_width, pinned, silent)))
             .truncate()
             .text_color(name_ink)
-            .child(nfc(&thread.name).into_owned());
+            .child(written(nfc(&thread.name).into_owned()));
         let group = thread.is_group.then(|| {
             let place = div().absolute().left(pt(65.0 - 6.25)).top(pt(top + 19.5 - 6.25));
             place.text_color(row_pal.primary).child(icon(lucide::USERS, 12.5))
@@ -247,7 +247,7 @@ impl Workspace {
             .right(pt(taken + if drafted { 48.0 } else { 0.0 } + 14.0))
             .truncate()
             .text_color(ink)
-            .child(one_line(&preview));
+            .child(written(one_line(&preview)));
         content.push(snippet);
         if drafted {
             let right = 8.0 + taken + if taken > 0.0 { 4.0 } else { 0.0 };
@@ -343,7 +343,7 @@ impl Workspace {
         let clock = line(TextRole::Caption, 10.0).right(pt(10.0)).text_color(pal.text_muted);
         let found = line(TextRole::Caption, 28.0).left(pt(50.0)).text_color(pal.primary_hover);
         let content = [
-            title.child(truncate_chars(thread_name, 20).into_owned()),
+            title.child(written(truncate_chars(thread_name, 20).into_owned())),
             clock.child(time.clone()),
             found.child(one_line(&truncate_chars(text, 30))),
         ];
