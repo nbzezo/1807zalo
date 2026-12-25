@@ -1482,7 +1482,8 @@ pub fn server_message_id(message: &ChatMessage) -> Option<String> {
     }
 }
 
-fn client_message_id(message: &ChatMessage) -> Option<String> {
+/// The sender's `cliMsgId` of `message`; `None` when missing or contradictory.
+pub(crate) fn client_message_id(message: &ChatMessage) -> Option<String> {
     let wire = wire_identity(message.wire_ref.client_id.as_ref());
     if message.client_message_id.trim().is_empty() || message.client_message_id == "0" {
         wire
@@ -12856,7 +12857,7 @@ pub async fn send_seen_v2(
     s: &Session,
     thread_id: &str,
     is_group: bool,
-    last_msg_id: &str,
+    target: &crate::seen_receipt::SeenTarget,
 ) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
@@ -12870,33 +12871,14 @@ pub async fn send_seen_v2(
         .trim_start_matches('G')
         .trim_start_matches('u')
         .trim();
-    if clean.is_empty() || last_msg_id.trim().is_empty() {
+    if clean.is_empty() || target.msg_id.trim().is_empty() {
         return Ok(json!({"error_code": 0, "data": {}}));
     }
-    let (endpoint, path, body) = if is_group {
-        (
-            "group",
-            "/api/group/seenv2",
-            json!({
-                "msgInfos": json!({
-                    "data": [{ "gmi": last_msg_id, "cmi": last_msg_id }],
-                    "grid": clean,
-                }).to_string(),
-                "imei": s.imei,
-            }),
-        )
+    let body = crate::seen_receipt::body(clean, is_group, target, &s.imei);
+    let (endpoint, path) = if is_group {
+        ("group", "/api/group/seenv2")
     } else {
-        (
-            "chat",
-            "/api/message/seenv2",
-            json!({
-                "msgInfos": json!({
-                    "data": [{ "gmi": last_msg_id, "cmi": last_msg_id }],
-                    "senderId": clean,
-                }).to_string(),
-                "imei": s.imei,
-            }),
-        )
+        ("chat", "/api/message/seenv2")
     };
     s.call_post_payload_at(endpoint, path, &body).await
 }

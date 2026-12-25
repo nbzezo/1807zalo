@@ -4445,6 +4445,49 @@ impl MessageStore {
             .map_err(Into::into)
     }
 
+    /// Wire identity for a "seen" receipt in `thread_id`: the incoming message `msg_id`, or the
+    /// newest incoming one with a numeric server id. `None` when no such message is stored.
+    ///
+    /// # Errors
+    /// Returns an error if the query fails.
+    pub fn seen_target(
+        &self,
+        thread_id: &str,
+        msg_id: Option<&str>,
+    ) -> Result<Option<crate::seen_receipt::SeenTarget>> {
+        self.conn
+            .query_row(
+                "SELECT msg_id, COALESCE(cli_msg_id, ''), COALESCE(sender_id, ''),
+                        COALESCE(raw_json, ''), COALESCE(ts, 0)
+                 FROM messages
+                 WHERE thread_id = ?1 AND is_outgoing = 0 AND msg_id != ''
+                   AND msg_id NOT GLOB '*[^0-9]*' AND (?2 IS NULL OR msg_id = ?2)
+                   AND COALESCE(msg_type, '') != 'chat.system'
+                 ORDER BY ts DESC, length(msg_id) DESC, msg_id DESC
+                 LIMIT 1",
+                params![thread_id, msg_id],
+                |r| {
+                    let (mut cli, sender): (String, String) = (r.get(1)?, r.get(2)?);
+                    if cli.is_empty() {
+                        cli = extract_cli_msg_id(&r.get::<_, String>(3)?);
+                    }
+                    let ts = r.get::<_, i64>(4)?;
+                    if cli.is_empty() && ts > 0 {
+                        cli = ts.to_string();
+                    }
+                    let numeric = !sender.is_empty() && sender.bytes().all(|b| b.is_ascii_digit());
+                    Ok(crate::seen_receipt::SeenTarget {
+                        msg_id: r.get(0)?,
+                        cli_msg_id: cli,
+                        sender_id: if numeric { sender } else { String::new() },
+                        msg_type: String::new(),
+                    })
+                },
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
     /// Lưu cấu hình vanish 1 thread vào bảng phụ `thread_vanish` (persist + load restart).
     pub fn upsert_thread_vanish(
         &mut self,

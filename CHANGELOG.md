@@ -5,6 +5,10 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 ## [Unreleased]
 
+### Sửa lỗi
+
+- **Đã đọc trên ứng dụng nhưng điện thoại vẫn báo chưa đọc**: Ứng dụng nay báo "đã xem" lên Zalo cho cả tin đến khi hội thoại đang mở, và khi mở hội thoại từ phím tắt, thông báo hay tìm kiếm; trước đây chỉ báo khi bấm vào danh sách. Xác nhận cũng gửi đúng mã tin và được gửi lại khi lỗi. Nếu bật **Không gửi trạng thái "Đã xem"** thì điện thoại vẫn giữ trạng thái chưa đọc.
+
 ## [0.28.1] - 2026-12-24
 
 ### Sửa lỗi

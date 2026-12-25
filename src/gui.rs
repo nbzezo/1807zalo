@@ -7057,6 +7057,41 @@ impl ZaloGuiApp {
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
     }
 
+    /// Tell the server the open conversation was read, once per newest incoming message, so the
+    /// phone drops its unread badge too. Checked every frame rather than on click: a thread is
+    /// also opened from shortcuts, notifications and search, and messages arrive while it is open.
+    fn send_seen_for_active_thread(&mut self, ctx: &egui::Context) {
+        if self.settings.block_seen || self.page != Page::Messages || !self.effective_window_focused(ctx) {
+            return;
+        }
+        let Some(t) = self.acct.thread_data.threads.get(self.acct.thread_data.selected_thread_index) else {
+            return;
+        };
+        if self.is_thread_hidden_locked(&t.id, t.presentation.hidden) {
+            return;
+        }
+        let Some(target) = crate::seen_receipt::target(&t.messages) else {
+            return;
+        };
+        let sent = self.acct.thread_data.seen_sent.get(&t.id).map(String::as_str);
+        if !crate::seen_receipt::is_newer(&target.msg_id, sent) {
+            return;
+        }
+        let (thread_id, is_group, msg_id) = (t.id.clone(), t.is_group, target.msg_id.clone());
+        let queued = WORKER_TX.get().is_some_and(|tx| {
+            tx.send(WorkerCmd::SendSeen {
+                origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
+                thread_id: thread_id.clone(),
+                is_group,
+                target,
+            })
+            .is_ok()
+        });
+        if queued {
+            self.acct.thread_data.seen_sent.insert(thread_id, msg_id);
+        }
+    }
+
     /// Drops any pending non-call texture uploads and unblocks their keys in `loading_stickers`.
     fn clear_pending_texture_uploads(&mut self) {
         while let Some((key, _)) = self.pending_texture_uploads.pop_front() {
@@ -11258,6 +11293,7 @@ impl ZaloGuiApp {
             self.render_toast_overlay(ctx, &pal);
         } else {
             self.mark_active_thread_read_if_focused(ctx);
+            self.send_seen_for_active_thread(ctx);
             self.handle_overlay_escape(ctx);
             self.render_app_lock_setup_modal(ctx, &pal);
             self.handle_navigation_shortcuts(ctx);

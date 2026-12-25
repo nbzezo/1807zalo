@@ -3275,24 +3275,6 @@ impl ZaloGuiApp {
                                 );
                             }
                         }
-                        if !self.settings.block_seen {
-                            let last_mid = self
-                                .acct.thread_data.threads
-                                .get(resolved_idx)
-                                .and_then(|t| t.messages.last())
-                                .map(|m| m.id.clone())
-                                .unwrap_or_default();
-                            if !last_mid.is_empty() {
-                                if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::SendSeen {
-                                        origin: crate::account_manager::AccountStamp::new(self.user_uin.clone(), self.active_account_epoch),
-                                        thread_id: tid.clone(),
-                                        is_group,
-                                        last_msg_id: last_mid,
-                                    });
-                                }
-                            }
-                        }
                         let current_len = self
                             .acct.thread_data.threads
                             .get(resolved_idx)
