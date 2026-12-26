@@ -676,3 +676,7 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Trạng thái: **đã sửa** 26/12/2026. Người dùng tự kết thúc thì giao diện đã biết, nên không báo lại lần nữa.
 - [x] **Đăng xuất khi đang gọi thì đầu bên kia không được báo, và cửa sổ cuộc gọi còn lại** (ghi 26/12/2026, S9.1)
   - Trạng thái: **đã sửa** 26/12/2026. Kết thúc cuộc gọi trước rồi mới bỏ phiên đăng nhập. Chưa thử với cuộc gọi thật.
+- [ ] **Dò micro và camera nhiều lần có thể làm sập ứng dụng trên Windows** (ghi 26/12/2026, S9.1)
+  - Phát hiện: bộ test cửa sổ cuộc gọi sập trên máy kiểm tra Windows. Chưa gặp trong ứng dụng thật, vì cửa sổ chính thường giữ sẵn COM.
+  - Nguyên nhân (theo mã, chưa tái hiện riêng): thư viện âm thanh giữ một đối tượng COM sau khi luồng tạo ra nó đã kết thúc và COM bị gỡ.
+  - Trạng thái: **đã viết phần sửa** cho cả hai giao diện, chờ CI trên Windows xác nhận.

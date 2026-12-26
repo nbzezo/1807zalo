@@ -390,9 +390,32 @@ pub fn is_ffmpeg_available() -> bool {
     }
     ok
 }
+
+/// Keep COM loaded until the app ends. cpal shares one COM object between all threads but only
+/// loads COM on the thread that made it, so a scan would use freed memory once that thread is gone.
+#[cfg(target_os = "windows")]
+fn keep_com_loaded() {
+    static KEPT: std::sync::Once = std::sync::Once::new();
+    KEPT.call_once(|| {
+        let mut cookie = std::ptr::null_mut();
+        // SAFETY: The cookie is only written during the call, and is given up on purpose.
+        let result = unsafe { windows_sys::Win32::System::Com::CoIncrementMTAUsage(&mut cookie) };
+        if result < 0 {
+            crate::logger::log_error("media", &format!("COM cannot be kept loaded: {result:#x}"));
+        }
+    });
+}
+
+/// The audio devices of the system. Use this instead of asking cpal itself.
+pub(crate) fn audio_host() -> cpal::Host {
+    #[cfg(target_os = "windows")]
+    keep_com_loaded();
+    cpal::default_host()
+}
+
 fn probe_media_devices_sync() -> (Vec<String>, Vec<String>) {
     let mut mics = Vec::new();
-    let host = cpal::default_host();
+    let host = audio_host();
     if let Ok(devs) = host.input_devices() {
         for d in devs {
             if let Ok(name) = d.name() {
@@ -444,7 +467,7 @@ pub fn list_media_devices_nonblocking(refresh: bool) -> (Vec<String>, Vec<String
     {
         let spawned = std::thread::Builder::new()
             .name("media-device-scan".into())
-            .spawn(|| {
+            .spawn(move || {
                 struct ScanResetGuard;
                 impl Drop for ScanResetGuard {
                     fn drop(&mut self) {
@@ -452,6 +475,10 @@ pub fn list_media_devices_nonblocking(refresh: bool) -> (Vec<String>, Vec<String
                     }
                 }
                 let _guard = ScanResetGuard;
+                let found_meanwhile = || CACHED_DEVICES.lock().is_ok_and(|g| g.is_some());
+                if !refresh && found_meanwhile() {
+                    return;
+                }
                 let pair = probe_media_devices_sync();
                 if let Ok(mut g) = CACHED_DEVICES.lock() {
                     *g = Some(pair);
@@ -2558,7 +2585,7 @@ fn run_media_loop(
         );
     }
     let mut primary_video_ingress = ctdozlite_native_video_ingress::ingress::VideoIngress::new();
-    let host = cpal::default_host();
+    let host = audio_host();
     let preferred_mic = selected_mic_device();
     let input_dev = host
         .input_devices()
@@ -3691,7 +3718,7 @@ pub fn play_notification_chime() {
     let tx = CHIME_TX.get_or_init(|| {
         let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
         thread::spawn(move || {
-            let host = cpal::default_host();
+            let host = audio_host();
             while rx.recv().is_ok() {
                 let Some(out_dev) = host.default_output_device() else {
                     continue;

@@ -84,3 +84,12 @@ fn qr_transport_error_redacts_secrets_and_preserves_cause_chain() {
     assert!(formatted.contains("dns error: failed to lookup address"));
     assert!(formatted.contains("Proxy/VPN"));
 }
+
+/// Each scan runs on a thread of its own. On Windows the second one read freed memory.
+#[test]
+fn devices_can_be_looked_for_again_and_again() {
+    for _ in 0..3 {
+        let scan = std::thread::spawn(|| zalo_rust::media::list_media_devices(true));
+        assert!(scan.join().is_ok());
+    }
+}

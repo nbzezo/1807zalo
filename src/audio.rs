@@ -274,7 +274,7 @@ impl VoiceRecorder {
     /// thiết bị bận) trả `Err` message thân thiện để GUI toast — không panic.
     pub fn start() -> Result<Self> {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-        let host = cpal::default_host();
+        let host = crate::media::audio_host();
         let input_dev = host.default_input_device().ok_or_else(|| {
             anyhow::anyhow!("Không tìm thấy micro trên máy. Hãy cắm micro rồi thử lại.")
         })?;
@@ -584,7 +584,7 @@ pub fn encode_mono_aac_16k(
 }
 
 fn run_pass_through(stop: Arc<AtomicBool>) -> Result<()> {
-    let host = cpal::default_host();
+    let host = crate::media::audio_host();
     let input_dev = host
         .default_input_device()
         .ok_or_else(|| anyhow::anyhow!("no default input device"))?;
@@ -649,7 +649,7 @@ fn run_pass_through(stop: Arc<AtomicBool>) -> Result<()> {
 
 /// List available input (microphone) device names.
 pub fn list_input_devices() -> Result<Vec<String>> {
-    let host = cpal::default_host();
+    let host = crate::media::audio_host();
     let mut out = Vec::new();
     for d in host.input_devices()? {
         if let Ok(name) = d.name() {
@@ -661,7 +661,7 @@ pub fn list_input_devices() -> Result<Vec<String>> {
 
 /// List available output (speaker) device names.
 pub fn list_output_devices() -> Result<Vec<String>> {
-    let host = cpal::default_host();
+    let host = crate::media::audio_host();
     let mut out = Vec::new();
     for d in host.output_devices()? {
         if let Ok(name) = d.name() {
