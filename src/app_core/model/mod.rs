@@ -2,6 +2,7 @@
 
 pub mod arrivals;
 pub mod cards;
+pub mod cloud_library;
 pub mod composer;
 pub mod contacts;
 pub mod delivery;

@@ -11,7 +11,7 @@ use gpui::{
 use gpui_component::Selectable;
 
 use super::press::{ClickHandler, Press};
-use crate::gpui_ui::text::{icon, TextRoleExt};
+use crate::gpui_ui::text::{icon, labelled, spoken, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, transparent};
 use crate::ui_core::control_metrics::{CHIP_DOT, CHIP_PAD_X, COMPACT_HEIGHT, ICON_SIZE};
 use crate::ui_core::type_scale::TextRole;
@@ -80,7 +80,7 @@ impl Selectable for Chip {
 impl RenderOnce for Chip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let pal = palette(cx);
-        Press::new(self.id, self.label.clone())
+        Press::new(self.id, spoken(&self.label).to_owned())
             .toggle(Role::Button, self.selected)
             .radius(CHIP_RADIUS)
             .on_click(self.on_click)
@@ -100,7 +100,7 @@ impl RenderOnce for Chip {
                 }
             })
             .children(self.dot.map(|color| dot(CHIP_DOT, color).mr(pt(6.0))))
-            .child(self.label)
+            .child(labelled(self.label))
             .children(self.trailing.map(|glyph| icon(glyph, 12.0).ml(pt(4.0))))
     }
 }

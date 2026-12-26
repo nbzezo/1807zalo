@@ -82,7 +82,7 @@ impl Workspace {
     /// Ask the phone for its messages, or remind it while it is being asked.
     pub fn sync_phone(&mut self, again: bool, cx: &mut Context<Self>) {
         if !again && PHONE_SYNC_RUNNING.load(Ordering::Relaxed) {
-            return cx.emit(WorkspaceEvent::Warned(ALREADY_RUNNING));
+            return cx.emit(WorkspaceEvent::Warned(ALREADY_RUNNING.to_owned()));
         }
         let (origin, threads) = (self.stamp(), self.data.threads.clone());
         let command = if again {
@@ -92,7 +92,7 @@ impl Workspace {
         };
         let sent = WORKER_TX.get().is_some_and(|tx| tx.send(command).is_ok());
         if again && !sent {
-            return cx.emit(WorkspaceEvent::Warned(CANNOT_RESEND));
+            return cx.emit(WorkspaceEvent::Warned(CANNOT_RESEND.to_owned()));
         }
         let told = self.sync.phone.asked(again);
         cx.emit(WorkspaceEvent::Told(told.to_owned()));
@@ -105,7 +105,7 @@ impl Workspace {
             return;
         }
         if RUNNING.load(Ordering::Relaxed) {
-            return cx.emit(WorkspaceEvent::Warned(CHATS_RUNNING));
+            return cx.emit(WorkspaceEvent::Warned(CHATS_RUNNING.to_owned()));
         }
         let threads = server_history(&self.data.threads, &self.account.send2me_id);
         let told = format!("Bắt đầu đồng bộ lịch sử {} hội thoại nhóm/Cloud…", threads.len());
@@ -164,6 +164,7 @@ impl Workspace {
 
     /// Add what was brought in from files, when the list could be read again.
     pub fn imported(&mut self, outcome: HistoryImportOutcome, cx: &mut Context<Self>) {
+        self.library.data.outdated();
         if outcome.refreshed {
             self.data.merge_imported(outcome.threads);
             self.save(super::incoming::Changed::All);

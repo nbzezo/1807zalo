@@ -274,3 +274,8 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Hiện tượng: nay chữ xuống dòng trước nút.
   - Vị trí: `src/app_core/model/feed.rs`, `src/gui/modals.rs`.
   - Trạng thái: **đã sửa** 26/12/2026.
+- [x] **Kho: menu "⋯" có thể làm việc với nhầm mục** (ghi 26/12/2026, S7.4)
+  - Hiện tượng: đang mở menu của một mục mà có tin mới vào Cloud, danh sách đọc lại thì "Mở" hoặc "Xem trong tin nhắn" có thể nhắm vào mục khác.
+  - Nguyên nhân: menu nhớ vị trí của mục trong danh sách thay vì mã tin.
+  - Vị trí: `src/gui/cloud_library.rs`.
+  - Trạng thái: **đã sửa** 26/12/2026.

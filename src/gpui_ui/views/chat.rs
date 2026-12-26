@@ -537,6 +537,11 @@ impl Workspace {
             return column.items_center().child(self.locked_card(cx));
         }
         self.ask_about_peer();
+        if self.settle_library(cx) {
+            self.show_open(window, cx);
+            let header = self.chat_header(width, window, cx);
+            return column.child(header).child(self.render_library(width, window, cx));
+        }
         self.follow_thread(width, window, cx);
         column
             .child(self.chat_header(width, window, cx))
@@ -548,13 +553,18 @@ impl Workspace {
             .child(self.composer(width, window, cx))
     }
 
-    /// Bring the message list up to date with the data and the reader.
-    fn follow_thread(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) {
+    /// The open conversation is on screen.
+    fn show_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.data.selected().map(|thread| thread.id.clone()) else { return };
         if self.chat.shown.0 != id {
             self.open_messages(id, cx);
         }
         self.read_open(window, cx);
+    }
+
+    /// Bring the message list up to date with the data and the reader.
+    fn follow_thread(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_open(window, cx);
         let settings = self.settings.read(cx);
         let look = Look {
             density: settings.conversation_density,
@@ -683,7 +693,7 @@ impl Workspace {
     }
 
     /// Ask for messages before the ones in memory.
-    fn ask_older(&mut self) {
+    pub(super) fn ask_older(&mut self) {
         if !self.stored_only {
             return self.ask_history(true);
         }
@@ -984,7 +994,7 @@ impl Workspace {
             JumpOutcome::Missing => cx.emit(WorkspaceEvent::Told(MISSING_MESSAGE.to_owned())),
             JumpOutcome::Ambiguous => cx.emit(WorkspaceEvent::Told(AMBIGUOUS_MESSAGE.to_owned())),
             JumpOutcome::TooFar { target_ts } => cx.emit(WorkspaceEvent::Told(too_far_message(target_ts))),
-            JumpOutcome::Failed => cx.emit(WorkspaceEvent::Warned(FAILED_MESSAGE)),
+            JumpOutcome::Failed => cx.emit(WorkspaceEvent::Warned(FAILED_MESSAGE.to_owned())),
         }
         cx.notify();
     }

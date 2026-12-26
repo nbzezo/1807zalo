@@ -109,7 +109,9 @@ impl Workspace {
 
     /// Open the search of the conversation, or close it.
     pub fn toggle_chat_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.close_chat_search(cx) && self.shows_messages(cx) {
+        if self.shows_library(cx) && self.shows_messages(cx) {
+            self.focus_library_search(window, cx);
+        } else if !self.close_chat_search(cx) && self.shows_messages(cx) {
             self.open_chat_search("", window, cx);
         }
     }

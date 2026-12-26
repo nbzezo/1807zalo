@@ -162,7 +162,7 @@ impl Workspace {
 
     /// Whether the box is on screen.
     pub(super) fn can_compose(&self, cx: &Context<Self>) -> bool {
-        self.shows_messages(cx) && self.open_chat().is_some() && !self.is_restricted()
+        self.shows_messages(cx) && self.open_chat().is_some() && !self.is_restricted() && !self.shows_library(cx)
     }
 
     pub(super) fn sends_with_ctrl(&self, cx: &App) -> bool {

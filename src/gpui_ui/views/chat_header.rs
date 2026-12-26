@@ -14,7 +14,7 @@ use crate::gpui_ui::components::menu::MenuItem;
 use crate::gpui_ui::components::popup::popover;
 use crate::gpui_ui::components::press::{ClickHandler, Press};
 use crate::gpui_ui::components::segmented::Segmented;
-use crate::gpui_ui::text::{icon, text_width, written, TextRoleExt};
+use crate::gpui_ui::text::{icon, spoken, text_width, written, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, soft_stroke, soft_tint};
 use crate::text_norm::nfc;
 use crate::ui_core::chat_header::{
@@ -105,7 +105,7 @@ impl Workspace {
         let friendship = self.data.friend_status_map.get(&thread.id).copied();
         let peer = Peer::of(thread, &self.account.uin, friendship);
         let calls = !matches!(peer, Peer::Cloud | Peer::System | Peer::Own);
-        let own_cloud = !thread.is_group && !thread.id.is_empty() && thread.id == self.account.send2me_id;
+        let own_cloud = self.cloud_is_open();
         let online = self.data.user_online_map.get(&thread.id);
 
         let (side, gap) = if narrow { (30.0, 2.0) } else { (34.0, 4.0) };
@@ -126,8 +126,9 @@ impl Workspace {
         });
         let label = type_scale::size(TextRole::Label);
         let views_width = views.as_ref().map_or(0.0, |views| {
-            let texts: f32 = views.iter().map(|view| text_width(view.clone(), label, window)).sum();
-            texts + 2.0 * (2.0 * SEGMENT_PAD_X + SEGMENT_TRACK_PAD) + SEGMENT_TRACK_PAD + gap + 6.0
+            let texts: f32 = views.iter().map(|view| text_width(spoken(view).to_owned(), label, window)).sum();
+            let icons = if compact { 0.0 } else { 2.0 * 1.3 * label };
+            texts + icons + 2.0 * (2.0 * SEGMENT_PAD_X + SEGMENT_TRACK_PAD) + SEGMENT_TRACK_PAD + gap + 6.0
         });
         let name = nfc(&thread.name).into_owned();
         let title_width = text_width(name.clone(), type_scale::size(TextRole::Title), window);
@@ -238,9 +239,11 @@ impl Workspace {
         if let Some(views) = views {
             let [messages, library] = views;
             let view = cx.entity();
-            let switch = Segmented::new("cloud-view", false, [(false, messages), (true, library)], move |_, _, cx| {
-                view.update(cx, |_, cx| cx.emit(WorkspaceEvent::Missing))
-            });
+            let shown = self.shows_library(cx);
+            let switch =
+                Segmented::new("cloud-view", shown, [(false, messages), (true, library)], move |shown, _, cx| {
+                    view.update(cx, |view, cx| view.show_library(shown, cx));
+                });
             buttons = buttons.child(div().mr(pt(6.0)).child(switch));
         }
         if !fit.overflowed.is_empty() {

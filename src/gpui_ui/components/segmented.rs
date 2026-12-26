@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use super::press::Press;
-use crate::gpui_ui::text::TextRoleExt;
+use crate::gpui_ui::text::{labelled, spoken, TextRoleExt};
 use crate::gpui_ui::theme::{palette, pt, transparent};
 use crate::ui_core::control_metrics::{COMPACT_HEIGHT, SEGMENT_PAD_X, SEGMENT_TRACK_PAD};
 use crate::ui_core::type_scale::TextRole;
@@ -51,7 +51,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Segmented<T> {
         for (index, (option, label)) in self.options.into_iter().enumerate() {
             let selected = option == self.value;
             let on_change = self.on_change.clone();
-            let segment = Press::new((self.id.clone(), index.to_string()), label.clone())
+            let segment = Press::new((self.id.clone(), index.to_string()), spoken(&label).to_owned())
                 .toggle(Role::Button, selected)
                 .on_click(Some(Rc::new(move |_, window, cx| {
                     if !selected {
@@ -63,7 +63,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Segmented<T> {
                 .px(pt(SEGMENT_PAD_X - 1.0))
                 .border(pt(1.0))
                 .whitespace_nowrap()
-                .child(label);
+                .child(labelled(label));
             track = track.child(if selected {
                 let fill = if pal.is_dark { pal.bg_hover } else { pal.bg_elevated };
                 segment.bg(fill).border_color(pal.border).text_color(pal.text_primary).strong()

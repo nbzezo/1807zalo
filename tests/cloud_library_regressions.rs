@@ -4,7 +4,7 @@
 use zalo_rust::app_core::cloud_items::{ItemKind, OpenTarget};
 use zalo_rust::chat::{ChatMessage, Thread};
 use zalo_rust::cloud_library::{CloudFolders, FolderState, ItemRef, DUPLICATE_NAME};
-use zalo_rust::gui::cloud_library::{
+use zalo_rust::app_core::model::cloud_library::{
     classify, collect_items, day_heading, visible_items, Scope, Sort, ViewQuery,
 };
 use zalo_rust::message_model::MessageKind;

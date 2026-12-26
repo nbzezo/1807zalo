@@ -271,18 +271,22 @@ fn the_page_of_a_link_is_asked_for_once(cx: &mut TestAppContext) {
     assert!(sent(&mut commands, asks).is_empty(), "a page without a picture is not asked for again");
 }
 
+/// Press and let go one key after the other. A button acts when its key is let go.
+fn walk(cx: &mut VisualTestContext, keys: &'static str) {
+    for key in keys.split(' ') {
+        cx.simulate_keystrokes(key);
+        cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() });
+    }
+    cx.run_until_parked();
+}
+
 /// Pick from the menu of the only conversation with the keyboard. Returns what the server is told.
 fn choose(commands: &mut UnboundedReceiver<WorkerCmd>, keys: &'static str, cx: &mut VisualTestContext) -> Vec<String> {
     let row = point(px(330.0), px(206.0));
     cx.simulate_mouse_down(row, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(row, MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
-    for key in keys.split(' ') {
-        cx.simulate_keystrokes(key);
-        // A button acts when its key is let go.
-        cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() });
-    }
-    cx.run_until_parked();
+    walk(cx, keys);
     sent(commands, |command| match command {
         WorkerCmd::PinThread { pin, .. } => Some(format!("pin {pin}")),
         WorkerCmd::MuteThread { mute, duration_sec, .. } => Some(format!("mute {mute} {duration_sec}")),
@@ -972,7 +976,7 @@ fn the_feed_shows_the_posts_and_one_person(cx: &mut TestAppContext) {
     let (posts, _) = feed_permits(&mut commands);
     assert_eq!(posts.len(), 1);
     events.send(GuiEvent::SocialTimelineLoaded(posts[0].clone(), Ok(hanh_and_binh()))).unwrap();
-    cx.run_until_parked();
+    take_events(cx);
     view.read_with(cx, |view, _| {
         assert_eq!(view.listed_posts(), ["Hạnh", "Bình"]);
         assert_eq!(view.listed_friends(), ["Hạnh", "Bình"]);
@@ -996,7 +1000,7 @@ fn the_search_of_the_feed_narrows_friends_and_posts(cx: &mut TestAppContext) {
     view.update(cx, |view, cx| view.open_page(Page::Feed, cx));
     let (posts, _) = feed_permits(&mut commands);
     events.send(GuiEvent::SocialTimelineLoaded(posts[0].clone(), Ok(hanh_and_binh()))).unwrap();
-    cx.run_until_parked();
+    take_events(cx);
     let query = view.read_with(cx, |view, _| view.feed_query().clone());
     cx.update(|window, cx| query.update(cx, |field, cx| field.set_value("binh", window, cx)));
     cx.run_until_parked();
@@ -1021,7 +1025,7 @@ fn the_feed_is_dropped_when_it_is_switched_off_or_the_account_changes(cx: &mut T
         view.update(cx, leave);
         assert!(posts[0].is_cancelled());
         events.send(GuiEvent::SocialTimelineLoaded(posts[0].clone(), Ok(hanh_and_binh()))).unwrap();
-        cx.run_until_parked();
+        take_events(cx);
         view.read_with(cx, |view, _| {
             assert_eq!(view.page(), Page::Messages);
             assert!(view.listed_posts().is_empty());
@@ -1039,14 +1043,14 @@ fn locking_the_hidden_conversations_takes_the_person_off_the_feed(cx: &mut TestA
     let hanh = Thread { id: "501".into(), name: "Hạnh".into(), messages: vec![incoming("77")], ..Thread::default() };
     let epoch = account_epoch();
     events.send(GuiEvent::LiveThreadsUpdated { account: UIN.into(), epoch, threads: vec![hanh] }).unwrap();
-    cx.run_until_parked();
+    take_events(cx);
     view.update(cx, |view, cx| {
         view.unlock_thread("501".into(), cx);
         view.open_page(Page::Feed, cx);
     });
     let (posts, _) = feed_permits(&mut commands);
     events.send(GuiEvent::SocialTimelineLoaded(posts[0].clone(), Ok(hanh_and_binh()))).unwrap();
-    cx.run_until_parked();
+    take_events(cx);
     cx.simulate_click(point(px(330.0), px(260.0)), Modifiers::none());
     cx.run_until_parked();
     view.read_with(cx, |view, _| assert_eq!(view.shown_profile(), Some("Hạnh")));
@@ -1073,4 +1077,139 @@ fn a_dropped_feed_forgets_what_was_searched_for(cx: &mut TestAppContext) {
     view.update(cx, |view, cx| view.open_page(Page::Feed, cx));
     cx.run_until_parked();
     assert_eq!(query.read_with(cx, |field, _| field.value().to_string()), "");
+}
+
+/// The Cloud conversation of the account shown as "Kho", in a window wide enough for its folders.
+fn open_library(cx: &mut TestAppContext) -> (Entity<Shell>, GuiTx, &mut VisualTestContext) {
+    let settings = serde_json::from_value(serde_json::json!({ "cloud_library_view": true })).unwrap();
+    let (shell, events, cx) = open_shell(settings, cx);
+    cx.simulate_resize(gpui::size(px(1300.0), px(800.0)));
+    let account =
+        Account {
+            uin: UIN.into(), name: "Người dùng thử".into(), send2me_id: "900".into(), ..Default::default()
+        };
+    let note = |id: &str, text: &str, ago: i64| ChatMessage {
+        text: text.into(),
+        is_outgoing: true,
+        ts: (unix_now() - ago) * 1000,
+        ..incoming(id)
+    };
+    let messages = vec![note("1", "Mật khẩu wifi", 60), note("2", "Mua sữa", 1)];
+    let mut cloud = Thread { id: "900".into(), name: "Cloud của tôi".into(), messages, ..Thread::default() };
+    cloud.presentation.is_friend = Some(true);
+    let threads = vec![an(vec![incoming("1001")]), cloud];
+    let list =
+        StoredList { account, epoch: account_epoch(), threads, labels: Some(Default::default()), ..Default::default() };
+    assert!(events.send(GuiEvent::StoredListLoaded(Box::new(list))).is_ok());
+    take_events(cx);
+    let view = workspace(&shell, cx);
+    view.update(cx, |view, cx| view.open_page(Page::Cloud, cx));
+    cx.run_until_parked();
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.library().loaded));
+    (shell, events, cx)
+}
+
+/// Name of every folder and how many items it holds.
+fn folders(view: &Entity<Workspace>, cx: &VisualTestContext) -> Vec<(String, usize)> {
+    let scopes = view.read_with(cx, |view, _| view.library().scopes());
+    scopes.into_iter().skip(2).map(|(_, name, count)| (name, count)).collect()
+}
+
+#[gpui::test]
+fn cloud_items_are_filed_by_dragging_and_go_back_when_the_folder_does(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, _events, cx) = open_library(cx);
+    let view = workspace(&shell, cx);
+    let at = |x: f32, y: f32| point(px(x), px(y));
+    cx.simulate_click(at(600.0, 230.0), Modifiers::default());
+    cx.run_until_parked();
+    assert!(shell.read_with(cx, |shell, _| shell.folder_dialog().is_some()));
+    cx.simulate_input("Việc nhà");
+    press(cx, "enter");
+    cx.run_until_parked();
+    assert!(shell.read_with(cx, |shell, _| shell.folder_dialog().is_none()));
+    assert_eq!(folders(&view, cx), [("Việc nhà".to_owned(), 0)]);
+
+    let (from, to) = (at(900.0, 245.0), at(610.0, 230.0));
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(at(880.0, 247.0), MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(folders(&view, cx), [("Việc nhà".to_owned(), 1)]);
+
+    // A folder with an item asks first.
+    let id = view.read_with(cx, |view, _| view.library().folders.folders[0].id);
+    cx.simulate_mouse_down(to, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(to, MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_click(at(650.0, 282.0), Modifiers::default());
+    cx.run_until_parked();
+    let asked = view.read_with(cx, |view, _| view.library().confirm_delete.as_ref().map(|folder| folder.id));
+    assert_eq!(asked, Some(id));
+    view.update(cx, |view, cx| view.delete_folder_confirmed(cx));
+    cx.run_until_parked();
+    assert!(folders(&view, cx).is_empty());
+    assert!(shell.read_with(cx, |shell, _| shell.folder_dialog().is_none()));
+}
+
+#[gpui::test]
+fn the_search_key_looks_in_the_library_and_a_note_opens_in_the_chat(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, _events, cx) = open_library(cx);
+    let view = workspace(&shell, cx);
+    press(cx, "ctrl-f");
+    cx.simulate_input("wifi");
+    cx.run_until_parked();
+    let shown = view.read_with(cx, |view, _| view.library().shown().map(|shown| shown.items.len()));
+    assert_eq!(shown, Some(1));
+    cx.simulate_click(point(px(900.0), px(245.0)), Modifiers::default());
+    cx.run_until_parked();
+    let shown = |cx: &VisualTestContext| view.read_with(cx, |view, cx| view.shows_library(cx));
+    assert!(!shown(cx), "a note is shown among the messages");
+    cx.simulate_click(point(px(1120.0), px(68.0)), Modifiers::default());
+    cx.run_until_parked();
+    assert!(shown(cx));
+}
+
+#[gpui::test]
+fn an_item_is_filed_with_the_keys_and_nothing_is_while_messages_are_deleted(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, _events, cx) = open_library(cx);
+    let view = workspace(&shell, cx);
+    let more = point(px(1251.0), px(243.0));
+    cx.simulate_click(more, Modifiers::default());
+    cx.run_until_parked();
+    walk(cx, "down down enter");
+    walk(cx, "down down enter");
+    assert!(shell.read_with(cx, |shell, _| shell.folder_dialog().is_some()), "the last row makes a folder");
+    cx.simulate_input("Tạm");
+    view.update(cx, |view, _| view.set_wiping(true));
+    press(cx, "enter");
+    assert_eq!(folders(&view, cx), []);
+    view.update(cx, |view, _| view.set_wiping(false));
+    press(cx, "enter");
+    assert_eq!(folders(&view, cx), [("Tạm".to_owned(), 1)]);
+    let id = view.read_with(cx, |view, _| view.library().folders.folders[0].id);
+    view.update(cx, |view, cx| {
+        assert!(view.library().confirm_delete.is_none());
+        view.remove_folder(id, cx);
+        view.delete_folder_confirmed(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(folders(&view, cx), []);
+}
+
+#[gpui::test]
+fn locking_the_app_closes_the_folder_dialog(cx: &mut TestAppContext) {
+    let _commands = worker();
+    let (shell, _events, cx) = open_library(cx);
+    let view = workspace(&shell, cx);
+    cx.simulate_click(point(px(600.0), px(230.0)), Modifiers::default());
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.library().is_asking()));
+    view.update(cx, |view, cx| view.lock(cx));
+    cx.run_until_parked();
+    assert!(shell.read_with(cx, |shell, _| shell.folder_dialog().is_none()));
 }

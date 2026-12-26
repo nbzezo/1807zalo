@@ -41,6 +41,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S7.1b | Phần còn lại của Cài đặt trên GPUI: trang Tài khoản, Đồng bộ tin nhắn, Quản lý dữ liệu; khoá ứng dụng; mã PIN ẩn trò chuyện; đăng xuất, thêm và chuyển tài khoản từ màn hình chính. Danh sách chọn và bảng màu mở ngược lên khi gần mép dưới. Phần xử lý khoá, PIN, đồng bộ và nhập lịch sử dùng chung cho cả hai giao diện | Xong 26/12/2026 |
 | S7.2 | Danh bạ, tìm người theo số điện thoại, menu tài khoản, xoá dữ liệu tin nhắn cục bộ và nút Đồng bộ trên GPUI. Quy tắc của danh bạ và của việc tìm số dùng chung cho cả hai giao diện | Xong 26/12/2026 |
 | S7.3 | Trang Nhật ký trên GPUI: bài viết, hồ sơ một người, kho ảnh cá nhân, dữ liệu kỹ thuật, tìm kiếm, bôi đen chép chữ. Phần xử lý (`app_core/model/feed.rs`) dùng chung cho cả hai giao diện | Xong 26/12/2026 |
+| S7.4 | Trang Kho của Cloud trên GPUI: nút chuyển "Tin nhắn \| Kho", danh sách và lưới ảnh, tìm kiếm, sắp xếp, thư mục (tạo, đổi tên, xoá), chọn nhiều, kéo thả vào thư mục, menu chuột phải. Phần xử lý (`app_core/model/cloud_library.rs`) dùng chung cho cả hai giao diện | Xong 26/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -67,7 +68,7 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S6.3: bảng nhãn dán và emoji, dải gợi ý nhãn dán khi gõ.
 - [ ] S7: hẹn giờ gửi: nút đồng hồ, bấm chuột phải vào nút Gửi, dải "Hẹn giờ gửi … Tiếp theo lúc …" trên ô soạn. Hiện báo chưa có.
 - [ ] S7: menu tin nhắn còn báo chưa có: thả cảm xúc, chia sẻ, ghim và dải "Tin ghim", đánh dấu sao, chọn nhiều, lịch sử sửa, thu hồi, xoá, lưu, in; danh sách người thả cảm xúc; mở hồ sơ từ tên người gửi và thẻ nhắc tên; trình xem ảnh, video, tệp, bản đồ; dòng "Đang tìm tin nhắn gốc trên máy…" và báo tải tệp. Nhắc hẹn từ tin nhắn cũng ở S7; ghi chú và công việc từ tin nhắn ở S8; gọi lại ở S9.
-- [ ] S7: bật lại trong worker của GPUI (`messages_only` trong `src/app_core/worker.rs`) các việc nền đang tắt vì chưa có màn hình: nhắc hẹn và nhắc ghi chú, script theo giờ, tải lên Drive, thông báo của tài khoản khác. Từ giờ tới đó, nhắc hẹn chỉ hiện ở bản egui.
+- [ ] S7: bật lại trong worker của GPUI (`messages_only` trong `src/app_core/worker.rs`) các việc nền đang tắt vì chưa có màn hình: nhắc hẹn và nhắc ghi chú, script theo giờ, thông báo của tài khoản khác. Từ giờ tới đó, nhắc hẹn chỉ hiện ở bản egui.
 - [ ] S9: bật lại cuộc gọi đến, tự sao lưu và kiểm tra bản cập nhật trong worker đó, rồi bỏ hẳn cờ `messages_only`.
 - [x] S6: gửi lại tin còn trong hàng chờ khi mở máy (`ReconcileOutbox`), cùng ô soạn tin (S6.2).
 - [ ] S7: giữ trích dẫn của bản nháp khi tin được trích chưa nạp (`show_reply`), sửa cho cả hai giao diện; xem `docs/log_bug.md`.
@@ -78,6 +79,9 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [ ] S9: popup góc màn hình khi có tin mới và số tin chưa đọc trên khay. Trên Windows, GPUI mới có bóng báo của khay và nháy nút thanh tác vụ.
 - [x] S7.2: menu tài khoản, nút Đồng bộ, danh bạ, tra số điện thoại, xoá dữ liệu tin nhắn cục bộ trên GPUI.
 - [x] S7.3: trang Nhật ký trên GPUI.
+- [x] S7.4: trang Kho trên GPUI.
+- [ ] S7.5: mở ảnh, video và tệp từ trang Kho GPUI, cùng trình xem ảnh; hiện báo chưa có.
+- [ ] S9.4: tệp trên Drive trong GPUI, cùng trang Sao lưu vì cần kết nối Drive ở đó: dòng "Trên Drive" dưới tệp, câu hỏi cho hội thoại ở "Khác", mục "Tải lên Drive" và "Giữ trên máy" trong menu, thẻ cài đặt, dung lượng, và bật lại việc tải lên trong worker.
 - [ ] S7.5: bấm ảnh, ảnh bìa trên trang Nhật ký GPUI mở trình xem ảnh; mở Nhật ký một người từ khung thông tin và danh sách thành viên.
 - [ ] S7.5: quản lý thư mục và phân loại trên GPUI.
 - [ ] S7.5: ô tìm trong danh bạ GPUI giữ con trỏ khi cuộn xa; xem `docs/log_bug.md`.
@@ -126,7 +130,7 @@ Ghi nhớ cho phiên sau:
 - S5: hội thoại lưu trữ (`Workspace::archived`) chỉ có sau khi nhận dữ liệu máy chủ; tới lúc đó tab "Khác" trống.
 - S5: `gpui_ui/scrolling.rs` áp tốc độ cuộn cho cả cửa sổ, khung chat không phải làm gì thêm. Nó phải được vẽ trước mọi thứ cuộn được.
 - S7: các mục còn lại của menu hội thoại (`views/thread_menu.rs`, hàm `missing`) mới báo chưa có. "Báo xấu": hỏi người dùng muốn làm thật hay bỏ ([log_bug.md](log_bug.md)).
-- Menu tin nhắn GPUI chưa hiện các mục phụ thuộc phần chưa chuyển (`MenuFacts` trong `views/message_actions.rs` còn để mặc định). S7, cùng Drive và Kho: tải lên Drive, giữ trên máy (`uploadable`, `on_drive`, `kept`). S8, cùng trang ghi chú: "Trích vào ghi chú đang mở" (`note_open`).
+- Menu tin nhắn GPUI chưa hiện các mục phụ thuộc phần chưa chuyển (`MenuFacts` trong `views/message_actions.rs` còn để mặc định). S9.4, cùng trang Sao lưu (nơi kết nối Drive): tải lên Drive, giữ trên máy (`uploadable`, `on_drive`, `kept`). S8, cùng trang ghi chú: "Trích vào ghi chú đang mở" (`note_open`).
 - S7: xem lịch sử đã lưu rồi thì chưa quay lại màn hình đăng nhập được (cần menu tài khoản), phải mở lại ứng dụng.
 - Chụp ảnh thử cuộn trên Xvfb: `xdotool` làm egui nhận mỗi nấc hai lần, GPUI một lần; đừng dùng để so quãng cuộn.
 - S7: từ màn hình chính còn thiếu menu tài khoản, đồng bộ, cài đặt, tra số điện thoại, quản lý thư mục và phân loại (`WorkspaceEvent::Missing`). S8: số việc quá hạn trên nút Công việc.

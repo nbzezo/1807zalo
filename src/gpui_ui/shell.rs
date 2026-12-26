@@ -23,6 +23,7 @@ use super::title_bar::TitleBar;
 use super::toasts::Toasts;
 use super::views::account_menu::{AccountMenu, AccountMenuEvent};
 use super::views::composer::PastedBy;
+use super::views::folder_dialog::{FolderDialog, FolderDialogClosed};
 use super::views::hidden_pin::{HiddenPin, HiddenPinEvent, PinFor};
 use super::views::incoming::Seat;
 use super::views::lock::{LockEvent, LockView};
@@ -32,7 +33,7 @@ use super::views::passcode_form::{PasscodeForm, PasscodeFormEvent};
 use super::views::phone_lookup::{PhoneDialog, PhoneDialogClosed};
 use super::views::quick_switch::{Picked, QuickSwitch};
 use super::views::settings::{SettingsEvent, SettingsWindow};
-use super::views::workspace::{Workspace, WorkspaceEvent};
+use super::views::workspace::{Workspace, WorkspaceEvent, BEING_WIPED};
 use super::{fonts, main_window, pictures, shortcut_sheet};
 use crate::account_bind;
 use crate::account_manager::{
@@ -112,6 +113,7 @@ pub struct Shell {
     account_menu: Option<Entity<AccountMenu>>,
     /// Finds accounts by phone number. Keeps its last answer while closed.
     phone: Option<Entity<PhoneDialog>>,
+    folder: Option<Entity<FolderDialog>>,
     /// A dialog for a file or folder is open.
     picking: bool,
     events: Rc<EventSource>,
@@ -185,6 +187,7 @@ impl Shell {
             settings_window: None,
             account_menu: None,
             phone: None,
+            folder: None,
             picking: false,
             events: events.clone(),
             importing: false,
@@ -265,8 +268,9 @@ impl Shell {
             WorkspaceEvent::LookUp { ask } => shell.look_up_phone(*ask, window, cx),
             WorkspaceEvent::Missing => shell.toast(MISSING, ToastKind::Info, cx),
             WorkspaceEvent::Told(text) => shell.toast(text.clone(), ToastKind::Info, cx),
-            WorkspaceEvent::Warned(text) => shell.toast(*text, ToastKind::Warning, cx),
+            WorkspaceEvent::Warned(text) => shell.toast(text.clone(), ToastKind::Warning, cx),
             WorkspaceEvent::Failed(text) => shell.toast(text.clone(), ToastKind::Error, cx),
+            WorkspaceEvent::AskFolder => shell.ask_folder(window, cx),
             WorkspaceEvent::AskPin(id) => shell.ask_pin(id.clone(), PinFor::Opening, window, cx),
             WorkspaceEvent::AskPinToShow(id) => shell.ask_pin(id.clone(), PinFor::Showing, window, cx),
         })
@@ -284,6 +288,7 @@ impl Shell {
         }
         self.workspace = Some(workspace);
         self.phone = None;
+        self.folder = None;
         if let Some(list) = early {
             self.stored_list(list, window, cx);
         }
@@ -429,6 +434,7 @@ impl Shell {
             self.keep_preferences("", cx);
             self.workspace = None;
             self.phone = None;
+            self.folder = None;
             set_backup_media_scope("");
             window.set_window_title(&window_title(0));
         }
@@ -500,6 +506,7 @@ impl Shell {
             }
             self.workspace = None;
             self.phone = None;
+            self.folder = None;
             window.set_window_title(&window_title(0));
             self.show_login(window, cx);
         } else if self.login.as_ref().is_some_and(|login| login.read(cx).model().qr.has_code) {
@@ -791,6 +798,7 @@ impl Shell {
         let questions = [Overlay::LogoutConfirm, Overlay::WipeConfirm];
         self.hidden_pin.is_some()
             || self.lock_setup.is_some()
+            || self.folder.is_some()
             || questions.into_iter().any(|question| self.overlays.contains(question))
     }
 
@@ -846,7 +854,7 @@ impl Shell {
             return self.toast(told, ToastKind::Info, cx);
         }
         if workspace.read(cx).is_wiping() {
-            return self.toast("Đang xoá dữ liệu cục bộ, vui lòng chờ.", ToastKind::Info, cx);
+            return self.toast(BEING_WIPED, ToastKind::Info, cx);
         }
         // The worker deletes the data of whoever is signed in when it gets there.
         if self.switching {
@@ -906,6 +914,27 @@ impl Shell {
         self.overlays.open(Overlay::PhoneLookup);
         self.show_looking_up(true, cx);
         cx.notify();
+    }
+
+    /// Ask for the name of a folder of "Kho", or whether one is deleted.
+    fn ask_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(workspace) = self.workspace.clone().filter(|_| !self.is_locked(cx)) else { return };
+        let dialog = cx.new(|cx| FolderDialog::new(workspace, window, cx));
+        let close = |shell: &mut Self,
+                     _: &Entity<FolderDialog>,
+                     _: &FolderDialogClosed,
+                     window: &mut Window,
+                     cx: &mut Context<Self>| {
+            shell.close_overlay(Overlay::CloudFolder, window, cx);
+        };
+        cx.subscribe_in(&dialog, window, close).detach();
+        self.folder = Some(dialog);
+        self.overlays.open(Overlay::CloudFolder);
+        cx.notify();
+    }
+
+    pub fn folder_dialog(&self) -> Option<&Entity<FolderDialog>> {
+        self.folder.as_ref()
     }
 
     fn show_looking_up(&self, open: bool, cx: &mut Context<Self>) {
@@ -1223,6 +1252,12 @@ impl Shell {
                 self.show_looking_up(false, cx);
                 true
             }
+            Overlay::CloudFolder => {
+                if let Some(workspace) = &self.workspace {
+                    workspace.update(cx, |view, cx| view.close_folder_dialog(cx));
+                }
+                self.folder.take().is_some()
+            }
             Overlay::Settings => {
                 let view = self.settings_window.take();
                 if let Some(workspace) = &self.workspace {
@@ -1327,6 +1362,7 @@ impl Shell {
             }
             Overlay::ProfileMenu => self.account_menu.clone().map(IntoElement::into_any_element),
             Overlay::PhoneLookup => self.phone.clone().map(IntoElement::into_any_element),
+            Overlay::CloudFolder => self.folder.clone().map(IntoElement::into_any_element),
             Overlay::QuickSwitch => self.quick_switch.clone().map(IntoElement::into_any_element),
             Overlay::Settings => self.settings_window.clone().map(IntoElement::into_any_element),
             Overlay::HiddenPin => self.hidden_pin.clone().map(IntoElement::into_any_element),

@@ -11,7 +11,9 @@ use crate::account_bind::result_applies;
 use crate::account_manager::{account_epoch, AccountStamp};
 use crate::app_core::attachments::PreparedAttachment;
 use crate::app_core::events::GuiEvent;
-use crate::app_core::model::arrivals::{admit, batch_mut, save_threads, watch_vanishing, Admitted, Turn};
+use crate::app_core::model::arrivals::{
+    admit, batch_mut, changes_message_data, save_threads, watch_vanishing, Admitted, Turn,
+};
 use crate::app_core::model::composer::FailedEdit;
 use crate::app_core::model::delivery::{Delivery, Reader};
 use crate::app_core::model::inbox::ThreadFilter;
@@ -95,6 +97,9 @@ impl Workspace {
             Admitted::Hold(event) => return self.data.switch_held.push(event),
             Admitted::Drop => return,
         };
+        if changes_message_data(&event) {
+            self.library.data.outdated();
+        }
         if let Some(batch) = batch_mut(&mut event) {
             self.delete_marks.load(&self.account.uin, account_epoch());
             self.delete_marks.drop_deleted(batch, &self.data.threads);

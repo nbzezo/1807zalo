@@ -71,6 +71,22 @@ pub(super) fn written_with(text: SharedString, marked: Range<usize>, ink: Hsla, 
     }
 }
 
+/// The label of a control, which may start with an icon.
+pub(super) fn labelled(text: SharedString) -> StyledText {
+    let icon = text.len() - spoken(&text).len();
+    let styled = StyledText::new(text);
+    if icon == 0 {
+        return styled;
+    }
+    let styled = styled.with_highlights([(0..icon, HighlightStyle::default())]);
+    styled.with_font_family_overrides([(0..icon, fonts::ICONS.into())])
+}
+
+/// `label` without the icon it may start with.
+pub(super) fn spoken(label: &str) -> &str {
+    label.trim_start_matches(|letter: char| ('\u{e000}'..='\u{f8ff}').contains(&letter)).trim_start()
+}
+
 /// `runs` of `text` with its emoji in color.
 pub(super) fn color_emoji(text: &str, runs: Vec<TextRun>) -> Vec<TextRun> {
     let Some(family) = EMOJI else { return runs };

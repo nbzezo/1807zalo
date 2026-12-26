@@ -53,6 +53,7 @@ use crate::unread::{reconcile_muted_threads_with_threads, unread_counts_from_rea
 
 use super::chat::{send, Chat};
 use super::chat_search::ChatSearch;
+use super::cloud_library::LibraryPage;
 use super::composer::ComposeBox;
 use super::contacts::ContactsPage;
 use super::feed::FeedPage;
@@ -71,6 +72,9 @@ const ROOMY_WINDOW: (f32, f32) = (1000.0, 640.0);
 /// Width of the edge that resizes the list.
 const GRIP: f32 = 8.0;
 
+/// Told when something would write while the stored messages are being deleted.
+pub(in crate::gpui_ui) const BEING_WIPED: &str = "Đang xoá dữ liệu cục bộ, vui lòng chờ.";
+
 pub enum WorkspaceEvent {
     /// The user asked for something that only the egui frontend has.
     Missing,
@@ -85,7 +89,7 @@ pub enum WorkspaceEvent {
     /// Something the user did, in words for them.
     Told(String),
     /// Something that may surprise the user.
-    Warned(&'static str),
+    Warned(String),
     /// Something that did not work.
     Failed(String),
     /// Something came that the user should notice.
@@ -94,6 +98,8 @@ pub enum WorkspaceEvent {
     AskPin(String),
     /// The same before it is no longer hidden.
     AskPinToShow(String),
+    /// A folder of "Kho" needs a name, or its deletion a confirmation.
+    AskFolder,
 }
 
 /// Something opening or closing over time, such as the navigation.
@@ -192,6 +198,7 @@ pub struct Workspace {
     page: Page,
     pub(super) contacts: ContactsPage,
     pub(super) feed: FeedPage,
+    pub(super) library: LibraryPage,
     /// Width of the navigation when last drawn.
     nav_width: f32,
     /// The stored messages are being deleted: nothing may be written meanwhile.
@@ -289,6 +296,7 @@ impl Workspace {
             page: Page::Messages,
             contacts: ContactsPage::new(window, cx),
             feed: FeedPage::new(window, cx),
+            library: LibraryPage::new(window, cx),
             nav_width: 0.0,
             wiping: false,
             unsaved: false,
@@ -586,7 +594,7 @@ impl Workspace {
     /// Open the conversation with the account found by its phone number.
     pub fn write_to(&mut self, found: PhoneLookupResult, window: &mut Window, cx: &mut Context<Self>) {
         if self.wiping {
-            return cx.emit(WorkspaceEvent::Told("Đang xoá dữ liệu cục bộ, vui lòng chờ.".to_owned()));
+            return cx.emit(WorkspaceEvent::Told(BEING_WIPED.to_owned()));
         }
         self.search.update(cx, |search, cx| search.set_value("", window, cx));
         let told = WorkspaceEvent::Told(format!("Đã mở cuộc trò chuyện với {}", found.display_name));
@@ -766,6 +774,7 @@ impl Workspace {
         self.deselect_text(cx);
         self.end_chat_search(cx);
         self.clear_feed(cx);
+        self.leave_library(cx);
         if self.page == Page::Contacts {
             self.page = Page::Messages;
         }
