@@ -107,6 +107,21 @@ fn a_new_kind_drops_what_only_the_former_kind_has() {
 }
 
 #[test]
+fn backspace_at_the_start_leaves_the_cursor_there() {
+    let (blocks, edit) = after(&[block(BlockKind::Todo, "việc")], Op::DropKind(0));
+    assert_eq!((blocks, edit.focus), (vec![text("việc")], Some((0, Some(0)))));
+}
+
+#[test]
+fn code_that_looks_like_markdown_stays_code() {
+    for line in ["# chú thích", "- a", "> b", "---"] {
+        let (mut code, mut edit) = (block(BlockKind::Code, line), BlockEdit::default());
+        assert_eq!(edit.typed(&mut code, 0, false), None);
+        assert_eq!(code, block(BlockKind::Code, line));
+    }
+}
+
+#[test]
 fn the_slash_menu_opens_filters_and_closes_while_typing() {
     let mut edit = BlockEdit::default();
     let mut line = text("/");

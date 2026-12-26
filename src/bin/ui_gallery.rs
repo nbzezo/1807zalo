@@ -1,13 +1,14 @@
 //! Every shared GPUI control on one page, with sample data only: no session, no network.
 //!
 //! `ui_gallery [dark|light] [zoom] [dialog]`; the page has buttons for the same choices.
+//! `ui_gallery [dark|light] [zoom] note|long-note` shows the block editor of a note instead.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
     div, px, size, AnyElement, App, AppContext, Bounds, Context, Div, Entity, FocusHandle, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, WindowBounds,
+    IntoElement, ParentElement, Render, RenderImage, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, WindowBounds,
     WindowOptions,
 };
 use gpui_component::input::InputState;
@@ -31,9 +32,13 @@ use zalo_rust::gpui_ui::components::toast::{ToastButton, ToastCard};
 use zalo_rust::gpui_ui::components::toggle::Toggle;
 use zalo_rust::gpui_ui::text::TextRoleExt;
 use zalo_rust::gpui_ui::theme::{self, palette, pt, Palette};
+use zalo_rust::gpui_ui::views::note_blocks::{NoteBlocks, NoteBlocksEvent};
+use zalo_rust::note_blocks::{from_legacy, BlockKind, NoteBlock};
+use zalo_rust::personal_notes::{MessageSource, NoteColor};
 use zalo_rust::poll::{PollDetail, PollOption};
 use zalo_rust::ui_core::appearance::ConversationDensity;
 use zalo_rust::ui_core::lucide;
+use zalo_rust::ui_core::note_block_edit::BlockEdit;
 use zalo_rust::ui_core::poll_card::{PollCardAction, PollCardState};
 use zalo_rust::ui_core::toast::ToastKind;
 use zalo_rust::ui_core::type_scale::TextRole;
@@ -437,10 +442,72 @@ impl Render for Gallery {
     }
 }
 
+const NOTE: &str = "# Chuyến đi Đà Lạt\n## Chuẩn bị\n### Đồ mang theo\n\
+Đặt phòng **trước ngày 12**, nhớ *mang áo ấm* và ~~ô dù~~, mã phòng `DL-204`. Đường đèo buổi tối hay có sương mù nên cả \
+nhóm hẹn nhau đi từ sáng sớm để tới nơi trước giờ ăn trưa.\n- Vé xe khứ hồi\n- Thuốc say xe\n\
+1. Gặp ở bến xe\n2. Ăn sáng\n[] Đổi tiền lẻ\n[x] Sạc pin máy ảnh\n> Đi chậm thôi, đường còn dài.\n\
+!> Quán lẩu đóng cửa thứ Hai.\n```\nlet budget = 4_500_000;\n// còn thiếu\nlet rest = 0;\n```\n---\nHết phần chuẩn bị.";
+
+/// The block editor of a note in a scrolled page.
+struct NotePage {
+    blocks: Entity<NoteBlocks>,
+    scroll: ScrollHandle,
+}
+
+impl NotePage {
+    fn new(long: bool, cx: &mut Context<Self>) -> Self {
+        let mut blocks = from_legacy(NOTE, &[]);
+        let source = MessageSource {
+            thread_id: "1".into(),
+            message_id: "2".into(),
+            file_id: None,
+            display_name: "Nguyễn Văn Ánh".into(),
+        };
+        let quoted = NoteBlock::new(BlockKind::Message, "Mai 7 giờ xuất phát nhé");
+        blocks.push(NoteBlock { source: Some(source), ..quoted });
+        for (path, caption) in [("lake.png", "Hồ Xuân Hương"), ("late.png", ""), ("gone.png", "")] {
+            blocks.push(NoteBlock { image: Some(path.into()), ..NoteBlock::new(BlockKind::Image, caption) });
+        }
+        blocks.push(NoteBlock { color: NoteColor::Yellow, ..NoteBlock::new(BlockKind::Text, "Khối có màu nền") });
+        if long {
+            blocks = blocks.iter().cycle().take(zalo_rust::note_blocks::MAX_BLOCKS).cloned().collect();
+        }
+        let scroll = ScrollHandle::new();
+        // GPUI takes blue first.
+        let shade = |x: u32, y: u32| image::Rgba([200 - (y / 2) as u8, 130, 90, 255 - (x / 8) as u8]);
+        let picture = image::RgbaImage::from_fn(320, 120, shade);
+        let picture = RenderImage::new(vec![image::Frame::new(picture)]);
+        let edit = &mut BlockEdit { files: ["lake.png", "late.png"].map(str::to_owned).into(), ..BlockEdit::default() };
+        let view = cx.new(|cx| {
+            let mut view = NoteBlocks::new(blocks.clone(), scroll.clone());
+            view.sync(blocks, edit, cx);
+            view.set_previews([("lake.png".to_owned(), picture.into())].into(), cx);
+            view
+        });
+        cx.subscribe(&view, |_, _, event, _| match event {
+            NoteBlocksEvent::Changed => println!("changed"),
+            NoteBlocksEvent::OpenSource(source) => println!("open message {}", source.message_id),
+            NoteBlocksEvent::OpenImage(path) => println!("open picture {path}"),
+            NoteBlocksEvent::PasteFiles => println!("paste files"),
+        })
+        .detach();
+        Self { blocks: view, scroll }
+    }
+}
+
+impl Render for NotePage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pal = palette(cx);
+        let page = div().id("note").size_full().overflow_y_scroll().track_scroll(&self.scroll).p(pt(20.0)).pr(pt(30.0));
+        div().size_full().bg(pal.bg_app).text_color(pal.text_primary).child(page.child(self.blocks.clone()))
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |word: &str| args.iter().any(|arg| arg == word);
     let (dark, dialog) = (!has("light"), has("dialog"));
+    let note = [("note", false), ("long-note", true)].into_iter().find(|(word, _)| has(word)).map(|(_, long)| long);
     let zoom = args.iter().find_map(|arg| arg.parse::<f32>().ok()).unwrap_or(1.0);
     zalo_rust::gpui_ui::application()?.run(move |cx: &mut App| {
         if let Err(e) = zalo_rust::gpui_ui::init(Palette::built_in(dark), "default", cx) {
@@ -456,6 +523,10 @@ fn main() -> anyhow::Result<()> {
         };
         let opened = cx.open_window(options, move |window, cx| {
             window.set_window_title(&SharedString::from("Thư viện giao diện"));
+            if let Some(long) = note {
+                let page = cx.new(|cx| NotePage::new(long, cx));
+                return cx.new(|cx| Root::new(page, window, cx));
+            }
             let gallery = cx.new(|cx| Gallery::new(dark, zoom, dialog, window, cx));
             cx.new(|cx| Root::new(gallery, window, cx))
         });

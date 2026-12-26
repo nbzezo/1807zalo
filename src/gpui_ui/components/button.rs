@@ -211,16 +211,22 @@ pub struct TextButton {
     glyph: Option<&'static str>,
     text: SharedString,
     enabled: bool,
+    tooltip: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
 
 impl TextButton {
     pub fn new(id: impl Into<ElementId>, glyph: Option<&'static str>, text: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), glyph, text: text.into(), enabled: true, on_click: None }
+        Self { id: id.into(), glyph, text: text.into(), enabled: true, tooltip: None, on_click: None }
     }
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(text.into());
         self
     }
 
@@ -236,6 +242,7 @@ impl RenderOnce for TextButton {
         Press::new(self.id, self.text.clone())
             .enabled(self.enabled)
             .fade_disabled()
+            .tooltip(self.tooltip)
             .on_click(self.on_click)
             .render(window, cx)
             .gap(pt(3.0))
