@@ -814,7 +814,7 @@ impl Shell {
             self.keep_preferences("", cx);
             self.workspace = None;
             self.corner.update(cx, |corner, cx| corner.follow_account(None, cx));
-            main_window::show_unread(0, cx);
+            main_window::show_unread(0, window, cx);
             self.files.update(cx, |files, _| files.leave_account());
             self.phone = None;
             self.folder = None;

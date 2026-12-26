@@ -1344,7 +1344,6 @@ impl ZaloGuiApp {
         }
         let screen = ctx.content_rect();
 
-        // 1. Native desktop corner mini popup (`show_viewport_immediate`, zero PowerShell latency)
         let mut jump_to_tid: Option<String> = None;
         let mut quick_reply_send: Option<QuickReply> = None;
         let mut close_popup = false;

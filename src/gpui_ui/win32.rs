@@ -1,11 +1,12 @@
 //! Window changes on Windows that GPUI does not offer. They call the window procedure at once, so
 //! run them outside GPUI updates.
 
+use crate::app_core::app_icon::WindowIcon;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FlashWindowEx, IsIconic, SetWindowPos, ShowWindow, FLASHWINFO, FLASHW_TIMERNOFG, FLASHW_TRAY, SWP_NOACTIVATE,
-    SWP_NOOWNERZORDER, SWP_NOZORDER, SW_RESTORE,
+    CreateIcon, DestroyIcon, FlashWindowEx, IsIconic, SendMessageW, SetWindowPos, ShowWindow, FLASHWINFO, FLASHW_TIMERNOFG, FLASHW_TRAY, SWP_NOACTIVATE,
+    SWP_NOOWNERZORDER, SWP_NOZORDER, SW_RESTORE, HICON, ICON_BIG, ICON_SMALL, WM_SETICON,
 };
 
 /// Bring a maximized or minimized window back to what it was before.
@@ -36,6 +37,35 @@ pub(super) fn round_corners(window: usize) {
             (&raw const how).cast(),
             size_of_val(&how) as u32,
         );
+    }
+}
+
+/// Icon of the window in its title, on the taskbar and between windows; `None` is that of the program.
+/// The window gives back the one it had, which nothing uses once both sizes were replaced.
+pub(super) fn set_icon(window: usize, icon: Option<&WindowIcon>) {
+    let made = icon.map_or(std::ptr::null_mut(), make_icon);
+    if icon.is_some() && made.is_null() {
+        return;
+    }
+    // SAFETY: Only this function gives the window icons, so it owns the old one; a stale handle gives back none.
+    unsafe {
+        let old = [ICON_SMALL, ICON_BIG].map(|size| SendMessageW(window as HWND, WM_SETICON, size as usize, made as isize));
+        if old[0] != 0 && old[0] != made as isize {
+            DestroyIcon(old[0] as HICON);
+        }
+    }
+}
+
+/// The bitmaps have one bit a pixel in rows of whole words, and four bytes a pixel.
+fn make_icon(icon: &WindowIcon) -> HICON {
+    let pixels = icon.rgba.as_chunks::<4>().0;
+    let color: Vec<u8> = pixels.iter().flat_map(|&[r, g, b, a]| [b, g, r, a]).collect();
+    let row = (icon.width as usize).div_ceil(16) * 2;
+    let mask = vec![0_u8; row * icon.height as usize];
+    // SAFETY: Both buffers hold a bitmap of the given size and live through the call.
+    unsafe {
+        let (width, height) = (icon.width as i32, icon.height as i32);
+        CreateIcon(std::ptr::null_mut(), width, height, 1, 32, mask.as_ptr(), color.as_ptr())
     }
 }
 

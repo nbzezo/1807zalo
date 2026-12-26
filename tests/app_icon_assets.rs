@@ -121,3 +121,23 @@ fn ico_large_frame_matches_png_palette() {
     let (orange_share, _) = palette_stats(&decoded);
     assert!(orange_share > 0.9, "ICO 256 frame is not the orange icon ({orange_share:.2})");
 }
+
+/// The number of unread messages stands on a red mark in the upper right corner of the icon.
+#[test]
+fn the_window_icon_tells_how_much_is_unread() {
+    use zalo_rust::app_core::app_icon::window_icon;
+    let red = |count: usize| {
+        let icon = window_icon(count).unwrap();
+        assert_eq!(icon.rgba.len(), (icon.width * icon.height * 4) as usize);
+        let marks = icon.rgba.as_chunks::<4>().0.iter().enumerate().filter(|(_, px)| **px == [239, 56, 56, 255]);
+        let half = icon.width as usize / 2;
+        let places: Vec<usize> = marks.map(|(at, _)| at).collect();
+        assert!(places.iter().all(|at| at / icon.width as usize <= half), "in the upper half");
+        places.len()
+    };
+    assert_eq!(red(0), 0);
+    assert!(red(7) > 100);
+    assert!(red(150) > red(7), "99+ needs more room");
+    assert_eq!(window_icon(100).unwrap().rgba, window_icon(5000).unwrap().rgba);
+    assert_ne!(window_icon(1).unwrap().rgba, window_icon(2).unwrap().rgba);
+}
