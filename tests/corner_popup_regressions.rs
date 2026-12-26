@@ -7,7 +7,7 @@ use zalo_rust::app_core::model::messages::ReactionNotice;
 use zalo_rust::app_core::settings::AppSettings;
 use zalo_rust::ui_core::corner_popup::{button_label, corner, reply_hint, CardPlaces, AVATAR, PAD_TOP};
 use zalo_rust::ui_core::popup_state::{
-    age_label, badge_label, collapsed_preview, deliver, next_after_close, IncomingPopupState,
+    age_label, badge_label, collapsed_preview, deliver, next_after_close, put_away, return_kept, IncomingPopupState,
     MAX_FULL_CHARS,
 };
 
@@ -240,4 +240,35 @@ fn reactions_and_other_accounts_follow_the_settings() {
     assert_eq!(shown(&slot).text, "Có 9 tin nhắn mới");
     announce_other_account(&mut slot, &banners, &set("full"), 3, 9, false);
     assert!(shown(&slot).title == "Dũng → Hai" && shown(&slot).unread_total == 3 && !shown(&slot).can_reply());
+}
+
+#[test]
+fn an_unfinished_reply_comes_back_after_the_lock_or_the_tray_and_nothing_else_does() {
+    let (mut slot, mut kept) = (Some(popup("a", "", "một")), None);
+    put_away(&mut slot, &mut kept);
+    assert!(slot.is_none() && kept.is_none(), "news alone is not kept");
+    let mut p = popup("a", "", "một");
+    p.reply_draft = "nháp A".into();
+    p.reply_focused = true;
+    p.waiting = Some(Box::new(popup("b", "", "hai")));
+    slot = Some(p.clone());
+    put_away(&mut slot, &mut kept);
+    assert!(slot.is_none() && shown(&kept).waiting.is_none() && !shown(&kept).reply_focused);
+    slot = Some(popup("c", "", "đang ở khay"));
+    put_away(&mut slot, &mut kept);
+    assert_eq!(shown(&kept).reply_draft, "nháp A", "locked while in the tray");
+    slot = Some(popup("c", "", "đến lúc khoá"));
+    return_kept(&mut slot, &mut kept);
+    assert!(kept.is_none());
+    assert_eq!((shown(&slot).thread_id.as_str(), shown(&slot).reply_draft.as_str()), ("a", "nháp A"));
+    assert_eq!(shown(&slot).waiting_line().unwrap().0, "Chat c vừa nhắn tin");
+
+    p.reply_draft.clear();
+    p.waiting.as_mut().unwrap().reply_draft = "nháp B".into();
+    slot = Some(p);
+    put_away(&mut slot, &mut kept);
+    assert_eq!(shown(&kept).thread_id, "b", "the reply that waited");
+    slot = Some(popup("c", "", "ba"));
+    return_kept(&mut slot, &mut None);
+    assert_eq!(shown(&slot).thread_id, "c");
 }

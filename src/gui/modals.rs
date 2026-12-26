@@ -1350,7 +1350,12 @@ impl ZaloGuiApp {
         let mut dismissed = false;
         let send_open = crate::account_bind::send_allowed(self.account_switch_in_flight);
         let mut quick_reply_blocked = false;
+        let mut used = false;
 
+        if !is_locked {
+            let data = &mut self.acct.thread_data;
+            super::popup_state::return_kept(&mut data.incoming_popup, &mut data.kept_reply);
+        }
         if let Some(mut popup) = self.acct.thread_data.incoming_popup.take() {
             popup.conceal_if(|tid| {
                 let marked = self.acct.thread_data.threads.iter().any(|t| t.id == tid && t.presentation.hidden);
@@ -1518,6 +1523,7 @@ impl ZaloGuiApp {
                     pal.apply_to_ctx_with_anim(vp_ctx, anim_enabled, anim_speed);
                     vp_ctx.request_repaint_after(Duration::from_millis(40));
                     hovered = vp_ctx.input(|i| i.pointer.has_pointer());
+                    used = vp_ctx.input(super::has_user_input);
                     let escape = vp_ctx.input(|i| i.key_pressed(Key::Escape));
                     let remaining = if popup.is_held() {
                         None
@@ -1573,6 +1579,9 @@ impl ZaloGuiApp {
                     None => {}
                 }
             }
+        }
+        if used {
+            self.lock.note_activity(ctx.input(|i| i.time));
         }
         if close_popup {
             let data = &mut self.acct.thread_data;

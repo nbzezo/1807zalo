@@ -142,6 +142,7 @@ impl CornerCard {
         });
         let typed = cx.subscribe_in(&reply, window, |view, reply, event, _, cx| {
             let text = reply.read(cx).value().to_string();
+            view.note_activity(cx);
             let send = view.popup.update(cx, |popup, cx| {
                 let shown = popup.popup_mut()?;
                 match event {
@@ -185,6 +186,10 @@ impl CornerCard {
         };
         card.follow_reply(window, cx);
         card
+    }
+
+    fn note_activity(&self, cx: &mut Context<Self>) {
+        self.popup.update(cx, |popup, cx| popup.note_activity(cx));
     }
 
     fn ask(&self, action: CardAction, cx: &mut App) {
@@ -505,9 +510,12 @@ impl Render for CornerCard {
             .aria_label(WINDOW_TITLE)
             .track_focus(&self.focus)
             .capture_any_mouse_down(cx.listener(|view, _, _, cx| {
+                view.note_activity(cx);
                 let popup = view.popup.read(cx);
                 view.was_held = !popup.is_simple(cx) && popup.popup().is_some_and(IncomingPopupState::is_held);
             }))
+            .capture_key_down(cx.listener(|view, _, _, cx| view.note_activity(cx)))
+            .on_mouse_move(cx.listener(|view, _, _, cx| view.note_activity(cx)))
             .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     view.ask(CardAction::Dismiss, cx);
