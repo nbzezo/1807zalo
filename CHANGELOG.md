@@ -9,6 +9,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 
 - **Cuộc gọi trên giao diện mới** (`--gpui`): Gọi và nhận cuộc gọi thoại, video, nhóm; trả lời nhanh, mời thêm người, chọn micro và camera.
 - **Popup tin nhắn ở góc màn hình trên giao diện mới** (Windows): Trả lời nhanh, mở trò chuyện, và che nội dung khi khoá ứng dụng hoặc trò chuyện bị ẩn. Trên Linux, biểu tượng khay có chấm khi còn tin chưa đọc.
+- **In ảnh trên giao diện mới**: Chọn máy in, khổ giấy, hướng, số bản, xoay, lật, màu, hoặc lưu trang in thành PNG.
 
 ### Sửa lỗi
 
@@ -21,6 +22,7 @@ Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes]
 - **Trả lời nhanh từ popup góc**: Không còn có thể tạo tin trùng hoặc để lại số chưa đọc.
 - **Mở trò chuyện từ popup góc**: Chuyển về trang Tin nhắn khi đang ở trang khác.
 - **Trò chuyện vừa bị ẩn**: Popup góc không còn lộ tên và nội dung.
+- **Cửa sổ in ảnh**: Đóng khi đang in vẫn báo kết quả; "Thử lại" giữ góc xoay; Enter trên một nút không còn in cùng lúc; dùng cửa sổ in không bị tự khoá.
 
 ## [0.29.0-beta.3] - 2026-12-26
 

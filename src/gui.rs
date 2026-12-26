@@ -41,6 +41,7 @@ use crate::app_core::model::message_actions;
 #[cfg(target_os = "windows")]
 use crate::app_core::model::messages::ReactionNotice;
 use crate::app_core::model::messages::{apply_mute_events, apply_mute_snapshot, EditedMessage, Reacted};
+use crate::app_core::model::print_work::{self, PreviewKey, PrintAsk, PrintWork};
 use crate::app_core::model::removal::{DeleteQuestion, LeaveQuestion};
 use crate::app_core::model::sending::{self, Outgoing};
 use crate::app_core::model::stickers::Stickers;
@@ -822,24 +823,9 @@ struct ImageViewerModal {
 }
 
 struct ImagePrintModal {
-    request_id: u64,
+    work: PrintWork,
     needs_focus: bool,
-    url: String,
-    fallback_url: Option<String>,
-    title: String,
-    loading: bool,
-    printing: bool,
-    exporting: bool,
-    show_margin_guide: bool,
-    show_advanced: bool,
-    error: Option<String>,
-    printers: Vec<crate::image_print::PrinterInfo>,
-    options: crate::image_print::PrintOptions,
-    image_bytes: Option<std::sync::Arc<Vec<u8>>>,
-    image_dims: Option<(u32, u32)>,
-    preview_source: Option<std::sync::Arc<image::RgbaImage>>,
-    preview_key: Option<(u8, bool, bool, crate::image_print::PrintColorMode)>,
-    preview_tex: Option<TextureHandle>,
+    preview: Option<(PreviewKey, TextureHandle)>,
 }
 
 impl From<&egui::Context> for UiWaker {
@@ -1118,7 +1104,6 @@ pub struct ZaloGuiApp {
     filter_starred_only: bool,
     pub(crate) send_hd_original: bool,
     active_call: Option<ActiveCall>,
-    next_print_request_id: u64,
     map_viewer: Option<MapView>,
 
     /// The panel with the details of the open conversation.
@@ -1480,7 +1465,6 @@ impl ZaloGuiApp {
             filter_starred_only: false,
             send_hd_original: true,
             active_call: None,
-            next_print_request_id: 0,
             map_viewer: None,
             status_msg: "Trực tuyến · Sẵn sàng".into(),
             thread_info: crate::app_core::model::thread_info::ThreadInfo::new(loaded_settings.info_drawer_open),
@@ -2038,53 +2022,9 @@ impl ZaloGuiApp {
         fallback_url: Option<String>,
         title: String,
     ) {
-        self.next_print_request_id = self.next_print_request_id.wrapping_add(1).max(1);
-        let request_id = self.next_print_request_id;
-        let clean_title = if title.trim().is_empty() {
-            "Hình ảnh".to_string()
-        } else {
-            title.trim().to_string()
-        };
-        let mut options = self.settings.print_options.clone();
-        options.reset_per_photo_transforms();
-        options.copies = options.clamped_copies();
-        options.scale_percent = options.clamped_scale_percent();
-        self.acct.dialogs.image_print_modal = Some(ImagePrintModal {
-            request_id,
-            needs_focus: true,
-            url: url.clone(),
-            fallback_url: fallback_url.clone(),
-            title: clean_title,
-            loading: true,
-            printing: false,
-            exporting: false,
-            show_margin_guide: false,
-            show_advanced: false,
-            error: None,
-            printers: Vec::new(),
-            options,
-            image_bytes: None,
-            image_dims: None,
-            preview_source: None,
-            preview_key: None,
-            preview_tex: None,
-        });
-
-        let dispatched = WORKER_TX.get().is_some_and(|tx| {
-            tx.send(WorkerCmd::LoadPrintPreview {
-                request_id,
-                url,
-                fallback_url,
-                backup_scope: backup_media_scope(),
-            })
-            .is_ok()
-        });
-        if !dispatched {
-            if let Some(modal) = self.acct.dialogs.image_print_modal.as_mut() {
-                modal.loading = false;
-                modal.error = Some("Không thể khởi động tác vụ nạp ảnh để in".to_string());
-            }
-        }
+        let ask = PrintAsk { url, fallback_url, title };
+        let work = PrintWork::open(ask, &self.settings.print_options, worker::send_command);
+        self.acct.dialogs.image_print_modal = Some(ImagePrintModal { work, needs_focus: true, preview: None });
     }
 
     /// Save a photo or video in the download folder, unless it is being saved already.
@@ -5333,88 +5273,17 @@ impl ZaloGuiApp {
                 self.note_saved_attachment(&uin, &url, &told);
                 self.tell_download(told);
             }
-            GuiEvent::PrintImageReady {
-                request_id,
-                printers,
-                image_bytes,
-                image_dims,
-                preview,
-            } => {
-                if let Some(modal) = self.acct.dialogs.image_print_modal.as_mut() {
-                    if modal.request_id == request_id {
-                        modal.loading = false;
-                        modal.error = None;
-                        modal.printers = printers;
-                        if let Some(matched) = modal
-                            .printers
-                            .iter()
-                            .find(|p| p.name.eq_ignore_ascii_case(modal.options.printer_name.trim()))
-                            .or_else(|| modal.printers.iter().find(|p| p.is_default))
-                            .or_else(|| modal.printers.first())
-                        {
-                            modal.options.printer_name = matched.name.clone();
-                        }
-                        modal.image_bytes = Some(image_bytes);
-                        modal.image_dims = Some(image_dims);
-                        modal.preview_source = Some(std::sync::Arc::new(preview));
-                        modal.preview_key = None;
-                        modal.preview_tex = None;
-                    }
+            event @ (GuiEvent::PrintImageReady { .. }
+            | GuiEvent::PrintImageFailed { .. }
+            | GuiEvent::ImagePrintFinished { .. }
+            | GuiEvent::PrintPageExported { .. }) => {
+                let open = &mut self.acct.dialogs.image_print_modal;
+                let came = print_work::came(open.as_mut().map(|modal| &mut modal.work), event);
+                if came.closes {
+                    *open = None;
                 }
-            }
-            GuiEvent::PrintImageFailed {
-                request_id,
-                printers,
-                error,
-            } => {
-                if let Some(modal) = self.acct.dialogs.image_print_modal.as_mut() {
-                    if modal.request_id == request_id {
-                        modal.loading = false;
-                        modal.printing = false;
-                        modal.exporting = false;
-                        modal.printers = printers;
-                        modal.error = Some(error);
-                    }
-                }
-            }
-            GuiEvent::ImagePrintFinished { request_id, result } => {
-                if self
-                    .acct.dialogs.image_print_modal
-                    .as_ref()
-                    .is_some_and(|m| m.request_id == request_id)
-                {
-                    match result {
-                        Ok(printer) => {
-                            self.acct.dialogs.image_print_modal = None;
-                            self.show_toast(format!("Đã gửi lệnh in tới {printer}"));
-                        }
-                        Err(err) => {
-                            if let Some(modal) = self.acct.dialogs.image_print_modal.as_mut() {
-                                modal.printing = false;
-                                modal.error = Some(err.clone());
-                            }
-                            self.show_error_toast(format!("Lỗi in ảnh: {err}"), None);
-                        }
-                    }
-                }
-            }
-            GuiEvent::PrintPageExported { request_id, result } => {
-                if let Some(modal) = self.acct.dialogs.image_print_modal.as_mut() {
-                    if modal.request_id == request_id {
-                        modal.exporting = false;
-                        match result {
-                            Ok((fname, path)) => {
-                                self.show_toast_with_reveal(
-                                    format!("Đã lưu trang in \"{fname}\" tại {path}"),
-                                    path,
-                                );
-                            }
-                            Err(err) => {
-                                modal.error = Some(err.clone());
-                                self.show_error_toast(format!("Lỗi lưu trang in: {err}"), None);
-                            }
-                        }
-                    }
+                if let Some(told) = came.told {
+                    self.tell_download(told);
                 }
             }
             GuiEvent::DocPreviewReady {

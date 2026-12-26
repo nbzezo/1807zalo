@@ -48,6 +48,7 @@ use super::views::notes_page::{store_drafts, FILES_FIRST, MESSAGE_FIRST, OTHERS_
 use super::views::passcode_form::{PasscodeForm, PasscodeFormEvent};
 use super::views::phone_lookup::{PhoneDialog, PhoneDialogClosed};
 use super::views::photo_viewer::{PhotoViewer, ViewerClosed};
+use super::views::print_window::{PrintEvent, PrintView};
 use super::views::profile_sheet::ProfileWindow;
 use super::views::quick_switch::{Picked, QuickSwitch};
 use super::views::reminder_windows::{ReminderWindow, RemindersWindow};
@@ -78,6 +79,7 @@ use crate::app_core::model::imports;
 use crate::app_core::model::lock::{LockModel, LockTask};
 use crate::app_core::model::notes::Notes;
 use crate::app_core::model::other_accounts::OtherAccounts;
+use crate::app_core::model::print_work::{self, PrintAsk};
 use crate::app_core::model::stickers::Stickers;
 use crate::app_core::model::stored_list::{Account, StoredList};
 use crate::app_core::settings::AppSettings;
@@ -198,6 +200,8 @@ pub struct Shell {
     corner: Entity<CornerPopup>,
     photo_viewer: Option<Entity<PhotoViewer>>,
     document_viewer: Option<Entity<DocumentViewer>>,
+    /// The window that prints a photo.
+    print: Option<Entity<PrintView>>,
     /// The font choice in use.
     font: String,
     /// Has the focus while no control does, so that shortcuts reach this view.
@@ -294,6 +298,7 @@ impl Shell {
             corner,
             photo_viewer: None,
             document_viewer: None,
+            print: None,
             font,
             focus,
             _tasks: [bridge::pump(events, Self::on_event, window, cx), clock],
@@ -362,6 +367,7 @@ impl Shell {
     fn show_workspace(&mut self, account: Account, window: &mut Window, cx: &mut Context<Self>) {
         set_backup_media_scope(&account.uin);
         pictures::forget_requests(cx);
+        self.close_print(cx);
         let early = self.early_list.take().filter(|list| list.account.uin == account.uin);
         let settings = self.settings.clone();
         let stored_only = self.expired.as_ref() == Some(&account.uin);
@@ -395,6 +401,7 @@ impl Shell {
             WorkspaceEvent::AskMessage(ask) => shell.ask_message(ask.clone(), window, cx),
             WorkspaceEvent::AskThread(ask) => shell.ask_thread(ask.clone(), window, cx),
             WorkspaceEvent::ShowPhoto(photos, at) => shell.show_photo(photos.clone(), *at, window, cx),
+            WorkspaceEvent::Print(ask) => shell.print_photo(ask.clone(), cx),
             WorkspaceEvent::ShowDocument(document, view) => {
                 shell.show_document(document.clone(), view.clone(), window, cx);
             }
@@ -554,6 +561,42 @@ impl Shell {
         self.photo_viewer = Some(viewer);
         self.overlays.open(Overlay::ImageViewer);
         cx.notify();
+    }
+
+    /// Open the window that prints a photo, or show this one in it.
+    fn print_photo(&mut self, ask: PrintAsk, cx: &mut Context<Self>) {
+        if self.is_locked(cx) {
+            return;
+        }
+        if let Some(print) = &self.print {
+            return print.update(cx, |print, cx| print.show(ask, cx));
+        }
+        let print = PrintView::open(ask, self.settings.clone(), self.lock.clone(), cx);
+        cx.subscribe(&print, |shell, print, event, cx| match event {
+            PrintEvent::Closed => _ = shell.print.take_if(|open| *open == print),
+            PrintEvent::Told(told) => shell.told(told.clone(), cx),
+        })
+        .detach();
+        self.print = Some(print);
+    }
+
+    /// Hand on an answer about printing, which the user hears also when the window is closed.
+    fn print_came(&mut self, event: GuiEvent, cx: &mut Context<Self>) {
+        if let Some(print) = &self.print {
+            print.update(cx, |print, cx| print.came(event, cx));
+        } else if let Some(told) = print_work::came(None, event).told {
+            self.told(told, cx);
+        }
+    }
+
+    fn close_print(&mut self, cx: &mut Context<Self>) {
+        if let Some(print) = self.print.take() {
+            print.update(cx, |print, cx| print.close(cx));
+        }
+    }
+
+    pub fn print_window(&self) -> Option<&Entity<PrintView>> {
+        self.print.as_ref()
     }
 
     pub fn photo_viewer(&self) -> Option<&Entity<PhotoViewer>> {
@@ -808,6 +851,7 @@ impl Shell {
 
     /// Store what the main screen holds and close it.
     fn put_workspace_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_print(cx);
         self.calls.update(cx, |calls, cx| calls.leave(cx));
         if self.workspace.is_some() {
             self.leave_workspace(cx);
@@ -895,6 +939,7 @@ impl Shell {
         self.calls.update(cx, |calls, cx| calls.leave(cx));
         if let Some(workspace) = self.workspace.clone() {
             self.close_overlays(window, cx);
+            self.close_print(cx);
             self.task_drafts = workspace.update(cx, |workspace, cx| workspace.take_task_recovery(cx));
             let list = workspace.update(cx, |workspace, cx| workspace.take_list(cx));
             self.notes = Some(workspace.update(cx, |workspace, cx| workspace.take_notes(cx)));
@@ -1088,6 +1133,10 @@ impl Shell {
                 };
                 self.files.update(cx, |files, cx| files.came(event, is_ours, cx));
             }
+            event @ (GuiEvent::PrintImageReady { .. }
+            | GuiEvent::PrintImageFailed { .. }
+            | GuiEvent::ImagePrintFinished { .. }
+            | GuiEvent::PrintPageExported { .. }) => self.print_came(event, cx),
             GuiEvent::AroundMessageLoaded { request, outcome } => {
                 self.on_loaded(cx, |view, cx| view.around_loaded(&request, outcome, cx));
             }
@@ -1184,7 +1233,8 @@ impl Shell {
         }
     }
 
-    /// Lock when closing the window only hides it.
+    /// Lock when closing the window only hides it. On Windows, where egui hides the photo to print too,
+    /// its window closes.
     pub(super) fn lock_before_hiding(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Closing {
         let in_call = self.calls.read(cx).active().is_some();
         let close_to_tray = self.settings.read(cx).close_to_tray;
@@ -1193,6 +1243,9 @@ impl Shell {
                 self.corner.update(cx, |corner, cx| corner.clear(cx));
             }
             self.close_lock(window, cx);
+            if cfg!(windows) && !in_call {
+                self.close_print(cx);
+            }
         }
         Closing { to_tray: close_to_tray, in_call }
     }
@@ -1236,6 +1289,7 @@ impl Shell {
             return;
         }
         self.close_overlays(window, cx);
+        self.close_print(cx);
         self.toasts.update(cx, |toasts, cx| toasts.clear(cx));
         self.corner.update(cx, |corner, cx| corner.clear(cx));
         if let Some(workspace) = &self.workspace {
@@ -1786,6 +1840,7 @@ impl Shell {
         }
         self.close_overlay(Overlay::ImageViewer, window, cx);
         self.close_overlay(Overlay::DocViewer, window, cx);
+        self.close_print(cx);
     }
 
     fn pin_changed(&mut self, task: PinTask, window: &mut Window, cx: &mut Context<Self>) {
@@ -2343,7 +2398,7 @@ fn toast_slide(settings: &AppSettings) -> Option<Duration> {
 }
 
 /// Tell the lock that somebody uses the mouse, wherever in the window.
-fn watch_pointer(lock: Entity<LockView>) -> impl IntoElement {
+pub(super) fn watch_pointer(lock: Entity<LockView>) -> impl IntoElement {
     let listen = move |_, (), window: &mut Window, _: &mut App| {
         fn watch<E: MouseEvent>(lock: Entity<LockView>, window: &mut Window) {
             window.on_mouse_event(move |_: &E, phase, _, cx| {

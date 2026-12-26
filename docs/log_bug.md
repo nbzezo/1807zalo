@@ -688,3 +688,15 @@ Vị trí tính theo ngày ghi; số dòng có thể đổi, nên tìm theo ch�
   - Trạng thái: **đã sửa** 26/12/2026. Chưa thử trên Windows.
 - [ ] **Gõ trong popup góc không tính là đang dùng ứng dụng, nên có thể bị tự khoá và mất phần đang gõ** (ghi 26/12/2026, S9.2)
   - Trạng thái: chưa sửa, có ở cả hai giao diện. Lý do: tìm ra khi rà soát S9.2, ngoài phạm vi phiên đó. Dự kiến sửa trước β5.
+- [x] **Đóng cửa sổ in khi đang in hoặc đang lưu thì không báo kết quả** (ghi 26/12/2026, S9.3)
+  - Trạng thái: **đã sửa** 26/12/2026. Có test mô hình.
+- [x] **Ảnh in tải lỗi thì ô máy in để trống** (ghi 26/12/2026, S9.3)
+  - Trạng thái: **đã sửa** 26/12/2026. Chọn máy đã dùng hoặc máy mặc định. Có test mô hình.
+- [x] **"Thử lại" và "Tải lại danh sách" trong cửa sổ in làm mất góc xoay, lật và các mục đang mở** (ghi 26/12/2026, S9.3)
+  - Trạng thái: **đã sửa** 26/12/2026. Có test mô hình.
+- [x] **Tab tới một nút trong cửa sổ in rồi nhấn Enter thì vừa bấm nút vừa in** (ghi 26/12/2026, S9.3)
+  - Trạng thái: **đã sửa** 26/12/2026. Có test bên GPUI, bản egui chưa có test riêng.
+- [x] **Đường kẻ trong cửa sổ in đè lên nút hoặc bị che** (ghi 26/12/2026, S9.3)
+  - Trạng thái: **đã sửa** 26/12/2026. Đã đối chiếu bằng ảnh.
+- [x] **Dùng cửa sổ in không tính là đang dùng ứng dụng, nên có thể bị tự khoá** (ghi 26/12/2026, S9.3)
+  - Trạng thái: **đã sửa** 26/12/2026. Bản egui chưa có test riêng.

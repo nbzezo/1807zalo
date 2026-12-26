@@ -16,12 +16,19 @@ use crate::gpui_ui::theme::{palette, pt, pt_px, white};
 type ChangeHandler = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 
 const WIDTH: f32 = 164.0;
-const HEIGHT: f32 = 22.0;
-/// Room beside the track, for the knob at its ends.
-const END: f32 = 7.0;
-const TRACK: f32 = 4.0;
-const KNOB: f32 = 14.5;
-const KNOB_HOVERED: f32 = 16.5;
+/// Measures of a slider: its height, the room beside the track for the knob at its ends, the
+/// height of the track, and width and height of the knob, also while the pointer is on it.
+struct Shape {
+    height: f32,
+    end: f32,
+    track: f32,
+    knob: (f32, f32),
+    knob_hovered: (f32, f32),
+}
+
+const COLORED: Shape =
+    Shape { height: 22.0, end: 7.0, track: 4.0, knob: (14.5, 14.5), knob_hovered: (16.5, 16.5) };
+const PLAIN: Shape = Shape { height: 20.0, end: 6.0, track: 8.0, knob: (13.0, 17.0), knob_hovered: (15.0, 19.0) };
 const GROUP: &str = "slider";
 
 /// What is being dragged: the slider with this id.
@@ -39,6 +46,7 @@ pub struct Slider {
     name: SharedString,
     part: f32,
     width: f32,
+    plain: bool,
     enabled: bool,
     on_change: ChangeHandler,
 }
@@ -51,12 +59,18 @@ impl Slider {
         part: f32,
         on_change: impl Fn(f32, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), name: name.into(), part, width: WIDTH, enabled: true, on_change: Rc::new(on_change) }
+        Self { id: id.into(), name: name.into(), part, width: WIDTH, plain: false, enabled: true, on_change: Rc::new(on_change) }
     }
 
     /// Narrower when there is less `room`.
     pub fn room(mut self, room: f32) -> Self {
         self.width = WIDTH.min(room);
+        self
+    }
+
+    /// In the neutral colors of a field, over the whole width.
+    pub fn plain(mut self, width: f32) -> Self {
+        (self.plain, self.width) = (true, width);
         self
     }
 
@@ -69,23 +83,38 @@ impl Slider {
 impl RenderOnce for Slider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let pal = palette(cx);
-        let Self { id, name, part, width, enabled, on_change } = self;
+        let Self { id, name, part, width, plain, enabled, on_change } = self;
+        let Shape { height, end, track: thick, knob: usual, knob_hovered } = if plain { PLAIN } else { COLORED };
         let place = window.use_keyed_state((id.clone(), "place"), cx, |_, _| Rc::new(Cell::new(Bounds::default())));
         let place: Rc<Cell<Bounds<Pixels>>> = place.read(cx).clone();
         let part_at = move |at: Point<Pixels>, bounds: Bounds<Pixels>, window: &Window| {
-            let end = pt_px(END, window);
+            let end = pt_px(end, window);
             ((at.x - bounds.left() - end) / (bounds.size.width - end * 2.0)).clamp(0.0, 1.0)
         };
         let measured = place.clone();
         let measure = canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| ()).absolute().size_full();
         let (pressed, dragged, dragged_id) = (on_change.clone(), on_change, id.clone());
-        let fill = (width - 2.0 * END) * part.clamp(0.0, 1.0);
+        let fill = (width - 2.0 * end) * part.clamp(0.0, 1.0);
         let (track, ring) = if enabled { (pal.primary, pal.primary) } else { (pal.border, pal.border) };
-        let knob = |size: f32| {
-            let knob = div().absolute().left(pt(END + fill - size * 0.5)).top(pt((HEIGHT - size) * 0.5));
-            knob.size(pt(size)).rounded(pt(size * 0.5)).bg(white()).border(pt(1.5)).border_color(ring)
+        let knob = |(across, down): (f32, f32)| {
+            let knob = div().absolute().left(pt(end + fill - across * 0.5)).top(pt((height - down) * 0.5));
+            let knob = knob.w(pt(across)).h(pt(down)).rounded(pt(across * 0.5));
+            if plain {
+                knob.bg(pal.bg_input).border(pt(1.0)).border_color(pal.text_primary)
+            } else {
+                knob.bg(white()).border(pt(1.5)).border_color(ring)
+            }
         };
-        let bar = || div().absolute().top(pt((HEIGHT - TRACK) * 0.5)).left(pt(END)).h(pt(TRACK)).rounded(pt(2.0));
+        let bar = || div().absolute().top(pt((height - thick) * 0.5)).h(pt(thick)).rounded(pt(thick * 0.5));
+        let track_line = match plain {
+            true => bar().left_0().w(pt(width)).bg(pal.bg_input),
+            false => bar().left(pt(end)).w(pt(width - 2.0 * end)).bg(pal.bg_input_track),
+        };
+        let done = (!plain).then(|| {
+            let done = bar().left(pt(end)).w(pt(fill)).bg(track);
+            done.when(enabled, |el| el.group_hover(GROUP, |style| style.bg(pal.primary_hover)))
+        });
+        let hovered = knob(knob_hovered).when(plain, |el| el.bg(pal.bg_hover));
         div()
             .id(id.clone())
             .group(GROUP)
@@ -95,19 +124,14 @@ impl RenderOnce for Slider {
             .relative()
             .flex_none()
             .w(pt(width))
-            .h(pt(HEIGHT))
+            .h(pt(height))
             .child(measure)
-            .child(bar().w(pt(width - 2.0 * END)).bg(pal.bg_input_track))
-            .child(
-                bar()
-                    .w(pt(fill))
-                    .bg(track)
-                    .when(enabled, |el| el.group_hover(GROUP, |style| style.bg(pal.primary_hover))),
-            )
-            .child(knob(KNOB))
+            .child(track_line)
+            .children(done)
+            .child(knob(usual))
             .when(enabled, |el| {
                 el.cursor_pointer()
-                    .child(knob(KNOB_HOVERED).invisible().group_hover(GROUP, |style| style.visible()))
+                    .child(hovered.invisible().group_hover(GROUP, |style| style.visible()))
                     .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
                         window.prevent_default();
                         pressed(part_at(event.position, place.get(), window), window, cx);

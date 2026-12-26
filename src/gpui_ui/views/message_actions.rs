@@ -15,6 +15,7 @@ use super::message_ops::MessageAsk;
 use super::selected_text::SelectsText;
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::app_core::desktop::open_external_url;
+use crate::app_core::model::print_work::PrintAsk;
 use crate::app_core::model::videos::LINK_COPIED;
 use crate::app_core::textures::backup_media_scope;
 use crate::app_core::worker::{send_command, WorkerCmd};
@@ -324,6 +325,10 @@ impl Workspace {
             MenuChoice::ScheduleReminder => self.schedule_about(msg, cx),
             MenuChoice::AddToNote => self.add_message_to_note(msg, cx),
             MenuChoice::QuoteToNote => self.quote_message(msg, cx),
+            MenuChoice::Print { url, fallback_url, title } => {
+                let (url, fallback_url, title) = (url.clone(), fallback_url.clone(), title.clone());
+                cx.emit(WorkspaceEvent::Print(PrintAsk { url, fallback_url, title }));
+            }
             _ => cx.emit(WorkspaceEvent::Missing),
         }
     }
@@ -332,6 +337,7 @@ impl Workspace {
     pub(super) fn media_asked(&mut self, ask: MediaAsk, cx: &mut Context<Self>) {
         match ask {
             MediaAsk::Look(photo) => self.look_at(photo, cx),
+            MediaAsk::Print(ask) => cx.emit(WorkspaceEvent::Print(ask)),
             MediaAsk::Map(view) => self.open_map(*view, cx),
             MediaAsk::File(ask) => self.file_asked(ask, cx),
             MediaAsk::Preview { msg_id, url, file_name } => {

@@ -56,6 +56,7 @@ Quyết định và số đo: [ADR 0005](adr/0005-gpui-frontend.md). Nhánh tíc
 | S8.4 | Trang Công việc trên GPUI: danh sách, bảng, lịch, dòng thời gian; lọc, chế độ xem đã lưu; ngăn chi tiết ghim cột phải; thêm nhanh Ctrl+J; tạo từ tin nhắn; nhắc hẹn. Chưa thử trên Windows với tài khoản thật | Xong 26/12/2026 |
 | S9.1 | Cửa sổ cuộc gọi trên GPUI: gọi đi, gọi đến, trả lời nhanh, gọi nhóm, mời thêm người, chọn micro và camera, gọi lại; khung báo cuộc gọi trên màn hình khoá. Quy tắc dùng chung ở `app_core/model/calls.rs` và `ui_core/call_layout.rs`. Chưa thử cuộc gọi thật trên Windows | Xong 26/12/2026 |
 | S9.2 | Popup tin nhắn ở góc màn hình (Windows): trả lời nhanh, mở hội thoại, che nội dung khi khoá hoặc hội thoại ẩn; chấm chưa đọc trên khay Linux. Quy tắc dùng chung ở `app_core/model/corner_popup.rs` và `ui_core/corner_popup.rs`. Chưa chạy trên Windows thật | Xong 26/12/2026 |
+| S9.3 | Cửa sổ in ảnh trên GPUI, mở từ trình xem ảnh, menu tin nhắn và ảnh bìa thẻ OA. Trạng thái dùng chung ở `app_core/model/print_work.rs`, câu chữ và bố cục ở `ui_core/print_window.rs`. Chưa in ra máy thật trên Windows | Xong 26/12/2026 |
 
 Theo dõi `main`: bản egui vẫn được cập nhật trên `main` trong lúc chuyển đổi. Đầu mỗi phiên và trước mỗi lần gộp: xem commit mới, thử gộp, soi kỹ các tệp đã dời sang `src/app_core/` và `src/ui_core/`, rồi ghi tính năng egui mới cần làm lại trên GPUI vào đây.
 
@@ -92,7 +93,10 @@ Việc bắt buộc xong trước khi kết thúc kế hoạch (xong mục nào 
 - [x] S7.5d3: cửa sổ "Đã lưu" (ghi chú, hạn, nhảy tới tin) trên GPUI; quy tắc dùng chung ở `app_core/model/saved.rs`.
 - [x] S8: tạo ghi chú và công việc từ tin nhắn.
 - [x] S9.1: gọi lại từ tin cuộc gọi.
-- [ ] S9.3: in ảnh từ trình xem ảnh. Lý do: cửa sổ in là cửa sổ riêng, đang làm ở phiên S9.3.
+- [x] S9.3: in ảnh từ trình xem ảnh.
+- [ ] Ở β5: thử in ra máy thật trên Windows (dọc, ngang, nhiều bản, nhiều ảnh một trang, đen trắng, máy in mạng). Lý do: máy tự kiểm chạy Linux, chỉ dùng lệnh in giả.
+- [ ] S10.1: thu xuống khay trên Windows thì GPUI đóng cửa sổ in, còn egui ẩn rồi hiện lại. Lý do: phiên S9.3 không thấy cách ẩn cửa sổ trong GPUI; cần gọi thẳng Windows.
+- [ ] S10.1: chỉnh thanh trượt GPUI bằng phím mũi tên. Lý do: thiếu ở thành phần dùng chung, không riêng cửa sổ in.
 - [x] S7: bật lại trong worker của GPUI nhắc hẹn từ tin nhắn, script theo giờ và thông báo của tài khoản khác (S7.5c, S7.5d3).
 - [ ] Trước β4: chuyển bản nháp, tệp chờ, nhãn khi người liên hệ đổi mã định danh. Lý do hoãn: đụng dữ liệu đã lưu; xem `docs/log_bug.md`.
 - [x] S8.2: bật lại nhắc ghi chú (`NoteReminderTick`) trong worker đó.

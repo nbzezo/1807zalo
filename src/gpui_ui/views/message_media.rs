@@ -16,6 +16,7 @@ use super::message_actions::Actions;
 use super::rich_text::{is_web, opens, GAP};
 use super::selected_text::MessageTexts;
 use crate::app_core::model::document_previews::CardPreview;
+use crate::app_core::model::print_work::PrintAsk;
 use crate::app_core::model::videos::{VideoState, TRY_AGAIN};
 use crate::app_core::textures::thumb_cache_key;
 use crate::chat::{resolve_attachment_file_name, ChatMessage};
@@ -57,6 +58,8 @@ const MEDIA: &str = "media";
 pub(super) enum MediaAsk {
     /// Look at a photo.
     Look(GalleryPhoto),
+    /// Print a photo.
+    Print(PrintAsk),
     /// Look at a shared place on a large map.
     Map(Box<MapView>),
     File(FileAsk),

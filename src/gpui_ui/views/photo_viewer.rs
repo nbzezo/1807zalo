@@ -12,6 +12,7 @@ use gpui::{
 use super::workspace::{Workspace, WorkspaceEvent};
 use crate::app_core::desktop::open_external_url;
 use crate::app_core::hd_cache_key;
+use crate::app_core::model::print_work::PrintAsk;
 use crate::gpui_ui::components::form_button::FormButton;
 use crate::gpui_ui::components::press::{is_drag, ClickHandler, Press};
 use crate::gpui_ui::files::FileAsk;
@@ -129,6 +130,14 @@ impl PhotoViewer {
         self.workspace.update(cx, |_, cx| cx.emit(event));
     }
 
+    /// Print the photo, when it has an address.
+    fn print(&self, cx: &mut Context<Self>) {
+        let Some(photo) = self.photo().filter(|photo| !photo.full_url.is_empty()) else { return };
+        let fallback_url = Some(photo.thumb_url.clone()).filter(|url| !url.is_empty());
+        let ask = PrintAsk { url: photo.full_url.clone(), fallback_url, title: photo.title.clone() };
+        self.tell(WorkspaceEvent::Print(ask), cx);
+    }
+
     fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let held = event.keystroke.modifiers;
         let prints = held.control || held.platform;
@@ -143,7 +152,7 @@ impl PhotoViewer {
         match event.keystroke.key.as_str() {
             "left" if self.at > 0 => self.go_to(self.at - 1, cx),
             "right" => self.go_to(self.at + 1, cx),
-            "p" if prints => self.tell(WorkspaceEvent::Missing, cx),
+            "p" if prints => self.print(cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -341,7 +350,7 @@ impl PhotoViewer {
         let copy = cx.listener(move |view, _, _, cx| {
             view.workspace.update(cx, |page, cx| page.copy_picture(picture.clone(), None, cx));
         });
-        let print = cx.listener(|view, _, _, cx| view.tell(WorkspaceEvent::Missing, cx));
+        let print = cx.listener(|view, _, _, cx| view.print(cx));
         vec![
             button("photo-link", lucide::COPY, "Sao chép").ink(pal.text_secondary).on_click(copy_link),
             button("photo-original", lucide::EXTERNAL_LINK, "Mở gốc").tooltip(url).on_click(open),

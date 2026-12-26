@@ -1,6 +1,6 @@
 use image::{ImageEncoder, Rgba, RgbaImage};
 use zalo_rust::image_print::{
-    apply_image_transforms, apply_preview_rgba_transforms, compute_page_tiles,
+    apply_image_transforms, compute_page_tiles,
     compute_print_layout, decode_printable_image, effective_print_dpi, page_size_mm,
     parse_lpstat_output, render_page_png_bytes, rgba_to_bottom_up_bgra_on_white,
     transformed_dimensions, PaperSize, PrintAlignment, PrintColorMode, PrintFitMode,
@@ -302,20 +302,17 @@ fn transforms_rotate_flip_and_color_modes_produce_expected_pixels() {
     assert_eq!(g0[3], 255);
     assert_eq!(g0[0], ((54 * 250 + 183 * 20 + 19 * 20 + 128) >> 8) as u8);
 
-    let (pw, ph, pbytes) = apply_preview_rgba_transforms(
-        4,
-        2,
-        img.as_raw(),
+    let preview = apply_image_transforms(
+        &img,
         &PrintOptions {
             rotation_quarter_turns: 1,
             color_mode: PrintColorMode::Grayscale,
             ..Default::default()
         },
-    )
-    .expect("preview transforms succeed");
-    assert_eq!((pw, ph), (2, 4));
-    assert_eq!(pbytes.len(), 2 * 4 * 4);
-    assert_eq!(pbytes[0], pbytes[1]);
+    );
+    assert_eq!(preview.dimensions(), (2, 4));
+    assert_eq!(preview.as_raw().len(), 2 * 4 * 4);
+    assert_eq!(preview.as_raw()[0], preview.as_raw()[1]);
 
     let mut doc = RgbaImage::from_pixel(16, 16, Rgba([220, 220, 220, 255]));
     doc.put_pixel(4, 4, Rgba([30, 30, 30, 255]));
